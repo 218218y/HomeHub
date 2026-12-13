@@ -160,7 +160,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   cleanGenius: maybeNull(shape({ level: choice('off', 'routine', 'deep'), mode: maybeNull(choice('both', 'sweepThenMop')) })),
   water: maybeNull(water), waterLevels: optional(list(water)), wetness: optionalNullNumber, route: optional(route), routes: list(route),
   maps: unique(list(floor), value => value.id), activeMap: maybeNull(nonempty), navigationMap: maybeNull(nonempty), live: optional(live),
-  exclusionBusy: optional(boolean),
+  exclusionBusy: optional(boolean), independentNativePassGuard: optional(boolean),
   station: list(station), stationAfterCancel: optional(list(station)), workActive: optional(boolean), canCancel: optional(boolean),
   cleaningJob: optional(boolean), cleaningScope: maybeNull(choice('all', 'rooms', 'zone')), stationStatus: optional(string),
   supplies: optional(list(shape({ name: string, state: string }))), deviceSettings: optional(settings),

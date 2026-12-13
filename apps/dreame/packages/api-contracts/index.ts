@@ -105,6 +105,7 @@ export type Snapshot = {
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string | null; navigationMap?: string | null; live?: MapLive;
   station: StationAction[]; stationAfterCancel?: StationAction[];
   exclusionBusy?: boolean;
+  independentNativePassGuard?: boolean;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;
@@ -113,10 +114,10 @@ export type Snapshot = {
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
   | { kind: 'startNativeShortcut'; shortcutId: number; revision: string; mapId: string; mapRevision: string }
-  | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number }
+  | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number; expectedMode?: Extract<Mode, 'both' | 'sweepThenMop'> }
   | { kind: 'exclusionClean'; mapId: string; calibration: LivingKitchenCalibration; mode: ExclusionMode }
   | { kind: 'goTo'; mapId: string; revision: string; point: Point }
-  | ({ kind: 'zone'; mapId: string; revision: string; passes?: number } &
+  | ({ kind: 'zone'; mapId: string; revision: string; passes?: number; expectedMode?: Extract<Mode, 'both' | 'sweepThenMop'> } &
     ({ zones: Bounds[]; zone?: never } | { zone: Bounds; zones?: never }))
   | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
   | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }

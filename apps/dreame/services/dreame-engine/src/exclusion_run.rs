@@ -659,8 +659,8 @@ mod tests {
         use commands::Request;
         assert_eq!(held_access(&Request::Start), HeldAccess::VerifyMap);
         assert_eq!(held_access(&Request::Resume), HeldAccess::VerifyMap);
-        assert_eq!(held_access(&Request::Rooms { map_id: commands::MapId(1), revision: "r".into(), rooms: vec![1], passes: Some(1) }), HeldAccess::VerifyMap);
-        assert_eq!(held_access(&Request::Zone { map_id: commands::MapId(1), revision: "r".into(), zone: Some([0.,0.,100.,100.]), zones: None, passes: Some(1) }), HeldAccess::VerifyMap);
+        assert_eq!(held_access(&Request::Rooms { map_id: commands::MapId(1), revision: "r".into(), rooms: vec![1], passes: Some(1), expected_mode: None }), HeldAccess::VerifyMap);
+        assert_eq!(held_access(&Request::Zone { map_id: commands::MapId(1), revision: "r".into(), zone: Some([0.,0.,100.,100.]), zones: None, passes: Some(1), expected_mode: None }), HeldAccess::VerifyMap);
         assert_eq!(held_access(&Request::Pause), HeldAccess::Allow);
         assert_eq!(held_access(&Request::Dock), HeldAccess::Allow);
         assert_eq!(held_access(&Request::Mode { value: "mop".into() }), HeldAccess::Allow);

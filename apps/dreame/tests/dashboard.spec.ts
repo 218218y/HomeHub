@@ -1138,3 +1138,21 @@ test('external cleaning jobs report scope, targets and settings without submitti
   await expect(all).toHaveAttribute('aria-pressed', 'true');
   expect(sent).toHaveLength(2);
 });
+
+test('independent passes preview does not silently start an unsupported sequence', async ({ page }) => {
+  await page.goto('/');
+  // Scope the controls by their stable panel class, independent of language.
+  const panel = page.locator('section.controls');
+  await panel.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
+  await panel.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
+  await expect(panel.getByLabel('סבבי שאיבה')).toHaveValue('1');
+  await expect(panel.getByLabel('סבבי שטיפה')).toHaveValue('2');
+  await expect(panel.locator('.independent-preview li')).toHaveCount(2);
+  await expect(panel.locator('.independent-preview li').nth(0)).toContainText('×1');
+  await expect(panel.locator('.independent-preview li').nth(1)).toContainText('×2');
+  await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeDisabled();
+  await panel.getByLabel('סבבי שטיפה').selectOption('3');
+  await expect(panel.locator('.independent-preview li').nth(1)).toContainText('×3');
+  await panel.getByRole('button', { name: 'חזרה לסבבים הרגילים' }).click();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+});

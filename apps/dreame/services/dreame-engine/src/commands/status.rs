@@ -599,6 +599,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
         "charging": s.charging.map(|v| v.known() == Some(ChargingStatus::Charging)),
         "warning": faults.first().map(|fault| fault.code), "faults": faults,
         "area": s.cleaned_area_m2, "minutes": s.cleaning_time_min, "updatedAt": crate::timestamp(),
+        "independentNativePassGuard": true,
         "mode": mode(s).map(mode_key), "modes": modes(robot, s).into_iter().map(mode_key).collect::<Vec<_>>(),
         "suction": s.suction.and_then(|v| v.label()), "suctionLevels": levels,
         "water": water_level(s).filter(|_| wetness.is_none()).map(|value| value.label()),

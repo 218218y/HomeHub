@@ -193,3 +193,42 @@ test('resize respects the editor minimum for both small demo and physical map un
   assert.deepEqual(resizeRectangle([0,0,50,50],2,[-100,0],[-200,-200,200,200],12),[0,0,12,50]);
   assert.deepEqual(resizeRectangle([0,0,300,300],2,[-1000,0],[-500,-500,500,500],102),[0,0,102,300]);
 });
+
+// Independent pass plans never silently duplicate the other operation or
+// substitute a combined cleaning job for an ordered sequence.
+import { independentStages, matchingNativePassCommand, directIndependentCommand } from '../apps/web/src/cleaningPassPlan.ts';
+test('independent pass planner preserves counts and mode for every supported pair', () => {
+  for (const sweep of [1,2,3]) for (const mop of [1,2,3]) {
+    assert.deepEqual(independentStages('sweepThenMop', sweep, mop), [{mode:'sweep',passes:sweep},{mode:'mop',passes:mop}]);
+    const stages = independentStages('both', sweep, mop);
+    assert.equal(stages.filter(s => s.mode !== 'mop').reduce((n,s) => n+s.passes,0), sweep);
+    assert.equal(stages.filter(s => s.mode !== 'sweep').reduce((n,s) => n+s.passes,0), mop);
+  }
+  assert.deepEqual(independentStages('both',1,2),[{mode:'both',passes:1},{mode:'mop',passes:1}]);
+  for (const invalid of [0,4,1.5,NaN]) assert.deepEqual(independentStages('both',1,invalid),[]);
+  assert.deepEqual(independentStages('sweep',1,2),[]);
+});
+const nativeTask = (roomId,mode,passes) => ({roomId,mode,passes,suction:'standard',wetness:mode==='mop'?20:null,route:mode==='mop'?'slow':null});
+const nativePlan = { shortcut:{id:26,name:'two passes',activity:'idle'}, mapId:'5',revision:'shortcut-rev',trialStart:true,
+  tasks:[[nativeTask(1,'sweep',1),nativeTask(5,'sweep',1)],[nativeTask(1,'mop',2),nativeTask(5,'mop',2)]] };
+const passTarget = {scope:'rooms',mapId:'5',mapRevision:'map-rev',rooms:[1,5],stages:independentStages('sweepThenMop',1,2)};
+test('native independent start requires exact ordered rooms, mode, passes, revision and trial permission', () => {
+  assert.deepEqual(matchingNativePassCommand(nativePlan,passTarget),{kind:'startNativeShortcut',shortcutId:26,revision:'shortcut-rev',mapId:'5',mapRevision:'map-rev'});
+  for (const target of [{scope:'all'},{scope:'zone'},{rooms:[5,1]},{rooms:[1,1]},{rooms:[1]},{mapId:'6'},{mapRevision:''},
+    {stages:independentStages('both',1,2)},{stages:independentStages('sweepThenMop',2,2)}]) {
+    assert.equal(matchingNativePassCommand(nativePlan,{...passTarget,...target}),undefined);
+  }
+  for (const detail of [{trialStart:false},{tasks:null},{revision:''},{shortcut:{...nativePlan.shortcut,activity:'running'}},
+    {tasks:[[nativeTask(1,'sweep',1),nativeTask(5,'sweep',1)],[nativeTask(1,'mop',2),nativeTask(5,'mop',1)]]}]) {
+    assert.equal(matchingNativePassCommand({...nativePlan,...detail},passTarget),undefined);
+  }
+});
+test('ordinary native command is reused only for representable counts, never for asymmetric or whole-home plans', () => {
+  const target = {scope:'rooms',mode:'both',sweep:2,mop:2,mapId:'5',mapRevision:'r',rooms:[1,5],zones:[a],customized:false,geniusActive:false};
+  assert.deepEqual(directIndependentCommand(target),{kind:'rooms',mapId:'5',revision:'r',rooms:[1,5],passes:2,expectedMode:'both'});
+  assert.deepEqual(directIndependentCommand({...target,scope:'zone'}),{kind:'zone',mapId:'5',revision:'r',passes:2,zone:a,expectedMode:'both'});
+  for (const changes of [{mop:3},{mode:'sweepThenMop'},{scope:'all'},{customized:true},{customized:undefined},{geniusActive:true},{mapRevision:''}]) {
+    assert.equal(directIndependentCommand({...target,...changes}),undefined);
+  }
+  assert.equal(directIndependentCommand({...target,mode:'sweepThenMop',sweep:1,mop:1}).passes,1);
+});

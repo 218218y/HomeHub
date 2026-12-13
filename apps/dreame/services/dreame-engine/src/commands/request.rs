@@ -31,6 +31,7 @@ pub enum Request {
         revision: String,
         rooms: Vec<u32>,
         passes: Option<u32>,
+        expected_mode: Option<String>,
     },
     Zone {
         map_id: i64_string::Id,
@@ -38,6 +39,7 @@ pub enum Request {
         zone: Option<[f64; 4]>,
         zones: Option<Vec<[f64; 4]>>,
         passes: Option<u32>,
+        expected_mode: Option<String>,
     },
     ExclusionClean {
         map_id: i64_string::Id,

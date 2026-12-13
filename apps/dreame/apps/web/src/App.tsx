@@ -42,6 +42,9 @@ import { HardwareValidation } from './HardwareValidation';
 import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
 import { RoomShortcuts } from './RoomShortcuts';
+import { IndependentPasses } from './IndependentPasses';
+import { directIndependentCommand } from './cleaningPassPlan';
+import type { PassCount } from './cleaningPassPlan';
 import { resolvedTheme, subscribePresentation } from '../../../../../shared/ui/react/presentation';
 import { FloatingNotice, NoticeStack } from '../../../../../shared/ui/react/FloatingNotice';
 
@@ -129,6 +132,9 @@ export function App() {
   }, []);
   const clearZones = useCallback(() => setZones([]), []);
   const [passes, setPasses] = useState(1);
+  const [independent, setIndependent] = useState(false);
+  const [sweepPasses, setSweepPasses] = useState<PassCount>(1);
+  const [mopPasses, setMopPasses] = useState<PassCount>(2);
   const [floor, setFloor] = useState('');
   const [history, setHistory] = useState<{ deviceId: string; records?: History[]; failed?: boolean }>();
   const [historyAttempt, retryHistory] = useState(0);
@@ -208,7 +214,7 @@ export function App() {
     setRooms([]); setZones([]);
   }, [demo, mapId, revision, deviceId]);
   useEffect(() => {
-    setFloor(''); setScope('all'); setPasses(1); setNotice(undefined); setConfirmation(undefined); noticeSequence.current++;
+    setFloor(''); setScope('all'); setPasses(1); setIndependent(false); setSweepPasses(1); setMopPasses(2); setNotice(undefined); setConfirmation(undefined); noticeSequence.current++;
   }, [deviceId]);
   useEffect(() => {
     if (page !== 'history' || demo || !deviceId) return;
@@ -382,6 +388,10 @@ export function App() {
   const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
   function startNew() {
     if (scopeLocked) return;
+    if (independent) {
+      if (directPassCommand && inactive && !disabled && readyScope) requestChange(directPassCommand, false);
+      return;
+    }
     if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
     else if (scope === 'zone' && zones.length) requestChange(cleaningZoneCommand(zones, mapId, revision, passes || undefined));
     else if (scope === 'all') requestChange({ kind: 'start' });
@@ -390,7 +400,11 @@ export function App() {
   const genius = snapshot.cleanGenius;
   const geniusActive = Boolean(genius && genius.level !== 'off');
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
-  const canStart = Boolean(jobAction) || (!scopeLocked && (inactive || canCancel) && readyScope);
+  const directPassCommand = independent && (demo || snapshot.independentNativePassGuard === true) && mapCurrent && onActiveMap && !mapIsStale ? directIndependentCommand({
+    scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
+    rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
+  }) : undefined;
+  const canStart = Boolean(jobAction) || (!scopeLocked && (independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
   const disabled = pending || stopping || exclusionBusy || !canControl;
   const settingsDisabled = disabled || (!inactive && !canCancel);
   const stopPending = !canStop || stopping;
@@ -452,7 +466,7 @@ export function App() {
   const dashboardExtras = (stationActions.length > 0 || canReplaceJob) && <div className="dashboard-station"
     role="group" aria-label={t('station')}>
     {stationActions}
-    {canReplaceJob && <button type="button" className="secondary-button" disabled={disabled || !readyScope}
+    {canReplaceJob && <button type="button" className="secondary-button" disabled={disabled || independent || !readyScope}
       onClick={startNew}><Play size={15} aria-hidden="true"/>{t('startNew')}</button>}
   </div>;
   const cancelButton = (exclusionBusy || canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
@@ -599,6 +613,7 @@ export function App() {
             {!collapsed && <DashboardResize width={controlsWidth} change={setControlsWidth} t={t}/>}
             {collapsed ? <div className="panel compact-controls">
               <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
+              {independent && !jobAction && !directPassCommand && <p className="info-copy">{t('independentExpand')}</p>}
               {dashboardExtras}
               {actions}
             </div> :
@@ -624,7 +639,7 @@ export function App() {
                     {t('jobPassesUnknown')}</p>}
                   {scopeLocked && snapshot.deviceSettings?.customizedCleaning && <p className="info-copy">{t('jobCustomizedSettings')}</p>}
                   {!scopeLocked && scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
-                  {!scopeLocked && scope !== 'all' && onActiveMap && <div className="station-actions room-options">
+                  {!scopeLocked && !independent && scope !== 'all' && onActiveMap && <div className="station-actions room-options">
                     <button type="button" className="secondary-button passes-button"
                       onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
                       <Repeat2 size={16} aria-hidden="true"/>{t('passes')} <b>{passes || t('roomDefault')}</b>
@@ -633,7 +648,7 @@ export function App() {
                       <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
                         disabled={disabled || !inactive} selected={rooms} save={saveMapEdit} t={t}/>}
                   </div>}
-                  {!scopeLocked && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
+                  {!scopeLocked && !independent && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
                     <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
                       map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale}
                       load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
@@ -660,6 +675,14 @@ export function App() {
                       }) : <span className="info-copy">{t('unknown')}</span>}
                     </div>
                     {!scopeLocked && geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
+                    {!scopeLocked && (independent || (!geniusActive && (snapshot.mode === 'both' || snapshot.mode === 'sweepThenMop'))) && <section className="independent-panel" aria-label={t('independentTitle')}>
+                      <button type="button" className="secondary-button independent-toggle" aria-expanded={independent} disabled={settingsDisabled || !inactive}
+                        onClick={() => setIndependent(value => !value)}><Repeat2 size={16}/>{t(independent ? 'independentExit' : 'independentTitle')}</button>
+                      {independent && <IndependentPasses mode={snapshot.mode} scope={scope} device={deviceId} demo={demo} rooms={rooms}
+                        map={mapCurrent && onActiveMap && !mapIsStale ? map : undefined} geniusActive={geniusActive}
+                        canStart={inactive && !disabled && readyScope} editable={inactive && !disabled} direct={Boolean(directPassCommand)} sweep={sweepPasses} mop={mopPasses}
+                        setSweep={setSweepPasses} setMop={setMopPasses} useRooms={ids => { selectScope('rooms'); setRooms(ids); }} run={command} t={t}/>}
+                    </section>}
                   </div>
                   {(displayedScope === 'all' || (scopeLocked && geniusActive)) && genius && <>
                     <div className="control-group genius-controls">

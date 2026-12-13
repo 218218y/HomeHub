@@ -144,3 +144,11 @@ test('logout and map preference success require a confirmed result rather than a
   assert.equal(await api.saveMapPreference('/view', view, 'csrf'), undefined);
   assert.equal(fetch.mock.callCount(), 3);
 });
+
+
+test('independent native mode guard must be explicitly advertised by the bridge', () => {
+  assert.equal(d.decodeSnapshot(snapshot).independentNativePassGuard, undefined);
+  assert.equal(d.decodeSnapshot({...snapshot, independentNativePassGuard: true}).independentNativePassGuard, true);
+  assert.equal(d.decodeSnapshot({...snapshot, independentNativePassGuard: false}).independentNativePassGuard, false);
+  rejects(d.decodeSnapshot, [{...snapshot, independentNativePassGuard: 'true'}]);
+});

@@ -26,6 +26,23 @@ fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
     Ok(())
 }
 
+// A guarded independent-pass command is eligible only when the freshly
+// observed robot mode still agrees with the preview. The old unguarded
+// request remains compatible with existing clients and saved room shortcuts.
+fn independent_mode_guard(status: &Status, expected: Option<&str>, passes: Option<u32>, rooms: bool) -> anyhow::Result<()> {
+    let Some(expected) = expected else { return Ok(()); };
+    anyhow::ensure!(matches!(expected, "both" | "sweepThenMop") &&
+        passes.is_some_and(|n| (1..=3).contains(&n) && (expected == "both" || n == 1)),
+        "invalid independent native cleaning plan");
+    anyhow::ensure!(free_for_work(status) && genius(status).is_none_or(|code| code == 0) &&
+        mode(status).map(mode_key) == Some(expected), "cleaning mode changed or robot busy");
+    if rooms {
+        anyhow::ensure!(status.raw.get(&PropId::new(4, 26)).and_then(RawValue::as_i64) == Some(0),
+            "disable customized cleaning for independent passes");
+    }
+    Ok(())
+}
+
 pub(super) async fn prepare(
     robot: &Robot,
     request: &Request,
@@ -151,6 +168,7 @@ pub(super) async fn prepare(
             revision,
             rooms,
             passes,
+            expected_mode,
         } => {
             anyhow::ensure!(
                 genius(&status).is_none_or(|code| code == 0),
@@ -164,6 +182,11 @@ pub(super) async fn prepare(
                 "invalid rooms"
             );
             let map = maps::read_target(robot, map_id.0, revision).await?;
+            if expected_mode.is_some() {
+                anyhow::ensure!(!after_cancel, "independent plan cannot replace work");
+                let observed = fresh(robot, &[ACTIVITY, &[MODE, ROUTE, PropId::new(4, 26)]].concat()).await?;
+                independent_mode_guard(&observed, expected_mode.as_deref(), *passes, true)?;
+            }
             anyhow::ensure!(
                 rooms.iter().all(|id| map
                     .rooms
@@ -230,6 +253,7 @@ pub(super) async fn prepare(
             zone,
             zones,
             passes,
+            expected_mode,
         } => {
             anyhow::ensure!(
                 genius(&status).is_none_or(|code| code == 0),
@@ -238,6 +262,12 @@ pub(super) async fn prepare(
             valid_passes(*passes)?;
             let areas = requested_zones(zone.as_ref(), zones.as_deref())?;
             let map = maps::read_target(robot, map_id.0, revision).await?;
+            let status = if expected_mode.is_some() {
+                anyhow::ensure!(!after_cancel, "independent plan cannot replace work");
+                let observed = fresh(robot, &[ACTIVITY, extras].concat()).await?;
+                independent_mode_guard(&observed, expected_mode.as_deref(), *passes, false)?;
+                observed
+            } else { status };
             let mode = mode(&status).ok_or_else(|| anyhow::anyhow!("cleaning mode unavailable"))?;
             let suction = status.suction.map(|value| value.code());
             let water =
@@ -452,6 +482,14 @@ mod tests {
                 grid_size: 50, width: 20, height: 20, left: 25, top: 25 },
             pixels: vec![1; 400], aes: None, trailer: Trailer::from_value(json!({})).unwrap(),
         }, 2, true).unwrap()
+    }
+
+    #[test]
+    fn independent_mode_guard_is_opt_in_for_room_and_zone_requests() {
+        let room = json!({"kind":"rooms","mapId":"1","revision":"r","rooms":[1],"passes":2,"expectedMode":"both"});
+        let zone = json!({"kind":"zone","mapId":"1","revision":"r","zone":[0,0,100,100],"passes":2});
+        assert!(matches!(serde_json::from_value::<Request>(room).unwrap(), Request::Rooms { expected_mode: Some(mode), .. } if mode == "both"));
+        assert!(matches!(serde_json::from_value::<Request>(zone).unwrap(), Request::Zone { expected_mode: None, .. }));
     }
 
     #[test]
