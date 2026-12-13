@@ -19,6 +19,7 @@ mod schedules;
 mod telemetry;
 mod vault;
 mod views;
+mod voice;
 
 use account::Account;
 use axum::body::Body;
@@ -57,6 +58,7 @@ struct Bridge {
     commands: Arc<tokio::sync::Mutex<()>>,
     drive: drive::Drive,
     receipts: Mutex<VecDeque<Recorded>>,
+    voice_attempt: Mutex<Option<(Uuid, Instant)>>,
     journal: journal::Journal,
     stop: watch::Sender<u64>,
     map_updates: watch::Sender<u64>,
@@ -115,6 +117,7 @@ impl Bridge {
             commands: Default::default(),
             drive: Default::default(),
             receipts: Default::default(),
+            voice_attempt: Default::default(),
             stop: watch::channel(0).0,
             map_updates: watch::channel(0).0,
             map_views: Mutex::new(()),
@@ -653,6 +656,9 @@ fn routes(app: App) -> Router {
         .route("/api/v1/drive", get(drive::status).post(drive::command))
         .route("/api/v1/commands", get(command_api::recent_receipts).post(command_api::issue))
         .route("/api/v1/commands/{id}", get(command_api::command_receipt).post(command_api::review_receipt))
+        .route("/api/v1/devices/{device}/voice", get(voice::status))
+        .route("/api/v1/devices/{device}/voice/official", post(voice::official))
+        .route("/api/v1/devices/{device}/voice/custom", post(voice::custom).layer(DefaultBodyLimit::max(voice::MAX_UPLOAD)))
         .fallback(web)
         .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn_with_state(app.clone(), protected))

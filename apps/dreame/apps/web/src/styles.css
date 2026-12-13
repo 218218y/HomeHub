@@ -791,3 +791,14 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .plan-icon-choices button:disabled { cursor:default; }
 .plan-level-override { display:flex; flex-wrap:wrap; gap:5px; align-items:center; justify-content:space-between; }
 .plan-level-override button { min-height:30px; font-size:11px; }
+
+/* Device voice prompt management */
+.voice-settings-column { display: grid; gap: 14px; min-width: 0; }
+.voice-settings { min-width: 0; }
+.voice-settings .voice-fields { display: grid; gap: 10px; margin-block: 12px; }
+.voice-settings .voice-fields label { display: grid; gap: 5px; min-width: 0; }
+.voice-settings .voice-fields input, .voice-settings .voice-fields select { width: 100%; min-width: 0; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line, #888); border-radius: 8px; padding: 8px; }
+.voice-settings .voice-fields input[type=file] { max-width: 100%; }
+.voice-status { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
+.voice-status dd { margin: 0; overflow-wrap: anywhere; }
+.voice-settings h3 { font-size: 1rem; margin-block: 16px 4px; }

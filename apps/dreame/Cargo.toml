@@ -11,6 +11,9 @@ path = "services/dreame-engine/src/main.rs"
 anyhow = "1"
 axum = "0.8"
 futures-util = "0.3"
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+md-5 = "0.10.6"
+sha2 = "0.10.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "sync", "signal"] }

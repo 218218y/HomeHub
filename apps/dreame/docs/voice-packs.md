@@ -1,0 +1,21 @@
+# Robot voice prompts — L20 Ultra (r2253w)
+
+This feature controls physical robot prompts, not speech recognition or the app language. It is deliberately limited to the exact model for which the original archive and catalog were supplied. The catalog is a snapshot from the supplied r2253w.json; it is not a live list. Official packs are downloaded directly by the robot from the recorded manufacturer URLs. No audio is bundled with the application.
+
+## First installation (local host)
+
+1. Rebuild HomeHub and start the updated Dreame engine and UI. Open its **local** web app, select the L20 Ultra and open Settings → Robot voice prompts. Dock the robot and let station operations finish. The selected robot must report properties 7:2 and 7:3 directly before installation is enabled.
+2. For official languages choose one from the list; **Restore original English** requests the manufacturer's EN package.
+3. For a custom pack select `L20-r2253w-HE-base.tar.gz` (not the enclosing ZIP, CSV or manifest). Use ID `HE`; if the firmware rejects it, a distinct custom ID such as `CUSTOM` may be tried **after checking status**. Never use an official ID for a custom file. Enter the host computer's private IPv4 address shown by `ipconfig` under the home Ethernet/Wi-Fi adapter (not the robot IP or loopback).
+4. If the robot cannot download, allow inbound TCP 38749 for the Dreame engine on the **Private** Windows network only, ideally restricted to the robot's IP. Do not forward this port at the router. Guest Wi-Fi isolation and firewall rules may prevent download. The HTTP server binds only the entered private local address and serves only this archive at a random path for at most five minutes. Keep HomeHub running until download/install completes. The transfer does not depend on the browser staying open after submission.
+5. Read the reported voice ID and installation status. An accepted write is not proof of installation; wait for the robot's completion prompt and verify several messages, including error prompts. If unsuccessful, do not repeatedly send commands: inspect the current state and use original English restoration (also available in Dreamehome if the official app works). The app can restore the official language, but there is no guarantee the manufacturer's menu will display a custom ID. Once actually installed, prompts originate on the robot and should remain independent of the controlling app and host. Firmware updates or switching language in Dreamehome may replace the pack.
+
+## Implementation boundaries
+
+- Existing local session/CSRF protections and command gate are retained. No new gateway allowlist: remote upload and LAN address selection are intentionally disabled from the mounted gateway app. The upload limit (16 MiB) is scoped to the custom endpoint; decompression is capped at 32 MiB. Archive validation requires the exact original 404 flat members, original tts.json SHA-256, regular files, and mono 16 kHz Vorbis identification headers. No files are extracted. Validation does not certify the semantic match, entire Ogg decode, or firmware compatibility. Custom packs are explicitly experimental.
+- Vendor protocol: Tasshack/dreame-vacuum, `dreame/types.py` and `dreame/device.py` (`VOICE_PACKET_ID` 7:2, `VOICE_CHANGE_STATUS` 7:3, `VOICE_CHANGE` 7:4, JSON `{id,url,md5,size}`). The same non-retrying cloud property write used by the engine's other commands is used. The UI polls direct device observations and does not claim installation success from the acknowledgement. A 90-second in-memory guard prevents immediate duplicate writes; after restart, read the device state before any retry. `HE` acceptance on this firmware has not been demonstrated.
+- The app does not modify firmware or voice-assistant settings. The official catalog is restricted to known manufacturer URLs; custom packages are supplied by upload only (no arbitrary download URL entered by users).
+
+## Verification
+
+`cargo test --locked voice::` and `npm run build` in `apps/dreame`, then run the full existing CI suite. On hardware confirm direct read of the two properties, official EN install, LAN download and HE install, listen to prompts, restore EN, and verify with the original Dreamehome app. Do not mark the model hardware-qualified until these checks pass.

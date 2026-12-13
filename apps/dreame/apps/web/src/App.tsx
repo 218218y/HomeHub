@@ -21,6 +21,7 @@ import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
 import { RobotSettings } from './RobotSettings';
+import { VoiceSettings } from './VoiceSettings';
 import { CleaningHistory } from './CleaningHistory';
 import { Maintenance } from './Maintenance';
 import { FaultAlerts } from './FaultAlerts';
@@ -728,8 +729,12 @@ export function App() {
           {page === 'photos' && <ObstaclePhotos key={deviceId ?? 'none'} online={demo || canControl}
             load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
           {page === 'settings' && <div className="settings-page">
+            <div className="voice-settings-column">
             <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={disabled} idle={inactive} t={t}
               save={setting => command({ kind: 'setting', setting })}/>
+            {!demo && snapshot.device && csrf && <VoiceSettings key={snapshot.device.id} device={snapshot.device.id}
+              model={snapshot.device.model} csrf={csrf} disabled={disabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>}
+            </div>
             <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2>
               {!demo && <HomeShortcutSettings devices={snapshot.device ? [snapshot.device] : []} />}
