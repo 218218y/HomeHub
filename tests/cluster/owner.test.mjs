@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { manageOwner } from '../../platform/cluster/owner.mts';
+import { stageDreame } from '../../platform/cluster/dreame-sync.mts';
 import { testWorkspace } from '../workspace.mjs';
 
 test('the owner command uses a disposable AAL2 session and never makes an approval with AAL1', async t => {
@@ -20,6 +21,10 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   const jwt = aal => 'fixture.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: actor, aal })).toString('base64url') + '.signature';
   const routes = [];
   const failures = [];
+  const dreameDevice = randomUUID();
+  const dreameShortcut = randomUUID();
+  const floor = '-9223372036854775808';
+  let encrypted;
   let grant = true;
   const server = createServer(async (req, res) => {
     try {
@@ -62,6 +67,15 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
           assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
           assert.deepEqual(body, { p_home: home, p_protocol: 1, p_nodes: [proof.node] });
           return send([proof.node]);
+        case '/rest/v1/rpc/homehub_dreame_shortcut_mutate':
+          assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
+          assert.deepEqual(body, { p_home: home, p_protocol: 1, p_device: dreameDevice, p_floor: floor,
+            p_shortcut: dreameShortcut, p_mutation: encrypted.mutationId, p_expected: 0, p_value: encrypted.value });
+          return send({ status: 'applied', revision: 1 });
+        case '/rest/v1/rpc/homehub_dreame_shortcuts_read':
+          assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
+          assert.deepEqual(body, { p_home: home, p_protocol: 1, p_device: dreameDevice, p_floor: floor, p_after: null });
+          return send({ cursor: 1, head: 1, items: [{ id: dreameShortcut, revision: 1, value: encrypted.value }] });
         case '/auth/v1/logout?scope=local':
           assert.equal(req.headers.authorization, `Bearer ${jwt(grant ? 'aal2' : 'aal1')}`);
           return res.writeHead(204).end();
@@ -106,5 +120,35 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   const order = ['lighting-order', ...args.slice(1, 5), proof.node];
   await assert.rejects(manageOwner([...order, proof.node], ['pass', '987654']), /Invalid cluster-owner command/);
   assert.deepEqual(await manageOwner(order, ['pass', '987654']), { nodeOrder: [proof.node] });
+
+  const source = join(folder, 'saved-plans.json');
+  const destination = join(folder, 'pending-dreame.json');
+  const saved = { format: 2, id: dreameShortcut, name: 'סלון ומטבח', mode: 'mop', sweepPasses: 1,
+    settings: { suction: 'quiet', route: null, water: null, wetness: 16 }, baseSignature: randomUUID(), strategy: 'rooms',
+    calibration: { revision: 'map-revision', roomIds: [1, 6], tableExclusion: [100, 200, 300, 400], marginMm: 25, mopPasses: 2 } };
+  const sourceContents = JSON.stringify([saved]);
+  await writeFile(source, sourceContents);
+  const key = randomBytes(32).toString('base64url');
+  const stageArgs = [args[1], home, dreameDevice, floor, dreameShortcut, '0', source,
+    createHash('sha256').update(sourceContents).digest('hex'), destination];
+  const pending = await stageDreame(stageArgs, key);
+  await assert.rejects(stageDreame(stageArgs, key), { code: 'EEXIST' });
+  const staged = await readFile(destination, 'utf8');
+  assert.ok(!staged.includes('tableExclusion') && !staged.includes('סלון'));
+  encrypted = JSON.parse(staged).mutation;
+  const push = ['dreame-push', ...args.slice(1, 5), destination, pending.stagedSha256];
+  const view = ['dreame-view', ...args.slice(1, 5), dreameDevice, floor];
+  const credentials = ['pass', '987654', key];
+  assert.deepEqual(await manageOwner(push, credentials), { status: 'applied', revision: 1 });
+  assert.deepEqual(await manageOwner(push, credentials), { status: 'applied', revision: 1 });
+  assert.deepEqual((await manageOwner(view, credentials)).shortcuts, [{ id: dreameShortcut, revision: 1, value: saved }]);
+  const beforeWrongKey = routes.length;
+  await assert.rejects(manageOwner(push, ['pass', '987654', randomBytes(32).toString('base64url')]), /key does not match/);
+  assert.equal(routes.length, beforeWrongKey);
+  const swapped = JSON.stringify({ ...JSON.parse(staged), mutation: { ...encrypted, id: randomUUID() } });
+  await writeFile(destination, swapped);
+  await assert.rejects(manageOwner([...push.slice(0, -1), createHash('sha256').update(swapped).digest('hex')], credentials),
+    /failed authentication/);
+  assert.equal(routes.length, beforeWrongKey);
   assert.deepEqual(failures, []);
 });

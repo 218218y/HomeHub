@@ -1,5 +1,6 @@
 import { clientKey, ControlPlane, isPublicKey, isUuid, projectOrigin } from './control-plane.mts';
 import { definitionAdapter, definitionMutation, definitionPage, definitionReceipt, document } from './definition-contract.mts';
+import { dreameKey, dreameOrigin, dreameReceipt, dreameScope, dreameSnapshot, reviewedDreame } from './dreame-sync.mts';
 import { initialImportReceipt, reviewedInitialImport } from './initial-import.mts';
 import { AuthRejected, NodeAuth } from './node-auth.mts';
 import { reviewedJson } from './reviewed-json.mts';
@@ -41,10 +42,12 @@ export async function manageOwner(args: string[], input: unknown) {
   const counts = new Map([
     ['list', 5], ['revoke', 6], ['approve', 7], ['import', 7],
     ['definitions-view', 6], ['definitions-apply', 7],
+    ['dreame-view', 7], ['dreame-push', 7],
     ['lighting-review-queue', 5], ['lighting-review', 7], ['lighting-bind', 8], ['lighting-unbind', 7],
   ]);
   const count = counts.get(action ?? '');
   const binding = action === 'lighting-bind' || action === 'lighting-unbind';
+  const dreame = action === 'dreame-view' || action === 'dreame-push';
   const editingOrder = action === 'lighting-order';
   const requestedOrder = args.slice(5);
   const order = requestedOrder.length === 0 ? null :
@@ -60,13 +63,14 @@ export async function manageOwner(args: string[], input: unknown) {
       (action === 'lighting-review' && (!isUuid(target) || (proof !== 'on' && proof !== 'off')))) {
     throw new Error('Invalid cluster-owner command or arguments. See the installed cluster pilot guide.');
   }
-  if (!Array.isArray(input) || input.length !== (action === 'approve' ? 3 : 2)) throw new Error('Invalid owner credentials.');
+  if (!Array.isArray(input) || input.length !== (action === 'approve' || dreame ? 3 : 2)) throw new Error('Invalid owner credentials.');
   const [password, totp, code] = input as unknown[];
   if (typeof password !== 'string' || typeof totp !== 'string' || (action === 'approve' && !isUuid(code))) {
     throw new Error('Invalid owner credentials or pairing code.');
   }
 
-  const origin = projectOrigin(address);
+  const scope = action === 'dreame-view' ? dreameScope(address, home, target, proof) : null;
+  const origin = dreame ? dreameOrigin(address) : projectOrigin(address);
   const publishableKey = clientKey(key);
   const seed = action === 'import' && target && proof ? await reviewedInitialImport(target, proof, { origin, home }) : null;
   const adapter = action === 'definitions-view' ? definitionAdapter(target) : null;
@@ -79,8 +83,13 @@ export async function manageOwner(args: string[], input: unknown) {
     mutation = definitionMutation(reviewed.mutation);
   }
   const auth = new NodeAuth(origin, publishableKey);
+  const syncKey = dreame ? dreameKey(code) : null;
   let activeToken: string | undefined;
   try {
+    const staged = action === 'dreame-push' && syncKey ? await reviewedDreame(target, proof, syncKey) : null;
+    if (staged && (staged.scope.origin !== origin || staged.scope.home !== home)) {
+      throw new Error('The staged Dreame mutation was prepared for a different home or project');
+    }
     const session = await auth.signIn(email, password);
     activeToken = session.accessToken;
     activeToken = await auth.verifyOwner(session, totp);
@@ -90,6 +99,8 @@ export async function manageOwner(args: string[], input: unknown) {
     if (seed) return initialImportReceipt(await api.publishInitialImport(seed));
     if (adapter) return { format: 1, origin, home, ...definitionPage(await api.readDefinitions(adapter, null), adapter, null) };
     if (mutation) return definitionReceipt(await api.mutateDefinitions(mutation));
+    if (staged) return dreameReceipt(await api.mutateDreameShortcut(staged.scope, staged.mutation));
+    if (scope && syncKey) return dreameSnapshot(await api.readDreameShortcuts(scope, null), scope, syncKey);
     if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
     if (action === 'lighting-review' && isUuid(target)) {
       const reviewed = await api.reviewLightingPower(target, proof === 'on');
@@ -112,6 +123,7 @@ export async function manageOwner(args: string[], input: unknown) {
     if (error instanceof AuthRejected) throw new Error('Owner sign-in or MFA was rejected.');
     throw error;
   } finally {
+    syncKey?.fill(0);
     if (activeToken) await auth.signOut(activeToken).catch(() => {});
   }
 }

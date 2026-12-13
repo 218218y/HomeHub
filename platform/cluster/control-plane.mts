@@ -1,6 +1,7 @@
 import type { Adapter, CatalogMutation } from './catalog.mts';
 import type { DefinitionMutation } from './definition-contract.mts';
 import type { initialImport } from './initial-import.mts';
+import type { DreameMutation, DreameScope } from './dreame-sync.mts';
 import { localAuthorityHost, projectRequest } from './project-transport.mts';
 
 export const protocol = 1;
@@ -149,6 +150,17 @@ export class ControlPlane {
     return this.#rpc('definitions_mutate', {
       p_adapter: mutation.adapter, p_mutation: mutation.mutationId, p_expected: mutation.expectedRevision, p_changes: mutation.changes,
     }, true);
+  }
+
+  readDreameShortcuts(scope: DreameScope, after: number | null) {
+    if (scope.origin !== this.origin || scope.home !== this.home) throw new Error('Dreame shortcut destination changed');
+    return this.#rpc('dreame_shortcuts_read', { p_device: scope.device, p_floor: scope.floor, p_after: after }, true);
+  }
+
+  mutateDreameShortcut(scope: DreameScope, mutation: DreameMutation) {
+    if (scope.origin !== this.origin || scope.home !== this.home) throw new Error('Dreame shortcut destination changed');
+    return this.#rpc('dreame_shortcut_mutate', { p_device: scope.device, p_floor: scope.floor,
+      p_shortcut: mutation.id, p_mutation: mutation.mutationId, p_expected: mutation.expectedRevision, p_value: mutation.value }, true);
   }
 
   publishInitialImport(config: ReturnType<typeof initialImport>) {
