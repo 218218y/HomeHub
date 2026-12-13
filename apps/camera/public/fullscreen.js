@@ -2,6 +2,11 @@ let fullscreenOwner;
 
 // Keep the player in its original DOM tree, including when the browser blocks
 // the Fullscreen API (for example in an embedded browser).
+/**
+ * @param {HTMLElement} host
+ * @param {HTMLButtonElement} button
+ * @param {(full: boolean) => void} onChange
+ */
 export function bindFullscreen(host, button, onChange) {
   let session;
 

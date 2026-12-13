@@ -10,6 +10,12 @@ const interactive = 'button, input, select, textarea, summary, [popover], .ptz-c
 
 // The presentation owns the gesture policy, independently of media readiness.
 // Grid tiles leave all gestures to the browser, including page pinch/pan.
+/**
+ * @param {HTMLElement} surface
+ * @param {HTMLElement} picture
+ * @param {() => boolean} ready
+ * @param {AbortSignal} [signal]
+ */
 export function attachZoom(surface, picture, ready, signal) {
   const pointers = new Map();
   const resetButton = document.createElement('button');
@@ -68,6 +74,7 @@ export function attachZoom(surface, picture, ready, signal) {
     if (!enabled) { observer.disconnect(); reset(); }
     else { observer.observe(surface); invalidate(); }
   }
+  /** @param {'page' | 'focus' | 'fullscreen'} next */
   function setMode(next) {
     if (signal?.aborted || mode === next) return;
     mode = next;
