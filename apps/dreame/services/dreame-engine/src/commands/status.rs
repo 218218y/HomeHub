@@ -160,6 +160,16 @@ pub(super) fn free_for_work(s: &Status) -> bool {
     matches!(phase(s), "idle" | "docked") && !active_work(s)
 }
 
+pub(super) fn docked_only_drying(s: &Status) -> bool {
+    station_state(s) == Some(SelfWashBaseStatus::Drying)
+        && s.charging.and_then(|v| v.known()).is_some_and(|value|
+            matches!(value, ChargingStatus::Charging | ChargingStatus::ChargingCompleted))
+        && s.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
+        && !cleaning_job(s)
+        && s.raw.get(&CLEANING_PAUSED).is_some_and(|value|
+            matches!(value, RawValue::Bool(false)) || value.as_i64() == Some(0))
+}
+
 pub(super) fn can_cancel(s: &Status) -> bool {
     active_work(s)
         && !s
@@ -729,6 +739,21 @@ mod tests {
         status.update(AUTO_EMPTY_STATUS, &RawValue::Int(0));
         status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Washing.code()));
         assert!(mid_job_station_options(&status, true, true).is_empty());
+    }
+
+    #[test]
+    fn map_recovery_during_drying_requires_a_parked_robot_and_finished_task() {
+        let mut status = Status::default();
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Drying.code()));
+        status.update(CHARGING, &RawValue::Int(ChargingStatus::Charging.code()));
+        status.update(TASK, &RawValue::Int(TaskStatus::Completed.code()));
+        status.update(CLEANING_PAUSED, &RawValue::Int(0));
+        assert!(docked_only_drying(&status));
+        status.update(TASK, &RawValue::Int(TaskStatus::SegmentMoppingPaused.code()));
+        assert!(!docked_only_drying(&status));
+        status.update(TASK, &RawValue::Int(TaskStatus::Completed.code()));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Washing.code()));
+        assert!(!docked_only_drying(&status));
     }
 
 #[test]
