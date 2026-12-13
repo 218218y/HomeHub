@@ -11,6 +11,7 @@ mod history_api;
 mod journal;
 mod living_kitchen;
 mod exclusion_run;
+mod manual_control;
 mod maintenance;
 mod map_api;
 mod maps;
@@ -61,6 +62,7 @@ struct Bridge {
     commands: Arc<tokio::sync::Mutex<()>>,
     dreame_run_lease: Mutex<Option<exclusion_run::LocalLease>>,
     shortcut_control: Mutex<Option<exclusion_run::ShortcutControl>>,
+    manual_control: manual_control::ManualControl,
     dreame_boot: Uuid,
     shortcut_reads: tokio::sync::Semaphore,
     drive: drive::Drive,
@@ -126,6 +128,7 @@ impl Bridge {
             commands: Default::default(),
             dreame_run_lease: Default::default(),
             shortcut_control: Default::default(),
+            manual_control: Default::default(),
             dreame_boot: Uuid::new_v4(),
             shortcut_reads: tokio::sync::Semaphore::new(2),
             drive: Default::default(),
@@ -232,7 +235,7 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
         if !authenticated {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        let local_plan = ["/shortcuts", "/pass-presets", "/exclusion-plans"]
+        let local_plan = ["/shortcuts", "/pass-presets", "/exclusion-plans", "/view"]
             .iter().any(|suffix| req.uri().path().starts_with("/api/v1/devices/") && req.uri().path().ends_with(suffix));
         if req.method() != Method::GET && req.method() != Method::HEAD && !local_plan
             && req.uri().path() != "/api/v1/commands"
@@ -678,6 +681,8 @@ fn routes(app: App) -> Router {
             .post(exclusion_run::start_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-commit/{device}/{id}", post(exclusion_run::commit_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-readiness/{device}/{id}", get(exclusion_run::readiness))
+        .route("/internal/dreame/run-manual/{device}", get(manual_control::pending).post(manual_control::decide))
+        .route("/internal/dreame/run-control/{device}/{id}", post(exclusion_run::remote_control))
         .route("/internal/dreame/run-classify/{device}/{id}", post(exclusion_run::classify_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-cleanup/{device}/{id}", post(exclusion_run::cleanup_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-proof/{device}/{run}/{proof}", get(exclusion_run::verify_coordinated))

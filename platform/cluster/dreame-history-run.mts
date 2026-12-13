@@ -28,7 +28,7 @@ export type RunAccess = {
   sealRecovery(run: string, stage: number, value: Snapshot): Envelope;
   openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
 };
-type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun'>;
+type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -134,6 +134,11 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     commit: (link: Link, value: Plan['plan'], snapshotProof: string) =>
       call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof }),
     readiness: () => call(`run-readiness/${device}/${floor}`),
+    pendingManual: () => call(`run-manual/${device}`),
+    decideManual: (request: string, expires: number | null, outcome: string | null = null) =>
+      call(`run-manual/${device}`, { request, expires, outcome }),
+    remoteControl: (input: { request: string; action: string; run: string; epoch: number; stage: number; expires: number }) =>
+      call(`run-control/${device}/${floor}`, input, 23000),
     classify: (snapshot: Snapshot['snapshot']) => call(`run-classify/${device}/${floor}`, snapshot, 13000),
     cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number) =>
       call(`run-cleanup/${device}/${floor}`, { snapshot, permit, expires }, 35000),
@@ -150,6 +155,8 @@ export class DreameHistoryWorker {
   #active: { link: Link; engine: string; phase: string; until: number } | null = null;
   #health: { engine: string; until: number } | null = null;
   #heartbeat: Promise<void> | null = null;
+  #manual: Promise<void> | null = null;
+  #remoteControl: Promise<void> | null = null;
   #pending: Pending | null = null;
   #roleChange: { target: Role | null } | null = null;
   #last: string | null = null;
@@ -297,6 +304,12 @@ export class DreameHistoryWorker {
       return this.#serial(() => this.#changeRole(context, target)).catch(() => { this.#state = 'roleChangePending'; });
     }
     if (!context) { this.#state = this.#pending ? 'submissionPending' : 'waiting'; this.#health = null; return; }
+    if (!this.#manual) {
+      this.#manual = this.#authorizeManual(context).catch(() => {}).finally(() => { this.#manual = null; });
+    }
+    if (this.#role === 'executor' && this.#run?.state === 'dispatching' && this.#run.owner === context.node && !this.#remoteControl) {
+      this.#remoteControl = this.#deliverControl(context).catch(() => {}).finally(() => { this.#remoteControl = null; });
+    }
     if (this.#role === 'executor' && !this.#heartbeat) {
       this.#heartbeat = this.#pulse(context).catch(() => { this.#health = null; })
         .finally(() => { this.#heartbeat = null; });
@@ -407,6 +420,54 @@ export class DreameHistoryWorker {
 
   #readyEngine() {
     return this.#health && this.#health.until > performance.now() ? this.#health.engine : null;
+  }
+
+  async #authorizeManual(context: Context) {
+    const pending = await context.bridge.pendingManual();
+    if (pending === null || this.#closed) return;
+    const { request, action } = jsonObject(pending);
+    if (!isUuid(request)) return;
+    if (action === 'pause' || action === 'resume' || action === 'stop') {
+      const state = await context.api.dreameRunningControl(context.access.scope.device, 'enqueue', request, action);
+      if (state === 'queued' || state === 'claimed') return;
+      if (state !== 'idle') {
+        const outcome = state === 'verified' ? 'verified' : state === 'unknown' ? (action === 'stop' ? 'stopUnconfirmed' : 'unknown') : null;
+        await context.bridge.decideManual(request, null, outcome);
+        return;
+      }
+    }
+    let expires: number | null = null;
+    const started = performance.now();
+    const receipt = await context.api.dreameClaimManualControl(context.access.scope.device, request);
+    if (receipt !== null && !this.#closed) {
+      const row = jsonObject(receipt);
+      if (row.request === request && typeof row.expiresAt === 'string' && typeof row.serverNow === 'string') {
+        const remaining = Math.floor(Date.parse(row.expiresAt) - Date.parse(row.serverNow) - (performance.now() - started) - 1000);
+        if (remaining >= 1500) expires = Date.now() + Math.min(18000, remaining);
+      }
+    }
+    await context.bridge.decideManual(request, expires);
+  }
+
+  async #deliverControl(context: Context) {
+    const device = context.access.scope.device;
+    const started = performance.now();
+    const receipt = await context.api.dreameRunningControl(device, 'take');
+    if (receipt === null || this.#closed) return;
+    const { request, action, run, epoch, stage, expiresAt, serverNow } = jsonObject(receipt);
+    if (!isUuid(request) || !isUuid(run) || (action !== 'pause' && action !== 'resume') || typeof epoch !== 'number' ||
+        typeof stage !== 'number' || typeof expiresAt !== 'string' || typeof serverNow !== 'string') return;
+    const budget = Math.floor(Date.parse(expiresAt) - Date.parse(serverNow) - (performance.now() - started) - 500);
+    if (!Number.isFinite(budget) || budget < 1500) return;
+    let outcome = 'unknown';
+    try {
+      const result = jsonObject(await context.bridge.remoteControl({ request, action, run, epoch, stage,
+        expires: Date.now() + budget }));
+      if (result.status === 'verified') outcome = 'verified';
+    } catch {
+      // A failed response cannot justify sending another pause or resume.
+    }
+    await context.api.dreameRunningControl(device, 'finish', request, outcome);
   }
 
   async #pulse(context: Context) {
@@ -547,7 +608,7 @@ export class DreameHistoryWorker {
     try { return await work; } finally { this.#work = null; }
   }
 
-  async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat, this.#operator]); }
+  async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat, this.#operator, this.#manual, this.#remoteControl]); }
 }
 
 type Pending = { id: string; shortcut: string; executor: string; scope: DreameScope; total: number; checkpoint: Envelope };

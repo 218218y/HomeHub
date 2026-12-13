@@ -16,6 +16,8 @@ declare
     cancelled_job uuid := gen_random_uuid();
     restore_job uuid := gen_random_uuid();
     unstarted_job uuid := gen_random_uuid();
+    manual_request uuid := gen_random_uuid();
+    pause_request uuid := gen_random_uuid();
     envelope jsonb := jsonb_build_object('v',1,'keyId',repeat('A',43),'nonce',repeat('B',16),'tag',repeat('A',22),'ciphertext','abcd');
     snapshot jsonb := jsonb_set(envelope,'{ciphertext}','"efgh"');
     step jsonb;
@@ -37,7 +39,20 @@ begin
     perform public.homehub_dreame_history_bind(h,1,device,b,'executor');
     perform public.homehub_dreame_history_bind(h,1,device,c,'executor');
     perform test.actor(a_user::text);
+    step := public.homehub_dreame_claim_manual_control(h,1,device,manual_request);
+    perform test.check(step->>'request'=manual_request::text,'a controller may directly control an idle device');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,null,null,1,%L,%L,null,null,null,null)',
+        h,device,job,'prepare',envelope,b),'PT409');
+    perform test.actor(c_user::text);
+    step := public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid());
+    perform test.check(step is null,'another computer cannot acquire manual control during the lease');
+    reset role;
+    update homehub_private.dreame_manual_control set expires_at=clock_timestamp()-interval '1 second' where request=manual_request;
+    set local role authenticated;
+    perform test.actor(a_user::text);
     perform public.homehub_dreame_history_run_v2(h,1,device,job,'prepare',null,null,1,envelope,b,null,null,null,null);
+    step := public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid());
+    perform test.check(step is null,'manual commands cannot bypass a queued coordinated run');
     step := public.homehub_dreame_history_run_v2(h,1,device,job,'prepare',null,null,1,envelope,b,null,null,null,null);
     perform test.check(step->>'runId'=job::text and step->>'version'='1','enqueue retry preserves the exact run');
     perform test.denied(format('select public.homehub_dreame_history_run(%L,1,%L,%L,%L,null,null,1,%L,%L,null,null)',
@@ -120,6 +135,23 @@ begin
     step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'begin',2,2,null,null,null,null,null,c_engine,null);
     permit := (step->>'permit')::uuid;
     perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'checkpoint',2,3,null,null,null,permit,null,c_engine,snapshot);
+    perform test.actor(a_user::text);
+    step := public.homehub_dreame_running_control(h,1,device,pause_request,'enqueue','pause');
+    perform test.check(step='"queued"'::jsonb,'controller queues pause during the shared stage');
+    perform test.actor(b_user::text);
+    step := public.homehub_dreame_running_control(h,1,device,null,'take',null);
+    perform test.check(step is null,'the standby cannot send the current stage control');
+    perform test.actor(c_user::text);
+    step := public.homehub_dreame_running_control(h,1,device,null,'take',null);
+    perform test.check(step->>'request'=pause_request::text and step->>'action'='pause' and step->>'epoch'='2',
+        'the live owner receives the pause for exactly this stage');
+    step := public.homehub_dreame_running_control(h,1,device,null,'take',null);
+    perform test.check(step is null,'a command with a lost response cannot be delivered again');
+    perform public.homehub_dreame_running_control(h,1,device,pause_request,'finish','verified');
+    perform test.actor(a_user::text);
+    step := public.homehub_dreame_running_control(h,1,device,pause_request,'enqueue','pause');
+    perform test.check(step='"verified"'::jsonb,'the controller sees the executor receipt');
+    perform test.actor(c_user::text);
     perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'observe_completion',2,3,null,null,null,permit,completion,c_engine,null);
     reset role;
     update homehub_private.dreame_lan_runs set lease_until=clock_timestamp()-interval '1 second' where run_id=restore_job;
