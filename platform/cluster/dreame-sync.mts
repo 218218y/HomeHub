@@ -11,6 +11,7 @@ const validInteger = (value: unknown, min: number, max = Number.MAX_SAFE_INTEGER
 const hexDigest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 
 export type DreameScope = { origin: string; home: string; device: string; floor: string };
+export type DreameCollection = 'exclusions' | 'passes';
 type Envelope = { v: 1; keyId: string; nonce: string; tag: string; ciphertext: string };
 export type DreameRow = { id: string; revision: number; value: Envelope };
 export type DreameMutation = { id: string; mutationId: string; expectedRevision: number; value: Envelope | null };
@@ -23,6 +24,16 @@ export function dreameScope(origin: unknown, home: unknown, device: unknown, flo
   if (!isUuid(home) || !isUuid(device) || typeof floor !== 'string' || !/^(0|-?[1-9]\d{0,18})$/.test(floor) ||
       BigInt.asIntN(64, BigInt(floor)) !== BigInt(floor)) throw new Error('Invalid Dreame shortcut scope');
   return { origin: dreameOrigin(origin), home, device, floor };
+}
+
+// A stable namespace in the existing encrypted store keeps format-1 presets
+// invisible to legacy replicas and gives this collection its own quota and grant.
+export function dreamePassScope(scope: DreameScope): DreameScope {
+  const bytes = createHash('sha256').update('HomeHub Dreame regular presets v1\0').update(scope.device).digest().subarray(0, 16);
+  bytes[6] = ((bytes[6] ?? 0) & 15) | 128;
+  bytes[8] = ((bytes[8] ?? 0) & 63) | 128;
+  const h = bytes.toString('hex');
+  return { ...scope, device: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}` };
 }
 
 function encoded(value: unknown, min: number, max = min): value is string {
@@ -74,6 +85,34 @@ export function dreameShortcut(input: unknown, id: string) {
   return saved;
 }
 
+export function dreamePassPreset(input: unknown, id: string) {
+  const plan = document(input, ['format', 'id', 'name', 'mode', 'sweepPasses', 'mopPasses', 'mapRevision', 'target']);
+  const { name, mode, sweepPasses, mopPasses, mapRevision } = plan;
+  const target = jsonObject(plan.target);
+  if (plan.format !== 1 || plan.id !== id || id === '00000000-0000-0000-0000-000000000000' ||
+      typeof name !== 'string' || !name || name !== name.trim() || [...name].length > 40 || /\p{Cc}/u.test(name) ||
+      (mode !== 'both' && mode !== 'sweepThenMop') || !validInteger(sweepPasses, 1, 3) || !validInteger(mopPasses, 1, 3) ||
+      typeof mapRevision !== 'string' || !mapRevision || Buffer.byteLength(mapRevision) > 80) {
+    throw new Error('Invalid Dreame pass preset');
+  }
+  if (target.scope === 'all') document(target, ['scope']);
+  else if (target.scope === 'rooms') {
+    document(target, ['scope', 'rooms']);
+    const { rooms } = target;
+    if (!Array.isArray(rooms) || !rooms.length || rooms.length > 63 || new Set(rooms).size !== rooms.length ||
+        !rooms.every(room => validInteger(room, 1, 63))) throw new Error('Invalid Dreame preset rooms');
+  } else if (target.scope === 'zone') {
+    document(target, ['scope', 'zones']);
+    const { zones } = target;
+    if (!Array.isArray(zones) || !zones.length || zones.length > 4 || zones.some(zone =>
+      !Array.isArray(zone) || zone.length !== 4 || !zone.every(coordinate =>
+        typeof coordinate === 'number' && Number.isFinite(coordinate) && Math.abs(coordinate) < 100000) ||
+        zone[0] >= zone[2] || zone[1] >= zone[3]) ||
+        new Set(zones.map(zone => JSON.stringify(zone))).size !== zones.length) throw new Error('Invalid Dreame preset zones');
+  } else throw new Error('Invalid Dreame preset selection');
+  return plan;
+}
+
 function scopeData(scope: DreameScope, id?: string): Buffer {
   return Buffer.from(JSON.stringify(['HomeHub Dreame Shortcut v1', scope.origin, scope.home, scope.device, scope.floor, id ?? null]));
 }
@@ -82,8 +121,8 @@ function keyIdentifier(scope: DreameScope, key: Buffer): string {
   return createHmac('sha256', key).update(scopeData(scope)).digest('base64url');
 }
 
-export function sealDreame(scope: DreameScope, id: string, value: unknown, key: Buffer): Envelope {
-  const saved = dreameShortcut(value, id);
+export function sealDreame(scope: DreameScope, id: string, value: unknown, key: Buffer, collection: DreameCollection = 'exclusions'): Envelope {
+  const saved = collection === 'passes' ? dreamePassPreset(value, id) : dreameShortcut(value, id);
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
   cipher.setAAD(scopeData(scope, id));
@@ -96,7 +135,7 @@ export function sealDreame(scope: DreameScope, id: string, value: unknown, key: 
   } finally { input.fill(0); }
 }
 
-export function openDreame(scope: DreameScope, id: string, encrypted: Envelope, key: Buffer) {
+export function openDreame(scope: DreameScope, id: string, encrypted: Envelope, key: Buffer, collection: DreameCollection = 'exclusions') {
   if (encrypted.keyId !== keyIdentifier(scope, key)) throw new Error('Dreame sync key does not match this floor');
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(encrypted.nonce, 'base64url'), { authTagLength: 16 });
   decipher.setAAD(scopeData(scope, id));
@@ -105,7 +144,10 @@ export function openDreame(scope: DreameScope, id: string, encrypted: Envelope, 
   try {
     const last = decipher.final();
     const plaintext = Buffer.concat([first, last]);
-    try { return dreameShortcut(JSON.parse(plaintext.toString('utf8')), id); }
+    try {
+      const plan: unknown = JSON.parse(plaintext.toString('utf8'));
+      return collection === 'passes' ? dreamePassPreset(plan, id) : dreameShortcut(plan, id);
+    }
     finally { last.fill(0); plaintext.fill(0); }
   } catch {
     throw new Error('Dreame shortcut failed authentication or validation');

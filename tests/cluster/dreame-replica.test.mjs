@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { reconcileDreame } from '../../platform/cluster/dreame-replica.mts';
-import { dreameScope } from '../../platform/cluster/dreame-sync.mts';
+import { dreamePassScope, dreameScope, openDreame, sealDreame } from '../../platform/cluster/dreame-sync.mts';
 import { testWorkspace } from '../workspace.mjs';
 
 test('Dreame replicas converge after disconnects and lost mutation receipts and preserve competing edits', async t => {
@@ -89,4 +89,35 @@ test('Dreame replicas converge after disconnects and lost mutation receipts and 
   await tick(a, source);
   await tick(b, follower, false);
   assert.deepEqual(follower.plans, []);
+});
+
+test('Dreame pass presets preserve asymmetric passes and stay isolated from exclusion shortcuts', async t => {
+  const folder = await testWorkspace(t, 'dreame-pass-replica');
+  const scope = dreameScope('production', randomUUID(), randomUUID(), '5');
+  const passScope = dreamePassScope(scope);
+  assert.notEqual(passScope.device, scope.device);
+  assert.deepEqual(dreamePassScope(scope), passScope);
+  const key = randomBytes(32);
+  const id = randomUUID();
+  const value = { format: 1, id, name: 'Kitchen only', mode: 'sweepThenMop', sweepPasses: 1,
+    mopPasses: 3, mapRevision: 'revision-floor-5', target: { scope: 'rooms', rooms: [6, 1] } };
+  const encrypted = sealDreame(passScope, id, value, key, 'passes');
+  assert.throws(() => openDreame(scope, id, encrypted, key, 'passes'), /does not match/);
+  assert.throws(() => openDreame(passScope, id, encrypted, key), /failed authentication or validation/);
+  assert.throws(() => sealDreame(passScope, id, { ...value, mopPasses: 4 }, key, 'passes'), /Invalid Dreame pass preset/);
+  let plans = [];
+  const local = {
+    generation: 'cd'.repeat(16), async read() { return plans; },
+    async replace(expected, desired) { assert.deepEqual(expected, plans); plans = desired; },
+  };
+  const cloud = {
+    async readDreameShortcuts(scope) {
+      assert.deepEqual(scope, passScope);
+      return { cursor: 1, head: 1, items: [{ id, revision: 1, value: encrypted }] };
+    },
+    async mutateDreameShortcut() { assert.fail('A follower must not publish preset changes'); },
+  };
+  assert.equal((await reconcileDreame(folder, passScope, key, cloud, local, false, 'passes')).count, 1);
+  assert.deepEqual(plans, [value]);
+  assert.ok(!(await readFile(join(folder, 'cloud.json'), 'utf8')).includes(value.name));
 });

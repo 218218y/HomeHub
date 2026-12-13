@@ -7,8 +7,8 @@ import { protect } from '../dpapi.mts';
 import { boundedJson, isUuid, jsonObject } from './control-plane.mts';
 import type { ControlPlane } from './control-plane.mts';
 import { dreameCloudSnapshot, dreameEnvelope, dreameKey, dreameReceipt, dreameRows, dreameScope,
-  dreameShortcut, openDreame, sealDreame } from './dreame-sync.mts';
-import type { DreameMutation, DreameRow, DreameScope } from './dreame-sync.mts';
+  dreamePassPreset, dreamePassScope, dreameShortcut, openDreame, sealDreame } from './dreame-sync.mts';
+import type { DreameCollection, DreameMutation, DreameRow, DreameScope } from './dreame-sync.mts';
 
 type Plan = Record<string, unknown>;
 type Local = { generation: string; read(): Promise<unknown>; replace(expected: Plan[], desired: Plan[]): Promise<void> };
@@ -19,13 +19,14 @@ type Projection = { base: DreameRow[]; pending: Pending | null; rejected: Record
 
 class ProjectionConflict extends Error {}
 
-function localPlans(input: unknown) {
+function localPlans(input: unknown, collection: DreameCollection) {
   if (!Array.isArray(input) || input.length > 12) throw new Error('Invalid local Dreame plans');
   const ids = new Set<string>();
   return input.map(item => {
     const plan = jsonObject(item);
     if (!isUuid(plan.id) || ids.has(plan.id) || (plan.format !== 1 && plan.format !== 2)) throw new Error('Invalid local Dreame shortcut');
-    if (plan.format === 2) dreameShortcut(plan, plan.id);
+    if (collection === 'passes') dreamePassPreset(plan, plan.id);
+    else if (plan.format === 2) dreameShortcut(plan, plan.id);
     ids.add(plan.id);
     return plan as Plan & { id: string };
   });
@@ -55,8 +56,10 @@ function binding(value: unknown): Binding {
   return { scope: dreameScope(origin, home, device, floor), localDevice, publish };
 }
 
-export function dreameReplicaEndpoint(port: number, token: string, generation: string, device: string, floor: string): Local {
-  const url = `http://127.0.0.1:${port}/internal/dreame/replica/${device}/${floor}`;
+export function dreameReplicaEndpoint(port: number, token: string, generation: string, device: string, floor: string,
+  collection: DreameCollection = 'exclusions'): Local {
+  const path = collection === 'passes' ? 'pass-presets' : 'replica';
+  const url = `http://127.0.0.1:${port}/internal/dreame/${path}/${device}/${floor}`;
   const options = () => ({ headers: { 'x-homehub-replica': token, 'content-type': 'application/json' },
     cache: 'no-store' as const, redirect: 'error' as const, signal: AbortSignal.timeout(4000) });
   return {
@@ -77,14 +80,14 @@ export function dreameReplicaEndpoint(port: number, token: string, generation: s
 }
 
 export async function reconcileDreame(folder: string, scope: DreameScope, key: Buffer, cloud: Cloud,
-  local: Local | null, mayPublish: boolean) {
+  local: Local | null, mayPublish: boolean, collection: DreameCollection = 'exclusions') {
   const cached = await optional(join(folder, 'cloud.json'), undefined);
   const remote = dreameCloudSnapshot(await cloud.readDreameShortcuts(scope, null));
   const before = cached === undefined ? undefined : dreameCloudSnapshot(cached);
   if (before && (before.cursor > remote.cursor || before.cursor === remote.cursor && !isDeepStrictEqual(before, remote))) {
     throw new Error('Dreame cloud shortcut revision regressed or changed');
   }
-  const confirmed = new Map(remote.items.map(row => [row.id, { row, plan: openDreame(scope, row.id, row.value, key) }]));
+  const confirmed = new Map(remote.items.map(row => [row.id, { row, plan: openDreame(scope, row.id, row.value, key, collection) }]));
   if (remote.cursor !== before?.cursor) {
     await write(join(folder, 'cloud.json'), { ...remote, head: remote.cursor });
   }
@@ -93,13 +96,13 @@ export async function reconcileDreame(folder: string, scope: DreameScope, key: B
   if (!/^[a-f0-9]{32}$/.test(local.generation)) throw new Error('Invalid Dreame data generation');
   const path = join(folder, `projection-${local.generation}.json`);
   const state = decodeProjection(await optional(path, undefined));
-  const current = localPlans(await local.read());
+  const current = localPlans(await local.read(), collection);
   const proposed = new Map<string, Plan>(current.map(item => [item.id, item]));
   const base = new Map(state.base.map(row => [row.id, row]));
   const changed = new Set<string>();
   if (state.pending && mayPublish) {
     const pending = state.pending;
-    if (pending.value) openDreame(scope, pending.id, pending.value, key);
+    if (pending.value) openDreame(scope, pending.id, pending.value, key, collection);
     const receipt = dreameReceipt(await cloud.mutateDreameShortcut(scope, pending));
     if (receipt.status === 'conflict') state.rejected[pending.id] = pending.fingerprint;
     else {
@@ -120,8 +123,8 @@ export async function reconcileDreame(folder: string, scope: DreameScope, key: B
     const currentPlan = proposed.get(id);
     const remoteItem = confirmed.get(id);
     const last = base.get(id);
-    const lastPlan = last && openDreame(scope, id, last.value, key);
-    if (currentPlan?.format === 1) {
+    const lastPlan = last && openDreame(scope, id, last.value, key, collection);
+    if (collection === 'exclusions' && currentPlan?.format === 1) {
       if (remoteItem || last) changed.add(id);
       continue;
     }
@@ -145,7 +148,7 @@ export async function reconcileDreame(folder: string, scope: DreameScope, key: B
     const fingerprint = createHash('sha256').update(JSON.stringify([expectedRevision, currentPlan ?? null])).digest('hex');
     if (state.rejected[id] === fingerprint) changed.add(id);
     else pending ??= { id, mutationId: randomUUID(), expectedRevision,
-      value: currentPlan ? sealDreame(scope, id, currentPlan, key) : null, fingerprint };
+      value: currentPlan ? sealDreame(scope, id, currentPlan, key, collection) : null, fingerprint };
   }
   const desired = [...proposed.values()];
   if (!isDeepStrictEqual(desired, current)) await local.replace(current, desired);
@@ -166,11 +169,13 @@ export class DreameReplica {
   #binding: Binding | null = null;
   #key: Buffer | null = null;
   #result: Awaited<ReturnType<typeof reconcileDreame>> | null = null;
+  #passResult: Awaited<ReturnType<typeof reconcileDreame>> | null = null;
+  #passState = 'disabled';
   #state = 'disabled';
 
   constructor(path: string) { this.#root = path; }
 
-  status() { return { state: this.#state, ...this.#result }; }
+  status() { return { state: this.#state, ...this.#result, passes: { state: this.#passState, ...this.#passResult } }; }
 
   async load() {
     try {
@@ -209,28 +214,38 @@ export class DreameReplica {
     try { await work; } finally { this.#work = null; }
   }
 
-  tick(context: (scope: DreameScope) => Cloud | null, local: (device: string, floor: string) => Local | null) {
+  tick(context: (scope: DreameScope) => Cloud | null, local: (device: string, floor: string, collection: DreameCollection) => Local | null) {
     const selected = this.#binding;
     const key = this.#key;
     if (!selected || !key || this.#closed || this.#work || performance.now() < this.#next) return;
     const cloud = context(selected.scope);
-    if (!cloud) { this.#state = 'waitingForApprovalOrConnection'; return; }
+    if (!cloud) { this.#state = this.#passState = 'waitingForApprovalOrConnection'; return; }
     const identity = createHash('sha256').update(JSON.stringify(selected)).digest('hex');
     const folder = join(this.#root, identity);
-    this.#work = (async () => {
+    const sync = async (collection: DreameCollection) => {
       try {
-        await fs.mkdir(folder, { recursive: true });
-        this.#result = await reconcileDreame(folder, selected.scope, key, cloud,
-          local(selected.localDevice, selected.scope.floor), selected.publish);
-        this.#state = this.#result.conflicts.length ? 'conflict' : this.#result.pending ? 'pending' : 'synced';
+        const directory = collection === 'passes' ? join(folder, 'passes') : folder;
+        const scope = collection === 'passes' ? dreamePassScope(selected.scope) : selected.scope;
+        await fs.mkdir(directory, { recursive: true });
+        const result = await reconcileDreame(directory, scope, key, cloud,
+          local(selected.localDevice, selected.scope.floor, collection), selected.publish, collection);
+        const state = result.conflicts.length ? 'conflict' : result.pending ? 'pending' : 'synced';
+        return { state, result };
       } catch (error) {
-        this.#state = error instanceof ProjectionConflict ? 'localConflict' :
+        const state = error instanceof ProjectionConflict ? 'localConflict' :
           error instanceof Error && 'status' in error && error.status === 403 ? 'writeDenied' : 'retrying';
-      } finally {
-        this.#work = null;
-        this.#next = performance.now() + (this.#state === 'retrying' || this.#state === 'writeDenied' ? 15000 : 5000);
+        return { state, result: null };
       }
-    })();
+    };
+    this.#work = Promise.all([sync('exclusions'), sync('passes')]).then(([exclusions, passes]) => {
+      this.#state = exclusions.state;
+      this.#result = exclusions.result ?? this.#result;
+      this.#passState = passes.state;
+      this.#passResult = passes.result ?? this.#passResult;
+    }).finally(() => {
+      this.#work = null;
+      this.#next = performance.now() + (this.#state === 'retrying' || this.#state === 'writeDenied' ? 15000 : 5000);
+    });
     return this.#work;
   }
 

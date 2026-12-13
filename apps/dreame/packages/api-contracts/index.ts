@@ -20,6 +20,9 @@ export type RoomProfile = RoomProfileValues & { roomId: number; routes: number[]
 export type RoomProfilesReport = { profileRevision?: string; waterMin?: number; waterMax?: number; profiles: RoomProfile[] };
 export type GeniusLevel = 'off' | 'routine' | 'deep';
 export type GeniusMode = 'both' | 'sweepThenMop';
+export type PassTarget = { scope: 'all' } | { scope: 'rooms'; rooms: number[] } | { scope: 'zone'; zones: Bounds[] };
+export type PassPreset = { format: 1; id: string; name: string; mode: GeniusMode; sweepPasses: 1 | 2 | 3; mopPasses: 1 | 2 | 3;
+  mapRevision: string; target: PassTarget };
 export type MapData = {
   id: string; name: string; revision?: string; rotation: number; bounds: Bounds; rooms: Room[];
   contentBounds?: Bounds; gridSize?: number;

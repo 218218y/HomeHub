@@ -8,7 +8,7 @@ import {
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt,
+import type { Bounds, Command, History, HistoryMap, MapEdit, PassPreset, Receipt,
   StationAction } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
@@ -43,6 +43,7 @@ import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
 import { RoomShortcuts } from './RoomShortcuts';
 import { IndependentPasses } from './IndependentPasses';
+import { PassPresets } from './PassPresets';
 import { directIndependentCommand } from './cleaningPassPlan';
 import type { PassCount } from './cleaningPassPlan';
 import { resolvedTheme, subscribePresentation } from '../../../../../shared/ui/react/presentation';
@@ -400,6 +401,20 @@ export function App() {
   const genius = snapshot.cleanGenius;
   const geniusActive = Boolean(genius && genius.level !== 'off');
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
+  const presetDraft: Omit<PassPreset, 'id' | 'name'> | undefined = readyScope && !geniusActive &&
+    (snapshot.mode === 'both' || snapshot.mode === 'sweepThenMop') ? {
+      format: 1, mode: snapshot.mode, sweepPasses, mopPasses, mapRevision: revision,
+      target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope },
+    } : undefined;
+  function loadPassPreset(preset: PassPreset) {
+    if (!inactive || disabled || geniusActive || preset.mode !== snapshot.mode ||
+        preset.mapRevision !== revision || !mapCurrent || !onActiveMap || mapIsStale) return;
+    selectScope(preset.target.scope);
+    if (preset.target.scope === 'rooms') setRooms(preset.target.rooms);
+    if (preset.target.scope === 'zone') setZones(preset.target.zones);
+    setSweepPasses(preset.sweepPasses);
+    setMopPasses(preset.mopPasses);
+  }
   const directPassCommand = independent && (demo || snapshot.independentNativePassGuard === true) && mapCurrent && onActiveMap && !mapIsStale ? directIndependentCommand({
     scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
@@ -682,6 +697,9 @@ export function App() {
                         map={mapCurrent && onActiveMap && !mapIsStale ? map : undefined} geniusActive={geniusActive}
                         canStart={inactive && !disabled && readyScope} editable={inactive && !disabled} direct={Boolean(directPassCommand)} sweep={sweepPasses} mop={mopPasses}
                         setSweep={setSweepPasses} setMop={setMopPasses} useRooms={ids => { selectScope('rooms'); setRooms(ids); }} run={command} t={t}/>}
+                      {independent && !demo && onActiveMap && mapCurrent && !mapIsStale && deviceId && csrf && revision &&
+                        <PassPresets key={`${deviceId}:${mapId}:${revision}`} device={deviceId} floor={mapId} revision={revision}
+                          csrf={csrf} mode={snapshot.mode} draft={presetDraft} disabled={disabled || !inactive || geniusActive} load={loadPassPreset} t={t}/>}
                     </section>}
                   </div>
                   {(displayedScope === 'all' || (scopeLocked && geniusActive)) && genius && <>

@@ -829,6 +829,9 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .independent-native { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 9px; min-width: 0; }
 .independent-native-picker { display: flex; align-items: end; gap: 6px; }
 .independent-native-picker label { flex: 1; display: grid; gap: 4px; min-width: 0; font-size: .84rem; }
+.pass-presets > label { display: grid; gap: 4px; font-size: .84rem; }
+.pass-presets input { min-width: 0; width: 100%; }
+.pass-presets > strong { display: flex; align-items: center; gap: 5px; }
 .independent-match, .independent-lan-note { font-size: .82rem; margin: 0; line-height: 1.5; }
 .independent-lan-note { border-top: 1px solid var(--line); padding-top: 8px; color: var(--muted); }
 .independent-passes .native-shortcut-stages { margin: 0; }

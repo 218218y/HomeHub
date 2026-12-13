@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Bounds, Command, Point, Snapshot } from '../packages/api-contracts';
+import type { Bounds, Command, PassPreset, Point, Snapshot } from '../packages/api-contracts';
 import { emptySnapshot } from '../packages/api-contracts';
 import { mapTransform, orderedBounds } from '../packages/map-renderer/transform';
 import { demoMaps } from '../apps/web/src/demo';
@@ -1164,4 +1164,44 @@ test('independent passes preview does not silently start an unsupported sequence
   await expect(vacuum).toHaveCount(0);
   await expect(mop).toHaveCount(0);
   await expect(start).toBeEnabled();
+});
+
+test('saving and loading an asymmetric regular plan leaves the robot untouched', async ({ page }) => {
+  const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
+  const floor = { ...demoMaps.main, id: '5', revision: 'preset-map' };
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'sweepThenMop',
+    modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
+    maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
+    live: { id: floor.id, activeRooms: [] },
+    freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() } };
+  const saved: PassPreset[] = [];
+  const robotCommands: unknown[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/maps/5?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
+  await page.route('**/api/v1/devices/*/maps/5/pass-presets', route => {
+    if (route.request().method() === 'POST') saved.push(route.request().postDataJSON().preset);
+    return route.fulfill({ json: saved });
+  });
+  await page.route('**/api/v1/commands', route => {
+    robotCommands.push(route.request().postDataJSON());
+    return route.fulfill({ status: 500 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
+  const passes = page.getByRole('combobox', { name: 'סבבי שטיפה', exact: true });
+  const panel = page.getByRole('region', { name: 'תוכניות שמורות', exact: true });
+  await passes.selectOption('3');
+  await panel.getByRole('textbox', { name: 'שם התוכנית' }).fill('שאיבה ואז שטיפה');
+  await panel.getByRole('button', { name: 'שמירת תוכנית' }).click();
+  await expect(panel.getByRole('status')).toHaveText('התוכנית נשמרה במחשב.');
+  expect(saved).toMatchObject([{ mode: 'sweepThenMop', sweepPasses: 1, mopPasses: 3, target: { scope: 'all' } }]);
+  await passes.selectOption('2');
+  await panel.getByRole('button', { name: 'טעינת בחירה' }).click();
+  await expect(passes).toHaveValue('3');
+  await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeDisabled();
+  expect(robotCommands).toEqual([]);
 });

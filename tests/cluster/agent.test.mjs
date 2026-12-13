@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { ControlPlane, projectOrigin } from '../../platform/cluster/control-plane.mts';
 import { nodeIdentity } from '../../platform/cluster/identity.mts';
 import { NodeAuth } from '../../platform/cluster/node-auth.mts';
+import { projectRequest } from '../../platform/cluster/project-transport.mts';
 import { testCertificate } from '../tls-fixture.mjs';
 
 const home = randomUUID();
@@ -115,6 +116,38 @@ test('pairing has a fixed RPC contract, rejects mismatched responses and never f
   await assert.rejects(api.contact(nodeId), /contact receipt/);
   await assert.rejects(api.approve(proof));
   assert.equal(requests.length, 4);
+});
+
+test('Windows retries an HTTPS issuer failure with system trust before sending a Supabase request', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const workspace = await fs.mkdtemp(join(tmpdir(), 'homehub-project-tls-'));
+  const hostname = 'abcdefghijklmnopqrst.supabase.co';
+  const origin = `https://${hostname}`;
+  t.after(() => fs.rm(workspace, { recursive: true, force: true }));
+  const cert = await testCertificate(workspace, `DNS:${hostname}`);
+  let requests = 0;
+  const server = https.createServer({ key: await fs.readFile(join(workspace, 'lan-key.pem')), cert }, (req, res) => {
+    requests++;
+    assert.equal(req.headers.apikey, publishableKey);
+    res.end('{"healthy":true}');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  let code = 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY';
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('fetch failed', { cause: { code } }); });
+  const native = https.request;
+  t.mock.method(https, 'request', (url, options, callback) => {
+    assert.equal(options.rejectUnauthorized, true);
+    assert.ok(Array.isArray(options.ca));
+    return native(url, { ...options, hostname: '127.0.0.1', port: server.address().port, servername: hostname, ca: cert }, callback);
+  });
+  const request = () => projectRequest(origin, '/auth/v1/health', { method: 'GET', headers: { apikey: publishableKey } });
+  assert.deepEqual(await (await request()).json(), { healthy: true });
+  assert.equal(requests, 1);
+  code = 'ECONNRESET';
+  await assert.rejects(request(), /fetch failed/);
+  assert.equal(requests, 1);
 });
 
 test('Windows persists one DPAPI identity across concurrent starts and binds it to the project and home', {
