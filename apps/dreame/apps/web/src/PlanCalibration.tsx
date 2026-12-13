@@ -52,7 +52,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const [notice, setNotice] = useState<TextKey>();
   const [draftRevision, setDraftRevision] = useState(map.revision);
   const held = runPhase === 'held';
-  const active = !runPhase || !['idle', 'completed', 'interrupted', 'held'].includes(runPhase);
+  const active = snapshot.exclusionBusy === true || !runPhase || !['idle', 'completed', 'interrupted', 'held'].includes(runPhase);
   // Do not send the new settings to an older bridge which cannot manage them.
   const compatible = runState?.restriction !== undefined;
   const unavailable = busy || !compatible || active || !mapReady || saved === undefined;
@@ -93,7 +93,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [runEndpoint]);
+  }, [runEndpoint, snapshot.exclusionBusy]);
   useEffect(() => { setPreview(undefined); setReviewed(false); setDrawing(false); }, [map.revision]);
 
   function clearMark() { setBounds(undefined); setDrawing(false); resetReview(); }

@@ -46,6 +46,7 @@ pub(super) async fn run_worker(
     app.update(epoch, |live| {
         live.robot = Some(robot.clone());
         live.snapshot["device"] = device(id, &robot.cloud_link().device);
+        live.snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
         if live.snapshot["connection"] == "connecting" {
             live.snapshot["connection"] = json!("stale");
         }
@@ -115,12 +116,16 @@ pub(super) async fn run_worker(
         cleaning_job = current_job;
         tokio::select! {
             _ = freshness_tick.tick() => {
-                app.update(epoch, update_freshness);
+                app.update(epoch, |live| {
+                    update_freshness(live);
+                    live.snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+                });
                 crate::exclusion_run::recover_if_needed(app, id, epoch, &robot);
             }
             Ok(()) = requested_maps.changed() => {
                 map_refresh_pending = true;
                 maps_tick.reset_immediately();
+                refresh_tick.reset_immediately();
             }
             _ = maps_tick.tick() => {
                 if pending_map.as_ref().is_none_or(|job| job.0.is_finished()) {

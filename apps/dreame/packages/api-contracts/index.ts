@@ -93,6 +93,7 @@ export type Snapshot = {
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string | null; navigationMap?: string | null; live?: MapLive;
   station: StationAction[]; stationAfterCancel?: StationAction[];
+  exclusionBusy?: boolean;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;

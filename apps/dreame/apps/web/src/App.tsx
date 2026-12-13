@@ -179,6 +179,7 @@ export function App() {
     (geometryTime !== undefined && clock - geometryTime > 240_000) ||
     (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
+  const exclusionBusy = !demo && snapshot.exclusionBusy === true;
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
     && (snapshot.connection === 'online' || snapshot.connection === 'stale');
@@ -307,7 +308,7 @@ export function App() {
   }
   async function command(data: Command, interrupt = false): Promise<Receipt | undefined> {
     const stop = data.kind === 'stop';
-    if (!(stop ? canStop : canControl) || stopInProgress.current || (commandInProgress.current && !stop)) return;
+    if (!(stop ? canStop : canControl && !exclusionBusy) || stopInProgress.current || (commandInProgress.current && !stop)) return;
     setNotice(stop ? 'stopRequested' : undefined);
     const id = crypto.randomUUID();
     if (demo) {
@@ -366,7 +367,7 @@ export function App() {
     }
   }
   async function saveMapEdit(edit: MapEdit): Promise<Receipt | undefined> {
-    if (!map || !mapCurrent || !onActiveMap || !inactive || !canControl || pending || mapIsStale) return;
+    if (!map || !mapCurrent || !onActiveMap || !inactive || !canControl || exclusionBusy || pending || mapIsStale) return;
     if (demo) {
       setDemoGeometry(current => ({ ...current, [mapId]: editDemoMap(current[mapId], edit) }));
       setNotice('editSaved');
@@ -388,7 +389,7 @@ export function App() {
   const geniusActive = Boolean(genius && genius.level !== 'off');
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
   const canStart = Boolean(jobAction) || (!scopeLocked && (inactive || canCancel) && readyScope);
-  const disabled = pending || stopping || !canControl;
+  const disabled = pending || stopping || exclusionBusy || !canControl;
   const settingsDisabled = disabled || (!inactive && !canCancel);
   const stopPending = !canStop || stopping;
   const scopeNeedsStop = scopeLocked || (demo && Boolean(jobAction));
@@ -452,7 +453,7 @@ export function App() {
     {canReplaceJob && <button type="button" className="secondary-button" disabled={disabled || !readyScope}
       onClick={startNew}><Play size={15} aria-hidden="true"/>{t('startNew')}</button>}
   </div>;
-  const cancelButton = (canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
+  const cancelButton = (exclusionBusy || canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
     disabled={stopPending} onClick={() => requestChange({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>;
   const scopeStatus = phase === 'stationBusy' && snapshot.stationStatus && snapshot.stationStatus !== 'stationIdle'
     ? t(snapshot.stationStatus as TextKey) : t(phase);
@@ -484,7 +485,7 @@ export function App() {
   const drivePositionFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
   const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
   const driveControl = !demo && deviceId && csrf && <ManualDrive key={deviceId} device={deviceId} csrf={csrf}
-    online={connection === 'online' && !streamLost} lang={lang} host={driveHost}
+    online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} host={driveHost}
     targetMap={driveTarget}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}
@@ -534,7 +535,7 @@ export function App() {
       <div className="shortcut-vacuum-actions">
         <button className="primary-button" disabled={disabled || (!jobAction && !inactive)} onClick={() => void command({ kind: jobAction ?? 'start' })}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
         <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
-        {canCancel && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
+        {(exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
       </div>
     </ShortcutCard>;
   }
@@ -566,6 +567,7 @@ export function App() {
     <main>
       <header className="mobile-brand">{brand}{themeButton}</header>
       <div className="content" data-page={page}>
+        {exclusionBusy && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
             style={controlsWidth ? { '--controls-width': `${controlsWidth}px` } as CSSProperties : undefined}>
@@ -591,7 +593,7 @@ export function App() {
               </div>}
               connect={(!realState.device || demo || needsLogin) && <button className="secondary-button connect-button" onClick={openConnection}>
                 <LogIn size={15}/>{t(connectionAction)}</button>}
-              canEdit={!!map && mapCurrent && onActiveMap && canControl && !mapIsStale && !scopeLocked} canSave={mapCurrent && inactive && !disabled && !mapIsStale} saveEdit={saveMapEdit}/>
+              canEdit={!!map && mapCurrent && onActiveMap && canControl && !exclusionBusy && !mapIsStale && !scopeLocked} canSave={mapCurrent && inactive && !disabled && !mapIsStale} saveEdit={saveMapEdit}/>
             {!collapsed && <DashboardResize width={controlsWidth} change={setControlsWidth} t={t}/>}
             {collapsed ? <div className="panel compact-controls">
               <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
@@ -640,7 +642,7 @@ export function App() {
                   {!demo && deviceId && onActiveMap && map && csrf &&
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
-                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && canControl && !pending && !stopping} canStop={canStop && !stopping} cancel={() => command({kind: 'stop'})}/>}
+                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled} canStop={canStop && !stopping} cancel={() => command({kind: 'stop'})}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">
@@ -758,7 +760,7 @@ export function App() {
               {!demo && available && <a className="secondary-button" href={prefix + '/diagnostics'} download="dreame-diagnostics.json">{t('diagnostics')}</a>}
               {!demo && deviceId && canControl && <CameraDiagnostics key={deviceId} t={t}/>}
               {!demo && snapshot.device && <HardwareValidation key={deviceId + ':' + snapshot.device.firmware}
-                device={snapshot.device} enabled={canControl && !pending && !stopping} t={t}/>}
+                device={snapshot.device} enabled={!disabled} t={t}/>}
             </div></section>
             {!demo && deviceId && available && csrf && <CommandJournal key={deviceId} busy={pending || stopping} csrf={csrf} dateFormat={dateFormat} t={t}/>}
             <section className="panel detail"><h2>{t('language')}</h2><div className="segments">

@@ -200,6 +200,54 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   expect(motion).toEqual([]);
 });
 
+test('verified shortcut cancellation unlocks controls after restoration without docking or reloading', async ({ page }) => {
+  const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
+  const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], phase: 'idle', workActive: false,
+    mode: 'sweep', modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet','standard','strong','turbo'] };
+  await mockBridge(page, snapshot, '0.2.7');
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  const entry: SavedLivingKitchen = { id: 'saved-plan', format: 2, name: 'Rooms minus table', mode: 'mop', sweepPasses: 1,
+    settings: { suction: 'strong', route: 'slow' }, strategy: null, baseSignature: 'sig',
+    calibration: { revision: floor.revision, roomIds: [1,5], tableExclusion: [100,100,300,300], marginMm: 0, mopPasses: 2 } };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [entry] }));
+  let phase = 'idle'; let restriction = 'inactive';
+  const commands: unknown[] = [];
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
+    if (route.request().method() === 'POST') { phase = 'sweeping'; restriction = 'active'; }
+    return route.fulfill({ json: { phase, restriction, floor:'main', plan:entry.id, levelOverrides:true } });
+  });
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON(); commands.push(body.command);
+    phase = 'restoring'; restriction = 'unknown';
+    return route.fulfill({ json: { id: body.id, status:'verified' } });
+  });
+  const publishLock = (exclusionBusy: boolean) => page.evaluate(value => {
+    window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) }));
+  }, { ...emptySnapshot, connection: 'online', device, ...snapshot, exclusionBusy });
+  await page.goto('/');
+  await page.getByRole('button', {name:'Cleaning shortcuts', exact:true}).click();
+  const tile = page.locator('.plan-shortcut-tile');
+  const start = tile.getByRole('button', {name:'Start cleaning', exact:true});
+  await start.click();
+  await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
+  await publishLock(true);
+  await expect(page.getByText('A cleaning shortcut is running or its map is being restored.', {exact:false})).toBeVisible();
+  await expect(page.locator('.action-group .primary-button')).toBeDisabled();
+  await page.locator('.plan-card').getByRole('button', { name: 'Stop and cancel', exact: true }).click();
+  await expect.poll(() => commands).toEqual([{kind:'stop'}]);
+  await expect(page.locator('.plan-run-status')).toContainText('Restoring original map restrictions');
+  await expect(start).toBeDisabled();
+  phase = 'interrupted'; restriction = 'inactive';
+  await publishLock(false);
+  await expect(page.locator('.plan-run-status')).toContainText('Plan interrupted; original restrictions verified');
+  await expect(start).toBeEnabled();
+  await expect(tile.getByRole('button', {name:'Quiet', exact:true})).toBeEnabled();
+  await expect(tile.getByRole('button', {name:'Edit / preview Rooms minus table', exact:true})).toBeEnabled();
+  await expect(page.locator('.action-group .primary-button')).toBeEnabled();
+  expect(commands).toEqual([{kind:'stop'}]);
+});
+
 test('the sign-in dialog explains why the saved Dreame account could not be restored', async ({ page }) => {
   await mockBridge(page, { connection: 'reauthRequired', device: undefined, vaultIssue: 'undecryptable' });
   await page.goto('/');

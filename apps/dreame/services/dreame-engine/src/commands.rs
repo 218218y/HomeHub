@@ -25,6 +25,16 @@ pub(crate) async fn sequence_status(robot: &Robot) -> anyhow::Result<(bool, Opti
     let s = fresh(robot, status::ACTIVITY).await?;
     Ok((status::free_for_work(&s), status::cleaning_scope(&s)))
 }
+// A fresh idle observation is also valid away from the charging dock.
+pub(crate) async fn idle_observation(robot: &Robot) -> anyhow::Result<Status> {
+    let status = fresh(robot, ACTIVITY).await?;
+    let cached = robot.status();
+    anyhow::ensure!(free_for_work(&status)
+        && (cached.task_status.is_none() || status.task_status.is_some())
+        && (cached.station.self_wash_base.is_none() || station_state(&status) == Some(SelfWashBaseStatus::Idle)),
+        "robot not confirmed idle");
+    Ok(status)
+}
 use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
 pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) use status::{

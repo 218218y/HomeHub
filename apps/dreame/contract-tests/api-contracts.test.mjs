@@ -28,6 +28,12 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
   assert.equal(parsed.consumables[0].canReset, false);
   assert.deepEqual(d.decodeSnapshot(emptySnapshot), emptySnapshot);
 });
+test('snapshot exposes the transaction lock without conflating it with robot motion', () => {
+  assert.equal(d.decodeSnapshot({ ...snapshot, phase: 'idle', exclusionBusy: true }).exclusionBusy, true);
+  assert.equal(d.decodeSnapshot({ ...snapshot, phase: 'idle', exclusionBusy: false }).exclusionBusy, false);
+  assert.equal(d.decodeSnapshot(snapshot).exclusionBusy, undefined);
+  rejects(d.decodeSnapshot, [{ ...snapshot, exclusionBusy: 'false' }]);
+});
 test('snapshot rejects malformed nested state and unknown capability enums before UI publication', () => {
   rejects(d.decodeSnapshot, [null, [], { ...snapshot, connection: 'other' }, { ...snapshot, battery: '80' },
     { ...snapshot, modes: ['invalid'] }, { ...snapshot, station: [null] }, { ...snapshot, device: { id: 'a' } },

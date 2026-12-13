@@ -409,6 +409,13 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             receipt = Ok(Receipt { id: input.id, status: commands::Outcome::StopUnconfirmed });
         }
     }
+    // Stop verification and map restoration are separate facts. Preserve
+    // the Stop receipt while immediately scheduling safe shortcut cleanup.
+    let expedite = stop && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
+        && crate::exclusion_run::expedite_verified_stop(app, input.device_id).unwrap_or_else(|error| {
+            eprintln!("Could not expedite exclusion recovery: {error}");
+            false
+        });
     entry.outcome = receipt.ok().map(|receipt| receipt.status);
     entry.rejected = receipt.is_err();
     if app.journal.finish(input.id, &entry).is_err() {
@@ -444,6 +451,9 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         _ => Vec::new(),
     };
     drop(_gate);
+    if expedite {
+        crate::exclusion_run::recover_if_needed(app, input.device_id, epoch, &robot);
+    }
     let app = Arc::clone(app);
     if receipt.is_ok() {
         tokio::spawn(async move {
