@@ -579,6 +579,8 @@ const pilotTimer = setInterval(() => {
   }
 }, 750);
 pilotTimer.unref();
+const dreameManualTimer = setInterval(() => dreameHistory.wakeManual(historyContext), 200);
+dreameManualTimer.unref();
 while (true) {
   if (!coordinator.closing) {
     void lan.tick();

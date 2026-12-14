@@ -759,6 +759,7 @@ fn device_routes(app: App) -> Router {
         .route("/internal/dreame/run-commit/{device}/{id}", post(exclusion_run::commit_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-readiness/{device}/{id}", get(exclusion_run::readiness))
         .route("/internal/dreame/run-manual/{device}", get(manual_control::pending).post(manual_control::decide))
+        .route("/internal/dreame/run-manual-wait/{device}", get(manual_control::wait_pending))
         .route("/internal/dreame/run-manual-completion/{device}", get(manual_control::completed).post(manual_control::acknowledge))
         .route("/internal/dreame/run-control/{device}/{id}", post(exclusion_run::remote_control))
         .route("/internal/dreame/run-classify/{device}/{id}", post(exclusion_run::classify_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
@@ -873,9 +874,64 @@ mod tests {
                 }]}).to_string())).unwrap()
         };
         assert_eq!(service.clone().oneshot(replace("bad")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        // A definition-only sync must work while a physical stage owns the gate.
+        let gate = app.device_gate(device).lock_owned().await;
         assert_eq!(service.clone().oneshot(replace(&token)).await.unwrap().status(), StatusCode::NO_CONTENT);
-        assert_eq!(service.oneshot(replace(&token)).await.unwrap().status(), StatusCode::CONFLICT);
+        assert_eq!(service.clone().oneshot(replace(&token)).await.unwrap().status(), StatusCode::CONFLICT);
+        drop(gate);
+        app.update(0, |live| {
+            live.snapshot["device"] = json!({"id": device});
+            live.snapshot["activeMap"] = json!("1");
+            live.geometry.insert(1, json!({"revision": "map"}));
+        });
+        let saved = living_kitchen::saved(&app, device, 1).unwrap().remove(0);
+        let overrides = serde_json::from_value(json!({"passes":1,"wetness":22,"route":"quick"})).unwrap();
+        let snapshot = exclusion_run::coordinated_shortcut(&app, device, 1, "map", &saved, &overrides).unwrap();
+        assert_eq!(snapshot.calibration.mop_passes, 1);
+        assert_eq!(snapshot.settings.wetness, Some(22));
+        assert_eq!(snapshot.settings.route.as_deref(), Some("quick"));
+        let mut stale = saved.clone();
+        stale.name.push('!');
+        assert_eq!(exclusion_run::coordinated_shortcut(&app, device, 1, "map", &stale, &overrides).unwrap_err(), StatusCode::CONFLICT);
+        assert_eq!(exclusion_run::coordinated_shortcut(&app, device, 1, "old-map", &saved, &overrides).unwrap_err(), StatusCode::CONFLICT);
+        assert_eq!(living_kitchen::saved(&app, device, 1).unwrap(), vec![saved.clone()]);
         assert_eq!(living_kitchen::saved(&app, device, 1).unwrap()[0].id, id);
+        app.update(0, |live| {
+            live.snapshot["connection"] = json!("online");
+            live.snapshot["workActive"] = json!(false);
+        });
+        let _ = exclusion_run::arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+        let internal = |path: &str, body: Option<Value>| Request::builder()
+            .method(if body.is_some() { Method::POST } else { Method::GET })
+            .uri(format!("/internal/dreame/{path}/{device}")).header(header::HOST, address)
+            .header("x-homehub-replica", &token).header(header::CONTENT_TYPE, "application/json")
+            .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string()))).unwrap();
+        let wake = service.clone().oneshot(internal("run-manual-wait", None));
+        tokio::pin!(wake);
+        assert!(futures_util::poll!(&mut wake).is_pending());
+        let run = Uuid::new_v4();
+        let submit = Request::builder().method(Method::POST).uri("/api/v1/commands")
+            .header(header::HOST, address).header(header::ORIGIN, format!("http://{address}"))
+            .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+            .header("x-dreame-csrf", &app.csrf).header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"id":run,"deviceId":device,"issuedAt":timestamp(),"command":{
+                "kind":"coordinatedShortcut","floor":"1","revision":"map","shortcut":saved,"overrides":overrides
+            }}).to_string())).unwrap();
+        let receipt = tokio::spawn(service.clone().oneshot(submit));
+        let woken = tokio::time::timeout(Duration::from_secs(1), wake).await.unwrap().unwrap();
+        let body = axum::body::to_bytes(woken.into_body(), 4096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"wake":true}));
+        let pending = service.clone().oneshot(internal("run-manual", None)).await.unwrap();
+        let body = axum::body::to_bytes(pending.into_body(), 8192).await.unwrap();
+        let pending: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(pending, json!({"request":run,"action":"submit","floor":"1","plan":snapshot}));
+        let reply = service.oneshot(internal("run-manual", Some(json!({
+            "request":run,"expires":null,"outcome":"submitted"
+        })))).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let result = receipt.await.unwrap().unwrap();
+        let body = axum::body::to_bytes(result.into_body(), 4096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"id":run,"status":"submitted"}));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -72,7 +72,7 @@ impl PlanSettings {
     pub(crate) fn route(&self) -> &str { self.route.as_deref().unwrap_or("slow") }
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Saved {
     pub(crate) format: u8,
@@ -101,6 +101,8 @@ pub(super) enum Change {
     Save {
         calibration: Calibration,
         previous: Option<Uuid>,
+        #[serde(default)]
+        expected: Option<Saved>,
         name: String,
         mode: PlanMode,
         #[serde(default, rename = "sweepPasses")]
@@ -110,6 +112,8 @@ pub(super) enum Change {
     },
     Remove {
         id: Uuid,
+        #[serde(default)]
+        expected: Option<Saved>,
     },
 }
 
@@ -202,16 +206,14 @@ pub(super) async fn replica_replace(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<ReplicaChange>,
 ) -> Result<StatusCode, StatusCode> {
-    // Replica edits may arrive before the robot is opened in the UI. They
-    // still share its gate with any concurrently created runtime.
-    let gate = app.device_gate(device);
-    let _commands = gate.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if crate::exclusion_run::blocked(&app.data_dir, device) {
-        return Err(StatusCode::CONFLICT);
-    }
     let _maps = app.map_views.lock().unwrap();
     let current = saved(&app, device, floor)?;
     if current != change.expected { return Err(StatusCode::CONFLICT); }
+    if let Some(owner) = crate::exclusion_run::held_definition(&app.data_dir, device, floor)? {
+        if current.iter().find(|entry| entry.id == owner) != change.saved.iter().find(|entry| entry.id == owner) {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
     if change.saved.len() > MAX_PLANS || change.saved.iter().any(|item|
@@ -223,7 +225,7 @@ pub(super) async fn replica_replace(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn valid_replica_plan(item: &Saved) -> bool {
+pub(super) fn valid_replica_plan(item: &Saved) -> bool {
     let plan = &item.calibration;
     let [left, bottom, right, top] = plan.table_exclusion;
     item.format == FORMAT && item.base_signature.as_ref().is_some_and(|s| Uuid::parse_str(s).is_ok()) &&
@@ -270,13 +272,12 @@ pub(super) async fn change(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<Change>,
 ) -> Api<ResultView> {
-    let _command_gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if crate::exclusion_run::blocked(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
-    if let Change::Remove { id } = &change {
+    if let Change::Remove { id, expected } = &change {
         let _gate = app.map_views.lock().unwrap();
         let live = app.live.read().unwrap();
         active(&live, device, floor, None, None)?;
         let mut entries = saved(&app, device, floor)?;
+        check_edit(&app, device, floor, &entries, *id, expected.as_ref())?;
         let before = entries.len();
         entries.retain(|entry| entry.id != *id);
         if before == entries.len() {
@@ -322,6 +323,7 @@ pub(super) async fn change(
     if let Change::Save {
         calibration,
         previous,
+        expected,
         name,
         mode,
         sweep_passes,
@@ -335,6 +337,7 @@ pub(super) async fn change(
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
         if let Some(previous) = previous {
+            check_edit(&app, device, floor, &entries, previous, expected.as_ref())?;
             let index = entries
                 .iter()
                 .position(|entry| entry.id == previous)
@@ -376,6 +379,14 @@ pub(super) async fn change(
         preview: Some(report),
         saved: entries,
     }))
+}
+
+fn check_edit(app: &App, device: Uuid, floor: i64, entries: &[Saved], id: Uuid, expected: Option<&Saved>) -> Result<(), StatusCode> {
+    if crate::exclusion_run::held_definition(&app.data_dir, device, floor)? == Some(id) ||
+        expected.is_some_and(|entry| entries.iter().find(|current| current.id == id) != Some(entry)) {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(())
 }
 
 fn overlaps(a: Bounds, b: Bounds) -> bool {

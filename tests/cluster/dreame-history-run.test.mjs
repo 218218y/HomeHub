@@ -339,10 +339,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       finishWithoutRestore(event) { history.add(event); local = { ...local, phase: 'recovery', observedEnd: event }; },
       finishSweep(event) { history.add(event); local = { ...local, stationCleaningEnd: event, stationVerified: false }; },
       observeStationCycle() { stationCycleObserved = true; },
-      async fromDashboard(saved) {
-        pendingBrowser = { request: saved.id, floor: scope.floor, action: 'submit', plan: saved };
+      async fromDashboard(saved, request = saved.id, wake = false) {
+        pendingBrowser = { request, floor: scope.floor, action: 'submit', plan: saved };
         const outcome = new Promise(resolve => { decideBrowser = resolve; });
-        await worker.tick(context);
+        if (wake) {
+          context.bridge.waitManual = async () => ({ wake: true });
+          worker.wakeManual(() => context);
+        } else await worker.tick(context);
         const result = await outcome;
         await new Promise(resolve => setImmediate(resolve));
         return result;
@@ -389,6 +392,25 @@ test('the dashboard queues whole-home and zone plans with their original scope a
     await ticks(executor, 4);
     assert.deepEqual(motion, [{ node: executor.node, stage: 0 }]);
   }
+});
+
+test('the admission wake queues an immutable private shortcut with a separate, idempotent request ID', async t => {
+  const { makeNode, prepares, setExtendedExecutor, setExtendedReady } = await scenario(t);
+  const controller = await makeNode('controller');
+  const executor = await makeNode('executor');
+  setExtendedExecutor(executor.node);
+  setExtendedReady(true);
+  const selected = { ...plan, calibration: { ...plan.calibration, mopPasses: 1 },
+    settings: { suction: 'strong', route: 'quick', water: null, wetness: 22 } };
+  const request = randomUUID();
+  assert.equal(await controller.fromDashboard(selected, request, true), 'submitted');
+  assert.equal(prepares[0].operation, 'prepare');
+  assert.equal(prepares[0].runId, request);
+  assert.equal(prepares[0].executor, executor.node);
+  assert.equal(prepares[0].total, 2);
+  assert.deepEqual(executor.context.access.open(request, prepares[0].checkpoint).plan, selected);
+  assert.equal(await controller.fromDashboard(selected, request, true), 'submitted');
+  assert.equal(prepares.length, 1);
 });
 
 test('a saved sequential room plan uses the shared queue and preserves both pass counts', async t => {

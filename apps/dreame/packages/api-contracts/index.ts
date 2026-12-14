@@ -132,6 +132,7 @@ export type Snapshot = {
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
   | { kind: 'coordinatedClean'; floor: string; plan: Pick<PassPreset, 'target' | 'mapRevision' | 'sweepPasses' | 'mopPasses'> & { mode: Mode } }
+  | { kind: 'coordinatedShortcut'; floor: string; revision: string; shortcut: SavedLivingKitchen; overrides: ExclusionSettings & { passes?: 1 | 2 } }
   | { kind: 'coordinatedPause' | 'coordinatedResume' | 'coordinatedStop'; run: string }
   | { kind: 'startNativeShortcut'; shortcutId: number; revision: string; mapId: string; mapRevision: string }
   | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number; expectedMode?: Extract<Mode, 'both' | 'sweepThenMop'> }

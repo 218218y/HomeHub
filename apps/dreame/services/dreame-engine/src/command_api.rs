@@ -49,7 +49,28 @@ pub(super) async fn issue(
     issue_for_device(app, input).await.into_response()
 }
 
-async fn issue_for_device(app: App, input: CommandRequest) -> Api<Receipt> {
+struct IssueError(StatusCode, Option<&'static str>);
+
+impl From<StatusCode> for IssueError {
+    fn from(status: StatusCode) -> Self { Self(status, None) }
+}
+
+impl IntoResponse for IssueError {
+    fn into_response(self) -> Response {
+        match self.1 {
+            Some(reason) => (self.0, Json(json!({"reason": reason}))).into_response(),
+            None => self.0.into_response(),
+        }
+    }
+}
+
+// Ordinary controls remain native. The short dispatch permit only serializes
+// potentially competing writes with the shared run ledger.
+fn needs_dispatch_permit(armed: bool, request: &CommandRequest) -> bool {
+    armed && (!matches!(request.command, commands::Request::StopDry) || request.interrupt)
+}
+
+async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receipt>, IssueError> {
     let pause_or_resume = matches!(input.command, commands::Request::Pause | commands::Request::Resume);
     let in_shortcut = app.shortcut_control.lock().unwrap().is_some();
     let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
@@ -58,53 +79,66 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Api<Receipt> {
         (live.epoch, *app.stop.borrow())
     };
     if matches!(input.command, commands::Request::StartAllStage { .. }) {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN.into());
     }
     if let commands::Request::CoordinatedPause { run } | commands::Request::CoordinatedResume { run } |
         commands::Request::CoordinatedStop { run } = &input.command {
         if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id) || input.interrupt || run.is_nil() ||
             app.live.read().unwrap().selected_device() != Some(input.device_id) {
-            return Err(StatusCode::CONFLICT);
+            return Err(StatusCode::CONFLICT.into());
         }
         let (id, device, run) = (input.id, input.device_id, *run);
         let action = input.command.kind();
         let status = crate::manual_control::submit_run_control(&app, device, id, run, action, input.issued_at).await?;
         return Ok(Json(Receipt { id, status }));
     }
-    if let commands::Request::CoordinatedClean { floor, plan } = &input.command {
-        if input.interrupt || !plan.extended() || plan.execution_stages().is_none() || plan.id() != input.id
-        {
-            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    if let Some((floor, document)) = match &input.command {
+        commands::Request::CoordinatedClean { floor, plan } => {
+            if !plan.extended() || plan.execution_stages().is_none() || plan.id() != input.id {
+                return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
+            }
+            Some((floor.0, json!({"floor": floor.0.to_string(), "plan": plan})))
         }
-        let floor = floor.0.to_string();
-        let payload = json!({"floor": floor, "plan": plan});
-        let payload_proof = format!("{:x}", Sha256::digest(payload.to_string().as_bytes()));
+        commands::Request::CoordinatedShortcut { floor, revision, shortcut, overrides } =>
+            Some((floor.0, json!({"floor": floor.0.to_string(), "revision": revision, "shortcut": shortcut, "overrides": overrides}))),
+        _ => None,
+    } {
+        if input.interrupt {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
+        }
+        let payload_proof = format!("{:x}", Sha256::digest(document.to_string().as_bytes()));
         {
             let live = app.live.read().unwrap();
-            if live.selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT); }
+            if live.selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT.into()); }
         }
         if let Some(entry) = app.journal.get(input.id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? {
-            return prior_submission(input.device_id, input.id, &payload_proof, entry);
+            return prior_submission(input.device_id, input.id, &payload_proof, entry).map_err(Into::into);
         }
         if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id) || timestamp().abs_diff(input.issued_at) > 15_000 {
-            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+            return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
         }
         {
             let live = app.live.read().unwrap();
-            if live.selected_device() != Some(input.device_id) || live.snapshot["activeMap"] != floor
+            if live.selected_device() != Some(input.device_id) || live.snapshot["activeMap"] != floor.to_string()
                 || live.snapshot["connection"] != "online" || live.snapshot["workActive"] != false {
-                return Err(StatusCode::CONFLICT);
+                return Err(StatusCode::CONFLICT.into());
             }
         }
+        let payload = match &input.command {
+            commands::Request::CoordinatedShortcut { revision, shortcut, overrides, .. } => {
+                let plan = crate::exclusion_run::coordinated_shortcut(&app, input.device_id, floor, revision, shortcut, overrides)?;
+                json!({"floor": floor.to_string(), "plan": plan})
+            }
+            _ => document,
+        };
         let task = tokio::spawn(submit_coordinated(app.clone(), input.device_id, input.id, input.issued_at, payload, payload_proof, request_epoch));
-        return task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        return task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.map_err(Into::into);
     }
     if pause_or_resume && in_shortcut && !coordinated {
         let id = input.id;
         let status = crate::exclusion_run::request_shortcut_control(&app, input, false).await?;
         return Ok(Json(Receipt { id, status }));
     }
-    let stop_drying = matches!(input.command, commands::Request::StopDry) && !input.interrupt;
     {
         let receipts = app.receipts.lock().unwrap();
         if let Some(entry) = receipts.iter().find(|item| item.id == input.id) {
@@ -112,9 +146,9 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Api<Receipt> {
                 || entry.command != input.command
                 || entry.interrupt != input.interrupt
             {
-                return Err(StatusCode::CONFLICT);
+                return Err(StatusCode::CONFLICT.into());
             }
-            return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json);
+            return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json).map_err(Into::into);
         }
     }
     if app
@@ -123,17 +157,23 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Api<Receipt> {
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .is_some()
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
-    let permit = if coordinated && !stop_drying {
-        if app.live.read().unwrap().selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT); }
+    let permit = if needs_dispatch_permit(coordinated, &input) {
+        if app.live.read().unwrap().selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT.into()); }
         let action = (!input.interrupt).then_some(input.command.kind())
             .filter(|kind| matches!(*kind, "pause" | "resume" | "stop"));
-        let budget = command_budget(&input)?.min(Duration::from_secs(27));
-        match app.manual_control.request(&app, request_epoch, input.device_id, input.id, action, budget).await? {
+        let budget = command_budget(&input)?.min(Duration::from_secs(if action == Some("stop") { 8 } else { 5 }));
+        let decision = app.manual_control.request(&app, request_epoch, input.device_id, input.id, action, budget)
+            .await.map_err(|status| IssueError(status, match status {
+                StatusCode::SERVICE_UNAVAILABLE => Some("coordinationUnknown"),
+                StatusCode::CONFLICT => Some("admissionBusy"),
+                _ => None,
+            }))?;
+        match decision {
             crate::manual_control::DecisionResult::Manual(permit) => Some(permit),
             crate::manual_control::DecisionResult::Controlled(status) => return Ok(Json(Receipt { id: input.id, status })),
-            crate::manual_control::DecisionResult::Denied => return Err(StatusCode::CONFLICT),
+            crate::manual_control::DecisionResult::Denied => return Err(IssueError(StatusCode::CONFLICT, Some("activeRunConflict"))),
         }
     } else { None };
     let guard = Arc::clone(&app);
@@ -146,6 +186,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Api<Receipt> {
     })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(Into::into)
 }
 
 fn prior_submission(device: Uuid, id: Uuid, payload_proof: &str, entry: journal::Entry) -> Api<Receipt> {
@@ -403,10 +444,9 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     // armed this robot while the browser command was waiting for admission.
     if let Some((epoch, stop_generation)) = public_fence {
         let armed = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
-        let stop_drying = matches!(input.command, commands::Request::StopDry) && !input.interrupt;
         if app.live.read().unwrap().epoch != epoch ||
             (!stop && *app.stop.borrow() != stop_generation) ||
-            (armed && permit.is_none() && !stop_drying) ||
+            (needs_dispatch_permit(armed, &input) && permit.is_none()) ||
             (permit.is_some() && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id)) {
             return Err(StatusCode::CONFLICT);
         }

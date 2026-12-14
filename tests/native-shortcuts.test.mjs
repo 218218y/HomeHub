@@ -319,7 +319,7 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
   const coordinated = decodeDreameShortcut(dreameId, { ...dreameSession,
     snapshot: { ...dreameSession.snapshot, coordinationArmed: true, sharedRun } });
   assert.deepEqual(dreameShortcutActions(coordinated), ['resume', 'stop']);
-  assert.deepEqual(dreameShortcutActions({ ...coordinated, sharedRun: undefined, phase: 'docked' }), []);
+  assert.deepEqual(dreameShortcutActions({ ...coordinated, sharedRun: undefined, phase: 'docked' }), ['start']);
   for (const [kind, expected] of [['pause', 'coordinatedPause'], ['resume', 'coordinatedResume'], ['stop', 'coordinatedStop']]) {
     const intent = readDreameIntent({ ...startDreame, kind, run: otherDreame });
     assert.deepEqual(dreameCommandBody(dreameId, intent).command, { kind: expected, run: otherDreame });
