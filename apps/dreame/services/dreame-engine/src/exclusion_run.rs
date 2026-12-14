@@ -1954,6 +1954,7 @@ mod tests {
     #[test]
     fn durable_cleaning_evidence_does_not_authorize_advancement_before_station_service() {
         let path = std::env::temp_dir().join(format!("dreame-station-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(dir(&path)).unwrap();
         let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), path.clone());
         let device = Uuid::new_v4();
         let mut record = recovery_fixture();
