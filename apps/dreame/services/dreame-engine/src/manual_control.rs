@@ -7,7 +7,13 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 #[derive(Default)]
-pub(super) struct ManualControl(Mutex<Option<Pending>>);
+pub(super) struct ManualControl(Mutex<PendingCommands>);
+
+#[derive(Default)]
+struct PendingCommands {
+    ordinary: Option<Pending>,
+    stop: Option<Pending>,
+}
 
 struct Pending {
     request: Uuid,
@@ -15,6 +21,31 @@ struct Pending {
     action: Option<&'static str>,
     reply: oneshot::Sender<DecisionResult>,
     deadline: Instant,
+}
+
+impl Pending {
+    fn live(&self) -> bool {
+        self.deadline > Instant::now() && !self.reply.is_closed()
+    }
+}
+
+impl PendingCommands {
+    fn submit(&mut self, item: Pending) -> Result<(), StatusCode> {
+        if self.stop.as_ref().is_some_and(Pending::live) {
+            return Err(StatusCode::CONFLICT);
+        }
+        if item.action == Some("stop") {
+            if let Some(superseded) = self.ordinary.take() {
+                let _ = superseded.reply.send(DecisionResult::Denied);
+            }
+            self.stop = Some(item);
+        } else if self.ordinary.as_ref().is_some_and(Pending::live) {
+            return Err(StatusCode::CONFLICT);
+        } else {
+            self.ordinary = Some(item);
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct Permit {
@@ -40,15 +71,10 @@ impl ManualControl {
     pub(super) async fn request(&self, device: Uuid, request: Uuid, action: Option<&'static str>) -> Result<DecisionResult, StatusCode> {
         let (reply, response) = oneshot::channel();
         let duration = Duration::from_secs(if action.is_some() { 35 } else { 8 });
-        {
-            let mut pending = self.0.lock().unwrap();
-            if pending.as_ref().is_some_and(|item| item.deadline > Instant::now() && !item.reply.is_closed()) {
-                return Err(StatusCode::CONFLICT);
-            }
-            *pending = Some(Pending { device, request, action, reply, deadline: Instant::now() + duration });
-        }
+        self.0.lock().unwrap().submit(Pending { device, request, action, reply, deadline: Instant::now() + duration })?;
         let result = tokio::time::timeout(duration, response).await;
-        let mut pending = self.0.lock().unwrap();
+        let mut commands = self.0.lock().unwrap();
+        let pending = if action == Some("stop") { &mut commands.stop } else { &mut commands.ordinary };
         if pending.as_ref().is_some_and(|item| item.request == request) { *pending = None; }
         match result {
             Ok(Ok(DecisionResult::Denied)) => Err(StatusCode::CONFLICT),
@@ -60,8 +86,8 @@ impl ManualControl {
 
 pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
-    let pending = app.manual_control.0.lock().unwrap();
-    Ok(Json(pending.as_ref().filter(|item| item.device == device && item.deadline > Instant::now() && !item.reply.is_closed())
+    let commands = app.manual_control.0.lock().unwrap();
+    Ok(Json(commands.stop.iter().chain(commands.ordinary.iter()).find(|item| item.device == device && item.live())
         .map_or(Value::Null, |item| json!({"request":item.request,"action":item.action}))))
 }
 
@@ -75,10 +101,11 @@ pub(super) struct Decision {
 
 pub(super) async fn decide(State(app): State<App>, Path(device): Path<Uuid>, Json(decision): Json<Decision>) -> Api<Value> {
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
-    let mut pending = app.manual_control.0.lock().unwrap();
-    if !pending.as_ref().is_some_and(|item| item.device == device && item.request == decision.request) {
-        return Ok(Json(json!({"delivered":false})));
-    }
+    let mut commands = app.manual_control.0.lock().unwrap();
+    let PendingCommands { stop, ordinary } = &mut *commands;
+    let Some(pending) = [stop, ordinary].into_iter().find(|slot| slot.as_ref()
+        .is_some_and(|item| item.device == device && item.request == decision.request && item.live()))
+    else { return Ok(Json(json!({"delivered":false}))); };
     let permit = decision.expires.and_then(|value| {
         let remaining = value.saturating_sub(timestamp());
         (1000..=18_000).contains(&remaining).then(|| Permit { deadline: Instant::now() + Duration::from_millis(remaining) })
@@ -90,4 +117,32 @@ pub(super) async fn decide(State(app): State<App>, Path(device): Path<Uuid>, Jso
     };
     let delivered = pending.take().unwrap().reply.send(decision).is_ok();
     Ok(Json(json!({"delivered":delivered})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(action: &'static str) -> (Pending, oneshot::Receiver<DecisionResult>) {
+        let (reply, result) = oneshot::channel();
+        let pending = Pending {
+            request: Uuid::new_v4(), device: Uuid::nil(), action: Some(action), reply,
+            deadline: Instant::now() + Duration::from_secs(5),
+        };
+        (pending, result)
+    }
+
+    #[test]
+    fn stop_supersedes_an_ordinary_request_and_blocks_a_later_resume() {
+        let mut commands = PendingCommands::default();
+        let (pause, mut pause_result) = request("pause");
+        commands.submit(pause).unwrap();
+        let (stop, _stop_result) = request("stop");
+        let id = stop.request;
+        commands.submit(stop).unwrap();
+        assert!(matches!(pause_result.try_recv(), Ok(DecisionResult::Denied)));
+        assert_eq!(commands.stop.as_ref().unwrap().request, id);
+        let (resume, _resume_result) = request("resume");
+        assert_eq!(commands.submit(resume), Err(StatusCode::CONFLICT));
+    }
 }

@@ -98,7 +98,7 @@ function checkedSnapshot(value: unknown, run: string, stage: number, floor: stri
 function decode(input: unknown) {
   if (input === null) return null;
   const { preferred, dispatcher, pendingHistory, lastHistory, candidate, serverNow, generation, recovery, observedEnd,
-    cleanupPermit, cleanupUntil, ...legacy } = jsonObject(input);
+    cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -106,9 +106,12 @@ function decode(input: unknown) {
       (generation !== null && !isUuid(generation)) || (observedEnd !== null && !proof(observedEnd)) ||
       (cleanupPermit !== null && !isUuid(cleanupPermit)) || (cleanupUntil !== null &&
         (typeof cleanupUntil !== 'string' || !Number.isFinite(Date.parse(cleanupUntil)))) ||
+      (controlPaused !== undefined && typeof controlPaused !== 'boolean') ||
+      (boundarySuccessor != null && !isUuid(boundarySuccessor)) ||
       typeof serverNow !== 'string' || !Number.isFinite(Date.parse(serverNow))) throw new Error('Invalid Dreame history ledger');
   return { ...run, preferred, dispatcher, pendingHistory, lastHistory, candidate, generation, observedEnd, serverNow,
-    cleanupPermit, cleanupUntil, recovery: recovery === null ? null : dreameEnvelope(recovery), checkpoint: dreameEnvelope(legacy.checkpoint) };
+    cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,
+    recovery: recovery === null ? null : dreameEnvelope(recovery), checkpoint: dreameEnvelope(legacy.checkpoint) };
 }
 type Run = NonNullable<ReturnType<typeof decode>>;
 
@@ -194,7 +197,7 @@ export class DreameHistoryWorker {
     const run = this.#run;
     return { role: this.#role, state: this.#state, pending: this.#pending?.id ?? null, run: run && { id: run.runId,
       state: run.state, stage: run.stage, total: run.total, owner: run.owner, preferred: run.preferred,
-      candidate: run.candidate, recoveryRecorded: run.recovery !== null,
+      candidate: run.candidate, controlPaused: run.controlPaused, recoveryRecorded: run.recovery !== null,
       completionRecorded: run.pendingHistory !== null || run.observedEnd !== null } };
   }
 
@@ -394,7 +397,7 @@ export class DreameHistoryWorker {
           await this.#observe(context, run, selected);
           return;
         }
-        if (run.state !== 'ready') return;
+        if (run.state !== 'ready' || run.controlPaused) return;
         if (run.lastHistory && !await context.bridge.verify(run.runId, run.lastHistory)) {
           this.#state = 'historyUnavailable';
           return;
@@ -402,6 +405,10 @@ export class DreameHistoryWorker {
         if (await context.bridge.identity(run.runId) !== selected.deviceProof ||
             run.total !== (selected.plan.sweepPasses == null ? 1 : 2)) throw new Error('Dreame run plan or physical device changed');
         if (this.#closed) return;
+        if (run.boundarySuccessor) {
+          this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'release' });
+          return;
+        }
         const started = performance.now();
         const next = await this.#rpc(context, { ...dreameRunFence(run), operation: 'begin' });
         if (!next?.permit || next.state !== 'dispatching' || next.runId !== run.runId || next.stage !== run.stage ||
@@ -586,12 +593,14 @@ export class DreameHistoryWorker {
   }
 
   async #read(context: Context) {
-    const found = await this.#rpc(context, { operation: 'read' });
+    const found = await this.#rpc(context, { operation: 'read', event: 'control-state-v1' });
     const previous = this.#run?.runId ?? this.#last;
     this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous }) : null);
     if (found && !this.#pending && this.#last !== found.runId) await this.#saveQueue(null, found.runId);
     const sameReview = this.#run?.runId === previous && this.#run?.state === 'review';
-    if (!sameReview || !/^(reviewMap|cleanup|customizationRecovery)/.test(this.#state)) this.#state = this.#run?.state ?? 'ready';
+    if (!sameReview || !/^(reviewMap|cleanup|customizationRecovery)/.test(this.#state)) {
+      this.#state = this.#run?.state === 'ready' && this.#run.controlPaused ? 'pausedBetweenStages' : this.#run?.state ?? 'ready';
+    }
     return this.#run;
   }
 

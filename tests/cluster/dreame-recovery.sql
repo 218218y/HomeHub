@@ -18,6 +18,8 @@ declare
     unstarted_job uuid := gen_random_uuid();
     manual_request uuid := gen_random_uuid();
     pause_request uuid := gen_random_uuid();
+    boundary_pause uuid := gen_random_uuid();
+    boundary_resume uuid := gen_random_uuid();
     envelope jsonb := jsonb_build_object('v',1,'keyId',repeat('A',43),'nonce',repeat('B',16),'tag',repeat('A',22),'ciphertext','abcd');
     snapshot jsonb := jsonb_set(envelope,'{ciphertext}','"efgh"');
     step jsonb;
@@ -166,10 +168,40 @@ begin
     step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cleanup_done',3,4,null,null,null,cleanup,completion,b_engine,null);
     perform test.check(step->>'state'='ready' and step->>'stage'='1' and step->>'lastHistory'=completion,
         'successor settles the verified completion after cleanup and can start the next stage');
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'read',null,null,null,null,null,null,'control-state-v1',null,null);
+    perform test.check(step->'controlPaused'='true'::jsonb,'an accepted pause survives the change of owner and stage');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,5,null,null,null,null,null,%L,null)',
+        h,device,restore_job,'begin',b_engine),'PT409');
+    perform test.actor(a_user::text);
+    step := public.homehub_dreame_running_control(h,1,device,boundary_pause,'enqueue','pause');
+    perform test.check(step='"verified"'::jsonb,'a controller can pause at a stage boundary with no physical command');
+    perform test.actor(c_user::text);
+    step := public.homehub_dreame_running_control(h,1,device,boundary_resume,'enqueue','resume');
+    perform test.check(step='"verified"'::jsonb,'a different computer can resume the same held run');
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'read',null,null,null,null,null,null,'control-state-v1',null,null);
+    perform test.check(step->'controlPaused'='false'::jsonb,'the hold is cleared for all readers');
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'read',null,null,null,null,null,null,null,null,null);
+    perform test.check(not (step ? 'controlPaused'),'old readers keep the same response shape');
+    perform test.actor(b_user::text);
     perform test.denied(format('select public.homehub_dreame_requeue_unstarted(%L,1,%L,%L,3,4,%L)',
         h,device,restore_job,b_engine),'40001');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,5,null,null,null,null,null,%L,null)',
+        h,device,restore_job,'release',b_engine),'40001');
+    reset role;
+    update homehub_private.dreame_executor_readiness set ready_since=clock_timestamp()-interval '21 seconds' where node_id=c;
+    set local role authenticated;
+    perform test.actor(b_user::text);
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'release',3,5,null,null,null,null,null,b_engine,null);
+    perform test.check(step->>'state'='ready' and step->>'stage'='1' and step->>'version'='6',
+        'a stable preferred computer can take over at the verified boundary without advancing the stage');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,5,null,null,null,null,null,%L,null)',
+        h,device,restore_job,'begin',b_engine),'40001');
+    perform test.actor(c_user::text);
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'claim',3,6,null,null,null,null,null,c_engine,null);
+    perform test.check(step->>'owner'=c::text and step->>'stage'='1' and step->>'epoch'='4',
+        'the preferred computer takes a new fence for the same next stage');
     perform test.actor(a_user::text);
-    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cancel',3,5,null,null,null,null,null,null,null);
+    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cancel',4,7,null,null,null,null,null,null,null);
     perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'prepare',null,null,2,envelope,c,null,null,null,null);
     perform test.actor(c_user::text);
     perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'claim',1,1,null,null,null,null,null,c_engine,null);
