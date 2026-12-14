@@ -16,11 +16,11 @@ type RunState = ReturnType<typeof decodeExclusionRun>;
 type RunPhase = RunState['phase'];
 const runLabels: Record<RunPhase, TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
-export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, canStart, canStop, canCoordinate, run, cancel, engineVersion }: {
+export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, canStart, canStop, canCoordinate, canHold, run, cancel, engineVersion }: {
   device: string; map: MapData; csrf: string; t: (key: TextKey) => string;
   open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; snapshot: Snapshot; canStart: boolean; canStop: boolean; cancel: () => Promise<unknown>;
   engineVersion?: string;
-  canCoordinate: boolean; run: (command: Command) => Promise<Receipt | undefined>;
+  canCoordinate: boolean; canHold: boolean; run: (command: Command) => Promise<Receipt | undefined>;
 }) {
   const base = `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(map.id)}`;
   const endpoint = `${base}/exclusion-plans`;
@@ -60,7 +60,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const coordinated = snapshot.coordinationArmed === true;
   const locked = busy || !mapReady || saved === undefined;
   const unavailable = locked || !compatible || active;
-  const editLocked = locked || held && runState?.plan === editing;
+  const editLocked = locked || !coordinated && held && runState?.plan === editing;
   const resizeLimits: Bounds | undefined = bounds && Number.isInteger(Number(margin)) && Number(margin) >= 0
     ? [map.bounds[0] + Number(margin), map.bounds[1] + Number(margin), map.bounds[2] - Number(margin), map.bounds[3] - Number(margin)] : undefined;
   const hasSweep = operation !== 'mop';
@@ -146,7 +146,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     finally { generation.current++; inFlight.current = false; setBusy(false); }
   }
   async function remove(entry: SavedLivingKitchen) {
-    if (locked || held && owner(entry) || inFlight.current || !window.confirm(`${t('removeShortcut')} ${entry.name}?`)) return;
+    if (locked || !coordinated && held && owner(entry) || inFlight.current || !window.confirm(`${t('removeShortcut')} ${entry.name}?`)) return;
     inFlight.current = true; setBusy(true); setProblem(undefined);
     generation.current++;
     try { const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action: 'remove', id: entry.id, expected: entry }, csrf); setSaved(result.saved); resetLevels(entry.id); }
@@ -159,16 +159,21 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   async function perform(entry: SavedLivingKitchen, action: 'start' | 'apply' | 'remove') {
     if (unavailable || !canStart || inFlight.current || entry.format !== 2 || (held && !owner(entry)) ||
         (action === 'apply' && held) || (action === 'remove' && !held)) return;
-    if (coordinated && (action !== 'start' || !canCoordinate || held || !map.revision)) return;
+    if (coordinated && (held || !map.revision || action === 'remove' ||
+        (action === 'apply' ? !canHold || permanent(entry) : !canCoordinate))) return;
     const levels = shortcutStartLevels(entry, levelOverrides[entry.id]);
     if (action === 'start' && Object.keys(levels).length && !supportsLevels) { setProblem('planBridgeUpdate'); return; }
     inFlight.current = true; setBusy(true); setProblem(undefined); setNotice(undefined);
     generation.current++;
     try {
       if (coordinated) {
-        const receipt = await run({ kind: 'coordinatedShortcut', floor: map.id, revision: map.revision!,
-          shortcut: entry, overrides: { passes: override[entry.id] ?? entry.calibration.mopPasses, ...levels } });
-        if (receipt?.status === 'submitted') { resetLevels(entry.id); setOpen(false); }
+        const request = { kind: 'coordinatedShortcut', floor: map.id, revision: map.revision!, shortcut: entry } as const;
+        const receipt = await run(action === 'apply' ? { ...request, mapOnly: true, overrides: {} } :
+          { ...request, overrides: { passes: override[entry.id] ?? entry.calibration.mopPasses, ...levels } });
+        if (receipt?.status === 'submitted') {
+          if (action === 'start') resetLevels(entry.id);
+          setOpen(false);
+        }
         return;
       }
       const result = await read(runEndpoint, decodeExclusionRun, 'POST', { id: entry.id, action,
@@ -195,7 +200,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     </button>
     <div className="plan-disclosure-content" id={shortcutPanel} hidden={!expanded}>
     {runPhase && runPhase !== 'idle' && <p className="plan-run-status" role="status">{t(held && runState?.restriction !== 'active' ? 'planHeldUnverified' : runLabels[runPhase])}</p>}
-    {runPhase && active && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
+    {runPhase && active && !snapshot.sharedRun?.mapHold && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {!runPhase && <p className="info-copy">{t('planRunUnavailable')}</p>}
     {runPhase && !compatible && <p role="alert" className="dialog-error">{t('planBridgeUpdate')}</p>}
     {held && runState?.floor !== map.id && <p role="status">{t('planHeldOtherFloor')}</p>}
@@ -205,7 +210,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       const current = entry.format === 2 && (!!entry.baseSignature || entry.calibration.revision === map.revision || held && owns);
       const restriction = !runState || !mapReady ? 'unknown' : owns && (active || held) ? runState.restriction ?? 'unknown' : (active || held) ? 'unknown' : permanent(entry) ? 'permanent' : 'inactive';
       const canUse = !unavailable && canStart && current && (!held || owns);
-      const canEdit = !locked && !(held && owns);
+      const canEdit = !locked && (coordinated || !(held && owns));
       const restrictionLabel: Record<string, TextKey> = { inactive: 'planRestrictionOff', active: 'planRestrictionOn', permanent: 'planRestrictionPermanent', unknown: 'planRestrictionUnknown' };
       return <article key={entry.id} className="plan-shortcut-tile">
         <div className="plan-tile-title"><strong dir="auto">{entry.name}</strong><button type="button" className="icon-button" disabled={!canEdit} aria-label={`${t('planEdit')} ${entry.name}`} onClick={() => choose(entry)}><PencilLine size={15}/></button><button type="button" className="icon-button" disabled={!canEdit} aria-label={`${t('removeShortcut')} ${entry.name}`} onClick={() => void remove(entry)}><Trash2 size={15}/></button></div>
@@ -219,21 +224,22 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         </div>
         <div className="plan-restriction-state" data-state={restriction} role="status"><MapPinOff size={16}/>{t(restrictionLabel[restriction])}</div>
         <button type="button" className="primary-button plan-run-button" disabled={!canUse || coordinated && (!canCoordinate || held)} onClick={() => void perform(entry, 'start')}><Play size={15}/>{t('start')}</button>
-        {!coordinated && <div className="plan-manual-actions">
-          <button type="button" className="secondary-button" disabled={!canUse || held || restriction !== 'inactive'} onClick={() => void perform(entry, 'apply')}><ShieldCheck size={16}/>{t('planManualApply')}</button>
-          <button type="button" className="secondary-button" disabled={!canUse || !held || !owns} onClick={() => void perform(entry, 'remove')}><ShieldOff size={16}/>{t('planManualRemove')}</button>
-        </div>}
+        <div className="plan-manual-actions">
+          <button type="button" className="secondary-button" disabled={!canUse || held || restriction !== 'inactive' || coordinated && !canHold} onClick={() => void perform(entry, 'apply')}><ShieldCheck size={16}/>{t('planManualApply')}</button>
+          {!coordinated && <button type="button" className="secondary-button" disabled={!canUse || !held || !owns} onClick={() => void perform(entry, 'remove')}><ShieldOff size={16}/>{t('planManualRemove')}</button>}
+        </div>
         {!current && <small>{t('planReview')}</small>}
       </article>;
     })}</div> : <p className="info-copy">{t('planSequence')}</p>}
     <button type="button" className="secondary-button" disabled={locked} onClick={() => choose()}><Plus size={15}/>{t('planNew')}</button>
     {coordinated && !canCoordinate && !active && <p className="info-copy">{t('coordinatedWaitingExecutor')}</p>}
+    {coordinated && !canHold && !active && !snapshot.sharedRun && <p className="info-copy">{t('mapHoldUnavailable')}</p>}
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
     {!open && problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
     {!open && notice && <p role="status">{t(notice)}</p>}
     </div>
     {!expanded && (held || (active && runPhase) || problem) && <div className="plan-compact-status" role={problem ? 'alert' : 'status'}>{t(problem ?? (held ? (runState?.restriction === 'active' ? 'planRestrictionOn' : 'planHeldUnverified') : runLabels[runPhase!]))}</div>}
-    {!expanded && runPhase && active && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
+    {!expanded && runPhase && active && !snapshot.sharedRun?.mapHold && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {open && <Modal title={t('planTitle')} closeLabel={t('close')} close={() => setOpen(false)} className="plan-calibration">
       <p className="info-copy">{t('planSequence')}</p>
       {mapChanged && <div role="alert"><p>{t('planMapChanged')}</p><button className="secondary-button" type="button" onClick={() => choose(saved?.find(entry => entry.id === editing))}>{t('planCheckAgain')}</button></div>}

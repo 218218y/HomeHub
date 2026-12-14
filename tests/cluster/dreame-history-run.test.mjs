@@ -16,11 +16,13 @@ const plan = {
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
 async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
-  loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false, station = false } = {}) {
+  loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false, station = false, mapHold = false } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
   const begins = [], motion = [], history = new Set(), stops = [], prepares = [], cleanups = [], backupWrites = [], ready = new Map();
+  const mapWrites = [];
+  let position = 'original';
   let row = null;
   let legacyActive = false;
   let loseDisarm = false;
@@ -40,6 +42,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     ...(sharedStageIntent ? { controlIntentProtocol: 1, stageIntentProtocol: 1 } : {}),
     ...(observeSuccessor ? { stageObservationProtocol: 1 } : {}),
     ...(station ? { stationProgressProtocol: 1 } : {}),
+    ...(mapHold ? { mapHoldProtocol: 1, mapHold: true, mapHeld: row.mapHeld === true } : {}),
   });
   const makeNode = async role => {
     const node = randomUUID();
@@ -54,6 +57,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     const api = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
     async dreameExtendedExecutor() { return extendedExecutor; },
     async dreameReadyExtendedExecutor() { return extendedReady ? extendedExecutor : null; },
+    ...(mapHold ? { async dreameMapHoldExecutor() { return extendedExecutor; } } : {}),
     async dreameRecordStageIntent(id, fence, permit, generation, digest, envelope) {
       assert.equal(id, device);
       assert.deepEqual([fence.runId, fence.epoch, fence.version, permit, generation],
@@ -132,7 +136,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       if (operation === 'unavailable') { ready.delete(node); return null; }
       if (operation === 'read') return row && (runId ? runId === row.runId : !['complete', 'cancelled'].includes(row.state))
         ? state() : null;
-      if (operation === 'prepare' || operation === 'prepare_regular_rooms' || operation === 'prepare_regular_plan') {
+      if (operation === 'prepare' || operation === 'prepare_regular_rooms' || operation === 'prepare_regular_plan' || operation === 'prepare_hold') {
         assert.equal(row, null);
         prepares.push(input);
         row = { runId, checkpoint, total, owner: node, preferred: executor, dispatcher: null, permit: null, stage: 0,
@@ -183,6 +187,15 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           assert.equal(row.owner, node);
           row.recovery = recovery;
           return state();
+        case 'confirm_hold':
+          assert.equal(node, row.owner);
+          assert.equal(permit, row.permit);
+          assert.equal(position, 'temporary');
+          assert.ok(['review', 'dispatching'].includes(row.state));
+          row.mapHeld = true;
+          row.state = 'review';
+          row.leaseUntil = deadline(false);
+          break;
         case 'observe_completion':
           assert.ok(row.recovery);
           assert.ok(history.has(event));
@@ -212,6 +225,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           break;
         case 'cancel':
           row.state = row.state === 'ready' ? 'cancelled' : 'cancel_review';
+          if (mapHold) row.leaseUntil = deadline(false);
           break;
         case 'stopped':
           assert.equal(row.state, 'cancel_review');
@@ -254,8 +268,9 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         pendingBrowser = null;
         decideBrowser?.(outcome);
       },
-      async readiness() { return { ready: true, engine, stopDispatch: backupStop ? 2 : null,
-        stageIntentProtocol: sharedStageIntent ? 1 : null, regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null }; },
+      async readiness() { return { ready: true, engine, stopDispatch: backupStop || mapHold ? 2 : null,
+        mapHoldProtocol: mapHold ? 1 : null, stageIntentProtocol: sharedStageIntent ? 1 : null,
+        regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null || mapHold }; },
       async arm() { return { armed: true }; },
       async disarm() {
         if (loseDisarm) { loseDisarm = false; throw new Error('lost disarm response'); }
@@ -287,16 +302,24 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       },
       async stage(link, saved) {
         assert.deepEqual(link, grant);
-        assert.deepEqual(saved, extendedPlan ?? regularPlan ?? plan);
+        assert.deepEqual(saved, mapHold ? { format: 4, shortcut: plan } : extendedPlan ?? regularPlan ?? plan);
         local = { link, phase: 'checkpoint', snapshotProof: 'b'.repeat(64),
-          snapshot: { schema: 1, link, floor: '5', plan: saved.id, planProof: 'f'.repeat(64), topology: 'fixture',
-            originalProof: 'e'.repeat(64), added: extendedPlan || regularPlan ? null : [5, 10, 15, 20], restoreCustomized: false } };
+          snapshot: { schema: 1, link, floor: '5', plan: mapHold ? saved.shortcut.id : saved.id, planProof: 'f'.repeat(64), topology: 'fixture',
+            originalProof: 'e'.repeat(64), added: extendedPlan || regularPlan ? null : [5, 10, 15, 20], restoreCustomized: false,
+            ...(mapHold ? { mapOnly: true } : {}) } };
       },
       async commit(link, saved, digest, sharedIntent) {
-        assert.deepEqual(saved, extendedPlan ?? regularPlan ?? plan);
+        assert.deepEqual(saved, mapHold ? { format: 4, shortcut: plan } : extendedPlan ?? regularPlan ?? plan);
         assert.deepEqual(link, local.link);
         assert.equal(digest, local.snapshotProof);
         assert.ok(row.recovery, 'Recovery snapshot must be durable before the simulated device write');
+        if (mapHold) {
+          assert.equal(sharedIntent, false);
+          mapWrites.push({ node, action: 'apply' });
+          position = 'temporary';
+          local = { link, phase: 'held' };
+          return;
+        }
         assert.equal(Boolean(sharedIntent), sharedStageIntent);
         if (sharedIntent) {
           local = { link, phase: 'sweeping', stageIntentProof: '1'.repeat(64),
@@ -306,7 +329,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         motion.push({ node, stage: link.stage });
         local = { link, phase: 'running' };
       },
-      async classify() { return { position: 'original' }; },
+      async classify() { return { position }; },
       async observeStage(snapshot, selected, intent, witness) {
         assert.equal(snapshot.snapshot.link.permit, row.permit);
         assert.equal(selected.deviceProof, unit);
@@ -323,7 +346,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         assert.equal(snapshot.link.permit, row.permit);
         assert.ok(expires > Date.now() && expires <= Date.now() + 9000);
         cleanups.push({ node, snapshot });
-        return { state: cleanupReplies.shift() ?? 'restored' };
+        const state = cleanupReplies.shift() ?? 'restored';
+        if (mapHold && state === 'restored') {
+          assert.equal(snapshot.mapOnly, true);
+          if (position === 'temporary') mapWrites.push({ node, action: 'remove' });
+          position = 'original';
+        }
+        return { state };
       },
       async receipt() { return local; },
       async verify(run, hash) { return run === row.runId && history.has(hash); },
@@ -352,7 +381,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       },
     };
   };
-  return { makeNode, begins, motion, history, stops, prepares, cleanups, backupWrites, losePrepare: () => { losePrepare = true; },
+  return { makeNode, begins, motion, history, stops, prepares, cleanups, backupWrites, mapWrites, losePrepare: () => { losePrepare = true; },
     expireStop: () => { backupExpired = true; },
     setExtendedExecutor: node => { extendedExecutor = node; },
     setExtendedReady: ready => { extendedReady = ready; },
@@ -411,6 +440,32 @@ test('the admission wake queues an immutable private shortcut with a separate, i
   assert.deepEqual(executor.context.access.open(request, prepares[0].checkpoint).plan, selected);
   assert.equal(await controller.fromDashboard(selected, request, true), 'submitted');
   assert.equal(prepares.length, 1);
+});
+
+test('a backup verifies an applied map after the executor fails and honors removal without motion', async t => {
+  const run = await scenario(t, { mapHold: true, canRestore: true });
+  const controller = await run.makeNode('controller');
+  const first = await run.makeNode('executor');
+  const backup = await run.makeNode('executor');
+  run.setExtendedExecutor(first.node);
+  const request = randomUUID();
+  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan }, request, true), 'submitted');
+  assert.equal(run.prepares[0].operation, 'prepare_hold');
+  await ticks(first, 4);
+  assert.deepEqual(run.mapWrites, [{ node: first.node, action: 'apply' }]);
+  await first.close();
+  run.expire();
+  await ticks(backup, 3);
+  assert.equal(backup.worker.status().run.state, 'review');
+  assert.equal(backup.worker.status().run.mapHeld, true);
+  assert.deepEqual(run.mapWrites, [{ node: first.node, action: 'apply' }]);
+  await controller.worker.command(controller.context, 'cancel', request);
+  await ticks(backup, 4);
+  assert.equal(backup.worker.status().run.state, 'cancelled');
+  assert.deepEqual(run.mapWrites, [{ node: first.node, action: 'apply' }, { node: backup.node, action: 'remove' }]);
+  assert.deepEqual(run.motion, []);
+  assert.deepEqual(run.stops, []);
+  assert.deepEqual(run.backupWrites, []);
 });
 
 test('a saved sequential room plan uses the shared queue and preserves both pass counts', async t => {

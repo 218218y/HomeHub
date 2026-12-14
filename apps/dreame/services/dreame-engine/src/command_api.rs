@@ -99,8 +99,11 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             }
             Some((floor.0, json!({"floor": floor.0.to_string(), "plan": plan})))
         }
-        commands::Request::CoordinatedShortcut { floor, revision, shortcut, overrides } =>
-            Some((floor.0, json!({"floor": floor.0.to_string(), "revision": revision, "shortcut": shortcut, "overrides": overrides}))),
+        commands::Request::CoordinatedShortcut { floor, revision, shortcut, overrides, map_only } => {
+            let mut document = json!({"floor": floor.0.to_string(), "revision": revision, "shortcut": shortcut, "overrides": overrides});
+            if *map_only { document["mapOnly"] = json!(true); }
+            Some((floor.0, document))
+        },
         _ => None,
     } {
         if input.interrupt {
@@ -125,8 +128,9 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             }
         }
         let payload = match &input.command {
-            commands::Request::CoordinatedShortcut { revision, shortcut, overrides, .. } => {
+            commands::Request::CoordinatedShortcut { revision, shortcut, overrides, map_only, .. } => {
                 let plan = crate::exclusion_run::coordinated_shortcut(&app, input.device_id, floor, revision, shortcut, overrides)?;
+                let plan = if *map_only { json!({"format":4,"shortcut":plan}) } else { json!(plan) };
                 json!({"floor": floor.to_string(), "plan": plan})
             }
             _ => document,

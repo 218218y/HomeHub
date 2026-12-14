@@ -14,7 +14,7 @@ pub enum Request {
     StartAllStage { map_id: i64_string::Id, revision: String, expected_mode: String },
     CoordinatedClean { floor: i64_string::Id, plan: crate::pass_presets::Preset },
     CoordinatedShortcut { floor: i64_string::Id, revision: String, shortcut: Box<crate::living_kitchen::Saved>,
-        overrides: crate::exclusion_run::ShortcutOverrides },
+        overrides: crate::exclusion_run::ShortcutOverrides, #[serde(default)] map_only: bool },
     CoordinatedPause { run: uuid::Uuid },
     CoordinatedResume { run: uuid::Uuid },
     CoordinatedStop { run: uuid::Uuid },

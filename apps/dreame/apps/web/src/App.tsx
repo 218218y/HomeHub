@@ -198,19 +198,20 @@ export function App() {
     (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
   const sharedRun = !demo && snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
+  const mapHold = sharedRun?.mapHold;
   const coordinationFresh = snapshot.coordinationUpdatedAt !== undefined && Math.abs(clock - snapshot.coordinationUpdatedAt) < 16_000;
   const exclusionBusy = !demo && (snapshot.exclusionBusy === true || Boolean(sharedRun));
-  const durableControl = sharedRun?.durableControl === true && sharedRun.state !== 'cancel_review';
+  const durableControl = !mapHold && sharedRun?.durableControl === true && sharedRun.state !== 'cancel_review';
   const intent = sharedRun?.controlIntent;
   const controlPending = intent && (intent.status === 'pending' || intent.status === 'applying' || intent.status === 'unknown');
-  const sharedRunNotice = sharedRun && (notice === 'coordinatedControlAccepted' || notice === 'coordinatedControlConfirmed' ||
+  const sharedRunNotice = !mapHold && sharedRun && (notice === 'coordinatedControlAccepted' || notice === 'coordinatedControlConfirmed' ||
     notice === 'coordinatedStopAccepted') ? notice : undefined;
   const shortcutCanPause = exclusionBusy && sharedRun?.state !== 'cancel_review' &&
     (durableControl || snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
       sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
-    && (snapshot.connection === 'online' || snapshot.connection === 'stale');
+    && (Boolean(sharedRun) || snapshot.connection === 'online' || snapshot.connection === 'stale');
   const phase = snapshot.phase;
   const active = snapshot.workActive ?? ['cleaning', 'paused', 'returning', 'stationBusy'].includes(phase);
   const canCancel = snapshot.canCancel ?? active;
@@ -372,6 +373,8 @@ export function App() {
     const show = (receipt: Receipt) => {
       const runControl = data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume';
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
+        data.kind === 'coordinatedShortcut' && data.mapOnly && receipt.status === 'submitted' ? 'mapHoldApplying' :
+        stop && mapHold && receipt.status === 'accepted' ? 'mapHoldRemoving' :
         (data.kind === 'coordinatedClean' || data.kind === 'coordinatedShortcut') && receipt.status === 'submitted' ? 'coordinatedQueued' :
         runControl && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
         runControl && receipt.status === 'verified' ? 'coordinatedControlConfirmed' :
@@ -437,7 +440,7 @@ export function App() {
   }
 
   function selectScope(value: Scope) { setScope(value); setZones([]); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
-  const jobAction = sharedRun?.state === 'cancel_review' ? undefined :
+  const jobAction = mapHold || sharedRun?.state === 'cancel_review' ? undefined :
     durableControl && controlPending ? intent.action === 'pause' ? 'resume' : 'pause' :
     phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' :
     (durableControl || sharedRun?.state === 'ready') && sharedRun ?
@@ -562,7 +565,7 @@ export function App() {
     {canReplaceJob && <button type="button" className="secondary-button" disabled={disabled || independent || !readyScope}
       onClick={startNew}><Play size={15} aria-hidden="true"/>{t('startNew')}</button>}
   </div>;
-  const cancelButton = (exclusionBusy || canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
+  const cancelButton = !mapHold && (exclusionBusy || canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
     disabled={stopPending} onClick={() => requestChange({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>;
   const scopeStatus = phase === 'stationBusy' && snapshot.stationStatus && snapshot.stationStatus !== 'stationIdle'
     ? t(snapshot.stationStatus as TextKey) : t(phase);
@@ -650,7 +653,7 @@ export function App() {
                 <button className="primary-button" disabled={jobAction ? jobDisabled : disabled || !inactive || !canStart}
                   onClick={jobAction ? () => void controlJob(jobAction) : startNew}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
         <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
-        {(exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
+        {!mapHold && (exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
       </div>
     </ShortcutCard>;
   }
@@ -682,8 +685,14 @@ export function App() {
     <main>
       <header className="mobile-brand">{brand}{themeButton}</header>
       <div className="content" data-page={page}>
-        {snapshot.exclusionBusy && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
-        {sharedRun && <div className="map-warning" data-note="true" role="status">
+        {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
+        {sharedRun && mapHold && <div className="map-warning" data-note="true">
+          <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : mapHold === 'held' ? 'mapHoldHeld' :
+            mapHold === 'removing' ? 'mapHoldRemoving' : mapHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying')}</p>
+          {mapHold !== 'removing' && <button type="button" className="secondary-button" disabled={stopPending || !canStop}
+            onClick={() => void command({ kind: 'coordinatedStop', run: sharedRun.id })}>{t('planManualRemove')}</button>}
+        </div>}
+        {sharedRun && !mapHold && <div className="map-warning" data-note="true" role="status">
           {t(!coordinationFresh ? 'coordinatedStatusStale' :
             sharedRun.state === 'cancel_review' ? sharedRun.stopVerified ? 'coordinatedStopVerified' :
               sharedRun.stopUnconfirmed ? 'coordinatedStopUnconfirmed' : 'coordinatedStopping' :
@@ -774,6 +783,7 @@ export function App() {
                       open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
                       snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled} canStop={canStop && !stopping}
                       canCoordinate={coordinationFresh && snapshot.coordinatedPlansReady === true}
+                      canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
