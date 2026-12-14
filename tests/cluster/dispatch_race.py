@@ -264,9 +264,16 @@ def dreame_control_race():
     stop_permit = json.loads(first)["permit"]
     assert second == "held" and not error, (first, second, error)
     commit = stop(executor, engine, "commit", f"'{stop_permit}'")
-    first, second, error = control_pair(commit, commit)
-    assert json.loads(first)["permit"] == stop_permit and second == "held" and not error, (first, second, error)
+    lookup = stop(backup, backup_engine, "commit_status", f"'{stop_permit}'")
+    assert psql(f"BEGIN; {lookup} COMMIT;") == "held", "reservation alone cannot authorize a Stop"
+    first, second, error = control_pair(commit, lookup)
+    committed, readback = json.loads(first), json.loads(second)
+    assert committed["permit"] == readback["permit"] == stop_permit and not error, (first, second, error)
+    assert committed["expiresAt"] == readback["expiresAt"], "readback must not extend the permit"
+    assert psql(f"BEGIN; {commit} COMMIT;") == "held"
+    assert psql(f"BEGIN; {stop(backup, uuid4(), 'commit_status', repr(stop_permit))} COMMIT;") == "held"
     psql(f"UPDATE homehub_private.dreame_stage_recovery SET stop_until=clock_timestamp() WHERE run_id='{run_id}';")
+    assert psql(f"BEGIN; {lookup} COMMIT;") == "held"
     assert psql(f"BEGIN; {stop(backup, backup_engine, 'reserve')} COMMIT;") == "held"
     assert psql(f"BEGIN; {stop(backup, backup_engine, 'observe_idle')} COMMIT;") == "true"
     print("Concurrent Dreame Stop: one reservation, one dispatch commit, read-only reconciliation after expiry.")

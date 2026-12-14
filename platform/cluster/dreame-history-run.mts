@@ -947,7 +947,12 @@ export class DreameHistoryWorker {
     const { permit, stage } = jsonObject(reservation);
     if (!isUuid(permit) || stage !== run.stage) return;
     const started = performance.now();
-    const raw = await context.api.dreameStopDispatch(device, fence, generation, 'commit', permit);
+    const raw = await context.api.dreameStopDispatch(device, fence, generation, 'commit', permit).catch(() => {
+      // Only recover a database acknowledgement here. The physical bridge
+      // must never be retried on an uncertain response below.
+      if (this.#closed) return null;
+      return context.api.dreameStopDispatch(device, fence, generation, 'commit_status', permit).catch(() => null);
+    });
     if (raw === null) return;
     const { permit: committed, stage: committedStage, expiresAt, serverNow } = jsonObject(raw);
     if (committed !== permit || committedStage !== stage || typeof expiresAt !== 'string' || typeof serverNow !== 'string') return;

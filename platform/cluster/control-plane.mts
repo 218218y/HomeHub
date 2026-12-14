@@ -274,7 +274,7 @@ export class ControlPlane {
   }
 
   dreameStopDispatch(device: string, run: { runId: string; epoch: number; version: number }, generation: string,
-    operation: 'reserve' | 'commit' | 'finish' | 'observe_idle' | 'release_unsent', permit?: string) {
+    operation: 'reserve' | 'commit' | 'commit_status' | 'finish' | 'observe_idle' | 'release_unsent', permit?: string) {
     this.#requireDreameHistoryTarget(device);
     return this.#rpc('dreame_stop_dispatch', { p_device: device, p_run: run.runId, p_epoch: run.epoch,
       p_version: run.version, p_generation: generation, p_op: operation, p_permit: permit ?? null }, true);

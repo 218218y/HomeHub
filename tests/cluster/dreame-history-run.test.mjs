@@ -107,7 +107,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         return receipt();
       }
       if (action === 'commit' && permit === backupStopPermit && !backupExpired && !backupCommitted) {
+        if (loseStopReply === 'beforeCommit') { loseStopReply = null; throw Error('commit request did not reach the database'); }
         backupCommitted = true;
+        if (loseStopReply === 'commit') { loseStopReply = null; throw Error('lost commit response'); }
+        return receipt();
+      }
+      if (action === 'commit_status' && permit === backupStopPermit && !backupExpired && backupCommitted) {
+        assert.deepEqual(backupWrites, [], 'the lookup is only for an unsent command');
         return receipt();
       }
       if (action === 'finish' && permit === backupStopPermit && backupIdle) {
@@ -485,8 +491,8 @@ test('a successor waits for a witnessed dust-emptying cycle after sweeping, then
   assert.deepEqual(motion, [{ node: original.node, stage: 0 }, { node: successor.node, stage: 1 }]);
 });
 
-test('a lost Stop reservation can be replaced but a lost physical receipt is reconciled without another Stop', async t => {
-  for (const lost of ['reserve', 'finish']) {
+test('Stop reconciles lost reservation, commit and physical responses without duplicate commands', async t => {
+  for (const lost of ['reserve', 'beforeCommit', 'commit', 'finish']) {
     const { makeNode, motion, backupWrites, expire, expireStop } = await scenario(t, { backupStop: true, canRestore: true, loseStopReply: lost });
     const controller = await makeNode('controller');
     const original = await makeNode('executor');
@@ -498,12 +504,13 @@ test('a lost Stop reservation can be replaced but a lost physical receipt is rec
     await controller.worker.command(controller.context, 'cancel', run.run.id);
     expire();
     await ticks(firstBackup, 1);
-    assert.deepEqual(backupWrites, lost === 'reserve' ? [] : [firstBackup.node]);
+    const canRecoverBeforeExpiry = lost === 'commit' || lost === 'finish';
+    assert.deepEqual(backupWrites, canRecoverBeforeExpiry ? [firstBackup.node] : []);
     await firstBackup.close();
     expireStop();
     expire();
     await ticks(nextBackup, 5);
-    assert.deepEqual(backupWrites, lost === 'reserve' ? [nextBackup.node] : [firstBackup.node]);
+    assert.deepEqual(backupWrites, canRecoverBeforeExpiry ? [firstBackup.node] : [nextBackup.node]);
     assert.deepEqual(motion, [{ node: original.node, stage: 0 }]);
     assert.equal(nextBackup.worker.status().run.backupStopVerified, true);
     assert.equal(nextBackup.worker.status().run.state, 'cancelled');
