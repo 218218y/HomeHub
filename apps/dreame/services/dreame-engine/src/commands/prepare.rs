@@ -31,8 +31,8 @@ fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
 // request remains compatible with existing clients and saved room shortcuts.
 fn independent_mode_guard(status: &Status, expected: Option<&str>, passes: Option<u32>, rooms: bool) -> anyhow::Result<()> {
     let Some(expected) = expected else { return Ok(()); };
-    anyhow::ensure!(matches!(expected, "both" | "sweepThenMop") &&
-        passes.is_some_and(|n| (1..=3).contains(&n) && (expected == "both" || n == 1)),
+    anyhow::ensure!((matches!(expected, "both" | "sweepThenMop") || rooms && matches!(expected, "sweep" | "mop")) &&
+        passes.is_some_and(|n| (1..=3).contains(&n) && (expected != "sweepThenMop" || n == 1)),
         "invalid independent native cleaning plan");
     anyhow::ensure!(free_for_work(status) && genius(status).is_none_or(|code| code == 0) &&
         mode(status).map(mode_key) == Some(expected), "cleaning mode changed or robot busy");

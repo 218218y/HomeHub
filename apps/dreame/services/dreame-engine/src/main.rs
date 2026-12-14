@@ -688,6 +688,7 @@ fn routes(app: App) -> Router {
         .route("/internal/dreame/run-proof/{device}/{run}/{proof}", get(exclusion_run::verify_coordinated))
         .route("/internal/dreame/run-identity/{device}/{run}", get(exclusion_run::coordinated_identity))
         .route("/internal/dreame/run-stop/{device}/{id}/{run}/{stage}", post(exclusion_run::stop_coordinated))
+        .route("/internal/dreame/run-backup-stop/{device}/{id}", post(exclusion_run::backup_stop).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/api/v1/devices/{device}/maps/{id}/pass-presets", get(pass_presets::list).post(pass_presets::change))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
         .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list))

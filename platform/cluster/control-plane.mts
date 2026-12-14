@@ -214,6 +214,18 @@ export class ControlPlane {
       p_request: request ?? null, p_value: value ?? null }, true);
   }
 
+  async dreameRegularRoomsAvailable(device: string) {
+    this.#requireDreameHistoryTarget(device);
+    return await this.#rpc('dreame_regular_rooms_available', { p_device: device }, true) === true;
+  }
+
+  dreameBackupStop(device: string, run: { runId: string; epoch: number; version: number }, generation: string,
+    operation: 'take' | 'finish', permit?: string) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_backup_stop', { p_device: device, p_run: run.runId, p_epoch: run.epoch,
+      p_version: run.version, p_generation: generation, p_op: operation, p_permit: permit ?? null }, true);
+  }
+
   dreameHistoryRun(device: string, transition: import('./dreame-history-run.mts').HistoryTransition) {
     this.#requireDreameHistoryTarget(device);
     if (transition.operation === 'requeue_unstarted') {
