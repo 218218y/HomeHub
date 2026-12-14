@@ -32,7 +32,7 @@ export type RunAccess = {
   openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
 };
 type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' |
-    'dreameBackupStop' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameFinishManualControl'>;
+    'dreameBackupStop' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameReadyExtendedExecutor' | 'dreameFinishManualControl'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -161,10 +161,10 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     commit: (link: Link, value: Plan['plan'], snapshotProof: string) =>
       call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof }),
     readiness: () => call(`run-readiness/${device}/${floor}`),
-    project(run: Run | null, regularPlansAvailable: boolean) {
+    project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean) {
       const active = run && !['complete', 'cancelled'].includes(run.state)
         ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused } : null;
-      return call(`run-projection/${device}`, { run: active, regularPlansAvailable }, 1500);
+      return call(`run-projection/${device}`, { run: active, regularPlansAvailable, regularPlansReady }, 1500);
     },
     pendingManual: () => call(`run-manual/${device}`),
     completedManual: () => call(`run-manual-completion/${device}`),
@@ -353,8 +353,10 @@ export class DreameHistoryWorker {
       }
       if (this.#pending && this.#pending.id !== request) return null;
       if (!this.#pending) {
-        const executor = await context.api.dreameExtendedExecutor(context.access.scope.device);
-        if (!executor) return null;
+        const device = context.access.scope.device;
+        const [executor, ready] = await Promise.all([context.api.dreameExtendedExecutor(device),
+          context.api.dreameReadyExtendedExecutor(device)]);
+        if (!executor || !ready) return null;
         const active = await this.#read(context);
         if (active && !['complete', 'cancelled'].includes(active.state)) return null;
         const selected = plan({ plan: parsed, deviceProof: await context.bridge.identity(request) });
@@ -764,7 +766,8 @@ export class DreameHistoryWorker {
     this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous }) : null);
     if (context.bridge.project) {
       const regularPlansAvailable = await this.#supportsExtendedPlans(context);
-      await context.bridge.project(this.#run, regularPlansAvailable).catch(() => {});
+      const ready = regularPlansAvailable && await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid, () => false);
+      await context.bridge.project(this.#run, regularPlansAvailable, ready).catch(() => {});
     }
     if (found && !this.#pending && this.#last !== found.runId) await this.#saveQueue(null, found.runId);
     const sameReview = this.#run?.runId === previous && this.#run?.state === 'review';

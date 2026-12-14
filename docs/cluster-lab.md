@@ -166,6 +166,8 @@ The server selects the preferred approved executor. Only engines that report ext
 
 Migration 027 closes a manual permit when its local engine received a positive device acknowledgment, verified the action or sent no write. Pause, Resume and Stop still get separate permits, including on the same PC. If the outcome is uncertain, the next operation waits for the existing short permit to expire. The supervisor uses the same request ID while waiting and does not attach a manual Stop to a different coordinated run that appeared in the meantime. The completion RPC depends on the 023–024 manual-permit schema and does not activate the extended cleaning feature from 026.
 
+Migration 028 lets the dashboard distinguish the configured preferred computer from a compatible, recently seen executor. With a current journal connection and no ready executor, a supported native start remains available and the dashboard explains that it will go directly to the robot. An asymmetric plan that requires coordination waits for a ready executor. If the journal view is stale, the dashboard keeps existing run context and indicates that it is waiting for an update.
+
 ### Exercise Dreame handoff with simulated stages
 
 For HomeHub Production, apply the 016 ledger migration and the 017 fencing migration in order through the [Supabase migration API](https://supabase.com/docs/reference/api/v1-apply-a-migration). Check [migration history](https://supabase.com/docs/reference/api/v1-list-migration-history) by name. Hosted migration timestamps are assigned by the Management API. If 016 is already installed and 017 is pending, first check that there are no active or review runs.
