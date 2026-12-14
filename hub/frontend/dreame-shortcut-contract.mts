@@ -79,7 +79,7 @@ export function dreameCsrf(payload: unknown): string {
 }
 
 export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonly DreameKind[] {
-  const { connection, phase, workActive, canCancel, sharedRun, coordinationArmed } = snapshot;
+  const { connection, phase, workActive, canCancel, sharedRun } = snapshot;
   const actions: DreameKind[] = [];
   if (sharedRun) {
     if (connection === 'online' && sharedRun.durableControl && sharedRun.state !== 'cancel_review') {
@@ -95,7 +95,7 @@ export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonl
     if (phase === 'cleaning') actions.push('pause');
     else if (phase === 'paused') actions.push('resume');
     else if (!workActive && (phase === 'idle' || phase === 'docked')) {
-      if (!coordinationArmed) actions.push('start');
+      actions.push('start');
       if (phase === 'idle') actions.push('dock');
     }
   }

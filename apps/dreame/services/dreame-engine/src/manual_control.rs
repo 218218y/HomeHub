@@ -3,11 +3,11 @@ use axum::{Json, extract::{Path, State}, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::{Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use uuid::Uuid;
 
 #[derive(Default)]
-pub(super) struct ManualControl(Mutex<PendingCommands>);
+pub(super) struct ManualControl(Mutex<PendingCommands>, Notify);
 
 #[derive(Default)]
 struct PendingCommands {
@@ -140,14 +140,15 @@ impl ManualControl {
             }
             self.0.lock().unwrap().submit(Pending { device, request, action, payload, reply, deadline: Instant::now() + duration })?;
         }
+        self.1.notify_waiters();
         let result = tokio::time::timeout(duration, response).await;
         let mut commands = self.0.lock().unwrap();
         let pending = if action == Some("stop") { &mut commands.stop } else { &mut commands.ordinary };
         if pending.as_ref().is_some_and(|item| item.request == request) { *pending = None; }
         match result {
-            Ok(Ok(DecisionResult::Denied)) => Err(StatusCode::CONFLICT),
             Ok(Ok(outcome)) => Ok(outcome),
-            _ if action != Some("submit") => Err(StatusCode::REQUEST_TIMEOUT),
+            _ if action == Some("stop") => Ok(DecisionResult::Controlled(Outcome::StopUnconfirmed)),
+            _ if matches!(action, Some("pause" | "resume")) => Ok(DecisionResult::Controlled(Outcome::Unknown)),
             _ => Err(StatusCode::SERVICE_UNAVAILABLE),
         }
     }
@@ -155,6 +156,7 @@ impl ManualControl {
     pub(super) fn finish(&self, device: Uuid, request: Uuid, permit: &Permit) {
         if permit.settled.load(Ordering::Relaxed) && permit.deadline > Instant::now() {
             self.0.lock().unwrap().completed = Some(Completed { device, request, deadline: permit.deadline });
+            self.1.notify_waiters();
         }
     }
 }
@@ -189,6 +191,7 @@ pub(super) async fn submit_run_control(app: &App, device: Uuid, request: Uuid, r
             pending.outbox.push(request);
         }
     }
+    app.manual_control.1.notify_waiters();
     let result = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let entry = app.journal.get(request).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?.ok_or(StatusCode::CONFLICT)?;
@@ -198,6 +201,19 @@ pub(super) async fn submit_run_control(app: &App, device: Uuid, request: Uuid, r
         }
     }).await;
     result.unwrap_or(Ok(Outcome::Unknown))
+}
+
+pub(super) async fn wait_pending(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
+    // Subscribe before inspecting the queues to avoid missing a request that
+    // arrives between the inspection and the wait.
+    let changed = app.manual_control.1.notified();
+    tokio::pin!(changed);
+    changed.as_mut().enable();
+    let Json(queued) = pending(State(app.clone()), Path(device)).await?;
+    let Json(finished) = completed(State(app.clone()), Path(device)).await?;
+    let work = !queued.is_null() || !finished.is_null();
+    let wake = work || tokio::time::timeout(Duration::from_millis(1800), changed).await.is_ok();
+    Ok(Json(json!({"wake": wake})))
 }
 
 pub(super) async fn completed(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {

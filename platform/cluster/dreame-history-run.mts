@@ -215,6 +215,7 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
       }
     },
     pendingManual: () => call(`run-manual/${device}`),
+    waitManual: () => call(`run-manual-wait/${device}`, undefined, 2800),
     completedManual: () => call(`run-manual-completion/${device}`),
     acknowledgeManual: (request: string) => call(`run-manual-completion/${device}`, { request }),
     decideManual: (request: string, expires: number | null, outcome: string | null = null) =>
@@ -246,6 +247,8 @@ export class DreameHistoryWorker {
   #health: { engine: string; until: number; stageIntent: boolean } | null = null;
   #heartbeat: Promise<void> | null = null;
   #manual: Promise<void> | null = null;
+  #manualWatch: Promise<void> | null = null;
+  #manualWatchRetryAt = 0;
   #manualWaiting: string | null = null;
   #manualCompletionRetryAt = 0;
   #remoteControl: Promise<void> | null = null;
@@ -410,7 +413,9 @@ export class DreameHistoryWorker {
 
   async #webStart(context: Context, request: string, floor: unknown, draft: unknown) {
     if (floor !== context.access.scope.floor || this.#roleChange || !this.#role) return null;
-    const parsed = dreamePassPreset(draft, request, true);
+    const payload = jsonObject(draft);
+    const parsed = payload.format === 2 && isUuid(payload.id) ? dreameShortcut(payload, payload.id) :
+      dreamePassPreset(payload, request, true);
     return this.#operatorCommand(async () => {
       const prior = await this.#rpc(context, { operation: 'read', runId: request });
       if (prior) {
@@ -474,9 +479,7 @@ export class DreameHistoryWorker {
     if (typeof context.bridge.project === 'function' && !this.#view) {
       this.#view = this.#publishView(context).catch(() => {}).finally(() => { this.#view = null; });
     }
-    if (!this.#manual) {
-      this.#manual = this.#authorizeManual(context).catch(() => {}).finally(() => { this.#manual = null; });
-    }
+    this.#serviceManual(context);
     if (this.#role === 'executor' && this.#run?.state === 'dispatching' && this.#run.owner === context.node && !this.#remoteControl) {
       this.#remoteControl = this.#deliverControl(context, this.#run).catch(() => {}).finally(() => { this.#remoteControl = null; });
     }
@@ -607,6 +610,26 @@ export class DreameHistoryWorker {
 
   #readyEngine() {
     return this.#health && this.#health.until > performance.now() ? this.#health.engine : null;
+  }
+
+  wakeManual(resolve: () => Context | null) {
+    if (!this.#role || this.#roleChange || this.#closed || this.#manual || this.#manualWatch ||
+        performance.now() < this.#manualWatchRetryAt) return;
+    const context = resolve();
+    if (!context?.bridge.waitManual) return;
+    this.#manualWatch = context.bridge.waitManual().then(reply => {
+      const current = resolve();
+      if (current && jsonObject(reply).wake === true && current.bridge.generation === context.bridge.generation &&
+          isDeepStrictEqual(current.access.scope, context.access.scope) && current.node === context.node) {
+        this.#serviceManual(current);
+      }
+    }).catch(() => { this.#manualWatchRetryAt = performance.now() + 3000; })
+      .finally(() => { this.#manualWatch = null; });
+  }
+
+  #serviceManual(context: Context) {
+    if (!this.#role || this.#roleChange || this.#closed || this.#manual) return;
+    this.#manual = this.#authorizeManual(context).catch(() => {}).finally(() => { this.#manual = null; });
   }
 
   async #authorizeManual(context: Context) {
@@ -1041,7 +1064,7 @@ export class DreameHistoryWorker {
     try { return await work; } finally { this.#work = null; }
   }
 
-  async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat, this.#operator, this.#manual, this.#remoteControl, this.#view]); }
+  async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat, this.#operator, this.#manual, this.#manualWatch, this.#remoteControl, this.#view]); }
 }
 
 type Pending = { id: string; shortcut: string; executor: string; scope: DreameScope; total: number; checkpoint: Envelope; regular: boolean; extended: boolean };

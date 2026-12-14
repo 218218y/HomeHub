@@ -29,8 +29,10 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
-    const detail: { reason?: string } | undefined = response.status === 409 ? await response.json().catch(() => undefined) : undefined;
-    const message = detail?.reason === 'deviceMismatch' || detail?.reason === 'staleGeneration' ? detail.reason :
+    const detail: { reason?: string } | undefined = [409, 503].includes(response.status) ? await response.json().catch(() => undefined) : undefined;
+    const reason = detail?.reason;
+    const message = reason === 'deviceMismatch' || reason === 'staleGeneration' || reason === 'coordinationUnknown' ||
+      reason === 'activeRunConflict' || reason === 'admissionBusy' ? reason :
       response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
       response.status === 403 ? 'requestForbidden' : response.status === 408 ? 'requestExpired' :
         response.status === 429 ? 'rateLimited' : response.status >= 500 ? 'unavailable' : 'commandError';

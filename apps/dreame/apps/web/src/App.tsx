@@ -372,7 +372,7 @@ export function App() {
     const show = (receipt: Receipt) => {
       const runControl = data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume';
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
-        data.kind === 'coordinatedClean' && receipt.status === 'submitted' ? 'coordinatedQueued' :
+        (data.kind === 'coordinatedClean' || data.kind === 'coordinatedShortcut') && receipt.status === 'submitted' ? 'coordinatedQueued' :
         runControl && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
         runControl && receipt.status === 'verified' ? 'coordinatedControlConfirmed' :
         stop && receipt.status === 'accepted' ? 'coordinatedStopAccepted' :
@@ -390,14 +390,14 @@ export function App() {
       if (!isReceipt(receipt, id)) throw new Error('invalid command receipt');
       return show(receipt);
     } catch (error) {
-      if (!(error instanceof ApiError) || error.status >= 500) {
+      if (!(error instanceof ApiError) || (error.status >= 500 && error.message !== 'coordinationUnknown')) {
         const prior = await readReceipt(id, AbortSignal.timeout(5000), snapshot).catch(() => undefined);
         if (isReceipt(prior, id)) return show(prior);
         if (sequence === noticeSequence.current) setNotice(prior?.status === 'rejected' ? 'commandError' :
           prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');
         return;
       }
-      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(error.status) ? error.message as TextKey :
+      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(error.status) || error.message === 'coordinationUnknown' ? error.message as TextKey :
         data.kind === 'zone' ? 'zoneRejected' :
         data.kind === 'editMap' ? data.edit.kind === 'splitRoom' ? 'splitRoomRejected'
           : data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError'
@@ -486,25 +486,17 @@ export function App() {
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
   }) : undefined;
   const armed = !demo && snapshot.coordinationArmed === true;
-  const nativeProfile = !independent && (geniusActive || snapshot.deviceSettings?.customizedCleaning === true ||
-    scope === 'rooms' && passes === 0);
-  const useCoordination = armed && !nativeProfile;
+  const useCoordination = armed && independent && !directPassCommand;
   const coordinatedCommand: Command | undefined = useCoordination && snapshot.mode && mapId && revision &&
     snapshot.coordinatedPlansAvailable === true && snapshot.coordinatedPlansReady === true &&
     coordinationFresh && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
     ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
-      sweepPasses: independent ? sweepPasses : (passes || 1) as 1 | 2 | 3,
-      mopPasses: independent ? mopPasses : (passes || 1) as 1 | 2 | 3,
+      sweepPasses, mopPasses,
       target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope } } }
     : undefined;
   const canStart = Boolean(jobAction) || (!scopeLocked && (useCoordination ? Boolean(coordinatedCommand) && inactive :
     independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
   const disabled = pending || stopping || exclusionBusy || !canControl;
-  // A single native cleaning command can still use the ordinary shared manual
-  // permit even when no executor is ready for a multi-stage plan. This is an
-  // explicit choice, never an automatic retry or a truncated independent plan.
-  const nativeFallback = useCoordination && !coordinatedCommand && !independent && !scopeLocked &&
-    !jobAction && inactive && readyScope && !disabled;
   const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
   const settingsDisabled = disabled || (!inactive && !canCancel);
   const stopPending = !canStop || stopping;
@@ -586,9 +578,8 @@ export function App() {
       <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
     </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
   </div>;
-  const coordinationNotice = armed && !jobAction && !sharedRun &&
-    (nativeProfile ? 'nativeProfileExecution' :
-      !coordinationFresh ? 'coordinatedStatusStale' :
+  const coordinationNotice = useCoordination && !jobAction && !sharedRun &&
+    (!coordinationFresh ? 'coordinatedStatusStale' :
       snapshot.coordinatedPlansAvailable !== true || snapshot.coordinatedPlansReady !== true ? 'coordinatedWaitingExecutor' :
       snapshot.deviceSettings?.customizedCleaning !== false || geniusActive ? 'coordinatedSettingsUnavailable' : null);
   const actions = <div className="action-group">
@@ -597,10 +588,6 @@ export function App() {
       onClick={linked ? jobAction ? () => void controlJob(jobAction) : startNew : openConnection}>
       {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
       {t(linked ? startLabel : connectionAction)}</button>
-    {nativeFallback && <>
-      <p className="info-copy">{t('coordinatedNativeFallback')}</p>
-      <button type="button" className="secondary-button" onClick={startNative}>{t('coordinatedNativeStart')}</button>
-    </>}
     <div className="secondary-row">
       <button className="secondary-button" disabled={disabled || (!canCancel && !['idle', 'error'].includes(phase))}
         onClick={() => requestChange({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
@@ -785,7 +772,9 @@ export function App() {
                   {!demo && deviceId && onActiveMap && map && csrf &&
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
-                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled} canStop={canStop && !stopping} cancel={() => command({kind: 'stop'})}/>}
+                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled} canStop={canStop && !stopping}
+                      canCoordinate={coordinationFresh && snapshot.coordinatedPlansReady === true}
+                      run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
                     canStart={inactive && !disabled} run={data => command(data)} t={t}/>}

@@ -319,7 +319,7 @@ fn held_access(request: &commands::Request) -> HeldAccess {
     match request {
         Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
         EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } |
-        StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } |
+        StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } | CoordinatedShortcut { .. } |
         CoordinatedPause { .. } | CoordinatedResume { .. } | CoordinatedStop { .. } => HeldAccess::Deny,
         Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
         Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
@@ -1009,6 +1009,45 @@ pub(super) struct Start {
     #[serde(default)] action: Operation,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShortcutOverrides {
+    passes: Option<u8>,
+    suction: Option<String>,
+    route: Option<String>,
+    water: Option<String>,
+    wetness: Option<u8>,
+}
+
+pub(super) fn coordinated_shortcut(app: &App, device: Uuid, floor: i64, revision: &str,
+    expected: &living_kitchen::Saved, levels: &ShortcutOverrides) -> Result<living_kitchen::Saved, StatusCode> {
+    let _definitions = app.map_views.lock().unwrap();
+    living_kitchen::active(&app.live.read().unwrap(), device, floor, Some(revision), None)?;
+    if blocked(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
+    let mut plan = living_kitchen::saved(app, device, floor)?.into_iter()
+        .find(|plan| plan == expected).ok_or(StatusCode::CONFLICT)?;
+    if !living_kitchen::valid_replica_plan(&plan) || (levels.water.is_some() && levels.wetness.is_some())
+        || (levels.water.is_some() || levels.wetness.is_some()) && plan.mode != PlanMode::Mop {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    plan.settings = effective_settings(plan.mode, plan.sweep_passes, &plan.settings, &Start {
+        id: plan.id, action: Operation::Start, passes: levels.passes,
+        suction: levels.suction.clone(), route: levels.route.clone(),
+    })?;
+    if let Some(water) = &levels.water { plan.settings.water = Some(water.clone()); plan.settings.wetness = None; }
+    if let Some(wetness) = levels.wetness { plan.settings.water = None; plan.settings.wetness = Some(wetness); }
+    if !plan.settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    if let Some(passes) = levels.passes { plan.calibration.mop_passes = passes; }
+    plan.calibration.revision = revision.to_owned();
+    Ok(plan)
+}
+
+pub(super) fn held_definition(data: &FsPath, device: Uuid, floor: i64) -> Result<Option<Uuid>, StatusCode> {
+    load(data, device).map(|record| record.filter(|record| record.floor == floor &&
+        (record.phase == "held" || record.phase == "preparing" && record.progress.is_none() && record.coordinated.is_none()))
+        .map(|record| record.plan)).map_err(|_| StatusCode::CONFLICT)
+}
+
 // Apply overrides to the in-memory execution plan only, never to saved plans.
 fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen::PlanSettings, input: &Start) -> Result<living_kitchen::PlanSettings, StatusCode> {
     if input.action != Operation::Start && (input.passes.is_some() || input.suction.is_some() || input.route.is_some())
@@ -1138,7 +1177,13 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
         intent: None,
         completed: Vec::new(),
     });
-    persist(&app, device, &record).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    {
+        let _definitions = app.map_views.lock().unwrap();
+        if input.action == Operation::Apply && !living_kitchen::saved(&app, device, floor)?.contains(&plan) {
+            return Err(StatusCode::CONFLICT);
+        }
+        persist(&app, device, &record).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    }
     let response = record_view(&record, "unknown");
     tokio::spawn(async move {
         let _gate = gate;
