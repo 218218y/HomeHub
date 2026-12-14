@@ -545,12 +545,12 @@ test('account settings switch robots and command payloads target the newly selec
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: {
     csrf: 'test-only', devices: restoring ? [] : [first, second],
-    snapshot: restoring ? { ...emptySnapshot, connection: 'connecting' } : { ...online, device: selected },
+    snapshot: restoring ? { ...emptySnapshot, connection: 'connecting' } : { ...online, device: selected, coordinationArmed: selected.id === first.id },
   } }));
   await page.route('**/api/v1/device', async route => {
     expect(route.request().postDataJSON()).toEqual({ id: second.id });
     selected = second;
-    await route.fulfill({ json: { ...online, device: selected } });
+    await route.fulfill({ json: { ...online, device: selected, coordinationArmed: selected.id === first.id } });
   });
   await page.route('**/api/v1/commands', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: [] });
@@ -564,7 +564,7 @@ test('account settings switch robots and command payloads target the newly selec
   restoring = false;
   await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-snapshot', {
     data: JSON.stringify(snapshot),
-  })), { ...online, device: first, devices: [first, second] });
+  })), { ...online, device: first, devices: [first, second], coordinationArmed: true });
   await expect(picker).toHaveValue(first.id);
   await picker.selectOption(second.id);
   await expect(picker).toHaveValue(second.id);
@@ -1287,6 +1287,8 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   await page.reload();
   await expect(page.getByText('ממתין לעדכון מיומן הריצות.')).toBeVisible();
   await expect(start).toBeDisabled();
+  const nativeStart = page.getByRole('button', { name: 'התחל ניקוי רגיל באישור הסנכרון', exact: true });
+  await expect(nativeStart).toBeEnabled();
   expect(sent).toHaveLength(2);
   snapshot.coordinationUpdatedAt = Date.now();
   snapshot.coordinatedPlansReady = false;
@@ -1294,15 +1296,20 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   await expect(page.getByText('נדרש מחשב מורשה, מעודכן וזמין כדי להריץ את התוכנית בתיאום.')).toBeVisible();
   await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
   await expect(start).toBeDisabled();
+  await expect(nativeStart).toHaveCount(0);
   await expect(page.getByText('נדרש מחשב מורשה, מעודכן וזמין כדי להריץ את התוכנית בתיאום.')).toBeVisible();
   await page.getByRole('button', { name: 'חזרה לסבבים הרגילים', exact: true }).click();
   await expect(start).toBeDisabled();
+  await expect(nativeStart).toBeEnabled();
   snapshot.coordinatedPlansAvailable = false;
   snapshot.coordinatedPlansReady = true;
   snapshot.coordinationUpdatedAt = Date.now();
   await page.reload();
   await expect(start).toBeDisabled();
   expect(sent).toHaveLength(2);
+  await nativeStart.click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].command).toEqual({ kind: 'start' });
 });
 
 test('a controller can request pause during review and another session sees the pending intent', async ({ page }) => {

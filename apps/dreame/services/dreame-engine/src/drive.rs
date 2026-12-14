@@ -304,6 +304,9 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
         return Err(StatusCode::BAD_REQUEST);
     }
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    // Recovery only reads the robot and clears its verified local journal.
+    // It must remain available even when coordination is enabled; otherwise
+    // a stale motion record could keep both readiness and recovery blocked.
     let mut stop = app.stop.subscribe();
     let (robot, epoch) = crate::robot_context(app)?;
     if app.live.read().unwrap().selected_device() != Some(device) {
@@ -341,6 +344,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         .clone()
         .try_lock_owned()
         .map_err(|_| StatusCode::CONFLICT)?;
+    if crate::exclusion_run::coordination_armed(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
     let (robot, epoch) = crate::robot_context(&app)?;
     let attached = &robot.cloud_link().device;
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");

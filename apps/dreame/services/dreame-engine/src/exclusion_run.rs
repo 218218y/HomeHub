@@ -236,8 +236,44 @@ fn dir(data: &FsPath) -> PathBuf { data.join("command-receipts").join("exclusion
 fn path(data: &FsPath, device: Uuid) -> PathBuf { dir(data).join(format!("{device}.json")) }
 
 fn arm_file(data: &FsPath) -> PathBuf { data.join("command-receipts").join("coordinated.lock") }
-pub(crate) fn coordination_armed(data: &FsPath) -> bool {
-    arm_file(data).try_exists().unwrap_or(true)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CoordinationBinding { device: Uuid }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoordinationState { Unarmed, Bound(Uuid), Unreadable }
+
+fn coordination_state(data: &FsPath) -> CoordinationState {
+    let marker = arm_file(data);
+    // A dangling symlink, directory or oversized marker is not evidence of
+    // an unbound robot. Preserve the fail-closed behavior of the old marker.
+    match fs::symlink_metadata(&marker) {
+        Ok(meta) if meta.is_file() && meta.len() <= 4096 => {},
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return CoordinationState::Unarmed,
+        _ => return CoordinationState::Unreadable,
+    }
+    match fs::read(marker) {
+        Ok(bytes) if bytes.len() <= 4096 => match serde_json::from_slice::<CoordinationBinding>(&bytes) {
+            Ok(binding) if !binding.device.is_nil() => CoordinationState::Bound(binding.device),
+            _ => CoordinationState::Unreadable,
+        },
+        _ => CoordinationState::Unreadable,
+    }
+}
+
+// The existing durable marker already records the supervisor's local device.
+// Selecting another robot must not transfer this authority or delete the marker.
+// Unknown/corrupt ownership never grants permission to dispatch a local write.
+pub(crate) fn coordination_armed(data: &FsPath, device: Uuid) -> bool {
+    match coordination_state(data) {
+        CoordinationState::Unarmed => false,
+        CoordinationState::Bound(bound) => bound == device,
+        CoordinationState::Unreadable => true,
+    }
+}
+
+pub(crate) fn coordination_bound(data: &FsPath, device: Uuid) -> bool {
+    coordination_state(data) == CoordinationState::Bound(device)
 }
 
 fn check_lease(app: &Bridge, device: Uuid, link: Option<&StageLink>) -> anyhow::Result<()> {
@@ -1064,6 +1100,7 @@ fn recovery_record(floor: i64, plan: Uuid, map: &Map, added: Option<[i64; 4]>) -
 
 pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<Start>) -> Api<Value> {
     let gate = app.commands.clone().try_lock_owned().map_err(|_| StatusCode::CONFLICT)?;
+    if coordination_armed(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
     if crate::drive::MotionRecord::blocked(&app.data_dir, device) || crate::drive::NavigationRecord::blocked(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
     let (robot, epoch) = robot_context(&app)?;
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
@@ -1161,11 +1198,19 @@ pub(super) async fn arm_coordinated(State(app): State<App>, Path(device): Path<U
     {
         return Err(StatusCode::CONFLICT);
     }
+    match coordination_state(&app.data_dir) {
+        CoordinationState::Unarmed => {},
+        CoordinationState::Bound(bound) if bound == device => {},
+        _ => return Err(StatusCode::CONFLICT),
+    }
     let receipts = app.data_dir.join("command-receipts");
     fs::create_dir_all(&receipts).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    durable_json(&receipts, "coordinated.lock", &json!({"device": device}))
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let epoch = app.live.read().unwrap().epoch;
+    let epoch = {
+        let live = app.live.write().unwrap();
+        durable_json(&receipts, "coordinated.lock", &json!({"device": device}))
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        live.epoch
+    };
     app.update(epoch, |live| live.snapshot["coordinationArmed"] = json!(true));
     Ok(Json(json!({"armed": true})))
 }
@@ -1175,13 +1220,24 @@ pub(super) async fn disarm_coordinated(State(app): State<App>, Path(device): Pat
     if app.live.read().unwrap().selected_device() != Some(device) || blocked(&app.data_dir, device) {
         return Err(StatusCode::CONFLICT);
     }
-    *app.dreame_run_lease.lock().unwrap() = None;
-    match fs::remove_file(arm_file(&app.data_dir)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    match coordination_state(&app.data_dir) {
+        CoordinationState::Unarmed => {},
+        CoordinationState::Bound(bound) if bound == device => {},
+        _ => return Err(StatusCode::CONFLICT),
     }
-    let epoch = app.live.read().unwrap().epoch;
+    let epoch = {
+        // Serialize disarming with manual registration and lease grants. Both
+        // acquire a live read guard before checking the durable binding.
+        let live = app.live.write().unwrap();
+        match fs::remove_file(arm_file(&app.data_dir)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
+        *app.dreame_run_lease.lock().unwrap() = None;
+        app.manual_control.cancel_pending(device);
+        live.epoch
+    };
     app.update(epoch, |live| {
         live.snapshot["coordinationArmed"] = json!(false);
         live.snapshot["sharedRun"] = Value::Null;
@@ -1203,7 +1259,8 @@ pub(super) struct Grant {
 pub(super) async fn grant_coordinated(
     State(app): State<App>, Path(device): Path<Uuid>, Json(grant): Json<Option<Grant>>,
 ) -> Api<Value> {
-    if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device) {
+    let live = app.live.read().unwrap();
+    if !coordination_bound(&app.data_dir, device) || live.selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
     let mut current = app.dreame_run_lease.lock().unwrap();
@@ -1311,7 +1368,7 @@ pub(super) async fn reconcile_closed_run(
 ) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let (robot, epoch) = robot_context(&app)?;
-    if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device)
+    if !coordination_bound(&app.data_dir, device) || app.live.read().unwrap().selected_device() != Some(device)
         || crate::history_api::device_proof(&robot, closed.run) != closed.device_proof
     { return Err(StatusCode::CONFLICT); }
     let Some(record) = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)? else {
@@ -1407,7 +1464,7 @@ pub(super) async fn start_coordinated(
     let (robot, epoch) = robot_context(&app)?;
     let local = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
     let replacing = local.as_ref().is_some_and(|record| replaceable_checkpoint(record, floor, &input.link));
-    if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device)
+    if !coordination_bound(&app.data_dir, device) || app.live.read().unwrap().selected_device() != Some(device)
         || (blocked(&app.data_dir, device) && !replacing)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
         || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
@@ -1461,7 +1518,7 @@ pub(super) async fn commit_coordinated(
 ) -> Api<Value> {
     let gate = app.commands.clone().try_lock_owned().map_err(|_| StatusCode::CONFLICT)?;
     let (robot, epoch) = robot_context(&app)?;
-    if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device)
+    if !coordination_bound(&app.data_dir, device) || app.live.read().unwrap().selected_device() != Some(device)
         || check_lease(&app, device, Some(&input.link)).is_err()
     { return Err(StatusCode::CONFLICT); }
     let mut record = load(&app.data_dir, device).ok().flatten().ok_or(StatusCode::CONFLICT)?;
@@ -1518,7 +1575,7 @@ pub(super) async fn cleanup_coordinated(
     let snapshot = input.snapshot;
     let remaining = input.expires.saturating_sub(timestamp());
     if input.permit.is_nil() || remaining == 0 || remaining > 9_000 || snapshot.schema != 1
-        || snapshot.floor != floor.to_string() || !coordination_armed(&app.data_dir)
+        || snapshot.floor != floor.to_string() || !coordination_bound(&app.data_dir, device)
         || app.live.read().unwrap().selected_device() != Some(device)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
         || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
@@ -1604,17 +1661,17 @@ pub(super) async fn readiness(State(app): State<App>, Path((device, floor)): Pat
         |record| record.floor == floor && record.coordinated.is_some() &&
             (record.phase != "recovery" || live.snapshot["workActive"] == false || station_drying),
     );
-    let ready = coordination_armed(&app.data_dir) && live.selected_device() == Some(device)
+    let ready = coordination_bound(&app.data_dir, device) && live.selected_device() == Some(device)
         && live.robot.is_some() && live.snapshot["connection"] == "online"
         && live.snapshot["freshness"]["robot"] == "fresh" && selected && available
         && !crate::drive::MotionRecord::blocked(&app.data_dir, device)
         && !crate::drive::NavigationRecord::blocked(&app.data_dir, device);
     let backup_stop = selected && local.is_none() && live.selected_device() == Some(device) && live.robot.is_some()
-        && coordination_armed(&app.data_dir) && live.snapshot["connection"] == "online"
+        && coordination_bound(&app.data_dir, device) && live.snapshot["connection"] == "online"
         && live.snapshot["freshness"]["robot"] == "fresh"
         && matches!(live.snapshot["cleaningScope"].as_str(), Some("all" | "rooms" | "zone"))
         && matches!(live.snapshot["phase"].as_str(), Some("cleaning" | "paused"));
-    let stop_dispatch = coordination_armed(&app.data_dir) && selected && live.selected_device() == Some(device)
+    let stop_dispatch = coordination_bound(&app.data_dir, device) && selected && live.selected_device() == Some(device)
         && live.robot.is_some() && live.snapshot["connection"] == "online" && live.snapshot["freshness"]["robot"] == "fresh";
     Ok(Json(json!({"ready": ready, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "stopDispatch": if stop_dispatch { Some(2) } else { None },
@@ -1696,7 +1753,7 @@ pub(super) async fn observe_coordinated_stage(
     let now_secs = (timestamp() / 1000) as i64;
     let intent = &input.intent;
     let witness = &input.witness;
-    if !coordination_armed(&app.data_dir) || !same_device() || input.snapshot.schema != 1
+    if !coordination_bound(&app.data_dir, device) || !same_device() || input.snapshot.schema != 1
         || input.snapshot.floor != floor.to_string() || intent.command_id != link.permit
         || !(now_secs.saturating_sub(4 * 3600)..=now_secs + 5).contains(&intent.sent_at_secs)
         || !(intent.sent_at_secs..=intent.sent_at_secs + 50).contains(&witness.seen_at_secs)
@@ -1801,7 +1858,7 @@ pub(super) struct RunProjection {
 
 pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>, Json(view): Json<RunProjection>) -> Result<StatusCode, StatusCode> {
     let RunProjection { run, regular_plans_available, regular_plans_ready } = view;
-    if !coordination_armed(&app.data_dir) || run.as_ref().is_some_and(|run| run.id.is_nil() ||
+    if !coordination_bound(&app.data_dir, device) || run.as_ref().is_some_and(|run| run.id.is_nil() ||
         !(1..=8).contains(&run.total) || run.stage >= run.total ||
         !matches!(run.state.as_str(), "ready" | "dispatching" | "review" | "cancel_review")) {
         return Err(StatusCode::CONFLICT);
@@ -1864,7 +1921,7 @@ pub(super) async fn backup_stop(
         }
         Ok(false)
     };
-    if !coordination_armed(&app.data_dir) || !same_device() || snapshot.schema != 1 || snapshot.floor != floor.to_string()
+    if !coordination_bound(&app.data_dir, device) || !same_device() || snapshot.schema != 1 || snapshot.floor != floor.to_string()
         || input.generation != Uuid::new_v5(&app.dreame_boot, &epoch.to_be_bytes())
         || snapshot_proof(&input.plan).map_err(|_| StatusCode::BAD_REQUEST)? != snapshot.plan_proof
         || crate::history_api::device_proof(&robot, snapshot.link.run) != input.device_proof
@@ -1884,7 +1941,16 @@ pub(super) async fn backup_stop(
     };
     let _gate = if let Some(deadline) = expiry {
         if local_stage {
-            *app.dreame_run_lease.lock().unwrap() = None;
+            let live = app.live.read().unwrap();
+            if live.epoch != epoch || live.selected_device() != Some(device) {
+                return Err(StatusCode::CONFLICT);
+            }
+            let mut lease = app.dreame_run_lease.lock().unwrap();
+            if lease.as_ref().is_some_and(|lease| lease.device != device ||
+                lease.link.run != snapshot.link.run || lease.link.stage != snapshot.link.stage) {
+                return Err(StatusCode::CONFLICT);
+            }
+            *lease = None;
             app.stop.send_modify(|generation| *generation += 1);
         }
         let gate = tokio::time::timeout_at(deadline.into(), app.commands.lock()).await
@@ -1892,7 +1958,7 @@ pub(super) async fn backup_stop(
         matching_local()?;
         Some(gate)
     } else { None };
-    if !same_device() { return Err(StatusCode::CONFLICT); }
+    if !same_device() || !coordination_bound(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
 
     let scope = input.plan.target();
     let target = async {
@@ -1971,8 +2037,18 @@ pub(super) async fn stop_coordinated(
     if matches!(last["phase"].as_str(), Some("completed" | "cancelled")) {
         return Ok(Json(json!({"resolved": true})));
     }
-    if !coordination_armed(&app.data_dir) { return Err(StatusCode::CONFLICT); }
-    *app.dreame_run_lease.lock().unwrap() = None;
+    {
+        let live = app.live.read().unwrap();
+        if live.selected_device() != Some(device) || !coordination_bound(&app.data_dir, device) {
+            return Err(StatusCode::CONFLICT);
+        }
+        let mut lease = app.dreame_run_lease.lock().unwrap();
+        if lease.as_ref().is_some_and(|lease| lease.device != device ||
+            lease.link.run != run_id || lease.link.stage != stage) {
+            return Err(StatusCode::CONFLICT);
+        }
+        *lease = None;
+    }
     if last["phase"] == "checkpoint" {
         let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
         let Some(record) = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)? else {

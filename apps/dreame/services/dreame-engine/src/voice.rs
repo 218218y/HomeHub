@@ -137,6 +137,7 @@ pub struct Custom { id: String, address: Ipv4Addr }
 
 async fn dispatch(app: &App, device: Uuid, expected_epoch: u64, expected_profile: VoiceProfile, id: &str, url: &str, md5: &str, size: usize) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    if crate::exclusion_run::coordination_armed(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
     let (robot, epoch, profile) = scoped(app, device)?;
     if epoch != expected_epoch || profile != expected_profile { return Err(StatusCode::CONFLICT); }
     if recent_attempt(app, device)

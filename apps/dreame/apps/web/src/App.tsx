@@ -311,7 +311,17 @@ export function App() {
       setRealState(current => current.device?.id === result.device?.id && current.connection === 'online' ? current : result);
       changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
     } catch (error) {
-      const message = error instanceof Error && error.message === 'conflict' ? 'conflict' : 'deviceSwitchError';
+      // Selection may have committed before an HTTP response was lost. Read
+      // the actual session instead of resending a possibly completed switch.
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        const current = await read('/session', decodeBootstrap).catch(() => undefined);
+        if (current?.snapshot.device?.id === id) {
+          applySession(current);
+          changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
+          return;
+        }
+      }
+      const message = error instanceof Error && error.message === 'conflict' ? 'deviceSwitchBusy' : 'deviceSwitchError';
       if (fromSettings) setNotice(message);
       else setDialogError(message);
     }
@@ -431,6 +441,9 @@ export function App() {
       if (directPassCommand && inactive && !disabled && readyScope) requestChange(directPassCommand, false);
       return;
     }
+    startNative();
+  }
+  function startNative() {
     if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
     else if (scope === 'zone' && zones.length) requestChange(cleaningZoneCommand(zones, mapId, revision, passes || undefined));
     else if (scope === 'all') requestChange({ kind: 'start' });
@@ -472,6 +485,11 @@ export function App() {
   const canStart = Boolean(jobAction) || (!scopeLocked && (useCoordination ? Boolean(coordinatedCommand) && inactive :
     independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
   const disabled = pending || stopping || exclusionBusy || !canControl;
+  // A single native cleaning command can still use the ordinary shared manual
+  // permit even when no executor is ready for a multi-stage plan. This is an
+  // explicit choice, never an automatic retry or a truncated independent plan.
+  const nativeFallback = useCoordination && !coordinatedCommand && !independent && !scopeLocked &&
+    !jobAction && inactive && readyScope && !disabled;
   const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
   const settingsDisabled = disabled || (!inactive && !canCancel);
   const stopPending = !canStop || stopping;
@@ -564,6 +582,10 @@ export function App() {
       onClick={linked ? jobAction ? () => void controlJob(jobAction) : startNew : openConnection}>
       {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
       {t(linked ? startLabel : connectionAction)}</button>
+    {nativeFallback && <>
+      <p className="info-copy">{t('coordinatedNativeFallback')}</p>
+      <button type="button" className="secondary-button" onClick={startNative}>{t('coordinatedNativeStart')}</button>
+    </>}
     <div className="secondary-row">
       <button className="secondary-button" disabled={disabled || (!canCancel && !['idle', 'error'].includes(phase))}
         onClick={() => requestChange({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>

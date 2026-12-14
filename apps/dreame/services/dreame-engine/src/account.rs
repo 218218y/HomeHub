@@ -94,6 +94,7 @@ fn register(
 async fn begin_worker(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) {
     let mut snapshot = account_snapshot("connecting", account);
     snapshot["device"] = device(id, &info);
+    snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
     let epoch = app.reset(snapshot);
     account.stop_worker().await;
     let app = Arc::clone(app);
@@ -415,8 +416,8 @@ pub(super) async fn select_device(
 }
 
 pub(super) async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
-    let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let mut account = tokio::time::timeout(Duration::from_secs(2), app.account.lock()).await
+        .map_err(|_| StatusCode::CONFLICT)?;
     let (id, info) = account
         .devices
         .iter()
@@ -433,6 +434,10 @@ pub(super) async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
             return Ok(Json(live.snapshot.clone()));
         }
     }
+    // Brief readback/discovery contention should not reject a device switch.
+    // Never break a gate held by a real write, drive session or local sequence.
+    let _command = tokio::time::timeout(Duration::from_secs(2), app.commands.lock()).await
+        .map_err(|_| StatusCode::CONFLICT)?;
     persist_device(&app.data_dir, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     begin_worker(app, &mut account, id, info).await;
     Ok(Json(app.live.read().unwrap().snapshot.clone()))

@@ -33,6 +33,17 @@ impl Pending {
     fn live(&self) -> bool {
         self.deadline > Instant::now() && !self.reply.is_closed()
     }
+
+    fn cancel(self) {
+        // The supervisor may already have submitted a cloud run or control.
+        // Do not turn a missing reply into a definitive rejection.
+        let outcome = match self.action {
+            Some("submit" | "pause" | "resume") => DecisionResult::Controlled(Outcome::Unknown),
+            Some("stop") => DecisionResult::Controlled(Outcome::StopUnconfirmed),
+            _ => DecisionResult::Denied,
+        };
+        let _ = self.reply.send(outcome);
+    }
 }
 
 impl PendingCommands {
@@ -42,7 +53,7 @@ impl PendingCommands {
         }
         if item.action == Some("stop") {
             if let Some(superseded) = self.ordinary.take() {
-                let _ = superseded.reply.send(DecisionResult::Denied);
+                superseded.cancel();
             }
             self.stop = Some(item);
         } else if self.ordinary.as_ref().is_some_and(Pending::live) {
@@ -98,17 +109,37 @@ impl Permit {
 }
 
 impl ManualControl {
-    pub(super) async fn request(&self, device: Uuid, request: Uuid, action: Option<&'static str>, budget: Duration) -> Result<DecisionResult, StatusCode> {
-        self.wait(device, request, action, None, budget).await
+    // A request waiting for admission must not keep a different robot busy.
+    // Already-issued permits remain fenced by the selected-device epoch.
+    pub(super) fn cancel_pending(&self, device: Uuid) {
+        let mut commands = self.0.lock().unwrap();
+        let PendingCommands { ordinary, stop, .. } = &mut *commands;
+        for slot in [ordinary, stop] {
+            if slot.as_ref().is_some_and(|item| item.device == device) {
+                slot.take().unwrap().cancel();
+            }
+        }
     }
 
-    pub(super) async fn request_with_payload(&self, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>) -> Result<DecisionResult, StatusCode> {
-        self.wait(device, request, action, payload, Duration::from_secs(35)).await
+    pub(super) async fn request(&self, app: &App, epoch: u64, device: Uuid, request: Uuid, action: Option<&'static str>, budget: Duration) -> Result<DecisionResult, StatusCode> {
+        self.wait(app, epoch, device, request, action, None, budget).await
     }
 
-    async fn wait(&self, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>, duration: Duration) -> Result<DecisionResult, StatusCode> {
+    pub(super) async fn request_with_payload(&self, app: &App, epoch: u64, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>) -> Result<DecisionResult, StatusCode> {
+        self.wait(app, epoch, device, request, action, payload, Duration::from_secs(35)).await
+    }
+
+    async fn wait(&self, app: &App, epoch: u64, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>, duration: Duration) -> Result<DecisionResult, StatusCode> {
         let (reply, response) = oneshot::channel();
-        self.0.lock().unwrap().submit(Pending { device, request, action, payload, reply, deadline: Instant::now() + duration })?;
+        {
+            // Register against the exact selection; reset uses the same lock order.
+            let live = app.live.read().unwrap();
+            if live.epoch != epoch || live.selected_device() != Some(device) ||
+                !crate::exclusion_run::coordination_bound(&app.data_dir, device) {
+                return Err(StatusCode::CONFLICT);
+            }
+            self.0.lock().unwrap().submit(Pending { device, request, action, payload, reply, deadline: Instant::now() + duration })?;
+        }
         let result = tokio::time::timeout(duration, response).await;
         let mut commands = self.0.lock().unwrap();
         let pending = if action == Some("stop") { &mut commands.stop } else { &mut commands.ordinary };
@@ -188,7 +219,10 @@ pub(super) async fn acknowledge(State(app): State<App>, Path(device): Path<Uuid>
 }
 
 pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
-    if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+    let live = app.live.read().unwrap();
+    if live.selected_device() != Some(device) || !crate::exclusion_run::coordination_bound(&app.data_dir, device) {
+        return Err(StatusCode::CONFLICT);
+    }
     let mut commands = app.manual_control.0.lock().unwrap();
     if let Some((id, entry)) = commands.next_run_control(&app.journal, device, timestamp())
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? {
@@ -215,7 +249,10 @@ pub(super) struct Decision {
 }
 
 pub(super) async fn decide(State(app): State<App>, Path(device): Path<Uuid>, Json(decision): Json<Decision>) -> Api<Value> {
-    if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+    let live = app.live.read().unwrap();
+    if live.selected_device() != Some(device) || !crate::exclusion_run::coordination_bound(&app.data_dir, device) {
+        return Err(StatusCode::CONFLICT);
+    }
     let mut commands = app.manual_control.0.lock().unwrap();
     if let Some(mut entry) = app.journal.get(decision.request).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .filter(|entry| entry.device_id == device && entry.control_run.is_some()) {
@@ -260,6 +297,27 @@ mod tests {
     }
 
     #[test]
+    fn switching_device_keeps_uncertain_cloud_submission_and_other_device_pending() {
+        let control = ManualControl::default();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let (mut submit, mut result) = request("submit");
+        submit.device = first;
+        control.0.lock().unwrap().submit(submit).unwrap();
+        control.cancel_pending(second);
+        assert!(control.0.lock().unwrap().ordinary.is_some());
+        control.cancel_pending(first);
+        assert!(matches!(result.try_recv(), Ok(DecisionResult::Controlled(Outcome::Unknown))));
+        assert!(control.0.lock().unwrap().ordinary.is_none());
+        let (mut ordinary, mut result) = request("pause");
+        ordinary.device = second;
+        ordinary.action = None;
+        control.0.lock().unwrap().submit(ordinary).unwrap();
+        control.cancel_pending(second);
+        assert!(matches!(result.try_recv(), Ok(DecisionResult::Denied)));
+    }
+
+    #[test]
     fn stop_supersedes_an_ordinary_request_and_blocks_a_later_resume() {
         let mut commands = PendingCommands::default();
         let (pause, mut pause_result) = request("pause");
@@ -267,10 +325,27 @@ mod tests {
         let (stop, _stop_result) = request("stop");
         let id = stop.request;
         commands.submit(stop).unwrap();
-        assert!(matches!(pause_result.try_recv(), Ok(DecisionResult::Denied)));
+        assert!(matches!(pause_result.try_recv(), Ok(DecisionResult::Controlled(Outcome::Unknown))));
         assert_eq!(commands.stop.as_ref().unwrap().request, id);
         let (resume, _resume_result) = request("resume");
         assert_eq!(commands.submit(resume), Err(StatusCode::CONFLICT));
+    }
+
+    #[test]
+    fn selection_cancels_only_the_previous_robots_pending_admission() {
+        let control = ManualControl::default();
+        let (mut old, mut result) = request("pause");
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        old.device = first;
+        control.0.lock().unwrap().submit(old).unwrap();
+        control.cancel_pending(second);
+        assert!(control.0.lock().unwrap().ordinary.is_some());
+        control.cancel_pending(first);
+        assert!(matches!(result.try_recv(), Ok(DecisionResult::Controlled(Outcome::Unknown))));
+        let (mut next, _next_result) = request("resume");
+        next.device = second;
+        control.0.lock().unwrap().submit(next).unwrap();
     }
 
     #[test]

@@ -162,6 +162,8 @@ impl Bridge {
     fn reset(&self, snapshot: Value) -> u64 {
         self.drive.revoke();
         let mut live = self.live.write().unwrap();
+        *self.dreame_run_lease.lock().unwrap() = None;
+        if let Some(device) = live.selected_device() { self.manual_control.cancel_pending(device); }
         live.epoch += 1;
         live.geometry.clear();
         live.history.clear();
@@ -235,13 +237,10 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
         if !authenticated {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        let local_plan = ["/shortcuts", "/pass-presets", "/exclusion-plans", "/view"]
-            .iter().any(|suffix| req.uri().path().starts_with("/api/v1/devices/") && req.uri().path().ends_with(suffix));
-        if req.method() != Method::GET && req.method() != Method::HEAD && !local_plan
-            && req.uri().path() != "/api/v1/commands"
-            && exclusion_run::coordination_armed(&app.data_dir) {
-            return StatusCode::CONFLICT.into_response();
-        }
+        // Coordination is a device-write policy, not an HTTP method policy.
+        // The physical-write handlers enforce it under their command gate.
+        // Local selection, account recovery and receipt review are not writes
+        // to a robot and must remain reachable when coordination is enabled.
         if req.method() != Method::GET
             && (origin != Some(&expected_origin)
                 || headers
@@ -289,7 +288,8 @@ fn header_str(headers: &HeaderMap, key: axum::http::HeaderName) -> Option<&str> 
 
 async fn session(State(app): State<App>) -> Response {
     let mut snapshot = app.live.read().unwrap().snapshot.clone();
-    snapshot["coordinationArmed"] = json!(exclusion_run::coordination_armed(&app.data_dir));
+    snapshot["coordinationArmed"] = json!(snapshot["device"]["id"].as_str().and_then(|id| id.parse::<Uuid>().ok())
+        .is_some_and(|device| exclusion_run::coordination_armed(&app.data_dir, device)));
     let mut response = Json(
         json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot,
             "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1 }),
@@ -1077,7 +1077,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn switches_saved_device_and_rejects_commands_for_the_previous_device() {
+    async fn switches_saved_device_with_coordination_and_rejects_commands_for_the_previous_device() {
         use dreame_cloud::http::BoxFuture;
         use dreame_cloud::{HttpRequest, HttpResponse, HttpTransport};
 
@@ -1130,10 +1130,36 @@ mod tests {
             json!(first)
         );
         let previous = app.live.read().unwrap().epoch;
-        assert_eq!(
-            switch_device(&app, second).await.unwrap().0["device"]["id"],
-            json!(second)
-        );
+        // Reproduce the original bug via the authenticated HTTP route, not
+        // only the account helper which bypasses the middleware.
+        exclusion_run::arm_coordinated(State(app.clone()), Path(first)).await.unwrap();
+        let marker = dir.join("command-receipts").join("coordinated.lock");
+        let original = std::fs::read(&marker).unwrap();
+        let service = routes(app.clone());
+        let select = |id, csrf: &str| Request::builder().method(Method::POST).uri("/api/v1/device")
+            .header(header::HOST, app.addr.as_str()).header(header::ORIGIN, format!("http://{}", app.addr))
+            .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+            .header("x-dreame-csrf", csrf).header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"id":id}).to_string())).unwrap();
+        assert_eq!(service.clone().oneshot(select(second, "wrong")).await.unwrap().status(), StatusCode::FORBIDDEN);
+        // A brief local command gate holder must not produce a false conflict.
+        let gate = app.commands.clone().lock_owned().await;
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            drop(gate);
+        });
+        let response = service.clone().oneshot(select(second, &app.csrf)).await.unwrap();
+        release.await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let snapshot: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["device"]["id"], json!(second));
+        assert_eq!(snapshot["coordinationArmed"], false);
+        assert!(exclusion_run::coordination_bound(&dir, first));
+        assert!(!exclusion_run::coordination_armed(&dir, second));
+        assert!(matches!(exclusion_run::arm_coordinated(State(app.clone()), Path(second)).await, Err(StatusCode::CONFLICT)));
+        assert!(matches!(exclusion_run::disarm_coordinated(State(app.clone()), Path(second)).await, Err(StatusCode::CONFLICT)));
+        assert_eq!(std::fs::read(&marker).unwrap(), original);
         assert_eq!(
             std::fs::read_to_string(dir.join("device")).unwrap(),
             second.to_string()
@@ -1156,12 +1182,22 @@ mod tests {
             assert!(matches!(result, Err(StatusCode::CONFLICT)));
         }
         assert_eq!(*app.stop.borrow(), 0);
+        let response = service.oneshot(select(first, &app.csrf)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let snapshot: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["coordinationArmed"], true);
+        assert_eq!(std::fs::read(&marker).unwrap(), original);
+        // An unreadable marker must never silently enable local dispatch.
+        std::fs::write(&marker, b"invalid binding").unwrap();
+        assert!(exclusion_run::coordination_armed(&dir, first));
+        assert!(exclusion_run::coordination_armed(&dir, second));
+        assert!(!exclusion_run::coordination_bound(&dir, first));
         if let Some(worker) = app.account.lock().await.worker.take() {
             worker.abort();
             let _ = worker.await;
         }
-        std::fs::remove_file(dir.join("device")).unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

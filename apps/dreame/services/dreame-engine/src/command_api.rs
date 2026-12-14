@@ -44,13 +44,17 @@ pub(super) async fn issue(
 ) -> Api<Receipt> {
     let pause_or_resume = matches!(input.command, commands::Request::Pause | commands::Request::Resume);
     let in_shortcut = app.shortcut_control.lock().unwrap().is_some();
-    let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir);
+    let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
+    let (request_epoch, request_stop_generation) = {
+        let live = app.live.read().unwrap();
+        (live.epoch, *app.stop.borrow())
+    };
     if matches!(input.command, commands::Request::StartAllStage { .. }) {
         return Err(StatusCode::FORBIDDEN);
     }
     if let commands::Request::CoordinatedPause { run } | commands::Request::CoordinatedResume { run } |
         commands::Request::CoordinatedStop { run } = &input.command {
-        if !coordinated || input.interrupt || run.is_nil() ||
+        if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id) || input.interrupt || run.is_nil() ||
             app.live.read().unwrap().selected_device() != Some(input.device_id) {
             return Err(StatusCode::CONFLICT);
         }
@@ -74,7 +78,7 @@ pub(super) async fn issue(
         if let Some(entry) = app.journal.get(input.id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? {
             return prior_submission(input.device_id, input.id, &payload_proof, entry);
         }
-        if !coordinated || timestamp().abs_diff(input.issued_at) > 15_000 {
+        if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id) || timestamp().abs_diff(input.issued_at) > 15_000 {
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
         {
@@ -84,7 +88,7 @@ pub(super) async fn issue(
                 return Err(StatusCode::CONFLICT);
             }
         }
-        let task = tokio::spawn(submit_coordinated(app.clone(), input.device_id, input.id, input.issued_at, payload, payload_proof));
+        let task = tokio::spawn(submit_coordinated(app.clone(), input.device_id, input.id, input.issued_at, payload, payload_proof, request_epoch));
         return task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if pause_or_resume && in_shortcut && !coordinated {
@@ -118,7 +122,7 @@ pub(super) async fn issue(
         let action = (!input.interrupt).then_some(input.command.kind())
             .filter(|kind| matches!(*kind, "pause" | "resume" | "stop"));
         let budget = command_budget(&input)?.min(Duration::from_secs(27));
-        match app.manual_control.request(input.device_id, input.id, action, budget).await? {
+        match app.manual_control.request(&app, request_epoch, input.device_id, input.id, action, budget).await? {
             crate::manual_control::DecisionResult::Manual(permit) => Some(permit),
             crate::manual_control::DecisionResult::Controlled(status) => return Ok(Json(Receipt { id: input.id, status })),
             crate::manual_control::DecisionResult::Denied => return Err(StatusCode::CONFLICT),
@@ -128,7 +132,7 @@ pub(super) async fn issue(
     // Keep processing even if the initiating tab closed after the request was dispatched.
     let (device, request) = (input.device_id, input.id);
     tokio::spawn(async move {
-        let result = execute_with_permit(&guard, input, permit.as_ref()).await;
+        let result = execute_with_permit(&guard, input, permit.as_ref(), Some((request_epoch, request_stop_generation))).await;
         if let Some(permit) = permit.as_ref() { guard.manual_control.finish(device, request, permit); }
         result
     })
@@ -144,7 +148,7 @@ fn prior_submission(device: Uuid, id: Uuid, payload_proof: &str, entry: journal:
     Ok(Json(Receipt { id, status: entry.outcome.unwrap_or(commands::Outcome::Unknown) }))
 }
 
-async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, payload: Value, payload_proof: String) -> Api<Receipt> {
+async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, payload: Value, payload_proof: String, request_epoch: u64) -> Api<Receipt> {
     let mut entry = journal::Entry { device_id: device, kind: Some("coordinatedClean".into()), issued_at,
         dispatched: Some(true), payload_proof: Some(payload_proof.clone()), ..Default::default() };
     match app.journal.reserve(id, &entry) {
@@ -155,7 +159,7 @@ async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, pa
         }
         Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
     }
-    let outcome = match app.manual_control.request_with_payload(device, id, Some("submit"), Some(payload)).await {
+    let outcome = match app.manual_control.request_with_payload(&app, request_epoch, device, id, Some("submit"), Some(payload)).await {
         Ok(crate::manual_control::DecisionResult::Controlled(status @ (commands::Outcome::Submitted | commands::Outcome::Unknown))) => Ok(status),
         Err(StatusCode::SERVICE_UNAVAILABLE) => Ok(commands::Outcome::Unknown),
         _ => Err(StatusCode::CONFLICT),
@@ -335,7 +339,7 @@ pub(super) async fn recent_receipts(State(app): State<App>) -> Api<Vec<Value>> {
 }
 
 pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
-    execute_with_permit(app, input, None).await
+    execute_with_permit(app, input, None, None).await
 }
 
 fn command_budget(input: &CommandRequest) -> Result<Duration, StatusCode> {
@@ -348,7 +352,7 @@ fn command_budget(input: &CommandRequest) -> Result<Duration, StatusCode> {
     Ok(ttl - age)
 }
 
-async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&crate::manual_control::Permit>) -> Api<Receipt> {
+async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&crate::manual_control::Permit>, public_fence: Option<(u64, u64)>) -> Api<Receipt> {
     let mut deadline = tokio::time::Instant::now() + command_budget(&input)?;
     if let Some(permit) = permit { deadline = deadline.min(permit.deadline().into()); }
     let stop = matches!(input.command, commands::Request::Stop);
@@ -356,7 +360,11 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     let _gate = if stop {
         {
             let live = app.live.read().unwrap();
-            if live.selected_device() != Some(input.device_id) {
+            if live.selected_device() != Some(input.device_id) || public_fence.is_some_and(|(epoch, _)| live.epoch != epoch) {
+                return Err(StatusCode::CONFLICT);
+            }
+            if public_fence.is_some() && ((permit.is_none() && crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id)) ||
+                (permit.is_some() && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id))) {
                 return Err(StatusCode::CONFLICT);
             }
             app.stop.send_modify(|count| *count += 1);
@@ -365,11 +373,31 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
             .await
             .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
     } else {
-        app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?
+        // Brief telemetry/receipt contention is not a competing cleaning job.
+        // Wait only within this request's original budget; never replay a write.
+        let admission = deadline.min(tokio::time::Instant::now() + Duration::from_secs(2));
+        tokio::time::timeout_at(admission, app.commands.lock()).await
+            .map_err(|_| if tokio::time::Instant::now() >= deadline {
+                StatusCode::REQUEST_TIMEOUT
+            } else { StatusCode::CONFLICT })?
     };
     if tokio::time::Instant::now() >= deadline {
         return Err(StatusCode::REQUEST_TIMEOUT);
     }
+    // Recheck authority after acquiring the gate: the coordinator could have
+    // armed this robot while the browser command was waiting for admission.
+    if let Some((epoch, stop_generation)) = public_fence {
+        let armed = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
+        let stop_drying = matches!(input.command, commands::Request::StopDry) && !input.interrupt;
+        if app.live.read().unwrap().epoch != epoch ||
+            (!stop && *app.stop.borrow() != stop_generation) ||
+            (armed && permit.is_none() && !stop_drying) ||
+            (permit.is_some() && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id)) {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
+    // Stop takes precedence even when an ordinary request was queued first.
+    if !stop && stop_signal.has_changed().unwrap_or(true) { return Err(StatusCode::CONFLICT); }
     let navigation_pending = crate::drive::NavigationRecord::blocked(&app.data_dir, input.device_id);
     let navigation = matches!(&input.command, commands::Request::GoTo { .. });
     if input.command.can_initiate_motion() && (navigation_pending || crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id)) {
@@ -444,7 +472,7 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
         if receipts
-            .back()
+            .iter().rev().find(|item| item.device_id == input.device_id)
             .is_some_and(|item| item.time.elapsed() < Duration::from_millis(400))
             && !stop
         {
@@ -608,4 +636,32 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         });
     }
     receipt.map(Json)
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn queued_public_command_rechecks_stop_selection_and_binding_before_dispatch() {
+        let folder = std::env::temp_dir().join(format!("dreame-admission-{}", Uuid::new_v4()));
+        let app = Bridge::new("127.0.0.1:38731".into(), std::path::PathBuf::new(), folder.clone());
+        let device = Uuid::new_v4();
+        let epoch = app.reset(json!({"device":{"id":device}, "connection":"online"}));
+        let input = || CommandRequest { id: Uuid::new_v4(), device_id: device,
+            issued_at: timestamp(), interrupt: false, command: commands::Request::Start };
+        // No robot transport exists: a valid unbound request would reach the
+        // unavailable check. A stale request must fail earlier at admission.
+        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch, 0))).await,
+            Err(StatusCode::SERVICE_UNAVAILABLE)));
+        app.stop.send_modify(|generation| *generation += 1);
+        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch, 0))).await,
+            Err(StatusCode::CONFLICT)));
+        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch - 1, 1))).await,
+            Err(StatusCode::CONFLICT)));
+        crate::exclusion_run::arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch, 1))).await,
+            Err(StatusCode::CONFLICT)));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }
