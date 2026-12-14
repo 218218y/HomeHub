@@ -304,6 +304,7 @@ export class DreameHistoryWorker {
   #backupProbeAfter = 0;
   #extendedProtocol: { supported: boolean; until: number; device: string } | null = null;
   #mapHoldReadiness: { device: string; until: number; executor: string | null; supported: boolean } | null = null;
+  #mapHoldLookup: { device: string; result: Promise<{ executor: string | null; supported: boolean; device: string; until: number }> } | null = null;
   #work: Promise<unknown> | null = null;
   #operator: Promise<unknown> | null = null;
   #closed = false;
@@ -352,6 +353,7 @@ export class DreameHistoryWorker {
 
   async command(context: Context | null, action?: string, arg?: string, executor?: string, request?: string) {
     if (action === 'status' && arg === undefined && executor === undefined) return this.status();
+    if (action === 'check' && arg === undefined && executor === undefined && request === undefined) return this.#check(context);
     if (!context) throw new Error('An approved Dreame connection and replica binding are required');
     if (action === 'regular-plans' && arg === undefined && executor === undefined && request === undefined) {
       const plans = await context.bridge.regularPlans();
@@ -372,9 +374,34 @@ export class DreameHistoryWorker {
         if (!run) throw new Error('Dreame coordinated run is unavailable');
         this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'cancel' });
         this.#state = 'cancelling';
-      } else throw new Error('Use status, enable controller|executor, disable, start SHORTCUT_UUID or start-regular PRESET_UUID with EXECUTOR_NODE_UUID [REQUEST_UUID], or cancel RUN_UUID');
+      } else throw new Error('Use status, check, enable controller|executor, disable, start SHORTCUT_UUID or start-regular PRESET_UUID with EXECUTOR_NODE_UUID [REQUEST_UUID], or cancel RUN_UUID');
       return this.status();
     });
+  }
+
+  async #check(context: Context | null) {
+    if (!context) return { role: this.#role, state: 'connectionOrBindingUnavailable' };
+    const device = context.access.scope.device;
+    const ledger = async () => {
+      const started = performance.now();
+      const run = await this.#rpc(context, { operation: 'read', event: 'native-hold-v1' });
+      const readMs = Math.round(performance.now() - started);
+      return run ? { state: 'active', readMs, run: { id: run.runId, state: run.state, version: run.version,
+        stage: run.stage, total: run.total, owner: run.owner, candidate: run.candidate, recoveryPending: run.recovery !== null } } :
+        { state: 'idle', readMs };
+    };
+    const [cloud, engine, extended, hold] = await Promise.allSettled([ledger(), context.bridge.readiness(),
+      context.api.dreameReadyExtendedExecutor(device), context.api.dreameMapHoldExecutor?.(device)]);
+    const local = engine.status === 'fulfilled' ? jsonObject(engine.value) : null;
+    return { role: this.#role, floor: context.access.scope.floor,
+      ledger: cloud.status === 'fulfilled' ? cloud.value : { state: 'unavailable' },
+      localEngine: local ? { ready: local.ready === true, reason: typeof local.reason === 'string' ? local.reason : null,
+        mapHoldProtocol: local.mapHoldProtocol === 1, backupStopReady: local.backupStop === true } : { ready: false, reason: 'bridgeUnavailable' },
+      executors: {
+        coordinated: extended.status === 'fulfilled' ? isUuid(extended.value) ? 'ready' : 'waiting' : 'unavailable',
+        mapHold: hold.status === 'fulfilled' && hold.value !== undefined ? isUuid(hold.value) ? 'ready' : 'waiting' : 'unavailable',
+      },
+    };
   }
 
   async #operatorCommand<T>(task: () => Promise<T>): Promise<T> {
@@ -892,11 +919,19 @@ export class DreameHistoryWorker {
     const device = context.access.scope.device;
     const cached = this.#mapHoldReadiness;
     if (cached?.device === device && cached.until > performance.now()) return cached;
-    const availability = await context.api.dreameMapHoldExecutor?.(device)
-      .then(executor => ({ executor, supported: true }), () => null);
-    const known = cached?.device === device && cached.supported;
-    return this.#mapHoldReadiness = { device, executor: availability?.executor ?? null,
-      supported: availability?.supported ?? known, until: performance.now() + (availability || known ? 2000 : 30_000) };
+    if (this.#mapHoldLookup?.device === device) return this.#mapHoldLookup.result;
+    const result = (async () => {
+      const availability = await context.api.dreameMapHoldExecutor?.(device)
+        .then(executor => ({ executor, supported: true, retry: 2000 }), error => ({
+          executor: null, supported: cached?.device === device && cached.supported,
+          retry: error && typeof error === 'object' && error.status === 404 ? 30_000 : 2500,
+        }));
+      return this.#mapHoldReadiness = { device, executor: availability?.executor ?? null,
+        supported: availability?.supported ?? false, until: performance.now() + (availability?.retry ?? 30_000) };
+    })();
+    this.#mapHoldLookup = { device, result };
+    try { return await result; }
+    finally { if (this.#mapHoldLookup?.result === result) this.#mapHoldLookup = null; }
   }
 
   async #grant(context: Context, run: Run, link: Link, sent: number) {

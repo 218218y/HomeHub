@@ -90,6 +90,8 @@ test('a bound private shortcut uses the shared ledger and keeps its map and leve
   await page.goto('/');
   await page.getByRole('button', { name: 'Cleaning shortcuts', exact: true }).click();
   const tile = page.locator('.plan-shortcut-tile').filter({ hasText: shortcut.name });
+  await expect(page.getByText('An executor is available. Update Platform and Dreame', { exact: false })).toBeVisible();
+  await expect(tile.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
   await tile.getByRole('button', { name: '×1' }).click();
   await tile.locator('.plan-run-button').click();
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: 'main', revision: 'v1',

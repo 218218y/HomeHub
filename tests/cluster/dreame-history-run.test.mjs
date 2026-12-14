@@ -501,6 +501,29 @@ test('native admission unlocks an exact map proof on a controller and releases a
   assert.deepEqual(finished, [device, request]);
 });
 
+test('the read-only check distinguishes a ready executor from one that can manage a map hold', async t => {
+  const { makeNode } = await scenario(t);
+  const controller = await makeNode('controller');
+  const { api, bridge } = controller.context;
+  api.dreameReadyExtendedExecutor = async () => randomUUID();
+  api.dreameMapHoldExecutor = async () => null;
+  api.dreameHistoryRun = async (_device, query) => {
+    assert.equal(query.operation, 'read');
+    return null;
+  };
+  bridge.readiness = async () => ({ ready: false, reason: 'wrongFloor', mapHoldProtocol: 1 });
+  const checked = await controller.worker.command(controller.context, 'check');
+  assert.equal(checked.ledger.state, 'idle');
+  assert.ok(Number.isSafeInteger(checked.ledger.readMs));
+  assert.deepEqual(checked.executors, { coordinated: 'ready', mapHold: 'waiting' });
+  assert.deepEqual(checked.localEngine, { ready: false, reason: 'wrongFloor', mapHoldProtocol: true, backupStopReady: false });
+  api.dreameHistoryRun = async () => { throw Error('connection lost'); };
+  api.dreameMapHoldExecutor = async () => { throw Error('connection lost'); };
+  const disconnected = await controller.worker.command(controller.context, 'check');
+  assert.equal(disconnected.ledger.state, 'unavailable');
+  assert.equal(disconnected.executors.mapHold, 'unavailable');
+});
+
 test('a saved sequential room plan uses the shared queue and preserves both pass counts', async t => {
   const regularPlan = { format: 1, id: randomUUID(), name: 'Rooms', mode: 'sweepThenMop', sweepPasses: 1,
     mopPasses: 3, mapRevision: 'fixture-map', target: { scope: 'rooms', rooms: [6, 1] } };
