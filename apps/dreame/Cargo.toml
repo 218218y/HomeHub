@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "sync", "signal"] }
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
+tower = { version = "0.5", features = ["util"] }
 
 dreame = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
 dreame-cloud = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
@@ -28,5 +29,3 @@ dreame-model = { git = "https://github.com/rrgmc/dreame-control", rev = "8000662
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
-[dev-dependencies]
-tower = { version = "0.5", features = ["util"] }

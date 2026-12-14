@@ -1,5 +1,5 @@
 use crate::{
-    Api, App,
+    Api, App, RuntimeEntry, device_routes,
     device_runtime::run_worker,
     empty, recovery, timestamp,
     vault::{Vault, VaultIssue},
@@ -9,6 +9,8 @@ use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -18,7 +20,7 @@ pub(super) struct Account {
     vault: Option<Arc<Vault>>,
     pub(super) client: Option<Arc<CloudClient>>,
     pub(super) devices: Vec<(Uuid, DeviceInfo)>,
-    pub(super) worker: Option<tokio::task::JoinHandle<()>>,
+    workers: HashMap<Uuid, tokio::task::JoinHandle<()>>,
     last_login: Option<Instant>,
     attempt: Option<SignInAttempt>,
 }
@@ -40,17 +42,38 @@ impl Account {
         true
     }
 
-    pub(super) async fn shutdown(&mut self) {
+    pub(super) async fn shutdown(&mut self, app: &App) {
         self.cancel_sign_in();
-        self.stop_worker().await;
+        let runtimes: Vec<_> = app.runtimes.read().unwrap().values().map(|entry| entry.bridge.clone()).collect();
+        for runtime in &runtimes { runtime.drive.revoke(); }
+        for runtime in &runtimes { runtime.drive.drain().await; }
+        self.stop_workers().await;
     }
 
-    pub(super) async fn stop_worker(&mut self) {
-        if let Some(worker) = self.worker.take() {
+    async fn stop_workers(&mut self) {
+        for (_, worker) in self.workers.drain() {
             worker.abort();
             let _ = worker.await;
         }
     }
+
+    // Account replacement/disconnect is still a real lifecycle boundary.
+    // Acquire every existing device gate before invalidating the session.
+    fn idle_runtimes(app: &App) -> Result<Vec<tokio::sync::OwnedMutexGuard<()>>, StatusCode> {
+        app.runtimes.read().unwrap().values().map(|runtime|
+            runtime.bridge.commands.clone().try_lock_owned().map_err(|_| StatusCode::CONFLICT)).collect()
+    }
+
+    async fn retire_runtimes(&mut self, app: &App) {
+        app.selected.send_replace(None);
+        let runtimes = std::mem::take(&mut *app.runtimes.write().unwrap());
+        for (_, runtime) in runtimes {
+            runtime.bridge.view_active.store(false, Ordering::Release);
+            runtime.bridge.reset(empty("signedOut"));
+        }
+        self.stop_workers().await;
+    }
+
 }
 
 fn vault(app: &App) -> Arc<Vault> {
@@ -91,17 +114,42 @@ fn register(
         .collect();
 }
 
-async fn begin_worker(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) {
+fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) -> RuntimeEntry {
+    if let Some(runtime) = app.runtimes.read().unwrap().get(&id).cloned() {
+        return runtime;
+    }
+    let runtime = app.device_runtime(id);
     let mut snapshot = account_snapshot("connecting", account);
     snapshot["device"] = device(id, &info);
     snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
-    let epoch = app.reset(snapshot);
-    account.stop_worker().await;
-    let app = Arc::clone(app);
+    snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+    let epoch = runtime.reset(snapshot);
     let client = account.client.clone().expect("worker requires an account");
-    account.worker = Some(tokio::spawn(async move {
-        run_worker(&app, epoch, client, id, info).await
+    let worker_app = runtime.clone();
+    account.workers.insert(id, tokio::spawn(async move {
+        run_worker(&worker_app, epoch, client, id, info).await
     }));
+    let entry = RuntimeEntry { router: device_routes(runtime.clone()), bridge: runtime };
+    app.runtimes.write().unwrap().insert(id, entry.clone());
+    entry
+}
+
+fn select_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) -> Value {
+    let runtime = ensure_runtime(app, account, id, info);
+    if let Some(previous) = app.selected_runtime().filter(|previous| !Arc::ptr_eq(previous, &runtime.bridge)) {
+        // A hold-to-drive lease belongs to the visible control surface, not
+        // a background cleaning job. Stop steering when leaving that view.
+        previous.view_active.store(false, Ordering::Release);
+        previous.drive.revoke();
+    }
+    runtime.bridge.view_active.store(true, Ordering::Release);
+    let epoch = runtime.bridge.live.read().unwrap().epoch;
+    runtime.bridge.update(epoch, |live| {
+        live.snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
+    });
+    let snapshot = runtime.bridge.live.read().unwrap().snapshot.clone();
+    app.selected.send_replace(Some(runtime));
+    snapshot
 }
 
 pub(super) async fn restore(app: App) {
@@ -279,7 +327,8 @@ async fn manual_sign_in(
     let (epoch, vault, cancelled, fallback) = {
         let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
         let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-        let previous = app.live.read().unwrap().snapshot["connection"] == "reauthRequired";
+        let _runtimes = Account::idle_runtimes(&app)?;
+        let previous = app.visible_snapshot()["connection"] == "reauthRequired";
         if account.client.is_some() && !previous {
             return Err(StatusCode::CONFLICT);
         }
@@ -307,7 +356,7 @@ async fn manual_sign_in(
         account.client = None;
         account.devices.clear();
         let epoch = app.reset(empty("connecting"));
-        account.stop_worker().await;
+        account.retire_runtimes(&app).await;
         let vault = Arc::new(Vault::staged(app.data_dir.join("session.dpapi")));
         let (send, receive) = oneshot::channel();
         account.attempt = Some(SignInAttempt {
@@ -368,6 +417,12 @@ async fn finish_sign_in(
         return Ok(Vec::new());
     }
     register(account, client, found, vault);
+    // Resume the coordinated robot and any durable local recovery even if
+    // the persisted UI selection points at a different robot.
+    let background: Vec<_> = account.devices.iter().filter(|(id, _)|
+        crate::exclusion_run::coordination_bound(&app.data_dir, *id) ||
+        crate::exclusion_run::blocked(&app.data_dir, *id)).cloned().collect();
+    for (id, info) in background { ensure_runtime(app, account, id, info); }
     let previous = restoring
         .then(|| std::fs::read_to_string(app.data_dir.join("device")).ok())
         .flatten()
@@ -378,7 +433,7 @@ async fn finish_sign_in(
         .find(|(id, _)| previous == Some(*id))
         .cloned()
     {
-        begin_worker(app, account, id, info).await;
+        select_runtime(app, account, id, info);
     } else {
         app.reset(account_snapshot("selectDevice", account));
     }
@@ -424,23 +479,10 @@ pub(super) async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
         .find(|(id, _)| *id == target)
         .cloned()
         .ok_or(StatusCode::NOT_FOUND)?;
-    if account
-        .worker
-        .as_ref()
-        .is_some_and(|job| !job.is_finished())
-    {
-        let live = app.live.read().unwrap();
-        if live.selected_device() == Some(id) {
-            return Ok(Json(live.snapshot.clone()));
-        }
-    }
-    // Brief readback/discovery contention should not reject a device switch.
-    // Never break a gate held by a real write, drive session or local sequence.
-    let _command = tokio::time::timeout(Duration::from_secs(2), app.commands.lock()).await
-        .map_err(|_| StatusCode::CONFLICT)?;
+    // Selection is a UI preference. No command lock, lease reset, worker
+    // cancellation or wait for the previously selected robot belongs here.
     persist_device(&app.data_dir, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    begin_worker(app, &mut account, id, info).await;
-    Ok(Json(app.live.read().unwrap().snapshot.clone()))
+    Ok(Json(select_runtime(app, &mut account, id, info)))
 }
 
 fn persist_device(dir: &std::path::Path, id: Uuid) -> std::io::Result<()> {
@@ -457,6 +499,7 @@ fn persist_device(dir: &std::path::Path, id: Uuid) -> std::io::Result<()> {
 pub(super) async fn logout(State(app): State<App>) -> Api<Value> {
     let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let _runtimes = Account::idle_runtimes(&app)?;
     let removed = account
         .vault
         .as_ref()
@@ -471,7 +514,8 @@ pub(super) async fn logout(State(app): State<App>) -> Api<Value> {
         .disable()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     account.cancel_sign_in();
-    account.stop_worker().await;
+    app.reset(empty("signedOut"));
+    account.retire_runtimes(&app).await;
     *account = Account::default();
     let _ = std::fs::remove_file(app.data_dir.join("device"));
     app.receipts.lock().unwrap().clear();

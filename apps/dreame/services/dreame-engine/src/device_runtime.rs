@@ -120,6 +120,7 @@ pub(super) async fn run_worker(
                 app.update(epoch, |live| {
                     update_freshness(live);
                     live.snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+                    live.snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
                 });
                 crate::exclusion_run::recover_if_needed(app, id, epoch, &robot);
             }

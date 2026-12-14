@@ -202,7 +202,10 @@ pub(super) async fn replica_replace(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<ReplicaChange>,
 ) -> Result<StatusCode, StatusCode> {
-    let _commands = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    // Replica edits may arrive before the robot is opened in the UI. They
+    // still share its gate with any concurrently created runtime.
+    let gate = app.device_gate(device);
+    let _commands = gate.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     if crate::exclusion_run::blocked(&app.data_dir, device) {
         return Err(StatusCode::CONFLICT);
     }

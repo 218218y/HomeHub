@@ -1191,6 +1191,7 @@ fn recovery_due(record: &Recovery, now: u64) -> bool {
 
 pub(super) async fn arm_coordinated(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let _binding = app.coordination_binding.lock().unwrap();
     if app.live.read().unwrap().selected_device() != Some(device)
         || blocked(&app.data_dir, device)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
@@ -1217,6 +1218,7 @@ pub(super) async fn arm_coordinated(State(app): State<App>, Path(device): Path<U
 
 pub(super) async fn disarm_coordinated(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let _binding = app.coordination_binding.lock().unwrap();
     if app.live.read().unwrap().selected_device() != Some(device) || blocked(&app.data_dir, device) {
         return Err(StatusCode::CONFLICT);
     }

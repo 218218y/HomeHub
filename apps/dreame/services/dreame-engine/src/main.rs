@@ -41,13 +41,31 @@ use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
+use tower::ServiceExt;
 use uuid::Uuid;
 
 type App = Arc<Bridge>;
 type Api<T> = Result<Json<T>, StatusCode>;
+type DeviceGates = Arc<Mutex<HashMap<Uuid, Weak<tokio::sync::Mutex<()>>>>>;
+
+// Router handles are cached alongside runtimes, not reconstructed for every
+// telemetry request. The account bridge owns these entries; children do not
+// keep a reference to the account bridge.
+#[derive(Clone)]
+struct RuntimeEntry {
+    bridge: App,
+    router: Router,
+}
+
+#[derive(Clone)]
+struct DispatchState {
+    root: App,
+    root_router: Router,
+}
 
 struct Bridge {
     addr: String,
@@ -57,6 +75,12 @@ struct Bridge {
     csrf: String,
     replica_token: Option<String>,
     account: tokio::sync::Mutex<Account>,
+    // Only the account/root bridge owns the registry and the view selection.
+    // A device bridge has its own command gate, telemetry, leases and worker.
+    runtimes: RwLock<HashMap<Uuid, RuntimeEntry>>,
+    selected: watch::Sender<Option<RuntimeEntry>>,
+    view_active: AtomicBool,
+    device_gates: DeviceGates,
     live: RwLock<Live>,
     publish: watch::Sender<Arc<String>>,
     commands: Arc<tokio::sync::Mutex<()>>,
@@ -68,10 +92,11 @@ struct Bridge {
     drive: drive::Drive,
     receipts: Mutex<VecDeque<Recorded>>,
     voice_attempt: Mutex<HashMap<Uuid, Instant>>,
-    journal: journal::Journal,
+    journal: Arc<journal::Journal>,
     stop: watch::Sender<u64>,
     map_updates: watch::Sender<u64>,
-    map_views: Mutex<()>,
+    map_views: Arc<Mutex<()>>,
+    coordination_binding: Arc<Mutex<()>>,
     shutdown: watch::Sender<bool>,
     startup: OnceLock<StartupTimings>,
 }
@@ -107,7 +132,7 @@ impl Bridge {
         let (publish, _) = watch::channel(Arc::new(snapshot.to_string()));
         Arc::new(Self {
             addr,
-            journal: journal::Journal::new(&data_dir),
+            journal: Arc::new(journal::Journal::new(&data_dir)),
             data_dir,
             web_dir,
             cookie: Uuid::new_v4().to_string(),
@@ -115,6 +140,10 @@ impl Bridge {
             replica_token: std::env::var("HOMEHUB_DREAME_REPLICA_TOKEN").ok().filter(|value|
                 value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())),
             account: Default::default(),
+            runtimes: Default::default(),
+            selected: watch::channel(None).0,
+            view_active: AtomicBool::new(true),
+            device_gates: Default::default(),
             live: RwLock::new(Live {
                 epoch: 0,
                 snapshot,
@@ -136,10 +165,48 @@ impl Bridge {
             voice_attempt: Default::default(),
             stop: watch::channel(0).0,
             map_updates: watch::channel(0).0,
-            map_views: Mutex::new(()),
+            map_views: Default::default(),
+            coordination_binding: Default::default(),
             shutdown: watch::channel(false).0,
             startup: OnceLock::new(),
         })
+    }
+
+    fn device_gate(&self, id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+        let mut gates = self.device_gates.lock().unwrap();
+        gates.retain(|_, gate| gate.strong_count() != 0);
+        if let Some(gate) = gates.get(&id).and_then(Weak::upgrade) { return gate; }
+        let gate = Arc::new(tokio::sync::Mutex::new(()));
+        gates.insert(id, Arc::downgrade(&gate));
+        gate
+    }
+
+    fn device_runtime(&self, id: Uuid) -> App {
+        let mut runtime = Self::new(self.addr.clone(), self.web_dir.clone(), self.data_dir.clone());
+        let bridge = Arc::get_mut(&mut runtime).expect("new device runtime is not shared");
+        // One HTTP session and one persistent store, not separate credentials
+        // or independent locks over the same disk files.
+        bridge.view_active.store(false, Ordering::Release);
+        bridge.device_gates = self.device_gates.clone();
+        bridge.commands = self.device_gate(id);
+        bridge.cookie = self.cookie.clone();
+        bridge.csrf = self.csrf.clone();
+        bridge.replica_token = self.replica_token.clone();
+        bridge.journal = self.journal.clone();
+        bridge.map_views = self.map_views.clone();
+        bridge.coordination_binding = self.coordination_binding.clone();
+        bridge.shutdown = self.shutdown.clone();
+        runtime
+    }
+
+    fn selected_runtime(&self) -> Option<App> {
+        self.selected.borrow().as_ref().map(|entry| entry.bridge.clone())
+    }
+
+    fn visible_snapshot(&self) -> Value {
+        let runtime = self.selected_runtime();
+        let snapshot = runtime.as_deref().unwrap_or(self).live.read().unwrap().snapshot.clone();
+        snapshot
     }
 
     fn update(&self, epoch: u64, change: impl FnOnce(&mut Live)) -> bool {
@@ -287,7 +354,7 @@ fn header_str(headers: &HeaderMap, key: axum::http::HeaderName) -> Option<&str> 
 }
 
 async fn session(State(app): State<App>) -> Response {
-    let mut snapshot = app.live.read().unwrap().snapshot.clone();
+    let mut snapshot = app.visible_snapshot();
     snapshot["coordinationArmed"] = json!(snapshot["device"]["id"].as_str().and_then(|id| id.parse::<Uuid>().ok())
         .is_some_and(|device| exclusion_run::coordination_armed(&app.data_dir, device)));
     let mut response = Json(
@@ -306,22 +373,29 @@ async fn session(State(app): State<App>) -> Response {
 }
 
 async fn events(State(app): State<App>) -> impl IntoResponse {
-    let receiver = app.publish.subscribe();
+    let mut selected = app.selected.subscribe();
+    let receiver = selected.borrow_and_update().as_ref().map(|entry| &entry.bridge).unwrap_or(&app).publish.subscribe();
     let shutdown = app.shutdown.subscribe();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(12));
     heartbeat.reset();
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let stream = futures_util::stream::unfold(
-        (receiver, heartbeat, shutdown, true),
-        |(mut receiver, mut heartbeat, mut shutdown, initial)| async move {
-            if *shutdown.borrow() {
-                return None;
-            }
+        (app, selected, receiver, heartbeat, shutdown, true),
+        |(app, mut selected, mut receiver, mut heartbeat, mut shutdown, initial)| async move {
+            if *shutdown.borrow() { return None; }
             let event = if initial {
                 SseEvent::default().data(receiver.borrow_and_update().as_str())
             } else {
                 tokio::select! {
+                    biased;
                     _ = shutdown.changed() => return None,
+                    result = selected.changed() => {
+                        result.ok()?;
+                        // Selection changes replace the subscription, never the
+                        // previous robot's worker or its active command state.
+                        receiver = selected.borrow_and_update().as_ref().map(|entry| &entry.bridge).unwrap_or(&app).publish.subscribe();
+                        SseEvent::default().data(receiver.borrow_and_update().as_str())
+                    }
                     result = receiver.changed() => {
                         result.ok()?;
                         SseEvent::default().data(receiver.borrow_and_update().as_str())
@@ -329,10 +403,7 @@ async fn events(State(app): State<App>) -> impl IntoResponse {
                     _ = heartbeat.tick() => SseEvent::default().event("heartbeat").data("ok"),
                 }
             };
-            Some((
-                Ok::<_, Infallible>(event),
-                (receiver, heartbeat, shutdown, false),
-            ))
+            Some((Ok::<_, Infallible>(event), (app, selected, receiver, heartbeat, shutdown, false)))
         },
     );
     Sse::new(stream)
@@ -517,8 +588,8 @@ async fn get_obstacle_photos(State(app): State<App>) -> Api<Value> {
     if live.epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
-    let namespace = Uuid::parse_str(&app.cookie).unwrap().as_u128() ^ u128::from(epoch);
-    let namespace = Uuid::from_u128(namespace);
+    // The account cookie is shared by all runtimes; photo IDs must not be.
+    let namespace = Uuid::new_v5(&app.dreame_boot, &epoch.to_be_bytes());
     live.obstacle_photos.clear();
     let items: Vec<_> = obstacles
         .into_iter()
@@ -653,12 +724,46 @@ fn supervised(app: &Bridge) -> bool {
             .is_some_and(|at| timestamp().abs_diff(at) < 45_000)
 }
 
+// Account and view endpoints stay on the root. All other public requests
+// capture the currently selected runtime at entry; existing device/epoch
+// checks still reject stale command bodies. Supervisor routes are explicitly
+// device-addressed and must keep working even while the UI shows another robot.
+fn request_router(state: &DispatchState, path: &str) -> Router {
+    let app = &state.root;
+    if let Some(path) = path.strip_prefix("/internal/dreame/") {
+        let device = path.split('/').nth(1).and_then(|part| part.parse::<Uuid>().ok());
+        if let Some(runtime) = device.and_then(|id| app.runtimes.read().unwrap().get(&id).cloned()) {
+            return runtime.router;
+        }
+        return state.root_router.clone();
+    }
+    if path.starts_with("/api/v1/") && !matches!(path,
+        "/api/v1/session" | "/api/v1/events" | "/api/v1/login" | "/api/v1/logout" | "/api/v1/device") {
+        if let Some(runtime) = app.selected.borrow().as_ref() {
+            return runtime.router.clone();
+        }
+    }
+    state.root_router.clone()
+}
+
+async fn dispatch(State(state): State<DispatchState>, req: Request) -> Response {
+    let router = request_router(&state, req.uri().path());
+    // The inner router retains all existing host/origin/token/CSRF and body
+    // limit middleware. Routing itself only reads the registry.
+    router.oneshot(req).await.expect("axum router is infallible")
+}
+
 fn routes(app: App) -> Router {
+    let root_router = device_routes(app.clone());
+    Router::new().fallback(dispatch).with_state(DispatchState { root: app, root_router })
+}
+
+fn device_routes(app: App) -> Router {
     Router::new()
         .route("/health", get(|State(app): State<App>| async move { Json(json!({
             "service": "dreame-bridge", "version": env!("CARGO_PKG_VERSION"), "apiVersion": 1,
             "processId": std::process::id(), "supervised": supervised(&app),
-            "localReady": true, "deviceConnection": app.live.read().unwrap().snapshot["connection"],
+            "localReady": true, "deviceConnection": app.visible_snapshot()["connection"],
             "startup": app.startup.get()
         })) }))
         .route("/api/v1/session", get(session))
@@ -774,8 +879,6 @@ mod tests {
             })
         );
     }
-    use tower::ServiceExt;
-
     #[tokio::test]
     async fn shortcut_replica_requires_supervisor_and_cannot_overwrite_new_local_state() {
         let address = "127.0.0.1:38731";
@@ -1077,7 +1180,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn switches_saved_device_with_coordination_and_rejects_commands_for_the_previous_device() {
+    async fn switches_while_previous_robot_is_busy_and_routes_coordinator_by_device() {
         use dreame_cloud::http::BoxFuture;
         use dreame_cloud::{HttpRequest, HttpResponse, HttpTransport};
 
@@ -1098,7 +1201,9 @@ mod tests {
         }
 
         let dir = std::env::temp_dir().join(format!("dreame-switch-{}", Uuid::new_v4()));
-        let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), dir.clone());
+        let mut app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), dir.clone());
+        let token = "a".repeat(64);
+        Arc::get_mut(&mut app).unwrap().replica_token = Some(token.clone());
         let cfg = CloudConfig::default().with_transport(Arc::new(LocalTransport));
         let client = CloudClient::login_with(cfg, Region::Eu, "test@example.invalid", "test")
             .await
@@ -1129,74 +1234,114 @@ mod tests {
             switch_device(&app, first).await.unwrap().0["device"]["id"],
             json!(first)
         );
-        let previous = app.live.read().unwrap().epoch;
+        let first_runtime = app.selected_runtime().unwrap();
+        let previous = first_runtime.live.read().unwrap().epoch;
         // Reproduce the original bug via the authenticated HTTP route, not
         // only the account helper which bypasses the middleware.
-        exclusion_run::arm_coordinated(State(app.clone()), Path(first)).await.unwrap();
+        exclusion_run::arm_coordinated(State(first_runtime.clone()), Path(first)).await.unwrap();
         let marker = dir.join("command-receipts").join("coordinated.lock");
         let original = std::fs::read(&marker).unwrap();
         let service = routes(app.clone());
+        let stream = service.clone().oneshot(Request::builder().uri("/api/v1/events")
+            .header(header::HOST, app.addr.as_str())
+            .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+            .body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(stream.status(), StatusCode::OK);
+        let mut stream = stream.into_body().into_data_stream();
+        async fn expect_device(stream: &mut axum::body::BodyDataStream, device: Uuid) {
+            use futures_util::StreamExt;
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(bytes) = stream.next().await {
+                    let bytes = bytes.unwrap();
+                    for line in String::from_utf8_lossy(&bytes).lines() {
+                        if let Some(data) = line.strip_prefix("data: ") {
+                            if serde_json::from_str::<Value>(data).is_ok_and(|snapshot| snapshot["device"]["id"] == json!(device)) { return; }
+                        }
+                    }
+                }
+                panic!("event stream ended before the expected device");
+            }).await.unwrap();
+        }
+        expect_device(&mut stream, first).await;
         let select = |id, csrf: &str| Request::builder().method(Method::POST).uri("/api/v1/device")
             .header(header::HOST, app.addr.as_str()).header(header::ORIGIN, format!("http://{}", app.addr))
             .header(header::COOKIE, format!("dreame_local={}", app.cookie))
             .header("x-dreame-csrf", csrf).header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(json!({"id":id}).to_string())).unwrap();
         assert_eq!(service.clone().oneshot(select(second, "wrong")).await.unwrap().status(), StatusCode::FORBIDDEN);
-        // A brief local command gate holder must not produce a false conflict.
-        let gate = app.commands.clone().lock_owned().await;
-        let release = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            drop(gate);
-        });
-        let response = service.clone().oneshot(select(second, &app.csrf)).await.unwrap();
-        release.await.unwrap();
+        // Keep the first robot locked for the ENTIRE switch, as a recovery
+        // or a multi-stage cleaning run would. A global gate implementation
+        // cannot pass this test even if its timeout is increased.
+        let gate = first_runtime.commands.clone().lock_owned().await;
+        let response = tokio::time::timeout(Duration::from_secs(1),
+            service.clone().oneshot(select(second, &app.csrf))).await.unwrap().unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let snapshot: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(snapshot["device"]["id"], json!(second));
+        expect_device(&mut stream, second).await;
         assert_eq!(snapshot["coordinationArmed"], false);
         assert!(exclusion_run::coordination_bound(&dir, first));
         assert!(!exclusion_run::coordination_armed(&dir, second));
-        assert!(matches!(exclusion_run::arm_coordinated(State(app.clone()), Path(second)).await, Err(StatusCode::CONFLICT)));
-        assert!(matches!(exclusion_run::disarm_coordinated(State(app.clone()), Path(second)).await, Err(StatusCode::CONFLICT)));
+        let second_runtime = app.selected_runtime().unwrap();
+        assert!(!Arc::ptr_eq(&first_runtime, &second_runtime));
+        assert!(Arc::ptr_eq(&first_runtime.journal, &second_runtime.journal));
+        assert!(second_runtime.commands.try_lock().is_ok());
+        assert!(Arc::ptr_eq(&app.device_gate(first), &first_runtime.commands));
+        assert!(Arc::ptr_eq(&app.device_gate(second), &second_runtime.commands));
+        assert!(!first_runtime.view_active.load(Ordering::Acquire));
+        assert!(second_runtime.view_active.load(Ordering::Acquire));
+        assert!(matches!(exclusion_run::arm_coordinated(State(second_runtime.clone()), Path(second)).await, Err(StatusCode::CONFLICT)));
+        assert!(matches!(exclusion_run::disarm_coordinated(State(second_runtime.clone()), Path(second)).await, Err(StatusCode::CONFLICT)));
         assert_eq!(std::fs::read(&marker).unwrap(), original);
         assert_eq!(
             std::fs::read_to_string(dir.join("device")).unwrap(),
             second.to_string()
         );
-        assert!(!app.update(previous, |_| panic!("old worker continued publishing")));
-        let epoch = app.live.read().unwrap().epoch;
-        app.update(epoch, |live| live.snapshot["connection"] = json!("online"));
+        assert!(first_runtime.update(previous, |live| live.snapshot["testBackground"] = json!(true)));
+        assert_eq!(app.visible_snapshot()["device"]["id"], json!(second));
+        assert!(app.visible_snapshot()["testBackground"].is_null());
+        // The Supervisor still reaches the first robot after the UI selects
+        // the second; a token-less request is still rejected.
+        let readiness = |candidate: &str| Request::builder().uri(format!("/internal/dreame/run-readiness/{first}/1"))
+            .header(header::HOST, app.addr.as_str()).header("x-homehub-replica", candidate)
+            .body(Body::empty()).unwrap();
+        assert_eq!(service.clone().oneshot(readiness("wrong")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        let reply = service.clone().oneshot(readiness(&token)).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(reply.into_body(), 1024 * 1024).await.unwrap();
+        let ready: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(ready["engine"], json!(Uuid::new_v5(&first_runtime.dreame_boot, &previous.to_be_bytes())));
+        assert_ne!(ready["engine"], json!(Uuid::new_v5(&second_runtime.dreame_boot, &second_runtime.live.read().unwrap().epoch.to_be_bytes())));
+        let epoch = second_runtime.live.read().unwrap().epoch;
+        second_runtime.update(epoch, |live| live.snapshot["connection"] = json!("online"));
         for command in [commands::Request::Start, commands::Request::Stop] {
-            let result = execute(
-                &app,
-                CommandRequest {
-                    id: Uuid::new_v4(),
-                    device_id: first,
-                    issued_at: timestamp(),
-                    interrupt: false,
-                    command,
-                },
-            )
-            .await;
+            // A stale public command from the old view cannot target the new
+            // runtime, nor increment either robot's Stop generation.
+            let result = execute(&second_runtime, CommandRequest {
+                id: Uuid::new_v4(), device_id: first, issued_at: timestamp(), interrupt: false, command,
+            }).await;
             assert!(matches!(result, Err(StatusCode::CONFLICT)));
         }
-        assert_eq!(*app.stop.borrow(), 0);
-        let response = service.oneshot(select(first, &app.csrf)).await.unwrap();
+        assert_eq!(*first_runtime.stop.borrow(), 0);
+        assert_eq!(*second_runtime.stop.borrow(), 0);
+        let response = tokio::time::timeout(Duration::from_secs(1), service.oneshot(select(first, &app.csrf))).await.unwrap().unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let snapshot: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(snapshot["coordinationArmed"], true);
+        assert_eq!(snapshot["testBackground"], true);
+        expect_device(&mut stream, first).await;
+        assert!(Arc::ptr_eq(&app.selected_runtime().unwrap(), &first_runtime));
+        assert_eq!(first_runtime.live.read().unwrap().epoch, previous);
         assert_eq!(std::fs::read(&marker).unwrap(), original);
+        drop(gate);
         // An unreadable marker must never silently enable local dispatch.
         std::fs::write(&marker, b"invalid binding").unwrap();
         assert!(exclusion_run::coordination_armed(&dir, first));
         assert!(exclusion_run::coordination_armed(&dir, second));
         assert!(!exclusion_run::coordination_bound(&dir, first));
-        if let Some(worker) = app.account.lock().await.worker.take() {
-            worker.abort();
-            let _ = worker.await;
-        }
+        app.account.lock().await.shutdown(&app).await;
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -1310,7 +1455,7 @@ async fn main() -> anyhow::Result<()> {
     restore.abort();
     maintenance.abort();
     let _ = tokio::join!(restore, maintenance);
-    app.account.lock().await.shutdown().await;
+    app.account.lock().await.shutdown(&app).await;
     outcome?;
     Ok(())
 }

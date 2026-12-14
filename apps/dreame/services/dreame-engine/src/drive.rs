@@ -382,7 +382,16 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         cancel: watch::channel(false).0,
         outcome: watch::channel(None).0,
     });
-    *app.drive.active.lock().unwrap() = Some(lease.clone());
+    {
+        let mut active = app.drive.active.lock().unwrap();
+        // Selection can change during the network qualification. Pair this
+        // check with revoke() under the same active-lease mutex so a hidden
+        // view cannot arm a new manual-drive lease after leaving it.
+        if !app.view_active.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(StatusCode::CONFLICT);
+        }
+        *active = Some(lease.clone());
+    }
     let id = lease.id;
     tokio::spawn(run(app, robot, epoch, device, lease, gate, explicit_stop));
     Ok(Json(json!({ "lease": id })))
