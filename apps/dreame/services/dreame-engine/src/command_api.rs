@@ -96,7 +96,8 @@ pub(super) async fn issue(
         if app.live.read().unwrap().selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT); }
         let action = (!input.interrupt).then_some(input.command.kind())
             .filter(|kind| matches!(*kind, "pause" | "resume" | "stop"));
-        match app.manual_control.request(input.device_id, input.id, action).await? {
+        let budget = command_budget(&input)?.min(Duration::from_secs(27));
+        match app.manual_control.request(input.device_id, input.id, action, budget).await? {
             crate::manual_control::DecisionResult::Manual(permit) => Some(permit),
             crate::manual_control::DecisionResult::Controlled(status) => return Ok(Json(Receipt { id: input.id, status })),
             crate::manual_control::DecisionResult::Denied => return Err(StatusCode::CONFLICT),
@@ -104,7 +105,12 @@ pub(super) async fn issue(
     } else { None };
     let guard = Arc::clone(&app);
     // Keep processing even if the initiating tab closed after the request was dispatched.
-    tokio::spawn(async move { execute_with_permit(&guard, input, permit.as_ref()).await })
+    let (device, request) = (input.device_id, input.id);
+    tokio::spawn(async move {
+        let result = execute_with_permit(&guard, input, permit.as_ref()).await;
+        if let Some(permit) = permit.as_ref() { guard.manual_control.finish(device, request, permit); }
+        result
+    })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
@@ -296,14 +302,18 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     execute_with_permit(app, input, None).await
 }
 
-async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&crate::manual_control::Permit>) -> Api<Receipt> {
+fn command_budget(input: &CommandRequest) -> Result<Duration, StatusCode> {
     let now = timestamp();
     let age = Duration::from_millis(now.saturating_sub(input.issued_at));
     let ttl = input.command.ttl();
     if input.issued_at > now.saturating_add(3_000) || age >= ttl {
         return Err(StatusCode::REQUEST_TIMEOUT);
     }
-    let mut deadline = tokio::time::Instant::now() + (ttl - age);
+    Ok(ttl - age)
+}
+
+async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&crate::manual_control::Permit>) -> Api<Receipt> {
+    let mut deadline = tokio::time::Instant::now() + command_budget(&input)?;
     if let Some(permit) = permit { deadline = deadline.min(permit.deadline().into()); }
     let stop = matches!(input.command, commands::Request::Stop);
     let stop_signal = app.stop.subscribe();
@@ -404,7 +414,9 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
-        if !stop
+        // Pause and Resume are each checked against fresh device state. A valid
+        // pause → resume → pause should not hit the duplicate-motion window.
+        if !matches!(input.command, commands::Request::Stop | commands::Request::Pause | commands::Request::Resume)
             && receipts
                 .iter()
                 .rev()
@@ -449,6 +461,7 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     let navigation_record = if navigation {
         crate::drive::NavigationRecord::begin(&app.data_dir, input.device_id).map(Some)
     } else { Ok(None) };
+    if let Some(permit) = permit { permit.track_transport(); }
     let (mut receipt, record) = match navigation_record {
         Ok(record) => (commands::execute(
         &robot,
@@ -491,6 +504,15 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         });
     entry.outcome = receipt.ok().map(|receipt| receipt.status);
     entry.rejected = receipt.is_err();
+    if let Some(permit) = permit {
+        // A positive device reply completes the transport exchange. The next
+        // command still validates fresh physical state before it can write.
+        if entry.dispatched == Some(false) || matches!(entry.outcome,
+            Some(commands::Outcome::Accepted | commands::Outcome::Verified | commands::Outcome::SettingsChanged))
+        {
+            permit.mark_settled();
+        }
+    }
     if app.journal.finish(input.id, &entry).is_err() {
         eprintln!("Could not update the command receipt");
     }

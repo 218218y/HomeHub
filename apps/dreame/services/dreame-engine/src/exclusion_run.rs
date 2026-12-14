@@ -1467,7 +1467,15 @@ pub(super) struct SharedRun {
     control_paused: bool,
 }
 
-pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>, Json(run): Json<Option<SharedRun>>) -> Result<StatusCode, StatusCode> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RunProjection {
+    run: Option<SharedRun>,
+    regular_plans_available: bool,
+}
+
+pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>, Json(view): Json<RunProjection>) -> Result<StatusCode, StatusCode> {
+    let RunProjection { run, regular_plans_available } = view;
     if !coordination_armed(&app.data_dir) || run.as_ref().is_some_and(|run| run.id.is_nil() ||
         !(1..=8).contains(&run.total) || run.stage >= run.total ||
         !matches!(run.state.as_str(), "ready" | "dispatching" | "review" | "cancel_review")) {
@@ -1477,10 +1485,15 @@ pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>
     let epoch = {
         let live = app.live.read().unwrap();
         if live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
-        if live.snapshot["sharedRun"] == snapshot { return Ok(StatusCode::NO_CONTENT); }
+        if live.snapshot["sharedRun"] == snapshot && live.snapshot["coordinatedPlansAvailable"] == regular_plans_available {
+            return Ok(StatusCode::NO_CONTENT);
+        }
         live.epoch
     };
-    if !app.update(epoch, |live| live.snapshot["sharedRun"] = snapshot) { return Err(StatusCode::CONFLICT); }
+    if !app.update(epoch, |live| {
+        live.snapshot["sharedRun"] = snapshot;
+        live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
+    }) { return Err(StatusCode::CONFLICT); }
     Ok(StatusCode::NO_CONTENT)
 }
 

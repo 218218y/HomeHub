@@ -182,6 +182,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   maps: unique(list(floor), value => value.id), activeMap: maybeNull(nonempty), navigationMap: maybeNull(nonempty), live: optional(live),
   exclusionBusy: optional(boolean), exclusionCanPause: optional(boolean), independentNativePassGuard: optional(boolean),
   coordinationArmed: optional(boolean),
+  coordinatedPlansAvailable: optional(boolean),
   sharedRun: optional(nullable(checked(shape({ id: nonempty, state: choice('ready', 'dispatching', 'review', 'cancel_review'),
     stage: integer, total: integer, controlPaused: boolean }), run => run.stage >= 0 && run.stage < run.total && run.total <= 8))),
   station: list(station), stationAfterCancel: optional(list(station)), workActive: optional(boolean), canCancel: optional(boolean),

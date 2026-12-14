@@ -683,6 +683,7 @@ fn routes(app: App) -> Router {
         .route("/internal/dreame/run-commit/{device}/{id}", post(exclusion_run::commit_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-readiness/{device}/{id}", get(exclusion_run::readiness))
         .route("/internal/dreame/run-manual/{device}", get(manual_control::pending).post(manual_control::decide))
+        .route("/internal/dreame/run-manual-completion/{device}", get(manual_control::completed).post(manual_control::acknowledge))
         .route("/internal/dreame/run-control/{device}/{id}", post(exclusion_run::remote_control))
         .route("/internal/dreame/run-classify/{device}/{id}", post(exclusion_run::classify_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-cleanup/{device}/{id}", post(exclusion_run::cleanup_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))

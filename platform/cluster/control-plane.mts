@@ -208,6 +208,14 @@ export class ControlPlane {
     return this.#rpc('dreame_claim_manual_control', { p_device: device, p_request: request }, true);
   }
 
+  async dreameFinishManualControl(device: string, request: string) {
+    this.#requireDreameHistoryTarget(device);
+    if (!isUuid(request)) throw new Error('Invalid Dreame manual command ID');
+    const reply = await this.#rpc('dreame_finish_manual_control', { p_device: device, p_request: request }, true);
+    if (typeof reply !== 'boolean') throw new Error('Invalid Dreame completion acknowledgment');
+    return reply;
+  }
+
   dreameRunningControl(device: string, operation: 'enqueue' | 'take' | 'finish', request?: string, value?: string) {
     this.#requireDreameHistoryTarget(device);
     return this.#rpc('dreame_running_control', { p_device: device, p_op: operation,

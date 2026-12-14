@@ -600,3 +600,47 @@ test('a controller receives the verified pause receipt from the computer running
   assert.equal(delivered, 1);
   assert.equal(fixture.motion.length, 1);
 });
+
+test('a controller releases a settled pause before admitting a manual stop and waits for legacy permits', async t => {
+  const { makeNode } = await scenario(t);
+  const controller = await makeNode('controller');
+  const pause = randomUUID(), stop = randomUUID();
+  let completed = null;
+  let held = true;
+  let enqueues = 0;
+  const decisions = [], operations = [];
+  Object.assign(controller.context.bridge, {
+    pendingManual: async () => ({ request: stop, action: 'stop' }),
+    completedManual: async () => completed && { request: completed },
+    acknowledgeManual: async request => { assert.equal(request, completed); completed = null; },
+    decideManual: async (...args) => decisions.push(args),
+  });
+  Object.assign(controller.context.api, {
+    dreameRunningControl: async (_, op, id, action) => {
+      assert.deepEqual([op, id, action], ['enqueue', stop, 'stop']);
+      enqueues++;
+      return 'idle';
+    },
+    dreameClaimManualControl: async (_, request) => {
+      operations.push(['claim', request]);
+      return held ? null : { request, serverNow: new Date().toISOString(), expiresAt: deadline(true) };
+    },
+    dreameFinishManualControl: async (_, request) => {
+      operations.push(['finish', request]);
+      assert.equal(request, pause);
+      held = false;
+      return true;
+    },
+  });
+  await controller.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(decisions, [], 'contention should keep the original stop waiting');
+  completed = pause;
+  await controller.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(operations, [['claim', stop], ['finish', pause], ['claim', stop]]);
+  assert.equal(enqueues, 1, 'the waiting stop must not attach to a later run');
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0][0], stop);
+  assert.ok(decisions[0][1] > Date.now());
+});
