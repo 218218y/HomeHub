@@ -96,5 +96,13 @@
 | `gapCleaning` | `LacuneMopScalable` | ניקוי מרווחים צרים |
 | `mopUnderFurniture` | `MopScalable2` | שטיפה מתחת לרהיטים |
 | `smartDrying` | `SmartDrying` | ייבוש חכם |
+| `fillLight` | `FillinLight` | תאורת עזר בחשכה |
+| `petFocusedCleaning` | `PetPartClean` | ניקוי ממוקד חיות מחמד |
 
 מקור מיפוי: [types.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [switch.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/switch.py), `set_auto_switch_property` ב־device.py. אלה מיפויים ממימוש קהילתי, לא מפרט יצרן או אימות חומרה. אין להרחיב כך שדות בעלי קודים מרובי מצבים, ערכים שליליים או תלות במאפייני קושחה.
+
+### תדירות הארכת המגב (Auto-switch רב־ערכי)
+
+`snapshot.deviceSettings.mopExtendFrequency` הוא אחד מ־`standard`, `intelligent`, `high`, או `null` (לא זמין); במנוע קודם השדה עשוי להיות חסר. המיפוי של `ExtrFreq` ב־4:50 הוא 7, 1, 2 בהתאמה, לפי `DreameVacuumMopExtendFrequency` ב־types.py וה־select.py של Tasshack. המימוש אינו מניח שקוד 0 או ערך שלילי הם תדירות תקינה. השדה מוצג ונגיש לכתיבה רק כאשר `MopExtrSwitch=1` וגם `ExtrFreq` מדווח ערך מוכר. זוהי הגבלה שמרנית של HomeHub, ולא טענה שכל קושחה דורשת אותה.
+
+דוגמת `command` בתוך מעטפת פקודה מאומתת: `{"kind":"setting","setting":{"kind":"mopExtendFrequency","value":"high"}}`. הפקודה דורשת שואב פנוי, קריאה טרייה, וכתיבה בלעדית ל־`ExtrFreq`. בדיקת הקריאה החוזרת הקיימת מאמתת גם את שימור מתג הארכת המגב, המסלול, המים ושאר המפתחות. ערכי פרוטוקול גולמיים או שם בחירה לא מוכר נדחים. אין שינוי בפורמט קיצורים, במפה או במסד הנתונים.

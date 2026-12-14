@@ -80,9 +80,12 @@ export type ObstaclePhoto = { id: string; pet: boolean };
 export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean'
   | 'autoDry' | 'mopExtend' | 'sideReach'
   | 'collisionAvoidance' | 'floorDirection' | 'intensiveCarpet'
-  | 'gapCleaning' | 'mopUnderFurniture' | 'smartDrying';
-export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
-export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean };
+  | 'gapCleaning' | 'mopUnderFurniture' | 'smartDrying'
+  | 'fillLight' | 'petFocusedCleaning';
+export const mopExtendFrequencies = ['standard', 'intelligent', 'high'] as const;
+export type MopExtendFrequency = typeof mopExtendFrequencies[number];
+export type DeviceSettings = { volume?: number | null; mopExtendFrequency?: MopExtendFrequency | null } & Partial<Record<DeviceSwitch, boolean | null>>;
+export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean } | { kind: 'mopExtendFrequency'; value: MopExtendFrequency };
 export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };
 export type RestrictionKind = 'noGo' | 'noMop' | 'wall';
 export type MapEdit =

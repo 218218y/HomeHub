@@ -23,6 +23,9 @@ pub enum DeviceSetting {
     GapCleaning { value: bool },
     MopUnderFurniture { value: bool },
     SmartDrying { value: bool },
+    FillLight { value: bool },
+    PetFocusedCleaning { value: bool },
+    MopExtendFrequency { value: MopExtendFrequency },
 }
 
 // Auto-switch keys are individual fields in property 4:50, not separate
@@ -36,10 +39,53 @@ const INTENSIVE_CARPET: &str = "CarpetFineClean";
 const GAP_CLEANING: &str = "LacuneMopScalable";
 const MOP_UNDER_FURNITURE: &str = "MopScalable2";
 const SMART_DRYING: &str = "SmartDrying";
+const FILL_LIGHT: &str = "FillinLight";
+const PET_FOCUSED_CLEANING: &str = "PetPartClean";
+const MOP_EXTEND_FREQUENCY: &str = "ExtrFreq";
 
+// The public API uses semantic names, never arbitrary vendor codes.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MopExtendFrequency {
+    Standard,
+    Intelligent,
+    High,
+}
+
+impl MopExtendFrequency {
+    fn code(self) -> i64 {
+        match self {
+            Self::Standard => 7,
+            Self::Intelligent => 1,
+            Self::High => 2,
+        }
+    }
+
+    fn from_code(code: i64) -> Option<Self> {
+        match code {
+            7 => Some(Self::Standard),
+            1 => Some(Self::Intelligent),
+            2 => Some(Self::High),
+            _ => None,
+        }
+    }
+}
+
+// Separate binary settings from the typed multi-value setting. Each shares
+// the same single-key write and existing read-back verification.
 enum SettingTarget {
     Property(Setting),
     AutoSwitch(&'static str, bool),
+    MopExtendFrequency(MopExtendFrequency),
+}
+
+fn mop_extend_frequency(status: &Status) -> Option<MopExtendFrequency> {
+    // A known frequency alone is not proof that this device can extend its mop.
+    // Only permit configuration while extension is reported enabled.
+    if auto_switch_value(status, MOP_EXTEND) != Some(true) {
+        return None;
+    }
+    MopExtendFrequency::from_code(status.settings.as_ref()?.get(MOP_EXTEND_FREQUENCY)?)
 }
 
 fn auto_switch_value(status: &Status, key: &str) -> Option<bool> {
@@ -80,12 +126,16 @@ impl DeviceSetting {
             Self::GapCleaning { value } => AutoSwitch(GAP_CLEANING, value),
             Self::MopUnderFurniture { value } => AutoSwitch(MOP_UNDER_FURNITURE, value),
             Self::SmartDrying { value } => AutoSwitch(SMART_DRYING, value),
+            Self::FillLight { value } => AutoSwitch(FILL_LIGHT, value),
+            Self::PetFocusedCleaning { value } => AutoSwitch(PET_FOCUSED_CLEANING, value),
+            Self::MopExtendFrequency { value } => SettingTarget::MopExtendFrequency(value),
         }
     }
 
     pub fn auto_switch(&self) -> Option<(&'static str, i64)> {
         match self.target() {
             SettingTarget::AutoSwitch(key, value) => Some((key, if value { 1 } else { 0 })),
+            SettingTarget::MopExtendFrequency(value) => Some((MOP_EXTEND_FREQUENCY, value.code())),
             SettingTarget::Property(_) => None,
         }
     }
@@ -93,7 +143,7 @@ impl DeviceSetting {
     pub fn property(&self) -> PropId {
         match self.target() {
             SettingTarget::Property(setting) => setting.properties()[0],
-            SettingTarget::AutoSwitch(..) => crate::commands::ROUTE,
+            SettingTarget::AutoSwitch(..) | SettingTarget::MopExtendFrequency(_) => crate::commands::ROUTE,
         }
     }
 
@@ -107,6 +157,11 @@ impl DeviceSetting {
                 anyhow::ensure!(auto_switch_value(status, key).is_some(), "setting unavailable");
                 return Ok(Command::write(crate::commands::ROUTE,
                     AutoSwitchSettings::encode_single(key, if value { 1 } else { 0 })));
+            }
+            SettingTarget::MopExtendFrequency(value) => {
+                anyhow::ensure!(mop_extend_frequency(status).is_some(), "mop extension frequency unavailable");
+                return Ok(Command::write(crate::commands::ROUTE,
+                    AutoSwitchSettings::encode_single(MOP_EXTEND_FREQUENCY, value.code())));
             }
             SettingTarget::Property(setting) => setting,
         };
@@ -157,6 +212,9 @@ pub fn values(status: &Status) -> Value {
         "gapCleaning": auto_switch_value(status, GAP_CLEANING),
         "mopUnderFurniture": auto_switch_value(status, MOP_UNDER_FURNITURE),
         "smartDrying": auto_switch_value(status, SMART_DRYING),
+        "fillLight": auto_switch_value(status, FILL_LIGHT),
+        "petFocusedCleaning": auto_switch_value(status, PET_FOCUSED_CLEANING),
+        "mopExtendFrequency": mop_extend_frequency(status),
     })
 }
 
@@ -176,6 +234,8 @@ mod tests {
             (DeviceSetting::GapCleaning { value: true }, GAP_CLEANING, "gapCleaning"),
             (DeviceSetting::MopUnderFurniture { value: true }, MOP_UNDER_FURNITURE, "mopUnderFurniture"),
             (DeviceSetting::SmartDrying { value: true }, SMART_DRYING, "smartDrying"),
+            (DeviceSetting::FillLight { value: true }, FILL_LIGHT, "fillLight"),
+            (DeviceSetting::PetFocusedCleaning { value: true }, PET_FOCUSED_CLEANING, "petFocusedCleaning"),
         ] {
             let mut status = Status::default();
             // The JSON boundary must recognize the public camelCase name and both values.
@@ -204,6 +264,38 @@ mod tests {
                         RawValue::Str(json!({"k": key, "v": 0}).to_string())));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn mop_extend_frequency_requires_enabled_extension_and_known_codes() {
+        let mut status = Status::default();
+        let id = crate::commands::ROUTE;
+        for (name, expected) in [("standard", 7), ("intelligent", 1), ("high", 2)] {
+            let request: DeviceSetting = serde_json::from_value(json!({"kind":"mopExtendFrequency", "value":name})).unwrap();
+            assert_eq!(request.property(), id);
+            assert_eq!(request.auto_switch(), Some((MOP_EXTEND_FREQUENCY, expected)));
+            assert!(!request.can_set_while_busy());
+            for (extend, current) in [(None, Some(1)), (Some(0), Some(1)), (Some(2), Some(1)),
+                (Some(1), None), (Some(1), Some(-1)), (Some(1), Some(0)), (Some(1), Some(3))] {
+                let mut entries = vec![json!({"k":"CleanRoute", "v":4})];
+                if let Some(v) = extend { entries.push(json!({"k":MOP_EXTEND, "v":v})); }
+                if let Some(v) = current { entries.push(json!({"k":MOP_EXTEND_FREQUENCY, "v":v})); }
+                status.update(id, &RawValue::Str(json!(entries).to_string()));
+                assert!(values(&status)["mopExtendFrequency"].is_null());
+                assert!(request.command(&status).is_err());
+            }
+            for (current, current_name) in [(7, "standard"), (1, "intelligent"), (2, "high")] {
+                status.update(id, &RawValue::Str(json!([
+                    {"k":MOP_EXTEND,"v":1}, {"k":MOP_EXTEND_FREQUENCY,"v":current}, {"k":"CleanRoute","v":4}
+                ]).to_string()));
+                assert_eq!(values(&status)["mopExtendFrequency"], json!(current_name));
+                assert_eq!(request.command(&status).unwrap(), Command::write(id,
+                    RawValue::Str(json!({"k":MOP_EXTEND_FREQUENCY,"v":expected}).to_string())));
+            }
+        }
+        for invalid in [json!(1), json!(false), json!("unknown"), json!(null)] {
+            assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"mopExtendFrequency", "value":invalid})).is_err());
         }
     }
 

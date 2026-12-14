@@ -4,7 +4,7 @@
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
   PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { maxCleaningZones, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { maxCleaningZones, mopExtendFrequencies, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -167,7 +167,9 @@ const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolea
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
   autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean),
   collisionAvoidance: maybeNull(boolean), floorDirection: maybeNull(boolean), intensiveCarpet: maybeNull(boolean),
-  gapCleaning: maybeNull(boolean), mopUnderFurniture: maybeNull(boolean), smartDrying: maybeNull(boolean) });
+  gapCleaning: maybeNull(boolean), mopUnderFurniture: maybeNull(boolean), smartDrying: maybeNull(boolean),
+  fillLight: maybeNull(boolean), petFocusedCleaning: maybeNull(boolean),
+  mopExtendFrequency: maybeNull(choice(...mopExtendFrequencies)) });
 export const decodeSnapshot: Decoder<Snapshot> = shape({
   vaultIssue: optional(choice(...vaultIssues)),
   connection: choice('signedOut', 'selectDevice', 'connecting', 'online', 'stale', 'reconnecting', 'reauthRequired'),

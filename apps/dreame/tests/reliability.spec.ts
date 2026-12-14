@@ -1294,6 +1294,8 @@ const extendedSettings = [
   ['gapCleaning', 'Gap cleaning extension'],
   ['mopUnderFurniture', 'Mopping under furniture'],
   ['smartDrying', 'Smart drying'],
+  ['fillLight', 'Fill light'],
+  ['petFocusedCleaning', 'Pet-focused cleaning'],
 ] as const;
 
 for (const [kind, label] of extendedSettings) {
@@ -1330,6 +1332,44 @@ test('extended robot settings remain read-only while the robot is working', asyn
   }
   await expect(page.getByRole('switch', { name: 'Child lock', exact: true })).toBeEnabled();
 });
+
+test('mop extension frequency sends a semantic value only when supported and idle', async ({ page }) => {
+  const state: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    deviceSettings: { mopExtend: true, mopExtendFrequency: 'standard' } };
+  await mockBridge(page, state);
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const frequency = page.getByRole('combobox', { name: 'Mop extension frequency' });
+  await expect(frequency).toHaveValue('standard');
+  await expect(frequency.locator('option')).toHaveCount(3);
+  await frequency.selectOption('high');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'mopExtendFrequency', value: 'high' } }]);
+});
+
+for (const [name, partial, visible] of [
+  ['disabled extension', { deviceSettings: { mopExtend: false, mopExtendFrequency: 'high' } }, false],
+  ['unreported frequency', { deviceSettings: { mopExtend: true } }, false],
+  ['active cleaning', { phase: 'cleaning', workActive: true, canCancel: true,
+    deviceSettings: { mopExtend: true, mopExtendFrequency: 'intelligent' } }, true],
+] as const) {
+  test(`mop extension frequency respects ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const frequency = page.getByRole('combobox', { name: 'Mop extension frequency' });
+    if (visible) {
+      await expect(frequency).toHaveValue('intelligent');
+      await expect(frequency).toBeDisabled();
+    } else await expect(frequency).toHaveCount(0);
+  });
+}
 
 test('vacuum route does not manufacture unsupported options', async ({ page }) => {
   await mockBridge(page, { mode: 'sweep', routes: [] });

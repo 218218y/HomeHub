@@ -777,21 +777,46 @@ mod tests {
 
 #[test]
     fn vacuum_routes_require_clean_route_and_allow_only_standard_and_quick() {
-        let mut s = Status::new(DecodeContext::default());
-        s.update(MODE, &RawValue::Int(0x02_0a_00));
-        assert_eq!(mode(&s), Some(CleaningMode::Sweeping));
-        assert!(route_options(&s).is_none());
-        s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanType","v":0},{"k":"MopEffectSwitch","v":1}]"#.into()));
-        assert!(route_options(&s).is_none());
-        for current in 1..=4 {
-            s.update(ROUTE, &RawValue::Str(format!(r#"[{{"k":"CleanRoute","v":{current}}},{{"k":"CleanType","v":0}},{{"k":"MopEffectSwitch","v":1}}]"#)));
-            let route = route_options(&s).unwrap();
-            assert_eq!(route.property_key, keys::CLEAN_ROUTE);
-            assert_eq!(route.options, &[("standard", 1), ("quick", 4)]);
-            assert_eq!(route.current, current);
+        use dreame_model::codec::cleaning_mode::ModePolarity;
+        // 4:23 encodes modes 0/2 differently for the two supported polarities.
+        // Set both the context and the actual packed wire value explicitly.
+        for (polarity, sweep_raw, both_raw) in [
+            (ModePolarity::Tasshack, 0x02_0a_02, 0x02_0a_00),
+            (ModePolarity::NodeDreame, 0x02_0a_00, 0x02_0a_02),
+        ] {
+            let mut s = Status::new(DecodeContext { polarity, mop_pad_lifting: true,
+                ..DecodeContext::default() });
+            s.update(MODE, &RawValue::Int(sweep_raw));
+            assert_eq!(mode(&s), Some(CleaningMode::Sweeping));
+            assert!(route_options(&s).is_none());
+            s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanType","v":0},{"k":"MopEffectSwitch","v":1}]"#.into()));
+            assert!(route_options(&s).is_none());
+            for current in 1..=4 {
+                s.update(ROUTE, &RawValue::Str(format!(r#"[{{"k":"CleanRoute","v":{current}}},{{"k":"CleanType","v":0}},{{"k":"MopEffectSwitch","v":1}}]"#)));
+                let route = route_options(&s).unwrap();
+                assert_eq!(route.property_key, keys::CLEAN_ROUTE);
+                assert_eq!(route.options, &[("standard", 1), ("quick", 4)]);
+                assert_eq!(route.current, current);
+            }
+            s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanRoute","v":0}]"#.into()));
+            assert!(route_options(&s).is_none());
+            s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanRoute","v":4}]"#.into()));
+            for (raw, expected_mode, expected_routes) in [
+                (both_raw, CleaningMode::SweepingAndMopping, 2),
+                (0x02_0a_01, CleaningMode::Mopping, 4),
+                (0x02_0a_03, CleaningMode::MoppingAfterSweeping, 4),
+            ] {
+                s.update(MODE, &RawValue::Int(raw));
+                assert_eq!(mode(&s), Some(expected_mode));
+                let route = route_options(&s).unwrap();
+                assert_eq!(route.property_key, keys::CLEAN_ROUTE);
+                assert_eq!(route.options.len(), expected_routes);
+                assert!(route.options.contains(&("standard", 1)));
+                assert!(route.options.contains(&("quick", 4)));
+                assert_eq!(route.options.contains(&("intensive", 2)), expected_routes == 4);
+                assert_eq!(route.options.contains(&("slow", 3)), expected_routes == 4);
+            }
         }
-        s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanRoute","v":0}]"#.into()));
-        assert!(route_options(&s).is_none());
     }
 
 #[test]

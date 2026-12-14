@@ -239,6 +239,18 @@ mod tests {
     }
 
 #[test]
+    fn extension_frequency_requires_exact_readback_and_preserves_extension() {
+        let mut before = Status::default();
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"MopExtrSwitch","v":1},{"k":"ExtrFreq","v":7},{"k":"CleanRoute","v":4}]"#.into()));
+        let mut after = before.clone();
+        assert_eq!(route_verification("ExtrFreq", 2, &before, &after), Verification::Incomplete);
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"MopExtrSwitch","v":1},{"k":"ExtrFreq","v":2},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(route_verification("ExtrFreq", 2, &before, &after), Verification::Passed);
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"MopExtrSwitch","v":0},{"k":"ExtrFreq","v":2},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(route_verification("ExtrFreq", 2, &before, &after), Verification::OtherSettingsChanged);
+    }
+
+#[test]
     fn route_uses_one_key_and_water_is_part_of_verification() {
         let mut before = Status::new(DecodeContext::default());
         before.update(MODE, &RawValue::Int(0x020a01));

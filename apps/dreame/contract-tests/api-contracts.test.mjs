@@ -31,7 +31,7 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
 test('new auto-switch settings retain false and null and reject invalid types', () => {
   for (const key of ['autoDry', 'mopExtend', 'sideReach',
     'collisionAvoidance', 'floorDirection', 'intensiveCarpet',
-    'gapCleaning', 'mopUnderFurniture', 'smartDrying']) {
+    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning']) {
     assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
     for (const value of [false, true, null]) {
       const input = { ...snapshot, deviceSettings: { [key]: value } };
@@ -39,6 +39,15 @@ test('new auto-switch settings retain false and null and reject invalid types', 
     }
     rejects(d.decodeSnapshot, [1, 0, 'true', {}].map(value => ({ ...snapshot, deviceSettings: { [key]: value } })));
   }
+});
+test('mop extension frequency retains only known semantic values', () => {
+  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.mopExtendFrequency, undefined);
+  for (const value of ['standard', 'intelligent', 'high', null]) {
+    const input = { ...snapshot, deviceSettings: { mopExtend: true, mopExtendFrequency: value } };
+    assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
+  }
+  rejects(d.decodeSnapshot, [0, 1, 7, -1, false, 'other', {}].map(value => ({ ...snapshot,
+    deviceSettings: { mopExtend: true, mopExtendFrequency: value } })));
 });
 test('snapshot exposes the transaction lock without conflating it with robot motion', () => {
   assert.equal(d.decodeSnapshot({ ...snapshot, phase: 'idle', exclusionBusy: true }).exclusionBusy, true);

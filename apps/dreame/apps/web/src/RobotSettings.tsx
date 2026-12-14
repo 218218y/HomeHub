@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
-import type { Receipt, DeviceSetting, DeviceSettings } from '../../../packages/api-contracts';
+import { ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
+import { mopExtendFrequencies, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const switches = [
@@ -18,6 +18,8 @@ const switches = [
   ['gapCleaning', 'gapCleaningHint', Waves],
   ['mopUnderFurniture', 'mopUnderFurnitureHint', Waves],
   ['smartDrying', 'smartDryingHint', Wind],
+  ['fillLight', 'fillLightHint', SlidersHorizontal],
+  ['petFocusedCleaning', 'petFocusedCleaningHint', Wind],
 ] as const;
 
 export function RobotSettings({ settings, disabled, idle, t, save }: {
@@ -26,6 +28,7 @@ export function RobotSettings({ settings, disabled, idle, t, save }: {
 }) {
   const [volumeDraft, setVolumeDraft] = useState<number>();
   const rows = switches.filter(([key]) => settings?.[key] != null);
+  const frequency = settings?.mopExtend === true ? settings.mopExtendFrequency : undefined;
   const volume = volumeDraft ?? settings?.volume;
   const dirtyVolume = volumeDraft != null && volumeDraft !== settings?.volume;
   useEffect(() => {
@@ -33,7 +36,7 @@ export function RobotSettings({ settings, disabled, idle, t, save }: {
   }, [volumeDraft, settings?.volume]);
   return <section className="panel detail robot-settings">
     <div className="robot-settings-title"><span className="small-icon"><Settings2 size={18}/></span><h2>{t('robotSettings')}</h2></div>
-    {volume == null && rows.length === 0 && <p>{t('noSettings')}</p>}
+    {volume == null && frequency == null && rows.length === 0 && <p>{t('noSettings')}</p>}
     {volume != null && <div className="robot-setting-row volume-row">
       <span className="small-icon"><Volume2 size={17}/></span>
       <label htmlFor="robot-volume"><strong>{t('volume')}</strong><small>{t('volumeHint')}</small></label>
@@ -56,6 +59,17 @@ export function RobotSettings({ settings, disabled, idle, t, save }: {
           <span/>
         </button>
       </div>)}
-    {!idle && rows.some(([key]) => key !== 'childLock') && <p className="info-copy">{t('settingsWhenIdle')}</p>}
+    {frequency != null && <div className="robot-setting-row">
+      <span className="small-icon"><Waves size={17}/></span>
+      <label htmlFor="mop-extend-frequency"><strong>{t('mopExtendFrequency')}</strong><small>{t('mopExtendFrequencyHint')}</small></label>
+      <span className="small-select"><select id="mop-extend-frequency" aria-label={t('mopExtendFrequency')} value={frequency} disabled={disabled || !idle}
+        onChange={event => {
+          const value = mopExtendFrequencies.find(option => option === event.target.value);
+          if (value && value !== frequency) void save({ kind: 'mopExtendFrequency', value });
+        }}>
+        {mopExtendFrequencies.map(value => <option key={value} value={value}>{t(value === 'standard' ? 'mopExtendStandard' : value === 'intelligent' ? 'mopExtendIntelligent' : 'mopExtendHigh')}</option>)}
+      </select><ChevronDown size={12}/></span>
+    </div>}
+    {!idle && (frequency != null || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
   </section>;
 }
