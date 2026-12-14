@@ -925,13 +925,27 @@ mod tests {
         let body = axum::body::to_bytes(pending.into_body(), 8192).await.unwrap();
         let pending: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(pending, json!({"request":run,"action":"submit","floor":"1","plan":snapshot}));
-        let reply = service.oneshot(internal("run-manual", Some(json!({
+        let reply = service.clone().oneshot(internal("run-manual", Some(json!({
             "request":run,"expires":null,"outcome":"submitted"
         })))).await.unwrap();
         assert_eq!(reply.status(), StatusCode::OK);
         let result = receipt.await.unwrap().unwrap();
         let body = axum::body::to_bytes(result.into_body(), 4096).await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"id":run,"status":"submitted"}));
+        // A controller with no provider connection can rename a saved
+        // definition without reading the map or changing the queued plan.
+        let rename = || Request::builder().method(Method::POST)
+            .uri(format!("/api/v1/devices/{device}/maps/1/exclusion-plans"))
+            .header(header::HOST, address).header(header::ORIGIN, format!("http://{address}"))
+            .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+            .header("x-dreame-csrf", &app.csrf).header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"action":"rename","id":id,"expected":saved,"name":"Renamed"}).to_string())).unwrap();
+        assert_eq!(service.clone().oneshot(rename()).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(service.oneshot(rename()).await.unwrap().status(), StatusCode::CONFLICT);
+        let renamed = living_kitchen::saved(&app, device, 1).unwrap().remove(0);
+        assert_eq!(renamed.name, "Renamed");
+        assert_eq!(renamed.calibration.revision, saved.calibration.revision);
+        assert_eq!(snapshot.name, "Living room");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

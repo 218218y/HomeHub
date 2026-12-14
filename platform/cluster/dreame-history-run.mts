@@ -39,7 +39,7 @@ export type RunAccess = {
 type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' | 'dreameControlIntent' |
     'dreameStopDispatch' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameReadyExtendedExecutor' |
     'dreameFinishManualControl' | 'dreameRecordStageIntent' | 'dreameStageObservation' | 'dreameStationProgress'> &
-  Partial<Pick<ControlPlane, 'dreameMapHoldExecutor'>>;
+  Partial<Pick<ControlPlane, 'dreameMapHoldExecutor' | 'dreameAdmitManual'>>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -149,7 +149,7 @@ function decode(input: unknown) {
     cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified,
     controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent,
     stageObservationProtocol, stageWitness, stopUnconfirmed,
-    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, ...legacy } = jsonObject(input);
+    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, nativeHoldControl, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -177,6 +177,7 @@ function decode(input: unknown) {
     stationProgressProtocol: stationProgressProtocol === 1, stationCleaningEnd: stationCleaningEnd ?? null,
     stationVerified: stationVerified === true,
     mapHoldProtocol: mapHoldProtocol === 1, mapHold: mapHold === true, mapHeld: mapHeld === true,
+    nativeHoldControl: nativeHoldControl === true,
     stopUnconfirmed: stopUnconfirmed === true,
     stageWitness: stageWitness == null ? null : dreameEnvelope(stageWitness),
     cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,
@@ -223,7 +224,9 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
       if (active && run?.mapHold) {
         const mapHold = run.state === 'cancel_review' ? 'removing' : run.mapHeld ? 'held' :
           run.state === 'review' ? 'review' : 'applying';
-        return call(`run-projection/${device}`, { run: { ...active, mapHold }, regularPlansAvailable, regularPlansReady, mapHoldReady }, 1500);
+        return call(`run-projection/${device}`, { run: { ...active, mapHold,
+          ...(run.nativeHoldControl ? { nativeHoldControl: true, mapHeld: run.mapHeld } : {}) },
+          regularPlansAvailable, regularPlansReady, mapHoldReady }, 1500);
       }
       if (mapHoldReady) {
         try {
@@ -242,12 +245,14 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
         }
       }
     },
+    projectUnknown: () => call(`run-projection/${device}`, { unavailable: true }, 1500),
     pendingManual: () => call(`run-manual/${device}`),
     waitManual: () => call(`run-manual-wait/${device}`, undefined, 2800),
     completedManual: () => call(`run-manual-completion/${device}`),
     acknowledgeManual: (request: string) => call(`run-manual-completion/${device}`, { request }),
-    decideManual: (request: string, expires: number | null, outcome: string | null = null) =>
-      call(`run-manual/${device}`, { request, expires, outcome }),
+    decideManual: (request: string, expires: number | null, outcome: string | null = null,
+      details?: { reason?: string; hold?: { snapshot: Record<string, unknown>; deviceProof: string } }) =>
+      call(`run-manual/${device}`, { request, expires, outcome, ...details }),
     remoteControl: (input: { request: string; action: string; run: string; epoch: number; stage: number; expires: number; readOnly?: boolean }) =>
       call(`run-control/${device}/${floor}`, input, 23000),
     classify: (snapshot: Snapshot['snapshot']) => call(`run-classify/${device}/${floor}`, snapshot, 13000),
@@ -278,6 +283,9 @@ export class DreameHistoryWorker {
   #manualWatch: Promise<void> | null = null;
   #manualWatchRetryAt = 0;
   #manualWaiting: string | null = null;
+  #admissionRetryAt = 0;
+  #nativeHoldProbeAfter = 0;
+  #admissionTimes: number[] = [];
   #manualCompletionRetryAt = 0;
   #remoteControl: Promise<void> | null = null;
   #controlReadback: { key: string; until: number } | null = null;
@@ -327,7 +335,9 @@ export class DreameHistoryWorker {
 
   status() {
     const run = this.#run;
+    const times = this.#admissionTimes.toSorted((a, b) => a - b);
     return { role: this.#role, state: this.#state, pending: this.#pending?.id ?? null,
+      ...(times.length ? { manualAdmission: { samples: times.length, rpcP95Ms: times[Math.ceil(times.length * 0.95) - 1] } } : {}),
       ...(this.#localRecovery ? { localRecovery: this.#localRecovery } : {}),
       run: run && { id: run.runId,
       state: run.state, stage: run.stage, total: run.total, owner: run.owner, preferred: run.preferred,
@@ -690,19 +700,23 @@ export class DreameHistoryWorker {
     }
     const pending = await context.bridge.pendingManual();
     if (pending === null || this.#closed) { this.#manualWaiting = null; return; }
-    const { request, action, floor, plan: draft, run } = jsonObject(pending);
+    const { request, action, floor, plan: draft, run, command, remainingMs } = jsonObject(pending);
     if (!isUuid(request)) return;
     if (action === 'submit') {
       const outcome = await this.#webStart(context, request, floor, draft).catch(() => null);
       await context.bridge.decideManual(request, null, outcome);
       return;
     }
-    if (action === 'coordinatedPause' || action === 'coordinatedResume' || action === 'coordinatedStop') {
+    if (action === 'coordinatedPause' || action === 'coordinatedResume' || action === 'coordinatedStop' || action === 'removeMapHold') {
       if (!isUuid(run)) return;
-      const desired = action === 'coordinatedPause' ? 'pause' : action === 'coordinatedResume' ? 'resume' : 'stop';
+      const desired = action === 'coordinatedPause' ? 'pause' : action === 'coordinatedResume' ? 'resume' :
+        action === 'removeMapHold' ? 'remove_hold' : 'stop';
       const state = await context.api.dreameControlIntent(device, run, 'enqueue', request, desired);
       await context.bridge.decideManual(request, null, state === 'verified' || state === 'accepted' || state === 'runChanged' ? state : null);
       return;
+    }
+    if (typeof command === 'string' && context.api.dreameAdmitManual && performance.now() >= this.#admissionRetryAt) {
+      if (await this.#admitNative(context, request, command, typeof remainingMs === 'number' ? remainingMs : undefined)) return;
     }
     if ((action === 'pause' || action === 'resume' || action === 'stop') && this.#manualWaiting !== request) {
       const state = await context.api.dreameRunningControl(device, 'enqueue', request, action);
@@ -737,6 +751,64 @@ export class DreameHistoryWorker {
     }
     await context.bridge.decideManual(request, expires);
     this.#manualWaiting = null;
+  }
+
+  async #admitNative(context: Context, request: string, command: string, remainingMs?: number) {
+    const device = context.access.scope.device;
+    const started = performance.now();
+    let granted = false;
+    let admissionReceived = false;
+    try {
+      const row = jsonObject(await context.api.dreameAdmitManual!(device, request, command));
+      admissionReceived = true;
+      const elapsed = performance.now() - started;
+      if (row.reason === 'admissionBusy') {
+        if (remainingMs !== undefined && remainingMs - elapsed < 950)
+          await context.bridge.decideManual(request, null, null, { reason: 'admissionBusy' });
+        return true; // Wait within the engine's original deadline.
+      }
+      if (typeof row.reason === 'string' && ['activeRunConflict', 'mapRestorePending', 'mapHoldConflict', 'requestExpired'].includes(row.reason)) {
+        await context.bridge.decideManual(request, null, null, { reason: row.reason });
+        return true;
+      }
+      if (row.request !== request || typeof row.expiresAt !== 'string' || typeof row.serverNow !== 'string')
+        throw new Error('Invalid Dreame dispatch authority');
+      granted = true;
+      const remaining = Math.floor(Date.parse(row.expiresAt) - Date.parse(row.serverNow) - elapsed - 1000);
+      if (!Number.isFinite(remaining) || remaining < 1500) {
+        await context.api.dreameFinishManualControl(device, request);
+        await context.bridge.decideManual(request, null, null, { reason: 'requestExpired' });
+        return true;
+      }
+      let hold: { snapshot: Record<string, unknown>; deviceProof: string } | undefined;
+      if (row.hold != null) {
+        const { run, recovery, checkpoint } = jsonObject(row.hold);
+        if (!isUuid(run)) throw new Error('Invalid Dreame map hold');
+        const plan = context.access.open(run, dreameEnvelope(checkpoint));
+        const proof = context.access.openRecovery(run, 0, dreameEnvelope(recovery));
+        if (plan.plan.format !== 4 || proof.snapshot.mapOnly !== true || proof.snapshot.plan !== plan.plan.shortcut.id)
+          throw new Error('Dreame map hold proof changed');
+        hold = { snapshot: proof.snapshot, deviceProof: plan.deviceProof };
+      }
+      // A lost engine reply is uncertain. Do not release the cloud permit
+      // unless the engine explicitly rejected delivery.
+      granted = false;
+      const delivered = await context.bridge.decideManual(request, Date.now() + Math.min(18000, remaining), null,
+        hold ? { hold } : undefined);
+      if (delivered && jsonObject(delivered).delivered === false) await context.api.dreameFinishManualControl(device, request);
+      else {
+        this.#admissionTimes.push(Math.round(elapsed));
+        if (this.#admissionTimes.length > 128) this.#admissionTimes.shift();
+      }
+    } catch (error) {
+      if (!admissionReceived && typeof error === 'object' && error !== null && 'status' in error && error.status === 404) {
+        this.#admissionRetryAt = performance.now() + 30_000;
+        return false;
+      }
+      if (granted) await context.api.dreameFinishManualControl(device, request).catch(() => {});
+      await context.bridge.decideManual(request, null, null, { reason: granted ? 'mapHoldConflict' : 'coordinationUnknown' }).catch(() => {});
+    }
+    return true;
   }
 
   async #deliverControl(context: Context, active: Run) {
@@ -1072,6 +1144,11 @@ export class DreameHistoryWorker {
   async #readView(context: Context, runId?: string) {
     const target = runId ? { runId } : {};
     if ((await this.#mapHoldAvailability(context)).supported) {
+      if (performance.now() >= this.#nativeHoldProbeAfter) {
+        const native = await this.#rpc(context, { operation: 'read', ...target, event: 'native-hold-v1' });
+        if (!native || native.nativeHoldControl) return native;
+        this.#nativeHoldProbeAfter = performance.now() + 30_000;
+      }
       const hold = await this.#rpc(context, { operation: 'read', ...target, event: 'map-hold-v1' });
       if (!hold || hold.mapHoldProtocol) return hold;
     }
@@ -1090,7 +1167,10 @@ export class DreameHistoryWorker {
   }
 
   async #publishView(context: Context) {
-    const run = await this.#readActive(context);
+    const run = await this.#readActive(context).catch(async error => {
+      if (!this.#closed && !this.#roleChange) await context.bridge.projectUnknown?.().catch(() => {});
+      throw error;
+    });
     const regularPlansAvailable = await this.#supportsExtendedPlans(context);
     const ready = regularPlansAvailable &&
       await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid, () => false);

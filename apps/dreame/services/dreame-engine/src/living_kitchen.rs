@@ -115,6 +115,7 @@ pub(super) enum Change {
         #[serde(default)]
         expected: Option<Saved>,
     },
+    Rename { id: Uuid, expected: Saved, name: String },
 }
 
 #[derive(Debug, Serialize)]
@@ -272,6 +273,19 @@ pub(super) async fn change(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<Change>,
 ) -> Api<ResultView> {
+    if let Change::Rename { id, expected, name } = &change {
+        let name = checked_name(name)?;
+        let _gate = app.map_views.lock().unwrap();
+        let live = app.live.read().unwrap();
+        if live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+        let mut entries = saved(&app, device, floor)?;
+        check_edit(&app, device, floor, &entries, *id, Some(expected))?;
+        if entries.iter().any(|entry| entry.id != *id && entry.name == name) { return Err(StatusCode::CONFLICT); }
+        let entry = entries.iter_mut().find(|entry| entry.id == *id).ok_or(StatusCode::CONFLICT)?;
+        entry.name = name;
+        persist(&app, device, floor, &entries)?;
+        return Ok(Json(ResultView { preview: None, saved: entries }));
+    }
     if let Change::Remove { id, expected } = &change {
         let _gate = app.map_views.lock().unwrap();
         let live = app.live.read().unwrap();
@@ -291,7 +305,7 @@ pub(super) async fn change(
     }
     let calibration = match &change {
         Change::Preview { calibration } | Change::Save { calibration, .. } => calibration,
-        Change::Remove { .. } => unreachable!(),
+        Change::Remove { .. } | Change::Rename { .. } => unreachable!(),
     };
     let (robot, epoch) = robot_context(&app)?;
     active(
@@ -332,10 +346,7 @@ pub(super) async fn change(
     {
         if !settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
         if sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
-        let name = name.trim().to_string();
-        if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
-            return Err(StatusCode::UNPROCESSABLE_ENTITY);
-        }
+        let name = checked_name(&name)?;
         if let Some(previous) = previous {
             check_edit(&app, device, floor, &entries, previous, expected.as_ref())?;
             let index = entries
@@ -379,6 +390,14 @@ pub(super) async fn change(
         preview: Some(report),
         saved: entries,
     }))
+}
+
+fn checked_name(input: &str) -> Result<String, StatusCode> {
+    let name = input.trim();
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    Ok(name.to_owned())
 }
 
 fn check_edit(app: &App, device: Uuid, floor: i64, entries: &[Saved], id: Uuid, expected: Option<&Saved>) -> Result<(), StatusCode> {

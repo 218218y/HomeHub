@@ -97,7 +97,7 @@ test('a bound private shortcut uses the shared ledger and keeps its map and leve
   expect(localStarts).toBe(0);
 });
 
-test('a shared map hold applies without cleaning and can be removed from the dashboard', async ({ page }) => {
+test('a verified map hold separates native Start and Stop from removal', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
     activeMap: floor.id, maps: [floor], coordinationArmed: true, mapHoldReady: true, coordinationUpdatedAt: Date.now() };
@@ -126,13 +126,22 @@ test('a shared map hold applies without cleaning and can be removed from the das
   await page.getByRole('button', { name: 'Add temporary no-go' }).click();
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision,
     shortcut, overrides: {}, mapOnly: true }]);
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify({ ...value, coordinationUpdatedAt: Date.now(),
-      sharedRun: { id: 'shared-hold', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held' } }),
-  })), snapshot);
-  await expect(page.getByText('The temporary no-go is active. You can remove it from any approved computer.')).toBeVisible();
+  const held: Snapshot = { ...snapshot, exclusionBusy: true, workActive: false, sharedRun: {
+    id: 'shared-hold', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held',
+    nativeHoldControl: true, mapHeld: true,
+  } };
+  const publish = (value: Snapshot) => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
+  })), value);
+  await publish(held);
+  await expect(page.getByText('You can clean around it', { exact: false })).toBeVisible();
+  await page.locator('.action-group').getByRole('button', { name: 'Start cleaning', exact: true }).click();
+  await expect.poll(() => sent[1]).toEqual({ kind: 'start' });
+  await publish({ ...held, phase: 'cleaning', cleaningJob: true, workActive: true, canCancel: true });
+  await page.locator('.action-group').getByRole('button', { name: 'Stop cleaning', exact: true }).click();
+  await expect.poll(() => sent[2]).toEqual({ kind: 'stop' });
   await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
-  await expect.poll(() => sent[1]).toEqual({ kind: 'coordinatedStop', run: 'shared-hold' });
+  await expect.poll(() => sent[3]).toEqual({ kind: 'removeMapHold', run: 'shared-hold' });
 });
 
 test('exclusion sequence saves a marking without a permanent edit and starts with selected passes', async ({ page }) => {

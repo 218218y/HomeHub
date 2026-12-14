@@ -29,6 +29,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const shortcutPanel = useId();
   const [saved, setSaved] = useState<SavedLivingKitchen[]>();
   const [editing, setEditing] = useState<string>();
+  const [renaming, setRenaming] = useState<SavedLivingKitchen>();
+  const [renameValue, setRenameValue] = useState('');
   const editedVersion = useRef<SavedLivingKitchen | undefined>(undefined);
   const [name, setName] = useState('');
   const [rooms, setRooms] = useState<number[]>([]);
@@ -152,6 +154,17 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     try { const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action: 'remove', id: entry.id, expected: entry }, csrf); setSaved(result.saved); resetLevels(entry.id); }
     catch { setProblem('planConflict'); } finally { generation.current++; inFlight.current = false; setBusy(false); }
   }
+  async function rename() {
+    if (!renaming || inFlight.current || !renameValue.trim() || renameValue.trim() === renaming.name) return;
+    inFlight.current = true; setBusy(true); setProblem(undefined); setNotice(undefined);
+    generation.current++;
+    try {
+      const result = await read(endpoint, decodeLivingKitchenPreview, 'POST',
+        { action: 'rename', id: renaming.id, expected: renaming, name: renameValue }, csrf);
+      setSaved(result.saved); setRenaming(undefined); setNotice('planSaved');
+    } catch { setProblem('planConflict'); }
+    finally { generation.current++; inFlight.current = false; setBusy(false); }
+  }
   function changeStage(stage: 'sweep' | 'mop') {
     const next = operation === 'sequence' ? (stage === 'sweep' ? 'mop' : 'sweep') : operation === stage ? operation : 'sequence';
     setOperation(next); resetReview();
@@ -214,6 +227,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       const restrictionLabel: Record<string, TextKey> = { inactive: 'planRestrictionOff', active: 'planRestrictionOn', permanent: 'planRestrictionPermanent', unknown: 'planRestrictionUnknown' };
       return <article key={entry.id} className="plan-shortcut-tile">
         <div className="plan-tile-title"><strong dir="auto">{entry.name}</strong><button type="button" className="icon-button" disabled={!canEdit} aria-label={`${t('planEdit')} ${entry.name}`} onClick={() => choose(entry)}><PencilLine size={15}/></button><button type="button" className="icon-button" disabled={!canEdit} aria-label={`${t('removeShortcut')} ${entry.name}`} onClick={() => void remove(entry)}><Trash2 size={15}/></button></div>
+        <button type="button" className="text-button" disabled={busy || !coordinated && held && owns}
+          onClick={() => { setRenaming(entry); setRenameValue(entry.name); setProblem(undefined); }}>{t('planRename')}</button>
         <small>{roomNames(entry.calibration.roomIds)}</small>
         <ShortcutLevelControls entry={entry} levels={snapshot.suctionLevels} override={levelOverrides[entry.id]}
           disabled={!canUse || !supportsLevels} t={t} reset={() => resetLevels(entry.id)}
@@ -240,6 +255,18 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     </div>
     {!expanded && (held || (active && runPhase) || problem) && <div className="plan-compact-status" role={problem ? 'alert' : 'status'}>{t(problem ?? (held ? (runState?.restriction === 'active' ? 'planRestrictionOn' : 'planHeldUnverified') : runLabels[runPhase!]))}</div>}
     {!expanded && runPhase && active && !snapshot.sharedRun?.mapHold && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
+    {renaming && <Modal title={t('planRename')} closeLabel={t('close')} close={() => { if (!busy) setRenaming(undefined); }} className="plan-calibration">
+      <form onSubmit={event => { event.preventDefault(); void rename(); }}>
+        <div className="plan-fields"><label>{t('planName')}<input value={renameValue} maxLength={40} disabled={busy} onChange={event => setRenameValue(event.target.value)}/></label></div>
+        {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
+        {problem && saved?.find(entry => entry.id === renaming.id && entry !== renaming) &&
+          <button type="button" className="secondary-button" onClick={() => {
+            const latest = saved?.find(entry => entry.id === renaming.id);
+            if (latest) { setRenaming(latest); setRenameValue(latest.name); setProblem(undefined); }
+          }}>{t('planReloadName')}</button>}
+        <button type="submit" className="primary-button" disabled={busy || !renameValue.trim() || renameValue.trim() === renaming.name}>{t('planSave')}</button>
+      </form>
+    </Modal>}
     {open && <Modal title={t('planTitle')} closeLabel={t('close')} close={() => setOpen(false)} className="plan-calibration">
       <p className="info-copy">{t('planSequence')}</p>
       {mapChanged && <div role="alert"><p>{t('planMapChanged')}</p><button className="secondary-button" type="button" onClick={() => choose(saved?.find(entry => entry.id === editing))}>{t('planCheckAgain')}</button></div>}

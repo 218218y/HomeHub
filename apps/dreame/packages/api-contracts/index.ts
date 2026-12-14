@@ -121,9 +121,11 @@ export type Snapshot = {
   coordinatedPlansReady?: boolean;
   mapHoldReady?: boolean;
   coordinationUpdatedAt?: number;
+  coordinationUnknown?: boolean;
   sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; stage: number; total: number;
     controlPaused: boolean; stopVerified?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean;
     stationPending?: boolean; durableControl?: boolean; mapHold?: 'applying' | 'held' | 'review' | 'removing';
+    nativeHoldControl?: boolean; mapHeld?: boolean;
     controlIntent?: { revision: number; action: 'pause' | 'resume'; status: 'pending' | 'applying' | 'verified' | 'unknown' | 'cancelled' } } | null;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
@@ -134,7 +136,7 @@ export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
   | { kind: 'coordinatedClean'; floor: string; plan: Pick<PassPreset, 'target' | 'mapRevision' | 'sweepPasses' | 'mopPasses'> & { mode: Mode } }
   | { kind: 'coordinatedShortcut'; floor: string; revision: string; shortcut: SavedLivingKitchen; overrides: ExclusionSettings & { passes?: 1 | 2 }; mapOnly?: true }
-  | { kind: 'coordinatedPause' | 'coordinatedResume' | 'coordinatedStop'; run: string }
+  | { kind: 'coordinatedPause' | 'coordinatedResume' | 'coordinatedStop' | 'removeMapHold'; run: string }
   | { kind: 'startNativeShortcut'; shortcutId: number; revision: string; mapId: string; mapRevision: string }
   | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number; expectedMode?: Extract<Mode, 'both' | 'sweepThenMop'> }
   | { kind: 'exclusionClean'; mapId: string; calibration: LivingKitchenCalibration; mode: ExclusionMode }

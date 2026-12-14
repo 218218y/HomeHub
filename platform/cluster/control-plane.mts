@@ -208,6 +208,12 @@ export class ControlPlane {
     return this.#rpc('dreame_claim_manual_control', { p_device: device, p_request: request }, true);
   }
 
+  dreameAdmitManual(device: string, request: string, action: string) {
+    this.#requireDreameHistoryTarget(device);
+    if (!isUuid(request) || !/^[a-zA-Z]{1,40}$/.test(action)) throw new Error('Invalid Dreame manual admission');
+    return this.#rpc('dreame_admit_manual', { p_device: device, p_request: request, p_action: action }, true);
+  }
+
   async dreameFinishManualControl(device: string, request: string) {
     this.#requireDreameHistoryTarget(device);
     if (!isUuid(request)) throw new Error('Invalid Dreame manual command ID');

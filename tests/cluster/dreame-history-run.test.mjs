@@ -468,6 +468,39 @@ test('a backup verifies an applied map after the executor fails and honors remov
   assert.deepEqual(run.backupWrites, []);
 });
 
+test('native admission unlocks an exact map proof on a controller and releases an undelivered grant', async t => {
+  const { makeNode } = await scenario(t);
+  const controller = await makeNode('controller');
+  const { api, access, bridge } = controller.context;
+  const run = randomUUID();
+  const request = randomUUID();
+  const snapshot = { schema: 1, link: { run, stage: 0, epoch: 1, permit: randomUUID() },
+    floor: '5', plan: plan.id, planProof: unit, topology: 'fixture', originalProof: unit, added: [5, 10, 15, 20],
+    restoreCustomized: false, mapOnly: true };
+  const hold = { run, checkpoint: access.seal(run, { plan: { format: 4, shortcut: plan }, deviceProof: unit }),
+    recovery: access.sealRecovery(run, 0, { snapshot, digest: unit }) };
+  let pending = { request, command: 'resume', action: 'resume' };
+  let delivered;
+  let finished;
+  bridge.pendingManual = async () => pending;
+  api.dreameAdmitManual = async (target, id, command) => {
+    assert.deepEqual([target, id, command], [device, request, 'resume']);
+    return { request, hold, expiresAt: deadline(true), serverNow: new Date().toISOString() };
+  };
+  bridge.decideManual = async (id, expires, outcome, details) => {
+    assert.equal(id, request);
+    assert.ok(expires > Date.now());
+    assert.equal(outcome, null);
+    delivered = details;
+    pending = null;
+    return { delivered: false };
+  };
+  api.dreameFinishManualControl = async (target, id) => { finished = [target, id]; return true; };
+  await ticks(controller, 2);
+  assert.deepEqual(delivered, { hold: { snapshot, deviceProof: unit } });
+  assert.deepEqual(finished, [device, request]);
+});
+
 test('a saved sequential room plan uses the shared queue and preserves both pass counts', async t => {
   const regularPlan = { format: 1, id: randomUUID(), name: 'Rooms', mode: 'sweepThenMop', sweepPasses: 1,
     mopPasses: 3, mapRevision: 'fixture-map', target: { scope: 'rooms', rooms: [6, 1] } };

@@ -19,7 +19,9 @@ export type DreameShortcutSnapshot = {
   canCancel: boolean;
   workActive: boolean;
   coordinationArmed?: boolean;
+  coordinationUnknown?: boolean;
   sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; controlPaused: boolean; durableControl?: boolean;
+    mapHold?: 'applying' | 'held' | 'review' | 'removing'; nativeHoldControl?: boolean; mapHeld?: boolean;
     controlIntent?: { action: 'pause' | 'resume'; status: 'pending' | 'applying' | 'verified' | 'unknown' | 'cancelled' } };
 };
 
@@ -63,6 +65,8 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
     if (intent != null && !object(intent)) return invalid();
     sharedRun = { id: run.id, state: oneOf(run.state, ['ready', 'dispatching', 'review', 'cancel_review']),
       controlPaused: run.controlPaused, ...(run.durableControl === true && { durableControl: true }),
+      ...(run.mapHold != null && { mapHold: oneOf(run.mapHold, ['applying', 'held', 'review', 'removing']) }),
+      ...(run.nativeHoldControl === true && { nativeHoldControl: true }), ...(run.mapHeld === true && { mapHeld: true }),
       ...(intent && { controlIntent: { action: oneOf(intent.action, ['pause', 'resume']),
         status: oneOf(intent.status, ['pending', 'applying', 'verified', 'unknown', 'cancelled']) } }) };
   }
@@ -70,7 +74,8 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
   return { device: { id, name: device.name }, connection, phase, workActive, canCancel: cancel ?? workActive,
     ...(typeof generation === 'string' && { runtimeGeneration: generation }),
     ...(battery != null && { battery }), ...(cleaningScope && { cleaningScope }),
-    ...(coordinationArmed && { coordinationArmed }), ...(sharedRun && { sharedRun }) };
+    ...(coordinationArmed && { coordinationArmed }), ...(snapshot.coordinationUnknown === true && { coordinationUnknown: true }),
+    ...(sharedRun && { sharedRun }) };
 }
 
 export function dreameCsrf(payload: unknown): string {
@@ -81,7 +86,12 @@ export function dreameCsrf(payload: unknown): string {
 export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonly DreameKind[] {
   const { connection, phase, workActive, canCancel, sharedRun } = snapshot;
   const actions: DreameKind[] = [];
-  if (sharedRun) {
+  if (sharedRun?.mapHold) {
+    if (sharedRun.nativeHoldControl !== true) return actions;
+    if (sharedRun.mapHold !== 'held' || snapshot.coordinationUnknown) {
+      return sharedRun.mapHeld && canCancel && (connection === 'online' || connection === 'stale') ? ['stop'] : actions;
+    }
+  } else if (sharedRun) {
     if (connection === 'online' && sharedRun.durableControl && sharedRun.state !== 'cancel_review') {
       const intent = sharedRun.controlIntent;
       actions.push(intent && ['pending', 'applying', 'unknown'].includes(intent.status)

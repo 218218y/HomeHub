@@ -80,7 +80,7 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
         dispatch.current.stop || (!stop && dispatch.current.command)) return;
     if (gateway && !observation.value?.csrf) return;
     const attempt: DreameIntent = { id: crypto.randomUUID(), issuedAt: Date.now(), kind,
-      ...(snapshot.sharedRun && { run: snapshot.sharedRun.id }) };
+      ...(snapshot.sharedRun && !snapshot.sharedRun.mapHold && { run: snapshot.sharedRun.id }) };
     const sequence = ++dispatch.current.sequence;
     const show = (value: string) => { if (sequence === dispatch.current.sequence) setNotice(value); };
     dispatch.current[channel] = true;
