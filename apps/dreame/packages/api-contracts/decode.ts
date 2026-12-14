@@ -4,7 +4,7 @@
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
   PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { maxCleaningZones, mopExtendFrequencies, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { maxCleaningZones, carpetSensitivityLevels, mopExtendFrequencies, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -169,6 +169,8 @@ const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolea
   collisionAvoidance: maybeNull(boolean), floorDirection: maybeNull(boolean), intensiveCarpet: maybeNull(boolean),
   gapCleaning: maybeNull(boolean), mopUnderFurniture: maybeNull(boolean), smartDrying: maybeNull(boolean),
   fillLight: maybeNull(boolean), petFocusedCleaning: maybeNull(boolean),
+  smartMopWashing: maybeNull(boolean), silentDrying: maybeNull(boolean),
+  carpetSensitivity: maybeNull(choice(...carpetSensitivityLevels)),
   mopExtendFrequency: maybeNull(choice(...mopExtendFrequencies)),
   autoRecleaning: maybeNull(choice(...secondCleaningModes)), autoRewashing: maybeNull(choice(...secondCleaningModes)) });
 export const decodeSnapshot: Decoder<Snapshot> = shape({

@@ -31,7 +31,7 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
 test('new auto-switch settings retain false and null and reject invalid types', () => {
   for (const key of ['autoDry', 'mopExtend', 'sideReach',
     'collisionAvoidance', 'floorDirection', 'intensiveCarpet',
-    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning']) {
+    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning', 'smartMopWashing', 'silentDrying']) {
     assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
     for (const value of [false, true, null]) {
       const input = { ...snapshot, deviceSettings: { [key]: value } };
@@ -48,6 +48,15 @@ test('mop extension frequency retains only known semantic values', () => {
   }
   rejects(d.decodeSnapshot, [0, 1, 7, -1, false, 'other', {}].map(value => ({ ...snapshot,
     deviceSettings: { mopExtend: true, mopExtendFrequency: value } })));
+});
+test('carpet sensitivity exposes only known semantic levels', () => {
+  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.carpetSensitivity, undefined);
+  for (const value of ['low', 'medium', 'high', null]) {
+    const input = { ...snapshot, deviceSettings: { carpetBoost: true, carpetSensitivity: value } };
+    assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
+  }
+  rejects(d.decodeSnapshot, [0, 1, 2, 3, true, 'unknown', {}].map(value => ({ ...snapshot,
+    deviceSettings: { carpetSensitivity: value } })));
 });
 test('repeat cleaning modes retain known values and reject raw codes', () => {
   for (const key of ['autoRecleaning', 'autoRewashing']) {

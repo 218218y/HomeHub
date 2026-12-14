@@ -1454,6 +1454,65 @@ for (const [name, partial, visible] of [
   });
 }
 
+test('carpet sensitivity selects a semantic level when carpet boost is enabled', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { carpetBoost: true, carpetSensitivity: 'medium' } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const control = page.getByRole('combobox', { name: 'Carpet detection sensitivity', exact: true });
+  await expect(control).toHaveValue('medium');
+  await expect(control.locator('option')).toHaveCount(3);
+  await control.selectOption('high');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'carpetSensitivity', value: 'high' } }]);
+});
+
+for (const [kind, label, dependencies] of [
+  ['smartMopWashing', 'Smart mop washing', { selfClean: true }],
+  ['silentDrying', 'Quiet pad drying', {}],
+] as const) {
+  test(`${label} dispatches a single supported station setting`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: { ...dependencies, [kind]: false } });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('switch', { name: label, exact: true });
+    await expect(control).toHaveAttribute('aria-checked', 'false');
+    await control.click();
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value: true } }]);
+  });
+}
+
+for (const [name, partial, visible] of [
+  ['unreported properties', { deviceSettings: { carpetBoost: true, selfClean: true } }, false],
+  ['disabled prerequisites', { deviceSettings: { carpetBoost: false, carpetSensitivity: 'medium', selfClean: false, smartMopWashing: true } }, false],
+  ['busy station', { phase: 'stationBusy', workActive: true, deviceSettings: { carpetBoost: true, carpetSensitivity: 'low', selfClean: true, smartMopWashing: false, silentDrying: true } }, true],
+] as const) {
+  test(`advanced robot settings respect ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const controls = [page.getByRole('combobox', { name: 'Carpet detection sensitivity', exact: true }),
+      page.getByRole('switch', { name: 'Smart mop washing', exact: true }),
+      page.getByRole('switch', { name: 'Quiet pad drying', exact: true })];
+    for (const control of controls) {
+      if (visible) await expect(control).toBeDisabled();
+      else await expect(control).toHaveCount(0);
+    }
+  });
+}
+
 const secondCleaningSettings = [
   ['autoRecleaning', 'Automatic recleaning'],
   ['autoRewashing', 'Automatic mop rewashing'],

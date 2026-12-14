@@ -117,3 +117,15 @@
 דוגמת פקודה: `{"kind":"setting","setting":{"kind":"autoRewashing","value":"deepMode"}}`. לפני כתיבה המנוע דורש מפה שמורה מזוהה עם תצפית חיה (לא מפה זמנית), ואז קורא מחדש מצב שואב ו־4:50. השואב חייב להיות פנוי גם אחרי בקשת עצירה. המפתח והקוד המדויק המשמשים לכתיבה משמשים גם לאימות הקריאה החוזרת ולשחזור קבלה אבודה. `-2` אינו נחשב מאומת אם התקבל `0` או `-1`. שינוי בהגדרות שכנות, במסלול או במים מזוהה באמצעות מנגנון האימות הקיים. אין שינוי במפה עצמה, בקיצורים או במסד הנתונים.
 
 מקורות: [Tasshack types.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [device.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/device.py), [select.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/select.py); [codec הנעול של dreame-control](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/codec/auto_switch.rs).
+
+## הגדרות תחנה וזיהוי שטיחים — מאפייני MIoT נפרדים
+
+- `deviceSettings.carpetSensitivity`: `low`, `medium`, `high`, או `null` (שדה חסר מותר בגרסת מנוע קודמת). מיפוי 4:28 = 1/2/3. נדרשת גם הגברת שטיחים פעילה (4:12) והיעדר דיווח על מאפיין זיהוי השטיחים החדש 4:33. זו הגבלה שמרנית להגדרת הרגישות הישנה בלבד; לא מחליפה אסטרטגיות שטיחים בדגמים חדשים.
+- `deviceSettings.smartMopWashing`: מתג בוליאני ב־28:22, כאשר 4:34 (שטיפת מגבים במהלך משימה) מדווח פעיל.
+- `deviceSettings.silentDrying`: מתג בוליאני ב־28:27. אין לשנות במהלך פעולה, כולל שטיפה או ייבוש בתחנה.
+
+המאפיינים החדשים זמינים רק עם ערכים מדווחים מוכרים. שני מתגי התחנה נשמרים בטיפוס שהשואב מדווח (0/1 מספרי או boolean). המנוע קורא אותם מהשואב בבקשת טלמטריה אופציונלית נפרדת ומוגבלת בזמן, בכפוף לפרופיל וליכולות המדווחות; המטמון הענני לבדו אינו מקור ערכים עבורם. לפני כתיבה נקראים המאפיין המבוקש, תנאי התלות ומצב הפעילות. כל שינוי כותב מאפיין אחד בלבד דרך פקודת `setting` הקיימת, עם קריאה חוזרת של ערך היעד. לאחר הפקודה מרועננים גם מאפייני התלות שנקראו בהכנה. אין הבטחה שהקושחה לא תשנה הגדרות תחנה תלויות בעצמה.
+
+דוגמה: `{"kind":"setting","setting":{"kind":"carpetSensitivity","value":"high"}}` בתוך מעטפת הפקודה הרגילה. עבור `smartMopWashing` ו־`silentDrying` נדרש `value` בוליאני. אין כתיבה לערכי פרוטוקול לא מוכרים. אין שינוי בפורמט מפות, קיצורים או מסד הנתונים.
+
+מקורות מיפוי: [פרופיל dreame-control הנעול](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/profile/table.rs), [Setting הנעול](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame/src/settings.rs), [Tasshack types.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [select.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/select.py), [switch.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/switch.py).

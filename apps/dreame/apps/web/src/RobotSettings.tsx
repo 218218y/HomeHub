@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
-import { mopExtendFrequencies, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
+import { carpetSensitivityLevels, mopExtendFrequencies, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const switches = [
@@ -9,7 +9,9 @@ const switches = [
   ['resumeCleaning', 'resumeCleaningHint', RotateCw],
   ['customizedCleaning', 'customizedCleaningHint', SlidersHorizontal],
   ['selfClean', 'selfCleanHint', Waves],
+  ['smartMopWashing', 'smartMopWashingHint', Waves],
   ['autoDry', 'autoDryHint', Wind],
+  ['silentDrying', 'silentDryingHint', Wind],
   ['mopExtend', 'mopExtendHint', Waves],
   ['sideReach', 'sideReachHint', RotateCw],
   ['collisionAvoidance', 'collisionAvoidanceHint', LockKeyhole],
@@ -27,7 +29,8 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   t: (key: TextKey) => string; save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
 }) {
   const [volumeDraft, setVolumeDraft] = useState<number>();
-  const rows = switches.filter(([key]) => settings?.[key] != null);
+  const rows = switches.filter(([key]) => settings?.[key] != null && (key !== 'smartMopWashing' || settings?.selfClean === true));
+  const sensitivity = settings?.carpetBoost === true ? settings.carpetSensitivity : undefined;
   const frequency = settings?.mopExtend === true ? settings.mopExtendFrequency : undefined;
   const secondCleaningRows = (['autoRecleaning', 'autoRewashing'] as const).filter(key => settings?.[key] != null);
   const volume = volumeDraft ?? settings?.volume;
@@ -37,7 +40,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   }, [volumeDraft, settings?.volume]);
   return <section className="panel detail robot-settings">
     <div className="robot-settings-title"><span className="small-icon"><Settings2 size={18}/></span><h2>{t('robotSettings')}</h2></div>
-    {volume == null && frequency == null && rows.length === 0 && secondCleaningRows.length === 0 && <p>{t('noSettings')}</p>}
+    {volume == null && frequency == null && sensitivity == null && rows.length === 0 && secondCleaningRows.length === 0 && <p>{t('noSettings')}</p>}
     {volume != null && <div className="robot-setting-row volume-row">
       <span className="small-icon"><Volume2 size={17}/></span>
       <label htmlFor="robot-volume"><strong>{t('volume')}</strong><small>{t('volumeHint')}</small></label>
@@ -52,14 +55,27 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
       </div>
     </div>}
     {rows.map(([key, hint, Icon]) =>
-      <div className="robot-setting-row" key={key}>
-        <span className="small-icon"><Icon size={17}/></span>
-        <div><strong>{t(key)}</strong><small>{t(hint)}</small></div>
-        <button type="button" className="settings-switch" role="switch" aria-label={t(key)} aria-checked={settings?.[key] === true}
-          disabled={disabled || key !== 'childLock' && !idle} onClick={() => void save({ kind: key, value: settings?.[key] !== true })}>
-          <span/>
-        </button>
-      </div>)}
+      <Fragment key={key}>
+        <div className="robot-setting-row">
+          <span className="small-icon"><Icon size={17}/></span>
+          <div><strong>{t(key)}</strong><small>{t(hint)}</small></div>
+          <button type="button" className="settings-switch" role="switch" aria-label={t(key)} aria-checked={settings?.[key] === true}
+            disabled={disabled || key !== 'childLock' && !idle} onClick={() => void save({ kind: key, value: settings?.[key] !== true })}>
+            <span/>
+          </button>
+        </div>
+        {key === 'carpetBoost' && sensitivity != null && <div className="robot-setting-row">
+          <span className="small-icon"><SlidersHorizontal size={17}/></span>
+          <label htmlFor="carpet-sensitivity"><strong>{t('carpetSensitivity')}</strong><small>{t('carpetSensitivityHint')}</small></label>
+          <span className="small-select"><select id="carpet-sensitivity" aria-label={t('carpetSensitivity')} value={sensitivity} disabled={disabled || !idle}
+            onChange={event => {
+              const value = carpetSensitivityLevels.find(option => option === event.target.value);
+              if (value && value !== sensitivity) void save({ kind: 'carpetSensitivity', value });
+            }}>
+            {carpetSensitivityLevels.map(value => <option key={value} value={value}>{t(value === 'low' ? 'carpetSensitivityLow' : value === 'medium' ? 'carpetSensitivityMedium' : 'carpetSensitivityHigh')}</option>)}
+          </select><ChevronDown size={12}/></span>
+        </div>}
+      </Fragment>)}
     {frequency != null && <div className="robot-setting-row">
       <span className="small-icon"><Waves size={17}/></span>
       <label htmlFor="mop-extend-frequency"><strong>{t('mopExtendFrequency')}</strong><small>{t('mopExtendFrequencyHint')}</small></label>
@@ -83,6 +99,6 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
       </select><ChevronDown size={12}/></span>
     </div>)}
     {secondCleaningRows.length > 0 && !savedMapReady && <p className="info-copy">{t('secondCleaningMapRequired')}</p>}
-    {!idle && (frequency != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
+    {!idle && (frequency != null || sensitivity != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
   </section>;
 }

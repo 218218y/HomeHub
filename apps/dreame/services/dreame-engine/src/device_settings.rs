@@ -1,6 +1,6 @@
 use dreame::Setting;
 use dreame_cloud::{PropId, RawValue};
-use dreame_model::{Command, Status, codec::auto_switch::{AutoSwitchSettings, keys}};
+use dreame_model::{Command, Status, codec::auto_switch::{AutoSwitchSettings, keys}, enums::CarpetSensitivity};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -10,9 +10,12 @@ pub enum DeviceSetting {
     Volume { value: u8 },
     ChildLock { value: bool },
     CarpetBoost { value: bool },
+    CarpetSensitivity { value: CarpetSensitivityLevel },
     ResumeCleaning { value: bool },
     CustomizedCleaning { value: bool },
     SelfClean { value: bool },
+    SmartMopWashing { value: bool },
+    SilentDrying { value: bool },
     AutoEmptyFrequency { value: u8 },
     AutoDry { value: bool },
     MopExtend { value: bool },
@@ -108,9 +111,74 @@ fn second_cleaning(status: &Status, key: &str) -> Option<SecondCleaning> {
     SecondCleaning::from_code(status.settings.as_ref()?.get(key)?)
 }
 
+// Independent MIoT properties, not fields of the 4:50 settings blob.
+const CARPET_BOOST: PropId = PropId::new(4, 12);
+const CARPET_SENSITIVITY: PropId = PropId::new(4, 28);
+const CARPET_RECOGNITION: PropId = PropId::new(4, 33);
+const SELF_CLEAN: PropId = PropId::new(4, 34);
+const SMART_MOP_WASHING: PropId = PropId::new(28, 22);
+const SILENT_DRYING: PropId = PropId::new(28, 27);
+pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[SMART_MOP_WASHING, SILENT_DRYING];
+
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CarpetSensitivityLevel {
+    Low,
+    Medium,
+    High,
+}
+
+impl CarpetSensitivityLevel {
+    fn from_code(code: i64) -> Option<Self> {
+        match code {
+            1 => Some(Self::Low),
+            2 => Some(Self::Medium),
+            3 => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    fn upstream(self) -> CarpetSensitivity {
+        match self {
+            Self::Low => CarpetSensitivity::Low,
+            Self::Medium => CarpetSensitivity::Medium,
+            Self::High => CarpetSensitivity::High,
+        }
+    }
+}
+
+fn reported_switch(status: &Status, id: PropId) -> Option<bool> {
+    match status.raw.get(&id)? {
+        RawValue::Bool(value) => Some(*value),
+        RawValue::Int(0) => Some(false),
+        RawValue::Int(1) => Some(true),
+        _ => None,
+    }
+}
+
+fn carpet_sensitivity(status: &Status) -> Option<CarpetSensitivityLevel> {
+    // The legacy sensitivity selector is not the carpet-recognition strategy
+    // used by newer models. Do not expose it when that property is reported.
+    if reported_switch(status, CARPET_BOOST) != Some(true) || status.raw.contains_key(&CARPET_RECOGNITION) {
+        return None;
+    }
+    match status.raw.get(&CARPET_SENSITIVITY)? {
+        RawValue::Int(code) => CarpetSensitivityLevel::from_code(*code),
+        _ => None,
+    }
+}
+
+fn station_switch(status: &Status, id: PropId) -> Option<bool> {
+    if id == SMART_MOP_WASHING && reported_switch(status, SELF_CLEAN) != Some(true) {
+        return None;
+    }
+    reported_switch(status, id)
+}
+
 // All auto-switch variants share one single-key write and exact verification.
 enum SettingTarget {
     Property(Setting),
+    StationSwitch(PropId, bool),
     AutoSwitch(&'static str, bool),
     MopExtendFrequency(MopExtendFrequency),
     SecondCleaning(&'static str, SecondCleaning),
@@ -150,9 +218,12 @@ impl DeviceSetting {
             Self::Volume { value } => Property(Setting::Volume(value)),
             Self::ChildLock { value } => Property(Setting::ChildLock(value)),
             Self::CarpetBoost { value } => Property(Setting::CarpetBoost(value)),
+            Self::CarpetSensitivity { value } => Property(Setting::CarpetSensitivity(value.upstream())),
             Self::ResumeCleaning { value } => Property(Setting::ResumeCleaning(value)),
             Self::CustomizedCleaning { value } => Property(Setting::CustomizedCleaning(value)),
             Self::SelfClean { value } => Property(Setting::SelfClean(value)),
+            Self::SmartMopWashing { value } => SettingTarget::StationSwitch(SMART_MOP_WASHING, value),
+            Self::SilentDrying { value } => SettingTarget::StationSwitch(SILENT_DRYING, value),
             Self::AutoEmptyFrequency { value } => Property(Setting::AutoEmptyFrequency(value)),
             Self::AutoDry { value } => AutoSwitch(AUTO_DRY, value),
             Self::MopExtend { value } => AutoSwitch(MOP_EXTEND, value),
@@ -187,7 +258,7 @@ impl DeviceSetting {
                     .ok_or_else(|| anyhow::anyhow!("second cleaning setting unavailable"))?;
                 Some((key, code))
             }
-            SettingTarget::Property(_) => None,
+            SettingTarget::Property(_) | SettingTarget::StationSwitch(..) => None,
         })
     }
 
@@ -198,7 +269,16 @@ impl DeviceSetting {
     pub fn property(&self) -> PropId {
         match self.target() {
             SettingTarget::Property(setting) => setting.properties()[0],
+            SettingTarget::StationSwitch(id, _) => id,
             SettingTarget::AutoSwitch(..) | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
+        }
+    }
+
+    pub fn read_properties(&self) -> Vec<PropId> {
+        match self {
+            Self::CarpetSensitivity { .. } => vec![CARPET_SENSITIVITY, CARPET_BOOST, CARPET_RECOGNITION],
+            Self::SmartMopWashing { .. } => vec![SMART_MOP_WASHING, SELF_CLEAN],
+            _ => vec![self.property()],
         }
     }
 
@@ -210,15 +290,30 @@ impl DeviceSetting {
         if let Some((key, code)) = self.auto_switch_write(status)? {
             return Ok(Command::write(crate::commands::ROUTE, AutoSwitchSettings::encode_single(key, code)));
         }
-        let SettingTarget::Property(upstream) = self.target() else {
-            anyhow::bail!("expected a direct property setting");
+        let upstream = match self.target() {
+            SettingTarget::StationSwitch(id, value) => {
+                anyhow::ensure!(station_switch(status, id).is_some(), "station setting unavailable");
+                let raw = match status.raw.get(&id) {
+                    Some(RawValue::Bool(_)) => RawValue::Bool(value),
+                    Some(RawValue::Int(_)) => RawValue::Int(i64::from(value)),
+                    _ => anyhow::bail!("station setting type unavailable"),
+                };
+                return Ok(Command::write(id, raw));
+            }
+            SettingTarget::Property(setting) => setting,
+            _ => anyhow::bail!("expected a direct property setting"),
         };
+        if matches!(self, Self::CarpetSensitivity { .. }) {
+            anyhow::ensure!(carpet_sensitivity(status).is_some(), "carpet sensitivity unavailable");
+        }
         let id = self.property();
         let reported = status.raw.get(&id).and_then(RawValue::as_i64);
         let range = if matches!(self, Self::Volume { .. }) {
             0..=100
         } else if matches!(self, Self::AutoEmptyFrequency { .. }) {
             0..=10
+        } else if matches!(self, Self::CarpetSensitivity { .. }) {
+            1..=3
         } else {
             0..=1
         };
@@ -248,9 +343,12 @@ pub fn values(status: &Status) -> Value {
         "volume": status.volume.filter(|n| (0..=100).contains(n)),
         "childLock": reported_bool(4, 27),
         "carpetBoost": reported_bool(4, 12),
+        "carpetSensitivity": carpet_sensitivity(status),
         "resumeCleaning": reported_bool(4, 11),
         "customizedCleaning": reported_bool(4, 26),
         "selfClean": reported_bool(4, 34),
+        "smartMopWashing": station_switch(status, SMART_MOP_WASHING),
+        "silentDrying": station_switch(status, SILENT_DRYING),
         "autoDry": auto_switch_value(status, AUTO_DRY),
         "mopExtend": auto_switch_value(status, MOP_EXTEND),
         "sideReach": auto_switch_value(status, SIDE_REACH),
@@ -375,6 +473,81 @@ mod tests {
             }
             for invalid in [json!(1), json!(false), json!("unknown"), json!(null)] {
                 assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":field,"value":invalid})).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn carpet_sensitivity_requires_legacy_capability_and_enabled_boost() {
+        for (label, expected) in [("low", 1), ("medium", 2), ("high", 3)] {
+            let request: DeviceSetting = serde_json::from_value(json!({"kind":"carpetSensitivity","value":label})).unwrap();
+            assert_eq!(request.property(), CARPET_SENSITIVITY);
+            assert_eq!(request.read_properties(), vec![CARPET_SENSITIVITY, CARPET_BOOST, CARPET_RECOGNITION]);
+            assert!(!request.can_set_while_busy());
+            let mut status = Status::default();
+            status.update(CARPET_SENSITIVITY, &RawValue::Int(2));
+            assert!(values(&status)["carpetSensitivity"].is_null());
+            assert!(request.command(&status).is_err());
+            status.update(CARPET_BOOST, &RawValue::Bool(false));
+            assert!(request.command(&status).is_err());
+            status.update(CARPET_BOOST, &RawValue::Bool(true));
+            for (raw, current) in [(1, "low"), (2, "medium"), (3, "high")] {
+                status.update(CARPET_SENSITIVITY, &RawValue::Int(raw));
+                assert_eq!(values(&status)["carpetSensitivity"], json!(current));
+                assert_eq!(request.command(&status).unwrap(), Command::write(CARPET_SENSITIVITY, RawValue::Int(expected)));
+            }
+            for raw in [RawValue::Int(0), RawValue::Int(4), RawValue::Bool(true), RawValue::Str("2".into())] {
+                status.update(CARPET_SENSITIVITY, &raw);
+                assert!(values(&status)["carpetSensitivity"].is_null());
+                assert!(request.command(&status).is_err());
+            }
+            status.update(CARPET_SENSITIVITY, &RawValue::Int(2));
+            status.update(CARPET_RECOGNITION, &RawValue::Bool(false));
+            assert!(values(&status)["carpetSensitivity"].is_null());
+            assert!(request.command(&status).is_err());
+        }
+        for invalid in [json!(1), json!(true), json!("unknown"), json!(null)] {
+            assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"carpetSensitivity","value":invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn station_switches_write_only_the_reported_property_and_type() {
+        for (field, id) in [("smartMopWashing", SMART_MOP_WASHING), ("silentDrying", SILENT_DRYING)] {
+            let on: DeviceSetting = serde_json::from_value(json!({"kind":field,"value":true})).unwrap();
+            let off: DeviceSetting = serde_json::from_value(json!({"kind":field,"value":false})).unwrap();
+            assert_eq!(on.property(), id);
+            assert!(!on.can_set_while_busy());
+            assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":field,"value":1})).is_err());
+            let mut status = Status::default();
+            assert!(on.command(&status).is_err());
+            if id == SMART_MOP_WASHING {
+                assert_eq!(on.read_properties(), vec![id, SELF_CLEAN]);
+                status.update(id, &RawValue::Int(1));
+                assert!(on.command(&status).is_err());
+                status.update(SELF_CLEAN, &RawValue::Int(0));
+                assert!(values(&status)[field].is_null());
+                assert!(off.command(&status).is_err());
+                status.update(SELF_CLEAN, &RawValue::Int(1));
+            } else {
+                assert_eq!(on.read_properties(), vec![id]);
+            }
+            for (raw, expected_on, expected_off, current) in [
+                (RawValue::Int(0), RawValue::Int(1), RawValue::Int(0), false),
+                (RawValue::Int(1), RawValue::Int(1), RawValue::Int(0), true),
+                (RawValue::Bool(false), RawValue::Bool(true), RawValue::Bool(false), false),
+                (RawValue::Bool(true), RawValue::Bool(true), RawValue::Bool(false), true),
+            ] {
+                status.update(id, &raw);
+                assert_eq!(values(&status)[field], json!(current));
+                assert_eq!(on.auto_switch_write(&status).unwrap(), None);
+                assert_eq!(on.command(&status).unwrap(), Command::write(id, expected_on));
+                assert_eq!(off.command(&status).unwrap(), Command::write(id, expected_off));
+            }
+            for invalid in [RawValue::Int(-1), RawValue::Int(2), RawValue::Str("1".into())] {
+                status.update(id, &invalid);
+                assert!(values(&status)[field].is_null());
+                assert!(on.command(&status).is_err());
             }
         }
     }

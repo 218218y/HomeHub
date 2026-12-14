@@ -77,6 +77,10 @@ pub(super) async fn prepare(
             "robot is not ready for navigation");
         return Ok((command, Verify::Ack));
     }
+    let setting_properties = match request {
+        Setting { setting } => setting.read_properties(),
+        _ => Vec::new(),
+    };
     let extras: &[PropId] = match request {
         Mode { .. } | Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Zone { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE],
@@ -85,7 +89,7 @@ pub(super) async fn prepare(
         CleanGenius { .. } => &[ROUTE, MODE, WATER, WETNESS],
         CleanGeniusMode { .. } => &[ROUTE, GENIUS_MODE],
         Setting { setting } if setting.property() == ROUTE => &[MODE, ROUTE, WATER, WETNESS],
-        Setting { setting } => &[setting.property()],
+        Setting { .. } => &setting_properties,
         ResetConsumable { id } => {
             let part =
                 Consumable::from_siid(*id).ok_or_else(|| anyhow::anyhow!("unknown consumable"))?;
