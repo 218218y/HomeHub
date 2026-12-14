@@ -118,10 +118,14 @@ export function validateTestReport(report, suite, version = process.version) {
     if (names.has(name)) throw new Error('Duplicate Node test identity.');
     names.add(name);
   }
+  const missing = [];
   for (const [file, required] of Object.entries(cases[suite])) {
     const found = identified.get(file);
-    if (!found || required.some(name => !found.has(name))) throw new Error(`Required ${suite} test missing from ${file}.`);
+    for (const name of required) {
+      if (!found?.has(name)) missing.push(`Required ${suite} test missing from ${file}: ${JSON.stringify(name)}`);
+    }
   }
+  if (missing.length) throw new Error(missing.join('\n'));
 }
 
 export async function testEvidence(path, suite) {

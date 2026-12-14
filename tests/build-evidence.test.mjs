@@ -66,6 +66,57 @@ test('release test evidence requires the suite identity, not just a matching tot
     counts: { ...report.counts, tests: 2, passed: 2 } }, 'setup'), /Duplicate Node test identity/);
 });
 
+// The runtime evidence gate remains authoritative: this source-only check catches
+// renamed or removed mandatory tests in every release suite, including suites
+// that cannot run until the Windows distribution has been assembled.
+test('required release test identities match literal declarations in every suite', async () => {
+  const { default: ts } = await import('typescript');
+  const suites = JSON.parse(await readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8'));
+  const problems = [];
+  for (const [suite, files] of Object.entries(suites)) {
+    for (const [file, required] of Object.entries(files)) {
+      const source = ts.createSourceFile(file, await readFile(new URL('../' + file, import.meta.url), 'utf8'),
+        ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+      const declarations = new Map();
+      const visit = node => {
+        if (ts.isCallExpression(node)) {
+          const callee = node.expression;
+          const isTest = (ts.isIdentifier(callee) && callee.text === 'test') ||
+            (ts.isPropertyAccessExpression(callee) && callee.name.text === 'test');
+          const name = node.arguments[0];
+          if (isTest && name && ts.isStringLiteralLike(name)) {
+            declarations.set(name.text, (declarations.get(name.text) ?? 0) + 1);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      const seen = new Set();
+      for (const name of required) {
+        if (seen.has(name)) problems.push(`${suite}: ${file}: duplicate required identity ${JSON.stringify(name)}`);
+        seen.add(name);
+        const count = declarations.get(name) ?? 0;
+        if (count !== 1) problems.push(`${suite}: ${file}: expected one literal declaration for ${JSON.stringify(name)}, found ${count}`);
+      }
+    }
+  }
+  assert.deepEqual(problems, [], problems.join('\n'));
+});
+
+test('release test evidence reports every missing mandatory identity', async () => {
+  const report = await cameraReport();
+  const removed = report.passed.filter(([file]) => file.endsWith('/quality-decode.test.mjs') || file.endsWith('/engine-isolation.test.mjs'));
+  assert.equal(removed.length, 2);
+  const passed = report.passed.filter(entry => !removed.includes(entry));
+  assert.throws(() => validateTestReport({ ...report, passed,
+    counts: { ...report.counts, tests: passed.length, passed: passed.length } }, 'camera'), error => {
+    for (const [file, name] of removed) {
+      assert.ok(error.message.includes(`Required camera test missing from ${file}: ${JSON.stringify(name)}`));
+    }
+    return true;
+  });
+});
+
 test('source evidence is stable across clean Git checkout line endings and detects edits', async t => {
   const folder = await testWorkspace(t, 'build-evidence');
   const original = join(folder, 'original');
