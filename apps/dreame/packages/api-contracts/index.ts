@@ -77,7 +77,8 @@ export type ScheduleDraft = {
 };
 export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'delete'; id: number };
 export type ObstaclePhoto = { id: string; pet: boolean };
-export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean';
+export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean'
+  | 'autoDry' | 'mopExtend' | 'sideReach';
 export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
 export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean };
 export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };

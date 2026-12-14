@@ -1227,6 +1227,49 @@ test('a service-backed shortcut survives a room rename and is blocked when its r
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Evening', exact: true })).toBeDisabled();
 });
 
+test('vacuum route uses reported capabilities and sends only the requested route', async ({ page }) => {
+  await mockBridge(page, { mode: 'sweep', modes: ['sweep', 'mop'], route: 'standard', routes: ['standard', 'quick'] });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  const group = page.getByRole('group', { name: 'Vacuum route' });
+  await expect(group.getByRole('button')).toHaveCount(2);
+  await expect(group.getByRole('button', { name: 'Standard', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await group.getByRole('button', { name: 'Quick', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'route', value: 'quick' }]);
+});
+
+test('new robot settings show only reported switches and issue typed commands', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { autoDry: false, mopExtend: true, sideReach: null } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const drying = page.getByRole('switch', { name: 'Automatic pad drying' });
+  await expect(drying).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByRole('switch', { name: 'Mop extension' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('switch', { name: 'Side brush extension' })).toHaveCount(0);
+  await drying.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'autoDry', value: true } }]);
+});
+
+test('vacuum route does not manufacture unsupported options', async ({ page }) => {
+  await mockBridge(page, { mode: 'sweep', routes: [] });
+  await page.goto('/');
+  await expect(page.getByText('Vacuum route selection has not been detected')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Vacuum route' })).toHaveCount(0);
+});
+
 test('SettingsChanged is displayed as an action-required warning', async ({ page }) => {
   await page.clock.install();
   await mockBridge(page, { mode: 'mop', route: 'standard', routes: ['standard', 'intensive'] });

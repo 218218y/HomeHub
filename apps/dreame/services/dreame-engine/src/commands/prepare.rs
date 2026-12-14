@@ -84,6 +84,7 @@ pub(super) async fn prepare(
         Rooms { .. } => &[ROUTE],
         CleanGenius { .. } => &[ROUTE, MODE, WATER, WETNESS],
         CleanGeniusMode { .. } => &[ROUTE, GENIUS_MODE],
+        Setting { setting } if setting.auto_switch().is_some() => &[MODE, ROUTE, WATER, WETNESS],
         Setting { setting } => &[setting.property()],
         ResetConsumable { id } => {
             let part =
@@ -133,7 +134,14 @@ pub(super) async fn prepare(
             anyhow::bail!("not a manual cleaning command"),
         Pause => (wire::pause(), Verify::State("paused")),
         Dock => (wire::dock(), Verify::State("returning")),
-        Setting { setting } => property(setting.command(&status)?),
+        Setting { setting } => {
+            let command = setting.command(&status)?;
+            if let Some((key, code)) = setting.auto_switch() {
+                (command, Verify::Route(key, code, status))
+            } else {
+                property(command)
+            }
+        }
         CleanGenius { value } => {
             anyhow::ensure!(
                 status.ctx.self_wash_base && genius(&status).is_some(),

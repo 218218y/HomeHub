@@ -42,7 +42,7 @@ export const demoSnapshot: Snapshot = {
   phase: 'docked', battery: 100, charging: true, area: 24, minutes: 38, updatedAt: Date.now(),
   mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], suction: 'standard',
   suctionLevels: ['quiet', 'standard', 'strong', 'turbo'], water: 'medium', route: 'standard',
-  routes: ['standard', 'intensive', 'slow'], maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
+  routes: ['standard', 'quick'], maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
   activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, path: demoPath, activeRooms: [],
     coverage: { sweep: demoPath, mop: 'M140 397H360 M140 420H360 M140 484H355 M140 508H276 M140 532H276' } },
   station: idleStation,
@@ -80,7 +80,13 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
       ? { ...next, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' }
       : { ...next, phase: 'idle', station: ['wash'], stationStatus: 'stationIdle' };
     case 'dock': return { ...next, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' };
-    case 'mode': case 'suction': case 'route': case 'water': case 'wetness':
+    case 'mode': {
+      const routes: Snapshot['routes'] = command.value === 'sweep' || command.value === 'both'
+        ? ['standard', 'quick'] : ['standard', 'intensive', 'slow', 'quick'];
+      return { ...next, mode: command.value, routes,
+        route: next.route && routes.includes(next.route) ? next.route : 'standard' };
+    }
+    case 'suction': case 'route': case 'water': case 'wetness':
       return { ...next, [command.kind]: command.value };
     case 'setting': return command.setting.kind === 'autoEmptyFrequency'
       ? { ...next, autoEmptyFrequency: command.setting.value }

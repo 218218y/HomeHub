@@ -9,6 +9,9 @@ const switches = [
   ['resumeCleaning', 'resumeCleaningHint', RotateCw],
   ['customizedCleaning', 'customizedCleaningHint', SlidersHorizontal],
   ['selfClean', 'selfCleanHint', Waves],
+  ['autoDry', 'autoDryHint', Wind],
+  ['mopExtend', 'mopExtendHint', Waves],
+  ['sideReach', 'sideReachHint', RotateCw],
 ] as const;
 
 export function RobotSettings({ settings, disabled, idle, t, save }: {

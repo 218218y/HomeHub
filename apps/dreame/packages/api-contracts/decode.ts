@@ -164,7 +164,8 @@ const optionalNullNumber = maybeNull(number);
 // Keep explicitly nullable fields as null, but normalize absent Option fields
 // whose domain type is non-nullable. Non-null malformed values always fail.
 const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
-  resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean) });
+  resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
+  autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean) });
 export const decodeSnapshot: Decoder<Snapshot> = shape({
   vaultIssue: optional(choice(...vaultIssues)),
   connection: choice('signedOut', 'selectDevice', 'connecting', 'online', 'stale', 'reconnecting', 'reauthRequired'),

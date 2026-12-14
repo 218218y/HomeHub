@@ -420,9 +420,9 @@ pub(super) struct RouteOptions {
 pub(super) fn route_options(s: &Status) -> Option<RouteOptions> {
     let settings = s.settings.as_ref()?;
     let mode = mode(s)?;
-    if mode == CleaningMode::Sweeping {
-        return None;
-    }
+    // CleanRoute applies to vacuuming as well as mopping. In vacuum and
+    // simultaneous mode only Standard (1) and Quick (4) are offered.
+    // Do not infer support from the model name or from legacy CleanType.
     if let Some(current @ 1..=4) = settings.get(keys::CLEAN_ROUTE) {
         let options: &[_] = if matches!(
             mode,
@@ -440,7 +440,8 @@ pub(super) fn route_options(s: &Status) -> Option<RouteOptions> {
     }
     // Tasshack enables this legacy mode using additional writes that include water. Limit
     // the single-key update to robots that already report the mode enabled.
-    if settings.get(keys::MOP_EFFECT_SWITCH) == Some(1)
+    if mode != CleaningMode::Sweeping
+        && settings.get(keys::MOP_EFFECT_SWITCH) == Some(1)
         && let Some(current @ 0..=2) = settings.get(keys::CLEAN_TYPE)
     {
         return Some(RouteOptions {
@@ -772,6 +773,25 @@ mod tests {
                 vec![json!({ "name": "cleanTank", "state": expected })]
             );
         }
+    }
+
+#[test]
+    fn vacuum_routes_require_clean_route_and_allow_only_standard_and_quick() {
+        let mut s = Status::new(DecodeContext::default());
+        s.update(MODE, &RawValue::Int(0x02_0a_00));
+        assert_eq!(mode(&s), Some(CleaningMode::Sweeping));
+        assert!(route_options(&s).is_none());
+        s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanType","v":0},{"k":"MopEffectSwitch","v":1}]"#.into()));
+        assert!(route_options(&s).is_none());
+        for current in 1..=4 {
+            s.update(ROUTE, &RawValue::Str(format!(r#"[{{"k":"CleanRoute","v":{current}}},{{"k":"CleanType","v":0}},{{"k":"MopEffectSwitch","v":1}}]"#)));
+            let route = route_options(&s).unwrap();
+            assert_eq!(route.property_key, keys::CLEAN_ROUTE);
+            assert_eq!(route.options, &[("standard", 1), ("quick", 4)]);
+            assert_eq!(route.current, current);
+        }
+        s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanRoute","v":0}]"#.into()));
+        assert!(route_options(&s).is_none());
     }
 
 #[test]

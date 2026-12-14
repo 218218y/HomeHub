@@ -800,13 +800,13 @@ export function App() {
                   </>}
                   {geniusActive ? <p className="info-copy" role="status">{t('geniusManualLevels')}</p> : <>
                     <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled} change={requestChange} t={t}/>
-                    <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
-                      {snapshot.routes.length ? <div className="route-choices">
-                        {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || snapshot.mode === 'sweep'}
+                    <div className="route-group"><h3>{t(snapshot.mode === 'sweep' ? 'sweepRoute' : 'route')}</h3><p>{t(snapshot.mode === 'sweep' ? 'sweepRouteNote' : 'routeNote')}</p>
+                      {snapshot.routes.length ? <div className="route-choices" role="group" aria-label={t(snapshot.mode === 'sweep' ? 'sweepRoute' : 'route')}>
+                        {snapshot.routes.map(value => <button type="button" key={value} disabled={settingsDisabled}
                           aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
                           <RouteIcon value={value}/>{t(value)}
                         </button>)}
-                      </div> : <p className="info-copy">{t('routeUnavailable')}</p>}
+                      </div> : <p className="info-copy">{t(snapshot.mode === 'sweep' ? 'sweepRouteUnavailable' : 'routeUnavailable')}</p>}
                     </div>
                   </>}
                   {dashboardExtras}

@@ -227,6 +227,18 @@ mod tests {
     }
 
 #[test]
+    fn auto_switch_verification_detects_unrelated_route_changes() {
+        let mut before = Status::new(DecodeContext::default());
+        before.update(MODE, &RawValue::Int(0x020a00));
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":0},{"k":"CleanRoute","v":4}]"#.into()));
+        let mut after = before.clone();
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(route_verification("AutoDry", 1, &before, &after), Verification::Passed);
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"CleanRoute","v":1}]"#.into()));
+        assert_eq!(route_verification("AutoDry", 1, &before, &after), Verification::OtherSettingsChanged);
+    }
+
+#[test]
     fn route_uses_one_key_and_water_is_part_of_verification() {
         let mut before = Status::new(DecodeContext::default());
         before.update(MODE, &RawValue::Int(0x020a01));

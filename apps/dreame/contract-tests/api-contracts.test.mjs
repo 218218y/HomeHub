@@ -28,6 +28,14 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
   assert.equal(parsed.consumables[0].canReset, false);
   assert.deepEqual(d.decodeSnapshot(emptySnapshot), emptySnapshot);
 });
+test('new auto-switch settings retain false and null and reject invalid types', () => {
+  const input = { ...snapshot, deviceSettings: { autoDry: false, mopExtend: true, sideReach: null } };
+  assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
+  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.autoDry, undefined);
+  for (const key of ['autoDry', 'mopExtend', 'sideReach']) {
+    rejects(d.decodeSnapshot, [{ ...input, deviceSettings: { [key]: 1 } }]);
+  }
+});
 test('snapshot exposes the transaction lock without conflating it with robot motion', () => {
   assert.equal(d.decodeSnapshot({ ...snapshot, phase: 'idle', exclusionBusy: true }).exclusionBusy, true);
   assert.equal(d.decodeSnapshot({ ...snapshot, phase: 'idle', exclusionBusy: false }).exclusionBusy, false);
@@ -151,4 +159,16 @@ test('independent native mode guard must be explicitly advertised by the bridge'
   assert.equal(d.decodeSnapshot({...snapshot, independentNativePassGuard: true}).independentNativePassGuard, true);
   assert.equal(d.decodeSnapshot({...snapshot, independentNativePassGuard: false}).independentNativePassGuard, false);
   rejects(d.decodeSnapshot, [{...snapshot, independentNativePassGuard: 'true'}]);
+});
+
+
+test('demo vacuum mode exposes two routes without changing suction or water', async () => {
+  const { demoSnapshot, runDemo } = await import('../apps/web/src/demo.ts');
+  const sweep = runDemo(demoSnapshot, { kind: 'mode', value: 'sweep' });
+  assert.deepEqual(sweep.routes, ['standard', 'quick']);
+  const quick = runDemo(sweep, { kind: 'route', value: 'quick' });
+  assert.equal(quick.route, 'quick');
+  assert.equal(quick.suction, sweep.suction);
+  assert.equal(quick.water, sweep.water);
+  assert.deepEqual(runDemo(quick, { kind: 'mode', value: 'mop' }).routes, ['standard', 'intensive', 'slow', 'quick']);
 });
