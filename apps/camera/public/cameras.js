@@ -361,7 +361,7 @@ function updateTile(camera) {
   const groupOverride = xiaomiGroups.get(camera.features?.group);
   const groupEngine = canUseNativeActions(camera) && (groupOverride === camera.id || groupBlocked && camera.features?.direct)
     ? (groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi') : undefined;
-  const talkAvailable = canControl && canUseNativeActions(camera) && supportsLiveTalk() && camera.features?.talk === true;
+  const talkAvailable = canControl && canUseNativeActions(camera) && supportsLiveTalk(camera.features) && camera.features?.talk === true;
   const talkFocus = talkAvailable && camera.features?.talkWideband === true && focusId !== camera.id;
   if (buttons.talk.hasAttribute('data-talk-focus') !== talkFocus) {
     buttons.talk.toggleAttribute('data-talk-focus', talkFocus);

@@ -1,11 +1,23 @@
-export const supportsLiveTalk = () => Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia &&
-  window.AudioContext && window.AudioWorkletNode && window.AudioData && window.AudioEncoder);
+/** @param {{talkPCMA?: boolean}} [features] */
+export const supportsLiveTalk = features => Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia &&
+  window.AudioContext && window.AudioWorkletNode && (features?.talkPCMA || window.AudioData && window.AudioEncoder));
 
 const format = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 32000,
   opus: { format: 'opus', frameDuration: 20000, application: 'lowdelay' } };
 const widebandFormat = { codec: 'opus', sampleRate: 16000, numberOfChannels: 1, bitrate: 16000,
   opus: { format: 'opus', frameDuration: 40000, application: 'voip', signal: 'voice' } };
 const captureOptions = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false };
+
+// Convert signed PCM16 to G.711 A-law, one byte per mono sample.
+function encodeALaw(samples) {
+  return Uint8Array.from(samples, sample => {
+    const pcm = Math.max(-32768, Math.min(32767, Math.round(sample * 32768)));
+    const magnitude = pcm < 0 ? -pcm - 1 : pcm;
+    const segment = Math.max(0, 24 - Math.clz32(magnitude));
+    const step = (magnitude >> Math.max(4, segment + 3)) & 15;
+    return ((segment << 4) | step) ^ (pcm < 0 ? 0x55 : 0xd5);
+  });
+}
 
 // Reserve before the permission prompt; hold until the stop command is acknowledged
 // or the native player has been replaced. A second tile must not open its speaker.
@@ -100,6 +112,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     signal: action === 'stop' ? AbortSignal.timeout(3200) : AbortSignal.any([turn.cancel.signal, AbortSignal.timeout(4500)]),
     headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'talk' },
     body: JSON.stringify({ view: turn.view, lease: turn.lease, generation: turn.generation, action, packets,
+      ...(action === 'start' && turn.pcma && { codec: 'pcma' }),
       ...(action === 'start' && turn.probe && { probe: true, frameMs: turn.probe }) }),
   }).then(async response => {
     if (response.ok) {
@@ -196,12 +209,14 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   const failed = turn => stop('השיחה נותקה', turn);
 
   async function start() {
-    if (current || stopping || !allowed() || button.disabled || document.hidden || !supportsLiveTalk()) return;
+    if (current || stopping || !allowed() || button.disabled || document.hidden || !supportsLiveTalk(camera.features)) return;
+    const pcma = camera.features?.talkPCMA === true;
     const encoderFormat = camera.features?.talkWideband ? widebandFormat : format;
-    const { sampleRate, opus: { frameDuration } } = encoderFormat;
+    const sampleRate = pcma ? 8000 : encoderFormat.sampleRate;
+    const frameDuration = pcma ? 40000 : encoderFormat.opus.frameDuration;
     const frameMs = frameDuration / 1000;
     const samplesPerFrame = sampleRate * frameMs / 1000;
-    const turn = { view: camera.owner, player: camera.player, lease: crypto.randomUUID(), generation: ++generation,
+    const turn = { view: camera.owner, player: camera.player, lease: crypto.randomUUID(), generation: ++generation, pcma,
       cancel: new AbortController(), nextSequence: 0, captureDropped: 0, peakCaptureMs: 0, encoderDropped: 0 };
     turn.reservation = {};
     if (!coordinator.acquire(turn.reservation)) { message('יש לסיים את השיחה הקודמת תחילה'); return; }
@@ -228,8 +243,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.context = new AudioContext({ sampleRate });
       const resume = turn.context.resume();
       void resume.catch(() => {});
-      const supported = await AudioEncoder.isConfigSupported(encoderFormat);
-      if (!supported.supported) throw new Error('unsupported audio');
+      if (!pcma && !(await AudioEncoder.isConfigSupported(encoderFormat)).supported) throw new Error('unsupported audio');
       if (turn.cancel.signal.aborted) return;
       const capture = await navigator.mediaDevices.getUserMedia(captureOptions);
       turn.tracks = capture.getTracks();
@@ -249,26 +263,28 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       await resume;
       await turn.context.audioWorklet.addModule(worklet);
       if (turn.cancel.signal.aborted) return;
-      turn.encoder = new AudioEncoder({
-        output(chunk) {
-          if (turn.cancel.signal.aborted) return;
-          const data = new Uint8Array(chunk.byteLength);
-          if (data.length > 640 || chunk.duration !== frameDuration) {
-            failed(turn);
-            return;
-          }
-          chunk.copyTo(data);
-          // Preserve the age of captured speech across encoder and HTTP queues.
-          const age = Math.max(0, (turn.context.currentTime - (chunk.timestamp + chunk.duration) / 1000000) * 1000);
-          turn.queue.push(btoa(String.fromCharCode(...data)), age);
-        },
-        error: () => failed(turn),
-      });
-      turn.encoder.configure(encoderFormat);
+      if (!pcma) {
+        turn.encoder = new AudioEncoder({
+          output(chunk) {
+            if (turn.cancel.signal.aborted) return;
+            const data = new Uint8Array(chunk.byteLength);
+            if (data.length > 640 || chunk.duration !== frameDuration) {
+              failed(turn);
+              return;
+            }
+            chunk.copyTo(data);
+            // Preserve the age of captured speech across encoder and HTTP queues.
+            const age = Math.max(0, (turn.context.currentTime - (chunk.timestamp + chunk.duration) / 1000000) * 1000);
+            turn.queue.push(btoa(String.fromCharCode(...data)), age);
+          },
+          error: () => failed(turn),
+        });
+        turn.encoder.configure(encoderFormat);
+      }
       if (turn.context.sampleRate !== sampleRate) throw new Error('unexpected capture sample rate');
       turn.returnAudio.beforeSpeaker = playerAudioState(turn.player);
       const probe = lab.consume?.();
-      turn.probe = probe && (encoderFormat === widebandFormat ? frameMs : probe);
+      turn.probe = probe && (pcma || encoderFormat === widebandFormat ? frameMs : probe);
       turn.requested = true;
       message('מתחבר לרמקול המצלמה…');
       const startReply = await command(turn, 'start');
@@ -291,6 +307,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
           const age = Math.max(0, (turn.context.currentTime - (startFrame + samplesPerFrame) / sampleRate) * 1000);
           turn.peakCaptureMs = Math.max(turn.peakCaptureMs, Math.round(age));
           if (age >= maximumQueuedMs) { turn.captureDropped++; return; }
+          if (pcma) {
+            turn.queue.push(btoa(String.fromCharCode(...encodeALaw(samples))), age);
+            return;
+          }
           if (turn.encoder.encodeQueueSize >= 4) { turn.encoderDropped++; return; }
           const timestamp = Math.round(startFrame * 1000000 / sampleRate);
           frame = new AudioData({ data: samples, format: 'f32', sampleRate, numberOfChannels: 1,

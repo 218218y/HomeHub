@@ -189,12 +189,12 @@ test('Camera shortcut relays scoped power, talk, recording tickets and archive s
   const view = randomUUID(), tab = randomUUID(), lease = randomUUID(), generation = randomUUID(), ticket = randomUUID();
   const group = 'fixture-group', verifiedAt = new Date().toISOString();
   const calls = [];
-  let on = true, powerReplyLost = false, boundId = id, stale = false;
+  let on = true, powerReplyLost = false, boundId = id, stale = false, talkPCMA = false;
   const port = await listen(t, async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/api/cameras') return json(res, 200, {
       inventoryAvailable: !stale, go2rtcAvailable: false,
-      cameras: [{ id: boundId, name: 'Fixture', layoutId: layout, features: { group, direct: true, power: true, talk: true, recordings: true, liveRecording: true } }],
+      cameras: [{ id: boundId, name: 'Fixture', layoutId: layout, features: { group, direct: true, power: true, talk: true, talkPCMA, recordings: true, liveRecording: true } }],
     });
     const parts = [];
     for await (const part of req) parts.push(part);
@@ -259,7 +259,17 @@ test('Camera shortcut relays scoped power, talk, recording tickets and archive s
   assert.equal(calls.filter(call => call.body?.action === 'stop').length, 1);
   assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 410);
 
+  boundId = id;
+  talkPCMA = true;
+  const state = await fetch(endpoint, { headers: header }).then(response => response.json());
+  assert.equal(state.camera.talkPCMA, true);
+  const nextTalk = { ...talk, lease: randomUUID(), generation: 2 };
+  assert.equal((await post('/talk', { ...nextTalk, codec: 'pcma' })).status, 200);
+  assert.equal(calls.at(-1).body.codec, 'pcma');
+  assert.equal((await post('/talk', { ...nextTalk, action: 'stop' })).status, 200);
+
   const record = { camera: id, id: randomUUID(), view, tab, generation, audio: true, action: 'start' };
+  boundId = 'c'.repeat(24);
   assert.equal((await post('/recording', record)).status, 409);
   boundId = id;
   assert.equal((await post('/recording', record)).status, 200);

@@ -41,6 +41,8 @@ python apps/camera/build/repack-xiaomi-bridge.py --write
 
 `xiaomi-talk-receive.patch` מפריד את תשובות פתיחת הרמקול מתשובות ההקלטות, ומוסיף מוני שמע גולמי לפני התור. דגימת שמע גולמי נשמרת בזיכרון רק במצב המעבדה שנבחר במפורש, עד 10 שניות ו־256 KiB לכל כיוון. ה־pin והארכיון מתעדכנים יחד. ראו [הוראות מעבדת השמע](../TALK-VERIFICATION.md).
 
+`xiaomi-pcma-speaker.patch` מוסיף העברת מנות G.711 A-law לרמקול של HLC7 באותו ערוץ MISS המוצפן, עם מזהה PCMA ובדיקת אורך של 320 בתים. [מימוש השידור ב־go2rtc](https://github.com/AlexxIT/go2rtc/blob/v1.10.0/pkg/xiaomi/miss/backchannel.go)
+
 ## חזרה לגרסה קודמת
 
 `Build-DeviceTool.ps1 -Rollback` מתאים להחלפת שני קובצי פיתוח שנבנו מול אותו מקור מקובע. בהתקנה מנוהלת, חזרה בין מקורות שונים נעשית באמצעות חבילת Camera הקודמת בשלמותה. כך מניפסט קובץ ההפעלה, ה־EXE וקובץ ה־pin עוברים יחד. ההוראות לחזרה של חבילה מנוהלת נמצאות במדריך התפעול. [תפעול](../../../docs/operations.md)

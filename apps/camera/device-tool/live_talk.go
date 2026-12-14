@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/opus"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
 const (
@@ -16,12 +17,29 @@ const (
 	talkPrebuffer     = 7 * talkFrameTime
 )
 
+type talkProfile struct {
+	frameTime  time.Duration
+	codec      int32
+	sampleRate int32
+}
+
+func talkProfileFor(model string) talkProfile {
+	switch model {
+	case "isa.camera.hlc7":
+		return talkProfile{40 * time.Millisecond, stream.CodecPCMA, 8000}
+	case dualLabModel:
+		return talkProfile{dualTalkFrameTime, stream.CodecOpus, 48000}
+	default:
+		return talkProfile{talkFrameTime, stream.CodecOpus, 48000}
+	}
+}
+
 func supportsTalk(model, lens string) bool {
 	if cameraMediaChannel(lens) != "" {
 		return false
 	}
 	switch model {
-	case "mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a", "mxiang.camera.c301", "chuangmi.camera.061a03":
+	case "mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc7", "isa.camera.hlc9a", "mxiang.camera.c301", "chuangmi.camera.061a03":
 		return true
 	case dualLabModel:
 		return lens == "0"
@@ -33,7 +51,7 @@ func supportsTalk(model, lens string) bool {
 type talkTransport interface {
 	StartSpeaker(context.Context) error
 	StopSpeaker(context.Context) error
-	WriteSpeakerOpus([]byte) error
+	WriteSpeakerAudio(int32, []byte) error
 }
 
 type queuedTalkFrame struct {
@@ -71,19 +89,19 @@ type talkMetrics struct {
 }
 
 type liveTalk struct {
-	inbound   chan sessionCommand
-	results   chan talkResult
-	cancel    context.CancelFunc
-	done      chan struct{}
-	frameTime time.Duration
+	inbound chan sessionCommand
+	results chan talkResult
+	cancel  context.CancelFunc
+	done    chan struct{}
+	profile talkProfile
 }
 
-func newLiveTalk(lifetime context.Context, transport talkTransport, enabled bool, frameTime time.Duration, monitor *talkMuxMonitor) liveTalk {
+func newLiveTalk(lifetime context.Context, transport talkTransport, enabled bool, profile talkProfile, monitor *talkMuxMonitor) liveTalk {
 	if !enabled {
 		return liveTalk{}
 	}
 	ctx, cancel := context.WithCancel(lifetime)
-	talk := liveTalk{make(chan sessionCommand, 2), make(chan talkResult, 2), cancel, make(chan struct{}), frameTime}
+	talk := liveTalk{make(chan sessionCommand, 2), make(chan talkResult, 2), cancel, make(chan struct{}), profile}
 	go talk.run(ctx, transport, monitor)
 	return talk
 }
@@ -113,13 +131,13 @@ func (t liveTalk) submit(cmd sessionCommand) string {
 }
 
 func (t liveTalk) frameLimit() int {
-	return int(talkQueueLimit * talkFrameTime / t.frameTime)
+	return int(talkQueueLimit * talkFrameTime / t.profile.frameTime)
 }
 
 func (t liveTalk) validFrames(cmd sessionCommand) bool {
 	switch cmd.Operation {
 	case "talkStart":
-		return len(cmd.TalkFrames) == 0 && (cmd.TalkFrameMS == 0 || cmd.TalkFrameMS == int(t.frameTime.Milliseconds()) || cmd.TalkProbe && cmd.TalkFrameMS == 40)
+		return len(cmd.TalkFrames) == 0 && (cmd.TalkFrameMS == 0 || cmd.TalkFrameMS == int(t.profile.frameTime.Milliseconds()) || cmd.TalkProbe && cmd.TalkFrameMS == 40)
 	case "talkStop":
 		return len(cmd.TalkFrames) == 0 && !cmd.TalkProbe && cmd.TalkFrameMS == 0
 	case "talkFrames":
@@ -130,18 +148,25 @@ func (t liveTalk) validFrames(cmd sessionCommand) bool {
 		return false
 	}
 	for _, packet := range cmd.TalkFrames {
+		if t.profile.codec == stream.CodecPCMA {
+			samples := int(t.profile.sampleRate) * int(t.profile.frameTime.Milliseconds()) / 1000
+			if len(packet) != samples {
+				return false
+			}
+			continue
+		}
 		if len(packet) == 0 || len(packet) > 640 {
 			return false
 		}
 		// TOC 0x50 is one 40 ms mono SILK wideband frame, as observed on C500 Dual.
-		if t.frameTime == dualTalkFrameTime {
+		if t.profile.frameTime == dualTalkFrameTime {
 			if len(packet) < 2 || packet[0] != 0x50 {
 				return false
 			}
 			continue
 		}
 		header := opus.UnmarshalHeader(packet)
-		if header.Frames != 1 || header.FrameSize != t.frameTime {
+		if header.Frames != 1 || header.FrameSize != t.profile.frameTime {
 			return false
 		}
 	}
@@ -203,7 +228,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport, monitor *tal
 					result.failure = "cameraBusy"
 					break
 				}
-				metrics = talkMetrics{FrameMS: int(t.frameTime.Milliseconds()), ReturnBefore: receipt()}
+				metrics = talkMetrics{FrameMS: int(t.profile.frameTime.Milliseconds()), ReturnBefore: receipt()}
 				if cmd.TalkFrameMS == 40 {
 					metrics.FrameMS = 40
 				}
@@ -212,7 +237,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport, monitor *tal
 						result.failure = "unsupported"
 						break
 					}
-					probe.begin(source, time.Now(), metrics.FrameMS)
+					probe.begin(source, time.Now(), metrics.FrameMS, t.profile)
 					// Diagnostic only: obtain a short pre-speaker sample.
 					timer := time.NewTimer(400 * time.Millisecond)
 					select {
@@ -318,7 +343,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport, monitor *tal
 				stop()
 				probe.finish()
 			} else if !sendAt.IsZero() && !at.Before(sendAt) {
-				count := metrics.FrameMS / int(t.frameTime.Milliseconds())
+				count := metrics.FrameMS / int(t.profile.frameTime.Milliseconds())
 				if len(queued) < count {
 					metrics.Underruns++
 					continue
@@ -336,7 +361,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport, monitor *tal
 					}
 				}
 				writeAt := time.Now()
-				if transport.WriteSpeakerOpus(packet) != nil {
+				if transport.WriteSpeakerAudio(t.profile.codec, packet) != nil {
 					metrics.WriteErrors++
 					stop()
 					probe.finish()

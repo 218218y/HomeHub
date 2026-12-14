@@ -14,7 +14,7 @@ type Controls = {
 };
 type Props = {
   camera: string; local: string; mount: string; gateway: boolean; tab: string;
-  talk: boolean; recording: boolean; allowed: boolean; blocked: boolean; source?: Source;
+  talk: boolean; talkPCMA?: true; recording: boolean; allowed: boolean; blocked: boolean; source?: Source;
   reconnect: () => void; setSound: (sound: boolean) => void;
   controls: { current: Controls | undefined };
 };
@@ -51,6 +51,7 @@ export function CameraShortcutMedia(props: Props) {
       id: camera, buttons: { talk: talkButton.current },
       get owner() { return activeSource()?.owner; },
       get player() { return activeSource()?.player; },
+      get features() { return { talkPCMA: latest.current.talkPCMA }; },
     }, talkStatus.current, (listening: boolean) => {
       if (listening) {
         const player = activeSource()?.player;
@@ -114,7 +115,7 @@ export function CameraShortcutMedia(props: Props) {
   }, [allowed, controls, source?.player, recording, talk, blocked]);
 
   return <>
-    <button ref={talkButton} type="button" className="tile-button action-talk" hidden={!talk || !supportsLiveTalk()} disabled={!allowed || !source?.direct}
+    <button ref={talkButton} type="button" className="tile-button action-talk" hidden={!talk || !supportsLiveTalk({ talkPCMA: props.talkPCMA })} disabled={!allowed || !source?.direct}
       title="פתח דיבור דו־צדדי" aria-label="פתח דיבור דו־צדדי"><Icon name="microphone" /></button>
     <button ref={recordButton} type="button" className="tile-button action-record" hidden aria-label="הקלט שידור חי"><span className="record-glyph" aria-hidden="true" /></button>
     <p ref={talkStatus} hidden className="talk-status" role="status" />

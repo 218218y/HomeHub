@@ -45,6 +45,30 @@ test('a stop that arrives before start fences that turn without closing a later 
   assert.deepEqual(commands, ['talkStop', 'talkStart', 'talkStop']);
 });
 
+test('PCMA requires a matching client and validates the 40 ms packet size before forwarding', async () => {
+  const id = 'a'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const calls = [];
+  const session = { id, owner, talk: true, talkPCMA: true, command(name, body) {
+    calls.push([name, body]);
+    return { accepted: true };
+  } };
+  const send = (action, extra) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra });
+  const packet = Buffer.alloc(320, 0xd5).toString('base64');
+  await assert.rejects(send('start'), { status: 400 });
+  await assert.rejects(send('start', { codec: 'pcma', probe: true, frameMs: 20 }), { status: 400 });
+  assert.deepEqual(calls, []);
+  await send('start', { codec: 'pcma' });
+  await assert.rejects(send('frames', { packets: ['+AE='] }), { status: 400 });
+  await assert.rejects(send('frames', { packets: Array(7).fill(packet) }), { status: 400 });
+  await send('frames', { packets: [packet, packet] });
+  await send('stop');
+  assert.deepEqual(calls, [
+    ['talkStart', { talkLease: lease }],
+    ['talkFrames', { talkLease: lease, talkFrames: [packet, packet] }],
+    ['talkStop', { talkLease: lease }],
+  ]);
+});
+
 test('an unconfirmed stop blocks a new speaker turn until the same stop succeeds', async () => {
   const id = '7'.repeat(24);
   const owner = crypto.randomUUID();

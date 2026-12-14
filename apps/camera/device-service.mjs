@@ -238,7 +238,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const session = bindDeviceSession(await startTool(target, 'session', { review, liveQuality, ...(talk && { talk }) }, signal),
         { signal, review, onLive: observe });
       trace?.('nativeWorkerStarted');
-      Object.assign(session, { id, owner, talk, tab, revision, recordingSource, catalogueSource });
+      Object.assign(session, { id, owner, talk, talkPCMA: talk && target.model === 'isa.camera.hlc7', tab, revision, recordingSource, catalogueSource });
       sessions.set(target.group, session);
       try {
         await session.ready;
@@ -621,7 +621,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         ...(engineRecordingAllowed(id) && { go2rtcRecording: true }),
         ...(archiveRecordingAllowed(target, id) && { archiveRecording: true }),
         ...(sharedPair(configured, target) && { sharedLive: true }),
-        ...(supportsTalk(target) && { talk: true, ...(target.model === 'mxiang.camera.c500os' && { talkWideband: true }) }),
+        ...(supportsTalk(target) && { talk: true,
+          ...(target.model === 'mxiang.camera.c500os' && { talkWideband: true }),
+          ...(target.model === 'isa.camera.hlc7' && { talkPCMA: true }) }),
         ...(target.label && { displayName: target.label }),
         ...(target.missing && { missingFromAccount: true }),
         archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];

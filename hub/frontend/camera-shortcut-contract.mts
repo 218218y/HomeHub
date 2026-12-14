@@ -10,7 +10,7 @@ export type CameraShortcut = {
   group?: string; revision?: string; addressStatus?: 'unknown' | 'recovering' | 'ready';
   poweredOff: boolean; freshness: 'current' | 'stale' | 'unavailable'; power: 'pending' | 'off' | 'allowed'; powerControl: boolean;
   move: boolean; shared: boolean; qualities: boolean;
-  recordings: boolean; talk: boolean; liveRecording: boolean; go2rtcRecording: boolean; archiveRecording: boolean;
+  recordings: boolean; talk: boolean; talkPCMA?: true; liveRecording: boolean; go2rtcRecording: boolean; archiveRecording: boolean;
 };
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -48,6 +48,7 @@ export function projectCameraShortcut(layoutId: string, payload: unknown): Camer
     go2rtc, direct, move: direct && features?.move === true, shared: direct && features?.sharedLive === true,
     qualities: direct && features?.liveQuality === true,
     recordings: features?.recordings === true, talk: direct && features?.talk === true,
+    ...(direct && features?.talk === true && features.talkPCMA === true && { talkPCMA: true }),
     liveRecording: direct && features?.liveRecording === true, go2rtcRecording: go2rtc && features?.go2rtcRecording === true,
     archiveRecording: features?.archiveRecording === true,
   };
@@ -67,12 +68,14 @@ export function decodeCameraShortcut(layoutId: string, input: unknown): CameraSh
       !flags.every(key => typeof row[key] === 'boolean') ||
       (row.powerControl !== undefined && typeof row.powerControl !== 'boolean') ||
       (row.powerControl === true && (!row.group || row.direct !== true)) ||
+      (row.talkPCMA !== undefined && (row.talkPCMA !== true || row.talk !== true)) ||
       (row.direct !== true && (row.move || row.shared || row.qualities || row.talk || row.liveRecording)) ||
       (row.go2rtc !== true && row.go2rtcRecording)) return invalid();
   const { id, name, group, revision, addressStatus, freshness, power } = row;
   return { id, layoutId, name, group, revision, addressStatus, freshness, power, poweredOff: power !== 'allowed', powerControl: row.powerControl === true,
     go2rtc: row.go2rtc === true, direct: row.direct === true, move: row.move === true, shared: row.shared === true,
     qualities: row.qualities === true, recordings: row.recordings === true, talk: row.talk === true,
+    ...(row.talkPCMA === true && { talkPCMA: true }),
     liveRecording: row.liveRecording === true, go2rtcRecording: row.go2rtcRecording === true, archiveRecording: row.archiveRecording === true };
 }
 
@@ -152,6 +155,9 @@ export function cameraTalkIntent(value: unknown) {
       !Number.isSafeInteger(value.generation) || value.generation < 1) return invalid();
   const { id, view, lease, generation, action } = value;
   if ((action === 'start' || action === 'stop') && Object.keys(value).length === 5) return { id, view, lease, generation, action };
+  if (action === 'start' && value.codec === 'pcma' && Object.keys(value).length === 6) {
+    return { id, view, lease, generation, action, codec: value.codec };
+  }
   const packets = value.packets;
   if (action !== 'frames' || Object.keys(value).length !== 6 || !Array.isArray(packets) || !packets.length || packets.length > 12 ||
       packets.some(packet => typeof packet !== 'string' || !packet.length || packet.length > 856 ||

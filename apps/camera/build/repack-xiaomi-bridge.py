@@ -31,6 +31,7 @@ PATCHES = (
     ("xiaomi-live-quality.patch", ("miss/client.go",)),
     ("xiaomi-authentication-response.patch", ("miss/client.go",)),
     ("xiaomi-reconnect-protocol.patch", ()),
+    ("xiaomi-pcma-speaker.patch", ()),
 )
 
 

@@ -66,10 +66,11 @@ type talkProbeRecorder struct {
 	origin  time.Time
 	capture *talkProbeCapture
 	bytes   int
+	profile talkProfile
 }
 
-func (r *talkProbeRecorder) begin(source talkProbeSource, at time.Time, frameMS int) {
-	r.source, r.origin, r.capture, r.bytes = source, at, &talkProbeCapture{Version: 1, FrameMS: frameMS}, 0
+func (r *talkProbeRecorder) begin(source talkProbeSource, at time.Time, frameMS int, profile talkProfile) {
+	*r = talkProbeRecorder{source: source, origin: at, capture: &talkProbeCapture{Version: 1, FrameMS: frameMS}, profile: profile}
 	source.BeginTalkProbe(at)
 }
 func (r *talkProbeRecorder) written(packet []byte, at time.Time) {
@@ -80,7 +81,7 @@ func (r *talkProbeRecorder) written(packet []byte, at time.Time) {
 		r.capture.TXTruncated = true
 		return
 	}
-	r.capture.TX = append(r.capture.TX, stream.TalkProbePacket{AtUS: at.Sub(r.origin).Microseconds(), Codec: stream.CodecOpus, SampleRate: 48000, Data: append([]byte(nil), packet...)})
+	r.capture.TX = append(r.capture.TX, stream.TalkProbePacket{AtUS: at.Sub(r.origin).Microseconds(), Codec: r.profile.codec, SampleRate: r.profile.sampleRate, Data: append([]byte(nil), packet...)})
 	r.bytes += len(packet)
 }
 func (r *talkProbeRecorder) finish() *talkProbeCapture {

@@ -478,7 +478,8 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
           allowed={visible && current} blocked={powerBlocked} />}
         {control && camera && <CameraShortcutMedia key={camera.id} camera={camera.id} local={local} mount={mount} gateway={gateway}
           tab={tab} controls={media} allowed={current && visible} blocked={powerBlocked} source={source}
-          talk={camera.talk && selected === 'xiaomi'} recording={selected === 'xiaomi' ? camera.liveRecording : camera.go2rtcRecording}
+          talk={camera.talk && selected === 'xiaomi'} talkPCMA={camera.talkPCMA}
+          recording={selected === 'xiaomi' ? camera.liveRecording : camera.go2rtcRecording}
           setSound={setSound} reconnect={() => { session.current?.dispose(); setAttempt(undefined); setStatus(fault); }} />}
       </div>
       {!inArchive && <p className="camera-shortcut-status" role="status">{explanation || (!camera?.move ? actionStatus : '')}</p>}

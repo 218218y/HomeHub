@@ -1,0 +1,62 @@
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -555,6 +555,7 @@
+ }
+ 
+ const speakerOpusFrameMax = 640
++const speakerPCMAFrameSize = 320 // 40 ms of mono G.711 A-law at 8 kHz
+ const speakerChannel = 3
+ 
+ func (c *Client) StartSpeaker(ctx context.Context) error {
+@@ -574,19 +575,29 @@
+ 	return true, len(body) == 0 || bytes.Equal(body, []byte("success"))
+ }
+ 
+-// WriteSpeakerOpus forwards a raw Opus packet (20 ms normally; 40 ms in a lab trial) using the MISS media
+-// envelope. CS2 carries the header and encrypted payload on channel 3.
+ func (c *Client) WriteSpeakerOpus(payload []byte) error {
+ 	if len(payload) < 1 || len(payload) > speakerOpusFrameMax {
+ 		return fmt.Errorf("miss: invalid speaker payload size")
+ 	}
++	return c.writeSpeakerAudio(CodecOPUS, payload)
++}
++
++func (c *Client) WriteSpeakerPCMA(payload []byte) error {
++	if len(payload) != speakerPCMAFrameSize {
++		return fmt.Errorf("miss: invalid A-law speaker payload size")
++	}
++	return c.writeSpeakerAudio(CodecPCMA, payload)
++}
++
++// CS2 carries the MISS header and encrypted speaker payload on channel 3.
++func (c *Client) writeSpeakerAudio(codec uint32, payload []byte) error {
+ 	data, err := crypto.Encode(payload, c.key)
+ 	if err != nil {
+ 		return err
+ 	}
+ 	header := make([]byte, 32, 32+len(data))
+ 	binary.LittleEndian.PutUint32(header, uint32(len(data)))
+-	binary.LittleEndian.PutUint32(header[4:], CodecOPUS)
++	binary.LittleEndian.PutUint32(header[4:], codec)
+ 	binary.LittleEndian.PutUint64(header[16:], uint64(time.Now().UnixMilli()))
+ 	return c.conn.WriteChannelDeadline(speakerChannel, append(header, data...), time.Now().Add(150*time.Millisecond))
+ }
+--- a/bridge/internal/stream/stream.go
++++ b/bridge/internal/stream/stream.go
+@@ -1169,6 +1169,13 @@
+ 	return s.client.StopSpeaker(ctx)
+ }
+ 
+-func (s *Session) WriteSpeakerOpus(packet []byte) error {
+-	return s.client.WriteSpeakerOpus(packet)
+-}
++func (s *Session) WriteSpeakerAudio(codec int32, packet []byte) error {
++	switch codec {
++	case CodecOpus:
++		return s.client.WriteSpeakerOpus(packet)
++	case CodecPCMA:
++		return s.client.WriteSpeakerPCMA(packet)
++	default:
++		return fmt.Errorf("stream: unsupported speaker codec")
++	}
++}

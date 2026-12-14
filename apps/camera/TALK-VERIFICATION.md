@@ -62,7 +62,7 @@
 | --- | --- | --- |
 | חצר 2, לובי | C301 (`mxiang.camera.c301`) | דיבור בשני הכיוונים ועצירה אומתו בכל יחידה בנפרד. [מפרט Xiaomi](https://www.mi.com/global/product/xiaomi-smart-camera-c301/) |
 | חנות | C500 Pro (`chuangmi.camera.061a03`) | דיבור בשני הכיוונים ועצירה אומתו בשימוש בכתובת המעודכנת השמורה. [מפרט Xiaomi](https://www.mi.com/global/product/xiaomi-smart-camera-c500-pro/) |
-| חדר בנים | Mi Camera 2K Magnetic Mount (`isa.camera.hlc7`) | תמיכת הדגם בדיבור זוהתה. PCMA הוא מועמד לבדיקה נפרדת, כי go2rtc מציע לדיבור את פורמט השמע שקיבל ובדגם הזה דווח על G.711 A-law. אימות השמעה ממתין לרמקול תקין באותה מצלמה או ליחידה נוספת מאותו דגם. [מפרט Xiaomi](https://www.mi.com/global/product/mi-camera-2k-magnetic-mount/) · [קטלוג דגמים](https://go2rtc.org/internal/xiaomi/DEVICES.html) · [בחירת פורמט ב־go2rtc](https://github.com/AlexxIT/go2rtc/blob/v1.10.0/pkg/xiaomi/miss/producer.go) |
+| חדר בנים | Mi Camera 2K Magnetic Mount (`isa.camera.hlc7`) | נתמך במצב צפייה ישירה ב־Xiaomi במסך המצלמות ובקיצור במסך הבית. הדיבור משתמש ב־G.711 A-law מונו, 8 קה״ץ, 320 בתים למנה של 40 מילישניות. נדרש אימות שמיעה פיזי ביחידה. [מפרט Xiaomi](https://www.mi.com/global/product/mi-camera-2k-magnetic-mount/) · [מימוש השידור ב־go2rtc](https://github.com/AlexxIT/go2rtc/blob/v1.10.0/pkg/xiaomi/miss/backchannel.go) |
 | מצלמה כפולה | C500 Dual (`mxiang.camera.c500os`) | ממתינים לחיבור יציב. לאחר מכן נדרש לאמת בעלות על רמקול פיזי אחד כששתי העדשות פתוחות. מסלול הדיבור הקיים דורש חיבור בלעדי, והצפייה בכפולה יכולה לשתף חיבור בין העדשות. [תיעוד Xiaomi](https://www.mi.com/global/support/faq/details/KA-509023/) |
 
 ### ניסיון דיבור במצלמה הכפולה

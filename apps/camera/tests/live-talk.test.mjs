@@ -149,6 +149,34 @@ test('the dual trial captures and submits two 40 ms wideband blocks per batch', 
   await settle();
 });
 
+test('HLC7 captures and sends 40 ms G.711 A-law without WebCodecs', async t => {
+  const f = fixture(t, null, undefined, { features: { talkPCMA: true } });
+  delete window.AudioEncoder;
+  delete window.AudioData;
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.equal(f.requests[0].codec, 'pcma');
+  assert.equal(f.requests[0].probe, undefined);
+  assert.equal(f.audio.encoder, undefined);
+  const samples = new Float32Array(320);
+  samples.set([0, -1 / 32768, 1 / 128, -1 / 128, 0.5, -0.5, 1, -1]);
+  f.audio.time = 0.08;
+  for (let sequence = 0; sequence < 2; sequence++) {
+    f.buffer.onmessage({ data: { samples, sequence, startFrame: sequence * 320 } });
+  }
+  await settle();
+  const packets = f.requests[1].packets.map(packet => Buffer.from(packet, 'base64'));
+  assert.equal(packets.length, 2);
+  assert.equal(packets[0].length, 320);
+  assert.deepEqual([...packets[0].subarray(0, 8)], [0xd5, 0x55, 0xc5, 0x5a, 0xa5, 0x3a, 0xaa, 0x2a]);
+  assert.deepEqual(packets[0], packets[1]);
+  assert.deepEqual(f.credits, [{ ack: 0 }, { ack: 1 }]);
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.deepEqual(f.requests.map(request => request.action), ['start', 'frames', 'stop']);
+  assert.equal(f.microphone.stopped, 1);
+});
+
 test('lost stop reply retries the same lease before a second capture', async t => {
   let lost = true;
   const f = fixture(t, null, ({ action }) => {
