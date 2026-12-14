@@ -114,7 +114,7 @@ export type Snapshot = {
   coordinatedPlansAvailable?: boolean;
   coordinatedPlansReady?: boolean;
   coordinationUpdatedAt?: number;
-  sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; stage: number; total: number; controlPaused: boolean } | null;
+  sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; stage: number; total: number; controlPaused: boolean; stopVerified?: boolean } | null;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;

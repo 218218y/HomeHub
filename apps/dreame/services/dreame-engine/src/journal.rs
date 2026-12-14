@@ -14,6 +14,8 @@ pub struct Entry {
     pub rejected: bool,
     #[serde(default)]
     pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_proof: Option<String>,
     #[serde(default)]
     pub issued_at: u64,
     // None represents a legacy receipt, whose dispatch stage is unknown.
@@ -101,7 +103,7 @@ impl Journal {
         let _guard = self.lock()?;
         let previous = self.read_entry(id)?.ok_or_else(|| io::Error::other("missing command receipt"))?;
         if previous.device_id != entry.device_id || previous.issued_at != entry.issued_at
-            || previous.kind != entry.kind
+            || previous.kind != entry.kind || previous.payload_proof != entry.payload_proof
             || (previous.dispatched == Some(true) && entry.dispatched != Some(true)) {
             return Err(io::Error::other("command receipt identity or dispatch stage changed"));
         }

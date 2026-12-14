@@ -15,7 +15,8 @@ const plan = {
 };
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
-async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false, extendedPlan = null } = {}) {
+async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
+  loseStopReply = null, extendedPlan = null } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
@@ -26,6 +27,9 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   let losePrepare = false;
   let cleanupPermit = null;
   let backupStopPermit = null;
+  let backupCommitted = false;
+  let backupExpired = false;
+  let backupIdle = false;
   let backupVerified = false;
   let extendedExecutor = null;
   let extendedReady = false;
@@ -46,17 +50,28 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     const api = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
     async dreameExtendedExecutor() { return extendedExecutor; },
     async dreameReadyExtendedExecutor() { return extendedReady ? extendedExecutor : null; },
-    async dreameBackupStop(id, fence, boot, action, permit) {
+    async dreameStopDispatch(id, fence, boot, action, permit) {
       assert.equal(id, device);
       assert.equal(fence.runId, row.runId);
       assert.equal(boot, engine);
       assert.equal(row.state, 'cancel_review');
-      if (action === 'take' && !backupStopPermit) {
+      const receipt = () => ({ permit: backupStopPermit, stage: row.stage, expiresAt: deadline(true), serverNow: new Date().toISOString() });
+      if (action === 'reserve' && (!backupStopPermit || backupExpired && !backupCommitted)) {
         backupStopPermit = randomUUID();
-        return { permit: backupStopPermit, stage: row.stage, expiresAt: deadline(true), serverNow: new Date().toISOString() };
+        backupExpired = false;
+        if (loseStopReply === 'reserve') { loseStopReply = null; throw Error('lost reservation response'); }
+        return receipt();
       }
-      if (action === 'finish' && permit === backupStopPermit && backupWrites.length === 1) backupVerified = true;
-      return action === 'finish' ? backupVerified : null;
+      if (action === 'commit' && permit === backupStopPermit && !backupExpired && !backupCommitted) {
+        backupCommitted = true;
+        return receipt();
+      }
+      if (action === 'finish' && permit === backupStopPermit && backupIdle) {
+        if (loseStopReply === 'finish') { loseStopReply = null; throw Error('lost Stop receipt'); }
+        row.backupStopVerified = backupVerified = true;
+      }
+      if (action === 'observe_idle' && backupExpired && backupIdle) row.backupStopVerified = backupVerified = true;
+      return action === 'finish' || action === 'observe_idle' ? backupVerified : null;
     }, async dreameActiveRun(id) {
       assert.equal(id, device);
       return legacyActive || (row && !['complete', 'cancelled'].includes(row.state)) ? { state: 'ready' } : null;
@@ -158,7 +173,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         case 'cleanup':
           assert.equal(row.owner, node);
           assert.ok(row.recovery);
-          if (!canRestore) return state();
+          if (!canRestore || backupStopPermit && !backupExpired && !backupVerified) return state();
           cleanupPermit = randomUUID();
           return { ...state(), cleanupPermit, cleanupUntil: new Date(Date.now() + 9000).toISOString() };
         case 'cleanup_done':
@@ -184,7 +199,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         pendingBrowser = null;
         decideBrowser?.(outcome);
       },
-      async readiness() { return { ready: true, engine, backupStop, regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null }; },
+      async readiness() { return { ready: true, engine, stopDispatch: backupStop ? 2 : null, regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null }; },
       async arm() { return { armed: true }; },
       async disarm() {
         if (loseDisarm) { loseDisarm = false; throw new Error('lost disarm response'); }
@@ -197,9 +212,11 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         assert.equal(snapshot.link.run, row.runId);
         assert.equal(selected.deviceProof, unit);
         assert.equal(generation, engine);
-        if (!authority) return { state: 'eligible' };
+        if (!authority) return { state: backupIdle ? 'idle' : 'eligible' };
         assert.equal(authority.permit, backupStopPermit);
+        assert.equal(backupCommitted, true);
         backupWrites.push(node);
+        backupIdle = true;
         return { state: 'verified' };
       },
       async grant(link) { grant = link; },
@@ -249,6 +266,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     };
   };
   return { makeNode, begins, motion, history, stops, prepares, cleanups, backupWrites, losePrepare: () => { losePrepare = true; },
+    expireStop: () => { backupExpired = true; },
     setExtendedExecutor: node => { extendedExecutor = node; },
     setExtendedReady: ready => { extendedReady = ready; },
     legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
@@ -322,6 +340,31 @@ test('the backup stops a cancelled stage once and reconciles cleanup without sta
   assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
   assert.equal(c.worker.status().run.backupStopVerified, true);
   assert.equal(c.worker.status().run.state, 'cancelled');
+});
+
+test('a lost Stop reservation can be replaced but a lost physical receipt is reconciled without another Stop', async t => {
+  for (const lost of ['reserve', 'finish']) {
+    const { makeNode, motion, backupWrites, expire, expireStop } = await scenario(t, { backupStop: true, canRestore: true, loseStopReply: lost });
+    const controller = await makeNode('controller');
+    const original = await makeNode('executor');
+    const firstBackup = await makeNode('executor');
+    const nextBackup = await makeNode('executor');
+    const run = await controller.worker.command(controller.context, 'start', plan.id, original.node);
+    await ticks(original, 4);
+    await original.close();
+    await controller.worker.command(controller.context, 'cancel', run.run.id);
+    expire();
+    await ticks(firstBackup, 1);
+    assert.deepEqual(backupWrites, lost === 'reserve' ? [] : [firstBackup.node]);
+    await firstBackup.close();
+    expireStop();
+    expire();
+    await ticks(nextBackup, 5);
+    assert.deepEqual(backupWrites, lost === 'reserve' ? [nextBackup.node] : [firstBackup.node]);
+    assert.deepEqual(motion, [{ node: original.node, stage: 0 }]);
+    assert.equal(nextBackup.worker.status().run.backupStopVerified, true);
+    assert.equal(nextBackup.worker.status().run.state, 'cancelled');
+  }
 });
 
 test('a held stage boundary survives takeover and yields to the stable preferred computer before the next start', async t => {
@@ -652,7 +695,7 @@ test('a controller releases a settled pause before admitting a manual stop and w
 });
 
 test('a returning computer checks the closed cloud run before releasing a stale local recovery record', async t => {
-  const fixture = await scenario(t);
+  const fixture = await scenario(t, { backupStop: true, canRestore: true });
   const controller = await fixture.makeNode('controller');
   const original = await fixture.makeNode('executor');
   const returning = await fixture.makeNode('controller');
@@ -671,7 +714,7 @@ test('a returning computer checks the closed cloud run before releasing a stale 
   await returning.tick();
   assert.equal(reconciled, 0, 'an active cloud run keeps local recovery');
   await controller.worker.command(controller.context, 'cancel', submitted.run.id);
-  await original.tick();
+  await ticks(original, 3);
   await returning.tick();
   assert.equal(reconciled, 1);
   assert.deepEqual(fixture.motion, [{ node: original.node, stage: 0 }]);

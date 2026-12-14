@@ -191,11 +191,13 @@ def control_pair(first_sql, second_sql):
 
 
 def dreame_control_race():
-    home, device, run_id, engine = (uuid4() for _ in range(4))
-    controller, executor = [(uuid4(), uuid4()) for _ in range(2)]
+    home, device, run_id, engine, backup_engine = (uuid4() for _ in range(5))
+    controller, executor, backup = [(uuid4(), uuid4()) for _ in range(3)]
     envelope = json.dumps(dict(v=1, keyId="A" * 43, nonce="B" * 16, tag="A" * 22, ciphertext="abcd"))
     psql(f"INSERT INTO homehub_private.homes(id) VALUES ('{home}');")
-    for (actor, node), key, can_execute in [(controller, "0a", "false"), (executor, "0b", "true")]:
+    for (actor, node), key, can_execute in [
+        (controller, "0a", "false"), (executor, "0b", "true"), (backup, "0c", "true")
+    ]:
         psql(f"""
             INSERT INTO auth.users(id) VALUES ('{actor}');
             INSERT INTO homehub_private.principals(home_id,user_id,role) VALUES ('{home}','{actor}','node');
@@ -230,6 +232,9 @@ def dreame_control_race():
          f"SELECT public.homehub_dreame_history_run_v2({scope},null,'presence',null,null,null,null,null,null,null,'{engine}',null); "
          + history("claim", f"1,1,null,null,null,null,null,'{engine}',null")
          + history("begin", f"2,2,null,null,null,null,null,'{engine}',null") + " COMMIT;")
+    stage_permit = psql(f"SELECT permit FROM homehub_private.dreame_lan_runs WHERE run_id='{run_id}';")
+    psql(f"BEGIN; {auth(executor)} " +
+         history("checkpoint", f"2,3,null,null,null,'{stage_permit}',null,'{engine}','{envelope}'") + " COMMIT;")
     pause = uuid4()
     psql(f"BEGIN; {auth(controller)} SELECT public.homehub_dreame_running_control({scope},'{pause}','enqueue','pause'); COMMIT;")
     take = f"{auth(executor)} SELECT coalesce(public.homehub_dreame_running_control({scope},null,'take',null)::text,'held');"
@@ -243,6 +248,28 @@ def dreame_control_race():
     else:
         raise AssertionError("the expired executor marked a control verified")
     print("Dreame control races: one manual grant, no competing prepare, one take, stale finish rejected.")
+
+    psql(f"BEGIN; {auth(controller)} " + history("cancel", "2,3,null,null,null,null,null,null,null") + " COMMIT;")
+    psql(f"""
+        UPDATE homehub_private.dreame_stage_recovery SET safe_after=clock_timestamp() WHERE run_id='{run_id}';
+        UPDATE homehub_private.dreame_executor_readiness
+          SET observed_at=clock_timestamp()-interval '11 seconds' WHERE home_id='{home}';
+    """)
+
+    def stop(agent, generation, operation, permit="null"):
+        return (f"{auth(agent)} SELECT coalesce(public.homehub_dreame_stop_dispatch("
+                f"{scope},'{run_id}',2,4,'{generation}',{permit},'{operation}')::text,'held');")
+
+    first, second, error = control_pair(stop(executor, engine, "reserve"), stop(backup, backup_engine, "reserve"))
+    stop_permit = json.loads(first)["permit"]
+    assert second == "held" and not error, (first, second, error)
+    commit = stop(executor, engine, "commit", f"'{stop_permit}'")
+    first, second, error = control_pair(commit, commit)
+    assert json.loads(first)["permit"] == stop_permit and second == "held" and not error, (first, second, error)
+    psql(f"UPDATE homehub_private.dreame_stage_recovery SET stop_until=clock_timestamp() WHERE run_id='{run_id}';")
+    assert psql(f"BEGIN; {stop(backup, backup_engine, 'reserve')} COMMIT;") == "held"
+    assert psql(f"BEGIN; {stop(backup, backup_engine, 'observe_idle')} COMMIT;") == "true"
+    print("Concurrent Dreame Stop: one reservation, one dispatch commit, read-only reconciliation after expiry.")
 
 
 if __name__ == "__main__":

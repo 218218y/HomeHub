@@ -32,7 +32,7 @@ export type RunAccess = {
   openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
 };
 type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' |
-    'dreameBackupStop' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameReadyExtendedExecutor' | 'dreameFinishManualControl'>;
+    'dreameStopDispatch' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameReadyExtendedExecutor' | 'dreameFinishManualControl'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -120,7 +120,7 @@ function checkedSnapshot(value: unknown, run: string, stage: number, floor: stri
 function decode(input: unknown) {
   if (input === null) return null;
   const { preferred, dispatcher, pendingHistory, lastHistory, candidate, serverNow, generation, recovery, observedEnd,
-    cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, ...legacy } = jsonObject(input);
+    cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -131,7 +131,7 @@ function decode(input: unknown) {
       (controlPaused !== undefined && typeof controlPaused !== 'boolean') ||
       (boundarySuccessor != null && !isUuid(boundarySuccessor)) ||
       typeof serverNow !== 'string' || !Number.isFinite(Date.parse(serverNow))) throw new Error('Invalid Dreame history ledger');
-  return { ...run, preferred, dispatcher, pendingHistory, lastHistory, candidate, generation, observedEnd, serverNow,
+  return { ...run, preferred, dispatcher, pendingHistory, lastHistory, candidate, generation, observedEnd, serverNow, backupStopVerified: backupStopVerified === true,
     cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,
     recovery: recovery === null ? null : dreameEnvelope(recovery), checkpoint: dreameEnvelope(legacy.checkpoint) };
 }
@@ -163,7 +163,8 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     readiness: () => call(`run-readiness/${device}/${floor}`),
     project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean) {
       const active = run && !['complete', 'cancelled'].includes(run.state)
-        ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused } : null;
+        ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused,
+          ...(run.backupStopVerified ? { stopVerified: true } : {}) } : null;
       return call(`run-projection/${device}`, { run: active, regularPlansAvailable, regularPlansReady }, 1500);
     },
     pendingManual: () => call(`run-manual/${device}`),
@@ -182,7 +183,6 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     grant: (link: Link | null, expires = 0) => call(`run-lease/${device}`, link && { link, expires }),
     receipt: () => call(`run-stage/${device}/${floor}`),
     verify: async (run: string, hash: string) => jsonObject(await call(`run-proof/${device}/${run}/${hash}`, undefined, 13000)).verified === true,
-    stop: async (run: string, stage: number) => jsonObject(await call(`run-stop/${device}/${floor}/${run}/${stage}`, {}, 45000)).resolved === true,
     backupStop: (snapshot: Snapshot['snapshot'], selected: Plan, generation: string, authority: { permit: string; expires: number } | null) =>
       call(`run-backup-stop/${device}/${floor}`, { snapshot, ...selected, generation, authority }, 28000),
   };
@@ -203,8 +203,6 @@ export class DreameHistoryWorker {
   #last: string | null = null;
   #reviewed: string | null = null;
   #closedProbeAfter = 0;
-  #backupAttempt: string | null = null;
-  #backupVerified: string | null = null;
   #backupProbeAfter = 0;
   #extendedProtocol: { supported: boolean; until: number; device: string } | null = null;
   #work: Promise<unknown> | null = null;
@@ -241,7 +239,7 @@ export class DreameHistoryWorker {
     return { role: this.#role, state: this.#state, pending: this.#pending?.id ?? null, run: run && { id: run.runId,
       state: run.state, stage: run.stage, total: run.total, owner: run.owner, preferred: run.preferred,
       candidate: run.candidate, controlPaused: run.controlPaused, recoveryRecorded: run.recovery !== null,
-      backupStopVerified: this.#backupVerified === run.runId + ':' + run.stage,
+      backupStopVerified: run.backupStopVerified,
       completionRecorded: run.pendingHistory !== null || run.observedEnd !== null } };
   }
 
@@ -432,14 +430,8 @@ export class DreameHistoryWorker {
         if (this.#role !== 'executor') return;
         const selected = context.access.open(run.runId, run.checkpoint);
         if (run.state === 'cancel_review' && run.recovery !== null) {
-          if (run.dispatcher === context.node && await context.bridge.identity(run.runId) === selected.deviceProof &&
-              await context.bridge.stop(run.runId, run.stage).catch(() => false)) {
-            this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'stopped' });
-            this.#active = null;
-            return;
-          }
           this.#active = null;
-          if (run.dispatcher !== context.node && await this.#stopFromBackup(context, run, selected).catch(() => false)) return;
+          await this.#stopCancelledStage(context, run, selected).catch(() => {});
         }
         if (run.state === 'review' && run.recovery !== null && !run.pendingHistory && run.dispatcher === context.node) {
           const value = await context.bridge.receipt();
@@ -564,6 +556,10 @@ export class DreameHistoryWorker {
     }
     if ((action === 'pause' || action === 'resume' || action === 'stop') && this.#manualWaiting !== request) {
       const state = await context.api.dreameRunningControl(device, 'enqueue', request, action);
+      if (action === 'stop' && (state === 'queued' || state === 'claimed')) {
+        await context.bridge.decideManual(request, null, 'accepted');
+        return;
+      }
       if (state === 'queued' || state === 'claimed') return;
       if (state !== 'idle') {
         const outcome = state === 'verified' ? 'verified' : state === 'unknown' ? (action === 'stop' ? 'stopUnconfirmed' : 'unknown') : null;
@@ -623,7 +619,8 @@ export class DreameHistoryWorker {
       return;
     }
     const canExecuteExtended = status.regularPlans === true && await this.#supportsExtendedPlans(context);
-    const event = canExecuteExtended ? 'regular-plan-v1' : status.regularRooms === true ? 'regular-rooms-v1' : undefined;
+    const event = canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
+      status.regularRooms === true ? 'regular-rooms-v1' : undefined;
     await this.#rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
     this.#health = { engine, until: performance.now() + 6500 };
     const run = this.#run;
@@ -740,38 +737,44 @@ export class DreameHistoryWorker {
     this.#run = await this.#rpc(context, { ...move, ...output, operation: 'cleanup_done', permit: permitted.cleanupPermit });
   }
 
-  async #stopFromBackup(context: Context, run: Run, selected: Plan) {
-    const attempt = run.runId + ':' + run.stage;
-    if (!run.recovery || this.#backupAttempt === attempt || this.#closed || performance.now() < this.#backupProbeAfter) return false;
-    if (Date.parse(run.leaseUntil) > Date.parse(run.serverNow)) return false;
-    this.#backupProbeAfter = performance.now() + 5000;
+  async #stopCancelledStage(context: Context, run: Run, selected: Plan) {
+    if (!run.recovery || run.backupStopVerified || this.#closed || performance.now() < this.#backupProbeAfter) return;
+    this.#backupProbeAfter = performance.now() + 2500;
     const status = jsonObject(await context.bridge.readiness());
-    if (status.backupStop !== true || !isUuid(status.engine)) return false;
-    if (!await context.api.dreameRegularRoomsAvailable(context.access.scope.device)) return false;
+    if (status.stopDispatch !== 2 || !isUuid(status.engine)) return;
     const generation = status.engine;
+    const device = context.access.scope.device;
+    const fence = dreameRunFence(run);
     const recovery = context.access.openRecovery(run.runId, run.stage, run.recovery);
     const observed = jsonObject(await context.bridge.backupStop(recovery.snapshot, selected, generation, null));
-    if (observed.state !== 'eligible' || this.#closed) return false;
+    if (this.#closed) return;
+    if (observed.state === 'idle') {
+      await context.api.dreameStopDispatch(device, fence, generation, 'observe_idle');
+      return;
+    }
+    if (observed.state !== 'eligible') return;
+    const reservation = await context.api.dreameStopDispatch(device, fence, generation, 'reserve');
+    if (reservation === null || this.#closed) return;
+    const { permit, stage } = jsonObject(reservation);
+    if (!isUuid(permit) || stage !== run.stage) return;
     const started = performance.now();
-    const raw = await context.api.dreameBackupStop(context.access.scope.device, dreameRunFence(run), generation, 'take');
-    if (raw === null) return false;
-    const { permit, stage, expiresAt, serverNow } = jsonObject(raw);
-    if (!isUuid(permit) || stage !== run.stage || typeof expiresAt !== 'string' || typeof serverNow !== 'string') return false;
+    const raw = await context.api.dreameStopDispatch(device, fence, generation, 'commit', permit);
+    if (raw === null) return;
+    const { permit: committed, stage: committedStage, expiresAt, serverNow } = jsonObject(raw);
+    if (committed !== permit || committedStage !== stage || typeof expiresAt !== 'string' || typeof serverNow !== 'string') return;
     const budget = Math.floor(Date.parse(expiresAt) - Date.parse(serverNow) - (performance.now() - started) - 1000);
-    this.#backupAttempt = attempt;
-    if (budget < 1500 || budget > 24000 || !Number.isFinite(budget) || this.#closed) return false;
+    if (budget < 1500 || budget > 24000 || !Number.isFinite(budget) || this.#closed) return;
     const result = jsonObject(await context.bridge.backupStop(recovery.snapshot, selected, generation, { permit, expires: Date.now() + budget }));
-    if (result.state !== 'verified') return false;
-    if (await context.api.dreameBackupStop(context.access.scope.device, dreameRunFence(run), generation, 'finish', permit) !== true)
-      return false;
-    this.#backupVerified = attempt;
-    return true;
+    if (result.state === 'verified' || result.state === 'idle')
+      await context.api.dreameStopDispatch(device, fence, generation, 'finish', permit);
+    else if (result.state === 'targetUnconfirmed')
+      await context.api.dreameStopDispatch(device, fence, generation, 'release_unsent', permit);
   }
 
   async #read(context: Context) {
     const found = await this.#rpc(context, { operation: 'read', event: 'control-state-v1' });
     const previous = this.#run?.runId ?? this.#last;
-    this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous }) : null);
+    this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous, event: 'control-state-v1' }) : null);
     if (context.bridge.project) {
       const regularPlansAvailable = await this.#supportsExtendedPlans(context);
       const ready = regularPlansAvailable && await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid, () => false);

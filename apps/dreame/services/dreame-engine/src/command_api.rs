@@ -6,6 +6,7 @@ use axum::http::StatusCode;
 use dreame::Robot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -48,22 +49,31 @@ pub(super) async fn issue(
         return Err(StatusCode::FORBIDDEN);
     }
     if let commands::Request::CoordinatedClean { floor, plan } = &input.command {
-        if !coordinated || input.interrupt || !plan.extended() || plan.execution_stages().is_none()
-            || plan.id() != input.id || timestamp().abs_diff(input.issued_at) > 15_000
+        if input.interrupt || !plan.extended() || plan.execution_stages().is_none() || plan.id() != input.id
         {
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
         let floor = floor.0.to_string();
+        let payload = json!({"floor": floor, "plan": plan});
+        let payload_proof = format!("{:x}", Sha256::digest(payload.to_string().as_bytes()));
+        {
+            let live = app.live.read().unwrap();
+            if live.selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT); }
+        }
+        if let Some(entry) = app.journal.get(input.id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? {
+            return prior_submission(input.device_id, input.id, &payload_proof, entry);
+        }
+        if !coordinated || timestamp().abs_diff(input.issued_at) > 15_000 {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
         {
             let live = app.live.read().unwrap();
             if live.selected_device() != Some(input.device_id) || live.snapshot["activeMap"] != floor
-                || live.snapshot["connection"] != "online" || live.snapshot["workActive"] != false
-            {
+                || live.snapshot["connection"] != "online" || live.snapshot["workActive"] != false {
                 return Err(StatusCode::CONFLICT);
             }
         }
-        let payload = json!({"floor": floor, "plan": plan});
-        let task = tokio::spawn(submit_coordinated(app.clone(), input.device_id, input.id, input.issued_at, payload));
+        let task = tokio::spawn(submit_coordinated(app.clone(), input.device_id, input.id, input.issued_at, payload, payload_proof));
         return task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if pause_or_resume && in_shortcut && !coordinated {
@@ -115,10 +125,25 @@ pub(super) async fn issue(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
-async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, payload: Value) -> Api<Receipt> {
+fn prior_submission(device: Uuid, id: Uuid, payload_proof: &str, entry: journal::Entry) -> Api<Receipt> {
+    if entry.device_id != device || entry.kind.as_deref() != Some("coordinatedClean")
+        || entry.payload_proof.as_deref() != Some(payload_proof) || entry.rejected {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(Json(Receipt { id, status: entry.outcome.unwrap_or(commands::Outcome::Unknown) }))
+}
+
+async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, payload: Value, payload_proof: String) -> Api<Receipt> {
     let mut entry = journal::Entry { device_id: device, kind: Some("coordinatedClean".into()), issued_at,
-        dispatched: Some(true), ..Default::default() };
-    app.journal.reserve(id, &entry).map_err(|_| StatusCode::CONFLICT)?;
+        dispatched: Some(true), payload_proof: Some(payload_proof.clone()), ..Default::default() };
+    match app.journal.reserve(id, &entry) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = app.journal.get(id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?.ok_or(StatusCode::CONFLICT)?;
+            return prior_submission(device, id, &payload_proof, existing);
+        }
+        Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
     let outcome = match app.manual_control.request_with_payload(device, id, Some("submit"), Some(payload)).await {
         Ok(crate::manual_control::DecisionResult::Controlled(status @ (commands::Outcome::Submitted | commands::Outcome::Unknown))) => Ok(status),
         Err(StatusCode::SERVICE_UNAVAILABLE) => Ok(commands::Outcome::Unknown),
