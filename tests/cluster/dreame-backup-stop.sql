@@ -18,6 +18,7 @@ declare
     step jsonb;
     stage_permit uuid;
     stop_permit uuid;
+    prior_stop_permit uuid;
 begin
     insert into auth.users(id) values(owner_id),(controller_id),(original_id),(backup_id);
     insert into homehub_private.homes(id) values(h);
@@ -87,6 +88,56 @@ begin
     step := public.homehub_dreame_history_run_v2(h,1,device,job,'read',null,null,null,null,null,null,'control-state-v2',null,null);
     perform test.check(step->'backupStopVerified'='true'::jsonb and step->>'state'='cancel_review' and step->>'stage'='0',
         'verified stop does not advance the stage or discard pending cleanup');
+    reset role;
+    update homehub_private.dreame_stage_recovery set stop_verified_at=null,stop_until=clock_timestamp()-interval '1 second' where run_id=job;
+    set local role authenticated;
+    perform test.actor(backup_id::text);
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,null,'reserve') is null,
+        'expired legacy permits might have sent and cannot be replaced');
+    reset role;
+    update homehub_private.dreame_stage_recovery set stop_permit=null,stop_node=null,stop_until=null where run_id=job;
+    set local role authenticated;
+    perform test.actor(backup_id::text);
+    step := public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,null,'reserve');
+    prior_stop_permit := (step->>'permit')::uuid;
+    perform test.check(prior_stop_permit is not null,'Stop can be reserved without dispatch authority');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,prior_stop_permit,'finish') is null,
+        'an unsent reservation cannot report a physical receipt');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,null,'reserve') is null,
+        'a live Stop reservation cannot be replaced');
+    reset role;
+    update homehub_private.dreame_stage_recovery set stop_until=clock_timestamp()-interval '1 second' where run_id=job;
+    set local role authenticated;
+    perform test.actor(backup_id::text);
+    step := public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,null,'reserve');
+    stop_permit := (step->>'permit')::uuid;
+    perform test.check(stop_permit is not null and stop_permit<>prior_stop_permit,'a lost reservation can be replaced after expiry');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,prior_stop_permit,'commit') is null,
+        'an expired reservation cannot be committed by the old worker');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,gen_random_uuid(),stop_permit,'commit') is null,
+        'a restarted engine cannot commit its earlier reservation');
+    step := public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,stop_permit,'commit');
+    perform test.check((step->>'permit')::uuid=stop_permit,'exact attempt is committed');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,stop_permit,'commit') is null,
+        'a lost commit response cannot cause a second dispatch');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,null,'observe_idle') is null,
+        'idle reconciliation waits for the committed write window to close');
+    reset role;
+    update homehub_private.dreame_stage_recovery set stop_until=clock_timestamp()-interval '1 second' where run_id=job;
+    set local role authenticated;
+    perform test.actor(original_id::text);
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,original_engine,null,'reserve') is null,
+        'even a returning original executor cannot replace a committed Stop');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,original_engine,null,'observe_idle')='true'::jsonb,
+        'a different authorized executor can record fresh idle evidence');
+    perform test.actor(backup_id::text);
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,job,2,4,backup_engine,stop_permit,'finish')='true'::jsonb,
+        'a matching late receipt remains idempotent');
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'read',null,null,null,null,null,null,'control-state-v1',null,null);
+    perform test.check(step->'backupStopVerified'='true'::jsonb and step->>'state'='cancel_review',
+        'all computers can read the recorded idle proof while map recovery is pending');
+    perform test.check(not has_function_privilege('anon','public.homehub_dreame_stop_dispatch(uuid,integer,uuid,uuid,bigint,bigint,uuid,uuid,text)','execute'),
+        'anonymous actors cannot access the new Stop protocol');
     perform test.check(not has_function_privilege('anon','public.homehub_dreame_backup_stop(uuid,integer,uuid,uuid,bigint,bigint,uuid,uuid,text)','execute'),
         'anonymous actors cannot access backup stop');
 end;

@@ -337,6 +337,7 @@ export function App() {
     const show = (receipt: Receipt) => {
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
         data.kind === 'coordinatedClean' && receipt.status === 'submitted' ? 'coordinatedQueued' :
+        stop && receipt.status === 'accepted' ? 'coordinatedStopAccepted' :
         data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
         data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
       return receipt;
@@ -433,11 +434,13 @@ export function App() {
     scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
   }) : undefined;
-  const supportsCoordination = !demo && snapshot.coordinationArmed === true && snapshot.coordinatedPlansAvailable === true && !geniusActive &&
-    (independent || snapshot.deviceSettings?.customizedCleaning === false && (scope !== 'rooms' || passes !== 0));
-  const useCoordination = supportsCoordination && (!coordinationFresh || snapshot.coordinatedPlansReady === true);
+  const armed = !demo && snapshot.coordinationArmed === true;
+  const nativeProfile = !independent && (geniusActive || snapshot.deviceSettings?.customizedCleaning === true ||
+    scope === 'rooms' && passes === 0);
+  const useCoordination = armed && !nativeProfile;
   const coordinatedCommand: Command | undefined = useCoordination && snapshot.mode && mapId && revision &&
-    coordinationFresh && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false
+    snapshot.coordinatedPlansAvailable === true && snapshot.coordinatedPlansReady === true &&
+    coordinationFresh && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
     ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
       sweepPasses: independent ? sweepPasses : (passes || 1) as 1 | 2 | 3,
       mopPasses: independent ? mopPasses : (passes || 1) as 1 | 2 | 3,
@@ -526,9 +529,11 @@ export function App() {
       <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
     </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
   </div>;
-  const coordinationNotice = supportsCoordination && !jobAction && !sharedRun &&
-    (!coordinationFresh ? 'coordinatedStatusStale' :
-      !useCoordination ? independent && !directPassCommand ? 'coordinatedWaitingExecutor' : 'coordinatedDirectFallback' : null);
+  const coordinationNotice = armed && !jobAction && !sharedRun &&
+    (nativeProfile ? 'nativeProfileExecution' :
+      !coordinationFresh ? 'coordinatedStatusStale' :
+      snapshot.coordinatedPlansAvailable !== true || snapshot.coordinatedPlansReady !== true ? 'coordinatedWaitingExecutor' :
+      snapshot.deviceSettings?.customizedCleaning !== false || geniusActive ? 'coordinatedSettingsUnavailable' : null);
   const actions = <div className="action-group">
     {coordinationNotice && <p className="info-copy" role="status">{t(coordinationNotice)}</p>}
     <button className="primary-button" disabled={linked ? (jobAction ? jobDisabled : disabled) || !canStart : !available}
@@ -632,7 +637,8 @@ export function App() {
         {snapshot.exclusionBusy && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && <div className="map-warning" data-note="true" role="status">
           {t(!coordinationFresh ? 'coordinatedStatusStale' :
-            sharedRun.state === 'cancel_review' ? 'coordinatedStopping' : sharedRun.state === 'review' ? 'coordinatedReview' :
+            sharedRun.state === 'cancel_review' ? sharedRun.stopVerified ? 'coordinatedStopVerified' : 'coordinatedStopping' :
+            sharedRun.state === 'review' ? 'coordinatedReview' :
             phase === 'paused' || sharedRun.state === 'ready' && sharedRun.controlPaused ? 'coordinatedPaused' :
             sharedRun.state === 'ready' ? 'coordinatedQueued' : 'coordinatedExecuting')} · {sharedRun.stage + 1}/{sharedRun.total}
         </div>}

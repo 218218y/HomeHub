@@ -186,7 +186,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   coordinatedPlansReady: optional(boolean),
   coordinationUpdatedAt: optional(timestamp),
   sharedRun: optional(nullable(checked(shape({ id: nonempty, state: choice('ready', 'dispatching', 'review', 'cancel_review'),
-    stage: integer, total: integer, controlPaused: boolean }), run => run.stage >= 0 && run.stage < run.total && run.total <= 8))),
+    stage: integer, total: integer, controlPaused: boolean, stopVerified: optional(boolean) }), run => run.stage >= 0 && run.stage < run.total && run.total <= 8))),
   station: list(station), stationAfterCancel: optional(list(station)), workActive: optional(boolean), canCancel: optional(boolean),
   cleaningJob: optional(boolean), cleaningScope: maybeNull(choice('all', 'rooms', 'zone')), stationStatus: optional(string),
   supplies: optional(list(shape({ name: string, state: string }))), deviceSettings: optional(settings),
