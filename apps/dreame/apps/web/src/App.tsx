@@ -663,6 +663,8 @@ export function App() {
           {t(!coordinationFresh ? 'coordinatedStatusStale' :
             sharedRun.state === 'cancel_review' ? sharedRun.stopVerified ? 'coordinatedStopVerified' :
               sharedRun.stopUnconfirmed ? 'coordinatedStopUnconfirmed' : 'coordinatedStopping' :
+            sharedRun.stationPending ? 'coordinatedStationPending' :
+            sharedRun.startUnconfirmed ? 'coordinatedStartUnconfirmed' :
             sharedRun.state === 'review' ? 'coordinatedReview' :
             phase === 'paused' || sharedRun.state === 'ready' && sharedRun.controlPaused ? 'coordinatedPaused' :
             sharedRun.state === 'ready' ? 'coordinatedQueued' : 'coordinatedExecuting')} · {sharedRun.stage + 1}/{sharedRun.total}

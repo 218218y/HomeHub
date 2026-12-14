@@ -727,6 +727,7 @@ async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recover
         check_lease(app, device, restore_link.as_ref())?;
         receipt["link"] = json!(link);
         receipt["evidence"] = json!(record.history_evidence);
+        add_station_receipt(record, &mut receipt);
     }
     durable_json(&dir(&app.data_dir), &format!("{device}.last.json"), &receipt)?;
     fs::remove_file(path(&app.data_dir, device))?;
@@ -946,6 +947,7 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?.settle(command_id, proof)?;
         record.history_evidence = event;
         record.station_service_pending = needs_empty;
+        record.dust_service = needs_empty.then_some(dust);
         record.updated = timestamp();
         persist(app, device, record)?;
         if needs_empty {
@@ -1228,12 +1230,20 @@ pub(super) async fn grant_coordinated(
     Ok(Json(json!({"granted": true})))
 }
 
+fn add_station_receipt(record: &Recovery, result: &mut Value) {
+    if let (Some(event), Some(dust)) = (&record.history_evidence, record.dust_service) {
+        result["stationCleaningEnd"] = json!(event);
+        result["stationVerified"] = json!(dust == DustService::Complete);
+    }
+}
+
 fn coordinated_receipt(app: &Bridge, device: Uuid, floor: i64) -> anyhow::Result<Value> {
     if let Some(record) = load(&app.data_dir, device)? {
         if record.floor == floor && record.coordinated.is_some() {
             let observed_end = record.history_evidence.as_deref().filter(|_| !record.station_service_pending);
             let mut result = json!({"phase": record.phase, "link": record.coordinated,
                 "observedEnd": observed_end, "stationServicePending": record.station_service_pending, "updated": record.updated});
+            add_station_receipt(&record, &mut result);
             if let Some(witness) = &record.stage_witness { result["stageWitness"] = json!(witness); }
             if record.shared_intent && !record.intent_acknowledged && record.phase != "recovery"
                 && let Some(intent) = record.progress.as_ref().and_then(|progress| progress.intent.as_ref()) {
@@ -1638,6 +1648,39 @@ pub(super) struct ObserveStage {
     witness: StageWitness,
 }
 
+fn observed_dust_cycle(state: DustService, observation: &commands::SequenceObservation) -> Option<DustService> {
+    if observation.scope.is_some() || !matches!(observation.phase, "docked" | "stationBusy") {
+        return None;
+    }
+    match observation.dust {
+        Some(AutoEmptyStatus::Active) => Some(DustService::Emptying),
+        Some(AutoEmptyStatus::Idle) if observation.phase == "docked" && observation.idle =>
+            Some(state.observe(observation.dust)),
+        _ => None,
+    }
+}
+
+async fn observe_station_cycle(robot: &Robot, mut observation: commands::SequenceObservation) -> bool {
+    // A reader may witness a cycle in progress. A gap, missing telemetry, or a
+    // post-restart Idle report cannot establish that the dust bin was emptied.
+    let mut state = DustService::Waiting;
+    if observation.dust != Some(AutoEmptyStatus::Active) { return false; }
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            match observed_dust_cycle(state, &observation) {
+                Some(DustService::Complete) => return true,
+                Some(DustService::Emptying) => state = DustService::Emptying,
+                _ => return false,
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            match tokio::time::timeout(Duration::from_secs(3), commands::sequence_observation(robot, true)).await {
+                Ok(Ok(next)) => observation = next,
+                _ => return false,
+            }
+        }
+    }).await.unwrap_or(false)
+}
+
 /// A successor never needs a motion or map-write permit to make this observation.
 pub(super) async fn observe_coordinated_stage(
     State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<ObserveStage>,
@@ -1663,33 +1706,41 @@ pub(super) async fn observe_coordinated_stage(
         || snapshot_proof(intent).map_err(|_| StatusCode::BAD_REQUEST)? != witness.intent_proof
     { return Err(StatusCode::CONFLICT); }
     let scope = input.plan.target();
-    let (map, telemetry) = tokio::try_join!(current(&robot, floor), commands::sequence_observation(&robot, false))
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let needs_station = mode == StageMode::Sweep && stages.get(link.stage + 1)
+        .is_some_and(|(next, _)| matches!(next, StageMode::Mop | StageMode::Both))
+        && robot.has(Feature::AutoEmptyBase) != Some(false);
+    let map = current(&robot, floor).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
     let expected = if input.snapshot.added.is_some() { Position::Temporary } else { Position::Original };
     if recovery_position(&map, floor, &input.snapshot).map_err(|_| StatusCode::BAD_GATEWAY)? != expected {
         return Ok(Json(json!({"state":"mapConflict"})));
     }
+    let telemetry = tokio::time::timeout(Duration::from_secs(3),
+        commands::sequence_observation(&robot, witness.station_required))
+        .await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?;
     if matches!(telemetry.phase, "cleaning" | "paused") && telemetry.scope == Some(scope.scope()) {
         let matches = tokio::time::timeout(Duration::from_secs(8), observed_stage(&robot, floor, scope, mode))
             .await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?;
         if !same_device() { return Err(StatusCode::CONFLICT); }
         return Ok(Json(json!({"state": if matches { "active" } else { "unconfirmed" }})));
     }
-    let needs_station = mode == StageMode::Sweep && stages.get(link.stage + 1)
-        .is_some_and(|(next, _)| matches!(next, StageMode::Mop | StageMode::Both))
-        && robot.has(Feature::AutoEmptyBase) != Some(false);
-    if witness.station_required || needs_station {
+    if !witness.station_required && needs_station {
+        // The initiating engine did not attest to a known auto-empty station.
         return Ok(Json(json!({"state":"stationRequired"})));
     }
-    if !matches!(telemetry.phase, "idle" | "docked" | "stationBusy")
-        || !matches!(tokio::time::timeout(Duration::from_secs(5), commands::recovered_map_observation(&robot)).await, Ok(Ok(_))) {
+    if !matches!(telemetry.phase, "idle" | "docked" | "stationBusy") || telemetry.scope.is_some() {
+        return Ok(Json(json!({"state":"unconfirmed"})));
+    }
+    let station_verified = witness.station_required && observe_station_cycle(&robot, telemetry).await;
+    if !witness.station_required &&
+        !matches!(tokio::time::timeout(Duration::from_secs(5), commands::recovered_map_observation(&robot)).await, Ok(Ok(_))) {
         return Ok(Json(json!({"state":"unconfirmed"})));
     }
     let event = crate::history_api::recovery_completion_proof(&robot, link.run,
-        |jobs| recovery_history_match(jobs, intent, witness, scope.history_status(), now_secs))
+        |jobs| recovery_history_match(jobs, intent, witness, scope.history_status(), (timestamp() / 1000) as i64))
         .await.map_err(|_| StatusCode::BAD_GATEWAY)?;
     if !same_device() { return Err(StatusCode::CONFLICT); }
     Ok(Json(match event {
+        Some(event) if witness.station_required => json!({"state":"stationRequired","event":event,"stationVerified":station_verified}),
         Some(event) => json!({"state":"completed","event":event}),
         None => json!({"state":"unconfirmed"}),
     }))
@@ -1717,6 +1768,10 @@ pub(super) struct SharedRun {
     stop_verified: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stop_unconfirmed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    start_unconfirmed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    station_pending: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     durable_control: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2048,6 +2103,21 @@ mod tests {
     }
 
     #[test]
+    fn successor_requires_fresh_station_activity_before_accepting_idle() {
+        let observation = |phase, idle, scope, dust| commands::SequenceObservation { phase, idle, scope, dust };
+        let idle = observation("docked", true, None, Some(AutoEmptyStatus::Idle));
+        let active = observation("stationBusy", false, None, Some(AutoEmptyStatus::Active));
+        assert_eq!(observed_dust_cycle(DustService::Waiting, &idle), Some(DustService::Waiting));
+        let state = observed_dust_cycle(DustService::Waiting, &active).unwrap();
+        assert_eq!(state, DustService::Emptying);
+        assert_eq!(observed_dust_cycle(state, &idle), Some(DustService::Complete));
+        assert_eq!(observed_dust_cycle(state, &observation("docked", true, None, None)), None);
+        assert_eq!(observed_dust_cycle(state, &observation("docked", true, None, Some(AutoEmptyStatus::NotPerformed))), None);
+        assert_eq!(observed_dust_cycle(state, &observation("docked", true, Some("rooms"), Some(AutoEmptyStatus::Idle))), None);
+        assert_eq!(observed_dust_cycle(state, &observation("idle", true, None, Some(AutoEmptyStatus::Idle))), None);
+    }
+
+    #[test]
     fn recovery_digest_removes_only_the_single_owned_rectangle() {
         let original = json!({"rect": [[1,2,3,4]], "line": [[5,6,7,8]], "mop": []});
         let added = [10,20,30,40];
@@ -2187,9 +2257,16 @@ mod tests {
         let evidence = "a".repeat(64);
         record.history_evidence = Some(evidence.clone());
         record.station_service_pending = true;
+        record.dust_service = Some(DustService::Waiting);
         durable_json(&dir(&path), &format!("{device}.json"), &record).unwrap();
         assert_eq!(load(&path, device).unwrap().unwrap().history_evidence.as_deref(), Some(evidence.as_str()));
-        assert!(coordinated_receipt(&app, device, record.floor).unwrap()["observedEnd"].is_null());
+        let pending = coordinated_receipt(&app, device, record.floor).unwrap();
+        assert!(pending["observedEnd"].is_null());
+        assert_eq!(pending["stationCleaningEnd"], evidence);
+        assert_eq!(pending["stationVerified"], false);
+        record.dust_service = Some(DustService::Complete);
+        durable_json(&dir(&path), &format!("{device}.json"), &record).unwrap();
+        assert_eq!(coordinated_receipt(&app, device, record.floor).unwrap()["stationVerified"], true);
         record.station_service_pending = false;
         durable_json(&dir(&path), &format!("{device}.json"), &record).unwrap();
         assert_eq!(coordinated_receipt(&app, device, record.floor).unwrap()["observedEnd"], evidence);

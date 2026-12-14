@@ -1309,7 +1309,7 @@ test('a controller can request pause during review and another session sees the 
   const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
   const run = 'd06e1749-fb23-49e5-ac77-2cb748bf0d75';
   const sharedRun: NonNullable<typeof emptySnapshot.sharedRun> = {
-    id: run, state: 'review', stage: 0, total: 2, controlPaused: false, durableControl: true,
+    id: run, state: 'review', stage: 0, total: 2, controlPaused: false, durableControl: true, stationPending: true,
   };
   const sent: unknown[] = [];
   await page.addInitScript(() => {
@@ -1325,6 +1325,7 @@ test('a controller can request pause during review and another session sees the 
     return route.fulfill({ json: { id, status: 'accepted' } });
   });
   await page.goto('/');
+  await expect(page.getByText('הניקוי הסתיים. ממתין לאימות ריקון האבק לפני הסבב הבא.')).toBeVisible();
   await page.getByRole('button', { name: 'השהה ניקיון', exact: true }).first().click();
   await expect(page.getByText('הבקשה נשמרה ביומן הריצות.')).toBeVisible();
   expect(sent).toEqual([{ kind: 'coordinatedPause', run }]);
@@ -1337,4 +1338,9 @@ test('a controller can request pause during review and another session sees the 
   await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).first().click();
   await expect(page.getByText('בקשת העצירה נשמרה ביומן. ממתינים לאימות שהשואב הפסיק לנקות.')).toBeVisible();
   expect(sent[2]).toEqual({ kind: 'coordinatedStop', run });
+  sharedRun.stationPending = false;
+  sharedRun.startUnconfirmed = true;
+  await page.reload();
+  await expect(page.getByText('טרם זוהה ניקוי ששייך לשלב הזה. אפשר עדיין לבקש עצירה.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'עצירה וביטול', exact: true }).first()).toBeEnabled();
 });

@@ -43,6 +43,11 @@ begin
     perform test.check(public.homehub_dreame_stage_observation(h,1,device,job,2,3,attempt,original_engine::text,digest,envelope,false,null)='true'::jsonb,
         'the still-authorized dispatcher records its matched active target');
     reset role;
+    update homehub_private.dreame_stage_recovery set stage_station_required=true where run_id=job;
+    set local role authenticated;
+    perform test.check(public.homehub_dreame_station_progress(h,1,device,job,2,3,attempt,original_engine::text,digest,event,false),
+        'the original dispatcher can commit cleaning evidence before emptying the bin');
+    reset role;
     update homehub_private.dreame_lan_runs set lease_until=clock_timestamp()-interval '1 second' where run_id=job;
     set local role authenticated;
     perform test.actor(successor_user::text);
@@ -51,12 +56,36 @@ begin
     perform test.check(v->>'state'='review' and v->'permit'='null'::jsonb,'claim for review confers no Start permit');
     perform test.check(public.homehub_dreame_stage_observation(h,1,device,job,3,4,attempt,successor_engine::text,digest,null,null,event) is null,
         'the original write window must expire before accepting completion');
+    perform test.check(not public.homehub_dreame_station_progress(h,1,device,job,3,4,attempt,successor_engine::text,digest,event,true),
+        'station verification waits for the same original write window');
     reset role;
     update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second',stage_station_required=true where run_id=job;
     set local role authenticated;
     perform test.actor(successor_user::text);
     perform test.check(public.homehub_dreame_stage_observation(h,1,device,job,3,4,attempt,successor_engine::text,digest,null,null,event) is null,
         'cleaning evidence does not waive required station service');
+    v := public.homehub_dreame_history_run_v2(h,1,device,job,'read',null,null,null,null,null,null,'station-progress-v1',null,null);
+    perform test.check(v->>'stationCleaningEnd'=event and v->>'stationVerified'='false' and v->'observedEnd'='null'::jsonb,
+        'the successor can see the durable cleaning proof but cannot advance');
+    v := public.homehub_dreame_history_run_v2(h,1,device,job,'read',null,null,null,null,null,null,'control-intent-v1',null,null);
+    perform test.check(not (v ? 'stationProgressProtocol'), 'legacy readers keep the original contract');
+    perform test.check(not public.homehub_dreame_station_progress(h,1,device,job,3,4,attempt,successor_engine::text,digest,repeat('c',64),true),
+        'a different event cannot satisfy the station obligation');
+    perform test.check(not public.homehub_dreame_station_progress(h,1,device,job,3,4,attempt,original_engine::text,digest,event,true),
+        'an obsolete generation cannot verify the station');
+    perform test.actor(original_user::text);
+    perform test.check(not public.homehub_dreame_station_progress(h,1,device,job,3,4,attempt,successor_engine::text,digest,event,true),
+        'the former dispatcher cannot act on behalf of the current executor');
+    begin
+        perform public.homehub_dreame_observe_late_completion(h,1,device,job,3,4,attempt,event);
+        raise exception 'legacy completion bypassed station verification';
+    exception when check_violation then null; end;
+    perform test.actor(successor_user::text);
+    perform test.check(public.homehub_dreame_station_progress(h,1,device,job,3,4,attempt,successor_engine::text,digest,event,true),
+        'the successor submits independently verified station evidence');
+    v := public.homehub_dreame_history_run_v2(h,1,device,job,'read',null,null,null,null,null,null,'station-progress-v1',null,null);
+    perform test.check(v->>'stationVerified'='true' and v->>'observedEnd'=event and v->>'state'='review' and v->>'stage'='0',
+        'station verification unlocks cleanup while leaving the stage unchanged');
     reset role;
     update homehub_private.dreame_stage_recovery set stage_station_required=false where run_id=job;
     set local role authenticated;
@@ -71,8 +100,12 @@ begin
     perform public.homehub_dreame_history_run_v2(h,1,device,job,'cancel',3,4,null,null,null,null,null,null,null);
     perform test.check(public.homehub_dreame_stage_observation(h,1,device,job,3,5,attempt,successor_engine::text,digest,null,null,event) is null,
         'Stop always prevents advancement');
+    perform test.check(not public.homehub_dreame_station_progress(h,1,device,job,3,5,attempt,successor_engine::text,digest,event,true),
+        'a station observation cannot override Stop');
     perform test.check(not has_function_privilege('anon','public.homehub_dreame_stage_observation(uuid,integer,uuid,uuid,bigint,bigint,uuid,text,text,jsonb,boolean,text)','execute'),
         'anonymous actors cannot submit witnesses');
+    perform test.check(not has_function_privilege('anon','public.homehub_dreame_station_progress(uuid,integer,uuid,uuid,bigint,bigint,uuid,text,text,text,boolean)','execute'),
+        'anonymous actors cannot submit station evidence');
 end;
 $$;
 rollback;

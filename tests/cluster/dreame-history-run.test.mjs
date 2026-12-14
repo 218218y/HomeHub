@@ -16,7 +16,7 @@ const plan = {
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
 async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
-  loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false } = {}) {
+  loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false, station = false } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
@@ -33,11 +33,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   let backupVerified = false;
   let extendedExecutor = null;
   let extendedReady = false;
+  let stationCycleObserved = false;
   const state = (withPermit = false) => ({
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
     ...(sharedStageIntent ? { controlIntentProtocol: 1, stageIntentProtocol: 1 } : {}),
     ...(observeSuccessor ? { stageObservationProtocol: 1 } : {}),
+    ...(station ? { stationProgressProtocol: 1 } : {}),
   });
   const makeNode = async role => {
     const node = randomUUID();
@@ -75,6 +77,20 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         assert.equal(row.state, 'review');
         assert.ok(history.has(observation.endEvent));
         row.observedEnd = observation.endEvent;
+      }
+      return true;
+    },
+    async dreameStationProgress(id, fence, permit, generation, digest, event, verified) {
+      assert.equal(id, device);
+      assert.deepEqual([fence.runId, fence.epoch, fence.version, permit, generation, digest],
+        [row.runId, row.epoch, row.version, row.permit, engine, row.stageIntentDigest]);
+      assert.equal(node, row.owner);
+      assert.ok(history.has(event));
+      row.stationCleaningEnd = event;
+      if (verified) {
+        assert.equal(stationCycleObserved, true);
+        row.stationVerified = true;
+        row.observedEnd = event;
       }
       return true;
     },
@@ -152,6 +168,8 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           row.stageIntent = null;
           row.stageIntentDigest = null;
           row.stageWitness = null;
+          row.stationCleaningEnd = null;
+          row.stationVerified = false;
           begins.push({ node, stage: row.stage });
           break;
         case 'checkpoint':
@@ -257,7 +275,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           assert.equal(intentProof, row.stageIntentDigest);
           assert.equal(local.stageIntentProof, intentProof);
           motion.push({ node, stage: link.stage });
-          const stageWitness = { intentProof, seenAtSecs: Math.floor(Date.now() / 1000), stationRequired: false };
+          const stageWitness = { intentProof, seenAtSecs: Math.floor(Date.now() / 1000), stationRequired: station && link.stage === 0 };
           local = { link, phase: 'running', ...(observeSuccessor ? { stageWitness } : {}) };
         }
       },
@@ -289,6 +307,9 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         assert.equal(intent.commandId, row.permit);
         assert.equal(witness.intentProof, row.stageIntentDigest);
         const event = [...history].find(candidate => candidate !== row.lastHistory);
+        if (station && witness.stationRequired && event) {
+          return { state: 'stationRequired', event, stationVerified: stationCycleObserved };
+        }
         return event ? { state: 'completed', event } : { state: 'unconfirmed' };
       },
       async cleanup(snapshot, permit, expires) {
@@ -310,6 +331,8 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       close: async () => { ready.delete(node); await worker.close(); },
       finish(event) { history.add(event); local = { ...local, phase: 'completed', evidence: event }; },
       finishWithoutRestore(event) { history.add(event); local = { ...local, phase: 'recovery', observedEnd: event }; },
+      finishSweep(event) { history.add(event); local = { ...local, stationCleaningEnd: event, stationVerified: false }; },
+      observeStationCycle() { stationCycleObserved = true; },
       async fromDashboard(saved) {
         pendingBrowser = { request: saved.id, floor: scope.floor, action: 'submit', plan: saved };
         const outcome = new Promise(resolve => { decideBrowser = resolve; });
@@ -430,6 +453,35 @@ test('a successor follows the exact witnessed stage and only starts the next ste
   await backup.close();
   expire();
   await ticks(successor, 13);
+  assert.deepEqual(motion, [{ node: original.node, stage: 0 }, { node: successor.node, stage: 1 }]);
+});
+
+test('a successor waits for a witnessed dust-emptying cycle after sweeping, then starts only the mop stage', async t => {
+  const { makeNode, motion, cleanups, expire } = await scenario(t,
+    { sharedStageIntent: true, observeSuccessor: true, station: true, canRestore: true });
+  const controller = await makeNode('controller');
+  const original = await makeNode('executor');
+  const backup = await makeNode('executor');
+  const successor = await makeNode('executor');
+  await controller.worker.command(controller.context, 'start', plan.id, original.node);
+  await ticks(original, 10);
+  original.finishSweep('a'.repeat(64));
+  await ticks(original, 3);
+  assert.equal(original.worker.status().run.cleaningCompleted, true);
+  assert.equal(original.worker.status().run.completionRecorded, false);
+  await original.close();
+  expire();
+  await ticks(backup, 10);
+  assert.equal(backup.worker.status().run.stationVerified, false);
+  assert.deepEqual(cleanups, []);
+  assert.deepEqual(motion, [{ node: original.node, stage: 0 }]);
+
+  await backup.close();
+  expire();
+  successor.observeStationCycle();
+  await ticks(successor, 13);
+  assert.equal(cleanups.length, 1);
+  assert.equal(cleanups[0].node, successor.node);
   assert.deepEqual(motion, [{ node: original.node, stage: 0 }, { node: successor.node, stage: 1 }]);
 });
 

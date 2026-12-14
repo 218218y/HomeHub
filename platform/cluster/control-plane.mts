@@ -246,6 +246,14 @@ export class ControlPlane {
       p_end_event: 'endEvent' in observation ? observation.endEvent : null }, true);
   }
 
+  dreameStationProgress(device: string, run: { runId: string; epoch: number; version: number }, permit: string,
+    generation: string, digest: string, event: string, verified: boolean) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_station_progress', { p_device: device, p_run: run.runId, p_epoch: run.epoch,
+      p_version: run.version, p_permit: permit, p_generation: generation, p_digest: digest,
+      p_event: event, p_verified: verified }, true);
+  }
+
   async dreameRegularRoomsAvailable(device: string) {
     this.#requireDreameHistoryTarget(device);
     return await this.#rpc('dreame_regular_rooms_available', { p_device: device }, true) === true;
