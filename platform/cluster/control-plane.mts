@@ -273,6 +273,13 @@ export class ControlPlane {
     return reply;
   }
 
+  async dreameMapHoldExecutor(device: string) {
+    this.#requireDreameHistoryTarget(device);
+    const reply = await this.#rpc('dreame_map_hold_executor', { p_device: device }, true);
+    if (reply !== null && !isUuid(reply)) throw new Error('Invalid Dreame map executor readiness');
+    return reply;
+  }
+
   dreameStopDispatch(device: string, run: { runId: string; epoch: number; version: number }, generation: string,
     operation: 'reserve' | 'commit' | 'commit_status' | 'finish' | 'observe_idle' | 'release_unsent', permit?: string) {
     this.#requireDreameHistoryTarget(device);

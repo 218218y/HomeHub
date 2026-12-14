@@ -105,6 +105,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-backup-stop.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-control-intents.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-stage-observation.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-map-hold.sql
           python3 tests/cluster/dispatch_race.py | tee "$RUNNER_TEMP/homehub-cluster-database.log"
       - uses: actions/upload-artifact@v4
         if: always()

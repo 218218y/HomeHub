@@ -1,0 +1,107 @@
+begin;
+do $$
+declare
+    h uuid := gen_random_uuid();
+    device uuid := gen_random_uuid();
+    hold uuid := gen_random_uuid();
+    original uuid := gen_random_uuid();
+    successor uuid := gen_random_uuid();
+    original_user uuid := gen_random_uuid();
+    successor_user uuid := gen_random_uuid();
+    original_engine uuid := gen_random_uuid();
+    successor_engine uuid := gen_random_uuid();
+    envelope jsonb := jsonb_build_object('v',1,'keyId',repeat('A',43),'nonce',repeat('B',16),'tag',repeat('A',22),'ciphertext','abcd');
+    v jsonb;
+    attempt uuid;
+    cleanup uuid;
+    stop_request uuid := gen_random_uuid();
+begin
+    insert into auth.users(id) values(original_user),(successor_user);
+    insert into homehub_private.homes(id) values(h);
+    insert into homehub_private.principals(home_id,user_id,role)
+      values(h,original_user,'node'),(h,successor_user,'node');
+    insert into homehub_private.nodes(home_id,node_id,principal_id,public_key,approved_at) values
+      (h,original,original_user,decode(repeat('01',32),'hex'),clock_timestamp()),
+      (h,successor,successor_user,decode(repeat('02',32),'hex'),clock_timestamp());
+    insert into homehub_private.dreame_history_nodes(home_id,device_id,node_id,can_execute,recovery_protocol)
+      values(h,device,original,true,true),(h,device,successor,true,true);
+    insert into homehub_private.dreame_lan_nodes(home_id,device_id,node_id) values(h,device,original),(h,device,successor);
+    insert into homehub_private.dreame_executor_priority(home_id,device_id,node_id,position)
+      values(h,device,original,1),(h,device,successor,2);
+
+    set local role authenticated;
+    perform test.actor(original_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,
+        'regular-plan-stop-v2',original_engine::text,null);
+    perform test.check(public.homehub_dreame_map_hold_executor(h,1,device) is null,'an older executor is ineligible');
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,
+        'regular-plan-map-hold-v1',original_engine::text,null);
+    perform test.check(public.homehub_dreame_map_hold_executor(h,1,device)=original,'a compatible executor is eligible');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_hold',null,null,1,envelope,original,null,null,null,null);
+    perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is null,
+        'a map hold and physical manual write cannot own the same robot');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',1,1,null,null,null,null,null,original_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'begin',2,2,null,null,null,null,null,original_engine::text,null);
+    attempt := (v->>'permit')::uuid;
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',2,3,
+        null,null,null,attempt,null,original_engine::text,null) is null,'confirmation requires a durable map baseline');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'checkpoint',2,3,
+        null,null,null,attempt,null,original_engine::text,envelope);
+
+    reset role;
+    update homehub_private.dreame_executor_readiness set observed_at=clock_timestamp()-interval '20 seconds'
+      where home_id=h and device_id=device and node_id=original;
+    update homehub_private.dreame_lan_runs set lease_until=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    perform test.actor(successor_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,
+        'regular-plan-stop-v2',successor_engine::text,null);
+    begin
+        perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',2,3,
+            null,null,null,null,null,successor_engine::text,null);
+        raise exception 'older executor claimed a map hold';
+    exception when insufficient_privilege then null; end;
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,
+        'regular-plan-map-hold-v1',successor_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',2,3,null,null,null,null,null,successor_engine::text,null);
+    perform test.check(v->>'state'='review' and v->'permit'='null'::jsonb,'failover receives no write permit for apply');
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',3,4,
+        null,null,null,attempt,null,successor_engine::text,null) is null,'failover waits for the old apply window');
+
+    reset role;
+    update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',3,4,
+        null,null,null,attempt,null,successor_engine::text,null);
+    perform test.check(v->>'mapHeld'='true' and v->>'mapHold'='true' and v->>'state'='review',
+        'the successor can record the readback while retaining the active slot');
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,
+        'station-progress-v1',null,null);
+    perform test.check(not (v ? 'mapHold'),'legacy readers retain their wire format');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,gen_random_uuid(),'enqueue','resume')='"denied"'::jsonb,
+        'a map hold cannot resume motion');
+
+    perform test.actor(original_user::text);
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,stop_request,'enqueue','stop')='"accepted"'::jsonb,
+        'another computer can request removal without owning the hold');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,stop_request,'enqueue','stop')='"accepted"'::jsonb,
+        'a retry uses the same Stop request');
+    perform test.actor(successor_user::text);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',3,6,null,null,null,null,null,successor_engine::text,null);
+    perform test.check(v->>'state'='cancel_review','backup claims verified removal');
+    perform test.check(public.homehub_dreame_stop_dispatch(h,1,device,hold,4,7,successor_engine,null,'reserve') is null,
+        'removal cannot issue a physical Stop');
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',4,7,
+        null,null,null,attempt,null,successor_engine::text,null) is null,'an old apply cannot override removal');
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',4,7,null,null,null,null,null,successor_engine::text,null);
+    cleanup := (v->>'cleanupPermit')::uuid;
+    perform test.check(cleanup is not null,'only a fenced executor can restore the saved baseline');
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',4,7,null,null,null,cleanup,null,successor_engine::text,null);
+    perform test.check(v->>'state'='cancelled','verified map restoration releases the slot');
+    perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is not null,
+        'a restored map allows ordinary controls again');
+    perform test.check(not has_function_privilege('anon','public.homehub_dreame_map_hold_executor(uuid,integer,uuid)','execute'),
+        'anonymous users cannot query executor readiness');
+end;
+$$;
+rollback;

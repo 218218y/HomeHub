@@ -97,6 +97,44 @@ test('a bound private shortcut uses the shared ledger and keeps its map and leve
   expect(localStarts).toBe(0);
 });
 
+test('a shared map hold applies without cleaning and can be removed from the dashboard', async ({ page }) => {
+  const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    activeMap: floor.id, maps: [floor], coordinationArmed: true, mapHoldReady: true, coordinationUpdatedAt: Date.now() };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
+    ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
+  } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  const shortcut: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
+    settings: { route: 'slow' }, baseSignature: 'fixture-map', strategy: null,
+    calibration: { revision: 'v1', roomIds: [1], tableExclusion: [100, 100, 400, 400], marginMm: 20, mopPasses: 2 } };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [shortcut] }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true } });
+  });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: body.command.mapOnly ? 'submitted' : 'accepted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts', exact: true }).click();
+  await page.getByRole('button', { name: 'Add temporary no-go' }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision,
+    shortcut, overrides: {}, mapOnly: true }]);
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify({ ...value, coordinationUpdatedAt: Date.now(),
+      sharedRun: { id: 'shared-hold', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held' } }),
+  })), snapshot);
+  await expect(page.getByText('The temporary no-go is active. You can remove it from any approved computer.')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
+  await expect.poll(() => sent[1]).toEqual({ kind: 'coordinatedStop', run: 'shared-hold' });
+});
+
 test('exclusion sequence saves a marking without a permanent edit and starts with selected passes', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'sweep',
