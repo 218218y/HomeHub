@@ -42,6 +42,10 @@ struct Recovery {
     history_evidence: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     station_service_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shared_intent: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    intent_acknowledged: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dust_service: Option<DustService>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,6 +96,7 @@ pub(crate) struct LocalLease {
     link: StageLink,
     wall_deadline: u64,
     monotonic_deadline: Instant,
+    intent_proof: Option<String>,
 }
 
 struct ShortcutCommand {
@@ -149,8 +154,16 @@ impl<'a> LiveShortcutStage<'a> {
                     anyhow::ensure!(timestamp().saturating_sub(input.issued_at) < ttl, "Dreame pause or resume expired");
                     check_lease(self.app, self.device, self.recovery.coordinated.as_ref())
                 };
-                authorized_step(self.app, self.device, robot, input.id, input.command, stop, &authorize).await
-                    .map_err(|_| StatusCode::CONFLICT)
+                let wanted = if matches!(input.command, commands::Request::Pause) { "paused" } else { "cleaning" };
+                let already = tokio::time::timeout(Duration::from_secs(3), commands::sequence_observation(robot, false));
+                match interruptible_read(stop, already).await {
+                    Ok(Ok(Ok(observed))) if observed.phase == wanted && observed.scope == Some(self.target.scope()) => {
+                        authorize().map(|()| commands::Outcome::Verified).map_err(|_| StatusCode::CONFLICT)
+                    }
+                    Ok(_) => authorized_step(self.app, self.device, robot, input.id, input.command, stop, &authorize).await
+                        .map_err(|_| StatusCode::CONFLICT),
+                    Err(_) => Err(StatusCode::CONFLICT),
+                }
             } else {
                 Err(StatusCode::CONFLICT)
             }
@@ -223,6 +236,20 @@ fn check_lease(app: &Bridge, device: Uuid, link: Option<&StageLink>) -> anyhow::
     }
     Ok(())
 }
+
+async fn await_shared_intent(app: &Bridge, device: Uuid, link: &StageLink, digest: &str, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(22);
+    loop {
+        stopped(stop)?;
+        check_lease(app, device, Some(link))?;
+        anyhow::ensure!(Instant::now() < deadline, "shared cleaning intent was not acknowledged");
+        if app.dreame_run_lease.lock().unwrap().as_ref().is_some_and(|lease|
+            lease.device == device && &lease.link == link && lease.intent_proof.as_deref() == Some(digest)) {
+            return Ok(());
+        }
+        interruptible_read(stop, tokio::time::sleep(Duration::from_millis(200))).await?;
+    }
+}
 pub(crate) fn blocked(data: &FsPath, device: Uuid) -> bool {
     !matches!(fs::symlink_metadata(path(data, device)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
@@ -243,7 +270,8 @@ fn held_access(request: &commands::Request) -> HeldAccess {
     match request {
         Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
         EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } |
-        StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } => HeldAccess::Deny,
+        StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } |
+        CoordinatedPause { .. } | CoordinatedResume { .. } => HeldAccess::Deny,
         Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
         Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
         CleanGenius { .. } | CleanGeniusMode { .. } | Setting { .. } | ResetConsumable { .. } => HeldAccess::Allow,
@@ -844,6 +872,14 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
             .begin(StageIntent { command_id, sent_at_secs: sent, history_before: before.clone() })?;
         record.updated = timestamp();
         persist(app, device, record)?;
+        if record.shared_intent {
+            let link = record.coordinated.as_ref().ok_or_else(|| anyhow::anyhow!("shared intent has no stage"))?;
+            let intent = record.progress.as_ref().and_then(|progress| progress.intent.as_ref())
+                .ok_or_else(|| anyhow::anyhow!("no stage intent to acknowledge"))?;
+            await_shared_intent(app, device, link, &snapshot_proof(intent)?, stop).await?;
+            record.intent_acknowledged = true;
+            persist(app, device, record)?;
+        }
         let result = step(app, device, robot, command_id, plan.stage_command(record.floor, &map, mode, count)?, stop, record.coordinated.as_ref()).await?;
         anyhow::ensure!(matches!(result, commands::Outcome::Verified | commands::Outcome::Accepted), "cleaning start not confirmed");
         let follows_with_mop = if let Some(link) = &record.coordinated {
@@ -976,7 +1012,7 @@ async fn prepare_record(robot: &Robot, floor: i64, plan: &living_kitchen::Saved,
 }
 
 fn recovery_record(floor: i64, plan: Uuid, map: &Map, added: Option<[i64; 4]>) -> anyhow::Result<Recovery> {
-    Ok(Recovery { floor, plan, topology: topology(map), original: group(map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, dust_service: None, plan_proof: None })
+    Ok(Recovery { floor, plan, topology: topology(map), original: group(map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, shared_intent: false, intent_acknowledged: false, dust_service: None, plan_proof: None })
 }
 
 pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<Start>) -> Api<Value> {
@@ -1114,6 +1150,7 @@ pub(super) async fn disarm_coordinated(State(app): State<App>, Path(device): Pat
 pub(super) struct Grant {
     link: StageLink,
     expires: u64,
+    intent_proof: Option<String>,
 }
 
 pub(super) async fn grant_coordinated(
@@ -1130,14 +1167,18 @@ pub(super) async fn grant_coordinated(
     let now = timestamp();
     let remaining = grant.expires.saturating_sub(now);
     if remaining == 0 || remaining > 6_000 || grant.link.stage >= 8 || grant.link.epoch == 0
+        || grant.intent_proof.as_ref().is_some_and(|proof| proof.len() != 64 || !proof.bytes().all(|byte| byte.is_ascii_hexdigit()))
         || current.as_ref().is_some_and(|old| {
             old.link.run == grant.link.run && (old.link.epoch, old.link.stage) > (grant.link.epoch, grant.link.stage)
         }) {
         return Err(StatusCode::CONFLICT);
     }
+    let intent_proof = grant.intent_proof.or_else(|| current.as_ref().filter(|old| old.device == device && old.link == grant.link)
+        .and_then(|old| old.intent_proof.clone()));
     *current = Some(LocalLease {
         device, link: grant.link, wall_deadline: grant.expires,
         monotonic_deadline: Instant::now() + Duration::from_millis(remaining),
+        intent_proof,
     });
     Ok(Json(json!({"granted": true})))
 }
@@ -1148,6 +1189,11 @@ fn coordinated_receipt(app: &Bridge, device: Uuid, floor: i64) -> anyhow::Result
             let observed_end = record.history_evidence.as_deref().filter(|_| !record.station_service_pending);
             let mut result = json!({"phase": record.phase, "link": record.coordinated,
                 "observedEnd": observed_end, "stationServicePending": record.station_service_pending, "updated": record.updated});
+            if record.shared_intent && !record.intent_acknowledged && record.phase != "recovery"
+                && let Some(intent) = record.progress.as_ref().and_then(|progress| progress.intent.as_ref()) {
+                result["stageIntentProof"] = json!(snapshot_proof(intent)?);
+                result["stageIntent"] = json!(intent);
+            }
             if record.phase == "checkpoint" {
                 let snapshot = record.snapshot()?;
                 result["snapshotProof"] = json!(snapshot_proof(&snapshot)?);
@@ -1348,6 +1394,8 @@ pub(super) struct Commit {
     link: StageLink,
     plan: ExecutionPlan,
     snapshot_proof: String,
+    #[serde(default)]
+    shared_intent: bool,
 }
 
 pub(super) async fn commit_coordinated(
@@ -1367,6 +1415,7 @@ pub(super) async fn commit_coordinated(
     let plan = input.plan;
     let selected = plan.coordinated_stages().and_then(|stages| stages.get(input.link.stage).copied()).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     record.progress = Some(RunProgress { run_id: input.link.run, stages: vec![selected], intent: None, completed: Vec::new() });
+    record.shared_intent = input.shared_intent;
     // Advancing the local record before spawning makes a lost commit reply
     // harmless. No retry can dispatch the same attempt a second time.
     phase(&app, device, &mut record, "preparing").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -1511,6 +1560,7 @@ pub(super) async fn readiness(State(app): State<App>, Path((device, floor)): Pat
         && live.robot.is_some() && live.snapshot["connection"] == "online" && live.snapshot["freshness"]["robot"] == "fresh";
     Ok(Json(json!({"ready": ready, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "stopDispatch": if stop_dispatch { Some(2) } else { None },
+        "stageIntentProtocol": 1,
         "engine": Uuid::new_v5(&app.dreame_boot, &live.epoch.to_be_bytes())})))
 }
 
@@ -1549,7 +1599,23 @@ pub(super) struct SharedRun {
     control_paused: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stop_verified: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    durable_control: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    control_intent: Option<ControlIntent>,
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ControlIntent { revision: u64, action: ControlAction, status: ControlStatus }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ControlAction { Pause, Resume }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ControlStatus { Pending, Applying, Verified, Unknown, Cancelled }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1930,6 +1996,7 @@ mod tests {
         *app.dreame_run_lease.lock().unwrap() = Some(LocalLease {
             device, link: link.clone(), wall_deadline: timestamp() + 6000,
             monotonic_deadline: Instant::now() + Duration::from_secs(6),
+            intent_proof: None,
         });
         assert!(check_lease(&app, device, Some(&link)).is_ok());
         assert!(check_lease(&app, Uuid::new_v4(), Some(&link)).is_err());
@@ -1945,10 +2012,28 @@ mod tests {
         assert!(check_lease(&app, device, Some(&link)).is_err());
     }
 
+    #[tokio::test]
+    async fn shared_intent_acknowledgement_is_bound_to_the_local_attempt() {
+        let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), std::env::temp_dir());
+        let device = Uuid::new_v4();
+        let link = StageLink { run: Uuid::new_v4(), epoch: 1, stage: 0, permit: Uuid::new_v4() };
+        let digest = "a".repeat(64);
+        *app.dreame_run_lease.lock().unwrap() = Some(LocalLease {
+            device, link: link.clone(), wall_deadline: timestamp() + 1000,
+            monotonic_deadline: Instant::now() + Duration::from_secs(1), intent_proof: Some(digest.clone()),
+        });
+        let stop = app.stop.subscribe();
+        assert!(await_shared_intent(&app, device, &link, &digest, &stop).await.is_ok());
+        let other = StageLink { permit: Uuid::new_v4(), ..link };
+        assert!(await_shared_intent(&app, device, &other, &digest, &stop).await.is_err());
+        *app.dreame_run_lease.lock().unwrap() = None;
+        assert!(await_shared_intent(&app, device, &other, &digest, &stop).await.is_err());
+    }
+
     fn recovery_fixture() -> Recovery {
         Recovery { floor: 7, plan: Uuid::nil(), topology: "test".into(), original: json!({"rect":[],"line":[],"mop":[]}),
             added: Some([0,0,100,100]), phase: "recovery".into(), updated: 100_000,
-            restore_customized: false, writes_settled: true, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, dust_service: None, plan_proof: None }
+            restore_customized: false, writes_settled: true, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, shared_intent: false, intent_acknowledged: false, dust_service: None, plan_proof: None }
     }
 
     #[test]

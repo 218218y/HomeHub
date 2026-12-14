@@ -1304,3 +1304,34 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   await expect(start).toBeDisabled();
   expect(sent).toHaveLength(2);
 });
+
+test('a controller can request pause during review and another session sees the pending intent', async ({ page }) => {
+  const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
+  const run = 'd06e1749-fb23-49e5-ac77-2cb748bf0d75';
+  const sharedRun: NonNullable<typeof emptySnapshot.sharedRun> = {
+    id: run, state: 'review', stage: 0, total: 2, controlPaused: false, durableControl: true,
+  };
+  const sent: unknown[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: {
+    ...emptySnapshot, connection: 'online', phase: 'docked', device, coordinationArmed: true, coordinationUpdatedAt: Date.now(), sharedRun,
+  } } }));
+  await page.route('**/api/v1/commands', route => {
+    const { id, command } = route.request().postDataJSON();
+    sent.push(command);
+    return route.fulfill({ json: { id, status: 'accepted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'השהה ניקיון', exact: true }).first().click();
+  await expect(page.getByText('הבקשה נשמרה ביומן הריצות.')).toBeVisible();
+  expect(sent).toEqual([{ kind: 'coordinatedPause', run }]);
+  sharedRun.controlPaused = true;
+  sharedRun.controlIntent = { revision: 1, action: 'pause', status: 'pending' };
+  await page.reload();
+  await expect(page.getByText('השהיה התבקשה. ממתינים לאימות בשואב או לגבול שבין השלבים.')).toBeVisible();
+  await page.getByRole('button', { name: 'המשך ניקיון', exact: true }).first().click();
+  await expect.poll(() => sent).toEqual([{ kind: 'coordinatedPause', run }, { kind: 'coordinatedResume', run }]);
+});

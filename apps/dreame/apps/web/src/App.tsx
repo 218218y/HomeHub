@@ -191,8 +191,12 @@ export function App() {
   const sharedRun = !demo && snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
   const coordinationFresh = snapshot.coordinationUpdatedAt !== undefined && Math.abs(clock - snapshot.coordinationUpdatedAt) < 16_000;
   const exclusionBusy = !demo && (snapshot.exclusionBusy === true || Boolean(sharedRun));
-  const shortcutCanPause = exclusionBusy && (snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
-    sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
+  const durableControl = sharedRun?.durableControl === true && sharedRun.state !== 'cancel_review';
+  const intent = sharedRun?.controlIntent;
+  const controlPending = intent && (intent.status === 'pending' || intent.status === 'applying' || intent.status === 'unknown');
+  const shortcutCanPause = exclusionBusy && sharedRun?.state !== 'cancel_review' &&
+    (durableControl || snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
+      sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
     && (snapshot.connection === 'online' || snapshot.connection === 'stale');
@@ -321,7 +325,8 @@ export function App() {
   }
   async function command(data: Command, interrupt = false): Promise<Receipt | undefined> {
     const stop = data.kind === 'stop';
-    const shortcutControl = shortcutCanPause && !interrupt && (data.kind === 'pause' || data.kind === 'resume');
+    const shortcutControl = shortcutCanPause && !interrupt && (data.kind === 'pause' || data.kind === 'resume' ||
+      data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume');
     if (!(stop ? canStop : canControl && (!exclusionBusy || shortcutControl)) || stopInProgress.current || (commandInProgress.current && !stop)) return;
     setNotice(stop ? 'stopRequested' : undefined);
     const id = crypto.randomUUID();
@@ -337,6 +342,7 @@ export function App() {
     const show = (receipt: Receipt) => {
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
         data.kind === 'coordinatedClean' && receipt.status === 'submitted' ? 'coordinatedQueued' :
+        (data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume') && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
         stop && receipt.status === 'accepted' ? 'coordinatedStopAccepted' :
         data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
         data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
@@ -396,8 +402,15 @@ export function App() {
   }
 
   function selectScope(value: Scope) { setScope(value); setZones([]); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
-  const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' :
-    sharedRun?.state === 'ready' ? sharedRun.controlPaused ? 'resume' : 'pause' : undefined;
+  const jobAction = sharedRun?.state === 'cancel_review' ? undefined :
+    durableControl && controlPending ? intent.action === 'pause' ? 'resume' : 'pause' :
+    phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' :
+    (durableControl || sharedRun?.state === 'ready') && sharedRun ?
+      sharedRun.controlPaused ? 'resume' : 'pause' : undefined;
+  function controlJob(action: 'pause' | 'resume') {
+    return command(durableControl && sharedRun ? { kind: action === 'pause' ? 'coordinatedPause' : 'coordinatedResume', run: sharedRun.id }
+      : { kind: action });
+  }
   function startNew() {
     if (scopeLocked) return;
     if (useCoordination) {
@@ -525,7 +538,7 @@ export function App() {
     <span className="map-status-caption">{t('robotState')}</span>
     {statusAction ? <button type="button" className="control-state" data-phase={phase} disabled={jobAction ? jobDisabled : disabled}
       aria-label={`${scopeStatus} · ${t(statusAction)}`} title={t(statusAction)}
-      onClick={() => void command({ kind: statusAction === 'resumeWash' ? 'wash' : statusAction })}>
+      onClick={() => void (jobAction ? controlJob(jobAction) : command({ kind: statusAction === 'resumeWash' ? 'wash' : statusAction }))}>
       <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
     </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
   </div>;
@@ -537,7 +550,7 @@ export function App() {
   const actions = <div className="action-group">
     {coordinationNotice && <p className="info-copy" role="status">{t(coordinationNotice)}</p>}
     <button className="primary-button" disabled={linked ? (jobAction ? jobDisabled : disabled) || !canStart : !available}
-      onClick={linked ? jobAction ? () => void command({ kind: jobAction }) : startNew : openConnection}>
+      onClick={linked ? jobAction ? () => void controlJob(jobAction) : startNew : openConnection}>
       {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
       {t(linked ? startLabel : connectionAction)}</button>
     <div className="secondary-row">
@@ -600,7 +613,7 @@ export function App() {
         <div className="shortcut-vacuum-scope">{scopeStatus}</div></div>
       <div className="shortcut-vacuum-actions">
                 <button className="primary-button" disabled={jobAction ? jobDisabled : disabled || !inactive || !canStart}
-                  onClick={jobAction ? () => void command({ kind: jobAction }) : startNew}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
+                  onClick={jobAction ? () => void controlJob(jobAction) : startNew}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
         <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
         {(exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
       </div>
@@ -641,6 +654,8 @@ export function App() {
             sharedRun.state === 'review' ? 'coordinatedReview' :
             phase === 'paused' || sharedRun.state === 'ready' && sharedRun.controlPaused ? 'coordinatedPaused' :
             sharedRun.state === 'ready' ? 'coordinatedQueued' : 'coordinatedExecuting')} · {sharedRun.stage + 1}/{sharedRun.total}
+          {coordinationFresh && controlPending && <div>{t(intent.status === 'unknown' ? 'coordinatedControlUnconfirmed' :
+            intent.action === 'pause' ? 'coordinatedPausePending' : 'coordinatedResumePending')}</div>}
         </div>}
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}

@@ -129,7 +129,8 @@ pub(super) async fn prepare(
     );
     let action = match request {
         Start | Resume => (wire::start(), Verify::State("cleaning")),
-        StartAllStage { .. } | CoordinatedClean { .. } => anyhow::bail!("not a manual cleaning command"),
+        StartAllStage { .. } | CoordinatedClean { .. } | CoordinatedPause { .. } | CoordinatedResume { .. } =>
+            anyhow::bail!("not a manual cleaning command"),
         Pause => (wire::pause(), Verify::State("paused")),
         Dock => (wire::dock(), Verify::State("returning")),
         Setting { setting } => property(setting.command(&status)?),

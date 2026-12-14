@@ -16,7 +16,7 @@ const plan = {
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
 async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
-  loseStopReply = null, extendedPlan = null } = {}) {
+  loseStopReply = null, extendedPlan = null, sharedStageIntent = false } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
@@ -36,6 +36,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   const state = (withPermit = false) => ({
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
+    ...(sharedStageIntent ? { controlIntentProtocol: 1, stageIntentProtocol: 1 } : {}),
   });
   const makeNode = async role => {
     const node = randomUUID();
@@ -50,6 +51,16 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     const api = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
     async dreameExtendedExecutor() { return extendedExecutor; },
     async dreameReadyExtendedExecutor() { return extendedReady ? extendedExecutor : null; },
+    async dreameRecordStageIntent(id, fence, permit, generation, digest, envelope) {
+      assert.equal(id, device);
+      assert.deepEqual([fence.runId, fence.epoch, fence.version, permit, generation],
+        [row.runId, row.epoch, row.version, row.permit, engine]);
+      assert.equal(motion.length, 0, 'the fake robot must wait for the cloud baseline');
+      assert.equal('historyBefore' in envelope, false);
+      row.stageIntent = envelope;
+      row.stageIntentDigest = digest;
+      row.stageIntentAt = new Date().toISOString();
+    },
     async dreameStopDispatch(id, fence, boot, action, permit) {
       assert.equal(id, device);
       assert.equal(fence.runId, row.runId);
@@ -121,6 +132,8 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           row.leaseUntil = deadline(true);
           row.recovery = null;
           row.observedEnd = null;
+          row.stageIntent = null;
+          row.stageIntentDigest = null;
           begins.push({ node, stage: row.stage });
           break;
         case 'checkpoint':
@@ -199,7 +212,8 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         pendingBrowser = null;
         decideBrowser?.(outcome);
       },
-      async readiness() { return { ready: true, engine, stopDispatch: backupStop ? 2 : null, regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null }; },
+      async readiness() { return { ready: true, engine, stopDispatch: backupStop ? 2 : null,
+        stageIntentProtocol: sharedStageIntent ? 1 : null, regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null }; },
       async arm() { return { armed: true }; },
       async disarm() {
         if (loseDisarm) { loseDisarm = false; throw new Error('lost disarm response'); }
@@ -219,7 +233,15 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         backupIdle = true;
         return { state: 'verified' };
       },
-      async grant(link) { grant = link; },
+      async grant(link, _expires, intentProof) {
+        grant = link;
+        if (intentProof) {
+          assert.equal(intentProof, row.stageIntentDigest);
+          assert.equal(local.stageIntentProof, intentProof);
+          motion.push({ node, stage: link.stage });
+          local = { link, phase: 'running' };
+        }
+      },
       async stage(link, saved) {
         assert.deepEqual(link, grant);
         assert.deepEqual(saved, extendedPlan ?? regularPlan ?? plan);
@@ -227,11 +249,17 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           snapshot: { schema: 1, link, floor: '5', plan: saved.id, planProof: 'f'.repeat(64), topology: 'fixture',
             originalProof: 'e'.repeat(64), added: extendedPlan || regularPlan ? null : [5, 10, 15, 20], restoreCustomized: false } };
       },
-      async commit(link, saved, digest) {
+      async commit(link, saved, digest, sharedIntent) {
         assert.deepEqual(saved, extendedPlan ?? regularPlan ?? plan);
         assert.deepEqual(link, local.link);
         assert.equal(digest, local.snapshotProof);
         assert.ok(row.recovery, 'Recovery snapshot must be durable before the simulated device write');
+        assert.equal(Boolean(sharedIntent), sharedStageIntent);
+        if (sharedIntent) {
+          local = { link, phase: 'sweeping', stageIntentProof: '1'.repeat(64),
+            stageIntent: { commandId: link.permit, sentAtSecs: Math.floor(Date.now() / 1000), historyBefore: ['2'.repeat(64)] } };
+          return;
+        }
         motion.push({ node, stage: link.stage });
         local = { link, phase: 'running' };
       },
@@ -340,6 +368,19 @@ test('the backup stops a cancelled stage once and reconciles cleanup without sta
   assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
   assert.equal(c.worker.status().run.backupStopVerified, true);
   assert.equal(c.worker.status().run.state, 'cancelled');
+});
+
+test('a coordinated stage waits for its exact encrypted baseline before sending Start', async t => {
+  const { makeNode, motion } = await scenario(t, { sharedStageIntent: true });
+  const controller = await makeNode('controller');
+  const executor = await makeNode('executor');
+  await controller.worker.command(controller.context, 'start', plan.id, executor.node);
+  await ticks(executor, 4);
+  assert.deepEqual(motion, []);
+  await executor.tick();
+  assert.deepEqual(motion, [], 'committing the baseline alone is not a delivery acknowledgment');
+  await ticks(executor, 3);
+  assert.deepEqual(motion, [{ node: executor.node, stage: 0 }]);
 });
 
 test('a lost Stop reservation can be replaced but a lost physical receipt is reconciled without another Stop', async t => {
