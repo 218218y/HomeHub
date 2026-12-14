@@ -248,7 +248,9 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     })}</div> : <p className="info-copy">{t('planSequence')}</p>}
     <button type="button" className="secondary-button" disabled={locked} onClick={() => choose()}><Plus size={15}/>{t('planNew')}</button>
     {coordinated && !canCoordinate && !active && <p className="info-copy">{t('coordinatedWaitingExecutor')}</p>}
-    {coordinated && !canHold && !active && !snapshot.sharedRun && <p className="info-copy">{t('mapHoldUnavailable')}</p>}
+    {coordinated && !canHold && !active && !snapshot.sharedRun && <p className="info-copy">{t(
+      snapshot.coordinationUnknown ? 'coordinationUnknown' :
+        canCoordinate ? 'mapHoldExecutorUpdate' : 'mapHoldUnavailable')}</p>}
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
     {!open && problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
     {!open && notice && <p role="status">{t(notice)}</p>}

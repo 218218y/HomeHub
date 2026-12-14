@@ -1785,11 +1785,16 @@ pub(super) async fn readiness(State(app): State<App>, Path((device, floor)): Pat
         |record| record.floor == floor && record.coordinated.is_some() &&
             (record.phase != "recovery" || live.snapshot["workActive"] == false || station_drying),
     );
-    let ready = coordination_bound(&app.data_dir, device) && live.selected_device() == Some(device)
-        && live.robot.is_some() && live.snapshot["connection"] == "online"
-        && live.snapshot["freshness"]["robot"] == "fresh" && selected && available
-        && !crate::drive::MotionRecord::blocked(&app.data_dir, device)
-        && !crate::drive::NavigationRecord::blocked(&app.data_dir, device);
+    let binding = coordination_bound(&app.data_dir, device) && live.selected_device() == Some(device);
+    let fresh = live.robot.is_some() && live.snapshot["connection"] == "online" && live.snapshot["freshness"]["robot"] == "fresh";
+    let reason = if !binding { Some("bindingUnavailable") }
+        else if !fresh { Some("robotUnavailable") }
+        else if !selected { Some("wrongFloor") }
+        else if crate::drive::MotionRecord::blocked(&app.data_dir, device)
+            || crate::drive::NavigationRecord::blocked(&app.data_dir, device) { Some("motionRecoveryPending") }
+        else if !available { Some("robotBusyOrMapRecovery") }
+        else { None };
+    let ready = reason.is_none();
     let backup_stop = selected && local.is_none() && live.selected_device() == Some(device) && live.robot.is_some()
         && coordination_bound(&app.data_dir, device) && live.snapshot["connection"] == "online"
         && live.snapshot["freshness"]["robot"] == "fresh"
@@ -1797,7 +1802,7 @@ pub(super) async fn readiness(State(app): State<App>, Path((device, floor)): Pat
         && matches!(live.snapshot["phase"].as_str(), Some("cleaning" | "paused"));
     let stop_dispatch = coordination_bound(&app.data_dir, device) && selected && live.selected_device() == Some(device)
         && live.robot.is_some() && live.snapshot["connection"] == "online" && live.snapshot["freshness"]["robot"] == "fresh";
-    Ok(Json(json!({"ready": ready, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
+    Ok(Json(json!({"ready": ready, "reason": reason, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "stopDispatch": if stop_dispatch { Some(2) } else { None },
         "stageIntentProtocol": 1, "mapHoldProtocol": 1,
         "engine": Uuid::new_v5(&app.dreame_boot, &live.epoch.to_be_bytes())})))
