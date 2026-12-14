@@ -235,6 +235,16 @@ export class ControlPlane {
       p_version: run.version, p_permit: permit, p_generation: generation, p_digest: digest, p_intent: intent }, true);
   }
 
+  dreameStageObservation(device: string, run: { runId: string; epoch: number; version: number }, permit: string,
+    generation: string, digest: string, observation: { witness: unknown; stationRequired: boolean } | { endEvent: string }) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_stage_observation', { p_device: device, p_run: run.runId, p_epoch: run.epoch,
+      p_version: run.version, p_permit: permit, p_generation: generation, p_intent_digest: digest,
+      p_witness: 'witness' in observation ? observation.witness : null,
+      p_station_required: 'stationRequired' in observation ? observation.stationRequired : null,
+      p_end_event: 'endEvent' in observation ? observation.endEvent : null }, true);
+  }
+
   async dreameRegularRoomsAvailable(device: string) {
     this.#requireDreameHistoryTarget(device);
     return await this.#rpc('dreame_regular_rooms_available', { p_device: device }, true) === true;

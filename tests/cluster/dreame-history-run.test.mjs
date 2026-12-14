@@ -16,7 +16,7 @@ const plan = {
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
 async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
-  loseStopReply = null, extendedPlan = null, sharedStageIntent = false } = {}) {
+  loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
@@ -37,6 +37,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
     ...(sharedStageIntent ? { controlIntentProtocol: 1, stageIntentProtocol: 1 } : {}),
+    ...(observeSuccessor ? { stageObservationProtocol: 1 } : {}),
   });
   const makeNode = async role => {
     const node = randomUUID();
@@ -55,11 +56,27 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       assert.equal(id, device);
       assert.deepEqual([fence.runId, fence.epoch, fence.version, permit, generation],
         [row.runId, row.epoch, row.version, row.permit, engine]);
-      assert.equal(motion.length, 0, 'the fake robot must wait for the cloud baseline');
+      assert.ok(!motion.some(entry => entry.stage === row.stage), 'the fake robot must wait for the cloud baseline');
       assert.equal('historyBefore' in envelope, false);
       row.stageIntent = envelope;
       row.stageIntentDigest = digest;
       row.stageIntentAt = new Date().toISOString();
+    },
+    async dreameStageObservation(id, fence, permit, generation, digest, observation) {
+      assert.equal(id, device);
+      assert.deepEqual([fence.runId, fence.epoch, fence.version, permit, generation, digest],
+        [row.runId, row.epoch, row.version, row.permit, engine, row.stageIntentDigest]);
+      if ('witness' in observation) {
+        assert.equal(node, row.dispatcher);
+        assert.equal(row.state, 'dispatching');
+        row.stageWitness = observation.witness;
+      } else {
+        assert.equal(node, row.owner);
+        assert.equal(row.state, 'review');
+        assert.ok(history.has(observation.endEvent));
+        row.observedEnd = observation.endEvent;
+      }
+      return true;
     },
     async dreameStopDispatch(id, fence, boot, action, permit) {
       assert.equal(id, device);
@@ -134,6 +151,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           row.observedEnd = null;
           row.stageIntent = null;
           row.stageIntentDigest = null;
+          row.stageWitness = null;
           begins.push({ node, stage: row.stage });
           break;
         case 'checkpoint':
@@ -239,7 +257,8 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           assert.equal(intentProof, row.stageIntentDigest);
           assert.equal(local.stageIntentProof, intentProof);
           motion.push({ node, stage: link.stage });
-          local = { link, phase: 'running' };
+          const stageWitness = { intentProof, seenAtSecs: Math.floor(Date.now() / 1000), stationRequired: false };
+          local = { link, phase: 'running', ...(observeSuccessor ? { stageWitness } : {}) };
         }
       },
       async stage(link, saved) {
@@ -264,6 +283,14 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         local = { link, phase: 'running' };
       },
       async classify() { return { position: 'original' }; },
+      async observeStage(snapshot, selected, intent, witness) {
+        assert.equal(snapshot.snapshot.link.permit, row.permit);
+        assert.equal(selected.deviceProof, unit);
+        assert.equal(intent.commandId, row.permit);
+        assert.equal(witness.intentProof, row.stageIntentDigest);
+        const event = [...history].find(candidate => candidate !== row.lastHistory);
+        return event ? { state: 'completed', event } : { state: 'unconfirmed' };
+      },
       async cleanup(snapshot, permit, expires) {
         assert.equal(permit, cleanupPermit);
         assert.equal(snapshot.link.permit, row.permit);
@@ -381,6 +408,28 @@ test('a coordinated stage waits for its exact encrypted baseline before sending 
   assert.deepEqual(motion, [], 'committing the baseline alone is not a delivery acknowledgment');
   await ticks(executor, 3);
   assert.deepEqual(motion, [{ node: executor.node, stage: 0 }]);
+});
+
+test('a successor follows the exact witnessed stage and only starts the next step after recovery', async t => {
+  const { makeNode, motion, history, expire } = await scenario(t, { sharedStageIntent: true, observeSuccessor: true, canRestore: true });
+  const controller = await makeNode('controller');
+  const original = await makeNode('executor');
+  const backup = await makeNode('executor');
+  const successor = await makeNode('executor');
+  await controller.worker.command(controller.context, 'start', plan.id, original.node);
+  await ticks(original, 10);
+  assert.deepEqual(motion, [{ node: original.node, stage: 0 }]);
+  await original.close();
+  expire();
+  await ticks(backup, 4);
+  assert.equal(backup.worker.status().run.state, 'review');
+  assert.equal(backup.worker.status().run.stageWitnessRecorded, true);
+  assert.deepEqual(motion, [{ node: original.node, stage: 0 }]);
+  history.add('a'.repeat(64));
+  await backup.close();
+  expire();
+  await ticks(successor, 13);
+  assert.deepEqual(motion, [{ node: original.node, stage: 0 }, { node: successor.node, stage: 1 }]);
 });
 
 test('a lost Stop reservation can be replaced but a lost physical receipt is reconciled without another Stop', async t => {

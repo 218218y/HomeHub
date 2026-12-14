@@ -47,6 +47,8 @@ struct Recovery {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     intent_acknowledged: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    stage_witness: Option<StageWitness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     dust_service: Option<DustService>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan_proof: Option<String>,
@@ -126,19 +128,20 @@ pub(super) async fn request_shortcut_control(app: &Bridge, input: crate::command
 struct LiveShortcutStage<'a> {
     app: &'a Bridge,
     device: Uuid,
-    recovery: &'a Recovery,
+    floor: i64,
+    link: Option<StageLink>,
     target: StageTarget<'a>,
     mode: StageMode,
     controls: mpsc::Receiver<ShortcutCommand>,
 }
 
 impl<'a> LiveShortcutStage<'a> {
-    fn open(app: &'a Bridge, device: Uuid, recovery: &'a Recovery, target: StageTarget<'a>, mode: StageMode) -> Self {
+    fn open(app: &'a Bridge, device: Uuid, recovery: &Recovery, target: StageTarget<'a>, mode: StageMode) -> Self {
         let (sender, controls) = mpsc::channel(1);
         *app.shortcut_control.lock().unwrap() = Some(ShortcutControl { device, sender });
         let epoch = app.live.read().unwrap().epoch;
         app.update(epoch, |live| live.snapshot["exclusionCanPause"] = json!(true));
-        Self { app, device, recovery, target, mode, controls }
+        Self { app, device, floor: recovery.floor, link: recovery.coordinated.clone(), target, mode, controls }
     }
 
     async fn control(&self, robot: &Robot, stop: &watch::Receiver<u64>, message: ShortcutCommand) {
@@ -148,11 +151,11 @@ impl<'a> LiveShortcutStage<'a> {
         let outcome = if input.issued_at > now.saturating_add(3000) || now.saturating_sub(input.issued_at) >= ttl {
             Err(StatusCode::REQUEST_TIMEOUT)
         } else {
-            let selection = tokio::time::timeout(Duration::from_secs(10), observed_stage(robot, self.recovery.floor, self.target, self.mode));
+            let selection = tokio::time::timeout(Duration::from_secs(10), observed_stage(robot, self.floor, self.target, self.mode));
             if matches!(interruptible_read(stop, selection).await, Ok(Ok(Ok(true)))) && timestamp().saturating_sub(input.issued_at) < ttl {
                 let authorize = || {
                     anyhow::ensure!(timestamp().saturating_sub(input.issued_at) < ttl, "Dreame pause or resume expired");
-                    check_lease(self.app, self.device, self.recovery.coordinated.as_ref())
+                    check_lease(self.app, self.device, self.link.as_ref())
                 };
                 let wanted = if matches!(input.command, commands::Request::Pause) { "paused" } else { "cleaning" };
                 let already = tokio::time::timeout(Duration::from_secs(3), commands::sequence_observation(robot, false));
@@ -186,6 +189,14 @@ struct StageIntent {
     command_id: Uuid,
     sent_at_secs: i64,
     history_before: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StageWitness {
+    intent_proof: String,
+    seen_at_secs: i64,
+    station_required: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -466,6 +477,28 @@ fn history_fingerprint(job: &history::Job) -> String {
         record.log_object.as_ref().map(|object| &object.object)]);
     format!("{:x}", Sha256::digest(value.to_string()))
 }
+
+fn recovery_history_match(jobs: &[history::Job], intent: &StageIntent, witness: &StageWitness,
+    expected_status: VacuumStatus, now_secs: i64) -> Option<usize> {
+    let mut retained_baseline = intent.history_before.is_empty();
+    let mut candidate = None;
+    for (index, job) in jobs.iter().enumerate() {
+        if intent.history_before.contains(&history_fingerprint(job)) {
+            retained_baseline = true;
+            continue;
+        }
+        let started = job.record.start_time?;
+        if started < intent.sent_at_secs - 2 { continue; }
+        if candidate.is_some() || started > witness.seen_at_secs + 5
+            || job.stored_at.is_none_or(|stored| stored < witness.seen_at_secs - 5 || stored > now_secs + 5)
+            || job.record.status.and_then(|value| value.known()) != Some(expected_status)
+            || history::outcome(&job.record) != "completed" {
+            return None;
+        }
+        candidate = Some(index);
+    }
+    retained_baseline.then_some(candidate).flatten()
+}
 // A return to the dock alone also happens after cancellations. Require a new
 // successful history record, linked to a freshly observed room-cleaning job.
 fn same_rooms(active: &[Vec<i64>], expected: &[u32]) -> bool {
@@ -535,7 +568,7 @@ impl DustService {
 }
 
 async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watch::Receiver<u64>,
-    selection: Option<(i64, StageTarget<'_>, StageMode)>, observe_dust: bool, mut stage: LiveShortcutStage<'_>) -> anyhow::Result<(String, DustService)> {
+    record: &mut Recovery, observe_dust: bool, mut stage: LiveShortcutStage<'_>) -> anyhow::Result<(String, DustService)> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 3600);
     let mut seen = false;
     let mut latest_start = sent + 120;
@@ -550,12 +583,23 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
             let commands::SequenceObservation { idle, scope, phase, dust: empty } = observation;
             let expected = stage.target.scope();
             if scope == Some(expected) && !seen {
-                seen = if let Some((floor, target, mode)) = selection {
+                seen = if stage.link.is_some() {
                     matches!(interruptible_read(stop, tokio::time::timeout(
-                        Duration::from_secs(10), observed_stage(robot, floor, target, mode)
+                        Duration::from_secs(10), observed_stage(robot, stage.floor, stage.target, stage.mode)
                     )).await?, Ok(Ok(true)))
                 } else { true };
-                if seen { latest_start = (timestamp() / 1000) as i64 + 5; }
+                if seen {
+                    let seen_at_secs = (timestamp() / 1000) as i64;
+                    latest_start = seen_at_secs + 5;
+                    if record.intent_acknowledged && phase == "cleaning" && (0..=50).contains(&(seen_at_secs - sent))
+                        && let Some(intent) = record.progress.as_ref().and_then(|progress| progress.intent.as_ref()) {
+                        record.stage_witness = Some(StageWitness {
+                            intent_proof: snapshot_proof(intent)?, seen_at_secs, station_required: observe_dust,
+                        });
+                        record.updated = timestamp();
+                        persist(stage.app, stage.device, record)?;
+                    }
+                }
             }
             anyhow::ensure!(scope.is_none_or(|s| s == expected), "another cleaning job intervened");
             if phase == "cleaning" { dust = DustService::Waiting; }
@@ -867,7 +911,6 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         let sent = (timestamp() / 1000) as i64;
         let command_id = record.coordinated.as_ref().map(|link| link.permit).unwrap_or_else(Uuid::new_v4);
         let target = plan.target();
-        let selection = record.coordinated.as_ref().map(|_| (record.floor, target, mode));
         record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?
             .begin(StageIntent { command_id, sent_at_secs: sent, history_before: before.clone() })?;
         record.updated = timestamp();
@@ -890,7 +933,7 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         };
         let needs_empty = mode == StageMode::Sweep && follows_with_mop && robot.has(Feature::AutoEmptyBase) == Some(true);
         let stage = LiveShortcutStage::open(app, device, record, target, mode);
-        let (proof, dust) = wait_completed(robot, &before, sent, stop, selection, needs_empty, stage).await?;
+        let (proof, dust) = wait_completed(robot, &before, sent, stop, record, needs_empty, stage).await?;
         let mut event = None;
         if let Some(link) = &record.coordinated {
             let matched = interruptible_read(stop, crate::history_api::completion_proofs(robot, link.run,
@@ -1012,7 +1055,7 @@ async fn prepare_record(robot: &Robot, floor: i64, plan: &living_kitchen::Saved,
 }
 
 fn recovery_record(floor: i64, plan: Uuid, map: &Map, added: Option<[i64; 4]>) -> anyhow::Result<Recovery> {
-    Ok(Recovery { floor, plan, topology: topology(map), original: group(map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, shared_intent: false, intent_acknowledged: false, dust_service: None, plan_proof: None })
+    Ok(Recovery { floor, plan, topology: topology(map), original: group(map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, shared_intent: false, intent_acknowledged: false, stage_witness: None, dust_service: None, plan_proof: None })
 }
 
 pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<Start>) -> Api<Value> {
@@ -1189,6 +1232,7 @@ fn coordinated_receipt(app: &Bridge, device: Uuid, floor: i64) -> anyhow::Result
             let observed_end = record.history_evidence.as_deref().filter(|_| !record.station_service_pending);
             let mut result = json!({"phase": record.phase, "link": record.coordinated,
                 "observedEnd": observed_end, "stationServicePending": record.station_service_pending, "updated": record.updated});
+            if let Some(witness) = &record.stage_witness { result["stageWitness"] = json!(witness); }
             if record.shared_intent && !record.intent_acknowledged && record.phase != "recovery"
                 && let Some(intent) = record.progress.as_ref().and_then(|progress| progress.intent.as_ref()) {
                 result["stageIntentProof"] = json!(snapshot_proof(intent)?);
@@ -1577,6 +1621,74 @@ pub(super) async fn verify_coordinated(
         .await.map_err(|_| StatusCode::BAD_GATEWAY)?;
     if app.live.read().unwrap().epoch != epoch { return Err(StatusCode::CONFLICT); }
     Ok(Json(json!({"verified": events.contains(&proof)})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ObserveStage {
+    snapshot: RecoverySnapshot,
+    snapshot_proof: String,
+    plan: ExecutionPlan,
+    device_proof: String,
+    intent: StageIntent,
+    witness: StageWitness,
+}
+
+/// A successor never needs a motion or map-write permit to make this observation.
+pub(super) async fn observe_coordinated_stage(
+    State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<ObserveStage>,
+) -> Api<Value> {
+    let (robot, epoch) = robot_context(&app)?;
+    let same_device = || {
+        let live = app.live.read().unwrap();
+        live.epoch == epoch && live.selected_device() == Some(device)
+    };
+    let link = &input.snapshot.link;
+    let stages = input.plan.coordinated_stages().ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let &(mode, _) = stages.get(link.stage).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let now_secs = (timestamp() / 1000) as i64;
+    let intent = &input.intent;
+    let witness = &input.witness;
+    if !coordination_armed(&app.data_dir) || !same_device() || input.snapshot.schema != 1
+        || input.snapshot.floor != floor.to_string() || intent.command_id != link.permit
+        || !(now_secs.saturating_sub(4 * 3600)..=now_secs + 5).contains(&intent.sent_at_secs)
+        || !(intent.sent_at_secs..=intent.sent_at_secs + 50).contains(&witness.seen_at_secs)
+        || intent.history_before.len() > 20 || crate::history_api::device_proof(&robot, link.run) != input.device_proof
+        || snapshot_proof(&input.snapshot).map_err(|_| StatusCode::BAD_REQUEST)? != input.snapshot_proof
+        || snapshot_proof(&input.plan).map_err(|_| StatusCode::BAD_REQUEST)? != input.snapshot.plan_proof
+        || snapshot_proof(intent).map_err(|_| StatusCode::BAD_REQUEST)? != witness.intent_proof
+    { return Err(StatusCode::CONFLICT); }
+    let scope = input.plan.target();
+    let (map, telemetry) = tokio::try_join!(current(&robot, floor), commands::sequence_observation(&robot, false))
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let expected = if input.snapshot.added.is_some() { Position::Temporary } else { Position::Original };
+    if recovery_position(&map, floor, &input.snapshot).map_err(|_| StatusCode::BAD_GATEWAY)? != expected {
+        return Ok(Json(json!({"state":"mapConflict"})));
+    }
+    if matches!(telemetry.phase, "cleaning" | "paused") && telemetry.scope == Some(scope.scope()) {
+        let matches = tokio::time::timeout(Duration::from_secs(8), observed_stage(&robot, floor, scope, mode))
+            .await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if !same_device() { return Err(StatusCode::CONFLICT); }
+        return Ok(Json(json!({"state": if matches { "active" } else { "unconfirmed" }})));
+    }
+    let needs_station = mode == StageMode::Sweep && stages.get(link.stage + 1)
+        .is_some_and(|(next, _)| matches!(next, StageMode::Mop | StageMode::Both))
+        && robot.has(Feature::AutoEmptyBase) != Some(false);
+    if witness.station_required || needs_station {
+        return Ok(Json(json!({"state":"stationRequired"})));
+    }
+    if !matches!(telemetry.phase, "idle" | "docked" | "stationBusy")
+        || !matches!(tokio::time::timeout(Duration::from_secs(5), commands::recovered_map_observation(&robot)).await, Ok(Ok(_))) {
+        return Ok(Json(json!({"state":"unconfirmed"})));
+    }
+    let event = crate::history_api::recovery_completion_proof(&robot, link.run,
+        |jobs| recovery_history_match(jobs, intent, witness, scope.history_status(), now_secs))
+        .await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if !same_device() { return Err(StatusCode::CONFLICT); }
+    Ok(Json(match event {
+        Some(event) => json!({"state":"completed","event":event}),
+        None => json!({"state":"unconfirmed"}),
+    }))
 }
 
 pub(super) async fn coordinated_identity(
@@ -2030,10 +2142,32 @@ mod tests {
         assert!(await_shared_intent(&app, device, &other, &digest, &stop).await.is_err());
     }
 
+    #[test]
+    fn recovery_history_needs_one_new_successful_job_and_a_retained_baseline() {
+        let job = |start: i64, stored: i64, status: i64, result: i64| history::job_from_entry(&json!({
+            "time": stored, "arguments": [
+                {"piid":1,"value":status}, {"piid":8,"value":start}, {"piid":13,"value":result}
+            ]
+        })).unwrap();
+        let earlier = job(1_700_000_000, 1_700_000_060, 18, 1);
+        let sent = 1_700_000_100;
+        let intent = StageIntent { command_id: Uuid::new_v4(), sent_at_secs: sent, history_before: vec![history_fingerprint(&earlier)] };
+        let witness = StageWitness { intent_proof: snapshot_proof(&intent).unwrap(), seen_at_secs: sent + 10, station_required: false };
+        let finished = job(sent + 3, sent + 45, 18, 1);
+        let evaluate = |jobs: &[history::Job]| recovery_history_match(jobs, &intent, &witness, VacuumStatus::SegmentCleaning, sent + 65);
+        assert_eq!(evaluate(&[earlier.clone(), finished.clone()]), Some(1));
+        assert_eq!(evaluate(&[finished.clone(), earlier.clone()]), Some(0));
+        assert_eq!(evaluate(&[finished.clone()]), None);
+        assert_eq!(evaluate(&[earlier.clone(), finished.clone(), job(sent + 6, sent + 50, 18, 1)]), None);
+        assert_eq!(evaluate(&[earlier.clone(), finished, job(sent + 20, sent + 55, 18, 1)]), None);
+        assert_eq!(evaluate(&[earlier.clone(), job(sent + 3, sent + 45, 18, 2)]), None);
+        assert_eq!(evaluate(&[earlier, job(sent + 3, sent + 45, 19, 1)]), None);
+    }
+
     fn recovery_fixture() -> Recovery {
         Recovery { floor: 7, plan: Uuid::nil(), topology: "test".into(), original: json!({"rect":[],"line":[],"mop":[]}),
             added: Some([0,0,100,100]), phase: "recovery".into(), updated: 100_000,
-            restore_customized: false, writes_settled: true, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, shared_intent: false, intent_acknowledged: false, dust_service: None, plan_proof: None }
+            restore_customized: false, writes_settled: true, retry_at: None, progress: None, coordinated: None, history_evidence: None, station_service_pending: false, shared_intent: false, intent_acknowledged: false, stage_witness: None, dust_service: None, plan_proof: None }
     }
 
     #[test]

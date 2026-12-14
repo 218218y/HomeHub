@@ -32,10 +32,12 @@ export type RunAccess = {
   openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
   sealStageIntent(run: string, stage: number, value: unknown): Envelope;
   openStageIntent(run: string, stage: number, envelope: Envelope): unknown;
+  sealStageWitness(run: string, stage: number, value: unknown): Envelope;
+  openStageWitness(run: string, stage: number, envelope: Envelope): unknown;
 };
 type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' | 'dreameControlIntent' |
     'dreameStopDispatch' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameReadyExtendedExecutor' |
-    'dreameFinishManualControl' | 'dreameRecordStageIntent'>;
+    'dreameFinishManualControl' | 'dreameRecordStageIntent' | 'dreameStageObservation'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -71,7 +73,8 @@ export function dreameRunAccess(scope: DreameScope, localDevice: string, key: Bu
     scope.origin, scope.home, scope.device, scope.floor, run, ...(stage === undefined ? [] : [stage]),
   ]));
   const keyId = createHmac('sha256', key).update(data(null)).digest('base64url');
-  const intentData = (run: string, stage: number) => Buffer.concat([data(run, stage), Buffer.from('\0stage intent v1')]);
+  const stageData = (run: string, stage: number, kind: 'intent' | 'witness') =>
+    Buffer.concat([data(run, stage), Buffer.from(`\0stage ${kind} v1`)]);
   function seal(aad: Buffer, value: unknown) {
     const nonce = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
@@ -104,8 +107,10 @@ export function dreameRunAccess(scope: DreameScope, localDevice: string, key: Bu
     openRecovery(id, stage, sealed) {
       return checkedSnapshot(open(data(id, stage), sealed), id, stage, scope.floor);
     },
-    sealStageIntent: (id, stage, value) => seal(intentData(id, stage), value),
-    openStageIntent: (id, stage, sealed) => open(intentData(id, stage), sealed),
+    sealStageIntent: (id, stage, value) => seal(stageData(id, stage, 'intent'), value),
+    openStageIntent: (id, stage, sealed) => open(stageData(id, stage, 'intent'), sealed),
+    sealStageWitness: (id, stage, value) => seal(stageData(id, stage, 'witness'), value),
+    openStageWitness: (id, stage, sealed) => open(stageData(id, stage, 'witness'), sealed),
   };
 }
 
@@ -127,7 +132,8 @@ function decode(input: unknown) {
   if (input === null) return null;
   const { preferred, dispatcher, pendingHistory, lastHistory, candidate, serverNow, generation, recovery, observedEnd,
     cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified,
-    controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent, ...legacy } = jsonObject(input);
+    controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent,
+    stageObservationProtocol, stageWitness, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -149,6 +155,9 @@ function decode(input: unknown) {
     controlIntentProtocol: controlIntentProtocol === 1, controlIntent,
     stageIntentProtocol: stageIntentProtocol === 1, stageIntentDigest: proof(stageIntentDigest) ? stageIntentDigest : null,
     stageIntent: stageIntent == null ? null : dreameEnvelope(stageIntent),
+    stageIntentAt: typeof stageIntentAt === 'string' ? stageIntentAt : null,
+    stageObservationProtocol: stageObservationProtocol === 1,
+    stageWitness: stageWitness == null ? null : dreameEnvelope(stageWitness),
     cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,
     recovery: recovery === null ? null : dreameEnvelope(recovery), checkpoint: dreameEnvelope(legacy.checkpoint) };
 }
@@ -210,6 +219,9 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
       call(`run-lease/${device}`, link && { link, expires, ...(intentProof ? { intentProof } : {}) }),
     receipt: () => call(`run-stage/${device}/${floor}`),
     verify: async (run: string, hash: string) => jsonObject(await call(`run-proof/${device}/${run}/${hash}`, undefined, 13000)).verified === true,
+    observeStage: (snapshot: Snapshot, selected: Plan, intent: Record<string, unknown>, witness: Record<string, unknown>) =>
+      call(`run-observe-stage/${device}/${floor}`, { snapshot: snapshot.snapshot, snapshotProof: snapshot.digest,
+        ...selected, intent, witness }, 29000),
     backupStop: (snapshot: Snapshot['snapshot'], selected: Plan, generation: string, authority: { permit: string; expires: number } | null) =>
       call(`run-backup-stop/${device}/${floor}`, { snapshot, ...selected, generation, authority }, 28000),
   };
@@ -231,6 +243,7 @@ export class DreameHistoryWorker {
   #roleChange: { target: Role | null } | null = null;
   #last: string | null = null;
   #reviewed: string | null = null;
+  #observationProbe: { key: string; until: number } | null = null;
   #closedProbeAfter = 0;
   #activeRecoveryProbeAfter = 0;
   #localRecovery: string | null = null;
@@ -273,7 +286,8 @@ export class DreameHistoryWorker {
       state: run.state, stage: run.stage, total: run.total, owner: run.owner, preferred: run.preferred,
       candidate: run.candidate, controlPaused: run.controlPaused, recoveryRecorded: run.recovery !== null,
       backupStopVerified: run.backupStopVerified,
-      completionRecorded: run.pendingHistory !== null || run.observedEnd !== null } };
+      completionRecorded: run.pendingHistory !== null || run.observedEnd !== null,
+      ...(run.stageWitness ? { stageWitnessRecorded: true } : {}) } };
   }
 
   async command(context: Context | null, action?: string, arg?: string, executor?: string, request?: string) {
@@ -497,14 +511,18 @@ export class DreameHistoryWorker {
           }
         }
         const engine = this.#readyEngine();
-        if (!engine) return;
         const review = run.state === 'review' || run.state === 'cancel_review';
         const unstarted = review && run.recovery === null && run.dispatcher !== null;
         const recoverable = run.recovery !== null && (run.state === 'cancel_review' || (run.state === 'review' && run.observedEnd !== null));
         const expired = Date.parse(run.leaseUntil) <= Date.parse(run.serverNow);
+        const canObserve = run.stageObservationProtocol && run.recovery !== null && run.stageWitness !== null &&
+          run.stageIntent !== null && !run.observedEnd && !run.pendingHistory &&
+          (run.state === 'review' || run.state === 'dispatching' && expired);
+        if (canObserve && (!engine || !expired) && await this.#observeSuccessor(context, run, selected, engine).catch(() => false)) return;
+        if (!engine) return;
         if (expired) {
           if (run.candidate === context.node &&
-              (!review || unstarted || run.pendingHistory !== null || recoverable)) {
+              (!review || unstarted || run.pendingHistory !== null || recoverable || canObserve)) {
             this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'claim' });
           }
           this.#active = null;
@@ -764,6 +782,14 @@ export class DreameHistoryWorker {
         }
       }
       const event = receipt.phase === 'completed' ? receipt.evidence : receipt.observedEnd;
+      if (!proof(event) && run.stageObservationProtocol && !run.stageWitness && run.stageIntentDigest && receipt.stageWitness != null) {
+        const witness = jsonObject(receipt.stageWitness);
+        if (witness.intentProof !== run.stageIntentDigest || !Number.isSafeInteger(witness.seenAtSecs) ||
+            typeof witness.stationRequired !== 'boolean') throw new Error('Invalid Dreame stage witness');
+        await context.api.dreameStageObservation(context.access.scope.device, move, link.permit, engine, run.stageIntentDigest,
+          { witness: context.access.sealStageWitness(run.runId, run.stage, { format: 1, link, witness }),
+            stationRequired: witness.stationRequired });
+      }
       if (proof(event) && !run.observedEnd) {
         this.#run = await this.#rpc(context, { ...move, operation: 'observe_completion', permit: link.permit, event });
         return;
@@ -779,6 +805,33 @@ export class DreameHistoryWorker {
       this.#run = await this.#rpc(context, { ...move, operation: 'abandon', permit: link.permit });
       this.#active = null;
     }
+  }
+
+  async #observeSuccessor(context: Context, run: Run, selected: Plan, engine: string | null) {
+    if (!run.recovery || !run.stageIntent || !run.stageWitness || !run.stageIntentAt || !run.stageIntentDigest ||
+        this.#closed || typeof context.bridge.observeStage !== 'function') return false;
+    const key = `${run.runId}:${run.version}`;
+    if (this.#observationProbe?.key === key && performance.now() < this.#observationProbe.until) return false;
+    this.#observationProbe = { key, until: performance.now() + 8000 };
+    const recovery = context.access.openRecovery(run.runId, run.stage, run.recovery);
+    const savedIntent = jsonObject(context.access.openStageIntent(run.runId, run.stage, run.stageIntent));
+    const savedWitness = jsonObject(context.access.openStageWitness(run.runId, run.stage, run.stageWitness));
+    const link = jsonObject(recovery.snapshot.link);
+    const intent = jsonObject(savedIntent.stageIntent);
+    const witness = jsonObject(savedWitness.witness);
+    if (savedIntent.format !== 1 || savedWitness.format !== 1 || savedIntent.snapshotProof !== recovery.digest ||
+        !isDeepStrictEqual(savedIntent.link, link) || !isDeepStrictEqual(savedWitness.link, link) ||
+        !isUuid(link.permit) || intent.commandId !== link.permit || witness.intentProof !== run.stageIntentDigest ||
+        !Number.isSafeInteger(intent.sentAtSecs) || !Number.isSafeInteger(witness.seenAtSecs) ||
+        typeof witness.stationRequired !== 'boolean' ||
+        Math.abs(Date.parse(run.stageIntentAt) - Number(intent.sentAtSecs) * 1000) > 30_000) return false;
+    const response = jsonObject(await context.bridge.observeStage(recovery, selected, intent, witness));
+    if (response.state === 'active') this.#state = 'observingStage';
+    if (response.state === 'stationRequired') this.#state = 'reviewStationRequired';
+    if (response.state !== 'completed' || !proof(response.event) || witness.stationRequired || this.#closed ||
+        run.state !== 'review' || !engine || run.owner !== context.node || run.generation !== engine) return false;
+    return await context.api.dreameStageObservation(context.access.scope.device, dreameRunFence(run), link.permit,
+      engine, run.stageIntentDigest, { endEvent: response.event }) === true;
   }
 
   async #cleanup(context: Context, run: Run, selected: Plan) {
@@ -871,7 +924,7 @@ export class DreameHistoryWorker {
     this.#run = found ?? (previous ? await this.#readView(context, previous) : null);
     if (found && !this.#pending && this.#last !== found.runId) await this.#saveQueue(null, found.runId);
     const sameReview = this.#run?.runId === previous && this.#run?.state === 'review';
-    if (!sameReview || !/^(reviewMap|cleanup|customizationRecovery)/.test(this.#state)) {
+    if (!sameReview || !/^(reviewMap|reviewStation|cleanup|customizationRecovery|observingStage)/.test(this.#state)) {
       this.#state = this.#run?.state === 'ready' && this.#run.controlPaused ? 'pausedBetweenStages' : this.#run?.state ?? 'ready';
     }
     return this.#run;

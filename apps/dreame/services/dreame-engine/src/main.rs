@@ -689,6 +689,7 @@ fn routes(app: App) -> Router {
         .route("/internal/dreame/run-cleanup/{device}/{id}", post(exclusion_run::cleanup_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-reconcile-closed/{device}/{id}", post(exclusion_run::reconcile_closed_run))
         .route("/internal/dreame/run-proof/{device}/{run}/{proof}", get(exclusion_run::verify_coordinated))
+        .route("/internal/dreame/run-observe-stage/{device}/{id}", post(exclusion_run::observe_coordinated_stage).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-identity/{device}/{run}", get(exclusion_run::coordinated_identity))
         .route("/internal/dreame/run-projection/{device}", post(exclusion_run::project_run))
         .route("/internal/dreame/run-stop/{device}/{id}/{run}/{stage}", post(exclusion_run::stop_coordinated))

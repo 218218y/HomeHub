@@ -126,6 +126,22 @@ pub(crate) async fn completion_proofs(
         .map(|record| record.event_proof).collect())
 }
 
+/// Read one complete history sample. An undecodable entry can hide a competing
+/// job, so it makes this sample unsuitable for recovery.
+pub(crate) async fn recovery_completion_proof(
+    robot: &dreame::Robot, run: Uuid, choose: impl FnOnce(&[history::Job]) -> Option<usize>,
+) -> anyhow::Result<Option<String>> {
+    let cloud = robot.cloud_link();
+    let did = &cloud.device.did;
+    let since = (crate::timestamp() / 1000) as i64 - 90 * 24 * 3600;
+    let entries = tokio::time::timeout(Duration::from_secs(10), cloud.client.event_history(did, 4, 1, since, 21)).await??;
+    let jobs = entries.iter().map(history::job_from_entry).collect::<Result<Vec<_>, _>>()?;
+    let Some(index) = choose(&jobs) else { return Ok(None); };
+    let Some(id) = entries.get(index).and_then(event_id) else { return Ok(None); };
+    if entries.iter().filter(|entry| event_id(entry).as_ref() == Some(&id)).count() != 1 { return Ok(None); }
+    Ok(Some(history_proof(b"end", run, did, id.as_bytes())))
+}
+
 fn handoff_report(
     challenge: Uuid,
     did: &str,
