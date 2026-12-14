@@ -1454,6 +1454,63 @@ for (const [name, partial, visible] of [
   });
 }
 
+const secondCleaningSettings = [
+  ['autoRecleaning', 'Automatic recleaning'],
+  ['autoRewashing', 'Automatic mop rewashing'],
+] as const;
+const repeatCleaningFloor = { id: 'main', name: 'Main floor', revision: 'repeat-cleaning-map' };
+
+for (const [key, label] of secondCleaningSettings) {
+  test(`${key} submits a semantic mode without changing the other setting`, async ({ page }) => {
+    await mockBridge(page, { activeMap: repeatCleaningFloor.id, navigationMap: repeatCleaningFloor.id,
+      maps: [repeatCleaningFloor], deviceSettings: { [key]: 'deepMode' } });
+    await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
+      ...demoMaps.main, revision: repeatCleaningFloor.revision, deviceId: device.id,
+    } }));
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('combobox', { name: label, exact: true });
+    await expect(control).toHaveValue('deepMode');
+    await expect(control.locator('option')).toHaveCount(3);
+    for (const [other, otherLabel] of secondCleaningSettings) {
+      if (other !== key) await expect(page.getByRole('combobox', { name: otherLabel, exact: true })).toHaveCount(0);
+    }
+    await control.selectOption('off');
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: key, value: 'off' } }]);
+  });
+}
+
+for (const [name, partial, visible] of [
+  ['unreported settings', { deviceSettings: { autoRecleaning: null } }, false],
+  ['unidentified map', { activeMap: repeatCleaningFloor.id, navigationMap: null, maps: [repeatCleaningFloor],
+    deviceSettings: { autoRecleaning: 'off', autoRewashing: 'allModes' } }, true],
+  ['active cleaning', { phase: 'cleaning', workActive: true, canCancel: true, activeMap: repeatCleaningFloor.id,
+    navigationMap: repeatCleaningFloor.id, maps: [repeatCleaningFloor],
+    deviceSettings: { autoRecleaning: 'off', autoRewashing: 'allModes' } }, true],
+] as const) {
+  test(`repeat cleaning settings respect ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
+      ...demoMaps.main, revision: repeatCleaningFloor.revision, deviceId: device.id,
+    } }));
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    for (const [, label] of secondCleaningSettings) {
+      const control = page.getByRole('combobox', { name: label, exact: true });
+      if (visible) await expect(control).toBeDisabled();
+      else await expect(control).toHaveCount(0);
+    }
+    if (name === 'unidentified map') await expect(page.getByText('An active saved map is required to change repeat-cleaning settings.')).toBeVisible();
+  });
+}
+
 test('vacuum route does not manufacture unsupported options', async ({ page }) => {
   await mockBridge(page, { mode: 'sweep', routes: [] });
   await page.goto('/');

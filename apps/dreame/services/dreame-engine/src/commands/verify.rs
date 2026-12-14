@@ -251,6 +251,20 @@ mod tests {
     }
 
 #[test]
+    fn second_cleaning_verification_requires_exact_signed_value_and_preserves_other_settings() {
+        for key in [keys::SMART_AUTO_MOP, keys::SMART_AUTO_WASH] {
+            let mut before = Status::default();
+            before.update(ROUTE, &RawValue::Str(json!([{"k":key,"v":2},{"k":"CleanRoute","v":4}]).to_string()));
+            let mut after = before.clone();
+            for (raw, route, expected) in [(0, 4, Verification::Incomplete), (-1, 4, Verification::Incomplete),
+                (-2, 4, Verification::Passed), (-2, 1, Verification::OtherSettingsChanged)] {
+                after.update(ROUTE, &RawValue::Str(json!([{"k":key,"v":raw},{"k":"CleanRoute","v":route}]).to_string()));
+                assert_eq!(route_verification(key, -2, &before, &after), expected);
+            }
+        }
+    }
+
+#[test]
     fn route_uses_one_key_and_water_is_part_of_verification() {
         let mut before = Status::new(DecodeContext::default());
         before.update(MODE, &RawValue::Int(0x020a01));

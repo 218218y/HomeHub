@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
-import { mopExtendFrequencies, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
+import { mopExtendFrequencies, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const switches = [
@@ -22,13 +22,14 @@ const switches = [
   ['petFocusedCleaning', 'petFocusedCleaningHint', Wind],
 ] as const;
 
-export function RobotSettings({ settings, disabled, idle, t, save }: {
-  settings?: DeviceSettings; disabled: boolean; idle: boolean;
+export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save }: {
+  settings?: DeviceSettings; disabled: boolean; idle: boolean; savedMapReady: boolean;
   t: (key: TextKey) => string; save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
 }) {
   const [volumeDraft, setVolumeDraft] = useState<number>();
   const rows = switches.filter(([key]) => settings?.[key] != null);
   const frequency = settings?.mopExtend === true ? settings.mopExtendFrequency : undefined;
+  const secondCleaningRows = (['autoRecleaning', 'autoRewashing'] as const).filter(key => settings?.[key] != null);
   const volume = volumeDraft ?? settings?.volume;
   const dirtyVolume = volumeDraft != null && volumeDraft !== settings?.volume;
   useEffect(() => {
@@ -36,7 +37,7 @@ export function RobotSettings({ settings, disabled, idle, t, save }: {
   }, [volumeDraft, settings?.volume]);
   return <section className="panel detail robot-settings">
     <div className="robot-settings-title"><span className="small-icon"><Settings2 size={18}/></span><h2>{t('robotSettings')}</h2></div>
-    {volume == null && frequency == null && rows.length === 0 && <p>{t('noSettings')}</p>}
+    {volume == null && frequency == null && rows.length === 0 && secondCleaningRows.length === 0 && <p>{t('noSettings')}</p>}
     {volume != null && <div className="robot-setting-row volume-row">
       <span className="small-icon"><Volume2 size={17}/></span>
       <label htmlFor="robot-volume"><strong>{t('volume')}</strong><small>{t('volumeHint')}</small></label>
@@ -70,6 +71,18 @@ export function RobotSettings({ settings, disabled, idle, t, save }: {
         {mopExtendFrequencies.map(value => <option key={value} value={value}>{t(value === 'standard' ? 'mopExtendStandard' : value === 'intelligent' ? 'mopExtendIntelligent' : 'mopExtendHigh')}</option>)}
       </select><ChevronDown size={12}/></span>
     </div>}
-    {!idle && (frequency != null || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
+    {secondCleaningRows.map(key => <div className="robot-setting-row" key={key}>
+      <span className="small-icon">{key === 'autoRecleaning' ? <RotateCw size={17}/> : <Waves size={17}/>}</span>
+      <label htmlFor={`robot-${key}`}><strong>{t(key)}</strong><small>{t(key === 'autoRecleaning' ? 'autoRecleaningHint' : 'autoRewashingHint')}</small></label>
+      <span className="small-select"><select id={`robot-${key}`} aria-label={t(key)} value={settings?.[key] ?? ''} disabled={disabled || !idle || !savedMapReady}
+        onChange={event => {
+          const value = secondCleaningModes.find(option => option === event.target.value);
+          if (value && value !== settings?.[key]) void save({ kind: key, value });
+        }}>
+        {secondCleaningModes.map(value => <option key={value} value={value}>{t(value === 'off' ? 'secondCleaningOff' : value === 'deepMode' ? 'secondCleaningDeep' : 'secondCleaningAll')}</option>)}
+      </select><ChevronDown size={12}/></span>
+    </div>)}
+    {secondCleaningRows.length > 0 && !savedMapReady && <p className="info-copy">{t('secondCleaningMapRequired')}</p>}
+    {!idle && (frequency != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
   </section>;
 }

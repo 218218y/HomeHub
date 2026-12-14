@@ -108,3 +108,12 @@
 `snapshot.deviceSettings.mopExtendFrequency` הוא אחד מ־`standard`, `intelligent`, `high`, או `null` (לא זמין); במנוע קודם השדה עשוי להיות חסר. המיפוי של `ExtrFreq` ב־4:50 הוא 7, 1, 2 בהתאמה, לפי `DreameVacuumMopExtendFrequency` ב־types.py וה־select.py של Tasshack. המימוש אינו מניח שקוד 0 או ערך שלילי הם תדירות תקינה. השדה מוצג ונגיש לכתיבה רק כאשר `MopExtrSwitch=1` וגם `ExtrFreq` מדווח ערך מוכר. זוהי הגבלה שמרנית של HomeHub, ולא טענה שכל קושחה דורשת אותה.
 
 דוגמת `command` בתוך מעטפת פקודה מאומתת: `{"kind":"setting","setting":{"kind":"mopExtendFrequency","value":"high"}}`. הפקודה דורשת שואב פנוי, קריאה טרייה, וכתיבה בלעדית ל־`ExtrFreq`. בדיקת הקריאה החוזרת הקיימת מאמתת גם את שימור מתג הארכת המגב, המסלול, המים ושאר המפתחות. ערכי פרוטוקול גולמיים או שם בחירה לא מוכר נדחים. אין שינוי בפורמט קיצורים, במפה או במסד הנתונים.
+
+
+### ניקוי חוזר ושטיפת מגבים חוזרת
+
+`deviceSettings.autoRecleaning` (`SmartAutoMop`) ו־`deviceSettings.autoRewashing` (`SmartAutoWash`) הם אופציונליים, עם ערכים `off`, `deepMode`, `allModes` או `null`. מיפוי מפורש לפי `DreameVacuumSecondCleaning`, `set_auto_recleaning`, `set_auto_rewashing` במקור Tasshack: 1 = יסודי בלבד, 2 = כל המצבים; 0, ‎-1, ‎-2 מוצגים ככבוי. בעת כיבוי ערך חיובי נשלח הערך השלילי המקביל; כאשר כבר כבוי נשמר הקוד המדווח. ערכים אחרים או מפתח חסר אינם מוכרים. זו הרחבה טיפוסית, לא מתג בוליאני. המקור הקהילתי אינו מפרט יצרן, ולכן תמיכה מדווחת עדיין אינה אימות חומרה.
+
+דוגמת פקודה: `{"kind":"setting","setting":{"kind":"autoRewashing","value":"deepMode"}}`. לפני כתיבה המנוע דורש מפה שמורה מזוהה עם תצפית חיה (לא מפה זמנית), ואז קורא מחדש מצב שואב ו־4:50. השואב חייב להיות פנוי גם אחרי בקשת עצירה. המפתח והקוד המדויק המשמשים לכתיבה משמשים גם לאימות הקריאה החוזרת ולשחזור קבלה אבודה. `-2` אינו נחשב מאומת אם התקבל `0` או `-1`. שינוי בהגדרות שכנות, במסלול או במים מזוהה באמצעות מנגנון האימות הקיים. אין שינוי במפה עצמה, בקיצורים או במסד הנתונים.
+
+מקורות: [Tasshack types.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [device.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/device.py), [select.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/select.py); [codec הנעול של dreame-control](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/codec/auto_switch.rs).

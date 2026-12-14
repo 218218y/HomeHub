@@ -900,7 +900,8 @@ export function App() {
             load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
           {page === 'settings' && <div className="settings-page">
             <div className="voice-settings-column">
-            <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive} t={t}
+            <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive}
+              savedMapReady={snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)} t={t}
               save={setting => command({ kind: 'setting', setting })}/>
             {!demo && snapshot.device && csrf && <VoiceSettings key={snapshot.device.id} device={snapshot.device.id}
               model={snapshot.device.model} csrf={csrf} disabled={settingsDisabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>}

@@ -1,6 +1,6 @@
 use dreame::Setting;
 use dreame_cloud::{PropId, RawValue};
-use dreame_model::{Command, Status, codec::auto_switch::AutoSwitchSettings};
+use dreame_model::{Command, Status, codec::auto_switch::{AutoSwitchSettings, keys}};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -26,6 +26,8 @@ pub enum DeviceSetting {
     FillLight { value: bool },
     PetFocusedCleaning { value: bool },
     MopExtendFrequency { value: MopExtendFrequency },
+    AutoRecleaning { value: SecondCleaning },
+    AutoRewashing { value: SecondCleaning },
 }
 
 // Auto-switch keys are individual fields in property 4:50, not separate
@@ -71,12 +73,47 @@ impl MopExtendFrequency {
     }
 }
 
-// Separate binary settings from the typed multi-value setting. Each shares
-// the same single-key write and existing read-back verification.
+// Unlike boolean auto-switches, disabled second-cleaning settings can retain
+// the previous mode as a negative value. Never normalize that value to zero.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SecondCleaning {
+    Off,
+    DeepMode,
+    AllModes,
+}
+
+impl SecondCleaning {
+    fn from_code(code: i64) -> Option<Self> {
+        match code {
+            -2..=0 => Some(Self::Off),
+            1 => Some(Self::DeepMode),
+            2 => Some(Self::AllModes),
+            _ => None,
+        }
+    }
+
+    fn write_code(self, current: i64) -> Option<i64> {
+        Self::from_code(current)?;
+        Some(match self {
+            Self::Off if current > 0 => -current,
+            Self::Off => current,
+            Self::DeepMode => 1,
+            Self::AllModes => 2,
+        })
+    }
+}
+
+fn second_cleaning(status: &Status, key: &str) -> Option<SecondCleaning> {
+    SecondCleaning::from_code(status.settings.as_ref()?.get(key)?)
+}
+
+// All auto-switch variants share one single-key write and exact verification.
 enum SettingTarget {
     Property(Setting),
     AutoSwitch(&'static str, bool),
     MopExtendFrequency(MopExtendFrequency),
+    SecondCleaning(&'static str, SecondCleaning),
 }
 
 fn mop_extend_frequency(status: &Status) -> Option<MopExtendFrequency> {
@@ -129,21 +166,39 @@ impl DeviceSetting {
             Self::FillLight { value } => AutoSwitch(FILL_LIGHT, value),
             Self::PetFocusedCleaning { value } => AutoSwitch(PET_FOCUSED_CLEANING, value),
             Self::MopExtendFrequency { value } => SettingTarget::MopExtendFrequency(value),
+            Self::AutoRecleaning { value } => SettingTarget::SecondCleaning(keys::SMART_AUTO_MOP, value),
+            Self::AutoRewashing { value } => SettingTarget::SecondCleaning(keys::SMART_AUTO_WASH, value),
         }
     }
 
-    pub fn auto_switch(&self) -> Option<(&'static str, i64)> {
-        match self.target() {
-            SettingTarget::AutoSwitch(key, value) => Some((key, if value { 1 } else { 0 })),
-            SettingTarget::MopExtendFrequency(value) => Some((MOP_EXTEND_FREQUENCY, value.code())),
+    pub fn auto_switch_write(&self, status: &Status) -> anyhow::Result<Option<(&'static str, i64)>> {
+        Ok(match self.target() {
+            SettingTarget::AutoSwitch(key, value) => {
+                anyhow::ensure!(auto_switch_value(status, key).is_some(), "setting unavailable");
+                Some((key, if value { 1 } else { 0 }))
+            }
+            SettingTarget::MopExtendFrequency(value) => {
+                anyhow::ensure!(mop_extend_frequency(status).is_some(), "mop extension frequency unavailable");
+                Some((MOP_EXTEND_FREQUENCY, value.code()))
+            }
+            SettingTarget::SecondCleaning(key, value) => {
+                let current = status.settings.as_ref().and_then(|settings| settings.get(key));
+                let code = current.and_then(|code| value.write_code(code))
+                    .ok_or_else(|| anyhow::anyhow!("second cleaning setting unavailable"))?;
+                Some((key, code))
+            }
             SettingTarget::Property(_) => None,
-        }
+        })
+    }
+
+    pub fn requires_saved_map(&self) -> bool {
+        matches!(self.target(), SettingTarget::SecondCleaning(..))
     }
 
     pub fn property(&self) -> PropId {
         match self.target() {
             SettingTarget::Property(setting) => setting.properties()[0],
-            SettingTarget::AutoSwitch(..) | SettingTarget::MopExtendFrequency(_) => crate::commands::ROUTE,
+            SettingTarget::AutoSwitch(..) | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
         }
     }
 
@@ -152,18 +207,11 @@ impl DeviceSetting {
     }
 
     pub fn command(&self, status: &Status) -> anyhow::Result<Command> {
-        let upstream = match self.target() {
-            SettingTarget::AutoSwitch(key, value) => {
-                anyhow::ensure!(auto_switch_value(status, key).is_some(), "setting unavailable");
-                return Ok(Command::write(crate::commands::ROUTE,
-                    AutoSwitchSettings::encode_single(key, if value { 1 } else { 0 })));
-            }
-            SettingTarget::MopExtendFrequency(value) => {
-                anyhow::ensure!(mop_extend_frequency(status).is_some(), "mop extension frequency unavailable");
-                return Ok(Command::write(crate::commands::ROUTE,
-                    AutoSwitchSettings::encode_single(MOP_EXTEND_FREQUENCY, value.code())));
-            }
-            SettingTarget::Property(setting) => setting,
+        if let Some((key, code)) = self.auto_switch_write(status)? {
+            return Ok(Command::write(crate::commands::ROUTE, AutoSwitchSettings::encode_single(key, code)));
+        }
+        let SettingTarget::Property(upstream) = self.target() else {
+            anyhow::bail!("expected a direct property setting");
         };
         let id = self.property();
         let reported = status.raw.get(&id).and_then(RawValue::as_i64);
@@ -215,6 +263,8 @@ pub fn values(status: &Status) -> Value {
         "fillLight": auto_switch_value(status, FILL_LIGHT),
         "petFocusedCleaning": auto_switch_value(status, PET_FOCUSED_CLEANING),
         "mopExtendFrequency": mop_extend_frequency(status),
+        "autoRecleaning": second_cleaning(status, keys::SMART_AUTO_MOP),
+        "autoRewashing": second_cleaning(status, keys::SMART_AUTO_WASH),
     })
 }
 
@@ -242,9 +292,7 @@ mod tests {
             let disable: DeviceSetting = serde_json::from_value(json!({"kind": field, "value": false})).unwrap();
             assert_eq!(serde_json::from_value::<DeviceSetting>(json!({"kind": field, "value": true})).unwrap(), request);
             assert!(serde_json::from_value::<DeviceSetting>(json!({"kind": field, "value": 1})).is_err());
-            assert_eq!(disable.auto_switch(), Some((key, 0)));
             assert_eq!(request.property(), crate::commands::ROUTE);
-            assert_eq!(request.auto_switch(), Some((key, 1)));
             assert!(!request.can_set_while_busy());
             assert!(request.command(&status).is_err());
             assert!(disable.command(&status).is_err());
@@ -258,6 +306,8 @@ mod tests {
                     assert!(values(&status)[field].is_null());
                 } else {
                     assert_eq!(values(&status)[field], json!(raw == 1));
+                    assert_eq!(request.auto_switch_write(&status).unwrap(), Some((key, 1)));
+                    assert_eq!(disable.auto_switch_write(&status).unwrap(), Some((key, 0)));
                     assert_eq!(request.command(&status).unwrap(), Command::write(crate::commands::ROUTE,
                         RawValue::Str(json!({"k": key, "v": 1}).to_string())));
                     assert_eq!(disable.command(&status).unwrap(), Command::write(crate::commands::ROUTE,
@@ -274,7 +324,6 @@ mod tests {
         for (name, expected) in [("standard", 7), ("intelligent", 1), ("high", 2)] {
             let request: DeviceSetting = serde_json::from_value(json!({"kind":"mopExtendFrequency", "value":name})).unwrap();
             assert_eq!(request.property(), id);
-            assert_eq!(request.auto_switch(), Some((MOP_EXTEND_FREQUENCY, expected)));
             assert!(!request.can_set_while_busy());
             for (extend, current) in [(None, Some(1)), (Some(0), Some(1)), (Some(2), Some(1)),
                 (Some(1), None), (Some(1), Some(-1)), (Some(1), Some(0)), (Some(1), Some(3))] {
@@ -290,12 +339,43 @@ mod tests {
                     {"k":MOP_EXTEND,"v":1}, {"k":MOP_EXTEND_FREQUENCY,"v":current}, {"k":"CleanRoute","v":4}
                 ]).to_string()));
                 assert_eq!(values(&status)["mopExtendFrequency"], json!(current_name));
+                assert_eq!(request.auto_switch_write(&status).unwrap(), Some((MOP_EXTEND_FREQUENCY, expected)));
                 assert_eq!(request.command(&status).unwrap(), Command::write(id,
                     RawValue::Str(json!({"k":MOP_EXTEND_FREQUENCY,"v":expected}).to_string())));
             }
         }
         for invalid in [json!(1), json!(false), json!("unknown"), json!(null)] {
             assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"mopExtendFrequency", "value":invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn second_cleaning_preserves_signed_off_values_and_rejects_unknown_codes() {
+        let id = crate::commands::ROUTE;
+        for (field, key) in [("autoRecleaning", keys::SMART_AUTO_MOP), ("autoRewashing", keys::SMART_AUTO_WASH)] {
+            for (name, enabled_code) in [("off", 0), ("deepMode", 1), ("allModes", 2)] {
+                let request: DeviceSetting = serde_json::from_value(json!({"kind":field,"value":name})).unwrap();
+                assert_eq!(request.property(), id);
+                assert!(request.requires_saved_map());
+                assert!(!request.can_set_while_busy());
+                let mut status = Status::default();
+                assert!(request.command(&status).is_err());
+                for (current, label) in [(-2, "off"), (-1, "off"), (0, "off"), (1, "deepMode"), (2, "allModes")] {
+                    status.update(id, &RawValue::Str(json!([{"k":key,"v":current}, {"k":"CleanRoute","v":4}]).to_string()));
+                    let expected = if enabled_code == 0 { if current > 0 { -current } else { current } } else { enabled_code };
+                    assert_eq!(values(&status)[field], json!(label));
+                    assert_eq!(request.auto_switch_write(&status).unwrap(), Some((key, expected)));
+                    assert_eq!(request.command(&status).unwrap(), Command::write(id, AutoSwitchSettings::encode_single(key, expected)));
+                }
+                for invalid in [json!(-3), json!(3), json!(true), json!("1")] {
+                    status.update(id, &RawValue::Str(json!([{"k":key,"v":invalid}]).to_string()));
+                    assert!(values(&status)[field].is_null());
+                    assert!(request.command(&status).is_err());
+                }
+            }
+            for invalid in [json!(1), json!(false), json!("unknown"), json!(null)] {
+                assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":field,"value":invalid})).is_err());
+            }
         }
     }
 

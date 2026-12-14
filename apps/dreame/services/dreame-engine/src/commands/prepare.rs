@@ -84,7 +84,7 @@ pub(super) async fn prepare(
         Rooms { .. } => &[ROUTE],
         CleanGenius { .. } => &[ROUTE, MODE, WATER, WETNESS],
         CleanGeniusMode { .. } => &[ROUTE, GENIUS_MODE],
-        Setting { setting } if setting.auto_switch().is_some() => &[MODE, ROUTE, WATER, WETNESS],
+        Setting { setting } if setting.property() == ROUTE => &[MODE, ROUTE, WATER, WETNESS],
         Setting { setting } => &[setting.property()],
         ResetConsumable { id } => {
             let part =
@@ -112,6 +112,14 @@ pub(super) async fn prepare(
         Wash | Empty => STATION_READINESS,
         _ => &[],
     };
+    // Repeat-cleaning configuration requires an identified saved map, not a
+    // temporary or ambiguous floor. Read it before the final activity check.
+    if let Setting { setting } = request {
+        if setting.requires_saved_map() {
+            let floors = maps::read_floors(robot).await?;
+            anyhow::ensure!(floors.current.is_some() && floors.navigation.is_some(), "saved map unavailable");
+        }
+    }
     let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
     let phase = phase(&status);
     anyhow::ensure!(
@@ -124,6 +132,7 @@ pub(super) async fn prepare(
                     || (phase == "error" && !active_work(&status)),
             StopWash | StopDry | Wash | Dry | Empty => true,
             Setting { setting } if setting.can_set_while_busy() => true,
+            Setting { setting } if setting.requires_saved_map() => free_for_work(&status),
             _ => after_cancel || free_for_work(&status),
         },
         "action unavailable in current phase"
@@ -137,7 +146,7 @@ pub(super) async fn prepare(
         Dock => (wire::dock(), Verify::State("returning")),
         Setting { setting } => {
             let command = setting.command(&status)?;
-            if let Some((key, code)) = setting.auto_switch() {
+            if let Some((key, code)) = setting.auto_switch_write(&status)? {
                 (command, Verify::Route(key, code, status))
             } else {
                 property(command)

@@ -49,6 +49,16 @@ test('mop extension frequency retains only known semantic values', () => {
   rejects(d.decodeSnapshot, [0, 1, 7, -1, false, 'other', {}].map(value => ({ ...snapshot,
     deviceSettings: { mopExtend: true, mopExtendFrequency: value } })));
 });
+test('repeat cleaning modes retain known values and reject raw codes', () => {
+  for (const key of ['autoRecleaning', 'autoRewashing']) {
+    assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
+    for (const value of ['off', 'deepMode', 'allModes', null]) {
+      const input = { ...snapshot, deviceSettings: { [key]: value } };
+      assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
+    }
+    rejects(d.decodeSnapshot, [-2, -1, 0, 1, 2, true, 'unknown', {}].map(value => ({ ...snapshot, deviceSettings: { [key]: value } })));
+  }
+});
 test('snapshot exposes the transaction lock without conflating it with robot motion', () => {
   assert.equal(d.decodeSnapshot({ ...snapshot, phase: 'idle', exclusionBusy: true }).exclusionBusy, true);
   assert.equal(d.decodeSnapshot({ ...snapshot, phase: 'idle', exclusionBusy: false }).exclusionBusy, false);
