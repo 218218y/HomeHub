@@ -32,6 +32,18 @@ pub(super) struct Preset {
 }
 
 impl Preset {
+    pub(super) fn sequential_rooms(&self) -> Option<(&[u32], u8, u8)> {
+        if let Target::Rooms { rooms } = &self.target
+            && self.mode == "sweepThenMop" && self.valid()
+        {
+            return Some((rooms, self.sweep_passes, self.mop_passes));
+        }
+        None
+    }
+
+    pub(super) fn id(&self) -> Uuid { self.id }
+    pub(super) fn map_revision(&self) -> &str { &self.map_revision }
+
     fn valid(&self) -> bool {
         self.format == 1
             && !self.id.is_nil()

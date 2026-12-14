@@ -149,6 +149,17 @@ The dispatcher records the exact Dreame end-event proof as soon as it can tie th
 
 This path covers saved exclusion shortcuts. A cancellation accepted after the original executor disappears can still require physical stop or confirmed idle before the replacement can restore the restriction. Coordinated execution of ordinary whole-home, room and zone plans, the unified dashboard and hardware qualification of unattended takeover are pending. The synthetic rehearsal exercises the ledger without device writes. Apply 024 only after validating it on an isolated database and confirming the target ledger has no open or review run. Update Platform and Dreame on each participating PC. Older clients can still read the existing ledger response shape, but use their earlier control behavior until upgraded.
 
+With migration 025 and matching builds, an authorized replacement can request a single stop permit for a cancelled room stage after the original dispatcher's write window ends. The engine positively matches the robot, selected floor, stage rooms and mode, and restriction state before dispatch. It records verified idle separately from cleanup. An uncertain result is never retried with a second stop permit. A different activity, inconclusive telemetry or a changed map leaves the run in review for physical inspection.
+
+Sequential saved room plans can use the same coordinator on compatible executors. Save the room selection and both pass counts as a regular preset for the active map with customized room cleaning turned off. List the eligible local presets and submit the selected ID:
+
+```powershell
+.\Manage.cmd cluster-dreame-run regular-plans
+.\Manage.cmd cluster-dreame-run start-regular PRESET_UUID PREFERRED_EXECUTOR_NODE_UUID
+```
+
+The new command preserves the saved room order and passes, including asymmetric 1–3 counts, with separate sweep and mop stages and no map exclusion. Whole-home, zone and combined-mode presets still use their existing behavior. The dashboard's Start button still uses the existing direct route. Hardware verification and coordinated support for those scopes remain pending.
+
 ### Exercise Dreame handoff with simulated stages
 
 For HomeHub Production, apply the 016 ledger migration and the 017 fencing migration in order through the [Supabase migration API](https://supabase.com/docs/reference/api/v1-apply-a-migration). Check [migration history](https://supabase.com/docs/reference/api/v1-list-migration-history) by name. Hosted migration timestamps are assigned by the Management API. If 016 is already installed and 017 is pending, first check that there are no active or review runs.

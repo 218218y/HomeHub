@@ -15,16 +15,18 @@ const plan = {
 };
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
-async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
+async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
-  const begins = [], motion = [], history = new Set(), stops = [], prepares = [], cleanups = [], ready = new Map();
+  const begins = [], motion = [], history = new Set(), stops = [], prepares = [], cleanups = [], backupWrites = [], ready = new Map();
   let row = null;
   let legacyActive = false;
   let loseDisarm = false;
   let losePrepare = false;
   let cleanupPermit = null;
+  let backupStopPermit = null;
+  let backupVerified = false;
   const state = (withPermit = false) => ({
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
@@ -37,7 +39,19 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
     const engine = randomUUID();
     let local = null;
     let grant = null;
-    const api = { async dreameActiveRun(id) {
+    const api = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
+    async dreameBackupStop(id, fence, boot, action, permit) {
+      assert.equal(id, device);
+      assert.equal(fence.runId, row.runId);
+      assert.equal(boot, engine);
+      assert.equal(row.state, 'cancel_review');
+      if (action === 'take' && !backupStopPermit) {
+        backupStopPermit = randomUUID();
+        return { permit: backupStopPermit, stage: row.stage, expiresAt: deadline(true), serverNow: new Date().toISOString() };
+      }
+      if (action === 'finish' && permit === backupStopPermit && backupWrites.length === 1) backupVerified = true;
+      return action === 'finish' ? backupVerified : null;
+    }, async dreameActiveRun(id) {
       assert.equal(id, device);
       return legacyActive || (row && !['complete', 'cancelled'].includes(row.state)) ? { state: 'ready' } : null;
     }, async dreameHistoryRun(id, input) {
@@ -47,7 +61,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
       if (operation === 'unavailable') { ready.delete(node); return null; }
       if (operation === 'read') return row && (runId ? runId === row.runId : !['complete', 'cancelled'].includes(row.state))
         ? state() : null;
-      if (operation === 'prepare') {
+      if (operation === 'prepare' || operation === 'prepare_regular_rooms') {
         assert.equal(row, null);
         prepares.push(input);
         row = { runId, checkpoint, total, owner: node, preferred: executor, dispatcher: null, permit: null, stage: 0,
@@ -158,24 +172,34 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
     const bridge = {
       generation: randomUUID(),
       async pendingManual() { return null; },
-      async readiness() { return { ready: true, engine }; },
+      async readiness() { return { ready: true, engine, backupStop, regularRooms: regularPlan !== null }; },
       async arm() { return { armed: true }; },
       async disarm() {
         if (loseDisarm) { loseDisarm = false; throw new Error('lost disarm response'); }
         return { armed: false };
       },
       async plans() { return [plan]; },
+      async regularPlans() { return regularPlan ? [regularPlan] : []; },
       async identity() { return unit; },
+      async backupStop(snapshot, selected, generation, authority) {
+        assert.equal(snapshot.link.run, row.runId);
+        assert.equal(selected.deviceProof, unit);
+        assert.equal(generation, engine);
+        if (!authority) return { state: 'eligible' };
+        assert.equal(authority.permit, backupStopPermit);
+        backupWrites.push(node);
+        return { state: 'verified' };
+      },
       async grant(link) { grant = link; },
       async stage(link, saved) {
         assert.deepEqual(link, grant);
-        assert.deepEqual(saved, plan);
+        assert.deepEqual(saved, regularPlan ?? plan);
         local = { link, phase: 'checkpoint', snapshotProof: 'b'.repeat(64),
-          snapshot: { schema: 1, link, floor: '5', plan: plan.id, planProof: 'f'.repeat(64), topology: 'fixture',
-            originalProof: 'e'.repeat(64), added: [5, 10, 15, 20], restoreCustomized: false } };
+          snapshot: { schema: 1, link, floor: '5', plan: saved.id, planProof: 'f'.repeat(64), topology: 'fixture',
+            originalProof: 'e'.repeat(64), added: regularPlan ? null : [5, 10, 15, 20], restoreCustomized: false } };
       },
       async commit(link, saved, digest) {
-        assert.deepEqual(saved, plan);
+        assert.deepEqual(saved, regularPlan ?? plan);
         assert.deepEqual(link, local.link);
         assert.equal(digest, local.snapshotProof);
         assert.ok(row.recovery, 'Recovery snapshot must be durable before the simulated device write');
@@ -204,7 +228,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
       finishWithoutRestore(event) { history.add(event); local = { ...local, phase: 'recovery', observedEnd: event }; },
     };
   };
-  return { makeNode, begins, motion, history, stops, prepares, cleanups, losePrepare: () => { losePrepare = true; },
+  return { makeNode, begins, motion, history, stops, prepares, cleanups, backupWrites, losePrepare: () => { losePrepare = true; },
     legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
     boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
     expire: () => { row.leaseUntil = deadline(false); } };
@@ -213,6 +237,42 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
 async function ticks(node, count) {
   for (let i = 0; i < count; i++) await node.tick();
 }
+
+test('a saved sequential room plan uses the shared queue and preserves both pass counts', async t => {
+  const regularPlan = { format: 1, id: randomUUID(), name: 'Rooms', mode: 'sweepThenMop', sweepPasses: 1,
+    mopPasses: 3, mapRevision: 'fixture-map', target: { scope: 'rooms', rooms: [6, 1] } };
+  const { makeNode, motion, prepares } = await scenario(t, { regularPlan });
+  const a = await makeNode('controller');
+  const b = await makeNode('executor');
+  const listing = await a.worker.command(a.context, 'regular-plans');
+  assert.deepEqual(listing, [{ id: regularPlan.id, name: regularPlan.name, sweepPasses: 1, mopPasses: 3 }]);
+  const run = await a.worker.command(a.context, 'start-regular', regularPlan.id, b.node);
+  assert.equal(prepares[0].operation, 'prepare_regular_rooms');
+  assert.deepEqual(b.context.access.open(run.run.id, prepares[0].checkpoint).plan, regularPlan);
+  await a.close();
+  await ticks(b, 4);
+  assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
+  b.finish('a'.repeat(64));
+  await ticks(b, 7);
+  assert.deepEqual(motion, [{ node: b.node, stage: 0 }, { node: b.node, stage: 1 }]);
+});
+
+test('the backup stops a cancelled stage once and reconciles cleanup without starting another stage', async t => {
+  const { makeNode, motion, backupWrites, expire } = await scenario(t, { backupStop: true, canRestore: true });
+  const a = await makeNode('controller');
+  const b = await makeNode('executor');
+  const c = await makeNode('executor');
+  const run = await a.worker.command(a.context, 'start', plan.id, b.node);
+  await ticks(b, 4);
+  await b.close();
+  await a.worker.command(a.context, 'cancel', run.run.id);
+  expire();
+  await ticks(c, 5);
+  assert.deepEqual(backupWrites, [c.node]);
+  assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
+  assert.equal(c.worker.status().run.backupStopVerified, true);
+  assert.equal(c.worker.status().run.state, 'cancelled');
+});
 
 test('a held stage boundary survives takeover and yields to the stable preferred computer before the next start', async t => {
   const { makeNode, motion, boundary } = await scenario(t);
