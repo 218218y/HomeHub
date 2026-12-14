@@ -285,8 +285,10 @@ async function dreameExchange(upstream, id, intent, receiptId, signal, mock) {
   }
   const headers = { 'sec-fetch-site': 'same-origin', ...(token && { cookie: token }),
     ...(intent && { origin: upstream, 'content-type': 'application/json', 'x-dreame-csrf': dreameCsrf(session) }) };
+  const scope = snapshot.runtimeGeneration ?
+    '?' + new URLSearchParams({ runtimeDevice: id, runtimeGeneration: snapshot.runtimeGeneration }) : '';
   signal.throwIfAborted();
-  const response = await fetch(upstream + '/api/v1/commands' + (receiptId ? '/' + receiptId : ''), {
+  const response = await fetch(upstream + '/api/v1/commands' + (receiptId ? '/' + receiptId : '') + scope, {
     method: intent ? 'POST' : 'GET', headers, redirect: 'error', signal,
     body: intent ? JSON.stringify(dreameCommandBody(id, intent)) : undefined,
   });

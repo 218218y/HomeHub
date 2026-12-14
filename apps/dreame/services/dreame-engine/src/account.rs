@@ -459,18 +459,25 @@ fn accept_sign_in(
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     id: Uuid,
+    #[serde(default)]
+    view_only: bool,
 }
 
 pub(super) async fn select_device(
     State(app): State<App>,
     Json(selection): Json<Selection>,
 ) -> Api<Value> {
-    tokio::spawn(async move { switch_device(&app, selection.id).await })
+    tokio::spawn(async move { open_device(&app, selection.id, selection.view_only).await })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
+#[cfg(test)]
 pub(super) async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
+    open_device(app, target, false).await
+}
+
+async fn open_device(app: &App, target: Uuid, view_only: bool) -> Api<Value> {
     let mut account = tokio::time::timeout(Duration::from_secs(2), app.account.lock()).await
         .map_err(|_| StatusCode::CONFLICT)?;
     let (id, info) = account
@@ -481,6 +488,11 @@ pub(super) async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
         .ok_or(StatusCode::NOT_FOUND)?;
     // Selection is a UI preference. No command lock, lease reset, worker
     // cancellation or wait for the previously selected robot belongs here.
+    if view_only {
+        let runtime = ensure_runtime(app, &mut account, id, info);
+        let snapshot = runtime.bridge.live.read().unwrap().snapshot.clone();
+        return Ok(Json(snapshot));
+    }
     persist_device(&app.data_dir, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(select_runtime(app, &mut account, id, info)))
 }

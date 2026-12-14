@@ -18,6 +18,7 @@ mod maps;
 mod native_shortcuts;
 mod pass_presets;
 mod recovery;
+mod runtime_router;
 mod schedules;
 mod telemetry;
 mod vault;
@@ -34,6 +35,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use command_api::Recorded;
+use runtime_router::{DispatchState, RuntimeEntry};
 use dreame::{Robot, history};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -45,27 +47,11 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
-use tower::ServiceExt;
 use uuid::Uuid;
 
 type App = Arc<Bridge>;
 type Api<T> = Result<Json<T>, StatusCode>;
 type DeviceGates = Arc<Mutex<HashMap<Uuid, Weak<tokio::sync::Mutex<()>>>>>;
-
-// Router handles are cached alongside runtimes, not reconstructed for every
-// telemetry request. The account bridge owns these entries; children do not
-// keep a reference to the account bridge.
-#[derive(Clone)]
-struct RuntimeEntry {
-    bridge: App,
-    router: Router,
-}
-
-#[derive(Clone)]
-struct DispatchState {
-    root: App,
-    root_router: Router,
-}
 
 struct Bridge {
     addr: String,
@@ -226,12 +212,19 @@ impl Bridge {
         true
     }
 
-    fn reset(&self, snapshot: Value) -> u64 {
+    fn runtime_generation(&self, epoch: u64) -> Uuid {
+        Uuid::new_v5(&self.dreame_boot, &epoch.to_be_bytes())
+    }
+
+    fn reset(&self, mut snapshot: Value) -> u64 {
         self.drive.revoke();
         let mut live = self.live.write().unwrap();
         *self.dreame_run_lease.lock().unwrap() = None;
         if let Some(device) = live.selected_device() { self.manual_control.cancel_pending(device); }
         live.epoch += 1;
+        if snapshot["device"]["id"].is_string() {
+            snapshot["runtimeGeneration"] = json!(self.runtime_generation(live.epoch));
+        }
         live.geometry.clear();
         live.history.clear();
         live.obstacle_photos.clear();
@@ -318,6 +311,9 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
             return StatusCode::FORBIDDEN.into_response();
         }
     }
+    if let Err(rejection) = runtime_router::validate_scope(&app, &req) {
+        return rejection.into_response();
+    }
     // Only the exact local Hub can embed a dedicated shortcut navigation.
     let shortcut = req.method() == Method::GET && req.uri().path() == "/"
         && site == Some("same-site")
@@ -353,13 +349,18 @@ fn header_str(headers: &HeaderMap, key: axum::http::HeaderName) -> Option<&str> 
     headers.get(key).and_then(|value| value.to_str().ok())
 }
 
-async fn session(State(app): State<App>) -> Response {
-    let mut snapshot = app.visible_snapshot();
+async fn session(State(app): State<App>, uri: axum::http::Uri) -> Response {
+    let shortcut_device = Query::<ShortcutQuery>::try_from_uri(&uri).ok()
+        .and_then(|Query(query)| query.id.parse::<Uuid>().ok());
+    let mut snapshot = if let Some(device) = shortcut_device {
+        app.runtimes.read().unwrap().get(&device).map(|entry|
+            entry.bridge.live.read().unwrap().snapshot.clone()).unwrap_or_else(|| empty("selectDevice"))
+    } else { app.visible_snapshot() };
     snapshot["coordinationArmed"] = json!(snapshot["device"]["id"].as_str().and_then(|id| id.parse::<Uuid>().ok())
         .is_some_and(|device| exclusion_run::coordination_armed(&app.data_dir, device)));
     let mut response = Json(
         json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot,
-            "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1 }),
+            "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1, "deviceRouting": true }),
     )
     .into_response();
     let cookie = format!(
@@ -490,7 +491,6 @@ async fn camera_diagnostics(State(app): State<App>) -> Api<Value> {
 }
 
 async fn hardware_probe(State(app): State<App>) -> Api<Value> {
-    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let (robot, epoch) = robot_context(&app)?;
     let mut stop = app.stop.subscribe();
     let start = Instant::now();
@@ -724,38 +724,9 @@ fn supervised(app: &Bridge) -> bool {
             .is_some_and(|at| timestamp().abs_diff(at) < 45_000)
 }
 
-// Account and view endpoints stay on the root. All other public requests
-// capture the currently selected runtime at entry; existing device/epoch
-// checks still reject stale command bodies. Supervisor routes are explicitly
-// device-addressed and must keep working even while the UI shows another robot.
-fn request_router(state: &DispatchState, path: &str) -> Router {
-    let app = &state.root;
-    if let Some(path) = path.strip_prefix("/internal/dreame/") {
-        let device = path.split('/').nth(1).and_then(|part| part.parse::<Uuid>().ok());
-        if let Some(runtime) = device.and_then(|id| app.runtimes.read().unwrap().get(&id).cloned()) {
-            return runtime.router;
-        }
-        return state.root_router.clone();
-    }
-    if path.starts_with("/api/v1/") && !matches!(path,
-        "/api/v1/session" | "/api/v1/events" | "/api/v1/login" | "/api/v1/logout" | "/api/v1/device") {
-        if let Some(runtime) = app.selected.borrow().as_ref() {
-            return runtime.router.clone();
-        }
-    }
-    state.root_router.clone()
-}
-
-async fn dispatch(State(state): State<DispatchState>, req: Request) -> Response {
-    let router = request_router(&state, req.uri().path());
-    // The inner router retains all existing host/origin/token/CSRF and body
-    // limit middleware. Routing itself only reads the registry.
-    router.oneshot(req).await.expect("axum router is infallible")
-}
-
 fn routes(app: App) -> Router {
     let root_router = device_routes(app.clone());
-    Router::new().fallback(dispatch).with_state(DispatchState { root: app, root_router })
+    Router::new().fallback(runtime_router::dispatch).with_state(DispatchState { root: app, root_router })
 }
 
 fn device_routes(app: App) -> Router {
@@ -837,6 +808,7 @@ mod tests {
     use crate::command_api::{CommandRequest, execute};
     use crate::device_runtime::update_freshness;
     use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
+    use tower::ServiceExt;
 
     #[test]
     fn shared_presentation_assets_are_never_immutable() {
@@ -1263,6 +1235,23 @@ mod tests {
             }).await.unwrap();
         }
         expect_device(&mut stream, first).await;
+        let first_generation = first_runtime.runtime_generation(previous);
+        let scoped = |path: &str, id: Uuid, generation: Uuid| {
+            format!("{path}?runtimeDevice={id}&runtimeGeneration={generation}")
+        };
+        let get = |path: String| Request::builder().uri(path)
+            .header(header::HOST, app.addr.as_str())
+            .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+            .body(Body::empty()).unwrap();
+        let fixed = service.clone().oneshot(get(scoped("/api/v1/events", first, first_generation))).await.unwrap();
+        assert_eq!(fixed.status(), StatusCode::OK);
+        let mut fixed = fixed.into_body().into_data_stream();
+        expect_device(&mut fixed, first).await;
+        let receipt = Uuid::new_v4();
+        app.journal.reserve(receipt, &journal::Entry {
+            device_id: first, issued_at: timestamp(), outcome: Some(commands::Outcome::Accepted),
+            dispatched: Some(true), ..Default::default()
+        }).unwrap();
         let select = |id, csrf: &str| Request::builder().method(Method::POST).uri("/api/v1/device")
             .header(header::HOST, app.addr.as_str()).header(header::ORIGIN, format!("http://{}", app.addr))
             .header(header::COOKIE, format!("dreame_local={}", app.cookie))
@@ -1299,8 +1288,18 @@ mod tests {
             second.to_string()
         );
         assert!(first_runtime.update(previous, |live| live.snapshot["testBackground"] = json!(true)));
+        expect_device(&mut fixed, first).await;
         assert_eq!(app.visible_snapshot()["device"]["id"], json!(second));
         assert!(app.visible_snapshot()["testBackground"].is_null());
+        let response = service.clone().oneshot(get(format!("/api/v1/session?homeShortcut={first}"))).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["snapshot"]["device"]["id"], json!(first));
+        let receipt_path = format!("/api/v1/commands/{receipt}");
+        let result = service.clone().oneshot(get(scoped(&receipt_path, first, first_generation))).await.unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(result.into_body(), 4096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["deviceId"], json!(first));
+        assert_eq!(service.clone().oneshot(get(receipt_path)).await.unwrap().status(), StatusCode::NOT_FOUND);
         // The Supervisor still reaches the first robot after the UI selects
         // the second; a token-less request is still rejected.
         let readiness = |candidate: &str| Request::builder().uri(format!("/internal/dreame/run-readiness/{first}/1"))
@@ -1314,7 +1313,27 @@ mod tests {
         assert_eq!(ready["engine"], json!(Uuid::new_v5(&first_runtime.dreame_boot, &previous.to_be_bytes())));
         assert_ne!(ready["engine"], json!(Uuid::new_v5(&second_runtime.dreame_boot, &second_runtime.live.read().unwrap().epoch.to_be_bytes())));
         let epoch = second_runtime.live.read().unwrap().epoch;
+        let second_generation = second_runtime.runtime_generation(epoch);
         second_runtime.update(epoch, |live| live.snapshot["connection"] = json!("online"));
+        {
+            let _second_gate = second_runtime.commands.lock().await;
+            for (path, device, reason) in [
+                ("/api/v1/commands".to_owned(), first, "deviceMismatch"),
+                (scoped("/api/v1/commands", second, second_generation), first, "deviceMismatch"),
+                (scoped("/api/v1/commands", first, second_generation), first, "staleGeneration"),
+            ] {
+                let request = Request::builder().method(Method::POST).uri(path)
+                    .header(header::HOST, app.addr.as_str()).header(header::ORIGIN, format!("http://{}", app.addr))
+                    .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+                    .header("x-dreame-csrf", &app.csrf).header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"id":Uuid::new_v4(),"deviceId":device,"issuedAt":timestamp(),"command":{"kind":"stop"}}).to_string())).unwrap();
+                let response = tokio::time::timeout(Duration::from_millis(500), service.clone().oneshot(request))
+                    .await.unwrap().unwrap();
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+                let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["reason"], reason);
+            }
+        }
         for command in [commands::Request::Start, commands::Request::Stop] {
             // A stale public command from the old view cannot target the new
             // runtime, nor increment either robot's Stop generation.

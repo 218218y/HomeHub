@@ -8,18 +8,18 @@ import { Modal } from './Modal';
 
 const providers = { alibaba: 'Alibaba', tencent: 'Tencent', agora: 'Agora' };
 
-export function CameraDiagnostics({ t }: { t: (key: TextKey) => string }) {
+export function CameraDiagnostics({ path, t }: { path: string; t: (key: TextKey) => string }) {
   const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<CameraDiagnostic | null>();
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    read('/diagnostics/camera', decodeCameraDiagnostic, 'GET', undefined, undefined, controller.signal)
+    read(path, decodeCameraDiagnostic, 'GET', undefined, undefined, controller.signal)
       .then(report => { if (!controller.signal.aborted) setResult(report); })
       .catch(() => { if (!controller.signal.aborted) setResult(null); });
     return () => controller.abort();
-  }, [open, attempt]);
+  }, [open, attempt, path]);
 
   return <>
     <button type="button" className="secondary-button" onClick={() => { setResult(undefined); setOpen(true); }}>

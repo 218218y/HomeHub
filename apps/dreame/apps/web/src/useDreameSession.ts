@@ -1,7 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { emptySnapshot, type Device, type Snapshot } from '../../../packages/api-contracts';
 import { decodeBootstrap, decodeSnapshot, type Bootstrap } from '../../../packages/api-contracts/decode';
-import { prefix, read } from './api';
+import { prefix, read, runtimePath } from './api';
+
+const tabDevice = 'dreame.tab.device';
+
+function getTabDevice() {
+  try { return window.sessionStorage.getItem(tabDevice); }
+  catch { return null; }
+}
+
+function rememberTabDevice(id?: string) {
+  try {
+    if (id) window.sessionStorage.setItem(tabDevice, id);
+    else window.sessionStorage.removeItem(tabDevice);
+  } catch { /* Browsers can disable session storage. */ }
+}
 
 export function useDreameSession() {
   const [realState, setRealState] = useState<Snapshot>(emptySnapshot);
@@ -10,6 +24,9 @@ export function useDreameSession() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [csrf, setCsrf] = useState('');
   const [streamLost, setStreamLost] = useState(false);
+  const scopedView = useRef<Snapshot | null>(null);
+  const subscribe = useRef<(snapshot: Snapshot) => void>(() => {});
+  const viewRevision = useRef(0);
 
   const applySession = useCallback((session: Bootstrap) => {
     setCsrf(session.csrf);
@@ -17,6 +34,24 @@ export function useDreameSession() {
     setRealState(session.snapshot);
     setDevices(session.devices);
     setAvailable(true);
+  }, []);
+
+  const showDevice = useCallback((snapshot: Snapshot) => {
+    viewRevision.current++;
+    scopedView.current = snapshot.runtimeGeneration && snapshot.device ? snapshot : null;
+    if (snapshot.runtimeGeneration && snapshot.device) rememberTabDevice(snapshot.device.id);
+    setRealState(snapshot);
+    if (snapshot.devices) setDevices(snapshot.devices);
+    if (scopedView.current) subscribe.current(snapshot);
+  }, []);
+
+  const clearDevice = useCallback(() => {
+    viewRevision.current++;
+    scopedView.current = null;
+    rememberTabDevice();
+    setRealState(emptySnapshot);
+    setDevices([]);
+    subscribe.current(emptySnapshot);
   }, []);
 
   useEffect(() => {
@@ -37,38 +72,65 @@ export function useDreameSession() {
       window.clearTimeout(watchdog);
       watchdog = window.setTimeout(reconnect, 36_000);
     }
+    function openStream(view: Snapshot) {
+      stream?.close();
+      window.clearTimeout(retry);
+      const connection = new EventSource(prefix + runtimePath('/events', view));
+      stream = connection;
+      keepAlive();
+      connection.addEventListener?.('heartbeat', () => {
+        if (stream === connection) keepAlive();
+      });
+      connection.onmessage = event => {
+        if (stream !== connection) return;
+        try {
+          const next = decodeSnapshot(JSON.parse(event.data));
+          const pinned = scopedView.current;
+          if (pinned && (next.device?.id !== pinned.device?.id || next.runtimeGeneration !== pinned.runtimeGeneration)) {
+            if ((!next.device && next.connection === 'signedOut') || next.device?.id === pinned.device?.id) reconnect();
+            return;
+          }
+          if (!pinned && next.runtimeGeneration && next.device) {
+            showDevice(next);
+            return;
+          }
+          setRealState(next);
+          if (next.devices) setDevices(next.devices);
+          setStreamLost(false);
+          keepAlive();
+        } catch { reconnect(); }
+      };
+      connection.onerror = () => { if (stream === connection) reconnect(); };
+    }
+    subscribe.current = openStream;
     async function attach() {
+      const revision = viewRevision.current;
       try {
         const body = await read('/session', decodeBootstrap, 'GET', undefined, undefined, controller.signal);
-        if (controller.signal.aborted) return;
-        applySession(body);
-        const connection = new EventSource(prefix + '/events');
-        stream = connection;
-        keepAlive();
-        connection.addEventListener?.('heartbeat', () => {
-          if (stream === connection) keepAlive();
-        });
-        connection.onmessage = event => {
-          if (stream !== connection) return;
-          try {
-            const next = decodeSnapshot(JSON.parse(event.data));
-            setRealState(next);
-            if (next.devices) setDevices(next.devices);
-            setStreamLost(false);
-            keepAlive();
-          } catch { reconnect(); }
-        };
-        connection.onerror = () => { if (stream === connection) reconnect(); };
+        if (controller.signal.aborted || revision !== viewRevision.current) return;
+        const preferred = scopedView.current?.device?.id ?? getTabDevice();
+        let snapshot = body.snapshot;
+        if (body.deviceRouting && preferred && preferred !== snapshot.device?.id &&
+            body.devices.some(device => device.id === preferred)) {
+          snapshot = await read('/device', decodeSnapshot, 'POST', { id: preferred, viewOnly: true }, body.csrf, controller.signal);
+          if (snapshot.device?.id !== preferred || !snapshot.runtimeGeneration) throw new Error('invalid robot view');
+        }
+        if (controller.signal.aborted || revision !== viewRevision.current) return;
+        applySession({ ...body, snapshot });
+        scopedView.current = snapshot.device && snapshot.runtimeGeneration ? snapshot : null;
+        if (body.deviceRouting) rememberTabDevice(snapshot.device?.id);
+        openStream(snapshot);
       } catch {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || revision !== viewRevision.current) return;
         setAvailable(false);
         retry = window.setTimeout(() => void attach(), 5000);
       }
     }
     void attach();
     return () => {
+      subscribe.current = () => {};
       controller.abort(); stream?.close(); window.clearTimeout(retry); window.clearTimeout(watchdog);
     };
-  }, [applySession]);
-  return { realState, setRealState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession };
+  }, [applySession, showDevice]);
+  return { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice };
 }

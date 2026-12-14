@@ -16,8 +16,8 @@ type Report = { checks: Partial<Record<Check, Result>>; runs: [Run, Run] };
 
 const emptyReport = (): Report => ({ checks: {}, runs: [{}, {}] });
 
-export function HardwareValidation({ device, enabled, t }: {
-  device: Device; enabled: boolean; t: (key: TextKey) => string;
+export function HardwareValidation({ device, path, enabled, t }: {
+  device: Device; path: string; enabled: boolean; t: (key: TextKey) => string;
 }) {
   const key = `dreame.hardware.${device.id}.${device.firmware}`;
   const [open, setOpen] = useState(false);
@@ -45,7 +45,7 @@ export function HardwareValidation({ device, enabled, t }: {
     setFailed(false);
     try {
       const { model, firmware, engineVersion, mode, phase, battery, cleanGenius, suction, observedAt, readMillis, routeProbe } =
-        await read('/diagnostics/hardware', decodeProbe);
+        await read(path, decodeProbe);
       if (model !== device.model || firmware !== device.firmware || !routeProbe) throw new Error('unexpected hardware probe');
       const route = Object.fromEntries(fields.map(field => [field, typeof routeProbe[field] === 'number' ? routeProbe[field] : null]));
       setRun(index, { probe: { model, firmware, engineVersion, mode, phase, battery, cleanGenius, suction, observedAt, readMillis, routeProbe: route } });

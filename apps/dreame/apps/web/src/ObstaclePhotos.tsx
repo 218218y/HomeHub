@@ -5,11 +5,11 @@ import type { TextKey } from '../../../packages/i18n';
 import { Modal } from './Modal';
 import { prefix } from './api';
 
-const imageUrl = (id: string) => `${prefix}/obstacles/${encodeURIComponent(id)}/photo`;
-
-export function ObstaclePhotos({ online, load, t }: {
+export function ObstaclePhotos({ online, load, scopedPath, t }: {
   online: boolean; load: (signal: AbortSignal) => Promise<ObstaclePhoto[]>; t: (key: TextKey) => string;
+  scopedPath: (path: string) => string;
 }) {
+  const imageUrl = (id: string) => prefix + scopedPath(`/obstacles/${encodeURIComponent(id)}/photo`);
   const [photos, setPhotos] = useState<ObstaclePhoto[]>();
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);

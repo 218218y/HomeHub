@@ -178,7 +178,8 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
     robotAt: optional(timestamp), geometryAt: optional(timestamp), progressAt: maybeNull(timestamp), capabilities: optional(boolean),
     robot: optional(string), httpData: optional(string), mqttData: optional(string), geometry: optional(string),
     progress: optional(string), stationSettingsStale: optional(boolean) })),
-  device: optional(decodeDevice), devices: optional(decodeDevices), phase, battery: optional(percent), charging: optional(boolean),
+  device: optional(decodeDevice), devices: optional(decodeDevices), runtimeGeneration: optional(nonempty),
+  phase, battery: optional(percent), charging: optional(boolean),
   area: optional(number), minutes: optional(number), updatedAt: optional(timestamp), warning: maybeNull(integer),
   faults: optional(list(shape({ code: integer, meaning: integer }))),
   mode: optional(mode), modes: list(mode), suction: optional(suction), suctionLevels: list(suction),
@@ -202,12 +203,12 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   consumables: list(shape({ id: integer, name: string, percent: maybeNull(percent), hours: optionalNullNumber, canReset: boolean })),
   autoEmptyFrequency: optionalNullNumber,
 });
-export type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
+export type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number; deviceRouting?: boolean };
 export const decodeBootstrap: Decoder<Bootstrap> = shape({ csrf: nonempty, snapshot: decodeSnapshot, devices: decodeDevices,
-  engineVersion: optional(string), apiVersion: optional(checked(integer, n => n === 1)) });
+  engineVersion: optional(string), apiVersion: optional(checked(integer, n => n === 1)), deviceRouting: optional(boolean) });
 export const decodeLogout = shape({ disconnected: checked(boolean, value => value), vaultIssue: optional(choice(...vaultIssues)) });
 export const decodeReceipt: Decoder<Receipt> = shape({ id: nonempty, status: choice(...receiptStatuses) });
-export const decodeReceiptRecord: Decoder<ReceiptRecord> = shape({ id: nonempty, status: choice(...receiptRecordStatuses),
+export const decodeReceiptRecord: Decoder<ReceiptRecord> = shape({ id: nonempty, deviceId: optional(nonempty), status: choice(...receiptRecordStatuses),
   kind: maybeNull(string), issuedAt: optional(timestamp), reviewed: optional(boolean), scheduleBlocked: optional(boolean),
   scheduleRevision: optional(string), observation: optional(choice('matches', 'differs', 'unavailable')) });
 export const decodeReceiptRecords = list(decodeReceiptRecord);

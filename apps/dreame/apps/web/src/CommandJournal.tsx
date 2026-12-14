@@ -2,7 +2,7 @@ import { decodeReceiptRecord, decodeReceiptRecords } from '../../../packages/api
 import { useEffect, useState } from 'react';
 import type { ReceiptRecord } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
-import { read, readReceipt } from './api';
+import { read, readReceipt, type RuntimeAddress } from './api';
 import { Modal } from './Modal';
 
 const labels: Record<string, TextKey> = {
@@ -23,8 +23,9 @@ function statusLabel(status: ReceiptRecord['status']): TextKey {
   return status;
 }
 
-export function CommandJournal({ busy, csrf, dateFormat, t }: {
+export function CommandJournal({ busy, csrf, dateFormat, address, scopedPath, t }: {
   busy: boolean; csrf: string; dateFormat: Intl.DateTimeFormat; t: (key: TextKey) => string;
+  address: RuntimeAddress; scopedPath: (path: string) => string;
 }) {
   const [records, setRecords] = useState<ReceiptRecord[]>();
   const [failure, setFailure] = useState(false);
@@ -35,17 +36,18 @@ export function CommandJournal({ busy, csrf, dateFormat, t }: {
     if (busy) return;
     const abort = new AbortController();
     setFailure(false);
-    read('/commands', decodeReceiptRecords, 'GET', undefined, undefined, abort.signal).then(value => {
+    read(scopedPath('/commands'), decodeReceiptRecords, 'GET', undefined, undefined, abort.signal).then(value => {
       if (!abort.signal.aborted) setRecords(value);
     }).catch(() => { if (!abort.signal.aborted) setFailure(true); });
     return () => abort.abort();
-  }, [attempt, busy]);
+  }, [attempt, busy, scopedPath]);
 
   async function check(id: string, review?: { scheduleRevision?: string }) {
     setChecking(id);
     setFailure(false);
     try {
-      const next = review ? await read('/commands/' + encodeURIComponent(id), decodeReceiptRecord, 'POST', review, csrf) : await readReceipt(id);
+      const next = review ? await read(scopedPath('/commands/' + encodeURIComponent(id)), decodeReceiptRecord, 'POST', review, csrf) :
+        await readReceipt(id, undefined, address);
       if (next.id !== id) throw new Error('invalid receipt');
       setRecords(current => current?.map(record => record.id === id ? next : record));
     } catch { setFailure(true); }

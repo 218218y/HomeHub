@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import type { Bounds, Command, History, HistoryMap, MapEdit, PassPreset, Receipt,
   StationAction } from '../../../packages/api-contracts';
-import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
@@ -34,7 +33,7 @@ import { useDreameSession } from './useDreameSession';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
 import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from './cleaningZones';
-import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt } from './api';
+import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt, runtimePath } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
 import { ManualDrive } from './ManualDrive';
@@ -74,11 +73,7 @@ const savedMode = readPreference('dreame.mode');
 const initialDemo = savedMode !== undefined && savedMode !== 'live';
 const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'coordinatedQueued', 'editSaved', 'editAccepted']);
 
-const loadHistoryMap = (id: string, signal: AbortSignal) =>
-  read(`/history/${encodeURIComponent(id)}/map`, decodeHistoryMap, 'GET', undefined, undefined, signal);
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
-const loadSchedules = (signal: AbortSignal) => read('/schedules', decodeSchedules, 'GET', undefined, undefined, signal);
-const loadPhotos = (signal: AbortSignal) => read('/obstacles', decodePhotos, 'GET', undefined, undefined, signal);
 const noDemoPhotos = async () => [];
 
 function RobotMark() {
@@ -94,7 +89,7 @@ export function App() {
   const [demo, setDemo] = useState(() => shortcut ? false : initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
-  const { realState, setRealState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession } = useDreameSession();
+  const { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice } = useDreameSession();
   const [page, setPage] = useState<Page>('control');
   const [driveHost, setDriveHost] = useState<HTMLDivElement | null>(null);
   const [supervised, setSupervised] = useState<boolean>();
@@ -140,14 +135,12 @@ export function App() {
   const [history, setHistory] = useState<{ deviceId: string; records?: History[]; failed?: boolean }>();
   const [historyAttempt, retryHistory] = useState(0);
   const [clock, setClock] = useState(Date.now);
-  const [pending, setPending] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [notice, setNotice] = useState<TextKey>();
+  const [noticeState, setNoticeState] = useState<{ view: string; message: TextKey }>();
+  const [, refreshCommands] = useState(0);
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [collapsed, setCollapsed] = useState(() => readPreference('dreame.controls.collapsed') === 'yes');
   const [controlsWidth, setControlsWidth] = useState(readDashboardWidth);
-  const commandInProgress = useRef(false);
-  const stopInProgress = useRef(false);
+  const commandFlights = useRef(new Map<string, { pending: boolean; stopping: boolean }>());
   const noticeSequence = useRef(0);
   const scopeContext = useRef(0);
 
@@ -161,11 +154,27 @@ export function App() {
   const mapId = selectedMaps.dashboard?.id ?? '';
   const revision = selectedMaps.dashboard?.revision ?? '';
   const deviceId = snapshot.device?.id;
+  const runtimeGeneration = snapshot.runtimeGeneration;
+  const scopedPath = useCallback((path: string) => runtimePath(path, snapshot), [deviceId, runtimeGeneration]);
+  const loadHistoryMap = useCallback((id: string, signal: AbortSignal) =>
+    read(scopedPath(`/history/${encodeURIComponent(id)}/map`), decodeHistoryMap, 'GET', undefined, undefined, signal), [scopedPath]);
+  const loadSchedules = useCallback((signal: AbortSignal) =>
+    read(scopedPath('/schedules'), decodeSchedules, 'GET', undefined, undefined, signal), [scopedPath]);
+  const loadPhotos = useCallback((signal: AbortSignal) =>
+    read(scopedPath('/obstacles'), decodePhotos, 'GET', undefined, undefined, signal), [scopedPath]);
+  const view = demo ? 'demo' : (deviceId ?? '') + ':' + (snapshot.runtimeGeneration ?? '');
+  const currentView = useRef(view);
+  const notice = noticeState?.view === view ? noticeState.message : undefined;
+  const { pending = false, stopping = false } = commandFlights.current.get(view) ?? {};
+  function setNotice(message?: TextKey) {
+    if (currentView.current === view) setNoticeState(message ? { view, message } : undefined);
+  }
   // An asynchronous stop result must never change another robot's draft.
   useLayoutEffect(() => {
+    currentView.current = view;
     scopeContext.current++;
     return () => { scopeContext.current++; };
-  }, [deviceId, demo]);
+  }, [view]);
   const [mapRepository] = useState(() => new MapRepository(loadLiveMap));
   const mapResource = useLiveMap(mapRepository, demo || shortcut ? undefined : deviceId, mapId, revision);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
@@ -225,17 +234,17 @@ export function App() {
     setRooms([]); setZones([]);
   }, [demo, mapId, revision, deviceId]);
   useEffect(() => {
-    setFloor(''); setScope('all'); setPasses(1); setIndependent(false); setSweepPasses(1); setMopPasses(2); setNotice(undefined); setConfirmation(undefined); noticeSequence.current++;
-  }, [deviceId]);
+    setFloor(''); setScope('all'); setPasses(1); setIndependent(false); setSweepPasses(1); setMopPasses(2); setNoticeState(undefined); setConfirmation(undefined); noticeSequence.current++;
+  }, [view]);
   useEffect(() => {
     if (page !== 'history' || demo || !deviceId) return;
     const controller = new AbortController();
     setHistory(undefined);
-    read('/history', decodeHistory, 'GET', undefined, undefined, controller.signal)
+    read(runtimePath('/history', snapshot), decodeHistory, 'GET', undefined, undefined, controller.signal)
       .then(records => { if (!controller.signal.aborted) setHistory({ deviceId, records }); })
       .catch(() => { if (!controller.signal.aborted) setHistory({ deviceId, failed: true }); });
     return () => controller.abort();
-  }, [page, demo, deviceId, historyAttempt]);
+  }, [page, demo, deviceId, snapshot.runtimeGeneration, historyAttempt]);
   useEffect(() => {
     if (!demo || demoState.phase !== 'cleaning') return;
     const interval = window.setInterval(() => setDemoState(current => {
@@ -304,11 +313,12 @@ export function App() {
     } finally { setAuthBusy(false); }
   }
   async function chooseDevice(id: string, fromSettings = false) {
-    if (authBusy || pending || stopping || !csrf) return;
+    if (authBusy || !csrf) return;
     setAuthBusy(true); setDialogError(undefined);
     try {
       const result = await read('/device', decodeSnapshot, 'POST', { id }, csrf);
-      setRealState(current => current.device?.id === result.device?.id && current.connection === 'online' ? current : result);
+      if (result.device?.id !== id) throw new Error('invalid robot selection');
+      showDevice(result);
       changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
     } catch (error) {
       // Selection may have committed before an HTTP response was lost. Read
@@ -317,6 +327,7 @@ export function App() {
         const current = await read('/session', decodeBootstrap).catch(() => undefined);
         if (current?.snapshot.device?.id === id) {
           applySession(current);
+          showDevice(current.snapshot);
           changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
           return;
         }
@@ -331,7 +342,7 @@ export function App() {
     if (!window.confirm(t('logoutPrompt'))) return;
     try {
       const result = await read('/logout', decodeLogout, 'POST', {}, csrf);
-      setDevices([]); setRealState(emptySnapshot); mapRepository.clear(); changeMode(true);
+      clearDevice(); mapRepository.clear(); changeMode(true);
       if (result.vaultIssue === 'cleanupPending') setNotice('vaultCleanupPending');
     } catch { setNotice('unavailable'); }
   }
@@ -343,7 +354,8 @@ export function App() {
     const stop = data.kind === 'stop' || data.kind === 'coordinatedStop';
     const shortcutControl = shortcutCanPause && !interrupt && (data.kind === 'pause' || data.kind === 'resume' ||
       data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume');
-    if (!(stop ? canStop : canControl && (!exclusionBusy || shortcutControl)) || stopInProgress.current || (commandInProgress.current && !stop)) return;
+    const flight = commandFlights.current.get(view) ?? { pending: false, stopping: false };
+    if (!(stop ? canStop : canControl && (!exclusionBusy || shortcutControl)) || flight.stopping || (flight.pending && !stop)) return;
     setNotice(stop ? 'stopRequested' : undefined);
     const id = crypto.randomUUID();
     if (demo) {
@@ -352,8 +364,10 @@ export function App() {
       return { id, status: 'verified' };
     }
     if (!deviceId) return;
-    if (stop) { stopInProgress.current = true; setStopping(true); }
-    else { commandInProgress.current = true; setPending(true); }
+    const action = stop ? 'stopping' : 'pending';
+    flight[action] = true;
+    commandFlights.current.set(view, flight);
+    refreshCommands(value => value + 1);
     const sequence = ++noticeSequence.current;
     const show = (receipt: Receipt) => {
       const runControl = data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume';
@@ -370,14 +384,14 @@ export function App() {
       const outgoing = data.kind === 'coordinatedClean' ? {
         ...data, plan: { ...data.plan, format: 3, id, name: 'Cleaning plan' },
       } : data;
-      const receipt = await read('/commands', decodeReceipt, 'POST', {
+      const receipt = await read(runtimePath('/commands', snapshot), decodeReceipt, 'POST', {
         id, deviceId, issuedAt: Date.now(), command: outgoing, ...(interrupt ? { interrupt } : {}),
       }, csrf);
       if (!isReceipt(receipt, id)) throw new Error('invalid command receipt');
       return show(receipt);
     } catch (error) {
       if (!(error instanceof ApiError) || error.status >= 500) {
-        const prior = await readReceipt(id, AbortSignal.timeout(5000)).catch(() => undefined);
+        const prior = await readReceipt(id, AbortSignal.timeout(5000), snapshot).catch(() => undefined);
         if (isReceipt(prior, id)) return show(prior);
         if (sequence === noticeSequence.current) setNotice(prior?.status === 'rejected' ? 'commandError' :
           prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');
@@ -389,8 +403,9 @@ export function App() {
           : data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError'
         : data.kind === 'wetness' ? 'wetnessRejected' : 'commandError');
     } finally {
-      if (stop) { stopInProgress.current = false; setStopping(false); }
-      else { commandInProgress.current = false; setPending(false); }
+      flight[action] = false;
+      if (!flight.pending && !flight.stopping) commandFlights.current.delete(view);
+      refreshCommands(value => value + 1);
     }
   }
   function openJournal() {
@@ -596,7 +611,7 @@ export function App() {
   const drivePositionTime = driveLive?.robot ? snapshot.freshness?.progressAt : undefined;
   const drivePositionFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
   const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
-  const driveControl = !demo && deviceId && csrf && <ManualDrive key={deviceId} device={deviceId} csrf={csrf}
+  const driveControl = !demo && deviceId && csrf && <ManualDrive key={view} device={deviceId} csrf={csrf} path={scopedPath('/drive')}
     online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} host={driveHost}
     targetMap={driveTarget}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
@@ -868,7 +883,7 @@ export function App() {
             load={loadSchedules} mapRepository={mapRepository}
             openJournal={openJournal}
             save={(change, revision) => command({ kind: 'schedule', revision, change })}/>}
-          {page === 'photos' && <ObstaclePhotos key={deviceId ?? 'none'} online={demo || canControl}
+          {page === 'photos' && <ObstaclePhotos key={view} online={demo || canControl} scopedPath={scopedPath}
             load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
           {page === 'settings' && <div className="settings-page">
             <div className="voice-settings-column">
@@ -883,7 +898,7 @@ export function App() {
               {!demo && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
               {devices.length > 1 && <label className="device-picker">
                 <span>{t('switchRobot')}</span>
-                <select value={demo ? '' : realState.device?.id ?? ''} disabled={authBusy || pending || stopping || !available || !csrf}
+                <select value={demo ? '' : realState.device?.id ?? ''} disabled={authBusy || !available || !csrf}
                   onChange={event => void chooseDevice(event.target.value, true)}>
                   {(demo || !realState.device) && <option value="" disabled>{t('selectDevice')}</option>}
                   {devices.map(device => <option key={device.id} value={device.id} dir="auto">{device.name}</option>)}
@@ -904,12 +919,13 @@ export function App() {
             </dl><div className="station-actions">{(!realState.device || needsLogin) && <button className="secondary-button" onClick={openConnection}>{t(needsLogin ? 'reauthRequired' : 'connect')}</button>}
               {(realState.device || devices.length > 0) && <button className="secondary-button" onClick={() => void disconnect()}>{t('logout')}</button>}
               <button className="secondary-button" onClick={() => changeMode(!demo)}>{t(demo ? 'liveMode' : 'demoEnter')}</button>
-              {!demo && available && <a className="secondary-button" href={prefix + '/diagnostics'} download="dreame-diagnostics.json">{t('diagnostics')}</a>}
-              {!demo && deviceId && canControl && <CameraDiagnostics key={deviceId} t={t}/>}
-              {!demo && snapshot.device && <HardwareValidation key={deviceId + ':' + snapshot.device.firmware}
-                device={snapshot.device} enabled={!disabled} t={t}/>}
+              {!demo && available && <a className="secondary-button" href={prefix + scopedPath('/diagnostics')} download="dreame-diagnostics.json">{t('diagnostics')}</a>}
+              {!demo && deviceId && canControl && <CameraDiagnostics key={view} path={scopedPath('/diagnostics/camera')} t={t}/>}
+              {!demo && snapshot.device && <HardwareValidation key={view + ':' + snapshot.device.firmware}
+                device={snapshot.device} path={scopedPath('/diagnostics/hardware')} enabled={!disabled} t={t}/>}
             </div></section>
-            {!demo && deviceId && available && csrf && <CommandJournal key={deviceId} busy={pending || stopping} csrf={csrf} dateFormat={dateFormat} t={t}/>}
+            {!demo && deviceId && available && csrf && <CommandJournal key={view} address={snapshot} scopedPath={scopedPath}
+              busy={pending || stopping} csrf={csrf} dateFormat={dateFormat} t={t}/>}
             <section className="panel detail"><h2>{t('language')}</h2><div className="segments">
               <button aria-pressed={lang === 'he'} onClick={() => setLang('he')}>{t('hebrew')}</button>
               <button aria-pressed={lang === 'en'} onClick={() => setLang('en')}>{t('english')}</button>
