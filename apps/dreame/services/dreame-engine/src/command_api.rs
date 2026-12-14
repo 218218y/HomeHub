@@ -44,7 +44,7 @@ pub(super) async fn issue(
     let pause_or_resume = matches!(input.command, commands::Request::Pause | commands::Request::Resume);
     let in_shortcut = app.shortcut_control.lock().unwrap().is_some();
     let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir);
-    if pause_or_resume && in_shortcut {
+    if pause_or_resume && in_shortcut && !coordinated {
         let id = input.id;
         let status = crate::exclusion_run::request_shortcut_control(&app, input).await?;
         return Ok(Json(Receipt { id, status }));

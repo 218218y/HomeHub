@@ -150,6 +150,102 @@ def dreame_race():
             DELETE FROM auth.users WHERE id='{actor}';""")
 
 
+def control_pair(first_sql, second_sql):
+    """Run a committed winner against a second session while the first holds its locks."""
+    application = f"dreame-control-{uuid4()}"
+    args = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+        reply = Queue(maxsize=1)
+        reader = threading.Thread(target=lambda: reply.put(first.stdout.readline()), daemon=True)
+        reader.start()
+        second = None
+        try:
+            first.stdin.write(f"BEGIN; SET LOCAL statement_timeout='15s'; {first_sql}\n")
+            first.stdin.flush()
+            winner = reply.get(timeout=8).strip()
+            assert winner, "the first transaction did not return a result"
+            second = subprocess.Popen(
+                [*args, "-c", f"BEGIN; SET LOCAL statement_timeout='15s'; {second_sql} COMMIT;"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env={**os.environ, "PGAPPNAME": application},
+            )
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if psql(f"SELECT count(*) FROM pg_stat_activity WHERE application_name='{application}' AND wait_event_type='Lock';") == "1":
+                    break
+                assert second.poll() is None, "the competitor completed without waiting for the device fence"
+                time.sleep(0.05)
+            else:
+                raise AssertionError("the competitor did not reach the held device lock")
+            first.stdin.write("COMMIT;\n\\q\n")
+            first.stdin.flush()
+            assert first.wait(timeout=8) == 0, first.stderr.read()
+            output, error = second.communicate(timeout=8)
+            return winner, output.strip(), error
+        finally:
+            for process in (second, first):
+                if process is not None and process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+            reader.join(timeout=5)
+
+
+def dreame_control_race():
+    home, device, run_id, engine = (uuid4() for _ in range(4))
+    controller, executor = [(uuid4(), uuid4()) for _ in range(2)]
+    envelope = json.dumps(dict(v=1, keyId="A" * 43, nonce="B" * 16, tag="A" * 22, ciphertext="abcd"))
+    psql(f"INSERT INTO homehub_private.homes(id) VALUES ('{home}');")
+    for (actor, node), key, can_execute in [(controller, "0a", "false"), (executor, "0b", "true")]:
+        psql(f"""
+            INSERT INTO auth.users(id) VALUES ('{actor}');
+            INSERT INTO homehub_private.principals(home_id,user_id,role) VALUES ('{home}','{actor}','node');
+            INSERT INTO homehub_private.nodes(home_id,node_id,principal_id,public_key,approved_at)
+                VALUES ('{home}','{node}','{actor}',decode(repeat('{key}',32),'hex'),clock_timestamp());
+            INSERT INTO homehub_private.dreame_history_nodes(home_id,device_id,node_id,can_execute,recovery_protocol)
+                VALUES ('{home}','{device}','{node}',{can_execute},true);
+            INSERT INTO homehub_private.dreame_lan_nodes(home_id,device_id,node_id)
+                VALUES ('{home}','{device}','{node}');
+        """)
+    def auth(agent):
+        return f"""SET LOCAL ROLE authenticated; SET LOCAL request.jwt.claims = '{{"sub":"{agent[0]}","aal":"aal1"}}';"""
+
+    scope = f"'{home}',1,'{device}'"
+    def manual(agent, request):
+        return f"{auth(agent)} SELECT coalesce(public.homehub_dreame_claim_manual_control({scope},'{request}')::text,'held');"
+
+    def history(operation, parameters):
+        return f"SELECT public.homehub_dreame_history_run_v2({scope},'{run_id}','{operation}',{parameters});"
+
+    first_request = uuid4()
+    first, second, error = control_pair(manual(controller, first_request), manual(executor, uuid4()))
+    assert json.loads(first)["request"] == str(first_request) and second == "held" and not error, (first, second, error)
+    assert psql(f"BEGIN; {manual(controller, uuid4())} COMMIT;") == "held", "the same PC must not replace a live permit"
+
+    psql(f"UPDATE homehub_private.dreame_manual_control SET expires_at = clock_timestamp() WHERE home_id='{home}';")
+    prepare = history("prepare", f"null,null,2,'{envelope}','{executor[1]}',null,null,null,null")
+    first, second, error = control_pair(manual(controller, uuid4()), auth(executor) + prepare)
+    assert json.loads(first)["request"] and not second and "PT409" in error, (first, second, error)
+    psql(f"UPDATE homehub_private.dreame_manual_control SET expires_at = clock_timestamp() WHERE home_id='{home}';")
+    psql(f"BEGIN; {auth(executor)} {prepare} "
+         f"SELECT public.homehub_dreame_history_run_v2({scope},null,'presence',null,null,null,null,null,null,null,'{engine}',null); "
+         + history("claim", f"1,1,null,null,null,null,null,'{engine}',null")
+         + history("begin", f"2,2,null,null,null,null,null,'{engine}',null") + " COMMIT;")
+    pause = uuid4()
+    psql(f"BEGIN; {auth(controller)} SELECT public.homehub_dreame_running_control({scope},'{pause}','enqueue','pause'); COMMIT;")
+    take = f"{auth(executor)} SELECT coalesce(public.homehub_dreame_running_control({scope},null,'take',null)::text,'held');"
+    first, second, error = control_pair(take, take)
+    assert json.loads(first)["request"] == str(pause) and second == "held" and not error, (first, second, error)
+    psql(f"UPDATE homehub_private.dreame_lan_runs SET lease_until=clock_timestamp() WHERE run_id='{run_id}';")
+    try:
+        psql(f"BEGIN; {auth(executor)} SELECT public.homehub_dreame_running_control({scope},'{pause}','finish','verified'); COMMIT;")
+    except RuntimeError as error:
+        assert "Dreame control" in str(error), error
+    else:
+        raise AssertionError("the expired executor marked a control verified")
+    print("Dreame control races: one manual grant, no competing prepare, one take, stale finish rejected.")
+
+
 if __name__ == "__main__":
     run()
     dreame_race()
+    dreame_control_race()

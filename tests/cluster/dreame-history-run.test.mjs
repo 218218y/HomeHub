@@ -70,6 +70,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
           assert.equal(node, row.owner);
           row.leaseUntil = deadline(true);
           return state();
+        case 'release':
+          assert.equal(node, row.owner);
+          assert.equal(row.state, 'ready');
+          assert.ok(row.stage > 0 && row.lastHistory);
+          row.leaseUntil = deadline(false);
+          row.boundarySuccessor = null;
+          break;
         case 'begin':
           assert.equal(row.state, 'ready');
           assert.equal(node, row.owner);
@@ -199,12 +206,41 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
   };
   return { makeNode, begins, motion, history, stops, prepares, cleanups, losePrepare: () => { losePrepare = true; },
     legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
+    boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
     expire: () => { row.leaseUntil = deadline(false); } };
 }
 
 async function ticks(node, count) {
   for (let i = 0; i < count; i++) await node.tick();
 }
+
+test('a held stage boundary survives takeover and yields to the stable preferred computer before the next start', async t => {
+  const { makeNode, motion, boundary } = await scenario(t);
+  const controller = await makeNode('controller');
+  const backup = await makeNode('executor');
+  const preferred = await makeNode('executor');
+  await controller.worker.command(controller.context, 'start', plan.id, preferred.node);
+  await ticks(backup, 4);
+  assert.deepEqual(motion, [{ node: backup.node, stage: 0 }]);
+  backup.finish('a'.repeat(64));
+  await ticks(backup, 3);
+  assert.equal(backup.worker.status().run.stage, 1);
+  boundary(true);
+  await ticks(backup, 2);
+  assert.equal(backup.worker.status().state, 'pausedBetweenStages');
+  await preferred.tick();
+  boundary(false, preferred.node);
+  await backup.tick();
+  boundary(true);
+  await preferred.tick();
+  await preferred.tick();
+  assert.equal(preferred.worker.status().run.owner, preferred.node);
+  assert.equal(preferred.worker.status().state, 'pausedBetweenStages');
+  assert.equal(motion.length, 1);
+  boundary(false);
+  await ticks(preferred, 3);
+  assert.deepEqual(motion, [{ node: backup.node, stage: 0 }, { node: preferred.node, stage: 1 }]);
+});
 
 test('a sleeping controller is unnecessary after enqueue and the executor follows verified history', async t => {
   const { makeNode, motion, history } = await scenario(t);
