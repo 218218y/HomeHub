@@ -72,7 +72,7 @@ function savePreference(key: string, value: string) {
 const language = (): Language => document.documentElement.lang === 'en' ? 'en' : 'he';
 const savedMode = readPreference('dreame.mode');
 const initialDemo = savedMode !== undefined && savedMode !== 'live';
-const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'editSaved', 'editAccepted']);
+const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'coordinatedQueued', 'editSaved', 'editAccepted']);
 
 const loadHistoryMap = (id: string, signal: AbortSignal) =>
   read(`/history/${encodeURIComponent(id)}/map`, decodeHistoryMap, 'GET', undefined, undefined, signal);
@@ -188,8 +188,10 @@ export function App() {
     (geometryTime !== undefined && clock - geometryTime > 240_000) ||
     (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
-  const exclusionBusy = !demo && snapshot.exclusionBusy === true;
-  const shortcutCanPause = exclusionBusy && snapshot.exclusionCanPause === true;
+  const sharedRun = !demo && snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
+  const exclusionBusy = !demo && (snapshot.exclusionBusy === true || Boolean(sharedRun));
+  const shortcutCanPause = exclusionBusy && (snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
+    sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
     && (snapshot.connection === 'online' || snapshot.connection === 'stale');
@@ -333,13 +335,17 @@ export function App() {
     const sequence = ++noticeSequence.current;
     const show = (receipt: Receipt) => {
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
+        data.kind === 'coordinatedClean' && receipt.status === 'submitted' ? 'coordinatedQueued' :
         data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
         data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
       return receipt;
     };
     try {
+      const outgoing = data.kind === 'coordinatedClean' ? {
+        ...data, plan: { ...data.plan, format: 3, id, name: 'Cleaning plan' },
+      } : data;
       const receipt = await read('/commands', decodeReceipt, 'POST', {
-        id, deviceId, issuedAt: Date.now(), command: data, ...(interrupt ? { interrupt } : {}),
+        id, deviceId, issuedAt: Date.now(), command: outgoing, ...(interrupt ? { interrupt } : {}),
       }, csrf);
       if (!isReceipt(receipt, id)) throw new Error('invalid command receipt');
       return show(receipt);
@@ -388,9 +394,14 @@ export function App() {
   }
 
   function selectScope(value: Scope) { setScope(value); setZones([]); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
-  const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
+  const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' :
+    sharedRun?.state === 'ready' ? sharedRun.controlPaused ? 'resume' : 'pause' : undefined;
   function startNew() {
     if (scopeLocked) return;
+    if (useCoordination) {
+      if (coordinatedCommand && inactive && !disabled) void command(coordinatedCommand);
+      return;
+    }
     if (independent) {
       if (directPassCommand && inactive && !disabled && readyScope) requestChange(directPassCommand, false);
       return;
@@ -421,7 +432,17 @@ export function App() {
     scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
   }) : undefined;
-  const canStart = Boolean(jobAction) || (!scopeLocked && (independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
+  const useCoordination = !demo && snapshot.coordinationArmed === true && !geniusActive &&
+    (independent || snapshot.deviceSettings?.customizedCleaning === false && (scope !== 'rooms' || passes !== 0));
+  const coordinatedCommand: Command | undefined = useCoordination && snapshot.mode && mapId && revision &&
+    mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false
+    ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
+      sweepPasses: independent ? sweepPasses : (passes || 1) as 1 | 2 | 3,
+      mopPasses: independent ? mopPasses : (passes || 1) as 1 | 2 | 3,
+      target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope } } }
+    : undefined;
+  const canStart = Boolean(jobAction) || (!scopeLocked && (useCoordination ? Boolean(coordinatedCommand) && inactive :
+    independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
   const disabled = pending || stopping || exclusionBusy || !canControl;
   const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
   const settingsDisabled = disabled || (!inactive && !canCancel);
@@ -567,7 +588,8 @@ export function App() {
       <div className="shortcut-vacuum-status"><Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={19}/>}/>
         <div className="shortcut-vacuum-scope">{scopeStatus}</div></div>
       <div className="shortcut-vacuum-actions">
-        <button className="primary-button" disabled={jobAction ? jobDisabled : disabled || !inactive} onClick={() => void command({ kind: jobAction ?? 'start' })}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
+                <button className="primary-button" disabled={jobAction ? jobDisabled : disabled || !inactive || !canStart}
+                  onClick={jobAction ? () => void command({ kind: jobAction }) : startNew}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
         <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
         {(exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
       </div>
@@ -601,7 +623,12 @@ export function App() {
     <main>
       <header className="mobile-brand">{brand}{themeButton}</header>
       <div className="content" data-page={page}>
-        {exclusionBusy && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
+        {snapshot.exclusionBusy && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
+        {sharedRun && <div className="map-warning" data-note="true" role="status">
+          {t(sharedRun.state === 'cancel_review' ? 'coordinatedStopping' : sharedRun.state === 'review' ? 'coordinatedReview' :
+            phase === 'paused' || sharedRun.state === 'ready' && sharedRun.controlPaused ? 'coordinatedPaused' :
+            sharedRun.state === 'ready' ? 'coordinatedQueued' : 'coordinatedExecuting')} · {sharedRun.stage + 1}/{sharedRun.total}
+        </div>}
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
             style={controlsWidth ? { '--controls-width': `${controlsWidth}px` } as CSSProperties : undefined}>
@@ -631,7 +658,8 @@ export function App() {
             {!collapsed && <DashboardResize width={controlsWidth} change={setControlsWidth} t={t}/>}
             {collapsed ? <div className="panel compact-controls">
               <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
-              {independent && !jobAction && !directPassCommand && <p className="info-copy">{t('independentExpand')}</p>}
+              {coordinatedCommand && !jobAction && !independent && <p className="info-copy">{t('coordinatedStart')}</p>}
+              {independent && !jobAction && !directPassCommand && !coordinatedCommand && <p className="info-copy">{t('independentExpand')}</p>}
               {dashboardExtras}
               {actions}
             </div> :
@@ -698,7 +726,8 @@ export function App() {
                         onClick={() => setIndependent(value => !value)}><Repeat2 size={16}/>{t(independent ? 'independentExit' : 'independentTitle')}</button>
                       {independent && <IndependentPasses mode={snapshot.mode} scope={scope} device={deviceId} demo={demo} rooms={rooms}
                         map={mapCurrent && onActiveMap && !mapIsStale ? map : undefined} geniusActive={geniusActive}
-                        canStart={inactive && !disabled && readyScope} editable={inactive && !disabled} direct={Boolean(directPassCommand)} sweep={sweepPasses} mop={mopPasses}
+                        canStart={inactive && !disabled && readyScope} editable={inactive && !disabled} direct={Boolean(directPassCommand)}
+                        coordinated={Boolean(coordinatedCommand)} sweep={sweepPasses} mop={mopPasses}
                         setSweep={setSweepPasses} setMop={setMopPasses} useRooms={ids => { selectScope('rooms'); setRooms(ids); }} run={command} t={t}/>}
                       {independent && !demo && onActiveMap && mapCurrent && !mapIsStale && deviceId && csrf && revision &&
                         <PassPresets key={`${deviceId}:${mapId}:${revision}`} device={deviceId} floor={mapId} revision={revision}

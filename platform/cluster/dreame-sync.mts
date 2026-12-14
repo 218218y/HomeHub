@@ -84,13 +84,14 @@ export function dreameShortcut(input: unknown, id: string) {
   return saved;
 }
 
-export function dreamePassPreset(input: unknown, id: string) {
+export function dreamePassPreset(input: unknown, id: string, extended = false) {
   const plan = document(input, ['format', 'id', 'name', 'mode', 'sweepPasses', 'mopPasses', 'mapRevision', 'target']);
   const { name, mode, sweepPasses, mopPasses, mapRevision } = plan;
   const target = jsonObject(plan.target);
-  if (plan.format !== 1 || plan.id !== id || id === '00000000-0000-0000-0000-000000000000' ||
+  const knownMode = mode === 'both' || mode === 'sweepThenMop' || extended && (mode === 'sweep' || mode === 'mop');
+  if (plan.format !== (extended ? 3 : 1) || plan.id !== id || id === '00000000-0000-0000-0000-000000000000' ||
       typeof name !== 'string' || !name || name !== name.trim() || [...name].length > 40 || /\p{Cc}/u.test(name) ||
-      (mode !== 'both' && mode !== 'sweepThenMop') || !validInteger(sweepPasses, 1, 3) || !validInteger(mopPasses, 1, 3) ||
+      !knownMode || !validInteger(sweepPasses, 1, 3) || !validInteger(mopPasses, 1, 3) ||
       typeof mapRevision !== 'string' || !mapRevision || Buffer.byteLength(mapRevision) > 80) {
     throw new Error('Invalid Dreame pass preset');
   }

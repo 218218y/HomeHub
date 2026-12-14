@@ -102,10 +102,10 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
   </div>;
 }
 
-export function IndependentPasses({ mode, scope, map, rooms, device, demo, canStart, editable, geniusActive, direct, sweep, mop,
+export function IndependentPasses({ mode, scope, map, rooms, device, demo, canStart, editable, geniusActive, direct, coordinated, sweep, mop,
   setSweep, setMop, useRooms, run, t }: {
   mode?: Mode; scope: PassScope; map?: MapData; rooms: number[]; device?: string; demo: boolean;
-  canStart: boolean; editable: boolean; geniusActive: boolean; direct: boolean; sweep: PassCount; mop: PassCount;
+  canStart: boolean; editable: boolean; geniusActive: boolean; direct: boolean; coordinated: boolean; sweep: PassCount; mop: PassCount;
   setSweep: (n: PassCount) => void; setMop: (n: PassCount) => void; useRooms: (rooms: number[]) => void; run: Run; t: Translator;
 }) {
   const stages = independentStages(mode, sweep, mop);
@@ -129,6 +129,7 @@ export function IndependentPasses({ mode, scope, map, rooms, device, demo, canSt
       })}</ol>
     </div>}
     {geniusActive || !stages.length ? <p role="status" className="info-copy">{t('independentModeHelp')}</p> :
+      coordinated ? <p className="info-copy" role="status">{t('coordinatedStart')}</p> :
       direct ? <p className="info-copy" role="status">{t('independentDirect')}</p> : demo ? <p className="info-copy">{t('independentDemo')}</p> : <>
         {scope === 'all' && map?.revision && !!map.rooms.length && mode === 'sweepThenMop' && <>
           <p className="info-copy">{t('independentAllRoomsHelp')}</p>

@@ -2,11 +2,12 @@
 //! automatic resumption of motion after a restart. The recovery record precedes
 //! the first map write and remains until the original restriction group is read back.
 use crate::{Api, App, Bridge, commands, journal, living_kitchen::{self, PlanMode}, maps, robot_context, timestamp};
+use crate::pass_presets::{StageMode, Target};
 use axum::{Json, extract::{Path, State}, http::StatusCode};
 use dreame::{Robot, history, mapedit::{self, Edit}};
 use dreame_cloud::{ActionId, PropId, RawValue};
 use dreame_map::{Map, edit::{self, EditCommand}, model::Rect};
-use dreame_model::{Command, Feature, enums::{AutoEmptyStatus, CleaningMode}};
+use dreame_model::{Command, Feature, enums::{AutoEmptyStatus, CleaningMode, VacuumStatus}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -119,18 +120,18 @@ struct LiveShortcutStage<'a> {
     app: &'a Bridge,
     device: Uuid,
     recovery: &'a Recovery,
-    rooms: &'a [u32],
-    mode: PlanMode,
+    target: StageTarget<'a>,
+    mode: StageMode,
     controls: mpsc::Receiver<ShortcutCommand>,
 }
 
 impl<'a> LiveShortcutStage<'a> {
-    fn open(app: &'a Bridge, device: Uuid, recovery: &'a Recovery, rooms: &'a [u32], mode: PlanMode) -> Self {
+    fn open(app: &'a Bridge, device: Uuid, recovery: &'a Recovery, target: StageTarget<'a>, mode: StageMode) -> Self {
         let (sender, controls) = mpsc::channel(1);
         *app.shortcut_control.lock().unwrap() = Some(ShortcutControl { device, sender });
         let epoch = app.live.read().unwrap().epoch;
         app.update(epoch, |live| live.snapshot["exclusionCanPause"] = json!(true));
-        Self { app, device, recovery, rooms, mode, controls }
+        Self { app, device, recovery, target, mode, controls }
     }
 
     async fn control(&self, robot: &Robot, stop: &watch::Receiver<u64>, message: ShortcutCommand) {
@@ -140,7 +141,7 @@ impl<'a> LiveShortcutStage<'a> {
         let outcome = if input.issued_at > now.saturating_add(3000) || now.saturating_sub(input.issued_at) >= ttl {
             Err(StatusCode::REQUEST_TIMEOUT)
         } else {
-            let selection = tokio::time::timeout(Duration::from_secs(10), observed_stage(robot, self.recovery.floor, self.rooms, self.mode));
+            let selection = tokio::time::timeout(Duration::from_secs(10), observed_stage(robot, self.recovery.floor, self.target, self.mode));
             if matches!(interruptible_read(stop, selection).await, Ok(Ok(Ok(true)))) && timestamp().saturating_sub(input.issued_at) < ttl {
                 let authorize = || {
                     anyhow::ensure!(timestamp().saturating_sub(input.issued_at) < ttl, "Dreame pause or resume expired");
@@ -176,7 +177,7 @@ struct StageIntent {
 #[serde(rename_all = "camelCase")]
 struct RunProgress {
     run_id: Uuid,
-    stages: Vec<(PlanMode, u8)>,
+    stages: Vec<(StageMode, u8)>,
     intent: Option<StageIntent>,
     completed: Vec<String>,
 }
@@ -240,7 +241,7 @@ fn held_access(request: &commands::Request) -> HeldAccess {
     match request {
         Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
         EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } |
-        StartNativeShortcut { .. } => HeldAccess::Deny,
+        StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } => HeldAccess::Deny,
         Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
         Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
         CleanGenius { .. } | CleanGeniusMode { .. } | Setting { .. } | ResetConsumable { .. } => HeldAccess::Allow,
@@ -443,12 +444,49 @@ fn same_rooms(active: &[Vec<i64>], expected: &[u32]) -> bool {
     active.is_some_and(|ids| ids == expected.iter().copied().collect())
 }
 
-async fn observed_stage(robot: &Robot, floor: i64, rooms: &[u32], mode: PlanMode) -> anyhow::Result<bool> {
+#[derive(Clone, Copy)]
+enum StageTarget<'a> { All, Rooms(&'a [u32]), Zone(&'a [[f64; 4]]) }
+
+impl StageTarget<'_> {
+    fn scope(self) -> &'static str {
+        match self { Self::All => "all", Self::Rooms(_) => "rooms", Self::Zone(_) => "zone" }
+    }
+
+    fn history_status(self) -> VacuumStatus {
+        match self { Self::All => VacuumStatus::Cleaning, Self::Rooms(_) => VacuumStatus::SegmentCleaning, Self::Zone(_) => VacuumStatus::ZoneCleaning }
+    }
+}
+
+impl From<PlanMode> for StageMode {
+    fn from(mode: PlanMode) -> Self {
+        match mode { PlanMode::Sweep => Self::Sweep, PlanMode::Mop => Self::Mop }
+    }
+}
+
+async fn observed_stage(robot: &Robot, floor: i64, scope: StageTarget<'_>, mode: StageMode) -> anyhow::Result<bool> {
     let (_, frame) = maps::read_active_current(robot, floor).await?;
-    let target = if mode == PlanMode::Sweep { CleaningMode::Sweeping } else { CleaningMode::Mopping };
-    let status = commands::fresh(robot, &[commands::MODE]).await?;
-    Ok(frame.trailer.sa.as_ref().is_some_and(|reported| same_rooms(reported, rooms))
-        && status.logical_cleaning_mode().and_then(|value| value.known()) == Some(target))
+    let mode = match mode {
+        StageMode::Sweep => CleaningMode::Sweeping,
+        StageMode::Mop => CleaningMode::Mopping,
+        StageMode::Both => CleaningMode::SweepingAndMopping,
+    };
+    let status = commands::fresh(robot, &[commands::MODE, dreame_cloud::PropId::new(4, 7)]).await?;
+    let targets_match = match scope {
+        StageTarget::Rooms(rooms) => frame.trailer.sa.as_ref().is_some_and(|reported| same_rooms(reported, rooms)),
+        StageTarget::Zone(zones) => frame.trailer.extra.get("da2").is_some_and(|reported| same_zones(reported, zones)),
+        StageTarget::All => true,
+    };
+    Ok(targets_match && commands::cleaning_scope(&status) == Some(scope.scope())
+        && status.logical_cleaning_mode().and_then(|value| value.known()) == Some(mode))
+}
+
+fn same_zones(reported: &Value, expected: &[[f64; 4]]) -> bool {
+    if reported["areas"].as_array().is_none_or(|areas| areas.len() != expected.len()) { return false; }
+    let actual = maps::active_zones(reported);
+    actual.len() == expected.len() && expected.iter().all(|&[l,b,r,t]| {
+        let wire = Rect::new(l,b,r,t).to_quad().map(|v| v as f64);
+        actual.contains(&wire)
+    })
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -467,7 +505,7 @@ impl DustService {
 }
 
 async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watch::Receiver<u64>,
-    selection: Option<(i64, &[u32], PlanMode)>, observe_dust: bool, mut stage: LiveShortcutStage<'_>) -> anyhow::Result<(String, DustService)> {
+    selection: Option<(i64, StageTarget<'_>, StageMode)>, observe_dust: bool, mut stage: LiveShortcutStage<'_>) -> anyhow::Result<(String, DustService)> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 3600);
     let mut seen = false;
     let mut latest_start = sent + 120;
@@ -480,15 +518,16 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
             Duration::from_secs(10), commands::sequence_observation(robot, observe_dust),
         )).await? {
             let commands::SequenceObservation { idle, scope, phase, dust: empty } = observation;
-            if scope == Some("rooms") && !seen {
-                seen = if let Some((floor, rooms, mode)) = selection {
+            let expected = stage.target.scope();
+            if scope == Some(expected) && !seen {
+                seen = if let Some((floor, target, mode)) = selection {
                     matches!(interruptible_read(stop, tokio::time::timeout(
-                        Duration::from_secs(10), observed_stage(robot, floor, rooms, mode)
+                        Duration::from_secs(10), observed_stage(robot, floor, target, mode)
                     )).await?, Ok(Ok(true)))
                 } else { true };
                 if seen { latest_start = (timestamp() / 1000) as i64 + 5; }
             }
-            anyhow::ensure!(scope.is_none_or(|s| s == "rooms"), "another cleaning job intervened");
+            anyhow::ensure!(scope.is_none_or(|s| s == expected), "another cleaning job intervened");
             if phase == "cleaning" { dust = DustService::Waiting; }
             if seen && matches!(phase, "docked" | "returning") { dust = dust.observe(empty); }
             if idle {
@@ -501,7 +540,7 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
                         }).collect();
                     match new.as_slice() {
                         [(job, proof)] if seen &&
-                            job.record.status.and_then(|v| v.known()) == Some(dreame_model::enums::VacuumStatus::SegmentCleaning) &&
+                            job.record.status.and_then(|v| v.known()) == Some(stage.target.history_status()) &&
                             history::outcome(&job.record) == "completed" => return Ok((proof.clone(), dust)),
                         [] => {},
                         _ => anyhow::bail!("cleaning completion not attributable or not successful"),
@@ -639,10 +678,10 @@ async fn apply_exclusion(app: &Bridge, device: Uuid, robot: &Robot, record: &Rec
     Ok(())
 }
 
-fn stages(mode: PlanMode, sweep: Option<u8>, final_count: u8, override_count: Option<u8>) -> Vec<(PlanMode, u8)> {
+fn stages(mode: PlanMode, sweep: Option<u8>, final_count: u8, override_count: Option<u8>) -> Vec<(StageMode, u8)> {
     let mut stages = Vec::new();
-    if let Some(n) = sweep { stages.push((PlanMode::Sweep, n)); }
-    stages.push((mode, override_count.unwrap_or(final_count)));
+    if let Some(n) = sweep { stages.push((StageMode::Sweep, n)); }
+    stages.push((mode.into(), override_count.unwrap_or(final_count)));
     stages
 }
 
@@ -654,36 +693,49 @@ pub(super) enum ExecutionPlan {
 }
 
 impl ExecutionPlan {
-    fn coordinated_stages(&self) -> Option<Vec<(PlanMode, u8)>> {
+    fn coordinated_stages(&self) -> Option<Vec<(StageMode, u8)>> {
         match self {
             Self::Exclusion(plan) if plan.format == 2 && plan.settings.valid() && matches!(plan.calibration.mop_passes, 1 | 2)
                 && plan.sweep_passes.is_none_or(|n| matches!(n, 1 | 2) && plan.mode == PlanMode::Mop) =>
                 Some(stages(plan.mode, plan.sweep_passes, plan.calibration.mop_passes, None)),
-            Self::Regular(plan) => plan.sequential_rooms().map(|(_, sweep, mop)| vec![(PlanMode::Sweep, sweep), (PlanMode::Mop, mop)]),
+            Self::Regular(plan) => plan.execution_stages(),
             _ => None,
         }
     }
 
-    fn rooms(&self) -> &[u32] {
+    fn target(&self) -> StageTarget<'_> {
         match self {
-            Self::Exclusion(plan) => &plan.calibration.room_ids,
-            Self::Regular(plan) => plan.sequential_rooms().map(|(rooms, _, _)| rooms).unwrap_or(&[]),
+            Self::Exclusion(plan) => StageTarget::Rooms(&plan.calibration.room_ids),
+            Self::Regular(plan) => match plan.target() {
+                Target::All => StageTarget::All,
+                Target::Rooms { rooms } => StageTarget::Rooms(rooms),
+                Target::Zone { zones } => StageTarget::Zone(zones),
+            },
         }
     }
 
-    fn stage_command(&self, floor: i64, map: &Map, mode: PlanMode, count: u8) -> commands::Request {
+    fn stage_command(&self, floor: i64, map: &Map, mode: StageMode, count: u8) -> anyhow::Result<commands::Request> {
         let map_id = commands::MapId(floor);
         let revision = maps::map_revision(map);
-        match self {
+        let request = match self {
             Self::Exclusion(plan) => {
                 let mut calibration = plan.calibration.clone();
                 calibration.revision = revision;
                 calibration.mop_passes = count;
-                commands::Request::ExclusionClean { map_id, calibration, mode, native_only: true, settings: plan.settings.clone() }
+                commands::Request::ExclusionClean { map_id, calibration, mode: exclusion_mode(mode)?, native_only: true, settings: plan.settings.clone() }
             },
-            Self::Regular(_) => commands::Request::Rooms { map_id, revision, rooms: self.rooms().to_vec(),
-                passes: Some(u32::from(count)), expected_mode: Some(mode_key(mode).into()) },
-        }
+            Self::Regular(plan) => match plan.target() {
+                Target::All => {
+                    anyhow::ensure!(count == 1, "whole-home stages have one native pass");
+                    commands::Request::StartAllStage { map_id, revision, expected_mode: mode.key().into() }
+                },
+                Target::Rooms { rooms } => commands::Request::Rooms { map_id, revision, rooms: rooms.clone(),
+                    passes: Some(u32::from(count)), expected_mode: Some(mode.key().into()) },
+                Target::Zone { zones } => commands::Request::Zone { map_id, revision, zone: None, zones: Some(zones.clone()),
+                    passes: Some(u32::from(count)), expected_mode: Some(mode.key().into()) },
+            },
+        };
+        Ok(request)
     }
 
     async fn prepare(&self, robot: &Robot, floor: i64, recovered_map: Option<&str>) -> anyhow::Result<Recovery> {
@@ -694,21 +746,29 @@ impl ExecutionPlan {
                 ensure_no_schedules(robot).await?;
                 let map = current(robot, floor).await?;
                 anyhow::ensure!(maps::map_revision(&map) == plan.map_revision(), "map changed; review room plan");
-                anyhow::ensure!(self.rooms().iter().all(|room| map.rooms.get(room)
-                    .and_then(|room| room.settings.as_ref()).is_some_and(|values| values.len() >= 3)), "room settings unavailable");
+                match plan.target() {
+                    Target::Rooms { rooms } => anyhow::ensure!(rooms.iter().all(|room| map.rooms.get(room)
+                        .and_then(|room| room.settings.as_ref()).is_some_and(|values| values.len() >= 3)), "room settings unavailable"),
+                    Target::Zone { zones } => commands::check_cleaning_zones(&map, zones)?,
+                    Target::All => {},
+                }
                 recovery_record(floor, plan.id(), &map, None)
             },
         }
     }
 }
 
-fn mode_key(mode: PlanMode) -> &'static str {
-    if mode == PlanMode::Sweep { "sweep" } else { "mop" }
+fn exclusion_mode(mode: StageMode) -> anyhow::Result<PlanMode> {
+    match mode {
+        StageMode::Sweep => Ok(PlanMode::Sweep),
+        StageMode::Mop => Ok(PlanMode::Mop),
+        StageMode::Both => anyhow::bail!("combined mode is not an exclusion shortcut stage"),
+    }
 }
 
 fn stage_settings(mode: PlanMode, settings: &living_kitchen::PlanSettings) -> Vec<commands::Request> {
     use commands::Request;
-    let mut requests = vec![Request::Mode { value: mode_key(mode).into() }];
+    let mut requests = vec![Request::Mode { value: StageMode::from(mode).key().into() }];
     if mode == PlanMode::Sweep {
         if let Some(value) = &settings.suction { requests.push(Request::Suction { value: value.clone() }); }
     } else {
@@ -760,11 +820,11 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         stopped(stop)?;
         interruptible_read(stop, ensure_no_schedules(robot)).await??;
         stopped(stop)?;
-        let label = if mode == PlanMode::Sweep { "sweeping" } else { "mopping" };
+        let label = if mode == StageMode::Sweep { "sweeping" } else { "mopping" };
         phase(app, device, record, label)?;
         let settings = match &plan {
-            ExecutionPlan::Exclusion(plan) => stage_settings(mode, &plan.settings),
-            ExecutionPlan::Regular(_) => vec![commands::Request::Mode { value: mode_key(mode).into() }],
+            ExecutionPlan::Exclusion(plan) => stage_settings(exclusion_mode(mode)?, &plan.settings),
+            ExecutionPlan::Regular(_) => vec![commands::Request::Mode { value: mode.key().into() }],
         };
         for request in settings {
             setting(app, device, robot, request, stop, record.coordinated.as_ref()).await?;
@@ -775,16 +835,22 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         let before: Vec<_> = history.iter().map(history_fingerprint).collect();
         let sent = (timestamp() / 1000) as i64;
         let command_id = record.coordinated.as_ref().map(|link| link.permit).unwrap_or_else(Uuid::new_v4);
-        let selection = record.coordinated.as_ref().map(|_| (record.floor, plan.rooms(), mode));
+        let target = plan.target();
+        let selection = record.coordinated.as_ref().map(|_| (record.floor, target, mode));
         record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?
             .begin(StageIntent { command_id, sent_at_secs: sent, history_before: before.clone() })?;
         record.updated = timestamp();
         persist(app, device, record)?;
-        let result = step(app, device, robot, command_id, plan.stage_command(record.floor, &map, mode, count), stop, record.coordinated.as_ref()).await?;
+        let result = step(app, device, robot, command_id, plan.stage_command(record.floor, &map, mode, count)?, stop, record.coordinated.as_ref()).await?;
         anyhow::ensure!(matches!(result, commands::Outcome::Verified | commands::Outcome::Accepted), "cleaning start not confirmed");
-        let follows_with_mop = match &plan { ExecutionPlan::Exclusion(plan) => plan.sweep_passes.is_some(), ExecutionPlan::Regular(_) => true };
-        let needs_empty = mode == PlanMode::Sweep && follows_with_mop && robot.has(Feature::AutoEmptyBase) == Some(true);
-        let stage = LiveShortcutStage::open(app, device, record, plan.rooms(), mode);
+        let follows_with_mop = if let Some(link) = &record.coordinated {
+            plan.coordinated_stages().and_then(|items| items.get(link.stage + 1).copied())
+                .is_some_and(|(next, _)| matches!(next, StageMode::Mop | StageMode::Both))
+        } else {
+            matches!(&plan, ExecutionPlan::Exclusion(plan) if plan.sweep_passes.is_some())
+        };
+        let needs_empty = mode == StageMode::Sweep && follows_with_mop && robot.has(Feature::AutoEmptyBase) == Some(true);
+        let stage = LiveShortcutStage::open(app, device, record, target, mode);
         let (proof, dust) = wait_completed(robot, &before, sent, stop, selection, needs_empty, stage).await?;
         let mut event = None;
         if let Some(link) = &record.coordinated {
@@ -1007,6 +1073,8 @@ pub(super) async fn arm_coordinated(State(app): State<App>, Path(device): Path<U
     fs::create_dir_all(&receipts).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     durable_json(&receipts, "coordinated.lock", &json!({"device": device}))
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let epoch = app.live.read().unwrap().epoch;
+    app.update(epoch, |live| live.snapshot["coordinationArmed"] = json!(true));
     Ok(Json(json!({"armed": true})))
 }
 
@@ -1021,6 +1089,8 @@ pub(super) async fn disarm_coordinated(State(app): State<App>, Path(device): Pat
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
     }
+    let epoch = app.live.read().unwrap().epoch;
+    app.update(epoch, |live| live.snapshot["coordinationArmed"] = json!(false));
     Ok(Json(json!({"armed": false})))
 }
 
@@ -1355,9 +1425,10 @@ pub(super) async fn readiness(State(app): State<App>, Path((device, floor)): Pat
         && !crate::drive::NavigationRecord::blocked(&app.data_dir, device);
     let backup_stop = selected && local.is_none() && live.selected_device() == Some(device) && live.robot.is_some()
         && coordination_armed(&app.data_dir) && live.snapshot["connection"] == "online"
-        && live.snapshot["freshness"]["robot"] == "fresh" && live.snapshot["cleaningScope"] == "rooms"
+        && live.snapshot["freshness"]["robot"] == "fresh"
+        && matches!(live.snapshot["cleaningScope"].as_str(), Some("all" | "rooms" | "zone"))
         && matches!(live.snapshot["phase"].as_str(), Some("cleaning" | "paused"));
-    Ok(Json(json!({"ready": ready, "backupStop": backup_stop, "regularRooms": true,
+    Ok(Json(json!({"ready": ready, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "engine": Uuid::new_v5(&app.dreame_boot, &live.epoch.to_be_bytes())})))
 }
 
@@ -1384,6 +1455,33 @@ pub(super) async fn coordinated_identity(
     }
     let (robot, _) = robot_context(&app)?;
     Ok(Json(json!({"deviceProof": crate::history_api::device_proof(&robot, run)})))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct SharedRun {
+    id: Uuid,
+    state: String,
+    stage: u8,
+    total: u8,
+    control_paused: bool,
+}
+
+pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>, Json(run): Json<Option<SharedRun>>) -> Result<StatusCode, StatusCode> {
+    if !coordination_armed(&app.data_dir) || run.as_ref().is_some_and(|run| run.id.is_nil() ||
+        !(1..=8).contains(&run.total) || run.stage >= run.total ||
+        !matches!(run.state.as_str(), "ready" | "dispatching" | "review" | "cancel_review")) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let snapshot = json!(run);
+    let epoch = {
+        let live = app.live.read().unwrap();
+        if live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+        if live.snapshot["sharedRun"] == snapshot { return Ok(StatusCode::NO_CONTENT); }
+        live.epoch
+    };
+    if !app.update(epoch, |live| live.snapshot["sharedRun"] = snapshot) { return Err(StatusCode::CONFLICT); }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -1430,12 +1528,13 @@ pub(super) async fn backup_stop(
         },
         None => None,
     };
+    let scope = input.plan.target();
     let target = async {
-        let (map, stage_matches) = tokio::try_join!(current(&robot, floor), observed_stage(&robot, floor, input.plan.rooms(), stage.0))?;
+        let (map, stage_matches) = tokio::try_join!(current(&robot, floor), observed_stage(&robot, floor, scope, stage.0))?;
         let position = recovery_position(&map, floor, &snapshot)?;
         let telemetry = commands::sequence_observation(&robot, false).await?;
         let expected = if snapshot.added.is_some() { Position::Temporary } else { Position::Original };
-        Ok::<_, anyhow::Error>(position == expected && stage_matches && telemetry.scope == Some("rooms")
+        Ok::<_, anyhow::Error>(position == expected && stage_matches && telemetry.scope == Some(scope.scope())
             && matches!(telemetry.phase, "cleaning" | "paused"))
     };
     if !matches!(tokio::time::timeout(Duration::from_secs(9), target).await, Ok(Ok(true))) || !same_device() {
@@ -1561,11 +1660,36 @@ mod tests {
             "target":{"scope":"rooms","rooms":[6,1]}
         });
         let plan: ExecutionPlan = serde_json::from_value(saved.clone()).unwrap();
-        assert_eq!(plan.rooms(), &[6,1]);
-        assert_eq!(plan.coordinated_stages(), Some(vec![(PlanMode::Sweep,1),(PlanMode::Mop,3)]));
+        assert!(matches!(plan.target(), StageTarget::Rooms([6, 1])));
+        assert_eq!(plan.coordinated_stages(), Some(vec![(StageMode::Sweep,1),(StageMode::Mop,3)]));
         saved["target"] = json!({"scope":"all"});
         let plan: ExecutionPlan = serde_json::from_value(saved).unwrap();
         assert!(plan.coordinated_stages().is_none());
+    }
+
+    #[test]
+    fn whole_home_and_zone_combined_passes_keep_the_scope_and_count() {
+        use StageMode::{Both, Mop, Sweep};
+        let mut saved = json!({
+            "format":3, "id":Uuid::new_v4(), "name":"Coordinated", "mode":"both",
+            "sweepPasses":1, "mopPasses":3, "mapRevision":"test", "target":{"scope":"all"}
+        });
+        let plan: ExecutionPlan = serde_json::from_value(saved.clone()).unwrap();
+        assert!(matches!(plan.target(), StageTarget::All));
+        assert_eq!(plan.coordinated_stages(), Some(vec![(Both, 1), (Mop, 1), (Mop, 1)]));
+        saved["mode"] = json!("sweepThenMop");
+        saved["sweepPasses"] = json!(3);
+        let plan: ExecutionPlan = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(plan.coordinated_stages(), Some(vec![(Sweep, 1), (Sweep, 1), (Sweep, 1), (Mop, 1), (Mop, 1), (Mop, 1)]));
+        saved["mode"] = json!("both");
+        saved["mopPasses"] = json!(1);
+        saved["target"] = json!({"scope":"zone","zones":[[100,100,400,600],[500,100,900,600]]});
+        let plan: ExecutionPlan = serde_json::from_value(saved).unwrap();
+        let StageTarget::Zone(zones) = plan.target() else { panic!("expected explicit zones"); };
+        assert_eq!(plan.coordinated_stages(), Some(vec![(Both, 1), (Sweep, 2)]));
+        assert!(same_zones(&json!({"areas":[[900,600,500,100,1],[100,100,400,600,1]]}), zones));
+        assert!(!same_zones(&json!({"areas":[[900,600,500,100],[100,100,399,600]]}), zones));
+        assert!(!same_zones(&Value::Null, zones));
     }
 
     #[test]
@@ -1677,7 +1801,7 @@ mod tests {
         let second = Uuid::new_v4();
         let mut record = recovery_fixture();
         record.progress = Some(RunProgress {
-            run_id: Uuid::new_v4(), stages: vec![(PlanMode::Sweep, 1), (PlanMode::Mop, 2)],
+            run_id: Uuid::new_v4(), stages: vec![(StageMode::Sweep, 1), (StageMode::Mop, 2)],
             intent: None, completed: Vec::new(),
         });
         let intent = StageIntent { command_id: first, sent_at_secs: 10, history_before: vec!["past".into()] };
@@ -1753,9 +1877,9 @@ mod tests {
     #[test]
     fn sequence_uses_independent_passes_and_applies_settings_before_each_stage() {
         use commands::Request;
-        assert_eq!(stages(PlanMode::Mop, Some(1), 2, None), vec![(PlanMode::Sweep,1), (PlanMode::Mop,2)]);
-        assert_eq!(stages(PlanMode::Mop, Some(1), 2, Some(1)), vec![(PlanMode::Sweep,1), (PlanMode::Mop,1)]);
-        assert_eq!(stages(PlanMode::Sweep, None, 2, None), vec![(PlanMode::Sweep,2)]);
+        assert_eq!(stages(PlanMode::Mop, Some(1), 2, None), vec![(StageMode::Sweep,1), (StageMode::Mop,2)]);
+        assert_eq!(stages(PlanMode::Mop, Some(1), 2, Some(1)), vec![(StageMode::Sweep,1), (StageMode::Mop,1)]);
+        assert_eq!(stages(PlanMode::Sweep, None, 2, None), vec![(StageMode::Sweep,2)]);
         let settings = living_kitchen::PlanSettings { suction: Some("strong".into()), route: Some("intensive".into()), wetness: Some(20), water: None };
         assert_eq!(stage_settings(PlanMode::Sweep, &settings), vec![Request::Mode{value:"sweep".into()}, Request::Suction{value:"strong".into()}]);
         assert_eq!(stage_settings(PlanMode::Mop, &settings), vec![Request::Mode{value:"mop".into()}, Request::Route{value:"intensive".into()}, Request::Wetness{value:20}]);

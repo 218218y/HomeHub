@@ -1,5 +1,8 @@
 mod prepare;
 pub(crate) use prepare::MAX_CLEANING_ZONES;
+pub(crate) fn check_cleaning_zones(map: &dreame_map::Map, areas: &[[f64; 4]]) -> anyhow::Result<()> {
+    prepare::build_zone_command(map, areas, Default::default()).map(|_| ())
+}
 mod request;
 mod status;
 mod verify;

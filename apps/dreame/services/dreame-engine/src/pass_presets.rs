@@ -10,15 +10,15 @@ use uuid::Uuid;
 
 const LIMIT: usize = 12;
 
-#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "scope", rename_all = "camelCase", deny_unknown_fields)]
-enum Target {
+pub(super) enum Target {
     All,
     Rooms { rooms: Vec<u32> },
     Zone { zones: Vec<[f64; 4]> },
 }
 
-#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Preset {
     format: u8,
@@ -31,27 +31,61 @@ pub(super) struct Preset {
     target: Target,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum StageMode { Sweep, Mop, Both }
+
+impl StageMode {
+    pub(super) fn key(self) -> &'static str {
+        match self { Self::Sweep => "sweep", Self::Mop => "mop", Self::Both => "both" }
+    }
+}
+
 impl Preset {
-    pub(super) fn sequential_rooms(&self) -> Option<(&[u32], u8, u8)> {
-        if let Target::Rooms { rooms } = &self.target
-            && self.mode == "sweepThenMop" && self.valid()
-        {
-            return Some((rooms, self.sweep_passes, self.mop_passes));
+    pub(super) fn execution_stages(&self) -> Option<Vec<(StageMode, u8)>> {
+        use StageMode::{Both, Mop, Sweep};
+        if !self.valid_fields() { return None; }
+        let (sweep, mop) = (self.sweep_passes, self.mop_passes);
+        if self.format == 1 && self.mode == "sweepThenMop" && matches!(self.target, Target::Rooms { .. }) {
+            return Some(vec![(Sweep, sweep), (Mop, mop)]);
         }
-        None
+        if self.format != 3 { return None; }
+        let mut stages = match self.mode.as_str() {
+            "sweep" => vec![(Sweep, sweep)],
+            "mop" => vec![(Mop, mop)],
+            "sweepThenMop" => vec![(Sweep, sweep), (Mop, mop)],
+            "both" => {
+                let shared = sweep.min(mop);
+                let mut stages = vec![(Both, shared)];
+                if sweep > shared { stages.push((Sweep, sweep - shared)); }
+                if mop > shared { stages.push((Mop, mop - shared)); }
+                stages
+            },
+            _ => return None,
+        };
+        if matches!(self.target, Target::All) {
+            // The native whole-home action represents one pass. Preserve its
+            // scope and account for each extra pass as its own verified stage.
+            stages = stages.into_iter().flat_map(|(mode, n)| std::iter::repeat_n((mode, 1), usize::from(n))).collect();
+        }
+        Some(stages)
     }
 
     pub(super) fn id(&self) -> Uuid { self.id }
     pub(super) fn map_revision(&self) -> &str { &self.map_revision }
+    pub(super) fn target(&self) -> &Target { &self.target }
+    pub(super) fn extended(&self) -> bool { self.format == 3 }
 
     fn valid(&self) -> bool {
-        self.format == 1
-            && !self.id.is_nil()
+        self.format == 1 && matches!(self.mode.as_str(), "both" | "sweepThenMop") && self.valid_fields()
+    }
+
+    fn valid_fields(&self) -> bool {
+        !self.id.is_nil()
             && !self.name.is_empty()
             && self.name == self.name.trim()
             && self.name.chars().count() <= 40
             && !self.name.chars().any(char::is_control)
-            && matches!(self.mode.as_str(), "both" | "sweepThenMop")
             && (1..=3).contains(&self.sweep_passes)
             && (1..=3).contains(&self.mop_passes)
             && !self.map_revision.is_empty()

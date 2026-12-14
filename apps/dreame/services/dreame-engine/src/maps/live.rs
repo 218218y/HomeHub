@@ -121,7 +121,7 @@ impl LiveMap {
 
 // Dreame live-map `da2.areas` entries start with opposite corners in world mm.
 // Do not infer a zone from the robot path, map boundaries or saved restrictions.
-fn active_zones(data: &Value) -> Vec<[f64; 4]> {
+pub(crate) fn active_zones(data: &Value) -> Vec<[f64; 4]> {
     data.get("areas").and_then(Value::as_array).into_iter().flatten()
         .filter_map(|entry| {
             let coords = entry.as_array()?;

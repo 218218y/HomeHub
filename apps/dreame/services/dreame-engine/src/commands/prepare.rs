@@ -31,7 +31,7 @@ fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
 // request remains compatible with existing clients and saved room shortcuts.
 fn independent_mode_guard(status: &Status, expected: Option<&str>, passes: Option<u32>, rooms: bool) -> anyhow::Result<()> {
     let Some(expected) = expected else { return Ok(()); };
-    anyhow::ensure!((matches!(expected, "both" | "sweepThenMop") || rooms && matches!(expected, "sweep" | "mop")) &&
+    anyhow::ensure!(matches!(expected, "both" | "sweepThenMop" | "sweep" | "mop") &&
         passes.is_some_and(|n| (1..=3).contains(&n) && (expected != "sweepThenMop" || n == 1)),
         "invalid independent native cleaning plan");
     anyhow::ensure!(free_for_work(status) && genius(status).is_none_or(|code| code == 0) &&
@@ -49,6 +49,13 @@ pub(super) async fn prepare(
     after_cancel: bool,
 ) -> anyhow::Result<(Command, Verify)> {
     use Request::*;
+    if let StartAllStage { map_id, revision, expected_mode } = request {
+        anyhow::ensure!(!after_cancel, "coordinated plan cannot replace work");
+        maps::read_target(robot, map_id.0, revision).await?;
+        let status = fresh(robot, &[ACTIVITY, &[MODE, ROUTE]].concat()).await?;
+        independent_mode_guard(&status, Some(expected_mode), Some(1), false)?;
+        return Ok((wire::start(), Verify::State("cleaning")));
+    }
     if let StartNativeShortcut { shortcut_id, revision, map_id, map_revision } = request {
         anyhow::ensure!(!after_cancel, "native shortcut cannot replace work");
         let command = crate::native_shortcuts::prepare_start(robot, *shortcut_id, map_id.0, map_revision, revision).await?;
@@ -122,6 +129,7 @@ pub(super) async fn prepare(
     );
     let action = match request {
         Start | Resume => (wire::start(), Verify::State("cleaning")),
+        StartAllStage { .. } | CoordinatedClean { .. } => anyhow::bail!("not a manual cleaning command"),
         Pause => (wire::pause(), Verify::State("paused")),
         Dock => (wire::dock(), Verify::State("returning")),
         Setting { setting } => property(setting.command(&status)?),
@@ -379,7 +387,7 @@ fn requested_zones<'a>(legacy: Option<&'a [f64; 4]>, zones: Option<&'a [[f64; 4]
     Ok(areas)
 }
 
-fn build_zone_command(map: &dreame_map::Map, areas: &[[f64; 4]], options: CleanOptions) -> anyhow::Result<Command> {
+pub(super) fn build_zone_command(map: &dreame_map::Map, areas: &[[f64; 4]], options: CleanOptions) -> anyhow::Result<Command> {
     let minimum = 2.0 * map.grid.transform().grid_size;
     let (passes, suction, water) = control::ZONE_DEFAULTS;
     let mut targets = Vec::with_capacity(areas.len());

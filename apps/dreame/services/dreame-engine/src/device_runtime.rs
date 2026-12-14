@@ -47,6 +47,7 @@ pub(super) async fn run_worker(
         live.robot = Some(robot.clone());
         live.snapshot["device"] = device(id, &robot.cloud_link().device);
         live.snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+        live.snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir));
         if live.snapshot["connection"] == "connecting" {
             live.snapshot["connection"] = json!("stale");
         }

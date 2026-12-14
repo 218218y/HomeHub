@@ -288,7 +288,8 @@ fn header_str(headers: &HeaderMap, key: axum::http::HeaderName) -> Option<&str> 
 }
 
 async fn session(State(app): State<App>) -> Response {
-    let snapshot = app.live.read().unwrap().snapshot.clone();
+    let mut snapshot = app.live.read().unwrap().snapshot.clone();
+    snapshot["coordinationArmed"] = json!(exclusion_run::coordination_armed(&app.data_dir));
     let mut response = Json(
         json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot,
             "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1 }),
@@ -687,6 +688,7 @@ fn routes(app: App) -> Router {
         .route("/internal/dreame/run-cleanup/{device}/{id}", post(exclusion_run::cleanup_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-proof/{device}/{run}/{proof}", get(exclusion_run::verify_coordinated))
         .route("/internal/dreame/run-identity/{device}/{run}", get(exclusion_run::coordinated_identity))
+        .route("/internal/dreame/run-projection/{device}", post(exclusion_run::project_run))
         .route("/internal/dreame/run-stop/{device}/{id}/{run}/{stage}", post(exclusion_run::stop_coordinated))
         .route("/internal/dreame/run-backup-stop/{device}/{id}", post(exclusion_run::backup_stop).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/api/v1/devices/{device}/maps/{id}/pass-presets", get(pass_presets::list).post(pass_presets::change))

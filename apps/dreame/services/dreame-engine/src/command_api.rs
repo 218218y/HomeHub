@@ -44,6 +44,28 @@ pub(super) async fn issue(
     let pause_or_resume = matches!(input.command, commands::Request::Pause | commands::Request::Resume);
     let in_shortcut = app.shortcut_control.lock().unwrap().is_some();
     let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir);
+    if matches!(input.command, commands::Request::StartAllStage { .. }) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if let commands::Request::CoordinatedClean { floor, plan } = &input.command {
+        if !coordinated || input.interrupt || !plan.extended() || plan.execution_stages().is_none()
+            || plan.id() != input.id || timestamp().abs_diff(input.issued_at) > 15_000
+        {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let floor = floor.0.to_string();
+        {
+            let live = app.live.read().unwrap();
+            if live.selected_device() != Some(input.device_id) || live.snapshot["activeMap"] != floor
+                || live.snapshot["connection"] != "online" || live.snapshot["workActive"] != false
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+        }
+        let payload = json!({"floor": floor, "plan": plan});
+        let task = tokio::spawn(submit_coordinated(app.clone(), input.device_id, input.id, input.issued_at, payload));
+        return task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
     if pause_or_resume && in_shortcut && !coordinated {
         let id = input.id;
         let status = crate::exclusion_run::request_shortcut_control(&app, input).await?;
@@ -85,6 +107,21 @@ pub(super) async fn issue(
     tokio::spawn(async move { execute_with_permit(&guard, input, permit.as_ref()).await })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, payload: Value) -> Api<Receipt> {
+    let mut entry = journal::Entry { device_id: device, kind: Some("coordinatedClean".into()), issued_at,
+        dispatched: Some(true), ..Default::default() };
+    app.journal.reserve(id, &entry).map_err(|_| StatusCode::CONFLICT)?;
+    let outcome = match app.manual_control.request_with_payload(device, id, Some("submit"), Some(payload)).await {
+        Ok(crate::manual_control::DecisionResult::Controlled(status @ (commands::Outcome::Submitted | commands::Outcome::Unknown))) => Ok(status),
+        Err(StatusCode::SERVICE_UNAVAILABLE) => Ok(commands::Outcome::Unknown),
+        _ => Err(StatusCode::CONFLICT),
+    };
+    entry.outcome = outcome.as_ref().ok().copied();
+    entry.rejected = outcome.is_err();
+    app.journal.finish(id, &entry).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(Receipt { id, status: outcome? }))
 }
 
 pub(super) async fn command_receipt(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Value> {
