@@ -83,3 +83,18 @@
 כאשר השואב מדווח `CleanRoute` בטווח 1–4, `snapshot.routes` במצב שאיבה ובמצב משולב מכיל `standard` ו־`quick` (ערכי פרוטוקול 1 ו־4). במצב שטיפה או שאיבה ולאחריה שטיפה מוצגים גם `intensive` ו־`slow`. ערך מדווח שאינו תואם לבחירות במצב הפעיל אינו מוצג כבחירה פעילה. `CleanType` הוותיק אינו הוכחה לתמיכה במסלולי שאיבה. פקודת `route` נבדקת מול מצב ויכולות טריים ומעדכנת מפתח יחיד ב־4:50.
 
 הגדרות `autoDry`, `mopExtend`, `sideReach` מופיעות ב־`deviceSettings` רק כערך בוליאני מוכר או `null` כשאין תמיכה מזוהה. פקודת `setting` עבורן מקבלת ערך בוליאני, דורשת שואב פנוי וקריאה טרייה של מפתח Auto-switch המתאים (`AutoDry`, `MopExtrSwitch`, `SbrushExtrSwitch`). הכתיבה היא למפתח יחיד ב־4:50 ואימות הקריאה החוזרת בודק גם שינוי נלווה בהגדרות אחרות.
+
+### מתגי ניקוי נוספים (Auto-switch)
+
+אותו חוזה `setting` תומך גם במפתחות הבאים. ערך `false` הוא תמיכה כבויה, `null` או שדה חסר פירושם שאין ערך בוליאני מזוהה. אין ניסיון להפעיל יכולת לא מדווחת או לכתוב ערך שאינו 0/1. שינוי בזמן עבודה חסום.
+
+| שדה API | מפתח 4:50 | הגדרה |
+|---|---|---|
+| `collisionAvoidance` | `LessColl` | הפחתת התנגשויות |
+| `floorDirection` | `MaterialDirectionClean` | ניקוי בכיוון הרצפה |
+| `intensiveCarpet` | `CarpetFineClean` | ניקוי שטיחים יסודי |
+| `gapCleaning` | `LacuneMopScalable` | ניקוי מרווחים צרים |
+| `mopUnderFurniture` | `MopScalable2` | שטיפה מתחת לרהיטים |
+| `smartDrying` | `SmartDrying` | ייבוש חכם |
+
+מקור מיפוי: [types.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [switch.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/switch.py), `set_auto_switch_property` ב־device.py. אלה מיפויים ממימוש קהילתי, לא מפרט יצרן או אימות חומרה. אין להרחיב כך שדות בעלי קודים מרובי מצבים, ערכים שליליים או תלות במאפייני קושחה.

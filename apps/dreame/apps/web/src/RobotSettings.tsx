@@ -12,6 +12,12 @@ const switches = [
   ['autoDry', 'autoDryHint', Wind],
   ['mopExtend', 'mopExtendHint', Waves],
   ['sideReach', 'sideReachHint', RotateCw],
+  ['collisionAvoidance', 'collisionAvoidanceHint', LockKeyhole],
+  ['floorDirection', 'floorDirectionHint', SlidersHorizontal],
+  ['intensiveCarpet', 'intensiveCarpetHint', Wind],
+  ['gapCleaning', 'gapCleaningHint', Waves],
+  ['mopUnderFurniture', 'mopUnderFurnitureHint', Waves],
+  ['smartDrying', 'smartDryingHint', Wind],
 ] as const;
 
 export function RobotSettings({ settings, disabled, idle, t, save }: {

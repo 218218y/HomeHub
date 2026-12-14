@@ -165,7 +165,9 @@ const optionalNullNumber = maybeNull(number);
 // whose domain type is non-nullable. Non-null malformed values always fail.
 const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
-  autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean) });
+  autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean),
+  collisionAvoidance: maybeNull(boolean), floorDirection: maybeNull(boolean), intensiveCarpet: maybeNull(boolean),
+  gapCleaning: maybeNull(boolean), mopUnderFurniture: maybeNull(boolean), smartDrying: maybeNull(boolean) });
 export const decodeSnapshot: Decoder<Snapshot> = shape({
   vaultIssue: optional(choice(...vaultIssues)),
   connection: choice('signedOut', 'selectDevice', 'connecting', 'online', 'stale', 'reconnecting', 'reauthRequired'),

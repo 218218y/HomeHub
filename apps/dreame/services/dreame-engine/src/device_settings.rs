@@ -17,6 +17,12 @@ pub enum DeviceSetting {
     AutoDry { value: bool },
     MopExtend { value: bool },
     SideReach { value: bool },
+    CollisionAvoidance { value: bool },
+    FloorDirection { value: bool },
+    IntensiveCarpet { value: bool },
+    GapCleaning { value: bool },
+    MopUnderFurniture { value: bool },
+    SmartDrying { value: bool },
 }
 
 // Auto-switch keys are individual fields in property 4:50, not separate
@@ -24,6 +30,12 @@ pub enum DeviceSetting {
 const AUTO_DRY: &str = "AutoDry";
 const MOP_EXTEND: &str = "MopExtrSwitch";
 const SIDE_REACH: &str = "SbrushExtrSwitch";
+const COLLISION_AVOIDANCE: &str = "LessColl";
+const FLOOR_DIRECTION: &str = "MaterialDirectionClean";
+const INTENSIVE_CARPET: &str = "CarpetFineClean";
+const GAP_CLEANING: &str = "LacuneMopScalable";
+const MOP_UNDER_FURNITURE: &str = "MopScalable2";
+const SMART_DRYING: &str = "SmartDrying";
 
 enum SettingTarget {
     Property(Setting),
@@ -62,6 +74,12 @@ impl DeviceSetting {
             Self::AutoDry { value } => AutoSwitch(AUTO_DRY, value),
             Self::MopExtend { value } => AutoSwitch(MOP_EXTEND, value),
             Self::SideReach { value } => AutoSwitch(SIDE_REACH, value),
+            Self::CollisionAvoidance { value } => AutoSwitch(COLLISION_AVOIDANCE, value),
+            Self::FloorDirection { value } => AutoSwitch(FLOOR_DIRECTION, value),
+            Self::IntensiveCarpet { value } => AutoSwitch(INTENSIVE_CARPET, value),
+            Self::GapCleaning { value } => AutoSwitch(GAP_CLEANING, value),
+            Self::MopUnderFurniture { value } => AutoSwitch(MOP_UNDER_FURNITURE, value),
+            Self::SmartDrying { value } => AutoSwitch(SMART_DRYING, value),
         }
     }
 
@@ -133,6 +151,12 @@ pub fn values(status: &Status) -> Value {
         "autoDry": auto_switch_value(status, AUTO_DRY),
         "mopExtend": auto_switch_value(status, MOP_EXTEND),
         "sideReach": auto_switch_value(status, SIDE_REACH),
+        "collisionAvoidance": auto_switch_value(status, COLLISION_AVOIDANCE),
+        "floorDirection": auto_switch_value(status, FLOOR_DIRECTION),
+        "intensiveCarpet": auto_switch_value(status, INTENSIVE_CARPET),
+        "gapCleaning": auto_switch_value(status, GAP_CLEANING),
+        "mopUnderFurniture": auto_switch_value(status, MOP_UNDER_FURNITURE),
+        "smartDrying": auto_switch_value(status, SMART_DRYING),
     })
 }
 
@@ -146,23 +170,38 @@ mod tests {
             (DeviceSetting::AutoDry { value: true }, AUTO_DRY, "autoDry"),
             (DeviceSetting::MopExtend { value: true }, MOP_EXTEND, "mopExtend"),
             (DeviceSetting::SideReach { value: true }, SIDE_REACH, "sideReach"),
+            (DeviceSetting::CollisionAvoidance { value: true }, COLLISION_AVOIDANCE, "collisionAvoidance"),
+            (DeviceSetting::FloorDirection { value: true }, FLOOR_DIRECTION, "floorDirection"),
+            (DeviceSetting::IntensiveCarpet { value: true }, INTENSIVE_CARPET, "intensiveCarpet"),
+            (DeviceSetting::GapCleaning { value: true }, GAP_CLEANING, "gapCleaning"),
+            (DeviceSetting::MopUnderFurniture { value: true }, MOP_UNDER_FURNITURE, "mopUnderFurniture"),
+            (DeviceSetting::SmartDrying { value: true }, SMART_DRYING, "smartDrying"),
         ] {
             let mut status = Status::default();
+            // The JSON boundary must recognize the public camelCase name and both values.
+            let disable: DeviceSetting = serde_json::from_value(json!({"kind": field, "value": false})).unwrap();
+            assert_eq!(serde_json::from_value::<DeviceSetting>(json!({"kind": field, "value": true})).unwrap(), request);
+            assert!(serde_json::from_value::<DeviceSetting>(json!({"kind": field, "value": 1})).is_err());
+            assert_eq!(disable.auto_switch(), Some((key, 0)));
             assert_eq!(request.property(), crate::commands::ROUTE);
             assert_eq!(request.auto_switch(), Some((key, 1)));
             assert!(!request.can_set_while_busy());
             assert!(request.command(&status).is_err());
+            assert!(disable.command(&status).is_err());
             assert!(values(&status)[field].is_null());
-            for raw in [0, 1, 2] {
+            for raw in [0, 1, 2, -1] {
                 status.update(crate::commands::ROUTE, &RawValue::Str(format!(
                     r#"[{{"k":"{key}","v":{raw}}},{{"k":"CleanRoute","v":4}}]"#)));
-                if raw == 2 {
+                if !matches!(raw, 0 | 1) {
                     assert!(request.command(&status).is_err());
+                    assert!(disable.command(&status).is_err());
                     assert!(values(&status)[field].is_null());
                 } else {
                     assert_eq!(values(&status)[field], json!(raw == 1));
                     assert_eq!(request.command(&status).unwrap(), Command::write(crate::commands::ROUTE,
-                        AutoSwitchSettings::encode_single(key, 1)));
+                        RawValue::Str(json!({"k": key, "v": 1}).to_string())));
+                    assert_eq!(disable.command(&status).unwrap(), Command::write(crate::commands::ROUTE,
+                        RawValue::Str(json!({"k": key, "v": 0}).to_string())));
                 }
             }
         }

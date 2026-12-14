@@ -1263,6 +1263,74 @@ test('new robot settings show only reported switches and issue typed commands', 
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'autoDry', value: true } }]);
 });
 
+// A busy job without a supported cancellation path must keep the observed
+// route visible but read-only, including the selected-state palette.
+test('reported vacuum route stays selected and disabled during non-cancellable work', async ({ page }) => {
+  await mockBridge(page, { mode: 'sweep', modes: ['sweep', 'mop'], route: 'quick', routes: ['standard', 'quick'],
+    phase: 'stationBusy', workActive: true, canCancel: false });
+  await page.goto('/');
+  const group = page.getByRole('group', { name: 'Vacuum route' });
+  const quick = group.getByRole('button', { name: 'Quick', exact: true });
+  const root = page.locator('html');
+  const toggle = page.locator('.dreame-theme-toggle:visible');
+  for (const theme of ['light', 'dark'] as const) {
+    if (await root.getAttribute('data-theme') !== theme) await toggle.click();
+    await expect(root).toHaveAttribute('data-theme', theme);
+    await page.mouse.move(0, 0);
+    await expect(quick).toBeDisabled();
+    await expect(group.getByRole('button', { name: 'Standard', exact: true })).toBeDisabled();
+    await expect(quick).toHaveAttribute('aria-pressed', 'true');
+    await expect(quick).toHaveCSS('background-color', theme === 'dark' ? 'rgb(48, 61, 69)' : 'rgb(237, 241, 244)');
+    await expect(quick).toHaveCSS('color', theme === 'dark' ? 'rgb(196, 212, 223)' : 'rgb(67, 89, 104)');
+    await expect(quick).toHaveCSS('box-shadow', /-3px.*inset/);
+    await expect(quick).toHaveCSS('opacity', '1');
+  }
+});
+
+const extendedSettings = [
+  ['collisionAvoidance', 'Collision avoidance'],
+  ['floorDirection', 'Floor direction cleaning'],
+  ['intensiveCarpet', 'Intensive carpet cleaning'],
+  ['gapCleaning', 'Gap cleaning extension'],
+  ['mopUnderFurniture', 'Mopping under furniture'],
+  ['smartDrying', 'Smart drying'],
+] as const;
+
+for (const [kind, label] of extendedSettings) {
+  test(`${label} requires reported support and dispatches the exact boolean setting`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: { [kind]: true } });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', async route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('switch', { name: label, exact: true });
+    await expect(control).toHaveAttribute('aria-checked', 'true');
+    for (const [other, otherLabel] of extendedSettings) {
+      if (other !== kind) await expect(page.getByRole('switch', { name: otherLabel, exact: true })).toHaveCount(0);
+    }
+    await control.click();
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value: false } }]);
+  });
+}
+
+test('extended robot settings remain read-only while the robot is working', async ({ page }) => {
+  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
+    deviceSettings: { ...Object.fromEntries(extendedSettings.map(([kind]) => [kind, false])), childLock: false } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  for (const [, label] of extendedSettings) {
+    const control = page.getByRole('switch', { name: label, exact: true });
+    await expect(control).toHaveAttribute('aria-checked', 'false');
+    await expect(control).toBeDisabled();
+  }
+  await expect(page.getByRole('switch', { name: 'Child lock', exact: true })).toBeEnabled();
+});
+
 test('vacuum route does not manufacture unsupported options', async ({ page }) => {
   await mockBridge(page, { mode: 'sweep', routes: [] });
   await page.goto('/');

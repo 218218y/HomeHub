@@ -68,14 +68,10 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
     const water = page.getByRole('group', { name: 'כמות מים' });
     const nav = page.locator('nav');
     const selection = (group: typeof scope) => group.locator('button[aria-pressed="true"]');
-    const assertSelected = async (button: typeof scope, dark: boolean, disabled = false) => {
+    const assertSelected = async (button: typeof scope, dark: boolean) => {
       await expect(button).toHaveCount(1);
-      await expect(button).toHaveCSS('background-color', disabled
-        ? (dark ? 'rgb(48, 61, 69)' : 'rgb(237, 241, 244)')
-        : (dark ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)'));
-      await expect(button).toHaveCSS('color', disabled
-        ? (dark ? 'rgb(196, 212, 223)' : 'rgb(67, 89, 104)')
-        : (dark ? 'rgb(219, 232, 242)' : 'rgb(48, 77, 99)'));
+      await expect(button).toHaveCSS('background-color', dark ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)');
+      await expect(button).toHaveCSS('color', dark ? 'rgb(219, 232, 242)' : 'rgb(48, 77, 99)');
       await expect(button).toHaveCSS('box-shadow', /-3px.*inset/);
       await expect(button).toHaveCSS('opacity', '1');
     };
@@ -108,8 +104,21 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
       await vacuum.click();
       await page.mouse.move(0, 0);
       await assertSelected(vacuum, dark);
-      await expect(selection(route)).toBeDisabled();
-      await assertSelected(selection(route), dark, true);
+      const standardRoute = route.getByRole('button', { name: 'רגילה', exact: true });
+      const quickRoute = route.getByRole('button', { name: 'מהירה', exact: true });
+      await expect(route.getByRole('button')).toHaveCount(2);
+      await expect(standardRoute).toBeEnabled();
+      await expect(quickRoute).toBeEnabled();
+      await assertSelected(selection(route), dark);
+      await quickRoute.click();
+      await page.mouse.move(0, 0);
+      await expect(quickRoute).toHaveAttribute('aria-pressed', 'true');
+      await expect(standardRoute).toHaveAttribute('aria-pressed', 'false');
+      await assertSelected(quickRoute, dark);
+      await standardRoute.click();
+      await page.mouse.move(0, 0);
+      await expect(standardRoute).toHaveAttribute('aria-pressed', 'true');
+      await assertSelected(standardRoute, dark);
       await both.click();
       await page.mouse.move(0, 0);
       await expect(selection(route)).toBeEnabled();

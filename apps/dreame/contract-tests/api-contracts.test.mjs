@@ -29,11 +29,15 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
   assert.deepEqual(d.decodeSnapshot(emptySnapshot), emptySnapshot);
 });
 test('new auto-switch settings retain false and null and reject invalid types', () => {
-  const input = { ...snapshot, deviceSettings: { autoDry: false, mopExtend: true, sideReach: null } };
-  assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
-  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.autoDry, undefined);
-  for (const key of ['autoDry', 'mopExtend', 'sideReach']) {
-    rejects(d.decodeSnapshot, [{ ...input, deviceSettings: { [key]: 1 } }]);
+  for (const key of ['autoDry', 'mopExtend', 'sideReach',
+    'collisionAvoidance', 'floorDirection', 'intensiveCarpet',
+    'gapCleaning', 'mopUnderFurniture', 'smartDrying']) {
+    assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
+    for (const value of [false, true, null]) {
+      const input = { ...snapshot, deviceSettings: { [key]: value } };
+      assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
+    }
+    rejects(d.decodeSnapshot, [1, 0, 'true', {}].map(value => ({ ...snapshot, deviceSettings: { [key]: value } })));
   }
 });
 test('snapshot exposes the transaction lock without conflating it with robot motion', () => {
