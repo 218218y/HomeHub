@@ -1247,7 +1247,9 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'both',
     modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
     maps: [{ id: floor.id, name: floor.name, revision: floor.revision }], live: { id: floor.id, activeRooms: [] },
-    workActive: false, coordinationArmed: true, coordinatedPlansAvailable: true, deviceSettings: { customizedCleaning: false },
+    workActive: false, coordinationArmed: true, coordinatedPlansAvailable: true, coordinatedPlansReady: true,
+    coordinationUpdatedAt: Date.now(),
+    deviceSettings: { customizedCleaning: false },
     freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() } };
   const sent: { id: string; command: Record<string, unknown> }[] = [];
   await page.addInitScript(() => {
@@ -1281,8 +1283,19 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   expect(sent[1].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
     plan: { id: sent[1].id, target: { scope: 'zone', zones: [expect.arrayContaining([expect.any(Number)])] } } });
   expect(sent.every(item => item.command.kind === 'coordinatedClean')).toBe(true);
-  snapshot.coordinatedPlansAvailable = false;
+  snapshot.coordinationUpdatedAt = Date.now() - 30_000;
   await page.reload();
+  await expect(page.getByText('ממתין לעדכון מיומן הריצות.')).toBeVisible();
+  await expect(start).toBeDisabled();
+  expect(sent).toHaveLength(2);
+  snapshot.coordinationUpdatedAt = Date.now();
+  snapshot.coordinatedPlansReady = false;
+  await page.reload();
+  await expect(page.getByText('אין כרגע מחשב זמין לתיאום. הפעלה רגילה תישלח ישירות לשואב.')).toBeVisible();
+  await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
+  await expect(start).toBeDisabled();
+  await expect(page.getByText('נדרש מחשב מורשה, מעודכן וזמין כדי להריץ את התוכנית בתיאום.')).toBeVisible();
+  await page.getByRole('button', { name: 'חזרה לסבבים הרגילים', exact: true }).click();
   await start.click();
   await expect.poll(() => sent.length).toBe(3);
   expect(sent[2].command).toEqual({ kind: 'start' });

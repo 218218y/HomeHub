@@ -35,12 +35,15 @@ begin
     perform public.homehub_dreame_set_executor_priority(h,1,device,array[original,backup]);
     perform test.actor(controller_id::text);
     perform test.check(public.homehub_dreame_extended_executor(h,1,device)=original,'the dashboard uses the configured preference');
+    perform test.check(public.homehub_dreame_ready_extended_executor(h,1,device) is null,'configured preference alone is not readiness');
     perform public.homehub_dreame_history_run_v2(h,1,device,extended_job,'prepare_regular_plan',null,null,6,envelope,original,null,null,null,null);
     perform test.actor(original_id::text);
     perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,'regular-rooms-v1',original_engine::text,null);
+    perform test.check(public.homehub_dreame_ready_extended_executor(h,1,device) is null,'legacy executor does not advertise extended readiness');
     perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,1,1,null,null,null,null,null,%L,null)',
         h,device,extended_job,'claim',original_engine));
     perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,'regular-plan-v1',original_engine::text,null);
+    perform test.check(public.homehub_dreame_ready_extended_executor(h,1,device)=original,'fresh compatible executor enables shared starts');
     step := public.homehub_dreame_history_run_v2(h,1,device,extended_job,'claim',1,1,null,null,null,null,null,original_engine::text,null);
     perform test.check(step->>'owner'=original::text and step->>'total'='6','only a compatible executor can elect a six-stage plan');
     perform test.actor(controller_id::text);
@@ -71,6 +74,7 @@ begin
     update homehub_private.dreame_executor_readiness set observed_at=clock_timestamp()-interval '11 seconds' where node_id=original;
     set local role authenticated;
     perform test.actor(backup_id::text);
+    perform test.check(public.homehub_dreame_ready_extended_executor(h,1,device) is null,'an expired heartbeat withdraws readiness');
     step := public.homehub_dreame_backup_stop(h,1,device,job,2,4,backup_engine,null,'take');
     stop_permit := (step->>'permit')::uuid;
     perform test.check(stop_permit is not null and step->>'stage'='0','an approved backup gets a permit for the cancelled stage');

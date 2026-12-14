@@ -189,6 +189,7 @@ export function App() {
     (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
   const sharedRun = !demo && snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
+  const coordinationFresh = snapshot.coordinationUpdatedAt !== undefined && Math.abs(clock - snapshot.coordinationUpdatedAt) < 16_000;
   const exclusionBusy = !demo && (snapshot.exclusionBusy === true || Boolean(sharedRun));
   const shortcutCanPause = exclusionBusy && (snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
     sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
@@ -432,10 +433,11 @@ export function App() {
     scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
   }) : undefined;
-  const useCoordination = !demo && snapshot.coordinationArmed === true && snapshot.coordinatedPlansAvailable === true && !geniusActive &&
+  const supportsCoordination = !demo && snapshot.coordinationArmed === true && snapshot.coordinatedPlansAvailable === true && !geniusActive &&
     (independent || snapshot.deviceSettings?.customizedCleaning === false && (scope !== 'rooms' || passes !== 0));
+  const useCoordination = supportsCoordination && (!coordinationFresh || snapshot.coordinatedPlansReady === true);
   const coordinatedCommand: Command | undefined = useCoordination && snapshot.mode && mapId && revision &&
-    mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false
+    coordinationFresh && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false
     ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
       sweepPasses: independent ? sweepPasses : (passes || 1) as 1 | 2 | 3,
       mopPasses: independent ? mopPasses : (passes || 1) as 1 | 2 | 3,
@@ -524,7 +526,11 @@ export function App() {
       <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
     </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
   </div>;
+  const coordinationNotice = supportsCoordination && !jobAction && !sharedRun &&
+    (!coordinationFresh ? 'coordinatedStatusStale' :
+      !useCoordination ? independent && !directPassCommand ? 'coordinatedWaitingExecutor' : 'coordinatedDirectFallback' : null);
   const actions = <div className="action-group">
+    {coordinationNotice && <p className="info-copy" role="status">{t(coordinationNotice)}</p>}
     <button className="primary-button" disabled={linked ? (jobAction ? jobDisabled : disabled) || !canStart : !available}
       onClick={linked ? jobAction ? () => void command({ kind: jobAction }) : startNew : openConnection}>
       {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
@@ -625,7 +631,8 @@ export function App() {
       <div className="content" data-page={page}>
         {snapshot.exclusionBusy && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && <div className="map-warning" data-note="true" role="status">
-          {t(sharedRun.state === 'cancel_review' ? 'coordinatedStopping' : sharedRun.state === 'review' ? 'coordinatedReview' :
+          {t(!coordinationFresh ? 'coordinatedStatusStale' :
+            sharedRun.state === 'cancel_review' ? 'coordinatedStopping' : sharedRun.state === 'review' ? 'coordinatedReview' :
             phase === 'paused' || sharedRun.state === 'ready' && sharedRun.controlPaused ? 'coordinatedPaused' :
             sharedRun.state === 'ready' ? 'coordinatedQueued' : 'coordinatedExecuting')} · {sharedRun.stage + 1}/{sharedRun.total}
         </div>}

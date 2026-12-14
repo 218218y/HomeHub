@@ -234,6 +234,13 @@ export class ControlPlane {
     return reply;
   }
 
+  async dreameReadyExtendedExecutor(device: string) {
+    this.#requireDreameHistoryTarget(device);
+    const reply = await this.#rpc('dreame_ready_extended_executor', { p_device: device }, true);
+    if (reply !== null && !isUuid(reply)) throw new Error('Invalid Dreame executor readiness');
+    return reply;
+  }
+
   dreameBackupStop(device: string, run: { runId: string; epoch: number; version: number }, generation: string,
     operation: 'take' | 'finish', permit?: string) {
     this.#requireDreameHistoryTarget(device);

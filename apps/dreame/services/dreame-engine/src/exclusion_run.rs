@@ -1090,7 +1090,13 @@ pub(super) async fn disarm_coordinated(State(app): State<App>, Path(device): Pat
         Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
     }
     let epoch = app.live.read().unwrap().epoch;
-    app.update(epoch, |live| live.snapshot["coordinationArmed"] = json!(false));
+    app.update(epoch, |live| {
+        live.snapshot["coordinationArmed"] = json!(false);
+        live.snapshot["sharedRun"] = Value::Null;
+        live.snapshot["coordinatedPlansAvailable"] = Value::Null;
+        live.snapshot["coordinatedPlansReady"] = Value::Null;
+        live.snapshot["coordinationUpdatedAt"] = Value::Null;
+    });
     Ok(Json(json!({"armed": false})))
 }
 
@@ -1472,20 +1478,27 @@ pub(super) struct SharedRun {
 pub(super) struct RunProjection {
     run: Option<SharedRun>,
     regular_plans_available: bool,
+    #[serde(default)]
+    regular_plans_ready: bool,
 }
 
 pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>, Json(view): Json<RunProjection>) -> Result<StatusCode, StatusCode> {
-    let RunProjection { run, regular_plans_available } = view;
+    let RunProjection { run, regular_plans_available, regular_plans_ready } = view;
     if !coordination_armed(&app.data_dir) || run.as_ref().is_some_and(|run| run.id.is_nil() ||
         !(1..=8).contains(&run.total) || run.stage >= run.total ||
         !matches!(run.state.as_str(), "ready" | "dispatching" | "review" | "cancel_review")) {
         return Err(StatusCode::CONFLICT);
     }
     let snapshot = json!(run);
+    let updated_at = timestamp();
     let epoch = {
         let live = app.live.read().unwrap();
         if live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
-        if live.snapshot["sharedRun"] == snapshot && live.snapshot["coordinatedPlansAvailable"] == regular_plans_available {
+        if live.snapshot["sharedRun"] == snapshot && live.snapshot["coordinatedPlansAvailable"] == regular_plans_available
+            && live.snapshot["coordinatedPlansReady"] == regular_plans_ready
+            && live.snapshot["coordinationUpdatedAt"].as_u64().is_some_and(|previous|
+                updated_at >= previous && updated_at - previous < 5_000)
+        {
             return Ok(StatusCode::NO_CONTENT);
         }
         live.epoch
@@ -1493,6 +1506,8 @@ pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>
     if !app.update(epoch, |live| {
         live.snapshot["sharedRun"] = snapshot;
         live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
+        live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
+        live.snapshot["coordinationUpdatedAt"] = json!(updated_at);
     }) { return Err(StatusCode::CONFLICT); }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -28,6 +28,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   let backupStopPermit = null;
   let backupVerified = false;
   let extendedExecutor = null;
+  let extendedReady = false;
   const state = (withPermit = false) => ({
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
@@ -44,6 +45,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     let decideBrowser;
     const api = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
     async dreameExtendedExecutor() { return extendedExecutor; },
+    async dreameReadyExtendedExecutor() { return extendedReady ? extendedExecutor : null; },
     async dreameBackupStop(id, fence, boot, action, permit) {
       assert.equal(id, device);
       assert.equal(fence.runId, row.runId);
@@ -248,6 +250,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   };
   return { makeNode, begins, motion, history, stops, prepares, cleanups, backupWrites, losePrepare: () => { losePrepare = true; },
     setExtendedExecutor: node => { extendedExecutor = node; },
+    setExtendedReady: ready => { extendedReady = ready; },
     legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
     boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
     expire: () => { row.leaseUntil = deadline(false); } };
@@ -264,10 +267,13 @@ test('the dashboard queues whole-home and zone plans with their original scope a
   ]) {
     const extendedPlan = { format: 3, id: randomUUID(), name: 'Cleaning plan', mode: 'both', sweepPasses: 1,
       mopPasses: 3, mapRevision: 'fixture-map', target };
-    const { makeNode, prepares, motion, setExtendedExecutor } = await scenario(t, { extendedPlan });
+    const { makeNode, prepares, motion, setExtendedExecutor, setExtendedReady } = await scenario(t, { extendedPlan });
     const controller = await makeNode('controller');
     const executor = await makeNode('executor');
     setExtendedExecutor(executor.node);
+    assert.equal(await controller.fromDashboard(extendedPlan), null, 'a configured executor alone cannot admit a run');
+    assert.equal(prepares.length, 0);
+    setExtendedReady(true);
     assert.equal(await controller.fromDashboard(extendedPlan), 'submitted');
     assert.equal(prepares[0].runId, extendedPlan.id);
     assert.equal(prepares[0].executor, executor.node);

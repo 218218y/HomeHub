@@ -112,6 +112,8 @@ export type Snapshot = {
   independentNativePassGuard?: boolean;
   coordinationArmed?: boolean;
   coordinatedPlansAvailable?: boolean;
+  coordinatedPlansReady?: boolean;
+  coordinationUpdatedAt?: number;
   sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; stage: number; total: number; controlPaused: boolean } | null;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
