@@ -344,9 +344,11 @@ export function App() {
     else { commandInProgress.current = true; setPending(true); }
     const sequence = ++noticeSequence.current;
     const show = (receipt: Receipt) => {
+      const runControl = data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume';
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
         data.kind === 'coordinatedClean' && receipt.status === 'submitted' ? 'coordinatedQueued' :
-        (data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume') && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
+        runControl && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
+        runControl && receipt.status === 'verified' ? 'coordinatedControlConfirmed' :
         stop && receipt.status === 'accepted' ? 'coordinatedStopAccepted' :
         data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
         data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);

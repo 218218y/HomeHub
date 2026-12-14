@@ -37,8 +37,9 @@ async function exchange(url: string, signal: AbortSignal, intent?: { body: objec
   return payload;
 }
 
-function receiptNotice(status: ReturnType<typeof decodeDreameShortcutReceipt>['status'], stop: boolean) {
-  if (status === 'verified') return 'הפעולה אומתה מול השואב.';
+function receiptNotice(status: ReturnType<typeof decodeDreameShortcutReceipt>['status'], intent: DreameIntent) {
+  const stop = intent.kind === 'stop';
+  if (status === 'verified') return intent.run && !stop ? 'מצב ההשהיה של הריצה עודכן.' : 'הפעולה אומתה מול השואב.';
   if (status === 'runChanged') return 'הריצה שנבחרה כבר הסתיימה או השתנתה.';
   if (status === 'rejected' || status === 'notDispatched') return 'הפקודה נדחתה.';
   if (status === 'unknown' || status === 'stopUnconfirmed' || stop && ['pending', 'preparing'].includes(status)) {
@@ -88,14 +89,14 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
     try {
       const reader = await exchange(gateway ? commands : local, AbortSignal.timeout(55000),
         { body: gateway ? dreameCommandBody(id, attempt) : attempt, csrf: observation.value?.csrf });
-      show(receiptNotice(decodeDreameShortcutReceipt(attempt.id, reader).status, stop));
+      show(receiptNotice(decodeDreameShortcutReceipt(attempt.id, reader).status, attempt));
     } catch (error) {
       if (error instanceof RejectedRequest) show('הפקודה נדחתה.');
       else {
         const path = gateway ? commands + '/' + attempt.id : local + '/receipts/' + attempt.id;
         const receipt = await exchange(path, AbortSignal.timeout(5000))
           .then(payload => decodeDreameShortcutReceipt(attempt.id, payload)).catch(() => undefined);
-        show(receipt ? receiptNotice(receipt.status, stop) : stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown);
+        show(receipt ? receiptNotice(receipt.status, attempt) : stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown);
       }
     } finally {
       refresh(value => value + 1);
