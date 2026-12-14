@@ -83,6 +83,16 @@ impl ManualControl {
         self.wait(device, request, action, payload, Duration::from_secs(35)).await
     }
 
+    pub(super) async fn request_run_control(&self, device: Uuid, request: Uuid, run: Uuid, action: &'static str, budget: Duration)
+        -> Result<crate::commands::Outcome, StatusCode> {
+        match self.wait(device, request, Some(action), Some(json!({"run":run})), budget).await {
+            Ok(DecisionResult::Controlled(outcome)) => Ok(outcome),
+            Err(StatusCode::REQUEST_TIMEOUT) => Ok(crate::commands::Outcome::Unknown),
+            Err(code) => Err(code),
+            Ok(_) => Err(StatusCode::CONFLICT),
+        }
+    }
+
     async fn wait(&self, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>, duration: Duration) -> Result<DecisionResult, StatusCode> {
         let (reply, response) = oneshot::channel();
         self.0.lock().unwrap().submit(Pending { device, request, action, payload, reply, deadline: Instant::now() + duration })?;
@@ -130,8 +140,9 @@ pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) ->
         .map_or(Value::Null, |item| {
             let mut output = json!({"request":item.request,"action":item.action});
             if let Some(payload) = &item.payload {
-                output["floor"] = payload["floor"].clone();
-                output["plan"] = payload["plan"].clone();
+                for field in ["floor", "plan", "run"] {
+                    if let Some(value) = payload.get(field) { output[field] = value.clone(); }
+                }
             }
             output
         })))

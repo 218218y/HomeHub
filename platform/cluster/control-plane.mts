@@ -222,6 +222,19 @@ export class ControlPlane {
       p_request: request ?? null, p_value: value ?? null }, true);
   }
 
+  dreameControlIntent(device: string, run: string, operation: 'enqueue' | 'take' | 'finish', request?: string, value?: string) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_control_intent', { p_device: device, p_run: run, p_op: operation,
+      p_request: request ?? null, p_value: value ?? null }, true);
+  }
+
+  dreameRecordStageIntent(device: string, run: { runId: string; epoch: number; version: number },
+    permit: string, generation: string, digest: string, intent: unknown) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_record_stage_intent', { p_device: device, p_run: run.runId, p_epoch: run.epoch,
+      p_version: run.version, p_permit: permit, p_generation: generation, p_digest: digest, p_intent: intent }, true);
+  }
+
   async dreameRegularRoomsAvailable(device: string) {
     this.#requireDreameHistoryTarget(device);
     return await this.#rpc('dreame_regular_rooms_available', { p_device: device }, true) === true;
