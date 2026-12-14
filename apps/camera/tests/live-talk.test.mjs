@@ -83,7 +83,7 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
       return capture ? capture.then(() => ({ getTracks: () => [track] })) : Promise.resolve({ getTracks: () => [track] });
     } } },
     AudioContext: class {
-      sampleRate = 48000;
+      constructor({ sampleRate }) { this.sampleRate = sampleRate; }
       get currentTime() { return audio.time; }
       audioWorklet = { addModule: async path => { modules.push(path); } };
       async resume() {}
@@ -98,7 +98,7 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
       constructor(callbacks) { audio.encoder = this; this.callbacks = callbacks; }
       encode(frame) { audio.encoded.push(frame.timestamp); }
       static async isConfigSupported() { return { supported: true }; }
-      configure() {}
+      configure(config) { audio.config = config; }
       close() { this.state = 'closed'; }
     },
     fetch: async (url, input) => {
@@ -113,13 +113,41 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
     Object.defineProperty(globalThis, name, { configurable: true, value });
     t.after(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
   }
-  const camera = { id: 'a'.repeat(24), owner: crypto.randomUUID(), buttons: { talk: button }, player: {} };
+  const camera = { id: 'a'.repeat(24), owner: crypto.randomUUID(), buttons: { talk: button }, player: {}, features: options.features };
   const reconnects = [];
-  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player), () => true, options.coordinator, options.lab, options.mount);
+  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player), () => true,
+    options.coordinator, options.lab, options.mount, { prepare: options.prepare });
   return { call, button, attributes, requests, listening, microphone, camera, reconnects, status, buffer, credits, audio, paths, modules };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('the dual trial captures and submits two 40 ms wideband blocks per batch', async t => {
+  let needsFocus = true;
+  const f = fixture(t, null, undefined, { features: { talkWideband: true }, prepare() {
+    const switching = needsFocus;
+    needsFocus = false;
+    return switching;
+  } });
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.equal(f.microphone.requests, 0);
+  assert.deepEqual(f.requests, []);
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.equal(f.audio.config.sampleRate, 16000);
+  assert.equal(f.audio.config.opus.application, 'voip');
+  assert.equal(f.audio.config.opus.frameDuration, 40000);
+  for (let i = 0; i < 2; i++) {
+    f.buffer.onmessage({ data: { samples: new Float32Array(640), sequence: i, startFrame: i * 640 } });
+    f.audio.encoder.callbacks.output({ byteLength: 2, timestamp: i * 40000, duration: 40000, copyTo: bytes => bytes.set([0x50, 1]) });
+  }
+  await settle();
+  assert.deepEqual(f.audio.encoded, [0, 40000]);
+  assert.equal(f.requests[1].packets.length, 2);
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+});
 
 test('lost stop reply retries the same lease before a second capture', async t => {
   let lost = true;

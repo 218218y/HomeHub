@@ -155,7 +155,11 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 	if allowTalk {
 		talkAudio = &talkMuxMonitor{}
 	}
-	talk := newLiveTalk(lifetime, session, allowTalk, talkAudio)
+	frameTime := talkFrameTime
+	if model == dualLabModel {
+		frameTime = dualTalkFrameTime
+	}
+	talk := newLiveTalk(lifetime, session, allowTalk, frameTime, talkAudio)
 	defer talk.close()
 	frames := make(chan *stream.Frame)
 	var readErr error // published before frames is closed

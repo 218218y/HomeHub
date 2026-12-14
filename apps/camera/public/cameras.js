@@ -187,6 +187,11 @@ function wantsNative(camera) {
   return groupPreference(camera) === 'xiaomi' || focusId === camera.id;
 }
 
+function exclusiveTalkFocus(camera) {
+  const focused = devices.get(focusId);
+  return focused?.features?.talkWideband === true && samePhysical(camera, focused);
+}
+
 function engineChoice(camera, control = focusId === camera.id) {
   if (camera.catalogPending) return { engine: camera.player ? camera.native ? 'xiaomi' : 'go2rtc' : preferences.engine, available: false };
   const peers = [...devices.values()].filter(other => other !== camera && samePhysical(camera, other));
@@ -194,7 +199,7 @@ function engineChoice(camera, control = focusId === camera.id) {
   return liveEngine({
     preference, control,
     supported: inventoryAvailable ? Boolean(camera.features?.direct && (window.ManagedMediaSource || window.MediaSource)) : undefined,
-    useGroupGo2rtc: preference === 'xiaomi' && !xiaomiGroups.has(camera.features?.group) && !usesShared(camera) &&
+    useGroupGo2rtc: preference === 'xiaomi' && !xiaomiGroups.has(camera.features?.group) && !exclusiveTalkFocus(camera) && !usesShared(camera) &&
       peers.length > 0 && camera.go2rtcAvailable && peers.every(other => other.go2rtcAvailable),
     go2rtcAvailable: camera.go2rtcAvailable,
     go2rtcConfigured: camera.go2rtcConfigured,
@@ -204,7 +209,7 @@ function engineChoice(camera, control = focusId === camera.id) {
 }
 
 function usesShared(camera) {
-  return groupPreference(camera) === 'xiaomi' && preferences.dualView && camera.features?.sharedLive === true;
+  return groupPreference(camera) === 'xiaomi' && preferences.dualView && camera.features?.sharedLive === true && !exclusiveTalkFocus(camera);
 }
 
 function usesNative(camera) {
@@ -356,9 +361,14 @@ function updateTile(camera) {
   const groupOverride = xiaomiGroups.get(camera.features?.group);
   const groupEngine = canUseNativeActions(camera) && (groupOverride === camera.id || groupBlocked && camera.features?.direct)
     ? (groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi') : undefined;
-  const showTalk = canControl && canUseNativeActions(camera) && supportsLiveTalk() && camera.features?.talk === true;
-  buttons.talk.hidden = !showTalk;
-  buttons.talk.disabled = !(showTalk && camera.native && live);
+  const talkAvailable = canControl && canUseNativeActions(camera) && supportsLiveTalk() && camera.features?.talk === true;
+  const talkFocus = talkAvailable && camera.features?.talkWideband === true && focusId !== camera.id;
+  if (buttons.talk.hasAttribute('data-talk-focus') !== talkFocus) {
+    buttons.talk.toggleAttribute('data-talk-focus', talkFocus);
+    label(buttons.talk, talkFocus ? 'פתח מצלמה לדיבור' : 'פתח דיבור דו־צדדי', name);
+  }
+  buttons.talk.hidden = !talkAvailable;
+  buttons.talk.disabled = !(talkAvailable && (talkFocus ? !off && !powerPending : camera.native && live && !camera.sharedNative));
   if (buttons.talk.disabled) camera.talk.stop();
   const hasSound = liveSound(camera, talkSoundId);
   camera.playbackView.update({
@@ -1485,7 +1495,11 @@ function buildCard(id, name, layoutId, presentation) {
       return mode === '20' ? 20 : mode === '40' ? 40 : undefined;
     },
     received: receiveTalkProbe,
-  }, mount);
+  }, mount, { prepare() {
+    if (!camera.features?.talkWideband || focusId === id) return false;
+    void camera.fullscreen.close(false).then(() => requestFocus(id));
+    return true;
+  } });
   setPresentation(camera, presentation);
   const { buttons } = camera;
   if (!canControl) buttons.edit.removeAttribute('aria-haspopup');

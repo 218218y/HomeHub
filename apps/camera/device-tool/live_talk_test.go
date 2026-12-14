@@ -11,32 +11,26 @@ import (
 )
 
 func TestSpeakerInventoryMatchesQualifiedModels(t *testing.T) {
-	t.Setenv("CAMERA_DUAL_TALK_TRIAL_DID", "")
-	for _, model := range []string{"mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a", "mxiang.camera.c301", "chuangmi.camera.061a03"} {
-		if !cameraCapabilities(configprofile.Camera{Model: model, Lens: "0"}).Talk || supportsTalk(model, "1", "101") {
+	for _, model := range []string{"mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a", "mxiang.camera.c301", "chuangmi.camera.061a03", dualLabModel} {
+		if !cameraCapabilities(configprofile.Camera{Model: model, Lens: "0"}).Talk || supportsTalk(model, "1") {
 			t.Fatalf("%s did not expose exactly its supported speaker channel", model)
 		}
 	}
-	for _, model := range []string{"mxiang.camera.c500os", "isa.camera.hlc7"} {
-		if cameraCapabilities(configprofile.Camera{Model: model, Lens: "0", DID: "101"}).Talk {
-			t.Fatalf("%s was not qualified for talk", model)
-		}
+	if cameraCapabilities(configprofile.Camera{Model: "isa.camera.hlc7", Lens: "0"}).Talk {
+		t.Fatal("HLC7 was not qualified for talk")
 	}
 }
 
-func TestDualTalkTrialIsExclusiveToTheSelectedPrimaryLens(t *testing.T) {
-	t.Setenv("CAMERA_DUAL_TALK_TRIAL_DID", "101")
-	for _, tc := range []struct {
-		model, lens, did string
-		want             bool
-	}{
-		{dualLabModel, "0", "101", true},
-		{dualLabModel, "1", "101", false},
-		{dualLabModel, "0", "102", false},
-		{"isa.camera.hlc7", "0", "101", false},
-	} {
-		if got := supportsTalk(tc.model, tc.lens, tc.did); got != tc.want {
-			t.Errorf("talk for %s lens %s device %s = %t, want %t", tc.model, tc.lens, tc.did, got, tc.want)
+func TestDualTalkRequiresNativeWidebandFrames(t *testing.T) {
+	talk := liveTalk{frameTime: dualTalkFrameTime}
+	cmd := sessionCommand{Operation: "talkFrames", TalkFrames: [][]byte{{0x50, 1}}}
+	if !talk.validFrames(cmd) || talk.frameLimit() != 6 {
+		t.Fatal("40 ms mono SILK packet should fit the dual talk queue")
+	}
+	for _, packet := range [][]byte{{0x50}, {0x54, 1}, {0x4a, 1}, {0xf8, 1}} {
+		cmd.TalkFrames[0] = packet
+		if talk.validFrames(cmd) {
+			t.Fatalf("accepted incompatible dual talk packet %x", packet)
 		}
 	}
 }
@@ -59,7 +53,7 @@ func (s fakeSpeaker) WriteSpeakerOpus(frame []byte) error {
 
 func TestLiveTalkExpiresWithoutFramesAndRejectsLatePackets(t *testing.T) {
 	s := fakeSpeaker{written: make(chan []byte, 8), stopped: make(chan struct{}, 2)}
-	talk := newLiveTalk(context.Background(), s, true)
+	talk := newLiveTalk(context.Background(), s, true, talkFrameTime, nil)
 	defer talk.close()
 	lease := "00000000-0000-0000-0000-000000000000"
 	request := func(op, lease string, packets ...[]byte) string {
@@ -116,7 +110,7 @@ func TestLiveTalkExpiresWithoutFramesAndRejectsLatePackets(t *testing.T) {
 
 func TestLiveTalkReportsUnconfirmedStop(t *testing.T) {
 	s := fakeSpeaker{stopped: make(chan struct{}, 1), stopErr: errors.New("transport closed")}
-	talk := newLiveTalk(context.Background(), s, true)
+	talk := newLiveTalk(context.Background(), s, true, talkFrameTime, nil)
 	defer talk.close()
 	lease := "00000000-0000-0000-0000-000000000001"
 	for _, step := range []struct{ operation, expected string }{
@@ -138,7 +132,7 @@ func TestLiveTalkReportsUnconfirmedStop(t *testing.T) {
 
 func TestLiveTalkAbsorbsDelayedBatchesAndKeepsOrder(t *testing.T) {
 	speaker := fakeSpeaker{written: make(chan []byte, 64), stopped: make(chan struct{}, 1)}
-	talk := newLiveTalk(context.Background(), speaker, true)
+	talk := newLiveTalk(context.Background(), speaker, true, talkFrameTime, nil)
 	defer talk.close()
 	const lease = "00000000-0000-0000-0000-000000000002"
 	request := func(operation string, frames [][]byte) {
@@ -199,7 +193,7 @@ func (s *probeSpeaker) EndTalkProbe() ([]stream.TalkProbePacket, bool) {
 
 func TestLiveTalkLabPairsFramesAndRejectsWrongLeaseStop(t *testing.T) {
 	s := &probeSpeaker{fakeSpeaker: fakeSpeaker{written: make(chan []byte, 8), stopped: make(chan struct{}, 2)}}
-	talk := newLiveTalk(context.Background(), s, true)
+	talk := newLiveTalk(context.Background(), s, true, talkFrameTime, nil)
 	defer talk.close()
 	const lease = "00000000-0000-0000-0000-000000000003"
 	const wrong = "00000000-0000-0000-0000-000000000004"

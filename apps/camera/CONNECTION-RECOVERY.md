@@ -33,3 +33,7 @@ The reported C500os stream delivered pictures for approximately 10–25 seconds 
 - No changes to the pinned Xiaomi bridge archive, account proof flow, camera IP, physical transport selection, live profile commands, archive muxer or go2rtc version. A real disconnect must still be measured on the target camera. Compare a single lens and dual viewing, then (separately) go2rtc; collect the new health response. Do not run competing engines on the same camera during the comparison.
 
 Validation in Linux: 196 camera Node tests without failures or skips (including real local HTTP/WebSocket integration with a fixture worker and the FFmpeg decoder test), isolated Go read-error tests with the race detector, and five existing source-repack tests. The full pinned Go module and Windows packaging were not run: the available Go toolchain is 1.23.2, below the module requirement 1.26.11. No physical camera access was available.
+
+## חדר בנים · 14.12.2026
+
+הלוג של HomeHub רשם דחיית אימות בפתיחת הצפייה, ואחריה `transport` בבקשת `locate`. זו השגיאה שעליה הדפדפן דיווח כ־502. הקריאה לחשבון Xiaomi הצליחה והחזירה כתובת פרטית שונה מהכתובת השמורה. הכתובת השמורה ענתה לארבע בקשות ICMP, אך כתובת החומרה שנראתה עבורה ברשת המקומית הייתה שונה מזו ש־Xiaomi החזירה. הכתובת המדווחת לא ענתה, וחיפוש CS2 מקומי לפי כתובת החומרה לא מצא את המצלמה. אותו חיפוש מצא את ה־C500 Dual, ששימשה לביקורת. הכתובת השמורה לא הוחלפה משום שלא התקבל פריים מאומת מהכתובת החדשה.

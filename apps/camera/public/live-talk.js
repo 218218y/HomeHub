@@ -3,6 +3,8 @@ export const supportsLiveTalk = () => Boolean(window.isSecureContext && navigato
 
 const format = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 32000,
   opus: { format: 'opus', frameDuration: 20000, application: 'lowdelay' } };
+const widebandFormat = { codec: 'opus', sampleRate: 16000, numberOfChannels: 1, bitrate: 16000,
+  opus: { format: 'opus', frameDuration: 40000, application: 'voip', signal: 'voice' } };
 const captureOptions = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false };
 
 // Reserve before the permission prompt; hold until the stop command is acknowledged
@@ -15,11 +17,11 @@ export function createTalkCoordinator() {
   };
 }
 
-const batchMinimum = 4;
-const queueLimit = 12;
-const maximumQueuedMs = queueLimit * 20;
+const maximumQueuedMs = 240;
 
-export function speechQueue(send, fail, now = () => performance.now()) {
+export function speechQueue(send, fail, now = () => performance.now(), frameMs = 20) {
+  const batchMinimum = 80 / frameMs;
+  const queueLimit = maximumQueuedMs / frameMs;
   const pending = [];
   const stats = { submitted: 0, acknowledged: 0, browserDropped: 0, workerDropped: 0, peakQueueMs: 0, peakReplyMs: 0, lastReplyMs: 0 };
   let sending = false;
@@ -79,9 +81,9 @@ export function playerAudioState(player) {
   } catch { return undefined; } // a disposed video must not interrupt speaker cleanup
 }
 
-/** @param {{request?: typeof fetch, worklet?: string, signal?: AbortSignal}} [options] */
+/** @param {{request?: typeof fetch, worklet?: string, signal?: AbortSignal, prepare?: () => boolean}} [options] */
 export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true, coordinator = createTalkCoordinator(), lab = {}, mount = '', options = {}) {
-  const { request = fetch, worklet = mount + '/assets/talk-capture.js', signal } = options;
+  const { request = fetch, worklet = mount + '/assets/talk-capture.js', signal, prepare = () => false } = options;
   const button = camera.buttons.talk;
   const address = mount + '/api/devices/' + camera.id + '/talk';
   let current;
@@ -195,6 +197,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
 
   async function start() {
     if (current || stopping || !allowed() || button.disabled || document.hidden || !supportsLiveTalk()) return;
+    const encoderFormat = camera.features?.talkWideband ? widebandFormat : format;
+    const { sampleRate, opus: { frameDuration } } = encoderFormat;
+    const frameMs = frameDuration / 1000;
+    const samplesPerFrame = sampleRate * frameMs / 1000;
     const turn = { view: camera.owner, player: camera.player, lease: crypto.randomUUID(), generation: ++generation,
       cancel: new AbortController(), nextSequence: 0, captureDropped: 0, peakCaptureMs: 0, encoderDropped: 0 };
     turn.reservation = {};
@@ -202,7 +208,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     turn.queue = speechQueue(packets => {
       clearTimeout(turn.firstBatch);
       return command(turn, 'frames', packets);
-    }, () => failed(turn));
+    }, () => failed(turn), undefined, frameMs);
     current = turn;
     window.addEventListener('pagehide', loseFocus);
     window.addEventListener('offline', loseFocus);
@@ -219,10 +225,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.player?.resume?.();
       turn.returnAudio = { beforeStart: playerAudioState(turn.player) };
       // Resume during the button activation so it still works after a permission prompt.
-      turn.context = new AudioContext({ sampleRate: format.sampleRate });
+      turn.context = new AudioContext({ sampleRate });
       const resume = turn.context.resume();
       void resume.catch(() => {});
-      const supported = await AudioEncoder.isConfigSupported(format);
+      const supported = await AudioEncoder.isConfigSupported(encoderFormat);
       if (!supported.supported) throw new Error('unsupported audio');
       if (turn.cancel.signal.aborted) return;
       const capture = await navigator.mediaDevices.getUserMedia(captureOptions);
@@ -247,7 +253,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
         output(chunk) {
           if (turn.cancel.signal.aborted) return;
           const data = new Uint8Array(chunk.byteLength);
-          if (data.length > 640 || chunk.duration !== 20000) {
+          if (data.length > 640 || chunk.duration !== frameDuration) {
             failed(turn);
             return;
           }
@@ -258,10 +264,11 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
         },
         error: () => failed(turn),
       });
-      turn.encoder.configure(format);
-      if (turn.context.sampleRate !== format.sampleRate) throw new Error('unexpected capture sample rate');
+      turn.encoder.configure(encoderFormat);
+      if (turn.context.sampleRate !== sampleRate) throw new Error('unexpected capture sample rate');
       turn.returnAudio.beforeSpeaker = playerAudioState(turn.player);
-      turn.probe = lab.consume?.();
+      const probe = lab.consume?.();
+      turn.probe = probe && (encoderFormat === widebandFormat ? frameMs : probe);
       turn.requested = true;
       message('מתחבר לרמקול המצלמה…');
       const startReply = await command(turn, 'start');
@@ -269,6 +276,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       if (turn.cancel.signal.aborted) return;
       turn.node = new AudioWorkletNode(turn.context, 'homehub-talk-capture', {
         channelCount: 1, channelCountMode: 'explicit', numberOfInputs: 1, numberOfOutputs: 0,
+        processorOptions: { samplesPerFrame },
       });
       turn.node.addEventListener('processorerror', () => failed(turn), { once: true });
       turn.node.port.onmessage = ({ data }) => {
@@ -280,13 +288,13 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
           turn.node.port.postMessage({ ack: sequence });
           turn.captureDropped += Math.max(0, sequence - turn.nextSequence);
           turn.nextSequence = sequence + 1;
-          const age = Math.max(0, (turn.context.currentTime - (startFrame + 960) / 48000) * 1000);
+          const age = Math.max(0, (turn.context.currentTime - (startFrame + samplesPerFrame) / sampleRate) * 1000);
           turn.peakCaptureMs = Math.max(turn.peakCaptureMs, Math.round(age));
           if (age >= maximumQueuedMs) { turn.captureDropped++; return; }
           if (turn.encoder.encodeQueueSize >= 4) { turn.encoderDropped++; return; }
-          const timestamp = Math.round(startFrame * 1000000 / 48000);
-          frame = new AudioData({ data: samples, format: 'f32', sampleRate: 48000, numberOfChannels: 1,
-            numberOfFrames: 960, timestamp });
+          const timestamp = Math.round(startFrame * 1000000 / sampleRate);
+          frame = new AudioData({ data: samples, format: 'f32', sampleRate, numberOfChannels: 1,
+            numberOfFrames: samplesPerFrame, timestamp });
           turn.encoder.encode(frame);
         } catch { failed(turn); }
         finally { frame?.close(); }
@@ -304,7 +312,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     if (current) stop();
     else if (stopping?.phase === 'retry') stopping.confirmed = confirmStop(stopping);
     else if (stopping?.phase === 'reconnect') reconnect();
-    else void start();
+    else if (!stopping && !button.disabled && allowed() && !prepare()) void start();
   }, { signal });
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();

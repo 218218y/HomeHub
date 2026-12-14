@@ -2,7 +2,7 @@ import { checked } from './camera-http.js';
 
 /** @typedef {'go2rtc'|'xiaomi'} Source */
 /** @typedef {'fresh'|'empty'|'stale'|'unavailable'} SourceState */
-/** @typedef {'recordings'|'move'|'direct'|'locate'|'power'|'powerPending'|'poweredOff'|'eventMetadata'|'liveQuality'|'originalHighProfile'|'catalogWarmup'|'catalogLiveTrial'|'liveRecording'|'go2rtcRecording'|'archiveRecording'|'sharedLive'|'talk'|'missingFromAccount'|'archiveLocalPilot'} Capability */
+/** @typedef {'recordings'|'move'|'direct'|'locate'|'power'|'powerPending'|'poweredOff'|'eventMetadata'|'liveQuality'|'originalHighProfile'|'catalogWarmup'|'catalogLiveTrial'|'liveRecording'|'go2rtcRecording'|'archiveRecording'|'sharedLive'|'talk'|'talkWideband'|'missingFromAccount'|'archiveLocalPilot'} Capability */
 /** @typedef {Partial<Record<Capability, boolean>> & {id?:string, group?:string, displayName?:string, addressStatus?:'unknown'|'recovering'|'ready'}} Features */
 /** @typedef {{id:string, name:string, layoutId:string, alias?:string, room?:string, membership?:Source[], features?:Features, go2rtcAvailable?:boolean, go2rtcConfigured?:boolean}} CameraRow */
 /** @typedef {{cameras:CameraRow[], inventoryAvailable:boolean, go2rtcAvailable:boolean, sources?:Record<Source, SourceState>, revision?:string, presentationIssue?:'presentationInvalid'|'presentationUnreadable'|null}} Inventory */
@@ -20,7 +20,7 @@ function sourceState(value) { return value === 'fresh' || value === 'empty' || v
 export function cameraLayoutId(value) { return typeof value === 'string' && /^(?:device-)?[a-f0-9]{24}$/.test(value); }
 /** @type {readonly Capability[]} */
 const capabilities = ['recordings','move','direct','locate','power','powerPending','poweredOff','eventMetadata','liveQuality',
-  'originalHighProfile','catalogWarmup','catalogLiveTrial','liveRecording','go2rtcRecording','archiveRecording','sharedLive','talk','missingFromAccount','archiveLocalPilot'];
+  'originalHighProfile','catalogWarmup','catalogLiveTrial','liveRecording','go2rtcRecording','archiveRecording','sharedLive','talk','talkWideband','missingFromAccount','archiveLocalPilot'];
 
 /** @param {unknown} value @param {string} id @returns {Features} */
 function decodeFeatures(value, id) {

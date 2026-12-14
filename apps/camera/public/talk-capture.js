@@ -2,9 +2,10 @@
 // boundary. A stalled UI must not accumulate seconds of old microphone audio.
 const maxOutstanding = 12;
 class TalkCapture extends AudioWorkletProcessor {
-  constructor() {
+  constructor({ processorOptions } = {}) {
     super();
-    this.block = new Float32Array(960);
+    this.samplesPerFrame = processorOptions?.samplesPerFrame ?? 960;
+    this.block = new Float32Array(this.samplesPerFrame);
     this.offset = 0;
     this.sequence = 0;
     this.pending = new Set();
@@ -22,7 +23,7 @@ class TalkCapture extends AudioWorkletProcessor {
       if (this.pending.size < maxOutstanding) {
         this.pending.add(sequence);
         this.port.postMessage({ samples: this.block, sequence, startFrame: this.startFrame }, [this.block.buffer]);
-        this.block = new Float32Array(960);
+        this.block = new Float32Array(this.samplesPerFrame);
       }
       this.offset = 0;
     }

@@ -444,6 +444,13 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       signal.throwIfAborted();
       group = shared.get(target.group);
     }
+    // Returning from exclusive talk can reconnect both tiles while the worker drains.
+    const closing = !group && busy.get(target.group);
+    if (closing?.session?.tab === tab && (closing.signal.aborted || sessions.get(target.group)?.closing)) {
+      await waitForNativeRelease(closing, true, signal);
+      signal.throwIfAborted();
+      group = shared.get(target.group);
+    }
     if (group && group.physicalHost !== (target.connect || target.host)) throw new DeviceError('cameraInUse', 409);
     if (!group) {
       power.assertPowered(target);
@@ -614,7 +621,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         ...(engineRecordingAllowed(id) && { go2rtcRecording: true }),
         ...(archiveRecordingAllowed(target, id) && { archiveRecording: true }),
         ...(sharedPair(configured, target) && { sharedLive: true }),
-        ...(supportsTalk(target) && { talk: true }),
+        ...(supportsTalk(target) && { talk: true, ...(target.model === 'mxiang.camera.c500os' && { talkWideband: true }) }),
         ...(target.label && { displayName: target.label }),
         ...(target.missing && { missingFromAccount: true }),
         archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
