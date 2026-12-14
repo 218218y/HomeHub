@@ -4,10 +4,11 @@ export const dreameIdentity = (value: unknown): value is string => typeof value 
 const phases = ['idle', 'docked', 'cleaning', 'paused', 'returning', 'error', 'stationBusy', 'unknown'] as const;
 const connections = ['signedOut', 'connecting', 'selectDevice', 'online', 'stale', 'reconnecting', 'reauthRequired'] as const;
 const kinds = ['start', 'pause', 'resume', 'dock', 'stop'] as const;
-const receipts = ['accepted', 'verified', 'unknown', 'submitted', 'settingsChanged', 'stopUnconfirmed', 'partial', 'preparing', 'pending', 'rejected', 'notDispatched'] as const;
+const receipts = ['accepted', 'verified', 'unknown', 'submitted', 'settingsChanged', 'stopUnconfirmed', 'runChanged', 'partial', 'preparing', 'pending', 'rejected', 'notDispatched'] as const;
+const coordinatedKinds = { pause: 'coordinatedPause', resume: 'coordinatedResume', stop: 'coordinatedStop' } as const;
 
 export type DreameKind = typeof kinds[number];
-export type DreameIntent = { id: string; issuedAt: number; kind: DreameKind };
+export type DreameIntent = { id: string; issuedAt: number; kind: DreameKind; run?: string };
 export type DreameShortcutSnapshot = {
   device: { id: string; name: string };
   connection: typeof connections[number];
@@ -16,6 +17,9 @@ export type DreameShortcutSnapshot = {
   cleaningScope?: 'all' | 'rooms' | 'zone';
   canCancel: boolean;
   workActive: boolean;
+  coordinationArmed?: boolean;
+  sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; controlPaused: boolean; durableControl?: boolean;
+    controlIntent?: { action: 'pause' | 'resume'; status: 'pending' | 'applying' | 'verified' | 'unknown' | 'cancelled' } };
 };
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -47,9 +51,22 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
   const active = snapshot.workActive;
   const cancel = snapshot.canCancel;
   if ((active != null && typeof active !== 'boolean') || (cancel != null && typeof cancel !== 'boolean')) return invalid();
+  const coordinationArmed = snapshot.coordinationArmed === true;
+  let sharedRun: DreameShortcutSnapshot['sharedRun'];
+  if (coordinationArmed && snapshot.sharedRun != null) {
+    const run = snapshot.sharedRun;
+    if (!object(run) || !dreameIdentity(run.id) || typeof run.controlPaused !== 'boolean') return invalid();
+    const intent = run.controlIntent;
+    if (intent != null && !object(intent)) return invalid();
+    sharedRun = { id: run.id, state: oneOf(run.state, ['ready', 'dispatching', 'review', 'cancel_review']),
+      controlPaused: run.controlPaused, ...(run.durableControl === true && { durableControl: true }),
+      ...(intent && { controlIntent: { action: oneOf(intent.action, ['pause', 'resume']),
+        status: oneOf(intent.status, ['pending', 'applying', 'verified', 'unknown', 'cancelled']) } }) };
+  }
   const workActive = active ?? ['cleaning', 'paused', 'returning', 'stationBusy'].includes(phase);
   return { device: { id, name: device.name }, connection, phase, workActive, canCancel: cancel ?? workActive,
-    ...(battery != null && { battery }), ...(cleaningScope && { cleaningScope }) };
+    ...(battery != null && { battery }), ...(cleaningScope && { cleaningScope }),
+    ...(coordinationArmed && { coordinationArmed }), ...(sharedRun && { sharedRun }) };
 }
 
 export function dreameCsrf(payload: unknown): string {
@@ -58,13 +75,23 @@ export function dreameCsrf(payload: unknown): string {
 }
 
 export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonly DreameKind[] {
-  const { connection, phase, workActive, canCancel } = snapshot;
+  const { connection, phase, workActive, canCancel, sharedRun, coordinationArmed } = snapshot;
   const actions: DreameKind[] = [];
+  if (sharedRun) {
+    if (connection === 'online' && sharedRun.durableControl && sharedRun.state !== 'cancel_review') {
+      const intent = sharedRun.controlIntent;
+      actions.push(intent && ['pending', 'applying', 'unknown'].includes(intent.status)
+        ? intent.action === 'pause' ? 'resume' : 'pause'
+        : phase === 'paused' || sharedRun.controlPaused ? 'resume' : 'pause');
+    }
+    if ((connection === 'online' || connection === 'stale') && sharedRun.state !== 'cancel_review') actions.push('stop');
+    return actions;
+  }
   if (connection === 'online') {
     if (phase === 'cleaning') actions.push('pause');
     else if (phase === 'paused') actions.push('resume');
     else if (!workActive && (phase === 'idle' || phase === 'docked')) {
-      actions.push('start');
+      if (!coordinationArmed) actions.push('start');
       if (phase === 'idle') actions.push('dock');
     }
   }
@@ -73,14 +100,21 @@ export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonl
 }
 
 export function readDreameIntent(value: unknown): DreameIntent {
-  if (!object(value) || Object.keys(value).length !== 3 || !dreameIdentity(value.id) ||
+  if (!object(value) || Object.keys(value).some(key => !['id', 'issuedAt', 'kind', 'run'].includes(key)) || !dreameIdentity(value.id) ||
       typeof value.issuedAt !== 'number' || !Number.isSafeInteger(value.issuedAt) || value.issuedAt < 0) {
     throw new Error('Invalid Dreame shortcut command');
   }
-  return { id: value.id, issuedAt: value.issuedAt, kind: oneOf(value.kind, kinds) };
+  const kind = oneOf(value.kind, kinds);
+  if ('run' in value) {
+    if (!dreameIdentity(value.run) || !(kind in coordinatedKinds)) throw new Error('Invalid Dreame shortcut run');
+    return { id: value.id, issuedAt: value.issuedAt, kind, run: value.run };
+  }
+  return { id: value.id, issuedAt: value.issuedAt, kind };
 }
 
-export function dreameCommandBody(deviceId: string, { id, issuedAt, kind }: DreameIntent) {
+export function dreameCommandBody(deviceId: string, { id, issuedAt, kind, run }: DreameIntent) {
+  if (run && (kind === 'pause' || kind === 'resume' || kind === 'stop'))
+    return { deviceId, id, issuedAt, command: { kind: coordinatedKinds[kind], run } };
   return { deviceId, id, issuedAt, command: { kind } };
 }
 

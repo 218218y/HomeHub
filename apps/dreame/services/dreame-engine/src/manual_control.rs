@@ -1,4 +1,4 @@
-use crate::{Api, App, timestamp};
+use crate::{Api, App, commands::Outcome, journal, timestamp};
 use axum::{Json, extract::{Path, State}, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,6 +14,8 @@ struct PendingCommands {
     ordinary: Option<Pending>,
     stop: Option<Pending>,
     completed: Option<Completed>,
+    outbox_device: Option<Uuid>,
+    outbox: Vec<Uuid>,
 }
 
 struct Completed { device: Uuid, request: Uuid, deadline: Instant }
@@ -50,6 +52,27 @@ impl PendingCommands {
         }
         Ok(())
     }
+
+    fn next_run_control(&mut self, journal: &journal::Journal, device: Uuid, now: u64)
+        -> std::io::Result<Option<(Uuid, journal::Entry)>> {
+        if self.outbox_device != Some(device) {
+            self.outbox = journal.for_device(device)?
+                .into_iter().filter_map(|(id, entry)| queued_run_control(&entry, now).then_some(id)).collect();
+            self.outbox_device = Some(device);
+        }
+        let mut next = None;
+        let mut retained = Vec::with_capacity(self.outbox.len());
+        for id in &self.outbox {
+            if let Some(entry) = journal.get(*id)?.filter(|entry| entry.device_id == device && queued_run_control(entry, now)) {
+                retained.push(*id);
+                let key = (entry.kind.as_deref() != Some("coordinatedStop"), entry.issued_at, *id);
+                if next.as_ref().is_none_or(|(current, _)| key < *current) { next = Some((key, entry)); }
+            }
+        }
+        self.outbox = retained;
+        Ok(next.filter(|((ordinary, _, _), _)| !ordinary || !self.stop.as_ref().is_some_and(Pending::live))
+            .map(|((_, _, id), entry)| (id, entry)))
+    }
 }
 
 pub(super) struct Permit {
@@ -83,16 +106,6 @@ impl ManualControl {
         self.wait(device, request, action, payload, Duration::from_secs(35)).await
     }
 
-    pub(super) async fn request_run_control(&self, device: Uuid, request: Uuid, run: Uuid, action: &'static str, budget: Duration)
-        -> Result<crate::commands::Outcome, StatusCode> {
-        match self.wait(device, request, Some(action), Some(json!({"run":run})), budget).await {
-            Ok(DecisionResult::Controlled(outcome)) => Ok(outcome),
-            Err(StatusCode::REQUEST_TIMEOUT) => Ok(crate::commands::Outcome::Unknown),
-            Err(code) => Err(code),
-            Ok(_) => Err(StatusCode::CONFLICT),
-        }
-    }
-
     async fn wait(&self, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>, duration: Duration) -> Result<DecisionResult, StatusCode> {
         let (reply, response) = oneshot::channel();
         self.0.lock().unwrap().submit(Pending { device, request, action, payload, reply, deadline: Instant::now() + duration })?;
@@ -115,6 +128,47 @@ impl ManualControl {
     }
 }
 
+const RUN_CONTROL_TTL_MS: u64 = 30_000;
+
+pub(super) fn queued_run_control(entry: &journal::Entry, now: u64) -> bool {
+    entry.control_run.is_some() && entry.outcome.is_none() && !entry.rejected
+        && entry.issued_at <= now.saturating_add(3_000)
+        && now.saturating_sub(entry.issued_at) < RUN_CONTROL_TTL_MS
+}
+
+pub(super) async fn submit_run_control(app: &App, device: Uuid, request: Uuid, run: Uuid, action: &'static str, issued_at: u64)
+    -> Result<Outcome, StatusCode> {
+    {
+        let mut pending = app.manual_control.0.lock().unwrap();
+        let prior = app.journal.get(request).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if let Some(entry) = prior {
+            if entry.device_id != device || entry.control_run != Some(run) || entry.kind.as_deref() != Some(action) {
+                return Err(StatusCode::CONFLICT);
+            }
+            if let Some(result) = entry.outcome { return Ok(result); }
+            if entry.rejected { return Err(StatusCode::CONFLICT); }
+            if !queued_run_control(&entry, timestamp()) { return Ok(Outcome::Unknown); }
+        } else {
+            let entry = journal::Entry { device_id: device, control_run: Some(run), kind: Some(action.into()), issued_at,
+                dispatched: Some(true), ..Default::default() };
+            if !queued_run_control(&entry, timestamp()) { return Err(StatusCode::REQUEST_TIMEOUT); }
+            app.journal.reserve(request, &entry).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        }
+        if pending.outbox_device == Some(device) && !pending.outbox.contains(&request) {
+            pending.outbox.push(request);
+        }
+    }
+    let result = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let entry = app.journal.get(request).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?.ok_or(StatusCode::CONFLICT)?;
+            if let Some(outcome) = entry.outcome { return Ok(outcome); }
+            if entry.rejected { return Err(StatusCode::CONFLICT); }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }).await;
+    result.unwrap_or(Ok(Outcome::Unknown))
+}
+
 pub(super) async fn completed(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     let commands = app.manual_control.0.lock().unwrap();
     Ok(Json(commands.completed.as_ref().filter(|item| item.device == device && item.deadline > Instant::now())
@@ -135,7 +189,11 @@ pub(super) async fn acknowledge(State(app): State<App>, Path(device): Path<Uuid>
 
 pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
-    let commands = app.manual_control.0.lock().unwrap();
+    let mut commands = app.manual_control.0.lock().unwrap();
+    if let Some((id, entry)) = commands.next_run_control(&app.journal, device, timestamp())
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? {
+        return Ok(Json(json!({"request":id,"action":entry.kind,"run":entry.control_run})));
+    }
     Ok(Json(commands.stop.iter().chain(commands.ordinary.iter()).find(|item| item.device == device && item.live())
         .map_or(Value::Null, |item| {
             let mut output = json!({"request":item.request,"action":item.action});
@@ -159,6 +217,17 @@ pub(super) struct Decision {
 pub(super) async fn decide(State(app): State<App>, Path(device): Path<Uuid>, Json(decision): Json<Decision>) -> Api<Value> {
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
     let mut commands = app.manual_control.0.lock().unwrap();
+    if let Some(mut entry) = app.journal.get(decision.request).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .filter(|entry| entry.device_id == device && entry.control_run.is_some()) {
+        if decision.expires.is_some() { return Err(StatusCode::CONFLICT); }
+        if entry.outcome.is_none() && !entry.rejected {
+            entry.outcome = decision.outcome;
+            entry.rejected = decision.outcome.is_none();
+            app.journal.finish(decision.request, &entry).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        }
+        commands.outbox.retain(|id| *id != decision.request);
+        return Ok(Json(json!({"delivered":true})));
+    }
     let PendingCommands { stop, ordinary, .. } = &mut *commands;
     let Some(pending) = [stop, ordinary].into_iter().find(|slot| slot.as_ref()
         .is_some_and(|item| item.device == device && item.request == decision.request && item.live()))
@@ -202,6 +271,29 @@ mod tests {
         assert_eq!(commands.stop.as_ref().unwrap().request, id);
         let (resume, _resume_result) = request("resume");
         assert_eq!(commands.submit(resume), Err(StatusCode::CONFLICT));
+    }
+
+    #[test]
+    fn run_control_outbox_recovers_exact_targets_and_ignores_expired_entries() {
+        let folder = std::env::temp_dir().join(format!("dreame-control-{}", Uuid::new_v4()));
+        let journal = journal::Journal::new(&folder);
+        let (device, run, pause, stop) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let now = 100_000;
+        for (id, action, issued_at) in [(pause, "coordinatedPause", now - 50), (stop, "coordinatedStop", now),
+            (Uuid::new_v4(), "coordinatedStop", now - RUN_CONTROL_TTL_MS)] {
+            journal.reserve(id, &journal::Entry { device_id: device, kind: Some(action.into()), issued_at,
+                control_run: Some(run), dispatched: Some(true), ..Default::default() }).unwrap();
+        }
+        let mut restarted = PendingCommands::default();
+        let (first, mut entry) = restarted.next_run_control(&journal, device, now).unwrap().unwrap();
+        assert_eq!(first, stop);
+        assert_eq!(entry.control_run, Some(run));
+        entry.outcome = Some(Outcome::Accepted);
+        journal.finish(stop, &entry).unwrap();
+        assert_eq!(restarted.next_run_control(&journal, device, now).unwrap().unwrap().0, pause);
+        assert!(restarted.next_run_control(&journal, device, now + RUN_CONTROL_TTL_MS).unwrap().is_none());
+        assert!(matches!(journal.get(stop).unwrap().unwrap().outcome, Some(Outcome::Accepted)));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

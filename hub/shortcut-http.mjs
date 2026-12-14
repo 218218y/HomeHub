@@ -280,7 +280,7 @@ async function dreameExchange(upstream, id, intent, receiptId, signal, mock) {
   const session = await upstreamJson(inbound);
   const snapshot = decodeDreameShortcut(id, session);
   if (!intent && !receiptId) return { status: 200, value: { snapshot } };
-  if (!snapshot || (intent && !dreameShortcutActions(snapshot).includes(intent.kind))) {
+  if (!snapshot || (intent && !intent.run && (snapshot.sharedRun || !dreameShortcutActions(snapshot).includes(intent.kind)))) {
     return { status: 409, value: { error: 'shortcutUnavailable' } };
   }
   const headers = { 'sec-fetch-site': 'same-origin', ...(token && { cookie: token }),

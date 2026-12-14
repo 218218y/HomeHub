@@ -37,8 +37,10 @@ async function exchange(url: string, signal: AbortSignal, intent?: { body: objec
   return payload;
 }
 
-function receiptNotice(status: ReturnType<typeof decodeDreameShortcutReceipt>['status'], stop: boolean) {
-  if (status === 'verified') return 'הפעולה אומתה מול השואב.';
+function receiptNotice(status: ReturnType<typeof decodeDreameShortcutReceipt>['status'], intent: DreameIntent) {
+  const stop = intent.kind === 'stop';
+  if (status === 'verified') return intent.run && !stop ? 'מצב ההשהיה של הריצה עודכן.' : 'הפעולה אומתה מול השואב.';
+  if (status === 'runChanged') return 'הריצה שנבחרה כבר הסתיימה או השתנתה.';
   if (status === 'rejected' || status === 'notDispatched') return 'הפקודה נדחתה.';
   if (status === 'unknown' || status === 'stopUnconfirmed' || stop && ['pending', 'preparing'].includes(status)) {
     return stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown;
@@ -77,7 +79,8 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
     if (!control || !current || document.hidden || !snapshot || !actions.includes(kind) ||
         dispatch.current.stop || (!stop && dispatch.current.command)) return;
     if (gateway && !observation.value?.csrf) return;
-    const attempt: DreameIntent = { id: crypto.randomUUID(), issuedAt: Date.now(), kind };
+    const attempt: DreameIntent = { id: crypto.randomUUID(), issuedAt: Date.now(), kind,
+      ...(snapshot.sharedRun && { run: snapshot.sharedRun.id }) };
     const sequence = ++dispatch.current.sequence;
     const show = (value: string) => { if (sequence === dispatch.current.sequence) setNotice(value); };
     dispatch.current[channel] = true;
@@ -86,14 +89,14 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
     try {
       const reader = await exchange(gateway ? commands : local, AbortSignal.timeout(55000),
         { body: gateway ? dreameCommandBody(id, attempt) : attempt, csrf: observation.value?.csrf });
-      show(receiptNotice(decodeDreameShortcutReceipt(attempt.id, reader).status, stop));
+      show(receiptNotice(decodeDreameShortcutReceipt(attempt.id, reader).status, attempt));
     } catch (error) {
       if (error instanceof RejectedRequest) show('הפקודה נדחתה.');
       else {
         const path = gateway ? commands + '/' + attempt.id : local + '/receipts/' + attempt.id;
         const receipt = await exchange(path, AbortSignal.timeout(5000))
           .then(payload => decodeDreameShortcutReceipt(attempt.id, payload)).catch(() => undefined);
-        show(receipt ? receiptNotice(receipt.status, stop) : stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown);
+        show(receipt ? receiptNotice(receipt.status, attempt) : stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown);
       }
     } finally {
       refresh(value => value + 1);
@@ -115,6 +118,8 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
       {snapshot.battery !== undefined && <meter className="shortcut-battery" min={0} max={100} value={snapshot.battery} aria-label="סוללה" />}
     </ShortcutReading>
     {snapshot.cleaningScope && <div className="native-shortcut-details"><span>{scopeLabel[snapshot.cleaningScope]}</span></div>}
+    {control && snapshot.coordinationArmed && !snapshot.sharedRun && !snapshot.workActive &&
+      <p className="native-shortcut-notice">התחלת ניקוי מתואם זמינה במסך השואב.</p>}
     {control ? <div className="native-shortcut-actions">{actions.map(kind => <button key={kind} type="button"
       data-tone={kind === 'stop' ? 'danger' : kind === 'dock' ? undefined : 'primary'}
       disabled={!visible || !current || pending.stop || kind !== 'stop' && pending.command} onClick={() => void run(kind)}><Icon name={icons[kind]} />{label[kind]}</button>)}</div>

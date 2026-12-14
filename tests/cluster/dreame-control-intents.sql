@@ -12,6 +12,7 @@ declare
     pause uuid := gen_random_uuid();
     resume uuid := gen_random_uuid();
     pause_later uuid := gen_random_uuid();
+    stop_request uuid := gen_random_uuid();
     envelope jsonb := jsonb_build_object('v',1,'keyId',repeat('A',43),'nonce',repeat('B',16),'tag',repeat('A',22),'ciphertext','abcd');
     v jsonb;
     stage_permit uuid;
@@ -70,12 +71,33 @@ begin
     perform test.check(public.homehub_dreame_control_intent(h,1,device,job,null,'take',null) is null,'opposite controls cannot overlap physically');
     reset role;
     update homehub_private.dreame_running_control set claimed_until=clock_timestamp()-interval '1 second' where request=pause;
+    set local role authenticated;
+    perform test.actor(executor_user::text);
+    v := public.homehub_dreame_control_intent(h,1,device,job,null,'take',null);
+    perform test.check(v->>'request'=resume::text,'only the latest control is granted after the prior permit expires');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,job,null,'readback',null) is null,
+        'readback waits for the physical permit to expire');
+    reset role;
+    update homehub_private.dreame_running_control set claimed_until=clock_timestamp()-interval '1 second' where request=resume;
+    set local role authenticated;
+    perform test.actor(controller_user::text);
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,job,resume,'confirm_readback','resume') is null,
+        'a controller cannot confirm physical readback');
+    perform test.actor(executor_user::text);
+    v := public.homehub_dreame_control_intent(h,1,device,job,null,'readback',null);
+    perform test.check(v->>'request'=resume::text,'the expired attempt remains available for read-only verification');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,job,null,'take',null) is null,'expired physical requests are not dispatched again');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,job,pause,'confirm_readback','pause') is null,
+        'a late observation cannot supersede the newer revision');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,job,resume,'confirm_readback','resume')='"verified"'::jsonb,
+        'matching readback settles the newest revision without another command');
+    reset role;
     update homehub_private.dreame_lan_runs set state='review',permit=null,lease_until=clock_timestamp()-interval '1 second' where run_id=job;
     set local role authenticated;
     perform test.actor(controller_user::text);
     v := public.homehub_dreame_history_run_v2(h,1,device,job,'read',null,null,null,null,null,null,'control-intent-v1',null,null);
-    perform test.check(v->'controlIntent'->>'action'='resume' and v->'controlIntent'->>'status'='pending',
-        'failover retains the current requested state');
+    perform test.check(v->'controlIntent'->>'action'='resume' and v->'controlIntent'->>'status'='verified',
+        'failover retains the reconciled control state');
     perform test.check(public.homehub_dreame_control_intent(h,1,device,job,pause_later,'enqueue','pause')='"accepted"'::jsonb,
         'a fresh pause can be recorded during review');
     reset role;
@@ -88,7 +110,12 @@ begin
         and v->'controlIntent'->>'revision'='3','the verified boundary honors the latest pause');
     perform test.check(public.homehub_dreame_control_intent(h,1,device,job,gen_random_uuid(),'enqueue','resume')='"verified"'::jsonb,
         'resume at the boundary releases the hold without physical replay');
-    perform public.homehub_dreame_running_control(h,1,device,gen_random_uuid(),'enqueue','stop');
+    perform test.check(public.homehub_dreame_running_control(h,1,device,gen_random_uuid(),'enqueue','stop')='"denied"'::jsonb,
+        'legacy Stop cannot target an active run implicitly');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,job,stop_request,'enqueue','stop')='"accepted"'::jsonb,
+        'targeted Stop is acknowledged after the exact run was cancelled');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,job,stop_request,'enqueue','stop')='"accepted"'::jsonb,
+        'retrying the exact Stop returns its original acknowledgement');
     perform test.check(public.homehub_dreame_control_intent(h,1,device,job,gen_random_uuid(),'enqueue','resume')='"denied"'::jsonb,
         'Stop remains sticky against later resume');
     perform test.check(not has_function_privilege('anon','public.homehub_dreame_control_intent(uuid,integer,uuid,uuid,uuid,text,text)','execute'),

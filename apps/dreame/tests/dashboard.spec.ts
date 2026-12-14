@@ -1334,4 +1334,7 @@ test('a controller can request pause during review and another session sees the 
   await expect(page.getByText('השהיה התבקשה. ממתינים לאימות בשואב או לגבול שבין השלבים.')).toBeVisible();
   await page.getByRole('button', { name: 'המשך ניקיון', exact: true }).first().click();
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedPause', run }, { kind: 'coordinatedResume', run }]);
+  await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).first().click();
+  await expect(page.getByText('בקשת העצירה נשמרה ביומן. ממתינים לאימות שהשואב הפסיק לנקות.')).toBeVisible();
+  expect(sent[2]).toEqual({ kind: 'coordinatedStop', run });
 });

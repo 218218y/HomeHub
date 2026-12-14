@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
-import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameSessionPath, dreameShortcutActions, readDreameIntent } from '../hub/frontend/dreame-shortcut-contract.mts';
+import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, dreameSessionPath, dreameShortcutActions, readDreameIntent } from '../hub/frontend/dreame-shortcut-contract.mts';
 import { cameraShortcutStreams, handleShortcut } from '../hub/shortcut-http.mjs';
 import { cameraStreamAllowed, decodeCameraShortcut, projectCameraShortcut } from '../hub/frontend/camera-shortcut-contract.mts';
 import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
@@ -315,6 +315,16 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
   assert.throws(() => readDreameIntent({ ...startDreame, kind: 'drive' }));
   assert.throws(() => readDreameIntent({ ...startDreame, deviceId: otherDreame }));
   assert.throws(() => decodeDreameShortcutReceipt(commandId, { id: otherDreame, status: 'verified' }));
+  const sharedRun = { id: otherDreame, state: 'review', controlPaused: true, durableControl: true };
+  const coordinated = decodeDreameShortcut(dreameId, { ...dreameSession,
+    snapshot: { ...dreameSession.snapshot, coordinationArmed: true, sharedRun } });
+  assert.deepEqual(dreameShortcutActions(coordinated), ['resume', 'stop']);
+  assert.deepEqual(dreameShortcutActions({ ...coordinated, sharedRun: undefined, phase: 'docked' }), []);
+  for (const [kind, expected] of [['pause', 'coordinatedPause'], ['resume', 'coordinatedResume'], ['stop', 'coordinatedStop']]) {
+    const intent = readDreameIntent({ ...startDreame, kind, run: otherDreame });
+    assert.deepEqual(dreameCommandBody(dreameId, intent).command, { kind: expected, run: otherDreame });
+  }
+  assert.throws(() => readDreameIntent({ ...startDreame, kind: 'start', run: otherDreame }));
 
   const app = '/apps/dreame/api/v1/';
   const view = { apps: ['dreame'], role: 'view' };

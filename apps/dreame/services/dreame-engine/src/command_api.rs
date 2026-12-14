@@ -48,17 +48,15 @@ pub(super) async fn issue(
     if matches!(input.command, commands::Request::StartAllStage { .. }) {
         return Err(StatusCode::FORBIDDEN);
     }
-    if let commands::Request::CoordinatedPause { run } | commands::Request::CoordinatedResume { run } = &input.command {
+    if let commands::Request::CoordinatedPause { run } | commands::Request::CoordinatedResume { run } |
+        commands::Request::CoordinatedStop { run } = &input.command {
         if !coordinated || input.interrupt || run.is_nil() ||
             app.live.read().unwrap().selected_device() != Some(input.device_id) {
             return Err(StatusCode::CONFLICT);
         }
-        let budget = command_budget(&input)?.min(Duration::from_secs(8));
         let (id, device, run) = (input.id, input.device_id, *run);
         let action = input.command.kind();
-        let status = tokio::spawn(async move {
-            app.manual_control.request_run_control(device, id, run, action, budget).await
-        }).await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??;
+        let status = crate::manual_control::submit_run_control(&app, device, id, run, action, input.issued_at).await?;
         return Ok(Json(Receipt { id, status }));
     }
     if let commands::Request::CoordinatedClean { floor, plan } = &input.command {
@@ -91,7 +89,7 @@ pub(super) async fn issue(
     }
     if pause_or_resume && in_shortcut && !coordinated {
         let id = input.id;
-        let status = crate::exclusion_run::request_shortcut_control(&app, input).await?;
+        let status = crate::exclusion_run::request_shortcut_control(&app, input, false).await?;
         return Ok(Json(Receipt { id, status }));
     }
     let stop_drying = matches!(input.command, commands::Request::StopDry) && !input.interrupt;
@@ -292,7 +290,7 @@ fn pending_receipt(app: &Bridge, id: Uuid) -> bool {
 fn receipt_value(app: &Bridge, id: Uuid, entry: &journal::Entry) -> Value {
     let status = if let Some(outcome) = entry.outcome {
         json!(outcome)
-    } else if !entry.rejected && pending_receipt(app, id) {
+    } else if !entry.rejected && (pending_receipt(app, id) || crate::manual_control::queued_run_control(entry, timestamp())) {
         json!(if entry.dispatched == Some(true) {
             "pending"
         } else {

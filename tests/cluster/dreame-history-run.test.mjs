@@ -326,6 +326,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     setExtendedReady: ready => { extendedReady = ready; },
     legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
     boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
+    controlIntent: value => { row.controlIntent = value; },
     expire: () => { row.leaseUntil = deadline(false); } };
 }
 
@@ -737,6 +738,37 @@ test('a controller receives the verified pause receipt from the computer running
   assert.deepEqual(await response.promise, [request, null, 'verified']);
   await executor.tick();
   assert.equal(delivered, 1);
+  assert.equal(fixture.motion.length, 1);
+});
+
+test('an uncertain shared pause is confirmed by readback without a physical retry', async t => {
+  const fixture = await scenario(t, { sharedStageIntent: true });
+  const controller = await fixture.makeNode('controller');
+  const executor = await fixture.makeNode('executor');
+  const submitted = await controller.worker.command(controller.context, 'start', plan.id, executor.node);
+  await ticks(executor, 8);
+  const request = randomUUID();
+  const observed = Promise.withResolvers();
+  const attempts = [];
+  executor.context.api.dreameControlIntent = async (_, run, op, id, action) => {
+    assert.equal(run, submitted.run.id);
+    attempts.push(op);
+    if (op === 'readback') return { request, action: 'pause', run, epoch: 2, stage: 0,
+      expiresAt: deadline(true), serverNow: new Date().toISOString() };
+    assert.deepEqual([op, id, action], ['confirm_readback', request, 'pause']);
+    fixture.controlIntent({ revision: 1, action: 'pause', status: 'verified' });
+    observed.resolve();
+    return 'verified';
+  };
+  executor.context.bridge.remoteControl = async command => {
+    assert.equal(command.readOnly, true);
+    return { status: 'verified' };
+  };
+  fixture.controlIntent({ revision: 1, action: 'pause', status: 'unknown' });
+  await ticks(executor, 3);
+  await observed.promise;
+  await ticks(executor, 2);
+  assert.deepEqual(attempts, ['readback', 'confirm_readback']);
   assert.equal(fixture.motion.length, 1);
 });
 

@@ -82,6 +82,7 @@ pub enum Outcome {
     Submitted,
     SettingsChanged,
     StopUnconfirmed,
+    RunChanged,
     Partial,
 }
 

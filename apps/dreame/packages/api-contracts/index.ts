@@ -115,7 +115,7 @@ export type Snapshot = {
   coordinatedPlansReady?: boolean;
   coordinationUpdatedAt?: number;
   sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; stage: number; total: number;
-    controlPaused: boolean; stopVerified?: boolean; durableControl?: boolean;
+    controlPaused: boolean; stopVerified?: boolean; stopUnconfirmed?: boolean; durableControl?: boolean;
     controlIntent?: { revision: number; action: 'pause' | 'resume'; status: 'pending' | 'applying' | 'verified' | 'unknown' | 'cancelled' } } | null;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
@@ -125,7 +125,7 @@ export type Snapshot = {
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
   | { kind: 'coordinatedClean'; floor: string; plan: Pick<PassPreset, 'target' | 'mapRevision' | 'sweepPasses' | 'mopPasses'> & { mode: Mode } }
-  | { kind: 'coordinatedPause' | 'coordinatedResume'; run: string }
+  | { kind: 'coordinatedPause' | 'coordinatedResume' | 'coordinatedStop'; run: string }
   | { kind: 'startNativeShortcut'; shortcutId: number; revision: string; mapId: string; mapRevision: string }
   | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number; expectedMode?: Extract<Mode, 'both' | 'sweepThenMop'> }
   | { kind: 'exclusionClean'; mapId: string; calibration: LivingKitchenCalibration; mode: ExclusionMode }
@@ -141,7 +141,7 @@ export type Command =
   | { kind: 'resetConsumable'; id: number }
   | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit }
   | { kind: 'schedule'; revision: string; change: ScheduleChange };
-export const receiptStatuses = ['accepted', 'verified', 'unknown', 'submitted', 'settingsChanged', 'stopUnconfirmed', 'partial'] as const;
+export const receiptStatuses = ['accepted', 'verified', 'unknown', 'submitted', 'settingsChanged', 'stopUnconfirmed', 'runChanged', 'partial'] as const;
 export type Receipt = { id: string; status: typeof receiptStatuses[number] };
 export const receiptRecordStatuses = [...receiptStatuses, 'preparing', 'pending', 'notDispatched', 'rejected'] as const;
 export type ReceiptRecord = {
