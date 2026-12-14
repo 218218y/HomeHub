@@ -342,6 +342,8 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
 
 test('Dreame local shortcut scopes credentials and looks up a lost response without resending the command', async t => {
   const cookie = 'dreame_local=b73529a8-718a-4d7e-a88a-84983e2fbe0e';
+  const generation = 'cb6242fc-c795-40be-9f4b-bcf72a34e12d';
+  const scopedSession = { ...dreameSession, snapshot: { ...dreameSession.snapshot, runtimeGeneration: generation } };
   const received = [];
   let phase = 'idle';
   const upstream = await listen(t, async (req, res) => {
@@ -349,7 +351,7 @@ test('Dreame local shortcut scopes credentials and looks up a lost response with
       assert.equal(req.headers.cookie, undefined);
       assert.equal(req.headers['x-dreame-csrf'], undefined);
       res.setHeader('Set-Cookie', ['unrelated=upstream-secret', cookie + '; Path=/; HttpOnly']);
-      return json(res, 200, { ...dreameSession, snapshot: { ...dreameSession.snapshot, phase } });
+      return json(res, 200, { ...scopedSession, snapshot: { ...scopedSession.snapshot, phase } });
     }
     assert.equal(req.headers.cookie, cookie);
     received.push(req.method + ' ' + req.url);
@@ -375,7 +377,7 @@ test('Dreame local shortcut scopes credentials and looks up a lost response with
   const read = await fetch(endpoint, { headers });
   assert.equal(read.status, 200);
   assert.equal(read.headers.getSetCookie().length, 0);
-  assert.deepEqual(await read.json(), { snapshot: decodeDreameShortcut(dreameId, dreameSession) });
+  assert.deepEqual(await read.json(), { snapshot: decodeDreameShortcut(dreameId, scopedSession) });
   assert.deepEqual(await (await fetch(base + otherDreame, { headers })).json(), { snapshot: null });
   assert.equal((await post(base + otherDreame, startDreame)).status, 409);
   assert.equal((await post(endpoint, { ...startDreame, kind: 'pause' })).status, 409);
@@ -385,7 +387,8 @@ test('Dreame local shortcut scopes credentials and looks up a lost response with
   assert.equal(receipt.status, 200);
   assert.deepEqual(await receipt.json(), { id: commandId, status: 'verified' });
   assert.equal((await fetch(base + otherDreame + '/receipts/' + commandId, { headers })).status, 409);
-  assert.deepEqual(received, ['POST /api/v1/commands', 'GET /api/v1/commands/' + commandId]);
+  const scope = '?runtimeDevice=' + dreameId + '&runtimeGeneration=' + generation;
+  assert.deepEqual(received, ['POST /api/v1/commands' + scope, 'GET /api/v1/commands/' + commandId + scope]);
 });
 
 test('local shortcut relay scopes cookies and commands, refuses redirects and never retries a write', async t => {

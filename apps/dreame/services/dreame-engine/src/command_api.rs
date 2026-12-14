@@ -3,6 +3,7 @@ use crate::{Api, App, Bridge, commands, journal, robot_context, schedules, telem
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use dreame::Robot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,7 +42,14 @@ pub(super) struct CommandRequest {
 pub(super) async fn issue(
     State(app): State<App>,
     Json(input): Json<CommandRequest>,
-) -> Api<Receipt> {
+) -> Response {
+    if app.live.read().unwrap().selected_device().is_some_and(|selected| selected != input.device_id) {
+        return crate::runtime_router::RouteRejection::DeviceMismatch.into_response();
+    }
+    issue_for_device(app, input).await.into_response()
+}
+
+async fn issue_for_device(app: App, input: CommandRequest) -> Api<Receipt> {
     let pause_or_resume = matches!(input.command, commands::Request::Pause | commands::Request::Resume);
     let in_shortcut = app.shortcut_control.lock().unwrap().is_some();
     let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
@@ -171,14 +179,11 @@ async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, pa
 }
 
 pub(super) async fn command_receipt(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Value> {
-    let Ok(_gate) = app.commands.try_lock() else {
-        let entry = selected_receipt(&app, id)?;
-        return Ok(Json(receipt_value(&app, id, &entry)));
-    };
     let mut entry = selected_receipt(&app, id)?;
     let mut value = receipt_value(&app, id, &entry);
     if entry.dispatched == Some(true)
         && !entry.rejected
+        && !pending_receipt(&app, id)
         && !matches!(entry.outcome, Some(commands::Outcome::Verified))
     {
         if let Some(expected) = entry.schedule_revision {
@@ -189,9 +194,19 @@ pub(super) async fn command_receipt(State(app): State<App>, Path(id): Path<Uuid>
             .ok_or(StatusCode::BAD_GATEWAY)?;
             let matches = list.verifies(expected, entry.schedule_removed_id);
             if matches && entry.blocks_schedule() {
-                entry.schedule_resolved = true;
-                save_receipt(&app, id, &entry)?;
-                value = receipt_value(&app, id, &entry);
+                // Network readback does not own the writer gate. Merge the
+                // evidence into the current journal entry, not the old copy.
+                if let Ok(_gate) = app.commands.try_lock() {
+                    let current = selected_receipt(&app, id)?;
+                    if current.schedule_revision == entry.schedule_revision &&
+                        current.schedule_removed_id == entry.schedule_removed_id && current.blocks_schedule()
+                        && !pending_receipt(&app, id) {
+                        entry = current;
+                        entry.schedule_resolved = true;
+                        save_receipt(&app, id, &entry)?;
+                        value = receipt_value(&app, id, &entry);
+                    }
+                }
             }
             value["observation"] = json!(if matches { "matches" } else { "differs" });
             value["scheduleRevision"] = json!(list.revision());
@@ -307,7 +322,7 @@ fn receipt_value(app: &Bridge, id: Uuid, entry: &journal::Entry) -> Value {
     } else {
         json!("unknown")
     };
-    json!({ "id": id, "status": status, "kind": entry.kind, "issuedAt": entry.issued_at,
+    json!({ "id": id, "deviceId": entry.device_id, "status": status, "kind": entry.kind, "issuedAt": entry.issued_at,
         "reviewed": entry.reviewed, "scheduleBlocked": entry.blocks_schedule() && !pending_receipt(app, id) })
 }
 

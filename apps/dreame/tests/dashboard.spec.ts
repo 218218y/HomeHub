@@ -578,6 +578,92 @@ test('account settings switch robots and command payloads target the newly selec
   expect((await sent).postDataJSON()).toMatchObject({ deviceId: second.id });
 });
 
+test('two tabs pin their own robots and a lost reply is looked up on the original runtime', async ({ page, context }) => {
+  const first = { id: '08d21cda-85cc-40f2-970e-28d6e0addaf8', name: 'First robot', model: 'L20', firmware: '1' };
+  const second = { id: '85b21352-d356-44da-9cdb-1ec202553a83', name: 'Second robot', model: 'X40', firmware: '1' };
+  const devices = [first, second];
+  const firstGeneration = 'cd021805-b2cd-4776-95e2-43c00abef5fa';
+  const secondGeneration = 'f78d263b-5854-431e-8c55-802060d7224a';
+  const live = (device: typeof first) => ({
+    ...emptySnapshot, connection: 'online', phase: 'docked', device, devices,
+    runtimeGeneration: device.id === first.id ? firstGeneration : secondGeneration,
+  });
+  let preferred = first;
+  const commandSeen = Promise.withResolvers<void>();
+  const failWrite = Promise.withResolvers<void>();
+  const receipts: string[] = [];
+  await context.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    const connections: { url: string; deliver: (data: unknown) => void }[] = [];
+    window.addEventListener('mock-robot-event', event => {
+      const { index, snapshot } = (event as CustomEvent<{ index: number; snapshot: unknown }>).detail;
+      connections[index]?.deliver(snapshot);
+    });
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      constructor(url: string) {
+        connections.push({ url, deliver: data => this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(data) })) });
+        document.documentElement.dataset.fixtureDeviceStream = new URL(url, location.href).searchParams.get('runtimeDevice') ?? '';
+      }
+      close() {}
+    } as unknown as typeof EventSource;
+  });
+  await context.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'fixture', devices, deviceRouting: true, snapshot: live(preferred),
+  } }));
+  await context.route('**/api/v1/device', route => {
+    const { id, viewOnly } = route.request().postDataJSON();
+    const target = devices.find(robot => robot.id === id)!;
+    if (!viewOnly) preferred = target;
+    return route.fulfill({ json: live(target) });
+  });
+  await context.route(/\/api\/v1\/commands(?:\/[^?]+)?\?/, async route => {
+    const url = new URL(route.request().url());
+    const device = url.searchParams.get('runtimeDevice');
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toMatchObject({ deviceId: device, command: { kind: 'start' } });
+      expect(url.searchParams.get('runtimeGeneration')).toBe(device === first.id ? firstGeneration : secondGeneration);
+      if (device === first.id) {
+        commandSeen.resolve();
+        await failWrite.promise;
+        return route.abort('failed');
+      }
+      return route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'accepted' } });
+    }
+    if (url.pathname.endsWith('/commands')) return route.fulfill({ json: [] });
+    receipts.push(device!);
+    expect(url.searchParams.get('runtimeGeneration')).toBe(firstGeneration);
+    return route.fulfill({ json: { id: url.pathname.split('/').at(-1), deviceId: first.id, status: 'unknown' } });
+  });
+  const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
+  const picker = page.getByLabel('מעבר בין השואבים');
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-device-stream', first.id);
+  const other = await context.newPage();
+  await other.goto('/');
+  await expect(other.locator('html')).toHaveAttribute('data-fixture-device-stream', first.id);
+  await start.click();
+  await commandSeen.promise;
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await expect(picker).toBeEnabled();
+  await picker.selectOption(second.id);
+  await expect(picker).toHaveValue(second.id);
+  await page.evaluate(snapshot => {
+    for (const index of [0, 1]) window.dispatchEvent(new CustomEvent('mock-robot-event', { detail: { index, snapshot } }));
+  }, { ...live(first), phase: 'cleaning' });
+  await other.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await expect(other.getByLabel('מעבר בין השואבים')).toHaveValue(first.id);
+  await expect(picker).toHaveValue(second.id);
+  await other.reload();
+  await expect(other.locator('html')).toHaveAttribute('data-fixture-device-stream', first.id);
+  await page.getByRole('button', { name: 'לוח שליטה', exact: true }).click();
+  await expect(start).toBeEnabled();
+  failWrite.resolve();
+  await expect.poll(() => receipts).toEqual([first.id]);
+  await expect(page.getByText('לא התקבל אישור. בדקו את מצב השואב לפני ניסיון נוסף.')).toHaveCount(0);
+  await start.click();
+});
+
 test('Asia Pacific sends SG and a sign-in completed in another tab opens the device picker', async ({ page }) => {
   let authenticated = false;
   const device = { id: 'test-robot', name: 'Test robot', model: 'test.vacuum', firmware: '1.0' };

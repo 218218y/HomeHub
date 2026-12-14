@@ -11,6 +11,7 @@ export type DreameKind = typeof kinds[number];
 export type DreameIntent = { id: string; issuedAt: number; kind: DreameKind; run?: string };
 export type DreameShortcutSnapshot = {
   device: { id: string; name: string };
+  runtimeGeneration?: string;
   connection: typeof connections[number];
   phase: typeof phases[number];
   battery?: number;
@@ -44,6 +45,8 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
   if (device == null) return null;
   if (!object(device) || !dreameIdentity(device.id) || typeof device.name !== 'string') return invalid();
   if (device.id !== id) return null;
+  const generation = snapshot.runtimeGeneration;
+  if (generation != null && !dreameIdentity(generation)) return invalid();
   const battery = snapshot.battery;
   if (battery != null && (typeof battery !== 'number' || !Number.isFinite(battery) || battery < 0 || battery > 100)) return invalid();
   const suppliedScope = snapshot.cleaningScope;
@@ -65,6 +68,7 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
   }
   const workActive = active ?? ['cleaning', 'paused', 'returning', 'stationBusy'].includes(phase);
   return { device: { id, name: device.name }, connection, phase, workActive, canCancel: cancel ?? workActive,
+    ...(typeof generation === 'string' && { runtimeGeneration: generation }),
     ...(battery != null && { battery }), ...(cleaningScope && { cleaningScope }),
     ...(coordinationArmed && { coordinationArmed }), ...(sharedRun && { sharedRun }) };
 }

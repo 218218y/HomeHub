@@ -1,4 +1,4 @@
-import type { MapPreference, Receipt, ReceiptRecord } from '../../../packages/api-contracts/index.ts';
+import type { MapPreference, Receipt, ReceiptRecord, Snapshot } from '../../../packages/api-contracts/index.ts';
 import { receiptStatuses } from '../../../packages/api-contracts/index.ts';
 import type { TextKey } from '../../../packages/i18n';
 import { appMount } from '../../../../../shared/ui/react/device-client.ts';
@@ -8,6 +8,13 @@ import type { MapRequest } from './map-repository.ts';
 
 export const mount = appMount('dreame');
 export const prefix = mount + '/api/v1';
+
+export type RuntimeAddress = Pick<Snapshot, 'device' | 'runtimeGeneration'>;
+export function runtimePath(path: string, address?: RuntimeAddress) {
+  if (!address?.device || !address.runtimeGeneration) return path;
+  const scope = new URLSearchParams({ runtimeDevice: address.device.id, runtimeGeneration: address.runtimeGeneration });
+  return path + (path.includes('?') ? '&' : '?') + scope;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -22,7 +29,9 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
-    const message = response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
+    const detail: { reason?: string } | undefined = response.status === 409 ? await response.json().catch(() => undefined) : undefined;
+    const message = detail?.reason === 'deviceMismatch' || detail?.reason === 'staleGeneration' ? detail.reason :
+      response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
       response.status === 403 ? 'requestForbidden' : response.status === 408 ? 'requestExpired' :
         response.status === 429 ? 'rateLimited' : response.status >= 500 ? 'unavailable' : 'commandError';
     throw new ApiError(response.status, message);
@@ -58,8 +67,9 @@ export function isReceipt(value: ReceiptRecord | undefined, id: string): value i
   return value !== undefined && value.id === id && receiptStatuses.some(status => status === value.status);
 }
 
-export async function readReceipt(id: string, signal?: AbortSignal) {
-  const value = await read('/commands/' + encodeURIComponent(id), decodeReceiptRecord, 'GET', undefined, undefined, signal);
-  if (value.id !== id) throw new Error('invalid command receipt');
+export async function readReceipt(id: string, signal?: AbortSignal, address?: RuntimeAddress) {
+  const value = await read(runtimePath('/commands/' + encodeURIComponent(id), address), decodeReceiptRecord, 'GET', undefined, undefined, signal);
+  if (value.id !== id || value.deviceId && address?.device && value.deviceId !== address.device.id)
+    throw new Error('invalid command receipt');
   return value;
 }
