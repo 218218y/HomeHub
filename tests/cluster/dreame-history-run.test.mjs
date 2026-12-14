@@ -15,7 +15,7 @@ const plan = {
 };
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
-async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false } = {}) {
+async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false, extendedPlan = null } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
@@ -27,6 +27,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   let cleanupPermit = null;
   let backupStopPermit = null;
   let backupVerified = false;
+  let extendedExecutor = null;
   const state = (withPermit = false) => ({
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
@@ -39,7 +40,10 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     const engine = randomUUID();
     let local = null;
     let grant = null;
+    let pendingBrowser = null;
+    let decideBrowser;
     const api = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
+    async dreameExtendedExecutor() { return extendedExecutor; },
     async dreameBackupStop(id, fence, boot, action, permit) {
       assert.equal(id, device);
       assert.equal(fence.runId, row.runId);
@@ -61,7 +65,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       if (operation === 'unavailable') { ready.delete(node); return null; }
       if (operation === 'read') return row && (runId ? runId === row.runId : !['complete', 'cancelled'].includes(row.state))
         ? state() : null;
-      if (operation === 'prepare' || operation === 'prepare_regular_rooms') {
+      if (operation === 'prepare' || operation === 'prepare_regular_rooms' || operation === 'prepare_regular_plan') {
         assert.equal(row, null);
         prepares.push(input);
         row = { runId, checkpoint, total, owner: node, preferred: executor, dispatcher: null, permit: null, stage: 0,
@@ -171,8 +175,14 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     } };
     const bridge = {
       generation: randomUUID(),
-      async pendingManual() { return null; },
-      async readiness() { return { ready: true, engine, backupStop, regularRooms: regularPlan !== null }; },
+      async pendingManual() { return pendingBrowser; },
+      async decideManual(id, expires, outcome) {
+        assert.equal(id, pendingBrowser?.request);
+        assert.equal(expires, null);
+        pendingBrowser = null;
+        decideBrowser?.(outcome);
+      },
+      async readiness() { return { ready: true, engine, backupStop, regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null }; },
       async arm() { return { armed: true }; },
       async disarm() {
         if (loseDisarm) { loseDisarm = false; throw new Error('lost disarm response'); }
@@ -193,13 +203,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       async grant(link) { grant = link; },
       async stage(link, saved) {
         assert.deepEqual(link, grant);
-        assert.deepEqual(saved, regularPlan ?? plan);
+        assert.deepEqual(saved, extendedPlan ?? regularPlan ?? plan);
         local = { link, phase: 'checkpoint', snapshotProof: 'b'.repeat(64),
           snapshot: { schema: 1, link, floor: '5', plan: saved.id, planProof: 'f'.repeat(64), topology: 'fixture',
-            originalProof: 'e'.repeat(64), added: regularPlan ? null : [5, 10, 15, 20], restoreCustomized: false } };
+            originalProof: 'e'.repeat(64), added: extendedPlan || regularPlan ? null : [5, 10, 15, 20], restoreCustomized: false } };
       },
       async commit(link, saved, digest) {
-        assert.deepEqual(saved, regularPlan ?? plan);
+        assert.deepEqual(saved, extendedPlan ?? regularPlan ?? plan);
         assert.deepEqual(link, local.link);
         assert.equal(digest, local.snapshotProof);
         assert.ok(row.recovery, 'Recovery snapshot must be durable before the simulated device write');
@@ -226,9 +236,18 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       close: async () => { ready.delete(node); await worker.close(); },
       finish(event) { history.add(event); local = { ...local, phase: 'completed', evidence: event }; },
       finishWithoutRestore(event) { history.add(event); local = { ...local, phase: 'recovery', observedEnd: event }; },
+      async fromDashboard(saved) {
+        pendingBrowser = { request: saved.id, floor: scope.floor, action: 'submit', plan: saved };
+        const outcome = new Promise(resolve => { decideBrowser = resolve; });
+        await worker.tick(context);
+        const result = await outcome;
+        await new Promise(resolve => setImmediate(resolve));
+        return result;
+      },
     };
   };
   return { makeNode, begins, motion, history, stops, prepares, cleanups, backupWrites, losePrepare: () => { losePrepare = true; },
+    setExtendedExecutor: node => { extendedExecutor = node; },
     legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
     boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
     expire: () => { row.leaseUntil = deadline(false); } };
@@ -237,6 +256,31 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
 async function ticks(node, count) {
   for (let i = 0; i < count; i++) await node.tick();
 }
+
+test('the dashboard queues whole-home and zone plans with their original scope and preferred executor', async t => {
+  for (const [target, total] of [
+    [{ scope: 'all' }, 3],
+    [{ scope: 'zone', zones: [[100, 100, 300, 400], [400, 100, 750, 400]] }, 2],
+  ]) {
+    const extendedPlan = { format: 3, id: randomUUID(), name: 'Cleaning plan', mode: 'both', sweepPasses: 1,
+      mopPasses: 3, mapRevision: 'fixture-map', target };
+    const { makeNode, prepares, motion, setExtendedExecutor } = await scenario(t, { extendedPlan });
+    const controller = await makeNode('controller');
+    const executor = await makeNode('executor');
+    setExtendedExecutor(executor.node);
+    assert.equal(await controller.fromDashboard(extendedPlan), 'submitted');
+    assert.equal(prepares[0].runId, extendedPlan.id);
+    assert.equal(prepares[0].executor, executor.node);
+    assert.equal(prepares[0].operation, 'prepare_regular_plan');
+    assert.equal(prepares[0].total, total);
+    assert.deepEqual(executor.context.access.open(extendedPlan.id, prepares[0].checkpoint).plan, extendedPlan);
+    assert.equal(await controller.fromDashboard(extendedPlan), 'submitted');
+    assert.equal(prepares.length, 1, 'repeated intake keeps the same running job');
+    await controller.close();
+    await ticks(executor, 4);
+    assert.deepEqual(motion, [{ node: executor.node, stage: 0 }]);
+  }
+});
 
 test('a saved sequential room plan uses the shared queue and preserves both pass counts', async t => {
   const regularPlan = { format: 1, id: randomUUID(), name: 'Rooms', mode: 'sweepThenMop', sweepPasses: 1,

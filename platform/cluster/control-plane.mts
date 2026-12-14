@@ -219,6 +219,13 @@ export class ControlPlane {
     return await this.#rpc('dreame_regular_rooms_available', { p_device: device }, true) === true;
   }
 
+  async dreameExtendedExecutor(device: string) {
+    this.#requireDreameHistoryTarget(device);
+    const reply = await this.#rpc('dreame_extended_executor', { p_device: device }, true);
+    if (reply !== null && !isUuid(reply)) throw new Error('Invalid Dreame executor preference');
+    return reply;
+  }
+
   dreameBackupStop(device: string, run: { runId: string; epoch: number; version: number }, generation: string,
     operation: 'take' | 'finish', permit?: string) {
     this.#requireDreameHistoryTarget(device);

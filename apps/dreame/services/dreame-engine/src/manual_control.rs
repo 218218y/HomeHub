@@ -19,6 +19,7 @@ struct Pending {
     request: Uuid,
     device: Uuid,
     action: Option<&'static str>,
+    payload: Option<Value>,
     reply: oneshot::Sender<DecisionResult>,
     deadline: Instant,
 }
@@ -69,9 +70,13 @@ impl Permit {
 
 impl ManualControl {
     pub(super) async fn request(&self, device: Uuid, request: Uuid, action: Option<&'static str>) -> Result<DecisionResult, StatusCode> {
+        self.request_with_payload(device, request, action, None).await
+    }
+
+    pub(super) async fn request_with_payload(&self, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>) -> Result<DecisionResult, StatusCode> {
         let (reply, response) = oneshot::channel();
         let duration = Duration::from_secs(if action.is_some() { 35 } else { 8 });
-        self.0.lock().unwrap().submit(Pending { device, request, action, reply, deadline: Instant::now() + duration })?;
+        self.0.lock().unwrap().submit(Pending { device, request, action, payload, reply, deadline: Instant::now() + duration })?;
         let result = tokio::time::timeout(duration, response).await;
         let mut commands = self.0.lock().unwrap();
         let pending = if action == Some("stop") { &mut commands.stop } else { &mut commands.ordinary };
@@ -88,7 +93,14 @@ pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) ->
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
     let commands = app.manual_control.0.lock().unwrap();
     Ok(Json(commands.stop.iter().chain(commands.ordinary.iter()).find(|item| item.device == device && item.live())
-        .map_or(Value::Null, |item| json!({"request":item.request,"action":item.action}))))
+        .map_or(Value::Null, |item| {
+            let mut output = json!({"request":item.request,"action":item.action});
+            if let Some(payload) = &item.payload {
+                output["floor"] = payload["floor"].clone();
+                output["plan"] = payload["plan"].clone();
+            }
+            output
+        })))
 }
 
 #[derive(Deserialize)]
@@ -126,7 +138,7 @@ mod tests {
     fn request(action: &'static str) -> (Pending, oneshot::Receiver<DecisionResult>) {
         let (reply, result) = oneshot::channel();
         let pending = Pending {
-            request: Uuid::new_v4(), device: Uuid::nil(), action: Some(action), reply,
+            request: Uuid::new_v4(), device: Uuid::nil(), action: Some(action), payload: None, reply,
             deadline: Instant::now() + Duration::from_secs(5),
         };
         (pending, result)

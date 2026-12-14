@@ -4,6 +4,7 @@ mod projection;
 
 pub use edits::{CheckEdit, MapEdit, VerifyEdit, prepare_edit, room_profiles, verify_edit};
 pub use live::LiveMap;
+pub(crate) use live::active_zones;
 pub use projection::{coverage, geometry, listing, path_svg};
 
 use dreame::Robot;

@@ -1240,3 +1240,45 @@ test('saving and loading an asymmetric regular plan leaves the robot untouched',
   await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeDisabled();
   expect(robotCommands).toEqual([]);
 });
+
+test('the dashboard submits whole-home and zone cleaning to the coordinated ledger', async ({ page }) => {
+  const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
+  const floor = { ...demoMaps.main, id: '5', revision: 'coordinated-map' };
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'both',
+    modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
+    maps: [{ id: floor.id, name: floor.name, revision: floor.revision }], live: { id: floor.id, activeRooms: [] },
+    workActive: false, coordinationArmed: true, deviceSettings: { customizedCleaning: false },
+    freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() } };
+  const sent: { id: string; command: Record<string, unknown> }[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/maps/5?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
+  await page.route('**/api/v1/commands', route => {
+    const command = route.request().postDataJSON();
+    sent.push(command);
+    return route.fulfill({ json: { id: command.id, status: 'submitted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
+  await page.getByRole('combobox', { name: 'סבבי שטיפה', exact: true }).selectOption('3');
+  const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
+  await start.click();
+  await expect(page.getByText('התוכנית נשמרה ביומן הריצות וממתינה לביצוע.')).toBeVisible();
+  expect(sent[0].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
+    plan: { id: sent[0].id, format: 3, mode: 'both', target: { scope: 'all' }, sweepPasses: 1, mopPasses: 3 } });
+  await page.getByRole('button', { name: 'אזור', exact: true }).click();
+  const canvas = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(canvas.x + canvas.width * .35, canvas.y + canvas.height * .35);
+  await page.mouse.down();
+  await page.mouse.move(canvas.x + canvas.width * .47, canvas.y + canvas.height * .47, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.selected-zone')).toHaveCount(1);
+  await start.click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
+    plan: { id: sent[1].id, target: { scope: 'zone', zones: [expect.arrayContaining([expect.any(Number)])] } } });
+  expect(sent.every(item => item.command.kind === 'coordinatedClean')).toBe(true);
+});

@@ -4,6 +4,7 @@ declare
     h uuid := gen_random_uuid();
     device uuid := '00000000-0000-5000-8000-000000000025';
     job uuid := gen_random_uuid();
+    extended_job uuid := gen_random_uuid();
     owner_id uuid := gen_random_uuid();
     controller_id uuid := gen_random_uuid();
     original_id uuid := gen_random_uuid();
@@ -31,7 +32,19 @@ begin
     perform public.homehub_dreame_history_bind(h,1,device,controller,'controller');
     perform public.homehub_dreame_history_bind(h,1,device,original,'executor');
     perform public.homehub_dreame_history_bind(h,1,device,backup,'executor');
+    perform public.homehub_dreame_set_executor_priority(h,1,device,array[original,backup]);
     perform test.actor(controller_id::text);
+    perform test.check(public.homehub_dreame_extended_executor(h,1,device)=original,'the dashboard uses the configured preference');
+    perform public.homehub_dreame_history_run_v2(h,1,device,extended_job,'prepare_regular_plan',null,null,6,envelope,original,null,null,null,null);
+    perform test.actor(original_id::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,'regular-rooms-v1',original_engine::text,null);
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,1,1,null,null,null,null,null,%L,null)',
+        h,device,extended_job,'claim',original_engine));
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,'regular-plan-v1',original_engine::text,null);
+    step := public.homehub_dreame_history_run_v2(h,1,device,extended_job,'claim',1,1,null,null,null,null,null,original_engine::text,null);
+    perform test.check(step->>'owner'=original::text and step->>'total'='6','only a compatible executor can elect a six-stage plan');
+    perform test.actor(controller_id::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,extended_job,'cancel',2,2,null,null,null,null,null,null,null);
     perform test.check(public.homehub_dreame_regular_rooms_available(h,1,device)='true'::jsonb,'coordinator advertises regular plans to a bound node');
     perform public.homehub_dreame_history_run_v2(h,1,device,job,'prepare_regular_rooms',null,null,2,envelope,original,null,null,null,null);
     perform test.actor(original_id::text);

@@ -11,6 +11,8 @@ use std::time::Duration;
 )]
 pub enum Request {
     Start,
+    StartAllStage { map_id: i64_string::Id, revision: String, expected_mode: String },
+    CoordinatedClean { floor: i64_string::Id, plan: crate::pass_presets::Preset },
     Pause,
     Resume,
     Stop,
@@ -95,7 +97,7 @@ pub enum Request {
 
 impl Request {
     pub(crate) fn can_initiate_motion(&self) -> bool {
-        matches!(self, Self::Start | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
+        matches!(self, Self::Start | Self::StartAllStage { .. } | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
             Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::ExclusionClean { .. } | Self::GoTo { .. } | Self::Schedule { .. }
                 | Self::StartNativeShortcut { .. })
     }
@@ -103,6 +105,8 @@ impl Request {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Start => "start",
+            Self::StartAllStage { .. } => "start",
+            Self::CoordinatedClean { .. } => "coordinatedClean",
             Self::StartNativeShortcut { .. } => "startNativeShortcut",
             Self::Pause => "pause",
             Self::Resume => "resume",

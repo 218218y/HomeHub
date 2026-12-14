@@ -10,7 +10,7 @@ import { dreameEnvelope, dreamePassPreset, dreameShortcut } from './dreame-sync.
 import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
-  operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
+  operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'prepare_regular_plan' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
     'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
   executor?: string;
   event?: string;
@@ -20,8 +20,10 @@ export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & 
 
 type Role = 'controller' | 'executor';
 type Link = { run: string; epoch: number; stage: number; permit: string };
-type RegularRoomPlan = Record<string, unknown> & { format: 1; id: string; sweepPasses: number };
-type Plan = { plan: ReturnType<typeof dreameShortcut> | RegularRoomPlan; deviceProof: string };
+type RegularPlan = Record<string, unknown> & { format: 1 | 3; id: string; sweepPasses: number; mopPasses: number;
+  mode: 'both' | 'sweepThenMop' | 'sweep' | 'mop'; target: { scope: 'all' | 'rooms' | 'zone' } };
+type ExclusionPlan = ReturnType<typeof dreameShortcut> & { format: 2; id: string };
+type Plan = { plan: ExclusionPlan | RegularPlan; deviceProof: string };
 type Envelope = ReturnType<typeof dreameEnvelope>;
 type Snapshot = { snapshot: Record<string, unknown>; digest: string };
 export type RunAccess = {
@@ -30,7 +32,7 @@ export type RunAccess = {
   openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
 };
 type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' |
-    'dreameBackupStop' | 'dreameRegularRoomsAvailable'>;
+    'dreameBackupStop' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -39,13 +41,25 @@ function plan(input: unknown): Plan {
   const value = jsonObject(input);
   const saved = jsonObject(value.plan);
   if (!isUuid(saved.id) || !proof(value.deviceProof)) throw new Error('Invalid coordinated Dreame plan');
-  if (saved.format === 1) {
-    const regular = dreamePassPreset(saved, saved.id);
-    if (regular.mode !== 'sweepThenMop' || jsonObject(regular.target).scope !== 'rooms')
+  if (saved.format === 1 || saved.format === 3) {
+    const regular = dreamePassPreset(saved, saved.id, saved.format === 3);
+    if (saved.format === 1 && (regular.mode !== 'sweepThenMop' || jsonObject(regular.target).scope !== 'rooms'))
       throw new Error('Coordinated regular plans require selected rooms and sequential sweep then mop');
-    return { plan: regular as RegularRoomPlan, deviceProof: value.deviceProof };
+    return { plan: regular as RegularPlan, deviceProof: value.deviceProof };
   }
-  return { plan: dreameShortcut(saved, saved.id), deviceProof: value.deviceProof };
+  return { plan: { ...dreameShortcut(saved, saved.id), format: 2, id: saved.id }, deviceProof: value.deviceProof };
+}
+
+function stageCount(plan: Plan['plan']) {
+  if (plan.format === 2) return plan.sweepPasses == null ? 1 : 2;
+  if (plan.format === 1) return 2;
+  const { mode, sweepPasses, mopPasses, target } = plan;
+  if (target.scope === 'all') {
+    if (mode === 'sweep') return sweepPasses;
+    if (mode === 'mop') return mopPasses;
+    return mode === 'both' ? Math.max(sweepPasses, mopPasses) : sweepPasses + mopPasses;
+  }
+  return mode === 'sweepThenMop' || mode === 'both' && sweepPasses !== mopPasses ? 2 : 1;
 }
 
 export function dreameRunAccess(scope: DreameScope, localDevice: string, key: Buffer): RunAccess {
@@ -131,6 +145,7 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout),
     });
+    if (reply.status === 204) return null;
     if (reply.ok) return boundedJson(reply, 65536);
     await reply.body?.cancel();
     throw new Error(`Dreame coordinator endpoint returned ${reply.status}`);
@@ -146,6 +161,11 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     commit: (link: Link, value: Plan['plan'], snapshotProof: string) =>
       call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof }),
     readiness: () => call(`run-readiness/${device}/${floor}`),
+    project(run: Run | null) {
+      const data = run && !['complete', 'cancelled'].includes(run.state)
+        ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused } : null;
+      return call(`run-projection/${device}`, data, 1500);
+    },
     pendingManual: () => call(`run-manual/${device}`),
     decideManual: (request: string, expires: number | null, outcome: string | null = null) =>
       call(`run-manual/${device}`, { request, expires, outcome }),
@@ -178,6 +198,7 @@ export class DreameHistoryWorker {
   #backupAttempt: string | null = null;
   #backupVerified: string | null = null;
   #backupProbeAfter = 0;
+  #extendedProtocol: { supported: boolean; until: number; device: string } | null = null;
   #work: Promise<unknown> | null = null;
   #operator: Promise<unknown> | null = null;
   #closed = false;
@@ -222,7 +243,7 @@ export class DreameHistoryWorker {
     if (action === 'regular-plans' && arg === undefined && executor === undefined && request === undefined) {
       const plans = await context.bridge.regularPlans();
       if (!Array.isArray(plans)) throw new Error('Dreame plan list is unavailable');
-      return plans.map(jsonObject).filter(preset => preset.mode === 'sweepThenMop' && jsonObject(preset.target).scope === 'rooms')
+      return plans.map(jsonObject)
         .map(({ id, name, sweepPasses, mopPasses }) => ({ id, name, sweepPasses, mopPasses }));
     }
     return this.#operatorCommand(async () => {
@@ -285,7 +306,7 @@ export class DreameHistoryWorker {
       const existing = request ? await this.#rpc(context, { operation: 'read', runId: id }) : null;
       if (existing) {
         const original = context.access.open(id, existing.checkpoint).plan;
-        if (existing.preferred !== executor || original.id !== shortcut || (original.format === 1) !== regular)
+        if (existing.preferred !== executor || original.id !== shortcut || (original.format !== 2) !== regular)
           throw new Error('Dreame request ID was already used for another plan');
         await this.#saveQueue(null, id);
         this.#run = existing;
@@ -296,12 +317,58 @@ export class DreameHistoryWorker {
         throw new Error('The Dreame coordinator needs the regular room migration');
       const saved = await (regular ? context.bridge.regularPlans() : context.bridge.plans());
       if (!Array.isArray(saved)) throw new Error('Dreame plan list is unavailable');
-      const chosen = saved.find(row => jsonObject(row).id === shortcut);
+      let chosen = saved.find(row => jsonObject(row).id === shortcut);
+      if (regular) {
+        const preset = dreamePassPreset(chosen, shortcut);
+        if (preset.mode !== 'sweepThenMop' || jsonObject(preset.target).scope !== 'rooms') {
+          if (!await context.api.dreameExtendedExecutor(context.access.scope.device))
+            throw new Error('The Dreame coordinator needs an extended executor');
+          chosen = { ...preset, format: 3 };
+        }
+      }
       const selected = plan({ plan: chosen, deviceProof: await context.bridge.identity(id) });
-      await this.#saveQueue({ id, shortcut, executor, scope: context.access.scope, regular,
-        total: selected.plan.sweepPasses == null ? 1 : 2, checkpoint: context.access.seal(id, selected) }, id);
+      await this.#queuePlan(context, id, executor, selected);
     }
     await this.#submit(context);
+  }
+
+  async #queuePlan(context: Context, id: string, executor: string, selected: Plan) {
+    await this.#saveQueue({ id, shortcut: selected.plan.id, executor, scope: context.access.scope,
+      regular: selected.plan.format !== 2, extended: selected.plan.format === 3,
+      total: stageCount(selected.plan), checkpoint: context.access.seal(id, selected) }, id);
+  }
+
+  async #webStart(context: Context, request: string, floor: unknown, draft: unknown) {
+    if (floor !== context.access.scope.floor || this.#roleChange || !this.#role) return null;
+    const parsed = dreamePassPreset(draft, request, true);
+    return this.#operatorCommand(async () => {
+      const prior = await this.#rpc(context, { operation: 'read', runId: request });
+      if (prior) {
+        const original = context.access.open(request, prior.checkpoint).plan;
+        return isDeepStrictEqual(original, parsed) ? 'submitted' : null;
+      }
+      if (this.#pending && this.#pending.id !== request) return null;
+      if (!this.#pending) {
+        const executor = await context.api.dreameExtendedExecutor(context.access.scope.device);
+        if (!executor) return null;
+        const active = await this.#read(context);
+        if (active && !['complete', 'cancelled'].includes(active.state)) return null;
+        const selected = plan({ plan: parsed, deviceProof: await context.bridge.identity(request) });
+        const pending = await context.bridge.pendingManual();
+        if (pending === null || jsonObject(pending).request !== request) return null;
+        await this.#queuePlan(context, request, executor, selected);
+      } else if (!isDeepStrictEqual(context.access.open(request, this.#pending.checkpoint).plan, parsed)) return null;
+      try {
+        await this.#submit(context);
+        return 'submitted';
+      } catch (error) {
+        if (error && typeof error === 'object' && 'status' in error && [400, 403, 409, 422].includes(Number(error.status))) {
+          await this.#saveQueue(null, this.#last);
+          return null;
+        }
+        return 'unknown';
+      }
+    });
   }
 
   async #submit(context: Context) {
@@ -312,7 +379,8 @@ export class DreameHistoryWorker {
     // Keep the same server request ID and ciphertext after a lost response.
     // A read also resolves completed runs that no longer have the active slot.
     const prior = await this.#rpc(context, { operation: 'read', runId: entry.id });
-    const result = prior ?? await this.#rpc(context, { operation: entry.regular ? 'prepare_regular_rooms' : 'prepare', runId: entry.id,
+    const operation = entry.extended ? 'prepare_regular_plan' : entry.regular ? 'prepare_regular_rooms' : 'prepare';
+    const result = prior ?? await this.#rpc(context, { operation, runId: entry.id,
       executor: entry.executor, total: entry.total, checkpoint: entry.checkpoint });
     if (!result || result.runId !== entry.id || result.preferred !== entry.executor ||
         result.total !== entry.total || !isDeepStrictEqual(result.checkpoint, entry.checkpoint)) {
@@ -428,7 +496,7 @@ export class DreameHistoryWorker {
           return;
         }
         if (await context.bridge.identity(run.runId) !== selected.deviceProof ||
-            run.total !== (selected.plan.sweepPasses == null ? 1 : 2)) throw new Error('Dreame run plan or physical device changed');
+            run.total !== stageCount(selected.plan)) throw new Error('Dreame run plan or physical device changed');
         if (this.#closed) return;
         if (run.boundarySuccessor) {
           this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'release' });
@@ -457,8 +525,13 @@ export class DreameHistoryWorker {
   async #authorizeManual(context: Context) {
     const pending = await context.bridge.pendingManual();
     if (pending === null || this.#closed) return;
-    const { request, action } = jsonObject(pending);
+    const { request, action, floor, plan: draft } = jsonObject(pending);
     if (!isUuid(request)) return;
+    if (action === 'submit') {
+      const outcome = await this.#webStart(context, request, floor, draft).catch(() => null);
+      await context.bridge.decideManual(request, null, outcome);
+      return;
+    }
     if (action === 'pause' || action === 'resume' || action === 'stop') {
       const state = await context.api.dreameRunningControl(context.access.scope.device, 'enqueue', request, action);
       if (state === 'queued' || state === 'claimed') return;
@@ -511,7 +584,9 @@ export class DreameHistoryWorker {
       await this.#rpc(context, { operation: 'unavailable', generation: engine });
       return;
     }
-    await this.#rpc(context, { operation: 'presence', generation: engine, ...(status.regularRooms === true ? { event: 'regular-rooms-v1' } : {}) });
+    const canExecuteExtended = status.regularPlans === true && await this.#supportsExtendedPlans(context);
+    const event = canExecuteExtended ? 'regular-plan-v1' : status.regularRooms === true ? 'regular-rooms-v1' : undefined;
+    await this.#rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
     this.#health = { engine, until: performance.now() + 6500 };
     const run = this.#run;
     const active = this.#active;
@@ -527,6 +602,16 @@ export class DreameHistoryWorker {
         renewed.state !== run.state || this.#readyEngine() !== engine) return;
     if (active && run.state === 'dispatching' && this.#run?.version === run.version && this.#run?.state === run.state)
       await this.#grant(context, renewed, active.link, started);
+  }
+
+  async #supportsExtendedPlans(context: Context) {
+    const device = context.access.scope.device;
+    const cached = this.#extendedProtocol;
+    const now = performance.now();
+    if (cached?.device === device && cached.until > now) return cached.supported;
+    const supported = await context.api.dreameExtendedExecutor(device).then(isUuid, () => false);
+    this.#extendedProtocol = { supported, device, until: now + (supported ? 300_000 : 30_000) };
+    return supported;
   }
 
   async #grant(context: Context, run: Run, link: Link, sent: number) {
@@ -649,6 +734,7 @@ export class DreameHistoryWorker {
     const found = await this.#rpc(context, { operation: 'read', event: 'control-state-v1' });
     const previous = this.#run?.runId ?? this.#last;
     this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous }) : null);
+    await context.bridge.project?.(this.#run).catch(() => {});
     if (found && !this.#pending && this.#last !== found.runId) await this.#saveQueue(null, found.runId);
     const sameReview = this.#run?.runId === previous && this.#run?.state === 'review';
     if (!sameReview || !/^(reviewMap|cleanup|customizationRecovery)/.test(this.#state)) {
@@ -673,16 +759,18 @@ export class DreameHistoryWorker {
   async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat, this.#operator, this.#manual, this.#remoteControl]); }
 }
 
-type Pending = { id: string; shortcut: string; executor: string; scope: DreameScope; total: number; checkpoint: Envelope; regular: boolean };
+type Pending = { id: string; shortcut: string; executor: string; scope: DreameScope; total: number; checkpoint: Envelope; regular: boolean; extended: boolean };
 
 function queued(value: unknown): Pending {
-  const { id, shortcut, executor, scope, total, checkpoint, regular } = jsonObject(value);
-  if (!isUuid(id) || !isUuid(shortcut) || !isUuid(executor) || (total !== 1 && total !== 2) ||
-      (regular !== undefined && typeof regular !== 'boolean') || (regular === true && total !== 2))
+  const { id, shortcut, executor, scope, total, checkpoint, regular, extended } = jsonObject(value);
+  if (!isUuid(id) || !isUuid(shortcut) || !isUuid(executor) || typeof total !== 'number' || !Number.isInteger(total) ||
+      total < 1 || total > (extended === true ? 6 : 2) || (regular === true && extended !== true && total !== 2) ||
+      (regular !== undefined && typeof regular !== 'boolean') || (extended !== undefined && typeof extended !== 'boolean') ||
+      (extended === true && regular !== true))
     throw new Error('Invalid pending Dreame submission');
   const binding = jsonObject(scope);
   if (!isUuid(binding.home) || !isUuid(binding.device) || typeof binding.origin !== 'string' || typeof binding.floor !== 'string')
     throw new Error('Invalid pending Dreame scope');
-  return { id, shortcut, executor, total, regular: regular === true, checkpoint: dreameEnvelope(checkpoint),
+  return { id, shortcut, executor, total, regular: regular === true, extended: extended === true, checkpoint: dreameEnvelope(checkpoint),
     scope: { origin: binding.origin, home: binding.home, device: binding.device, floor: binding.floor } };
 }
