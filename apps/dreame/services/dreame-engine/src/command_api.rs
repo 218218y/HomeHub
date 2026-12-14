@@ -43,7 +43,7 @@ pub(super) async fn issue(
     State(app): State<App>,
     Json(input): Json<CommandRequest>,
 ) -> Response {
-    if app.live.read().unwrap().selected_device() != Some(input.device_id) {
+    if app.live.read().unwrap().selected_device().is_some_and(|selected| selected != input.device_id) {
         return crate::runtime_router::RouteRejection::DeviceMismatch.into_response();
     }
     issue_for_device(app, input).await.into_response()

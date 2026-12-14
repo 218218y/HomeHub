@@ -119,7 +119,8 @@ fn request_router(state: &DispatchState, req: &mut Request) -> Router {
         });
     if let Some(id) = addressed_device {
         if let Some(runtime) = app.runtimes.read().unwrap().get(&id) { return runtime.router.clone(); }
-        if app.live.read().unwrap().selected_device() != Some(id) {
+        if app.selected_runtime().is_some() ||
+            app.live.read().unwrap().selected_device().is_some_and(|selected| selected != id) {
             req.extensions_mut().insert(RouteRejection::DeviceMismatch);
         }
         return state.root_router.clone();
