@@ -271,6 +271,17 @@ def dreame_control_race():
     assert psql(f"BEGIN; {stop(backup, backup_engine, 'observe_idle')} COMMIT;") == "true"
     print("Concurrent Dreame Stop: one reservation, one dispatch commit, read-only reconciliation after expiry.")
 
+    psql(f"UPDATE homehub_private.dreame_lan_runs SET state='cancelled' WHERE run_id='{run_id}';")
+    next_run, delayed_stop = uuid4(), uuid4()
+    prepare_next = (f"{auth(controller)} SELECT public.homehub_dreame_history_run_v2("
+                    f"{scope},'{next_run}','prepare',null,null,2,'{envelope}','{executor[1]}',null,null,null,null);")
+    delayed = (f"{auth(controller)} SELECT public.homehub_dreame_control_intent("
+               f"{scope},'{run_id}','{delayed_stop}','enqueue','stop');")
+    first, second, error = control_pair(prepare_next, delayed)
+    assert json.loads(first)["runId"] == str(next_run) and json.loads(second) == "runChanged" and not error
+    assert psql(f"SELECT state FROM homehub_private.dreame_lan_runs WHERE run_id='{next_run}';") == "ready"
+    print("Delayed Stop targeting the old run cannot cancel a concurrent replacement.")
+
 
 if __name__ == "__main__":
     run()

@@ -53,7 +53,7 @@ type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settin
 type Translator = (key: TextKey) => string;
 type Confirmation =
   | { kind: 'command'; data: Command; deviceId?: string; interrupt: boolean }
-  | { kind: 'scope'; value: Scope; deviceId?: string; demo: boolean; reportedScope?: Scope | null };
+  | { kind: 'scope'; value: Scope; deviceId?: string; demo: boolean; reportedScope?: Scope | null; runId?: string };
 const nav = [
   ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['schedules', CalendarClock], ['photos', Camera], ['settings', Settings2],
 ] as const;
@@ -323,8 +323,12 @@ export function App() {
       if (result.vaultIssue === 'cleanupPending') setNotice('vaultCleanupPending');
     } catch { setNotice('unavailable'); }
   }
-  async function command(data: Command, interrupt = false): Promise<Receipt | undefined> {
-    const stop = data.kind === 'stop';
+  function bindStop(data: Command): Command {
+    return data.kind === 'stop' && sharedRun ? { kind: 'coordinatedStop', run: sharedRun.id } : data;
+  }
+  async function command(request: Command, interrupt = false): Promise<Receipt | undefined> {
+    const data = bindStop(request);
+    const stop = data.kind === 'stop' || data.kind === 'coordinatedStop';
     const shortcutControl = shortcutCanPause && !interrupt && (data.kind === 'pause' || data.kind === 'resume' ||
       data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume');
     if (!(stop ? canStop : canControl && (!exclusionBusy || shortcutControl)) || stopInProgress.current || (commandInProgress.current && !stop)) return;
@@ -384,9 +388,11 @@ export function App() {
       journal?.scrollIntoView({ block: 'start' });
     });
   }
-  function requestChange(data: Command, interrupt = active) {
-    if (data.kind === 'stop' ? snapshot.phase === 'stationBusy' : interrupt) {
-      setConfirmation({ kind: 'command', data, deviceId, interrupt: data.kind !== 'stop' });
+  function requestChange(request: Command, interrupt = active) {
+    const data = bindStop(request);
+    const stop = data.kind === 'stop' || data.kind === 'coordinatedStop';
+    if (stop ? snapshot.phase === 'stationBusy' : interrupt) {
+      setConfirmation({ kind: 'command', data, deviceId, interrupt: !stop });
     } else {
       void command(data);
     }
@@ -474,18 +480,19 @@ export function App() {
   function requestScopeChange(value: Scope) {
     if (!canSelectScope(value) || value === displayedScope) return;
     if (scopeNeedsStop) {
-      setConfirmation({ kind: 'scope', value, deviceId, demo, reportedScope: displayedScope });
+      setConfirmation({ kind: 'scope', value, deviceId, demo, reportedScope: displayedScope, runId: sharedRun?.id });
     } else selectScope(value);
   }
   // Revalidate at confirmation time: telemetry can change while the dialog is open.
   const scopeConfirmationAllowed = confirmation?.kind === 'scope' && confirmation.deviceId === deviceId &&
-    confirmation.demo === demo && canSelectScope(confirmation.value) &&
+    confirmation.demo === demo && confirmation.runId === sharedRun?.id && canSelectScope(confirmation.value) &&
     (scopeNeedsStop ? displayedScope === confirmation.reportedScope : inactive && !disabled);
   async function confirmWork() {
     if (!confirmation || confirmation.deviceId !== deviceId) return;
     if (confirmation.kind === 'command') {
       if (confirmation.interrupt ? disabled : stopPending) return;
       setConfirmation(undefined);
+      if (confirmation.data.kind === 'stop' && sharedRun) { setNotice('runChanged'); return; }
       await command(confirmation.data, confirmation.interrupt);
       return;
     }
@@ -650,7 +657,8 @@ export function App() {
         {snapshot.exclusionBusy && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && <div className="map-warning" data-note="true" role="status">
           {t(!coordinationFresh ? 'coordinatedStatusStale' :
-            sharedRun.state === 'cancel_review' ? sharedRun.stopVerified ? 'coordinatedStopVerified' : 'coordinatedStopping' :
+            sharedRun.state === 'cancel_review' ? sharedRun.stopVerified ? 'coordinatedStopVerified' :
+              sharedRun.stopUnconfirmed ? 'coordinatedStopUnconfirmed' : 'coordinatedStopping' :
             sharedRun.state === 'review' ? 'coordinatedReview' :
             phase === 'paused' || sharedRun.state === 'ready' && sharedRun.controlPaused ? 'coordinatedPaused' :
             sharedRun.state === 'ready' ? 'coordinatedQueued' : 'coordinatedExecuting')} · {sharedRun.stage + 1}/{sharedRun.total}

@@ -133,7 +133,7 @@ function decode(input: unknown) {
   const { preferred, dispatcher, pendingHistory, lastHistory, candidate, serverNow, generation, recovery, observedEnd,
     cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified,
     controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent,
-    stageObservationProtocol, stageWitness, ...legacy } = jsonObject(input);
+    stageObservationProtocol, stageWitness, stopUnconfirmed, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -157,6 +157,7 @@ function decode(input: unknown) {
     stageIntent: stageIntent == null ? null : dreameEnvelope(stageIntent),
     stageIntentAt: typeof stageIntentAt === 'string' ? stageIntentAt : null,
     stageObservationProtocol: stageObservationProtocol === 1,
+    stopUnconfirmed: stopUnconfirmed === true,
     stageWitness: stageWitness == null ? null : dreameEnvelope(stageWitness),
     cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,
     recovery: recovery === null ? null : dreameEnvelope(recovery), checkpoint: dreameEnvelope(legacy.checkpoint) };
@@ -192,7 +193,8 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
         ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused,
           ...(run.backupStopVerified ? { stopVerified: true } : {}) } : null;
       const active = base && run?.controlIntentProtocol ?
-        { ...base, durableControl: true, ...(run.controlIntent ? { controlIntent: run.controlIntent } : {}) } : base;
+        { ...base, durableControl: true, ...(run.controlIntent ? { controlIntent: run.controlIntent } : {}),
+          ...(run.stopUnconfirmed ? { stopUnconfirmed: true } : {}) } : base;
       const project = (view: typeof active) =>
         call(`run-projection/${device}`, { run: view, regularPlansAvailable, regularPlansReady }, 1500);
       try { return await project(active); }
@@ -207,7 +209,7 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     acknowledgeManual: (request: string) => call(`run-manual-completion/${device}`, { request }),
     decideManual: (request: string, expires: number | null, outcome: string | null = null) =>
       call(`run-manual/${device}`, { request, expires, outcome }),
-    remoteControl: (input: { request: string; action: string; run: string; epoch: number; stage: number; expires: number }) =>
+    remoteControl: (input: { request: string; action: string; run: string; epoch: number; stage: number; expires: number; readOnly?: boolean }) =>
       call(`run-control/${device}/${floor}`, input, 23000),
     classify: (snapshot: Snapshot['snapshot']) => call(`run-classify/${device}/${floor}`, snapshot, 13000),
     cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number) =>
@@ -237,6 +239,7 @@ export class DreameHistoryWorker {
   #manualWaiting: string | null = null;
   #manualCompletionRetryAt = 0;
   #remoteControl: Promise<void> | null = null;
+  #controlReadback: { key: string; until: number } | null = null;
   #view: Promise<void> | null = null;
   #activeRead: Promise<Run | null> | null = null;
   #pending: Pending | null = null;
@@ -286,6 +289,7 @@ export class DreameHistoryWorker {
       state: run.state, stage: run.stage, total: run.total, owner: run.owner, preferred: run.preferred,
       candidate: run.candidate, controlPaused: run.controlPaused, recoveryRecorded: run.recovery !== null,
       backupStopVerified: run.backupStopVerified,
+      ...(run.stopUnconfirmed ? { stopUnconfirmed: true } : {}),
       completionRecorded: run.pendingHistory !== null || run.observedEnd !== null,
       ...(run.stageWitness ? { stageWitnessRecorded: true } : {}) } };
   }
@@ -611,11 +615,11 @@ export class DreameHistoryWorker {
       await context.bridge.decideManual(request, null, outcome);
       return;
     }
-    if (action === 'coordinatedPause' || action === 'coordinatedResume') {
+    if (action === 'coordinatedPause' || action === 'coordinatedResume' || action === 'coordinatedStop') {
       if (!isUuid(run)) return;
-      const desired = action === 'coordinatedPause' ? 'pause' : 'resume';
+      const desired = action === 'coordinatedPause' ? 'pause' : action === 'coordinatedResume' ? 'resume' : 'stop';
       const state = await context.api.dreameControlIntent(device, run, 'enqueue', request, desired);
-      await context.bridge.decideManual(request, null, state === 'verified' || state === 'accepted' ? state : null);
+      await context.bridge.decideManual(request, null, state === 'verified' || state === 'accepted' || state === 'runChanged' ? state : null);
       return;
     }
     if ((action === 'pause' || action === 'resume' || action === 'stop') && this.#manualWaiting !== request) {
@@ -626,7 +630,8 @@ export class DreameHistoryWorker {
       }
       if (state === 'queued' || state === 'claimed') return;
       if (state !== 'idle') {
-        const outcome = state === 'verified' ? 'verified' : state === 'unknown' ? (action === 'stop' ? 'stopUnconfirmed' : 'unknown') : null;
+        const outcome = state === 'verified' || state === 'runChanged' ? state :
+          state === 'unknown' ? (action === 'stop' ? 'stopUnconfirmed' : 'unknown') : null;
         await context.bridge.decideManual(request, null, outcome);
         return;
       }
@@ -656,8 +661,14 @@ export class DreameHistoryWorker {
     const device = context.access.scope.device;
     const started = performance.now();
     const durable = active.controlIntentProtocol && active.controlIntent !== null;
-    if (durable && active.controlIntent?.status !== 'pending') return;
-    const receipt = durable ? await context.api.dreameControlIntent(device, active.runId, 'take') :
+    const readback = durable && active.controlIntent?.status === 'unknown';
+    if (durable && !readback && active.controlIntent?.status !== 'pending') return;
+    if (readback) {
+      const key = `${active.runId}:${active.controlIntent!.revision}`;
+      if (this.#controlReadback?.key === key && performance.now() < this.#controlReadback.until) return;
+      this.#controlReadback = { key, until: performance.now() + 5000 };
+    }
+    const receipt = durable ? await context.api.dreameControlIntent(device, active.runId, readback ? 'readback' : 'take') :
       await context.api.dreameRunningControl(device, 'take');
     if (receipt === null || this.#closed) return;
     const { request, action, run, epoch, stage, expiresAt, serverNow } = jsonObject(receipt);
@@ -668,12 +679,14 @@ export class DreameHistoryWorker {
     let outcome = 'unknown';
     try {
       const result = jsonObject(await context.bridge.remoteControl({ request, action, run, epoch, stage,
-        expires: Date.now() + budget }));
+        expires: Date.now() + budget, ...(readback ? { readOnly: true } : {}) }));
       if (result.status === 'verified') outcome = 'verified';
     } catch {
       // A failed response cannot justify sending another pause or resume.
     }
-    if (durable) await context.api.dreameControlIntent(device, active.runId, 'finish', request, outcome);
+    if (readback) {
+      if (outcome === 'verified') await context.api.dreameControlIntent(device, active.runId, 'confirm_readback', request, action);
+    } else if (durable) await context.api.dreameControlIntent(device, active.runId, 'finish', request, outcome);
     else await context.api.dreameRunningControl(device, 'finish', request, outcome);
   }
 

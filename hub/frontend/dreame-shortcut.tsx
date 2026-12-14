@@ -39,6 +39,7 @@ async function exchange(url: string, signal: AbortSignal, intent?: { body: objec
 
 function receiptNotice(status: ReturnType<typeof decodeDreameShortcutReceipt>['status'], stop: boolean) {
   if (status === 'verified') return 'הפעולה אומתה מול השואב.';
+  if (status === 'runChanged') return 'הריצה שנבחרה כבר הסתיימה או השתנתה.';
   if (status === 'rejected' || status === 'notDispatched') return 'הפקודה נדחתה.';
   if (status === 'unknown' || status === 'stopUnconfirmed' || stop && ['pending', 'preparing'].includes(status)) {
     return stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown;
@@ -77,7 +78,8 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
     if (!control || !current || document.hidden || !snapshot || !actions.includes(kind) ||
         dispatch.current.stop || (!stop && dispatch.current.command)) return;
     if (gateway && !observation.value?.csrf) return;
-    const attempt: DreameIntent = { id: crypto.randomUUID(), issuedAt: Date.now(), kind };
+    const attempt: DreameIntent = { id: crypto.randomUUID(), issuedAt: Date.now(), kind,
+      ...(snapshot.sharedRun && { run: snapshot.sharedRun.id }) };
     const sequence = ++dispatch.current.sequence;
     const show = (value: string) => { if (sequence === dispatch.current.sequence) setNotice(value); };
     dispatch.current[channel] = true;
@@ -115,6 +117,8 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
       {snapshot.battery !== undefined && <meter className="shortcut-battery" min={0} max={100} value={snapshot.battery} aria-label="סוללה" />}
     </ShortcutReading>
     {snapshot.cleaningScope && <div className="native-shortcut-details"><span>{scopeLabel[snapshot.cleaningScope]}</span></div>}
+    {control && snapshot.coordinationArmed && !snapshot.sharedRun && !snapshot.workActive &&
+      <p className="native-shortcut-notice">התחלת ניקוי מתואם זמינה במסך השואב.</p>}
     {control ? <div className="native-shortcut-actions">{actions.map(kind => <button key={kind} type="button"
       data-tone={kind === 'stop' ? 'danger' : kind === 'dock' ? undefined : 'primary'}
       disabled={!visible || !current || pending.stop || kind !== 'stop' && pending.command} onClick={() => void run(kind)}><Icon name={icons[kind]} />{label[kind]}</button>)}</div>

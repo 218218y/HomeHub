@@ -222,7 +222,8 @@ export class ControlPlane {
       p_request: request ?? null, p_value: value ?? null }, true);
   }
 
-  dreameControlIntent(device: string, run: string, operation: 'enqueue' | 'take' | 'finish', request?: string, value?: string) {
+  dreameControlIntent(device: string, run: string,
+    operation: 'enqueue' | 'take' | 'finish' | 'readback' | 'confirm_readback', request?: string, value?: string) {
     this.#requireDreameHistoryTarget(device);
     return this.#rpc('dreame_control_intent', { p_device: device, p_run: run, p_op: operation,
       p_request: request ?? null, p_value: value ?? null }, true);

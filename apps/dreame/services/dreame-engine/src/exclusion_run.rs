@@ -103,6 +103,7 @@ pub(crate) struct LocalLease {
 
 struct ShortcutCommand {
     input: crate::command_api::CommandRequest,
+    read_only: bool,
     result: oneshot::Sender<Result<commands::Outcome, StatusCode>>,
 }
 
@@ -111,7 +112,7 @@ pub(crate) struct ShortcutControl {
     sender: mpsc::Sender<ShortcutCommand>,
 }
 
-pub(super) async fn request_shortcut_control(app: &Bridge, input: crate::command_api::CommandRequest) -> Result<commands::Outcome, StatusCode> {
+pub(super) async fn request_shortcut_control(app: &Bridge, input: crate::command_api::CommandRequest, read_only: bool) -> Result<commands::Outcome, StatusCode> {
     if input.interrupt || !matches!(input.command, commands::Request::Pause | commands::Request::Resume) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -119,7 +120,7 @@ pub(super) async fn request_shortcut_control(app: &Bridge, input: crate::command
     {
         let control = app.shortcut_control.lock().unwrap();
         let control = control.as_ref().filter(|active| active.device == input.device_id).ok_or(StatusCode::CONFLICT)?;
-        control.sender.try_send(ShortcutCommand { input, result }).map_err(|_| StatusCode::CONFLICT)?;
+        control.sender.try_send(ShortcutCommand { input, read_only, result }).map_err(|_| StatusCode::CONFLICT)?;
     }
     tokio::time::timeout(Duration::from_secs(22), receive).await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
         .map_err(|_| StatusCode::CONFLICT)?
@@ -145,7 +146,7 @@ impl<'a> LiveShortcutStage<'a> {
     }
 
     async fn control(&self, robot: &Robot, stop: &watch::Receiver<u64>, message: ShortcutCommand) {
-        let ShortcutCommand { input, result } = message;
+        let ShortcutCommand { input, read_only, result } = message;
         let now = timestamp();
         let ttl = input.command.ttl().as_millis() as u64;
         let outcome = if input.issued_at > now.saturating_add(3000) || now.saturating_sub(input.issued_at) >= ttl {
@@ -163,6 +164,7 @@ impl<'a> LiveShortcutStage<'a> {
                     Ok(Ok(Ok(observed))) if observed.phase == wanted && observed.scope == Some(self.target.scope()) => {
                         authorize().map(|()| commands::Outcome::Verified).map_err(|_| StatusCode::CONFLICT)
                     }
+                    Ok(_) if read_only => Ok(commands::Outcome::Unknown),
                     Ok(_) => authorized_step(self.app, self.device, robot, input.id, input.command, stop, &authorize).await
                         .map_err(|_| StatusCode::CONFLICT),
                     Err(_) => Err(StatusCode::CONFLICT),
@@ -282,7 +284,7 @@ fn held_access(request: &commands::Request) -> HeldAccess {
         Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
         EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } |
         StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } |
-        CoordinatedPause { .. } | CoordinatedResume { .. } => HeldAccess::Deny,
+        CoordinatedPause { .. } | CoordinatedResume { .. } | CoordinatedStop { .. } => HeldAccess::Deny,
         Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
         Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
         CleanGenius { .. } | CleanGeniusMode { .. } | Setting { .. } | ResetConsumable { .. } => HeldAccess::Allow,
@@ -1340,6 +1342,8 @@ pub(super) struct RemoteControl {
     epoch: u64,
     action: String,
     expires: u64,
+    #[serde(default, rename = "readOnly")]
+    read_only: bool,
 }
 
 pub(super) async fn remote_control(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<RemoteControl>) -> Api<Value> {
@@ -1361,7 +1365,7 @@ pub(super) async fn remote_control(State(app): State<App>, Path((device, floor))
     let issued_at = now.saturating_sub(ttl.saturating_sub(remaining));
     let status = request_shortcut_control(&app, crate::command_api::CommandRequest {
         id: input.request, device_id: device, issued_at, interrupt: false, command,
-    }).await?;
+    }, input.read_only).await?;
     Ok(Json(json!({"status":status})))
 }
 
@@ -1711,6 +1715,8 @@ pub(super) struct SharedRun {
     control_paused: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stop_verified: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stop_unconfirmed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     durable_control: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
