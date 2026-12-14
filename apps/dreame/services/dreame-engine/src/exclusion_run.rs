@@ -1169,6 +1169,69 @@ pub(super) async fn read_coordinated(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ClosedRun {
+    run: Uuid,
+    epoch: u64,
+    stage: usize,
+    state: ClosedRunState,
+    device_proof: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ClosedRunState { Complete, Cancelled }
+
+impl ClosedRun {
+    fn covers(&self, link: &StageLink) -> bool {
+        self.run == link.run && self.epoch >= link.epoch
+            && match self.state {
+                ClosedRunState::Complete => self.stage > link.stage,
+                ClosedRunState::Cancelled => self.stage >= link.stage,
+            }
+    }
+}
+
+/// Clear only the local lock after an authoritative terminal ledger read
+/// and independent physical verification. This endpoint sends no writes.
+pub(super) async fn reconcile_closed_run(
+    State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(closed): Json<ClosedRun>,
+) -> Api<Value> {
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let (robot, epoch) = robot_context(&app)?;
+    if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device)
+        || crate::history_api::device_proof(&robot, closed.run) != closed.device_proof
+    { return Err(StatusCode::CONFLICT); }
+    let Some(record) = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)? else {
+        return Ok(Json(json!({"state": "clear"})));
+    };
+    let Some(link) = record.coordinated.as_ref().filter(|link| record.floor == floor && closed.covers(link)) else {
+        return Err(StatusCode::CONFLICT);
+    };
+    let snapshot = record.snapshot().map_err(|_| StatusCode::CONFLICT)?;
+    let map = current(&robot, floor).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if recovery_position(&map, floor, &snapshot).map_err(|_| StatusCode::BAD_GATEWAY)? != Position::Original {
+        return Ok(Json(json!({"state": "mapConflict"})));
+    }
+    if customized_cleaning(&robot).await.map_err(|_| StatusCode::BAD_GATEWAY)? != snapshot.restore_customized {
+        return Ok(Json(json!({"state": "settingsConflict"})));
+    }
+    if !matches!(tokio::time::timeout(Duration::from_secs(5), commands::recovered_map_observation(&robot)).await, Ok(Ok(_))) {
+        return Ok(Json(json!({"state": "idleUnconfirmed"})));
+    }
+    let live = app.live.read().unwrap();
+    if live.epoch != epoch || live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+    durable_json(&dir(&app.data_dir), &format!("{device}.last.json"),
+        &json!({"phase":"reconciled", "floor":floor.to_string(), "link":link}))
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    fs::remove_file(path(&app.data_dir, device)).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    drop(live);
+    publish_lock(&app, device);
+    app.map_updates.send_modify(|n| *n += 1);
+    Ok(Json(json!({"state": "clear"})))
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RemoteControl {
     request: Uuid,
@@ -1679,6 +1742,23 @@ pub(crate) fn expedite_verified_stop(app: &Bridge, device: Uuid) -> anyhow::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_recovery_proof_must_cover_the_exact_local_attempt() {
+        let link = StageLink { run: Uuid::new_v4(), epoch: 3, stage: 1, permit: Uuid::new_v4() };
+        let mut proof = ClosedRun { run: link.run, epoch: 3, stage: 1, state: ClosedRunState::Complete, device_proof: String::new() };
+        assert!(!proof.covers(&link));
+        proof.stage = 2;
+        assert!(proof.covers(&link));
+        proof.epoch = 2;
+        assert!(!proof.covers(&link));
+        proof.epoch = 4;
+        proof.state = ClosedRunState::Cancelled;
+        proof.stage = 1;
+        assert!(proof.covers(&link));
+        proof.run = Uuid::new_v4();
+        assert!(!proof.covers(&link));
+    }
 
     #[test]
     fn a_regular_room_plan_preserves_both_native_pass_counts_without_an_exclusion() {
