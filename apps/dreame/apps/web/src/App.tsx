@@ -194,6 +194,8 @@ export function App() {
   const durableControl = sharedRun?.durableControl === true && sharedRun.state !== 'cancel_review';
   const intent = sharedRun?.controlIntent;
   const controlPending = intent && (intent.status === 'pending' || intent.status === 'applying' || intent.status === 'unknown');
+  const sharedRunNotice = sharedRun && (notice === 'coordinatedControlAccepted' || notice === 'coordinatedControlConfirmed' ||
+    notice === 'coordinatedStopAccepted') ? notice : undefined;
   const shortcutCanPause = exclusionBusy && sharedRun?.state !== 'cancel_review' &&
     (durableControl || snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
       sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
@@ -666,6 +668,7 @@ export function App() {
             sharedRun.state === 'ready' ? 'coordinatedQueued' : 'coordinatedExecuting')} · {sharedRun.stage + 1}/{sharedRun.total}
           {coordinationFresh && controlPending && <div>{t(intent.status === 'unknown' ? 'coordinatedControlUnconfirmed' :
             intent.action === 'pause' ? 'coordinatedPausePending' : 'coordinatedResumePending')}</div>}
+          {sharedRunNotice && <div>{t(sharedRunNotice)}</div>}
         </div>}
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
@@ -901,7 +904,7 @@ export function App() {
         disabled={confirmation.kind === 'scope' ? !scopeConfirmationAllowed : confirmation.interrupt ? disabled : stopPending}
         close={() => setConfirmation(undefined)} confirm={() => void confirmWork()}/>}
       <NoticeStack className="dreame-notices">
-        <FloatingNotice message={notice ? t(notice) : undefined}
+        <FloatingNotice message={notice && !sharedRunNotice ? t(notice) : undefined}
           kind={notice === 'verified' ? 'success' : notice && transientNotices.has(notice) ? 'info' : 'warning'}
           ackLabel={t('acknowledgeNotice')} closeLabel={t('close')}
           action={!demo && notice && ['accepted', 'submitted', 'unknownReceipt', 'stopUnconfirmed', 'partial', 'settingsChanged', 'scheduleBlocked'].includes(notice)
