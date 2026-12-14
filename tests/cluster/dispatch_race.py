@@ -312,6 +312,23 @@ def dreame_control_race():
         WHERE run_id='{run_id}' AND station_cleaning_end='{event}' AND observed_end IS NULL AND station_verified_at IS NULL;""") == "1"
     print("Station verification racing a committed Stop cannot unlock the next stage.")
 
+    psql(f"UPDATE homehub_private.dreame_lan_runs SET state='cancelled' WHERE run_id='{run_id}';")
+    run_id = uuid4()
+    presence = f"SELECT public.homehub_dreame_history_run_v2({scope},null,'presence',null,null,null,null,null,null,'regular-plan-map-hold-v1','{engine}',null);"
+    prepare_hold = history("prepare_hold", f"null,null,1,'{envelope}','{executor[1]}',null,null,null,null")
+    claim_hold = history("claim", f"1,1,null,null,null,null,null,'{engine}',null")
+    begin_hold = history("begin", f"2,2,null,null,null,null,null,'{engine}',null")
+    output = psql(f"BEGIN; {auth(executor)} {presence} {prepare_hold} {claim_hold} {begin_hold} COMMIT;")
+    permit = json.loads(output.splitlines()[-1])["permit"]
+    checkpoint = history("checkpoint", f"2,3,null,null,null,'{permit}',null,'{engine}','{envelope}'")
+    confirm = history("confirm_hold", f"2,3,null,null,null,'{permit}',null,'{engine}',null")
+    psql(f"BEGIN; {auth(executor)} {checkpoint} {confirm} COMMIT;")
+    remove = f"{auth(controller)} SELECT public.homehub_dreame_control_intent({scope},'{run_id}','{uuid4()}','enqueue','remove_hold');"
+    native = f"{auth(backup)} SELECT public.homehub_dreame_admit_manual({scope},'{uuid4()}','start');"
+    first, second, error = control_pair(remove, native)
+    assert json.loads(first) == "accepted" and json.loads(second)["reason"] == "mapRestorePending" and not error, (first, second, error)
+    print("Temporary-map removal prevents a competing native Start from obtaining authority.")
+
 
 if __name__ == "__main__":
     run()

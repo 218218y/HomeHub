@@ -89,7 +89,7 @@ export function App() {
   const [demo, setDemo] = useState(() => shortcut ? false : initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
-  const { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice } = useDreameSession();
+  const { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession } = useDreameSession();
   const [page, setPage] = useState<Page>('control');
   const [driveHost, setDriveHost] = useState<HTMLDivElement | null>(null);
   const [supervised, setSupervised] = useState<boolean>();
@@ -199,8 +199,11 @@ export function App() {
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
   const sharedRun = !demo && snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
   const mapHold = sharedRun?.mapHold;
-  const coordinationFresh = snapshot.coordinationUpdatedAt !== undefined && Math.abs(clock - snapshot.coordinationUpdatedAt) < 16_000;
-  const exclusionBusy = !demo && (snapshot.exclusionBusy === true || Boolean(sharedRun));
+  const coordinationFresh = snapshot.coordinationUnknown !== true && snapshot.coordinationUpdatedAt !== undefined &&
+    Math.abs(clock - snapshot.coordinationUpdatedAt) < 16_000;
+  const heldNative = coordinationFresh && mapHold === 'held' && sharedRun?.nativeHoldControl === true;
+  const heldNativeStop = sharedRun?.nativeHoldControl === true && sharedRun.mapHeld === true;
+  const exclusionBusy = !demo && !heldNative && (snapshot.exclusionBusy === true || Boolean(sharedRun));
   const durableControl = !mapHold && sharedRun?.durableControl === true && sharedRun.state !== 'cancel_review';
   const intent = sharedRun?.controlIntent;
   const controlPending = intent && (intent.status === 'pending' || intent.status === 'applying' || intent.status === 'unknown');
@@ -348,15 +351,18 @@ export function App() {
     } catch { setNotice('unavailable'); }
   }
   function bindStop(data: Command): Command {
-    return data.kind === 'stop' && sharedRun ? { kind: 'coordinatedStop', run: sharedRun.id } : data;
+    return data.kind === 'stop' && sharedRun && !mapHold ? { kind: 'coordinatedStop', run: sharedRun.id } : data;
   }
   async function command(request: Command, interrupt = false): Promise<Receipt | undefined> {
     const data = bindStop(request);
     const stop = data.kind === 'stop' || data.kind === 'coordinatedStop';
+    const remove = data.kind === 'removeMapHold';
     const shortcutControl = shortcutCanPause && !interrupt && (data.kind === 'pause' || data.kind === 'resume' ||
       data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume');
+    const independentStationStop = data.kind === 'stopDry' && !interrupt;
     const flight = commandFlights.current.get(view) ?? { pending: false, stopping: false };
-    if (!(stop ? canStop : canControl && (!exclusionBusy || shortcutControl)) || flight.stopping || (flight.pending && !stop)) return;
+    if (!(stop || remove ? canStop : canControl && (!exclusionBusy || shortcutControl || independentStationStop)) ||
+        flight.stopping || (flight.pending && !stop)) return;
     setNotice(stop ? 'stopRequested' : undefined);
     const id = crypto.randomUUID();
     if (demo) {
@@ -371,10 +377,11 @@ export function App() {
     refreshCommands(value => value + 1);
     const sequence = ++noticeSequence.current;
     const show = (receipt: Receipt) => {
+      if (receipt.status === 'runChanged') refreshSession();
       const runControl = data.kind === 'coordinatedPause' || data.kind === 'coordinatedResume';
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
         data.kind === 'coordinatedShortcut' && data.mapOnly && receipt.status === 'submitted' ? 'mapHoldApplying' :
-        stop && mapHold && receipt.status === 'accepted' ? 'mapHoldRemoving' :
+        (remove || data.kind === 'coordinatedStop' && mapHold) && receipt.status === 'accepted' ? 'mapHoldRemoving' :
         (data.kind === 'coordinatedClean' || data.kind === 'coordinatedShortcut') && receipt.status === 'submitted' ? 'coordinatedQueued' :
         runControl && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
         runControl && receipt.status === 'verified' ? 'coordinatedControlConfirmed' :
@@ -430,7 +437,7 @@ export function App() {
     }
   }
   async function saveMapEdit(edit: MapEdit): Promise<Receipt | undefined> {
-    if (!map || !mapCurrent || !onActiveMap || !inactive || !canControl || exclusionBusy || pending || mapIsStale) return;
+    if (!map || !mapCurrent || !onActiveMap || !inactive || !canControl || exclusionBusy || mapHold || pending || mapIsStale) return;
     if (demo) {
       setDemoGeometry(current => ({ ...current, [mapId]: editDemoMap(current[mapId], edit) }));
       setNotice('editSaved');
@@ -440,7 +447,7 @@ export function App() {
   }
 
   function selectScope(value: Scope) { setScope(value); setZones([]); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
-  const jobAction = mapHold || sharedRun?.state === 'cancel_review' ? undefined :
+  const jobAction = (mapHold ? !heldNative : sharedRun?.state === 'cancel_review') ? undefined :
     durableControl && controlPending ? intent.action === 'pause' ? 'resume' : 'pause' :
     phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' :
     (durableControl || sharedRun?.state === 'ready') && sharedRun ?
@@ -490,7 +497,7 @@ export function App() {
   }) : undefined;
   const armed = !demo && snapshot.coordinationArmed === true;
   const useCoordination = armed && independent && !directPassCommand;
-  const coordinatedCommand: Command | undefined = useCoordination && snapshot.mode && mapId && revision &&
+  const coordinatedCommand: Command | undefined = useCoordination && !mapHold && snapshot.mode && mapId && revision &&
     snapshot.coordinatedPlansAvailable === true && snapshot.coordinatedPlansReady === true &&
     coordinationFresh && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
     ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
@@ -501,7 +508,8 @@ export function App() {
     independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
   const disabled = pending || stopping || exclusionBusy || !canControl;
   const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
-  const settingsDisabled = disabled || (!inactive && !canCancel);
+  const settingsDisabled = disabled || Boolean(mapHold) || (!inactive && !canCancel);
+  const cleaningLevelsDisabled = disabled || (mapHold ? !inactive : !inactive && !canCancel);
   const stopPending = !canStop || stopping;
   const scopeNeedsStop = scopeLocked || (demo && Boolean(jobAction));
   const scopeChangeAvailable = !disabled && canCancel && canStop;
@@ -524,7 +532,7 @@ export function App() {
     if (confirmation.kind === 'command') {
       if (confirmation.interrupt ? disabled : stopPending) return;
       setConfirmation(undefined);
-      if (confirmation.data.kind === 'stop' && sharedRun) { setNotice('runChanged'); return; }
+      if (confirmation.data.kind === 'stop' && sharedRun && !heldNativeStop) { setNotice('runChanged'); return; }
       await command(confirmation.data, confirmation.interrupt);
       return;
     }
@@ -549,24 +557,26 @@ export function App() {
   const recorded = demo ? demoHistory : history?.deviceId === deviceId ? history?.records : undefined;
   const directStation = snapshot.station;
   const stationAfterCancel: StationAction[] = (snapshot.stationAfterCancel ?? []).filter(action => action === 'dry' && !directStation.includes('stopDry'));
-  const stationActions = [...new Set([...directStation, ...stationAfterCancel])].map(action => {
+  const stationActions = [...new Set([...directStation, ...stationAfterCancel])]
+    .filter(action => !mapHold || action === 'stopDry' || action === 'stopWash' && heldNative).map(action => {
     const label = action === 'wash' && snapshot.stationStatus === 'stationPaused' ? 'resumeWash'
       : (phase === 'cleaning' || phase === 'paused') && action === 'wash' ? 'washDuringJob'
       : (phase === 'cleaning' || phase === 'paused') && action === 'empty' ? 'emptyDuringJob' : action;
     const Icon = action === 'empty' || action === 'dry' ? Wind : action === 'stopDry' ? Square : action === 'stopWash' ? Pause : Waves;
     const activeAction = directStation.includes(action) && (action === 'stopDry' || action === 'stopWash' || label === 'resumeWash');
-    return <button type="button" key={action} className="secondary-button" data-active-action={activeAction || undefined} disabled={disabled}
+    return <button type="button" key={action} className="secondary-button" data-active-action={activeAction || undefined} disabled={mapHold && action === 'stopDry' ? !canControl || pending || stopping : disabled}
       onClick={() => requestChange({ kind: action }, !directStation.includes(action))}><Icon size={15} aria-hidden="true"/>{t(label)}</button>;
   });
-  const canReplaceJob = !scopeLocked && canCancel && Boolean(jobAction);
+  const canReplaceJob = !mapHold && !scopeLocked && canCancel && Boolean(jobAction);
   const dashboardExtras = (stationActions.length > 0 || canReplaceJob) && <div className="dashboard-station"
     role="group" aria-label={t('station')}>
     {stationActions}
     {canReplaceJob && <button type="button" className="secondary-button" disabled={disabled || independent || !readyScope}
       onClick={startNew}><Play size={15} aria-hidden="true"/>{t('startNew')}</button>}
   </div>;
-  const cancelButton = !mapHold && (exclusionBusy || canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
-    disabled={stopPending} onClick={() => requestChange({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>;
+  const cancelButton = (mapHold ? heldNativeStop && canCancel : exclusionBusy || canCancel ||
+    (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
+    disabled={stopPending} onClick={() => requestChange({ kind: 'stop' })}><Square size={16}/>{t(mapHold ? 'stopNativeCleaning' : 'cancelWork')}</button>;
   const scopeStatus = phase === 'stationBusy' && snapshot.stationStatus && snapshot.stationStatus !== 'stationIdle'
     ? t(snapshot.stationStatus as TextKey) : t(phase);
   const statusAction = jobAction ?? (directStation.includes('stopDry') ? 'stopDry' : directStation.includes('stopWash') ? 'stopWash' :
@@ -653,7 +663,7 @@ export function App() {
                 <button className="primary-button" disabled={jobAction ? jobDisabled : disabled || !inactive || !canStart}
                   onClick={jobAction ? () => void controlJob(jobAction) : startNew}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
         <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
-        {!mapHold && (exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
+        {(mapHold ? heldNativeStop && canCancel : exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t(mapHold ? 'stopNativeCleaning' : 'cancelWork')}</button>}
       </div>
     </ShortcutCard>;
   }
@@ -687,11 +697,14 @@ export function App() {
       <div className="content" data-page={page}>
         {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && mapHold && <div className="map-warning" data-note="true">
-          <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : mapHold === 'held' ? 'mapHoldHeld' :
+          <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
             mapHold === 'removing' ? 'mapHoldRemoving' : mapHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying')}</p>
           {mapHold !== 'removing' && <button type="button" className="secondary-button" disabled={stopPending || !canStop}
-            onClick={() => void command({ kind: 'coordinatedStop', run: sharedRun.id })}>{t('planManualRemove')}</button>}
+            onClick={() => void command({ kind: sharedRun.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: sharedRun.id })}>{t('planManualRemove')}</button>}
         </div>}
+        {!sharedRun && snapshot.coordinationArmed && snapshot.coordinationUnknown &&
+          <div className="map-warning" data-note="true"><span role="status">{t('coordinationUnknown')}</span>
+            <button type="button" className="text-button" onClick={refreshSession}>{t('retry')}</button></div>}
         {sharedRun && !mapHold && <div className="map-warning" data-note="true" role="status">
           {t(!coordinationFresh ? 'coordinatedStatusStale' :
             sharedRun.state === 'cancel_review' ? sharedRun.stopVerified ? 'coordinatedStopVerified' :
@@ -730,7 +743,8 @@ export function App() {
               </div>}
               connect={(!realState.device || demo || needsLogin) && <button className="secondary-button connect-button" onClick={openConnection}>
                 <LogIn size={15}/>{t(connectionAction)}</button>}
-              canEdit={!!map && mapCurrent && onActiveMap && canControl && !exclusionBusy && !mapIsStale && !scopeLocked} canSave={mapCurrent && inactive && !disabled && !mapIsStale} saveEdit={saveMapEdit}/>
+              canEdit={!!map && mapCurrent && onActiveMap && canControl && !exclusionBusy && !mapHold && !mapIsStale && !scopeLocked}
+              canSave={mapCurrent && inactive && !settingsDisabled && !mapIsStale} saveEdit={saveMapEdit}/>
             {!collapsed && <DashboardResize width={controlsWidth} change={setControlsWidth} t={t}/>}
             {collapsed ? <div className="panel compact-controls">
               <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
@@ -768,7 +782,7 @@ export function App() {
                     </button>
                     {!demo && scope === 'rooms' && map && deviceId && mapCurrent &&
                       <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
-                        disabled={disabled || !inactive} selected={rooms} save={saveMapEdit} t={t}/>}
+                        disabled={disabled || !inactive || Boolean(mapHold)} selected={rooms} save={saveMapEdit} t={t}/>}
                   </div>}
                   {!scopeLocked && !independent && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
                     <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
@@ -781,19 +795,19 @@ export function App() {
                   {!demo && deviceId && onActiveMap && map && csrf &&
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
-                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled} canStop={canStop && !stopping}
+                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
                       canCoordinate={coordinationFresh && snapshot.coordinatedPlansReady === true}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
-                    canStart={inactive && !disabled} run={data => command(data)} t={t}/>}
+                    canStart={inactive && !disabled && !mapHold} run={data => command(data)} t={t}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">
                       {snapshot.modes.length ? snapshot.modes.map(value => {
                         const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
-                        return <button key={value} disabled={settingsDisabled} aria-pressed={!geniusActive && snapshot.mode === value}
+                        return <button key={value} disabled={cleaningLevelsDisabled} aria-pressed={!geniusActive && snapshot.mode === value}
                           onClick={() => { if (geniusActive || snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}>
                           <Icon size={15} aria-hidden="true"/>{t(value)}
                         </button>;
@@ -819,7 +833,7 @@ export function App() {
                       <div className="segments" role="group" aria-label={t('cleanGenius')}>
                         {geniusOptions.map(([value, label, Icon]) => {
                           const pressed = genius.level === value;
-                          return <button type="button" key={value} disabled={disabled || !inactive} aria-pressed={pressed}
+                          return <button type="button" key={value} disabled={settingsDisabled || !inactive} aria-pressed={pressed}
                             onClick={() => { if (!pressed) void command({ kind: 'cleanGenius', value }); }}>
                             <Icon size={15} aria-hidden="true"/>{t(label)}
                           </button>;
@@ -828,17 +842,17 @@ export function App() {
                     </div>
                     {geniusActive && genius.mode && <label className="setting-line">
                       <span>{t('geniusSequence')}</span>
-                      <span className="small-select"><select value={genius.mode} disabled={disabled || !inactive}
+                      <span className="small-select"><select value={genius.mode} disabled={settingsDisabled || !inactive}
                         onChange={event => void command({ kind: 'cleanGeniusMode', value: event.target.value as 'both' | 'sweepThenMop' })}>
                         <option value="both">{t('both')}</option><option value="sweepThenMop">{t('sweepThenMop')}</option>
                       </select></span>
                     </label>}
                   </>}
                   {geniusActive ? <p className="info-copy" role="status">{t('geniusManualLevels')}</p> : <>
-                    <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled} change={requestChange} t={t}/>
+                    <CleaningLevels key={deviceId} snapshot={snapshot} disabled={cleaningLevelsDisabled} change={requestChange} t={t}/>
                     <div className="route-group"><h3>{t(snapshot.mode === 'sweep' ? 'sweepRoute' : 'route')}</h3><p>{t(snapshot.mode === 'sweep' ? 'sweepRouteNote' : 'routeNote')}</p>
                       {snapshot.routes.length ? <div className="route-choices" role="group" aria-label={t(snapshot.mode === 'sweep' ? 'sweepRoute' : 'route')}>
-                        {snapshot.routes.map(value => <button type="button" key={value} disabled={settingsDisabled}
+                        {snapshot.routes.map(value => <button type="button" key={value} disabled={cleaningLevelsDisabled}
                           aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
                           <RouteIcon value={value}/>{t(value)}
                         </button>)}
@@ -861,7 +875,7 @@ export function App() {
               {!stationActions.length && !cancelButton && <p>{t('noStation')}</p>}
               {snapshot.autoEmptyFrequency != null && <label className="setting-line station-frequency">
                 <span>{t('emptyFrequency')}</span>
-                <span className="small-select"><select value={snapshot.autoEmptyFrequency} disabled={disabled || !inactive}
+                <span className="small-select"><select value={snapshot.autoEmptyFrequency} disabled={settingsDisabled || !inactive}
                   onChange={event => void command({ kind: 'setting', setting: { kind: 'autoEmptyFrequency', value: Number(event.target.value) } })}>
                   {snapshot.autoEmptyFrequency === 0 && <option value="0" disabled>—</option>}
                   {Array.from({ length: 10 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
@@ -871,7 +885,7 @@ export function App() {
                 {t('stationSettingAged')}
               </p>}
             </section>
-            <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={disabled} idle={inactive}
+            <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={settingsDisabled} idle={inactive}
               reset={id => command({ kind: 'resetConsumable', id })} t={t}/>
           </div>}
           {page === 'history' && <CleaningHistory key={snapshot.device?.id ?? 'none'} records={recorded}
@@ -886,10 +900,10 @@ export function App() {
             load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
           {page === 'settings' && <div className="settings-page">
             <div className="voice-settings-column">
-            <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={disabled} idle={inactive} t={t}
+            <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive} t={t}
               save={setting => command({ kind: 'setting', setting })}/>
             {!demo && snapshot.device && csrf && <VoiceSettings key={snapshot.device.id} device={snapshot.device.id}
-              model={snapshot.device.model} csrf={csrf} disabled={disabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>}
+              model={snapshot.device.model} csrf={csrf} disabled={settingsDisabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>}
             </div>
             <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2>

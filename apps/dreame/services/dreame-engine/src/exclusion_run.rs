@@ -324,7 +324,7 @@ fn held_access(request: &commands::Request) -> HeldAccess {
         Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
         EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } |
         StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } | CoordinatedShortcut { .. } |
-        CoordinatedPause { .. } | CoordinatedResume { .. } | CoordinatedStop { .. } => HeldAccess::Deny,
+        CoordinatedPause { .. } | CoordinatedResume { .. } | CoordinatedStop { .. } | RemoveMapHold { .. } => HeldAccess::Deny,
         Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
         Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
         CleanGenius { .. } | CleanGeniusMode { .. } | Setting { .. } | ResetConsumable { .. } => HeldAccess::Allow,
@@ -333,6 +333,7 @@ fn held_access(request: &commands::Request) -> HeldAccess {
 pub(crate) async fn authorize_command(data: &FsPath, device: Uuid, robot: &Robot, request: &commands::Request) -> anyhow::Result<()> {
     if !blocked(data, device) { return Ok(()); }
     let record = load(data, device)?.ok_or_else(|| anyhow::anyhow!("missing recovery record"))?;
+    if record.map_only && matches!(request, commands::Request::StopDry) { return Ok(()); }
     anyhow::ensure!(record.phase == "held" && !record.map_only, "coordinated transaction owns the command gate");
     match held_access(request) {
         HeldAccess::Allow => Ok(()),
@@ -355,6 +356,43 @@ pub(crate) fn controls_locked(data: &FsPath, device: Uuid) -> bool {
         Ok(None) => false,
         Ok(Some(record)) => record.phase != "held" || record.map_only,
         Err(_) => true,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct HoldAuthority {
+    snapshot: RecoverySnapshot,
+    device_proof: String,
+}
+
+pub(super) async fn authorize_held_native(
+    data: &FsPath, device: Uuid, robot: &Robot, request: &commands::Request, interrupt: bool, hold: &HoldAuthority,
+) -> anyhow::Result<()> {
+    use commands::Request::*;
+    let snapshot = &hold.snapshot;
+    anyhow::ensure!(!interrupt && snapshot.schema == 1 && snapshot.map_only && snapshot.added.is_some() &&
+        snapshot.link.stage == 0 && crate::history_api::device_proof(robot, snapshot.link.run) == hold.device_proof,
+        "held restriction authority does not match the device");
+    if let Some(local) = load(data, device)? {
+        anyhow::ensure!(local.map_only && local.coordinated.as_ref() == Some(&snapshot.link),
+            "another local recovery owns the robot");
+    }
+    match request {
+        Stop | Pause | StopWash | Mode { .. } | Suction { .. } | Water { .. } | Wetness { .. } | Route { .. } => Ok(()),
+        Start | Resume | Rooms { .. } | Zone { .. } | Dock => {
+            let floor = snapshot.floor.parse::<i64>()?;
+            if let Rooms { map_id, .. } | Zone { map_id, .. } = request {
+                anyhow::ensure!(map_id.0 == floor, "held restriction belongs to another floor");
+            }
+            let map = current(robot, floor).await?;
+            // An ordinary cleaning pass can refresh the occupancy grid. The
+            // active floor and exact restriction group remain the authority.
+            anyhow::ensure!(recovery_position(&map, floor, snapshot)? == Position::Temporary,
+                "temporary restriction is no longer verified");
+            Ok(())
+        }
+        _ => anyhow::bail!("command would conflict with shared restriction ownership"),
     }
 }
 fn publish_lock(app: &Bridge, device: Uuid) {
@@ -1317,6 +1355,7 @@ pub(super) async fn disarm_coordinated(State(app): State<App>, Path(device): Pat
         live.snapshot["coordinatedPlansAvailable"] = Value::Null;
         live.snapshot["coordinatedPlansReady"] = Value::Null;
         live.snapshot["mapHoldReady"] = Value::Null;
+        live.snapshot["coordinationUnknown"] = Value::Null;
         live.snapshot["coordinationUpdatedAt"] = Value::Null;
     });
     Ok(Json(json!({"armed": false})))
@@ -1920,6 +1959,10 @@ pub(super) struct SharedRun {
     control_intent: Option<ControlIntent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map_hold: Option<MapHoldState>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_hold_control: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    map_held: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1942,19 +1985,33 @@ enum ControlStatus { Pending, Applying, Verified, Unknown, Cancelled }
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RunProjection {
     run: Option<SharedRun>,
+    #[serde(default)]
     regular_plans_available: bool,
     #[serde(default)]
     regular_plans_ready: bool,
     #[serde(default)]
     map_hold_ready: bool,
+    #[serde(default)]
+    unavailable: bool,
 }
 
 pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>, Json(view): Json<RunProjection>) -> Result<StatusCode, StatusCode> {
-    let RunProjection { run, regular_plans_available, regular_plans_ready, map_hold_ready } = view;
+    let RunProjection { run, regular_plans_available, regular_plans_ready, map_hold_ready, unavailable } = view;
     if !coordination_bound(&app.data_dir, device) || run.as_ref().is_some_and(|run| run.id.is_nil() ||
         !(1..=8).contains(&run.total) || run.stage >= run.total ||
         !matches!(run.state.as_str(), "ready" | "dispatching" | "review" | "cancel_review")) {
         return Err(StatusCode::CONFLICT);
+    }
+    if unavailable {
+        let epoch = {
+            let live = app.live.read().unwrap();
+            if live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+            if live.snapshot["coordinationUnknown"] == true { return Ok(StatusCode::NO_CONTENT); }
+            live.epoch
+        };
+        return if app.update(epoch, |live| { live.snapshot["coordinationUnknown"] = json!(true); }) {
+            Ok(StatusCode::NO_CONTENT)
+        } else { Err(StatusCode::CONFLICT) };
     }
     let snapshot = json!(run);
     let updated_at = timestamp();
@@ -1962,6 +2019,7 @@ pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>
         let live = app.live.read().unwrap();
         if live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
         if live.snapshot["sharedRun"] == snapshot && live.snapshot["coordinatedPlansAvailable"] == regular_plans_available
+            && live.snapshot["coordinationUnknown"] != true
             && live.snapshot["coordinatedPlansReady"] == regular_plans_ready
             && live.snapshot["mapHoldReady"] == map_hold_ready
             && live.snapshot["coordinationUpdatedAt"].as_u64().is_some_and(|previous|
@@ -1976,6 +2034,7 @@ pub(super) async fn project_run(State(app): State<App>, Path(device): Path<Uuid>
         live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
         live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
         live.snapshot["mapHoldReady"] = json!(map_hold_ready);
+        live.snapshot["coordinationUnknown"] = json!(false);
         live.snapshot["coordinationUpdatedAt"] = json!(updated_at);
     }) { return Err(StatusCode::CONFLICT); }
     Ok(StatusCode::NO_CONTENT)

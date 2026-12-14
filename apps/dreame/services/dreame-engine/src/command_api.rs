@@ -82,7 +82,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         return Err(StatusCode::FORBIDDEN.into());
     }
     if let commands::Request::CoordinatedPause { run } | commands::Request::CoordinatedResume { run } |
-        commands::Request::CoordinatedStop { run } = &input.command {
+        commands::Request::CoordinatedStop { run } | commands::Request::RemoveMapHold { run } = &input.command {
         if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id) || input.interrupt || run.is_nil() ||
             app.live.read().unwrap().selected_device() != Some(input.device_id) {
             return Err(StatusCode::CONFLICT.into());
@@ -168,7 +168,8 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         let action = (!input.interrupt).then_some(input.command.kind())
             .filter(|kind| matches!(*kind, "pause" | "resume" | "stop"));
         let budget = command_budget(&input)?.min(Duration::from_secs(if action == Some("stop") { 8 } else { 5 }));
-        let decision = app.manual_control.request(&app, request_epoch, input.device_id, input.id, action, budget)
+        let command = if input.interrupt { "interrupt" } else { input.command.kind() };
+        let decision = app.manual_control.request(&app, request_epoch, input.device_id, input.id, action, command, budget)
             .await.map_err(|status| IssueError(status, match status {
                 StatusCode::SERVICE_UNAVAILABLE => Some("coordinationUnknown"),
                 StatusCode::CONFLICT => Some("admissionBusy"),
@@ -177,7 +178,18 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         match decision {
             crate::manual_control::DecisionResult::Manual(permit) => Some(permit),
             crate::manual_control::DecisionResult::Controlled(status) => return Ok(Json(Receipt { id: input.id, status })),
-            crate::manual_control::DecisionResult::Denied => return Err(IssueError(StatusCode::CONFLICT, Some("activeRunConflict"))),
+            crate::manual_control::DecisionResult::Denied(reason) => {
+                use crate::manual_control::Denial::*;
+                let (status, reason) = match reason.unwrap_or(ActiveRunConflict) {
+                    AdmissionBusy => (StatusCode::CONFLICT, "admissionBusy"),
+                    ActiveRunConflict => (StatusCode::CONFLICT, "activeRunConflict"),
+                    MapRestorePending => (StatusCode::CONFLICT, "mapRestorePending"),
+                    MapHoldConflict => (StatusCode::CONFLICT, "mapHoldConflict"),
+                    RequestExpired => (StatusCode::REQUEST_TIMEOUT, "requestExpired"),
+                    CoordinationUnknown => (StatusCode::SERVICE_UNAVAILABLE, "coordinationUnknown"),
+                };
+                return Err(IssueError(status, Some(reason)));
+            }
         }
     } else { None };
     let guard = Arc::clone(&app);
@@ -190,7 +202,9 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(Into::into)
+    .map_err(|status| if status == StatusCode::PRECONDITION_FAILED {
+        IssueError(StatusCode::CONFLICT, Some("mapHoldConflict"))
+    } else { status.into() })
 }
 
 fn prior_submission(device: Uuid, id: Uuid, payload_proof: &str, entry: journal::Entry) -> Api<Receipt> {
@@ -477,9 +491,15 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
             live.epoch,
         )
     };
-    if !stop {
+    if let Some(hold) = permit.and_then(|permit| permit.hold.as_ref()) {
+        tokio::time::timeout_at(deadline,
+            crate::exclusion_run::authorize_held_native(&app.data_dir, input.device_id, &robot, &input.command, input.interrupt, hold))
+            .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PRECONDITION_FAILED)?;
+    } else if !stop {
         tokio::time::timeout_at(deadline, crate::exclusion_run::authorize_command(&app.data_dir, input.device_id, &robot, &input.command))
             .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::CONFLICT)?;
+    }
+    if !stop {
         // Map readback can take time. Do not dispatch a now-expired command
         // or a command overtaken by Stop/device selection during verification.
         if tokio::time::Instant::now() >= deadline { return Err(StatusCode::REQUEST_TIMEOUT); }

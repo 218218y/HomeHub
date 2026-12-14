@@ -26,7 +26,9 @@ export function useDreameSession() {
   const [streamLost, setStreamLost] = useState(false);
   const scopedView = useRef<Snapshot | null>(null);
   const subscribe = useRef<(snapshot: Snapshot) => void>(() => {});
+  const refreshLink = useRef<() => void>(() => {});
   const viewRevision = useRef(0);
+  const refreshSession = useCallback(() => refreshLink.current(), []);
 
   const applySession = useCallback((session: Bootstrap) => {
     setCsrf(session.csrf);
@@ -59,6 +61,7 @@ export function useDreameSession() {
     let stream: EventSource | undefined;
     let retry: number | undefined;
     let watchdog: number | undefined;
+    let connectionAttempt = 0;
     function reconnect() {
       if (controller.signal.aborted) return;
       setStreamLost(true);
@@ -105,9 +108,11 @@ export function useDreameSession() {
     subscribe.current = openStream;
     async function attach() {
       const revision = viewRevision.current;
+      const attempt = ++connectionAttempt;
+      const current = () => !controller.signal.aborted && revision === viewRevision.current && attempt === connectionAttempt;
       try {
         const body = await read('/session', decodeBootstrap, 'GET', undefined, undefined, controller.signal);
-        if (controller.signal.aborted || revision !== viewRevision.current) return;
+        if (!current()) return;
         const preferred = scopedView.current?.device?.id ?? getTabDevice();
         let snapshot = body.snapshot;
         if (body.deviceRouting && preferred && preferred !== snapshot.device?.id &&
@@ -115,22 +120,30 @@ export function useDreameSession() {
           snapshot = await read('/device', decodeSnapshot, 'POST', { id: preferred, viewOnly: true }, body.csrf, controller.signal);
           if (snapshot.device?.id !== preferred || !snapshot.runtimeGeneration) throw new Error('invalid robot view');
         }
-        if (controller.signal.aborted || revision !== viewRevision.current) return;
+        if (!current()) return;
         applySession({ ...body, snapshot });
         scopedView.current = snapshot.device && snapshot.runtimeGeneration ? snapshot : null;
         if (body.deviceRouting) rememberTabDevice(snapshot.device?.id);
         openStream(snapshot);
       } catch {
-        if (controller.signal.aborted || revision !== viewRevision.current) return;
+        if (!current()) return;
         setAvailable(false);
         retry = window.setTimeout(() => void attach(), 5000);
       }
     }
+    function refresh() {
+      window.clearTimeout(retry);
+      void attach();
+    }
+    refreshLink.current = refresh;
+    window.addEventListener('online', refresh);
     void attach();
     return () => {
       subscribe.current = () => {};
+      refreshLink.current = () => {};
+      window.removeEventListener('online', refresh);
       controller.abort(); stream?.close(); window.clearTimeout(retry); window.clearTimeout(watchdog);
     };
   }, [applySession, showDevice]);
-  return { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice };
+  return { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession };
 }

@@ -2,7 +2,7 @@ use crate::{Api, App, commands::Outcome, journal, timestamp};
 use axum::{Json, extract::{Path, State}, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{sync::{Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+use std::{collections::VecDeque, sync::{Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 use tokio::sync::{Notify, oneshot};
 use uuid::Uuid;
 
@@ -11,9 +11,9 @@ pub(super) struct ManualControl(Mutex<PendingCommands>, Notify);
 
 #[derive(Default)]
 struct PendingCommands {
-    ordinary: Option<Pending>,
+    ordinary: VecDeque<Pending>,
     stop: Option<Pending>,
-    completed: Option<Completed>,
+    completed: VecDeque<Completed>,
     outbox_device: Option<Uuid>,
     outbox: Vec<Uuid>,
 }
@@ -40,7 +40,7 @@ impl Pending {
         let outcome = match self.action {
             Some("submit" | "pause" | "resume") => DecisionResult::Controlled(Outcome::Unknown),
             Some("stop") => DecisionResult::Controlled(Outcome::StopUnconfirmed),
-            _ => DecisionResult::Denied,
+            _ => DecisionResult::Denied(None),
         };
         let _ = self.reply.send(outcome);
     }
@@ -52,14 +52,14 @@ impl PendingCommands {
             return Err(StatusCode::CONFLICT);
         }
         if item.action == Some("stop") {
-            if let Some(superseded) = self.ordinary.take() {
-                superseded.cancel();
-            }
+            self.ordinary.drain(..).for_each(Pending::cancel);
             self.stop = Some(item);
-        } else if self.ordinary.as_ref().is_some_and(Pending::live) {
-            return Err(StatusCode::CONFLICT);
         } else {
-            self.ordinary = Some(item);
+            self.ordinary.retain(Pending::live);
+            if self.ordinary.len() >= 4 || self.ordinary.iter().any(|pending| pending.request == item.request) {
+                return Err(StatusCode::CONFLICT);
+            }
+            self.ordinary.push_back(item);
         }
         Ok(())
     }
@@ -76,7 +76,7 @@ impl PendingCommands {
         for id in &self.outbox {
             if let Some(entry) = journal.get(*id)?.filter(|entry| entry.device_id == device && queued_run_control(entry, now)) {
                 retained.push(*id);
-                let key = (entry.kind.as_deref() != Some("coordinatedStop"), entry.issued_at, *id);
+                let key = (!matches!(entry.kind.as_deref(), Some("coordinatedStop" | "removeMapHold")), entry.issued_at, *id);
                 if next.as_ref().is_none_or(|(current, _)| key < *current) { next = Some((key, entry)); }
             }
         }
@@ -89,12 +89,17 @@ impl PendingCommands {
 pub(super) struct Permit {
     deadline: Instant,
     settled: AtomicBool,
+    pub(super) hold: Option<crate::exclusion_run::HoldAuthority>,
 }
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Denial { AdmissionBusy, ActiveRunConflict, MapRestorePending, MapHoldConflict, RequestExpired, CoordinationUnknown }
 
 pub(super) enum DecisionResult {
     Manual(Permit),
     Controlled(crate::commands::Outcome),
-    Denied,
+    Denied(Option<Denial>),
 }
 
 impl Permit {
@@ -113,16 +118,19 @@ impl ManualControl {
     // Already-issued permits remain fenced by the selected-device epoch.
     pub(super) fn cancel_pending(&self, device: Uuid) {
         let mut commands = self.0.lock().unwrap();
-        let PendingCommands { ordinary, stop, .. } = &mut *commands;
-        for slot in [ordinary, stop] {
-            if slot.as_ref().is_some_and(|item| item.device == device) {
-                slot.take().unwrap().cancel();
-            }
+        let mut index = 0;
+        while index < commands.ordinary.len() {
+            if commands.ordinary[index].device == device { commands.ordinary.remove(index).unwrap().cancel(); }
+            else { index += 1; }
+        }
+        if commands.stop.as_ref().is_some_and(|item| item.device == device) {
+            commands.stop.take().unwrap().cancel();
         }
     }
 
-    pub(super) async fn request(&self, app: &App, epoch: u64, device: Uuid, request: Uuid, action: Option<&'static str>, budget: Duration) -> Result<DecisionResult, StatusCode> {
-        self.wait(app, epoch, device, request, action, None, budget).await
+    pub(super) async fn request(&self, app: &App, epoch: u64, device: Uuid, request: Uuid, action: Option<&'static str>,
+        command: &'static str, budget: Duration) -> Result<DecisionResult, StatusCode> {
+        self.wait(app, epoch, device, request, action, Some(json!({"command":command})), budget).await
     }
 
     pub(super) async fn request_with_payload(&self, app: &App, epoch: u64, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>) -> Result<DecisionResult, StatusCode> {
@@ -143,8 +151,11 @@ impl ManualControl {
         self.1.notify_waiters();
         let result = tokio::time::timeout(duration, response).await;
         let mut commands = self.0.lock().unwrap();
-        let pending = if action == Some("stop") { &mut commands.stop } else { &mut commands.ordinary };
-        if pending.as_ref().is_some_and(|item| item.request == request) { *pending = None; }
+        if action == Some("stop") {
+            if commands.stop.as_ref().is_some_and(|item| item.request == request) { commands.stop = None; }
+        } else {
+            commands.ordinary.retain(|item| item.request != request);
+        }
         match result {
             Ok(Ok(outcome)) => Ok(outcome),
             _ if action == Some("stop") => Ok(DecisionResult::Controlled(Outcome::StopUnconfirmed)),
@@ -155,7 +166,11 @@ impl ManualControl {
 
     pub(super) fn finish(&self, device: Uuid, request: Uuid, permit: &Permit) {
         if permit.settled.load(Ordering::Relaxed) && permit.deadline > Instant::now() {
-            self.0.lock().unwrap().completed = Some(Completed { device, request, deadline: permit.deadline });
+            let mut pending = self.0.lock().unwrap();
+            pending.completed.retain(|item| item.deadline > Instant::now());
+            if !pending.completed.iter().any(|item| item.device == device && item.request == request) {
+                pending.completed.push_back(Completed { device, request, deadline: permit.deadline });
+            }
             self.1.notify_waiters();
         }
     }
@@ -218,7 +233,7 @@ pub(super) async fn wait_pending(State(app): State<App>, Path(device): Path<Uuid
 
 pub(super) async fn completed(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     let commands = app.manual_control.0.lock().unwrap();
-    Ok(Json(commands.completed.as_ref().filter(|item| item.device == device && item.deadline > Instant::now())
+    Ok(Json(commands.completed.iter().find(|item| item.device == device && item.deadline > Instant::now())
         .map_or(Value::Null, |item| json!({"request":item.request}))))
 }
 
@@ -228,9 +243,7 @@ pub(super) struct Acknowledgment { request: Uuid }
 
 pub(super) async fn acknowledge(State(app): State<App>, Path(device): Path<Uuid>, Json(ack): Json<Acknowledgment>) -> StatusCode {
     let mut commands = app.manual_control.0.lock().unwrap();
-    if commands.completed.as_ref().is_some_and(|item| item.device == device && item.request == ack.request) {
-        commands.completed = None;
-    }
+    commands.completed.retain(|item| item.device != device || item.request != ack.request);
     StatusCode::NO_CONTENT
 }
 
@@ -248,8 +261,11 @@ pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) ->
         .map_or(Value::Null, |item| {
             let mut output = json!({"request":item.request,"action":item.action});
             if let Some(payload) = &item.payload {
-                for field in ["floor", "plan", "run"] {
+                for field in ["floor", "plan", "run", "command"] {
                     if let Some(value) = payload.get(field) { output[field] = value.clone(); }
+                }
+                if payload.get("command").is_some() {
+                    output["remainingMs"] = json!(item.deadline.saturating_duration_since(Instant::now()).as_millis());
                 }
             }
             output
@@ -262,6 +278,8 @@ pub(super) struct Decision {
     request: Uuid,
     expires: Option<u64>,
     outcome: Option<crate::commands::Outcome>,
+    reason: Option<Denial>,
+    hold: Option<crate::exclusion_run::HoldAuthority>,
 }
 
 pub(super) async fn decide(State(app): State<App>, Path(device): Path<Uuid>, Json(decision): Json<Decision>) -> Api<Value> {
@@ -281,21 +299,21 @@ pub(super) async fn decide(State(app): State<App>, Path(device): Path<Uuid>, Jso
         commands.outbox.retain(|id| *id != decision.request);
         return Ok(Json(json!({"delivered":true})));
     }
-    let PendingCommands { stop, ordinary, .. } = &mut *commands;
-    let Some(pending) = [stop, ordinary].into_iter().find(|slot| slot.as_ref()
-        .is_some_and(|item| item.device == device && item.request == decision.request && item.live()))
-    else { return Ok(Json(json!({"delivered":false}))); };
+    let matches = |item: &Pending| item.device == device && item.request == decision.request && item.live();
+    let pending = if commands.stop.as_ref().is_some_and(matches) { commands.stop.take() }
+        else { commands.ordinary.iter().position(matches).and_then(|index| commands.ordinary.remove(index)) };
+    let Some(pending) = pending else { return Ok(Json(json!({"delivered":false}))); };
     let permit = decision.expires.and_then(|value| {
         let remaining = value.saturating_sub(timestamp());
         (1000..=18_000).contains(&remaining).then(|| Permit { deadline: Instant::now() + Duration::from_millis(remaining),
-            settled: AtomicBool::new(true) })
+            settled: AtomicBool::new(true), hold: decision.hold })
     });
     let decision = match (permit, decision.outcome) {
         (Some(permit), None) => DecisionResult::Manual(permit),
         (None, Some(outcome)) => DecisionResult::Controlled(outcome),
-        _ => DecisionResult::Denied,
+        _ => DecisionResult::Denied(decision.reason),
     };
-    let delivered = pending.take().unwrap().reply.send(decision).is_ok();
+    let delivered = pending.reply.send(decision).is_ok();
     Ok(Json(json!({"delivered":delivered})))
 }
 
@@ -321,16 +339,16 @@ mod tests {
         submit.device = first;
         control.0.lock().unwrap().submit(submit).unwrap();
         control.cancel_pending(second);
-        assert!(control.0.lock().unwrap().ordinary.is_some());
+        assert_eq!(control.0.lock().unwrap().ordinary.len(), 1);
         control.cancel_pending(first);
         assert!(matches!(result.try_recv(), Ok(DecisionResult::Controlled(Outcome::Unknown))));
-        assert!(control.0.lock().unwrap().ordinary.is_none());
+        assert!(control.0.lock().unwrap().ordinary.is_empty());
         let (mut ordinary, mut result) = request("pause");
         ordinary.device = second;
         ordinary.action = None;
         control.0.lock().unwrap().submit(ordinary).unwrap();
         control.cancel_pending(second);
-        assert!(matches!(result.try_recv(), Ok(DecisionResult::Denied)));
+        assert!(matches!(result.try_recv(), Ok(DecisionResult::Denied(None))));
     }
 
     #[test]
@@ -356,7 +374,7 @@ mod tests {
         old.device = first;
         control.0.lock().unwrap().submit(old).unwrap();
         control.cancel_pending(second);
-        assert!(control.0.lock().unwrap().ordinary.is_some());
+        assert_eq!(control.0.lock().unwrap().ordinary.len(), 1);
         control.cancel_pending(first);
         assert!(matches!(result.try_recv(), Ok(DecisionResult::Controlled(Outcome::Unknown))));
         let (mut next, _next_result) = request("resume");
@@ -392,12 +410,15 @@ mod tests {
         let control = ManualControl::default();
         let device = Uuid::new_v4();
         let request = Uuid::new_v4();
-        let permit = Permit { deadline: Instant::now() + Duration::from_secs(5), settled: AtomicBool::new(true) };
+        let permit = Permit { deadline: Instant::now() + Duration::from_secs(5), settled: AtomicBool::new(true), hold: None };
         permit.track_transport();
         control.finish(device, request, &permit);
-        assert!(control.0.lock().unwrap().completed.is_none());
+        assert!(control.0.lock().unwrap().completed.is_empty());
         permit.mark_settled();
         control.finish(device, request, &permit);
-        assert_eq!(control.0.lock().unwrap().completed.as_ref().unwrap().request, request);
+        let subsequent = Uuid::new_v4();
+        control.finish(device, subsequent, &permit);
+        assert_eq!(control.0.lock().unwrap().completed.iter().map(|entry| entry.request).collect::<Vec<_>>(),
+            vec![request, subsequent]);
     }
 }

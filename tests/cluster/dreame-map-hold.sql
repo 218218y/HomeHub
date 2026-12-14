@@ -15,6 +15,7 @@ declare
     attempt uuid;
     cleanup uuid;
     stop_request uuid := gen_random_uuid();
+    native_request uuid := gen_random_uuid();
 begin
     insert into auth.users(id) values(original_user),(successor_user);
     insert into homehub_private.homes(id) values(h);
@@ -40,6 +41,8 @@ begin
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_hold',null,null,1,envelope,original,null,null,null,null);
     perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is null,
         'a map hold and physical manual write cannot own the same robot');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'start')->>'reason'='mapRestorePending',
+        'native motion waits for verification of the hold');
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',1,1,null,null,null,null,null,original_engine::text,null);
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'begin',2,2,null,null,null,null,null,original_engine::text,null);
     attempt := (v->>'permit')::uuid;
@@ -80,12 +83,30 @@ begin
     perform test.check(not (v ? 'mapHold'),'legacy readers retain their wire format');
     perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,gen_random_uuid(),'enqueue','resume')='"denied"'::jsonb,
         'a map hold cannot resume motion');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'startNativeShortcut')->>'reason'='mapHoldConflict',
+        'unverified vendor shortcuts cannot change the map under a hold');
 
     perform test.actor(original_user::text);
-    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,stop_request,'enqueue','stop')='"accepted"'::jsonb,
+    v := public.homehub_dreame_admit_manual(h,1,device,native_request,'start');
+    perform test.check(v->>'request'=native_request::text and v->'hold'->>'run'=hold::text and v->'hold'->'recovery'=envelope,
+        'a compatible native start receives only short write authority and the encrypted proof');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,gen_random_uuid(),'enqueue','stop')='"runChanged"'::jsonb,
+        'a targeted cleaning stop cannot remove a hold');
+    perform test.check(public.homehub_dreame_finish_manual_control(h,1,device,native_request),'start releases the short permit');
+    perform test.actor(successor_user::text);
+    native_request := gen_random_uuid();
+    v := public.homehub_dreame_admit_manual(h,1,device,native_request,'stop');
+    perform test.check(v->>'request'=native_request::text,'another computer can stop cleaning without removing the hold');
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v1',null,null);
+    perform test.check(v->>'mapHeld'='true' and v->>'state'='review' and v->>'nativeHoldControl'='true',
+        'native controls leave the map hold and run identity unchanged');
+    perform test.actor(original_user::text);
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,stop_request,'enqueue','remove_hold')='"accepted"'::jsonb,
         'another computer can request removal without owning the hold');
-    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,stop_request,'enqueue','stop')='"accepted"'::jsonb,
-        'a retry uses the same Stop request');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,stop_request,'enqueue','remove_hold')='"accepted"'::jsonb,
+        'a retry uses the same removal request');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'start')->>'reason'='mapRestorePending',
+        'no new motion can be admitted after removal is requested');
     perform test.actor(successor_user::text);
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',3,6,null,null,null,null,null,successor_engine::text,null);
     perform test.check(v->>'state'='cancel_review','backup claims verified removal');
@@ -93,9 +114,19 @@ begin
         'removal cannot issue a physical Stop');
     perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',4,7,
         null,null,null,attempt,null,successor_engine::text,null) is null,'an old apply cannot override removal');
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',4,7,null,null,null,null,null,successor_engine::text,null)
+        is null,'cleanup cannot race a live native permit');
+    perform test.check(public.homehub_dreame_finish_manual_control(h,1,device,native_request),'stop releases the short permit');
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',4,7,null,null,null,null,null,successor_engine::text,null)
+        is null,'cleanup still waits for delayed movement telemetry');
+    reset role;
+    update homehub_private.dreame_lan_runs set map_motion_until=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',4,7,null,null,null,null,null,successor_engine::text,null);
     cleanup := (v->>'cleanupPermit')::uuid;
     perform test.check(cleanup is not null,'only a fenced executor can restore the saved baseline');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'stop')->>'reason'='mapRestorePending',
+        'a previously admitted cleanup is not interrupted by a late control');
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',4,7,null,null,null,cleanup,null,successor_engine::text,null);
     perform test.check(v->>'state'='cancelled','verified map restoration releases the slot');
     perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is not null,
