@@ -176,6 +176,9 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     classify: (snapshot: Snapshot['snapshot']) => call(`run-classify/${device}/${floor}`, snapshot, 13000),
     cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number) =>
       call(`run-cleanup/${device}/${floor}`, { snapshot, permit, expires }, 35000),
+    reconcileClosed: (run: Run, deviceProof: string) => call(`run-reconcile-closed/${device}/${floor}`, {
+      run: run.runId, epoch: run.epoch, stage: run.stage, state: run.state, deviceProof,
+    }, 26000),
     grant: (link: Link | null, expires = 0) => call(`run-lease/${device}`, link && { link, expires }),
     receipt: () => call(`run-stage/${device}/${floor}`),
     verify: async (run: string, hash: string) => jsonObject(await call(`run-proof/${device}/${run}/${hash}`, undefined, 13000)).verified === true,
@@ -199,6 +202,7 @@ export class DreameHistoryWorker {
   #roleChange: { target: Role | null } | null = null;
   #last: string | null = null;
   #reviewed: string | null = null;
+  #closedProbeAfter = 0;
   #backupAttempt: string | null = null;
   #backupVerified: string | null = null;
   #backupProbeAfter = 0;
@@ -421,7 +425,11 @@ export class DreameHistoryWorker {
         if (this.#pending) await this.#submit(context);
         if (this.#role === 'executor' && !this.#health) await this.#heartbeat;
         const run = await this.#read(context);
-        if (!run || this.#role !== 'executor' || ['complete', 'cancelled'].includes(run.state)) return;
+        if (!run || ['complete', 'cancelled'].includes(run.state)) {
+          await this.#reconcileClosed(context, run);
+          return;
+        }
+        if (this.#role !== 'executor') return;
         const selected = context.access.open(run.runId, run.checkpoint);
         if (run.state === 'cancel_review' && run.recovery !== null) {
           if (run.dispatcher === context.node && await context.bridge.identity(run.runId) === selected.deviceProof &&
@@ -775,6 +783,28 @@ export class DreameHistoryWorker {
       this.#state = this.#run?.state === 'ready' && this.#run.controlPaused ? 'pausedBetweenStages' : this.#run?.state ?? 'ready';
     }
     return this.#run;
+  }
+
+  async #reconcileClosed(context: Context, latest: Run | null) {
+    if (!context.bridge.reconcileClosed || this.#closed || performance.now() < this.#closedProbeAfter) return;
+    this.#closedProbeAfter = performance.now() + 10_000;
+    try {
+      const value = await context.bridge.receipt();
+      if (value === null) return;
+      const receipt = jsonObject(value);
+      if (['completed', 'cancelled', 'restored', 'reconciled'].includes(String(receipt.phase))) return;
+      const { run: id, stage, epoch, permit } = jsonObject(receipt.link);
+      if (!isUuid(id) || !isUuid(permit) || typeof stage !== 'number' || typeof epoch !== 'number') return;
+      const run = latest?.runId === id ? latest : await this.#rpc(context, { operation: 'read', runId: id });
+      if (!run || run.runId !== id || run.epoch < epoch || run.stage < stage ||
+          (run.state !== 'cancelled' && !(run.state === 'complete' && run.stage > stage))) return;
+      const selected = context.access.open(run.runId, run.checkpoint);
+      const state = jsonObject(await context.bridge.reconcileClosed(run, selected.deviceProof)).state;
+      if (state === 'mapConflict' || state === 'settingsConflict')
+        this.#state = state === 'mapConflict' ? 'reviewMapConflict' : 'customizationRecoveryPending';
+    } catch {
+      // A disconnected engine or older build retains its recovery record.
+    }
   }
 
   #rpc(context: Context, transition: HistoryTransition) {

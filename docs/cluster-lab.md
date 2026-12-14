@@ -168,6 +168,8 @@ Migration 027 closes a manual permit when its local engine received a positive d
 
 Migration 028 lets the dashboard distinguish the configured preferred computer from a compatible, recently seen executor. With a current journal connection and no ready executor, a supported native start remains available and the dashboard explains that it will go directly to the robot. An asymmetric plan that requires coordination waits for a ready executor. If the journal view is stale, the dashboard keeps existing run context and indicates that it is waiting for an update.
 
+A returning computer can clear its old local recovery lock after it reads the corresponding terminal run and independently verifies the physical device, floor, original restriction group, room-profile setting and idle state. Reconciliation only records the local result. A different restriction group or room-profile setting retains the lock for review.
+
 ### Exercise Dreame handoff with simulated stages
 
 For HomeHub Production, apply the 016 ledger migration and the 017 fencing migration in order through the [Supabase migration API](https://supabase.com/docs/reference/api/v1-apply-a-migration). Check [migration history](https://supabase.com/docs/reference/api/v1-list-migration-history) by name. Hosted migration timestamps are assigned by the Management API. If 016 is already installed and 017 is pending, first check that there are no active or review runs.

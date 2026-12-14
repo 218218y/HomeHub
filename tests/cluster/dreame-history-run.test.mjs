@@ -650,3 +650,29 @@ test('a controller releases a settled pause before admitting a manual stop and w
   assert.equal(decisions[0][0], stop);
   assert.ok(decisions[0][1] > Date.now());
 });
+
+test('a returning computer checks the closed cloud run before releasing a stale local recovery record', async t => {
+  const fixture = await scenario(t);
+  const controller = await fixture.makeNode('controller');
+  const original = await fixture.makeNode('executor');
+  const returning = await fixture.makeNode('controller');
+  const submitted = await controller.worker.command(controller.context, 'start', plan.id, original.node);
+  await ticks(original, 4);
+  const local = await original.context.bridge.receipt();
+  returning.context.bridge.receipt = async () => local;
+  let reconciled = 0;
+  returning.context.bridge.reconcileClosed = async (closed, proof) => {
+    assert.equal(closed.runId, local.link.run);
+    assert.equal(closed.state, 'cancelled');
+    assert.equal(proof, unit);
+    reconciled++;
+    return { state: 'clear' };
+  };
+  await returning.tick();
+  assert.equal(reconciled, 0, 'an active cloud run keeps local recovery');
+  await controller.worker.command(controller.context, 'cancel', submitted.run.id);
+  await original.tick();
+  await returning.tick();
+  assert.equal(reconciled, 1);
+  assert.deepEqual(fixture.motion, [{ node: original.node, stage: 0 }]);
+});
