@@ -264,9 +264,18 @@ def dreame_control_race():
     stop_permit = json.loads(first)["permit"]
     assert second == "held" and not error, (first, second, error)
     commit = stop(executor, engine, "commit", f"'{stop_permit}'")
-    first, second, error = control_pair(commit, commit)
-    assert json.loads(first)["permit"] == stop_permit and second == "held" and not error, (first, second, error)
+    lookup = stop(executor, engine, "commit_status", f"'{stop_permit}'")
+    assert psql(f"BEGIN; {lookup} COMMIT;") == "held", "reservation alone cannot authorize a Stop"
+    first, second, error = control_pair(commit, lookup)
+    assert first and second and not error, (first, second, error)
+    committed, readback = json.loads(first), json.loads(second)
+    assert committed["permit"] == readback["permit"] == stop_permit, (first, second)
+    assert committed["expiresAt"] == readback["expiresAt"], "readback must not extend the permit"
+    assert psql(f"BEGIN; {commit} COMMIT;") == "held"
+    assert psql(f"BEGIN; {stop(executor, uuid4(), 'commit_status', repr(stop_permit))} COMMIT;") == "held"
+    assert psql(f"BEGIN; {stop(backup, engine, 'commit_status', repr(stop_permit))} COMMIT;") == "held"
     psql(f"UPDATE homehub_private.dreame_stage_recovery SET stop_until=clock_timestamp() WHERE run_id='{run_id}';")
+    assert psql(f"BEGIN; {lookup} COMMIT;") == "held"
     assert psql(f"BEGIN; {stop(backup, backup_engine, 'reserve')} COMMIT;") == "held"
     assert psql(f"BEGIN; {stop(backup, backup_engine, 'observe_idle')} COMMIT;") == "true"
     print("Concurrent Dreame Stop: one reservation, one dispatch commit, read-only reconciliation after expiry.")
@@ -281,6 +290,27 @@ def dreame_control_race():
     assert json.loads(first)["runId"] == str(next_run) and json.loads(second) == "runChanged" and not error
     assert psql(f"SELECT state FROM homehub_private.dreame_lan_runs WHERE run_id='{next_run}';") == "ready"
     print("Delayed Stop targeting the old run cannot cancel a concurrent replacement.")
+
+    run_id = next_run
+    fresh = f"SELECT public.homehub_dreame_history_run_v2({scope},null,'presence',null,null,null,null,null,null,null,'{engine}',null);"
+    claim = history("claim", f"1,1,null,null,null,null,null,'{engine}',null")
+    begin = history("begin", f"2,2,null,null,null,null,null,'{engine}',null")
+    output = psql(f"BEGIN; {auth(executor)} {fresh} {claim} {begin} COMMIT;")
+    permit = json.loads(output.splitlines()[-1])["permit"]
+    digest, event = "b" * 64, "c" * 64
+    snapshot = history("checkpoint", f"2,3,null,null,null,'{permit}',null,'{engine}','{envelope}'")
+    stage = f"{scope},'{run_id}',2,3,'{permit}','{engine}','{digest}'"
+    psql(f"""BEGIN; {auth(executor)} {snapshot}
+        SELECT public.homehub_dreame_record_stage_intent({stage},'{envelope}');
+        SELECT public.homehub_dreame_stage_observation({stage},'{envelope}',true,null);
+        SELECT public.homehub_dreame_station_progress({stage},'{event}',false); COMMIT;""")
+    cancel = f"{auth(controller)} SELECT public.homehub_dreame_control_intent({scope},'{run_id}','{uuid4()}','enqueue','stop');"
+    verify_station = f"{auth(executor)} SELECT public.homehub_dreame_station_progress({stage},'{event}',true);"
+    first, second, error = control_pair(cancel, verify_station)
+    assert json.loads(first) == "accepted" and second == "f" and not error, (first, second, error)
+    assert psql(f"""SELECT count(*) FROM homehub_private.dreame_stage_recovery
+        WHERE run_id='{run_id}' AND station_cleaning_end='{event}' AND observed_end IS NULL AND station_verified_at IS NULL;""") == "1"
+    print("Station verification racing a committed Stop cannot unlock the next stage.")
 
 
 if __name__ == "__main__":

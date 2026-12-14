@@ -37,7 +37,7 @@ export type RunAccess = {
 };
 type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' | 'dreameControlIntent' |
     'dreameStopDispatch' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameReadyExtendedExecutor' |
-    'dreameFinishManualControl' | 'dreameRecordStageIntent' | 'dreameStageObservation'>;
+    'dreameFinishManualControl' | 'dreameRecordStageIntent' | 'dreameStageObservation' | 'dreameStationProgress'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -133,7 +133,8 @@ function decode(input: unknown) {
   const { preferred, dispatcher, pendingHistory, lastHistory, candidate, serverNow, generation, recovery, observedEnd,
     cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified,
     controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent,
-    stageObservationProtocol, stageWitness, stopUnconfirmed, ...legacy } = jsonObject(input);
+    stageObservationProtocol, stageWitness, stopUnconfirmed,
+    stationProgressProtocol, stationCleaningEnd, stationVerified, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -151,12 +152,15 @@ function decode(input: unknown) {
     throw new Error('Invalid Dreame control intent');
   if (stageIntent != null && (!proof(stageIntentDigest) ||
       typeof stageIntentAt !== 'string' || !Number.isFinite(Date.parse(stageIntentAt)))) throw new Error('Invalid Dreame stage intent');
+  if (stationCleaningEnd != null && !proof(stationCleaningEnd)) throw new Error('Invalid Dreame station evidence');
   return { ...run, preferred, dispatcher, pendingHistory, lastHistory, candidate, generation, observedEnd, serverNow, backupStopVerified: backupStopVerified === true,
     controlIntentProtocol: controlIntentProtocol === 1, controlIntent,
     stageIntentProtocol: stageIntentProtocol === 1, stageIntentDigest: proof(stageIntentDigest) ? stageIntentDigest : null,
     stageIntent: stageIntent == null ? null : dreameEnvelope(stageIntent),
     stageIntentAt: typeof stageIntentAt === 'string' ? stageIntentAt : null,
     stageObservationProtocol: stageObservationProtocol === 1,
+    stationProgressProtocol: stationProgressProtocol === 1, stationCleaningEnd: stationCleaningEnd ?? null,
+    stationVerified: stationVerified === true,
     stopUnconfirmed: stopUnconfirmed === true,
     stageWitness: stageWitness == null ? null : dreameEnvelope(stageWitness),
     cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,
@@ -192,16 +196,22 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
       const base = run && !['complete', 'cancelled'].includes(run.state)
         ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused,
           ...(run.backupStopVerified ? { stopVerified: true } : {}) } : null;
-      const active = base && run?.controlIntentProtocol ?
+      const control = base && run?.controlIntentProtocol ?
         { ...base, durableControl: true, ...(run.controlIntent ? { controlIntent: run.controlIntent } : {}),
           ...(run.stopUnconfirmed ? { stopUnconfirmed: true } : {}) } : base;
+      const startUnconfirmed = run?.state === 'review' && run.stageIntent && !run.stageWitness && !run.observedEnd && !run.pendingHistory;
+      const stationPending = run?.stationCleaningEnd && !run.stationVerified;
+      const active = control && (startUnconfirmed || stationPending) ? { ...control,
+        ...(startUnconfirmed ? { startUnconfirmed: true } : {}), ...(stationPending ? { stationPending: true } : {}),
+      } : control;
       const project = (view: typeof active) =>
         call(`run-projection/${device}`, { run: view, regularPlansAvailable, regularPlansReady }, 1500);
-      try { return await project(active); }
-      catch (error) {
-        if (active !== base && error && typeof error === 'object' && 'status' in error && error.status === 422)
-          return project(base);
-        throw error;
+      const views = new Set([active, control, base]);
+      for (const view of views) {
+        try { return await project(view); }
+        catch (error) {
+          if (view === base || !error || typeof error !== 'object' || !('status' in error) || error.status !== 422) throw error;
+        }
       }
     },
     pendingManual: () => call(`run-manual/${device}`),
@@ -247,6 +257,8 @@ export class DreameHistoryWorker {
   #last: string | null = null;
   #reviewed: string | null = null;
   #observationProbe: { key: string; until: number } | null = null;
+  #stationObservation: { run: string; stage: number; permit: string; event: string; until: number } | null = null;
+  #stationProtocolProbeAfter = 0;
   #closedProbeAfter = 0;
   #activeRecoveryProbeAfter = 0;
   #localRecovery: string | null = null;
@@ -291,6 +303,7 @@ export class DreameHistoryWorker {
       backupStopVerified: run.backupStopVerified,
       ...(run.stopUnconfirmed ? { stopUnconfirmed: true } : {}),
       completionRecorded: run.pendingHistory !== null || run.observedEnd !== null,
+      ...(run.stationCleaningEnd ? { cleaningCompleted: true, stationVerified: run.stationVerified } : {}),
       ...(run.stageWitness ? { stageWitnessRecorded: true } : {}) } };
   }
 
@@ -495,6 +508,13 @@ export class DreameHistoryWorker {
             const link = jsonObject(receipt.link);
             const restored = receipt.phase === 'completed';
             const event = restored ? receipt.evidence : receipt.observedEnd;
+            const engine = this.#readyEngine();
+            if (run.stationProgressProtocol && proof(receipt.stationCleaningEnd) &&
+                (receipt.stationVerified === true || !run.stationCleaningEnd) && !run.stationVerified &&
+                link.run === run.runId && link.stage === run.stage && isUuid(link.permit) && engine &&
+                await context.bridge.identity(run.runId) === selected.deviceProof &&
+                await this.#recordStation(context, run, link.permit, engine,
+                  receipt.stationCleaningEnd, receipt.stationVerified === true)) return;
             if ((restored || !run.observedEnd) && proof(event) && link.run === run.runId &&
                 link.stage === run.stage && isUuid(link.permit) &&
                 await context.bridge.identity(run.runId) === selected.deviceProof) {
@@ -795,14 +815,18 @@ export class DreameHistoryWorker {
         }
       }
       const event = receipt.phase === 'completed' ? receipt.evidence : receipt.observedEnd;
-      if (!proof(event) && run.stageObservationProtocol && !run.stageWitness && run.stageIntentDigest && receipt.stageWitness != null) {
+      if ((!proof(event) || run.stationProgressProtocol && proof(receipt.stationCleaningEnd)) &&
+          run.stageObservationProtocol && !run.stageWitness && run.stageIntentDigest && receipt.stageWitness != null) {
         const witness = jsonObject(receipt.stageWitness);
         if (witness.intentProof !== run.stageIntentDigest || !Number.isSafeInteger(witness.seenAtSecs) ||
             typeof witness.stationRequired !== 'boolean') throw new Error('Invalid Dreame stage witness');
         await context.api.dreameStageObservation(context.access.scope.device, move, link.permit, engine, run.stageIntentDigest,
           { witness: context.access.sealStageWitness(run.runId, run.stage, { format: 1, link, witness }),
             stationRequired: witness.stationRequired });
+        if (witness.stationRequired && run.stationProgressProtocol) return;
       }
+      if (await this.#recordStation(context, run, link.permit, engine,
+        receipt.stationCleaningEnd, receipt.stationVerified === true)) return;
       if (proof(event) && !run.observedEnd) {
         this.#run = await this.#rpc(context, { ...move, operation: 'observe_completion', permit: link.permit, event });
         return;
@@ -820,12 +844,17 @@ export class DreameHistoryWorker {
     }
   }
 
+  async #recordStation(context: Context, run: Run, permit: string, engine: string, event: unknown, verified: boolean) {
+    if (!run.stationProgressProtocol || !run.stageWitness || !run.stageIntentDigest || !proof(event) ||
+        this.#closed || run.owner !== context.node || run.generation !== engine || run.stationVerified ||
+        (!verified && run.stationCleaningEnd === event)) return false;
+    return await context.api.dreameStationProgress(context.access.scope.device, dreameRunFence(run), permit,
+      engine, run.stageIntentDigest, event, verified) === true;
+  }
+
   async #observeSuccessor(context: Context, run: Run, selected: Plan, engine: string | null) {
     if (!run.recovery || !run.stageIntent || !run.stageWitness || !run.stageIntentAt || !run.stageIntentDigest ||
         this.#closed || typeof context.bridge.observeStage !== 'function') return false;
-    const key = `${run.runId}:${run.version}`;
-    if (this.#observationProbe?.key === key && performance.now() < this.#observationProbe.until) return false;
-    this.#observationProbe = { key, until: performance.now() + 8000 };
     const recovery = context.access.openRecovery(run.runId, run.stage, run.recovery);
     const savedIntent = jsonObject(context.access.openStageIntent(run.runId, run.stage, run.stageIntent));
     const savedWitness = jsonObject(context.access.openStageWitness(run.runId, run.stage, run.stageWitness));
@@ -838,9 +867,28 @@ export class DreameHistoryWorker {
         !Number.isSafeInteger(intent.sentAtSecs) || !Number.isSafeInteger(witness.seenAtSecs) ||
         typeof witness.stationRequired !== 'boolean' ||
         Math.abs(Date.parse(run.stageIntentAt) - Number(intent.sentAtSecs) * 1000) > 30_000) return false;
+    const cached = this.#stationObservation;
+    if (cached?.run === run.runId && cached.stage === run.stage && cached.permit === link.permit &&
+        cached.until > performance.now()) {
+      if (run.state === 'review' && engine &&
+          await this.#recordStation(context, run, link.permit, engine, cached.event, true)) return true;
+      // Keep qualified evidence until the current coordinator fence is ready.
+      return false;
+    }
+    const key = `${run.runId}:${run.version}`;
+    if (this.#observationProbe?.key === key && performance.now() < this.#observationProbe.until) return false;
+    this.#observationProbe = { key, until: performance.now() + 8000 };
     const response = jsonObject(await context.bridge.observeStage(recovery, selected, intent, witness));
     if (response.state === 'active') this.#state = 'observingStage';
-    if (response.state === 'stationRequired') this.#state = 'reviewStationRequired';
+    if (response.state === 'stationRequired') {
+      this.#state = 'reviewStationRequired';
+      if (!run.stationProgressProtocol || !witness.stationRequired || !proof(response.event)) return false;
+      const verified = response.stationVerified === true;
+      if (verified) this.#stationObservation = { run: run.runId, stage: run.stage,
+        permit: link.permit, event: response.event, until: performance.now() + 30_000 };
+      return run.state === 'review' && !!engine &&
+        await this.#recordStation(context, run, link.permit, engine, response.event, verified);
+    }
     if (response.state !== 'completed' || !proof(response.event) || witness.stationRequired || this.#closed ||
         run.state !== 'review' || !engine || run.owner !== context.node || run.generation !== engine) return false;
     return await context.api.dreameStageObservation(context.access.scope.device, dreameRunFence(run), link.permit,
@@ -899,7 +947,12 @@ export class DreameHistoryWorker {
     const { permit, stage } = jsonObject(reservation);
     if (!isUuid(permit) || stage !== run.stage) return;
     const started = performance.now();
-    const raw = await context.api.dreameStopDispatch(device, fence, generation, 'commit', permit);
+    const raw = await context.api.dreameStopDispatch(device, fence, generation, 'commit', permit).catch(() => {
+      // Only recover a database acknowledgement here. The physical bridge
+      // must never be retried on an uncertain response below.
+      if (this.#closed) return null;
+      return context.api.dreameStopDispatch(device, fence, generation, 'commit_status', permit).catch(() => null);
+    });
     if (raw === null) return;
     const { permit: committed, stage: committedStage, expiresAt, serverNow } = jsonObject(raw);
     if (committed !== permit || committedStage !== stage || typeof expiresAt !== 'string' || typeof serverNow !== 'string') return;
@@ -914,6 +967,11 @@ export class DreameHistoryWorker {
 
   async #readView(context: Context, runId?: string) {
     const target = runId ? { runId } : {};
+    if (performance.now() >= this.#stationProtocolProbeAfter) {
+      const station = await this.#rpc(context, { operation: 'read', ...target, event: 'station-progress-v1' });
+      if (!station || station.stationProgressProtocol) return station;
+      this.#stationProtocolProbeAfter = performance.now() + 30_000;
+    }
     const result = await this.#rpc(context, { operation: 'read', ...target, event: 'control-intent-v1' });
     return result && !result.controlIntentProtocol ?
       this.#rpc(context, { operation: 'read', ...target, event: 'control-state-v1' }) : result;
