@@ -432,7 +432,7 @@ export function App() {
     scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
   }) : undefined;
-  const useCoordination = !demo && snapshot.coordinationArmed === true && !geniusActive &&
+  const useCoordination = !demo && snapshot.coordinationArmed === true && snapshot.coordinatedPlansAvailable === true && !geniusActive &&
     (independent || snapshot.deviceSettings?.customizedCleaning === false && (scope !== 'rooms' || passes !== 0));
   const coordinatedCommand: Command | undefined = useCoordination && snapshot.mode && mapId && revision &&
     mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false

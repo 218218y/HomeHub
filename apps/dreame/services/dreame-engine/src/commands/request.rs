@@ -137,7 +137,7 @@ impl Request {
 
     pub fn ttl(&self) -> Duration {
         Duration::from_secs(match self {
-            Self::Stop => 20,
+            Self::Stop => 32,
             Self::Start | Self::Rooms { .. } | Self::Zone { .. } | Self::Resume => 15,
             _ => 25,
         })

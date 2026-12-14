@@ -32,7 +32,7 @@ export type RunAccess = {
   openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
 };
 type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' |
-    'dreameBackupStop' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor'>;
+    'dreameBackupStop' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameFinishManualControl'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -161,12 +161,14 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     commit: (link: Link, value: Plan['plan'], snapshotProof: string) =>
       call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof }),
     readiness: () => call(`run-readiness/${device}/${floor}`),
-    project(run: Run | null) {
-      const data = run && !['complete', 'cancelled'].includes(run.state)
+    project(run: Run | null, regularPlansAvailable: boolean) {
+      const active = run && !['complete', 'cancelled'].includes(run.state)
         ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused } : null;
-      return call(`run-projection/${device}`, data, 1500);
+      return call(`run-projection/${device}`, { run: active, regularPlansAvailable }, 1500);
     },
     pendingManual: () => call(`run-manual/${device}`),
+    completedManual: () => call(`run-manual-completion/${device}`),
+    acknowledgeManual: (request: string) => call(`run-manual-completion/${device}`, { request }),
     decideManual: (request: string, expires: number | null, outcome: string | null = null) =>
       call(`run-manual/${device}`, { request, expires, outcome }),
     remoteControl: (input: { request: string; action: string; run: string; epoch: number; stage: number; expires: number }) =>
@@ -190,6 +192,8 @@ export class DreameHistoryWorker {
   #health: { engine: string; until: number } | null = null;
   #heartbeat: Promise<void> | null = null;
   #manual: Promise<void> | null = null;
+  #manualWaiting: string | null = null;
+  #manualCompletionRetryAt = 0;
   #remoteControl: Promise<void> | null = null;
   #pending: Pending | null = null;
   #roleChange: { target: Role | null } | null = null;
@@ -523,8 +527,24 @@ export class DreameHistoryWorker {
   }
 
   async #authorizeManual(context: Context) {
+    const device = context.access.scope.device;
+    if (performance.now() >= this.#manualCompletionRetryAt) {
+      try {
+        const completed = await context.bridge.completedManual?.();
+        if (completed != null && !this.#closed) {
+          const { request } = jsonObject(completed);
+          if (isUuid(request)) {
+            await context.api.dreameFinishManualControl(device, request);
+            await context.bridge.acknowledgeManual(request);
+          }
+        }
+      } catch {
+        // Older engines or schemas let their short permits expire normally.
+        this.#manualCompletionRetryAt = performance.now() + 5000;
+      }
+    }
     const pending = await context.bridge.pendingManual();
-    if (pending === null || this.#closed) return;
+    if (pending === null || this.#closed) { this.#manualWaiting = null; return; }
     const { request, action, floor, plan: draft } = jsonObject(pending);
     if (!isUuid(request)) return;
     if (action === 'submit') {
@@ -532,8 +552,8 @@ export class DreameHistoryWorker {
       await context.bridge.decideManual(request, null, outcome);
       return;
     }
-    if (action === 'pause' || action === 'resume' || action === 'stop') {
-      const state = await context.api.dreameRunningControl(context.access.scope.device, 'enqueue', request, action);
+    if ((action === 'pause' || action === 'resume' || action === 'stop') && this.#manualWaiting !== request) {
+      const state = await context.api.dreameRunningControl(device, 'enqueue', request, action);
       if (state === 'queued' || state === 'claimed') return;
       if (state !== 'idle') {
         const outcome = state === 'verified' ? 'verified' : state === 'unknown' ? (action === 'stop' ? 'stopUnconfirmed' : 'unknown') : null;
@@ -541,9 +561,16 @@ export class DreameHistoryWorker {
         return;
       }
     }
+    this.#manualWaiting = request;
     let expires: number | null = null;
     const started = performance.now();
-    const receipt = await context.api.dreameClaimManualControl(context.access.scope.device, request);
+    const receipt = await context.api.dreameClaimManualControl(device, request);
+    if (receipt === null && !this.#closed) {
+      // A live permit is contention, not a rejection. Keep the same request
+      // ID and respect its engine-side deadline. A new run must not receive
+      // a control that was submitted against idle/manual work.
+      if (await context.api.dreameActiveRun(device) === null) return;
+    }
     if (receipt !== null && !this.#closed) {
       const row = jsonObject(receipt);
       if (row.request === request && typeof row.expiresAt === 'string' && typeof row.serverNow === 'string') {
@@ -552,6 +579,7 @@ export class DreameHistoryWorker {
       }
     }
     await context.bridge.decideManual(request, expires);
+    this.#manualWaiting = null;
   }
 
   async #deliverControl(context: Context) {
@@ -734,7 +762,10 @@ export class DreameHistoryWorker {
     const found = await this.#rpc(context, { operation: 'read', event: 'control-state-v1' });
     const previous = this.#run?.runId ?? this.#last;
     this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous }) : null);
-    await context.bridge.project?.(this.#run).catch(() => {});
+    if (context.bridge.project) {
+      const regularPlansAvailable = await this.#supportsExtendedPlans(context);
+      await context.bridge.project(this.#run, regularPlansAvailable).catch(() => {});
+    }
     if (found && !this.#pending && this.#last !== found.runId) await this.#saveQueue(null, found.runId);
     const sameReview = this.#run?.runId === previous && this.#run?.state === 'review';
     if (!sameReview || !/^(reviewMap|cleanup|customizationRecovery)/.test(this.#state)) {

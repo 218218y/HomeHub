@@ -1247,7 +1247,7 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'both',
     modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
     maps: [{ id: floor.id, name: floor.name, revision: floor.revision }], live: { id: floor.id, activeRooms: [] },
-    workActive: false, coordinationArmed: true, deviceSettings: { customizedCleaning: false },
+    workActive: false, coordinationArmed: true, coordinatedPlansAvailable: true, deviceSettings: { customizedCleaning: false },
     freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() } };
   const sent: { id: string; command: Record<string, unknown> }[] = [];
   await page.addInitScript(() => {
@@ -1281,4 +1281,9 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   expect(sent[1].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
     plan: { id: sent[1].id, target: { scope: 'zone', zones: [expect.arrayContaining([expect.any(Number)])] } } });
   expect(sent.every(item => item.command.kind === 'coordinatedClean')).toBe(true);
+  snapshot.coordinatedPlansAvailable = false;
+  await page.reload();
+  await start.click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].command).toEqual({ kind: 'start' });
 });

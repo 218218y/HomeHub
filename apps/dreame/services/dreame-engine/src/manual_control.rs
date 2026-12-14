@@ -2,7 +2,7 @@ use crate::{Api, App, timestamp};
 use axum::{Json, extract::{Path, State}, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{sync::Mutex, time::{Duration, Instant}};
+use std::{sync::{Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -13,7 +13,10 @@ pub(super) struct ManualControl(Mutex<PendingCommands>);
 struct PendingCommands {
     ordinary: Option<Pending>,
     stop: Option<Pending>,
+    completed: Option<Completed>,
 }
+
+struct Completed { device: Uuid, request: Uuid, deadline: Instant }
 
 struct Pending {
     request: Uuid,
@@ -51,6 +54,7 @@ impl PendingCommands {
 
 pub(super) struct Permit {
     deadline: Instant,
+    settled: AtomicBool,
 }
 
 pub(super) enum DecisionResult {
@@ -61,6 +65,8 @@ pub(super) enum DecisionResult {
 
 impl Permit {
     pub(super) fn deadline(&self) -> Instant { self.deadline }
+    pub(super) fn track_transport(&self) { self.settled.store(false, Ordering::Relaxed); }
+    pub(super) fn mark_settled(&self) { self.settled.store(true, Ordering::Relaxed); }
 
     pub(super) fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(Instant::now() < self.deadline, "manual Dreame authority expired");
@@ -69,13 +75,16 @@ impl Permit {
 }
 
 impl ManualControl {
-    pub(super) async fn request(&self, device: Uuid, request: Uuid, action: Option<&'static str>) -> Result<DecisionResult, StatusCode> {
-        self.request_with_payload(device, request, action, None).await
+    pub(super) async fn request(&self, device: Uuid, request: Uuid, action: Option<&'static str>, budget: Duration) -> Result<DecisionResult, StatusCode> {
+        self.wait(device, request, action, None, budget).await
     }
 
     pub(super) async fn request_with_payload(&self, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>) -> Result<DecisionResult, StatusCode> {
+        self.wait(device, request, action, payload, Duration::from_secs(35)).await
+    }
+
+    async fn wait(&self, device: Uuid, request: Uuid, action: Option<&'static str>, payload: Option<Value>, duration: Duration) -> Result<DecisionResult, StatusCode> {
         let (reply, response) = oneshot::channel();
-        let duration = Duration::from_secs(if action.is_some() { 35 } else { 8 });
         self.0.lock().unwrap().submit(Pending { device, request, action, payload, reply, deadline: Instant::now() + duration })?;
         let result = tokio::time::timeout(duration, response).await;
         let mut commands = self.0.lock().unwrap();
@@ -84,9 +93,34 @@ impl ManualControl {
         match result {
             Ok(Ok(DecisionResult::Denied)) => Err(StatusCode::CONFLICT),
             Ok(Ok(outcome)) => Ok(outcome),
+            _ if action != Some("submit") => Err(StatusCode::REQUEST_TIMEOUT),
             _ => Err(StatusCode::SERVICE_UNAVAILABLE),
         }
     }
+
+    pub(super) fn finish(&self, device: Uuid, request: Uuid, permit: &Permit) {
+        if permit.settled.load(Ordering::Relaxed) && permit.deadline > Instant::now() {
+            self.0.lock().unwrap().completed = Some(Completed { device, request, deadline: permit.deadline });
+        }
+    }
+}
+
+pub(super) async fn completed(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
+    let commands = app.manual_control.0.lock().unwrap();
+    Ok(Json(commands.completed.as_ref().filter(|item| item.device == device && item.deadline > Instant::now())
+        .map_or(Value::Null, |item| json!({"request":item.request}))))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Acknowledgment { request: Uuid }
+
+pub(super) async fn acknowledge(State(app): State<App>, Path(device): Path<Uuid>, Json(ack): Json<Acknowledgment>) -> StatusCode {
+    let mut commands = app.manual_control.0.lock().unwrap();
+    if commands.completed.as_ref().is_some_and(|item| item.device == device && item.request == ack.request) {
+        commands.completed = None;
+    }
+    StatusCode::NO_CONTENT
 }
 
 pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
@@ -114,13 +148,14 @@ pub(super) struct Decision {
 pub(super) async fn decide(State(app): State<App>, Path(device): Path<Uuid>, Json(decision): Json<Decision>) -> Api<Value> {
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
     let mut commands = app.manual_control.0.lock().unwrap();
-    let PendingCommands { stop, ordinary } = &mut *commands;
+    let PendingCommands { stop, ordinary, .. } = &mut *commands;
     let Some(pending) = [stop, ordinary].into_iter().find(|slot| slot.as_ref()
         .is_some_and(|item| item.device == device && item.request == decision.request && item.live()))
     else { return Ok(Json(json!({"delivered":false}))); };
     let permit = decision.expires.and_then(|value| {
         let remaining = value.saturating_sub(timestamp());
-        (1000..=18_000).contains(&remaining).then(|| Permit { deadline: Instant::now() + Duration::from_millis(remaining) })
+        (1000..=18_000).contains(&remaining).then(|| Permit { deadline: Instant::now() + Duration::from_millis(remaining),
+            settled: AtomicBool::new(true) })
     });
     let decision = match (permit, decision.outcome) {
         (Some(permit), None) => DecisionResult::Manual(permit),
@@ -156,5 +191,19 @@ mod tests {
         assert_eq!(commands.stop.as_ref().unwrap().request, id);
         let (resume, _resume_result) = request("resume");
         assert_eq!(commands.submit(resume), Err(StatusCode::CONFLICT));
+    }
+
+    #[test]
+    fn an_uncertain_write_cannot_publish_an_early_completion() {
+        let control = ManualControl::default();
+        let device = Uuid::new_v4();
+        let request = Uuid::new_v4();
+        let permit = Permit { deadline: Instant::now() + Duration::from_secs(5), settled: AtomicBool::new(true) };
+        permit.track_transport();
+        control.finish(device, request, &permit);
+        assert!(control.0.lock().unwrap().completed.is_none());
+        permit.mark_settled();
+        control.finish(device, request, &permit);
+        assert_eq!(control.0.lock().unwrap().completed.as_ref().unwrap().request, request);
     }
 }

@@ -17,6 +17,7 @@ declare
     restore_job uuid := gen_random_uuid();
     unstarted_job uuid := gen_random_uuid();
     manual_request uuid := gen_random_uuid();
+    stop_request uuid := gen_random_uuid();
     pause_request uuid := gen_random_uuid();
     boundary_pause uuid := gen_random_uuid();
     boundary_resume uuid := gen_random_uuid();
@@ -48,10 +49,21 @@ begin
     perform test.actor(c_user::text);
     step := public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid());
     perform test.check(step is null,'another computer cannot acquire manual control during the lease');
-    reset role;
-    update homehub_private.dreame_manual_control set expires_at=clock_timestamp()-interval '1 second' where request=manual_request;
-    set local role authenticated;
+    perform test.check(not public.homehub_dreame_finish_manual_control(h,1,device,manual_request),
+        'a different computer cannot release a live command');
     perform test.actor(a_user::text);
+    perform test.check(public.homehub_dreame_finish_manual_control(h,1,device,manual_request),
+        'the acknowledged pause can close its own write window');
+    step := public.homehub_dreame_claim_manual_control(h,1,device,stop_request);
+    perform test.check(step->>'request'=stop_request::text,'a stop from the same PC gets its own permit immediately');
+    perform test.check(not public.homehub_dreame_finish_manual_control(h,1,device,manual_request),
+        'a late pause receipt cannot expire the stop permit');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,null,null,1,%L,%L,null,null,null,null)',
+        h,device,job,'prepare',envelope,b),'PT409');
+    perform test.check(public.homehub_dreame_finish_manual_control(h,1,device,stop_request),
+        'the verified stop releases before the next plan');
+    perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,stop_request) is null,
+        'the finished request cannot reopen its authorization');
     perform public.homehub_dreame_history_run_v2(h,1,device,job,'prepare',null,null,1,envelope,b,null,null,null,null);
     step := public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid());
     perform test.check(step is null,'manual commands cannot bypass a queued coordinated run');
