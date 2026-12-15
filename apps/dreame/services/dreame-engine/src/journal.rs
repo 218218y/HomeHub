@@ -38,7 +38,7 @@ pub struct Entry {
 impl Entry {
     pub fn blocks_native_shortcut(&self) -> bool {
         self.kind.as_deref() == Some("startNativeShortcut")
-            && self.dispatched == Some(true) && !self.rejected && !self.reviewed
+            && self.dispatched == Some(true) && !self.rejected
             && !matches!(self.outcome, Some(Outcome::Verified))
     }
 
@@ -190,6 +190,23 @@ fn write_new(path: &Path, entry: &Entry) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewing_a_native_start_keeps_its_unresolved_dispatch_blocked_after_restart() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = Journal::new(&dir);
+        let id = Uuid::new_v4();
+        let mut entry = Entry { device_id: Uuid::new_v4(), kind: Some("startNativeShortcut".into()),
+            dispatched: Some(false), ..Entry::default() };
+        journal.reserve(id, &entry).unwrap();
+        assert!(!entry.blocks_native_shortcut());
+        entry.dispatched = Some(true);
+        entry.outcome = Some(Outcome::Unknown);
+        entry.reviewed = true;
+        journal.finish(id, &entry).unwrap();
+        assert!(Journal::new(&dir).get(id).unwrap().unwrap().blocks_native_shortcut());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn corrupt_receipts_never_disappear_from_schedule_interlock_scans() {

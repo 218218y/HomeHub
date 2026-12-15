@@ -31,7 +31,7 @@ export type MapData = {
 };
 export type Coverage = { sweep: string; mop: string };
 export type NativeShortcut = { id: number; name: string; activity: 'idle' | 'running' | 'unknown' };
-export type NativeShortcutList = { status: 'online' | 'unsupported'; shortcuts: NativeShortcut[] };
+export type NativeShortcutList = { status: 'online' | 'unsupported'; shortcuts: NativeShortcut[]; startBlocked?: boolean };
 export type NativeShortcutTask = {
   roomId: number; mode: 'sweep' | 'mop'; passes: number;
   suction: 'quiet' | 'standard' | 'strong' | 'turbo';
@@ -202,7 +202,8 @@ export type Receipt = { id: string; status: typeof receiptStatuses[number] };
 export const receiptRecordStatuses = [...receiptStatuses, 'preparing', 'pending', 'notDispatched', 'rejected'] as const;
 export type ReceiptRecord = {
   id: string; deviceId?: string; status: typeof receiptRecordStatuses[number]; kind?: string | null; issuedAt?: number;
-  reviewed?: boolean; scheduleBlocked?: boolean; scheduleRevision?: string; observation?: 'matches' | 'differs' | 'unavailable';
+  reviewed?: boolean; scheduleBlocked?: boolean; nativeBlocked?: boolean;
+  scheduleRevision?: string; observation?: 'matches' | 'differs' | 'unavailable';
 };
 export type History = { id: string; started?: number; minutes?: number; area?: number; outcome: string };
 export type HistoryMap = { map: MapData; path: string; coverage?: Coverage };

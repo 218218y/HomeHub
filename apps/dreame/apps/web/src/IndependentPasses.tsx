@@ -77,7 +77,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
     setReceipt('nativeSending');
     try {
       const result = await run(command);
-      setReceipt(result?.status === 'verified' ? 'nativeRunning' : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain');
+      setReceipt(result?.status === 'verified' ? 'nativeStartObserved' : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain');
     } catch { setReceipt('nativeUncertain'); }
   }
 
@@ -100,6 +100,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
     </div>
     {loading && <p className="info-copy" role="status">{t('loading')}</p>}
     {failed && <p className="info-copy" role="alert">{t('nativeReadFailed')}</p>}
+    {!loading && !failed && catalogue?.startBlocked && <p className="info-copy" role="status">{t('nativeStartBlocked')}</p>}
     {!loading && catalogue?.status === 'unsupported' && <p className="info-copy">{t('nativeUnavailable')}</p>}
     {!loading && catalogue?.status === 'online' && !catalogue.shortcuts.length && <p className="info-copy">{t('nativeEmpty')}</p>}
     {!loading && !failed && selected !== undefined && !detail && <p className="info-copy">{t('independentMismatch')}</p>}

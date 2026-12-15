@@ -87,7 +87,7 @@ export function NativeShortcuts({ device, map, canStart, run, t }: {
     setReceipt('nativeSending');
     try {
       const result = await run(command);
-      setReceipt(result?.status === 'verified' ? 'nativeRunning'
+      setReceipt(result?.status === 'verified' ? 'nativeStartObserved'
         : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain');
     } catch { setReceipt('nativeUncertain'); }
   }
@@ -119,6 +119,7 @@ export function NativeShortcuts({ device, map, canStart, run, t }: {
       </div>
       {loading && <p role="status">{t('loading')}</p>}
       {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
+      {!loading && !problem && catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
       {catalogue?.status === 'unsupported' && <p role="status">{t('nativeUnavailable')}</p>}
       {catalogue?.status === 'online' && catalogue.shortcuts.length === 0 && <p role="status">{t('nativeEmpty')}</p>}
       {!!catalogue?.shortcuts.length && <ul className="native-shortcut-list">

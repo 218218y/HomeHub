@@ -58,6 +58,7 @@ const nativeShortcut = shape({ id: checked(positiveInteger, id => id <= 0xffffff
 export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape({
   status: choice('online', 'unsupported'),
   shortcuts: checked(unique(list(nativeShortcut), item => item.id), entries => entries.length <= 128),
+  startBlocked: optional(boolean),
 }), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
 const nativeTask = shape({
   roomId: checked(positiveInteger, id => id <= 63),
@@ -243,6 +244,7 @@ export const decodeLogout = shape({ disconnected: checked(boolean, value => valu
 export const decodeReceipt: Decoder<Receipt> = shape({ id: nonempty, status: choice(...receiptStatuses) });
 export const decodeReceiptRecord: Decoder<ReceiptRecord> = shape({ id: nonempty, deviceId: optional(nonempty), status: choice(...receiptRecordStatuses),
   kind: maybeNull(string), issuedAt: optional(timestamp), reviewed: optional(boolean), scheduleBlocked: optional(boolean),
+  nativeBlocked: optional(boolean),
   scheduleRevision: optional(string), observation: optional(choice('matches', 'differs', 'unavailable')) });
 export const decodeReceiptRecords = list(decodeReceiptRecord);
 export const decodeHistory: Decoder<History[]> = list(shape({ id: nonempty, started: optional(checked(number, n => Math.abs(n) <= 8_640_000_000_000)),

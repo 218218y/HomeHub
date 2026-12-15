@@ -407,6 +407,7 @@ export function App() {
         runControl && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
         runControl && receipt.status === 'verified' ? 'coordinatedControlConfirmed' :
         stop && receipt.status === 'accepted' ? 'coordinatedStopAccepted' :
+        data.kind === 'startNativeShortcut' && receipt.status === 'verified' ? 'nativeStartObserved' :
         data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
         data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
       return receipt;

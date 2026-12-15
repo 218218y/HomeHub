@@ -382,7 +382,8 @@ fn receipt_value(app: &Bridge, id: Uuid, entry: &journal::Entry) -> Value {
         json!("unknown")
     };
     json!({ "id": id, "deviceId": entry.device_id, "status": status, "kind": entry.kind, "issuedAt": entry.issued_at,
-        "reviewed": entry.reviewed, "scheduleBlocked": entry.blocks_schedule() && !pending_receipt(app, id) })
+        "reviewed": entry.reviewed, "scheduleBlocked": entry.blocks_schedule() && !pending_receipt(app, id),
+        "nativeBlocked": entry.blocks_native_shortcut() && !pending_receipt(app, id) })
 }
 
 pub(super) async fn recent_receipts(State(app): State<App>) -> Api<Vec<Value>> {
@@ -396,7 +397,7 @@ pub(super) async fn recent_receipts(State(app): State<App>) -> Api<Vec<Value>> {
         .journal
         .for_device(device)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    entries.sort_by_key(|(_, entry)| !entry.blocks_schedule());
+    entries.sort_by_key(|(_, entry)| !(entry.blocks_schedule() || entry.blocks_native_shortcut()));
     Ok(Json(
         entries
             .iter()
@@ -658,6 +659,9 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     }
     if app.journal.finish(input.id, &entry).is_err() {
         eprintln!("Could not update the command receipt");
+        if matches!(input.command, commands::Request::StartNativeShortcut { .. }) {
+            receipt = Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
     }
     if receipt.is_ok() && matches!(input.command, commands::Request::EditMap { .. }) {
         app.map_updates.send_modify(|n| *n += 1);

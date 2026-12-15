@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, time::Duration};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod rename_qualification;
+
 const SHORTCUTS: PropId = PropId::new(4, 48);
 const MAX_PAYLOAD: usize = 64 * 1024;
 const MAX_SHORTCUTS: usize = 128;
@@ -60,18 +63,19 @@ async fn query(robot: &Robot, shortcut: Option<u32>) -> anyhow::Result<Value> {
         Some(id) => ("GET_COMMAND_BY_ID", json!({ "id": id })),
         None => ("GET_COMMANDS", json!({})),
     };
+    query_payload(&shortcut_action(robot, cmd, params).await?)
+}
+
+fn shortcut_input(cmd: &str, params: Value) -> Vec<Value> {
+    vec![json!({ "piid": 10, "value": json!({ "cmd": cmd, "params": params }).to_string() })]
+}
+
+async fn shortcut_action(robot: &Robot, cmd: &str, params: Value) -> anyhow::Result<Value> {
     let cloud = robot.cloud_link();
-    let response = cloud
+    Ok(cloud
         .client
-        .action(
-            &cloud.device,
-            ActionId::new(4, 8),
-            vec![
-                json!({ "piid": 10, "value": json!({ "cmd": cmd, "params": params }).to_string() }),
-            ],
-        )
-        .await?;
-    query_payload(&response)
+        .action(&cloud.device, ActionId::new(4, 8), shortcut_input(cmd, params))
+        .await?)
 }
 
 fn query_payload(response: &Value) -> anyhow::Result<Value> {
@@ -271,9 +275,11 @@ pub(crate) fn trial_enabled(robot: &Robot, device: Uuid) -> bool {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Catalogue {
     status: &'static str,
     shortcuts: Vec<Shortcut>,
+    start_blocked: bool,
 }
 
 #[derive(Serialize)]
@@ -344,10 +350,14 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
         None => Ok(Json(Catalogue {
             status: "unsupported",
             shortcuts: Vec::new(),
+            start_blocked: false,
         })),
         Some(raw) => Ok(Json(Catalogue {
             status: "online",
             shortcuts: summaries(&raw).map_err(|_| StatusCode::BAD_GATEWAY)?,
+            start_blocked: trial_enabled(&robot, device)
+                && app.journal.for_device(device).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                    .iter().any(|(_, entry)| entry.blocks_native_shortcut()),
         })),
     }
 }

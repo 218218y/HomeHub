@@ -51,8 +51,9 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   };
   const writes: string[] = [];
   page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()); });
+  let startBlocked = false;
   await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
-    status: 'online', shortcuts: [detail.shortcut],
+    status: 'online', shortcuts: [detail.shortcut], startBlocked,
   } }));
   let detailUnavailable = false;
   let conflictingDetail = false;
@@ -84,6 +85,11 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   await expect(dialog.locator('.native-shortcut-detail')).toHaveAttribute('aria-busy', 'false');
   await expect(start).toBeEnabled();
+  startBlocked = true;
+  await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
+  await expect(dialog.getByText('Another trial start is blocked', { exact: false })).toBeVisible();
+  await expect(start).toBeDisabled();
+  startBlocked = false;
   detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited while away' }, revision: 'c'.repeat(64) };
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });

@@ -70,6 +70,11 @@ pub(crate) use status::{
     drive_qualification_status, drive_recovery_ready, drive_status_safe, robot_supports_wetness,
     wetness_level, vacuum_routes,
 };
+#[cfg(test)]
+pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
+    let fresh = fresh(robot, &status::motion_readiness_properties()).await?;
+    Ok(status::navigation_status_safe(&fresh, &robot.cloud_link().device.model))
+}
 pub use verify::Check;
 use verify::{Verification, Verify, verify_after};
 
@@ -278,12 +283,15 @@ pub async fn execute(
     }
     // Once sending starts, transport errors and timeouts can both mean the command ran.
     let send_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let send_deadline = if prerequisite.is_some() { send_deadline.min(dispatch.deadline) } else { send_deadline };
+    let native_start = matches!(request, Request::StartNativeShortcut { .. });
+    let send_deadline = if prerequisite.is_some() || native_start {
+        send_deadline.min(dispatch.deadline)
+    } else { send_deadline };
     let (code, uncertain) =
         match tokio::time::timeout_at(send_deadline, send_once(robot, &command)).await {
             Ok(Ok(value)) => (value, false),
             Ok(Err(error))
-                if matches!(
+                if !native_start && matches!(
                     error.downcast_ref::<dreame_cloud::Error>(),
                     Some(dreame_cloud::Error::Api { .. })
                 ) =>

@@ -11,7 +11,7 @@ export function nativeShortcutObservationMatches(catalogue: NativeShortcutList |
 
 export function nativeShortcutReady(catalogue: NativeShortcutList | undefined,
   detail: NativeShortcutDetail | undefined, selected: number | undefined): boolean {
-  return !!catalogue && !!detail && nativeShortcutObservationMatches(catalogue, detail, selected) &&
+  return !!catalogue && !catalogue.startBlocked && !!detail && nativeShortcutObservationMatches(catalogue, detail, selected) &&
     catalogue.shortcuts.every(item => item.activity === 'idle') && detail.trialStart && !!detail.tasks?.length;
 }
 

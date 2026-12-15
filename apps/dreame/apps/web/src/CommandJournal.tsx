@@ -67,7 +67,9 @@ export function CommandJournal({ busy, csrf, dateFormat, address, scopedPath, t 
       {records.map(record => <li key={record.id}>
         <div><strong>{t(labels[record.kind ?? ''] ?? 'commandJournalItem')}</strong>
           {Boolean(record.issuedAt) && <span>{dateFormat.format(record.issuedAt)}</span>}
-          <span role="status">{t(statusLabel(record.status))}</span>
+          <span role="status">{t(record.kind === 'startNativeShortcut' && record.status === 'verified'
+            ? 'nativeStartObserved' : statusLabel(record.status))}</span>
+          {record.nativeBlocked && <span>{t('nativeStartBlocked')}</span>}
           {record.observation && <span role="status">{t(record.observation === 'matches' ? 'receiptMatches' :
             record.observation === 'differs' ? 'receiptDiffers' : 'receiptUnavailable')}</span>}
           {record.reviewed && <span>{t('receiptReviewed')}</span>}
