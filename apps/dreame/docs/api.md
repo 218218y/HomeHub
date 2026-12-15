@@ -129,3 +129,15 @@
 דוגמה: `{"kind":"setting","setting":{"kind":"carpetSensitivity","value":"high"}}` בתוך מעטפת הפקודה הרגילה. עבור `smartMopWashing` ו־`silentDrying` נדרש `value` בוליאני. אין כתיבה לערכי פרוטוקול לא מוכרים. אין שינוי בפורמט מפות, קיצורים או מסד הנתונים.
 
 מקורות מיפוי: [פרופיל dreame-control הנעול](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/profile/table.rs), [Setting הנעול](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame/src/settings.rs), [Tasshack types.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [select.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/select.py), [switch.py](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/switch.py).
+
+
+### הגדרות שטיחים מתקדמות (L20 Ultra / X40 Ultra)
+
+- `deviceSettings.cleanCarpetsFirst` — ניקוי שטיחים תחילה, MIoT 28:2.
+- `deviceSettings.sideBrushCarpetRotate` — סיבוב המברשת הצדדית בשטיחים, MIoT 28:29.
+
+שני השדות מקבלים `true`/`false` כאשר קיים ערך מוכר, `null` כשהיכולת או תנאיה אינם מזוהים, או שדה חסר במנוע קודם. התמיכה אינה נובעת משם הדגם. נדרשים זיהוי שטיחים פעיל (4:33) ואסטרטגיית ניקוי מדווחת (4:36) בקודים 2–5. מדיניות שמרנית: הימנעות, חצייה, קוד 6 בעל משמעות שונה בין מימושים, וכל ערך לא מוכר או חסר, אינם מאפשרים את שני המתגים. אין שינוי אוטומטי של אסטרטגיית השטיחים או חיבור המגבים.
+
+פקודה לדוגמה: `{"kind":"setting","setting":{"kind":"cleanCarpetsFirst","value":true}}`. המנוע קורא מחדש את הפעילות, המאפיין המבוקש ושני תנאי התלות. אין הפסקת ניקיון אוטומטית לשם שינוי ההגדרה. הכתיבה למאפיין יחיד נשמרת בטיפוס המספרי/בוליאני שנקרא, והאימות משתמש במנגנון הקריאה החוזרת הקיים. מאפייני 28:2 ו־28:29 נקראים בטלמטריה אופציונלית נפרדת עם timeout של שלוש שניות, אינם מתקבלים ממטמון הענן לבדו, ונקראים מחדש יחד עם התלויות לאחר פקודה.
+
+מקורות: [פרופיל הספרייה הנעולה](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/profile/table.rs), [תנאי זמינות ומיפוי Tasshack](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [הוראות יצרן לסיבוב מברשת ב־X40](https://support.dreametech.com/hc/en-us/articles/12948851868559-How-to-Enable-the-Side-Brush-Rotation-on-Carpet-for-X40-Ultra). אין שינוי במסד הנתונים או במפות ובקיצורים.

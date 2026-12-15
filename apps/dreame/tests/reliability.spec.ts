@@ -1513,6 +1513,45 @@ for (const [name, partial, visible] of [
   });
 }
 
+for (const [kind, label] of [
+  ['cleanCarpetsFirst', 'Clean carpets first'],
+  ['sideBrushCarpetRotate', 'Side brush rotation on carpets'],
+] as const) {
+  test(`${label} sends one explicit boolean setting`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: { [kind]: false } });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('switch', { name: label, exact: true });
+    await expect(control).toHaveAttribute('aria-checked', 'false');
+    await control.click();
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value: true } }]);
+  });
+}
+
+for (const [name, partial, visible] of [
+  ['unreported or unavailable', { deviceSettings: { cleanCarpetsFirst: null } }, false],
+  ['busy cleaning', { phase: 'cleaning', workActive: true, canCancel: true,
+    deviceSettings: { cleanCarpetsFirst: true, sideBrushCarpetRotate: false } }, true],
+] as const) {
+  test(`advanced carpet switches respect ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    for (const label of ['Clean carpets first', 'Side brush rotation on carpets']) {
+      const control = page.getByRole('switch', { name: label, exact: true });
+      if (visible) await expect(control).toBeDisabled();
+      else await expect(control).toHaveCount(0);
+    }
+  });
+}
+
 const secondCleaningSettings = [
   ['autoRecleaning', 'Automatic recleaning'],
   ['autoRewashing', 'Automatic mop rewashing'],

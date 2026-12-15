@@ -114,8 +114,13 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             && robot.profile().prop(*id).is_none_or(|prop| !prop.access.documented_unreadable())
             && robot.capabilities().is_none_or(|caps| caps.present(*id)))
         .collect();
+    let carpet_settings: Vec<_> = device_settings::ADVANCED_CARPET_SETTINGS.iter().copied()
+        .filter(|id| ids.contains(id)
+            && robot.profile().prop(*id).is_none_or(|prop| !prop.access.documented_unreadable())
+            && robot.capabilities().is_none_or(|caps| caps.present(*id)))
+        .collect();
     let link = robot.cloud_link();
-    let (cache, direct, settings, advanced_station) = tokio::join!(
+    let (cache, direct, settings, advanced_station, advanced_carpet) = tokio::join!(
         link.client.cached_properties(&link.device.did, &ids),
         crate::commands::fresh(robot, &core),
         async {
@@ -128,9 +133,14 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             tokio::time::timeout(Duration::from_secs(3), crate::commands::fresh(robot, &station_settings))
                 .await.ok().and_then(Result::ok)
         },
+        async {
+            if carpet_settings.is_empty() { return None; }
+            tokio::time::timeout(Duration::from_secs(3), crate::commands::fresh(robot, &carpet_settings))
+                .await.ok().and_then(Result::ok)
+        },
     );
     let mut status = direct?;
-    for report in [settings, advanced_station].into_iter().flatten() {
+    for report in [settings, advanced_station, advanced_carpet].into_iter().flatten() {
         for (id, value) in report.raw {
             status.update(id, &value);
         }
@@ -138,6 +148,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let mut cache = cache.unwrap_or_default();
     cache.retain(|property| property.id != MAP_FRAMES && !core.contains(&property.id)
         && !device_settings::ADVANCED_STATION_SETTINGS.contains(&property.id)
+        && !device_settings::ADVANCED_CARPET_SETTINGS.contains(&property.id)
         && !(cleaning_settings.contains(&property.id) && status.raw.contains_key(&property.id)));
     if device_settings::auto_empty_frequency(&status).is_none()
         && !cache

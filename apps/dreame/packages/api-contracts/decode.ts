@@ -170,6 +170,7 @@ const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolea
   gapCleaning: maybeNull(boolean), mopUnderFurniture: maybeNull(boolean), smartDrying: maybeNull(boolean),
   fillLight: maybeNull(boolean), petFocusedCleaning: maybeNull(boolean),
   smartMopWashing: maybeNull(boolean), silentDrying: maybeNull(boolean),
+  cleanCarpetsFirst: maybeNull(boolean), sideBrushCarpetRotate: maybeNull(boolean),
   carpetSensitivity: maybeNull(choice(...carpetSensitivityLevels)),
   mopExtendFrequency: maybeNull(choice(...mopExtendFrequencies)),
   autoRecleaning: maybeNull(choice(...secondCleaningModes)), autoRewashing: maybeNull(choice(...secondCleaningModes)) });

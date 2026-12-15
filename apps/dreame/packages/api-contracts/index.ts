@@ -81,7 +81,8 @@ export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'cus
   | 'autoDry' | 'mopExtend' | 'sideReach'
   | 'collisionAvoidance' | 'floorDirection' | 'intensiveCarpet'
   | 'gapCleaning' | 'mopUnderFurniture' | 'smartDrying'
-  | 'fillLight' | 'petFocusedCleaning' | 'smartMopWashing' | 'silentDrying';
+  | 'fillLight' | 'petFocusedCleaning' | 'smartMopWashing' | 'silentDrying'
+  | 'cleanCarpetsFirst' | 'sideBrushCarpetRotate';
 export const carpetSensitivityLevels = ['low', 'medium', 'high'] as const;
 export type CarpetSensitivityLevel = typeof carpetSensitivityLevels[number];
 export const mopExtendFrequencies = ['standard', 'intelligent', 'high'] as const;

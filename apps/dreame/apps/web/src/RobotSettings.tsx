@@ -6,6 +6,8 @@ import type { TextKey } from '../../../packages/i18n';
 const switches = [
   ['childLock', 'childLockHint', LockKeyhole],
   ['carpetBoost', 'carpetBoostHint', Wind],
+  ['cleanCarpetsFirst', 'cleanCarpetsFirstHint', SlidersHorizontal],
+  ['sideBrushCarpetRotate', 'sideBrushCarpetRotateHint', RotateCw],
   ['resumeCleaning', 'resumeCleaningHint', RotateCw],
   ['customizedCleaning', 'customizedCleaningHint', SlidersHorizontal],
   ['selfClean', 'selfCleanHint', Waves],
