@@ -397,7 +397,11 @@ pub(super) fn update_freshness(live: &mut Live) {
     if let Some(settings) = live.snapshot.get_mut("deviceSettings") {
         let telemetry = &live.telemetry;
         device_settings::retain_fresh_dnd(settings, |id| telemetry.is_stale(id));
+        device_settings::retain_fresh_station(settings, &telemetry.status, |id| telemetry.is_stale(id));
     }
+    live.snapshot["dryingProgress"] = if stale || live.telemetry.is_stale(commands::DRYING_PROGRESS) || live.telemetry.is_stale(PropId::new(4, 25)) {
+        Value::Null
+    } else { json!(commands::drying_progress(&live.telemetry.status)) };
     if live.telemetry.is_stale(commands::ROUTE) {
         live.snapshot["maximumSuctionActive"] = Value::Null;
         live.snapshot["maximumSuctionAvailable"] = json!(false);

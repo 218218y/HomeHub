@@ -19,6 +19,7 @@ pub(crate) const MODE: PropId = PropId::new(4, 23);
 pub(crate) const ROUTE: PropId = PropId::new(4, 50);
 pub(crate) const GENIUS_MODE: PropId = PropId::new(28, 5);
 pub(super) const STATION: PropId = PropId::new(4, 25);
+pub(crate) const DRYING_PROGRESS: PropId = PropId::new(4, 64);
 const WATER_TANK: PropId = PropId::new(4, 6);
 const MOP_IN_STATION: PropId = PropId::new(4, 52);
 const MOP_PAD_INSTALLED: PropId = PropId::new(4, 53);
@@ -70,6 +71,16 @@ pub(super) fn station_state(s: &Status) -> Option<SelfWashBaseStatus> {
         Some(State::WashingPaused) => Some(SelfWashBaseStatus::Paused),
         Some(State::CleanAddWater) => Some(SelfWashBaseStatus::CleanAddWater),
         _ => station,
+    }
+}
+
+pub(crate) fn drying_progress(s: &Status) -> Option<i64> {
+    // Only an explicit station drying observation qualifies. No synthetic
+    // progress or inferred duration for the intelligent/quiet drying modes.
+    if s.station.self_wash_base.and_then(|value| value.known()) != Some(SelfWashBaseStatus::Drying) { return None; }
+    match s.raw.get(&DRYING_PROGRESS)? {
+        RawValue::Int(value @ 0..=100) => Some(*value),
+        _ => None,
     }
 }
 
@@ -663,6 +674,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             SelfWashBaseStatus::CleanAddWater => "stationRinsing",
             _ => "stationReturning",
         }) },
+        "dryingProgress": drying_progress(s),
         "supplies": station_supplies(s), "deviceSettings": device_settings::values_for_robot(robot, s),
         "cleanGenius": genius(s).filter(|_| s.ctx.self_wash_base).map(|code| json!({
             "level": genius_key(code),

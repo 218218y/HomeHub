@@ -282,3 +282,18 @@ test('locating a demo robot never changes its cleaning or device settings', asyn
   const next = runDemo(demoSnapshot, { kind: 'locate' });
   assert.deepEqual({ ...next, updatedAt: demoSnapshot.updatedAt }, demoSnapshot);
 });
+
+
+test('station duration, wash method and reported drying progress are strictly decoded', () => {
+  for (const dryingTime of [2, 3, 4, null]) {
+    const deviceSettings = { dryingTime };
+    assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings }).deviceSettings, deviceSettings);
+  }
+  rejects(d.decodeSnapshot, [1, 5, 2.5, '3', true].map(dryingTime => ({ ...snapshot, deviceSettings: { dryingTime } })));
+  for (const washFrequency of [{ method: 'area', interval: 15 }, { method: 'time', interval: 10 }, { method: 'room', interval: null }, { method: 'smart', interval: null }, null]) {
+    assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings: { washFrequency } }).deviceSettings.washFrequency, washFrequency);
+  }
+  rejects(d.decodeSnapshot, [{ method: 'area', interval: 0 }, { method: 'time', interval: 256 }, { method: 'room', interval: 10 }, { method: 'smart' }, { method: 'other', interval: null }].map(washFrequency => ({ ...snapshot, deviceSettings: { washFrequency } })));
+  for (const dryingProgress of [0, 50, 100, null]) assert.equal(d.decodeSnapshot({ ...snapshot, dryingProgress }).dryingProgress, dryingProgress);
+  rejects(d.decodeSnapshot, [-1, 101, 1.5, '50'].map(dryingProgress => ({ ...snapshot, dryingProgress })));
+});

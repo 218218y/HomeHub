@@ -32,6 +32,7 @@ pub enum DeviceSetting {
     SelfClean { value: bool },
     SmartMopWashing { value: bool },
     SilentDrying { value: bool },
+    DryingTime { value: u8 },
     WaterTemperature { value: WaterTemperature },
     MopWashLevel { value: MopWashLevel },
     HotWashing { value: bool },
@@ -435,6 +436,7 @@ const SELF_CLEAN: PropId = PropId::new(4, 34);
 const AUTO_WATER_REFILLING: PropId = PropId::new(4, 51);
 const SMART_MOP_WASHING: PropId = PropId::new(28, 22);
 const SILENT_DRYING: PropId = PropId::new(28, 27);
+pub(crate) const DRYING_TIME: PropId = PropId::new(4, 40);
 const WATER_TEMPERATURE: PropId = PropId::new(28, 8);
 const MOP_WASH_LEVEL: PropId = PropId::new(4, 46);
 pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[SMART_MOP_WASHING, SILENT_DRYING, WATER_TEMPERATURE];
@@ -465,6 +467,81 @@ impl MopWashLevel {
     }
     fn code(self) -> i64 {
         match self { Self::WaterSaving => 0, Self::Daily => 1, Self::Deep => 2 }
+    }
+}
+
+// The default 2/3/4-hour station range is documented by upstream and observed
+// on these model families. A known family alone is insufficient: require a
+// valid live duration and auto-dry store, and never guess a new model's range.
+fn drying_profile(robot: &dreame::Robot, status: &Status) -> bool {
+    let cached = robot.status();
+    let quiet_known = cached.raw.contains_key(&SILENT_DRYING)
+        || robot.capabilities().is_some_and(|caps| caps.present(SILENT_DRYING));
+    let smart_known = cached.settings.as_ref().is_some_and(|s| s.get(SMART_DRYING).is_some() || s.other.contains_key(SMART_DRYING));
+    matches!(robot.cloud_link().device.model.as_str(), "dreame.vacuum.r2253w" | "dreame.vacuum.r2416c")
+        && (!quiet_known || reported_switch(status, SILENT_DRYING).is_some())
+        && (!smart_known || auto_switch_value(status, SMART_DRYING).is_some())
+}
+
+fn manual_drying_time(status: &Status) -> Option<u8> {
+    let store = status.settings.as_ref()?;
+    if !status.ctx.self_wash_base || store.get(AUTO_DRY) != Some(1)
+        || store.other.contains_key(AUTO_DRY) || store.other.contains_key(SMART_DRYING)
+        || !matches!(store.get(SMART_DRYING), None | Some(0))
+        || (status.raw.contains_key(&SILENT_DRYING) && reported_switch(status, SILENT_DRYING) != Some(false)) {
+        return None;
+    }
+    match status.raw.get(&DRYING_TIME)? {
+        RawValue::Int(hours @ 2..=4) => Some(*hours as u8),
+        _ => None,
+    }
+}
+
+// BackWashType is only meaningful with the packed cleaning mode. Expose the
+// reported method and interval without guessing writable firmware ranges.
+fn wash_frequency(status: &Status) -> Option<Value> {
+    if !status.ctx.self_wash_base || reported_switch(status, SELF_CLEAN) != Some(true) { return None; }
+    let store = status.settings.as_ref()?;
+    if store.other.contains_key(keys::BACK_WASH_TYPE) { return None; }
+    let method = store.get(keys::BACK_WASH_TYPE)?;
+    let interval = status.cleaning_mode.as_ref()?.mid;
+    match method {
+        1 if interval > 0 => Some(json!({"method":"area", "interval":interval})),
+        2 if interval > 0 => Some(json!({"method":"time", "interval":interval})),
+        3 if interval == 0 => Some(json!({"method":"room", "interval":null})),
+        4 => Some(json!({"method":"smart", "interval":null})),
+        _ => None,
+    }
+}
+
+// Fixed property sets keep persisted proofs compact and prevent arbitrary
+// property reads from journal records. The first ID is always the write target.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StationGuard { DryingTime, WaterTemperature }
+impl StationGuard {
+    pub(crate) fn properties(self) -> &'static [PropId] {
+        match self {
+            Self::DryingTime => &[DRYING_TIME, crate::commands::ROUTE, SILENT_DRYING],
+            Self::WaterTemperature => &[WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
+        }
+    }
+    pub(crate) fn dependencies(self, status: &Status) -> Option<Value> {
+        match self {
+            Self::DryingTime => {
+                let store = status.settings.as_ref()?;
+                if store.other.contains_key(AUTO_DRY) || store.other.contains_key(SMART_DRYING) { return None; }
+                auto_switch_value(status, AUTO_DRY)?;
+                if store.get(SMART_DRYING).is_some() { auto_switch_value(status, SMART_DRYING)?; }
+                if status.raw.contains_key(&SILENT_DRYING) { reported_switch(status, SILENT_DRYING)?; }
+                Some(json!({"values":store.values, "other":store.other,
+                    "silent":reported_switch(status, SILENT_DRYING)}))
+            }
+            Self::WaterTemperature => {
+                Some(json!({"selfClean":reported_switch(status, SELF_CLEAN)?,
+                    "smartWash":reported_switch(status, SMART_MOP_WASHING)?}))
+            }
+        }
     }
 }
 
@@ -636,6 +713,7 @@ enum SettingTarget {
     DndLegacy(DndChange),
     DirectSwitch(PropId, bool),
     WaterTemperature(WaterTemperature),
+    DryingTime(u8),
     MopWashLevel(MopWashLevel),
     CarpetStrategy(CarpetStrategy),
     AutoSwitch(&'static str, bool),
@@ -702,6 +780,7 @@ impl DeviceSetting {
             Self::SelfClean { value } => Property(Setting::SelfClean(value)),
             Self::SmartMopWashing { value } => SettingTarget::DirectSwitch(SMART_MOP_WASHING, value),
             Self::SilentDrying { value } => SettingTarget::DirectSwitch(SILENT_DRYING, value),
+            Self::DryingTime { value } => SettingTarget::DryingTime(value),
             Self::WaterTemperature { value } => SettingTarget::WaterTemperature(value),
             Self::MopWashLevel { value } => SettingTarget::MopWashLevel(value),
             Self::HotWashing { value } => SettingTarget::HotWashing(value),
@@ -764,7 +843,7 @@ impl DeviceSetting {
                 Some((key, code))
             }
             SettingTarget::Property(_) | SettingTarget::OffPeakCharging(_) | SettingTarget::DndTaskWindow(_) | SettingTarget::DndTaskEdit(_) | SettingTarget::DndLegacy(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_)
-            | SettingTarget::WaterTemperature(_) | SettingTarget::MopWashLevel(_) => None,
+            | SettingTarget::WaterTemperature(_) | SettingTarget::MopWashLevel(_) | SettingTarget::DryingTime(_) => None,
         })
     }
 
@@ -781,6 +860,7 @@ impl DeviceSetting {
             SettingTarget::DirectSwitch(id, _) => id,
             SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
             SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
+            SettingTarget::DryingTime(_) => DRYING_TIME,
             SettingTarget::MopWashLevel(_) => MOP_WASH_LEVEL,
             SettingTarget::AutoSwitch(..) | SettingTarget::HotWashing(_) | SettingTarget::UltraCleanMode(_) | SettingTarget::StainAvoidance(_)
             | SettingTarget::MopExtendFrequency(_) | SettingTarget::MopPadSwing(_) | SettingTarget::IntensiveCarpet(_)
@@ -796,7 +876,8 @@ impl DeviceSetting {
                 [DND_WINDOW_PROPERTIES, &[self.property()]].concat(),
             Self::CarpetSensitivity { .. } => vec![CARPET_SENSITIVITY, CARPET_BOOST, CARPET_RECOGNITION],
             Self::SmartMopWashing { .. } => vec![SMART_MOP_WASHING, SELF_CLEAN],
-            Self::WaterTemperature { .. } => vec![WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
+            Self::WaterTemperature { .. } => StationGuard::WaterTemperature.properties().to_vec(),
+            Self::DryingTime { .. } => StationGuard::DryingTime.properties().to_vec(),
             Self::HotWashing { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE],
             Self::StainAvoidance { .. } => vec![crate::commands::ROUTE, AI_OBSTACLE],
             Self::IntensiveCarpet { .. } => vec![crate::commands::ROUTE, CARPET_RECOGNITION, CARPET_CLEANING],
@@ -807,6 +888,14 @@ impl DeviceSetting {
             Self::CarpetStrategy { .. } => vec![CARPET_CLEANING, CARPET_RECOGNITION, AUTO_MOUNT_MOP],
             Self::AutoMountMop { .. } => vec![AUTO_MOUNT_MOP, CARPET_RECOGNITION, CARPET_CLEANING],
             _ => vec![self.property()],
+        }
+    }
+
+    pub(crate) fn station_guard(&self) -> Option<StationGuard> {
+        match self {
+            Self::DryingTime { .. } => Some(StationGuard::DryingTime),
+            Self::WaterTemperature { .. } => Some(StationGuard::WaterTemperature),
+            _ => None,
         }
     }
 
@@ -840,6 +929,9 @@ impl DeviceSetting {
     }
 
     pub fn validate_observation(&self, robot: &dreame::Robot, status: &Status) -> anyhow::Result<()> {
+        if matches!(self, Self::DryingTime { .. }) {
+            anyhow::ensure!(drying_profile(robot, status), "drying duration profile unavailable");
+        }
         if DND_POLICY_PROPERTIES.contains(&self.property()) && known_task_dnd(robot) {
             anyhow::ensure!(status.raw.contains_key(&DND_TASK), "DND task observation unavailable");
         }
@@ -861,6 +953,10 @@ impl DeviceSetting {
             SettingTarget::OffPeakCharging(window) => {
                 let expected = window.write(status)?;
                 return Ok(Command::write(OFF_PEAK_CHARGING, expected.encode()));
+            }
+            SettingTarget::DryingTime(value) => {
+                anyhow::ensure!((2..=4).contains(&value) && manual_drying_time(status).is_some(), "manual drying duration unavailable");
+                return Ok(Command::write(DRYING_TIME, RawValue::Int(i64::from(value))));
             }
             SettingTarget::WaterTemperature(value) => {
                 anyhow::ensure!(water_temperature(status).is_some(), "manual water temperature unavailable");
@@ -936,8 +1032,32 @@ pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -
     }
 }
 
+pub(crate) fn retain_fresh_station(settings: &mut Value, status: &Status, is_stale: impl Fn(PropId) -> bool) {
+    let Some(fields) = settings.as_object_mut() else { return; };
+    for (field, ids) in [
+        ("waterTemperature", StationGuard::WaterTemperature.properties()),
+        ("smartMopWashing", &[SMART_MOP_WASHING, SELF_CLEAN][..]),
+        ("silentDrying", &[SILENT_DRYING][..]),
+        ("autoDry", &[crate::commands::ROUTE][..]),
+        ("smartDrying", &[crate::commands::ROUTE][..]),
+        ("washFrequency", &[SELF_CLEAN, crate::commands::MODE, crate::commands::ROUTE][..]),
+    ] {
+        if ids.iter().any(|id| is_stale(*id)) && fields.contains_key(field) {
+            fields.insert(field.into(), Value::Null);
+        }
+    }
+    if (is_stale(DRYING_TIME) || is_stale(crate::commands::ROUTE)
+        || (status.raw.contains_key(&SILENT_DRYING) && is_stale(SILENT_DRYING)))
+        && fields.contains_key("dryingTime") {
+        fields.insert("dryingTime".into(), Value::Null);
+    }
+}
+
 pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     let mut settings = values(status);
+    if drying_profile(robot, status) {
+        settings["dryingTime"] = json!(manual_drying_time(status));
+    }
     if known_task_dnd(robot) && !status.raw.contains_key(&DND_TASK) {
         for key in ["dndSchedule", "dndDisableResumeCleaning", "dndDisableAutoEmpty", "dndReduceVolume"] {
             settings[key] = Value::Null;
@@ -990,6 +1110,7 @@ fn values(status: &Status) -> Value {
         "smartMopWashing": direct_switch(status, SMART_MOP_WASHING),
         "silentDrying": direct_switch(status, SILENT_DRYING),
         "waterTemperature": water_temperature(status),
+        "washFrequency": wash_frequency(status),
         "mopWashLevel": mop_wash_level(status),
         "hotWashing": hot_washing(status),
         "ultraCleanMode": ultra_clean_mode(status),
@@ -1015,6 +1136,55 @@ fn values(status: &Status) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drying_duration_is_bounded_and_requires_compatible_observed_settings() {
+        let mut status = Status::new(dreame_model::DecodeContext { self_wash_base: true, ..Default::default() });
+        let request = DeviceSetting::DryingTime { value: 4 };
+        assert!(request.command(&status).is_err());
+        status.update(DRYING_TIME, &RawValue::Int(3));
+        status.update(crate::commands::ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"SmartDrying","v":0}]"#.into()));
+        status.update(SILENT_DRYING, &RawValue::Int(0));
+        assert_eq!(manual_drying_time(&status), Some(3));
+        assert_eq!(request.command(&status).unwrap(), Command::write(DRYING_TIME, RawValue::Int(4)));
+        assert!(!request.can_set_while_busy());
+        for value in [0, 1, 5, 12, 255] { assert!(DeviceSetting::DryingTime { value }.command(&status).is_err()); }
+        status.update(SILENT_DRYING, &RawValue::Int(1));
+        assert!(request.command(&status).is_err());
+        status.update(SILENT_DRYING, &RawValue::Int(2));
+        assert!(request.command(&status).is_err());
+        status.update(SILENT_DRYING, &RawValue::Int(0));
+        for (auto, smart) in [(0, 0), (1, 1), (1, 9)] {
+            status.update(crate::commands::ROUTE, &RawValue::Str(json!([{"k":"AutoDry","v":auto},{"k":"SmartDrying","v":smart}]).to_string()));
+            assert!(request.command(&status).is_err());
+        }
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"dryingTime","value":2.5})).is_err());
+    }
+
+    #[test]
+    fn wash_frequency_is_read_only_and_requires_a_consistent_packed_report() {
+        let mut status = Status::new(dreame_model::DecodeContext { self_wash_base: true, ..Default::default() });
+        status.update(SELF_CLEAN, &RawValue::Int(1));
+        for (method, interval, expected) in [(1, 10, json!({"method":"area","interval":10})),
+            (2, 15, json!({"method":"time","interval":15})), (3, 0, json!({"method":"room","interval":null})),
+            (4, 15, json!({"method":"smart","interval":null})), (3, 15, Value::Null), (1, 0, Value::Null), (9, 15, Value::Null)] {
+            status.update(crate::commands::ROUTE, &RawValue::Str(json!([{"k":keys::BACK_WASH_TYPE,"v":method}]).to_string()));
+            status.update(crate::commands::MODE, &RawValue::Int(0x020000 | (interval << 8)));
+            assert_eq!(values(&status)["washFrequency"], expected);
+        }
+    }
+
+    #[test]
+    fn stale_station_dependencies_hide_their_selectors() {
+        let mut status = Status::default();
+        status.update(SILENT_DRYING, &RawValue::Int(0));
+        let mut settings = json!({"dryingTime":3,"waterTemperature":"warm","washFrequency":{"method":"time","interval":10},"autoDry":true});
+        retain_fresh_station(&mut settings, &status, |id| id == SILENT_DRYING || id == SMART_MOP_WASHING || id == crate::commands::MODE);
+        assert!(settings["dryingTime"].is_null());
+        assert!(settings["waterTemperature"].is_null());
+        assert!(settings["washFrequency"].is_null());
+        assert_eq!(settings["autoDry"], true);
+    }
 
     #[test]
     fn legacy_dnd_changes_one_field_and_rejects_conflicting_or_unknown_windows() {

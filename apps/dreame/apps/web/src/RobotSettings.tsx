@@ -109,6 +109,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
     && (key !== 'intensiveCarpet' || settings?.carpetStrategy !== 'avoid')
     && (key !== 'smartMopWashing' || settings?.selfClean === true)
     && ((key !== 'hotWashing' && key !== 'ultraCleanMode') || (settings?.selfClean === true && settings.smartMopWashing == null && settings.waterTemperature == null)));
+  const dryingTime = settings?.autoDry === true && settings.smartDrying !== true && settings.silentDrying !== true ? settings.dryingTime : undefined;
   const temperature = settings?.selfClean === true && settings.smartMopWashing === false ? settings.waterTemperature : undefined;
   const washLevel = settings?.selfClean === true && settings.smartMopWashing == null && settings.waterTemperature == null && settings.ultraCleanMode !== true ? settings.mopWashLevel : undefined;
   const strategy = settings?.carpetStrategy;
@@ -173,6 +174,24 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
             <span/>
           </button>
         </div>
+        {key === 'autoDry' && dryingTime != null && <div className="robot-setting-row">
+          <span className="small-icon"><Wind size={17}/></span>
+          <label htmlFor="drying-time"><strong>{t('dryingTime')}</strong><small>{t('dryingTimeHint')}</small></label>
+          <span className="small-select"><select id="drying-time" value={dryingTime} aria-label={t('dryingTime')} disabled={disabled || !idle}
+            onChange={event => {
+              const value = Number(event.target.value);
+              if ([2, 3, 4].includes(value) && value !== dryingTime) void save({ kind: 'dryingTime', value });
+            }}>
+            {[2, 3, 4].map(value => <option key={value} value={value}>{value} {t('dryingHours')}</option>)}
+          </select><ChevronDown size={12}/></span>
+        </div>}
+        {key === 'selfClean' && settings?.washFrequency && <div className="robot-setting-row">
+          <span className="small-icon"><Waves size={17}/></span>
+          <div><strong>{t('washFrequency')}</strong><small>{t('washFrequencyReadOnly')}</small></div>
+          <span>{settings.washFrequency.method === 'area' ? `${t('washFrequencyArea')} · ${settings.washFrequency.interval} ${t('washAreaUnit')}`
+            : settings.washFrequency.method === 'time' ? `${t('washFrequencyTime')} · ${settings.washFrequency.interval} ${t('washTimeUnit')}`
+            : t(settings.washFrequency.method === 'room' ? 'washFrequencyRoom' : 'washFrequencySmart')}</span>
+        </div>}
         {key === 'smartMopWashing' && temperature != null && <div className="robot-setting-row">
           <span className="small-icon"><Waves size={17}/></span>
           <label htmlFor="wash-temperature"><strong>{t('waterTemperature')}</strong><small>{t('waterTemperatureHint')}</small></label>

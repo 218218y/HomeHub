@@ -66,7 +66,7 @@ pub(crate) async fn recovered_map_observation(robot: &Robot) -> anyhow::Result<S
 use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
 pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) use status::{
-    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DUST_COLLECTION, GENIUS_MODE, MODE, ROUTE, SUCTION, WETNESS, cleaning_scope,
+    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DUST_COLLECTION, DRYING_PROGRESS, GENIUS_MODE, MODE, ROUTE, SUCTION, WETNESS, cleaning_scope, drying_progress,
     drive_qualification_status, drive_recovery_ready, drive_status_safe, robot_supports_wetness,
     wetness_level,
 };

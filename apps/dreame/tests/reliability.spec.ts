@@ -2302,3 +2302,30 @@ test('special maximum suction is distinct from the stored regular fan level', as
   await publish({ ...reported, maximumSuctionActive: null, maximumSuctionAvailable: false });
   await expect(maximum).toHaveCount(0);
 });
+
+
+test('manual drying duration sends a single setting and wash frequency is read-only', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { autoDry: true, smartDrying: false, silentDrying: false, dryingTime: 3, selfClean: true, washFrequency: { method: 'area', interval: 15 } } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const control = page.getByRole('combobox', { name: 'Pad drying duration', exact: true });
+  await expect(control).toBeEnabled();
+  await expect(control.locator('option')).toHaveCount(3);
+  await expect(page.getByText('By area · 15 m²', { exact: true })).toBeVisible();
+  await control.selectOption('4');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dryingTime', value: 4 } }]);
+});
+
+test('drying progress is displayed only during station drying', async ({ page }) => {
+  await mockBridge(page, { phase: 'stationBusy', stationStatus: 'stationDrying', dryingProgress: 42 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Dock station', exact: true }).click();
+  await expect(page.getByRole('progressbar', { name: 'Drying progress · 42%' })).toHaveAttribute('value', '42');
+});

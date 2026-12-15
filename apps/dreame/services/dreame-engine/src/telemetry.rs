@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const STATE: PropId = PropId::new(2, 1);
+const STATION: PropId = PropId::new(4, 25);
 pub(crate) const TASK: PropId = PropId::new(4, 7);
 pub const ROBOT_MAX_AGE: Duration = Duration::from_secs(90);
 
@@ -28,7 +29,19 @@ impl Telemetry {
         if self.status.ctx != report.ctx {
             self.status = Status::from_values(self.status.raw.iter(), report.ctx);
         }
+        // A new station cycle must not inherit progress from its predecessor.
+        // Reject late station observations just as we do below for each field.
+        if changed.is_none_or(|ids| ids.contains(&STATION))
+            && self.observed.get(&STATION).is_none_or(|last| *last <= observed)
+            && let Some(value) = report.raw.get(&STATION)
+            && self.status.raw.get(&STATION) != Some(value) {
+            let progress = crate::commands::DRYING_PROGRESS;
+            self.observed.remove(&progress);
+            self.status.raw.remove(&progress);
+        }
         for (id, value) in &report.raw {
+            if *id == crate::commands::DRYING_PROGRESS
+                && (changed.is_none() || self.observed.get(&STATION).is_some_and(|last| *last > observed)) { continue; }
             if *id != MAP_FRAMES
                 && changed.is_none_or(|ids| ids.contains(id))
                 && self.observed.get(id).is_none_or(|last| *last <= observed)
@@ -43,6 +56,8 @@ impl Telemetry {
         let now = Instant::now();
         let wall_now = crate::timestamp();
         for property in properties {
+            // 4:64 is push-only. Cached progress can belong to a prior cycle.
+            if property.id == crate::commands::DRYING_PROGRESS { continue; }
             let at = property
                 .updated_ms
                 .and_then(|time| u64::try_from(time).ok())
@@ -157,6 +172,8 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     }
     let mut cache = cache.unwrap_or_default();
     cache.retain(|property| property.id != MAP_FRAMES && !core.contains(&property.id)
+        && ![device_settings::DRYING_TIME, crate::commands::DRYING_PROGRESS,
+            crate::commands::MODE, crate::commands::ROUTE, PropId::new(4, 34), STATION].contains(&property.id)
         && !device_settings::ADVANCED_STATION_SETTINGS.contains(&property.id)
         && !device_settings::ADVANCED_CARPET_SETTINGS.contains(&property.id)
         && !device_settings::DND_SETTINGS.contains(&property.id)
@@ -197,6 +214,28 @@ mod tests {
         telemetry.merge(&report, started, None);
         assert_eq!(telemetry.status.raw[&STATE], RawValue::Int(5));
         assert_eq!(telemetry.status.battery, Some(84));
+    }
+
+    #[test]
+    fn drying_progress_does_not_survive_a_station_transition_or_come_from_cache() {
+        use dreame_model::enums::{CodeEnum, SelfWashBaseStatus};
+        let progress = crate::commands::DRYING_PROGRESS;
+        let mut telemetry = Telemetry::default();
+        let mut report = Status::default();
+        report.update(STATION, &RawValue::Int(SelfWashBaseStatus::Drying.code()));
+        report.update(progress, &RawValue::Int(60));
+        telemetry.merge(&report, Instant::now(), Some(&[STATION, progress]));
+        assert_eq!(crate::commands::drying_progress(&telemetry.status), Some(60));
+        report.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
+        telemetry.merge(&report, Instant::now(), Some(&[STATION]));
+        report.update(STATION, &RawValue::Int(SelfWashBaseStatus::Drying.code()));
+        telemetry.merge(&report, Instant::now(), Some(&[STATION]));
+        assert!(telemetry.is_stale(progress));
+        telemetry.merge_cache(&[CachedProp { id: progress, value: RawValue::Int(60), updated_ms: Some(crate::timestamp() as i64) }], Instant::now());
+        assert!(crate::commands::drying_progress(&telemetry.status).is_none());
+        report.update(progress, &RawValue::Int(0));
+        telemetry.merge(&report, Instant::now(), Some(&[progress]));
+        assert_eq!(crate::commands::drying_progress(&telemetry.status), Some(0));
     }
 
     #[test]

@@ -171,6 +171,13 @@ const dndTaskList = shape({ revision: checked(string, value => /^[0-9a-f]{8}-[0-
 const settings = shape({ dndTaskList: maybeNull(dndTaskList), dndSchedule: maybeNull(shape({ source: choice('legacy', 'task'), enabled: boolean, start: clockTime, end: clockTime })), offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
   dndDisableResumeCleaning: maybeNull(boolean), dndDisableAutoEmpty: maybeNull(boolean), dndReduceVolume: maybeNull(boolean),
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
+  dryingTime: maybeNull(checked(integer, n => n >= 2 && n <= 4)),
+  washFrequency: maybeNull((value) => {
+    const method = shape({ method: choice('area', 'time', 'room', 'smart') })(value).method;
+    return method === 'area' || method === 'time'
+      ? shape({ method: choice('area', 'time'), interval: checked(positiveInteger, n => n <= 255) })(value)
+      : shape({ method: choice('room', 'smart'), interval: (input): null => input === null ? null : invalid() })(value);
+  }),
   autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean),
   collisionAvoidance: maybeNull(boolean), floorDirection: maybeNull(boolean), intensiveCarpet: maybeNull(boolean),
   gapCleaning: maybeNull(boolean), mopUnderFurniture: maybeNull(boolean), smartDrying: maybeNull(boolean),
@@ -218,7 +225,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
       status: choice('pending', 'applying', 'verified', 'unknown', 'cancelled') })),
   }), run => run.stage >= 0 && run.stage < run.total && run.total <= 8))),
   station: list(station), stationAfterCancel: optional(list(station)), workActive: optional(boolean), canCancel: optional(boolean),
-  cleaningJob: optional(boolean), cleaningScope: maybeNull(choice('all', 'rooms', 'zone')), stationStatus: optional(string),
+  cleaningJob: optional(boolean), cleaningScope: maybeNull(choice('all', 'rooms', 'zone')), stationStatus: optional(string), dryingProgress: maybeNull(checked(integer, n => n >= 0 && n <= 100)),
   supplies: optional(list(shape({ name: string, state: string }))), deviceSettings: optional(settings),
   consumables: list(shape({ id: integer, name: string, percent: maybeNull(percent), hours: optionalNullNumber, canReset: boolean })),
   autoEmptyFrequency: optionalNullNumber,

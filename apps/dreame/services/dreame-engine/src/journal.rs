@@ -230,6 +230,7 @@ mod tests {
         let journal = Journal::new(&dir);
         for check in [Check::RouteFull { digest: "a".repeat(64), fields: [Some(0x020a00), Some(2), Some(16)] },
             Check::MaximumSuctionProof { digest: "f".repeat(64), fields: [Some(0x020a02), Some(2), Some(16)] },
+            Check::GuardedStation { guard: crate::device_settings::StationGuard::DryingTime, expected: 4, digest: "9".repeat(64) },
             Check::DndTaskProof { digest: "b".repeat(64) }, Check::OffPeakProof { digest: "c".repeat(64) },
             Check::CompositeFull { digest: Some("e".repeat(64)), fields: [Some(0x020a00), Some(2), Some(16), Some(3)] }] {
             let id = Uuid::new_v4();

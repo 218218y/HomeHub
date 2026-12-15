@@ -1,7 +1,7 @@
 use super::fresh;
 use super::status::{CUSTOMIZED_CLEANING, MODE, ROUTE, STATE, STATION, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS, customized_cleaning_off, genius, phase, station_state};
 use crate::{maintenance, maps};
-use crate::device_settings::{OFF_PEAK_CHARGING, off_peak_charging};
+use crate::device_settings::{OFF_PEAK_CHARGING, off_peak_charging, StationGuard};
 use dreame_model::codec::{off_peak::OffPeakCharging, HhMm, dnd::DND_TASK};
 use crate::device_settings::dnd_task_json;
 use dreame::Robot;
@@ -17,6 +17,7 @@ pub(super) enum Verify {
     State(&'static str),
     Station(SelfWashBaseStatus),
     Property(PropId, RawValue),
+    GuardedStation { guard: StationGuard, expected: i64, digest: String },
     OffPeak(OffPeakCharging),
     Clock(PropId, HhMm),
     DndTask(serde_json::Value, i64),
@@ -44,6 +45,7 @@ pub enum Check {
     },
     // Expected complete observation, not just the packed cleaning mode.
     CompositeFull { digest: Option<String>, fields: [Option<i64>; 4] },
+    GuardedStation { guard: StationGuard, expected: i64, digest: String },
     OffPeak { expected: OffPeakCharging },
     OffPeakProof { digest: String },
     Clock { siid: u32, piid: u32, expected: HhMm },
@@ -73,6 +75,7 @@ impl Verify {
             Self::Composite { control, expected, switch, before } => {
                 return composite_check(*control, expected, *switch, before);
             },
+            Self::GuardedStation { guard, expected, digest } => return Some(Check::GuardedStation { guard: *guard, expected: *expected, digest: digest.clone() }),
             Self::OffPeak(expected) => return Some(Check::OffPeakProof { digest: json_proof(&serde_json::json!(expected)) }),
             Self::Clock(id, expected) => return Some(Check::Clock { siid: id.siid, piid: id.piid, expected: *expected }),
             Self::DndTask(expected, _) => return Some(Check::DndTaskProof { digest: json_proof(expected) }),
@@ -121,6 +124,10 @@ impl Check {
                         let mode_matches = if *manual { genius(&status)? == 0 } else { true };
                         Some(value == *expected && mode_matches)
                     })
+            }
+            Self::GuardedStation { guard, expected, digest } => {
+                let status = fresh(robot, guard.properties()).await?;
+                station_receipt_matches(*guard, *expected, digest, &status)
             }
             Self::CompositeFull { digest, fields } => {
                 let status = fresh(robot, COMPOSITE_PROPERTIES).await?;
@@ -174,6 +181,10 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             .raw
             .get(&id)
             .is_some_and(|actual| numeric_property_matches(actual, &value)),
+        Verify::GuardedStation { guard, expected, digest } => {
+            let status = fresh(robot, guard.properties()).await?;
+            return Ok(station_verification(guard, expected, &digest, &status));
+        }
         Verify::Clock(id, expected) => fresh(robot, &[id]).await?.raw.get(&id)
             .and_then(|raw| HhMm::decode(raw).ok()).is_some_and(|actual| actual == expected),
         Verify::DndTask(expected, task_id) => {
@@ -274,6 +285,27 @@ fn canonical_json(value: &serde_json::Value) -> serde_json::Value {
 
 fn json_proof(value: &serde_json::Value) -> String {
     format!("{:x}", Sha256::digest(canonical_json(value).to_string().as_bytes()))
+}
+
+pub(super) fn station_proof(guard: StationGuard, status: &Status) -> Option<String> {
+    guard.dependencies(status).map(|value| json_proof(&value))
+}
+
+fn station_receipt_matches(guard: StationGuard, expected: i64, digest: &str, status: &Status) -> Option<bool> {
+    let RawValue::Int(observed) = status.raw.get(&guard.properties()[0])? else { return None; };
+    if *observed != expected { return Some(false); }
+    Some(station_proof(guard, status)? == digest)
+}
+
+fn station_verification(guard: StationGuard, expected: i64, digest: &str, status: &Status) -> Verification {
+    if !matches!(status.raw.get(&guard.properties()[0]), Some(RawValue::Int(value)) if *value == expected) {
+        return Verification::Incomplete;
+    }
+    match station_receipt_matches(guard, expected, digest, status) {
+        Some(true) => Verification::Passed,
+        Some(false) => Verification::OtherSettingsChanged,
+        None => Verification::Incomplete,
+    }
 }
 
 fn route_proof(settings: &dreame_model::codec::auto_switch::AutoSwitchSettings) -> String {
@@ -426,6 +458,41 @@ mod tests {
     use dreame_model::DecodeContext;
     use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
     use serde_json::json;
+
+    #[test]
+    fn station_duration_proof_checks_neighbors_and_survives_serialization() {
+        let guard = StationGuard::DryingTime;
+        let mut status = Status::new(DecodeContext { self_wash_base: true, ..Default::default() });
+        status.update(guard.properties()[0], &RawValue::Int(2));
+        status.update(guard.properties()[1], &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"SmartDrying","v":0},{"k":"Vendor","v":7}]"#.into()));
+        status.update(guard.properties()[2], &RawValue::Int(0));
+        let digest = station_proof(guard, &status).unwrap();
+        let check = Verify::GuardedStation { guard, expected: 4, digest: digest.clone() }.check().unwrap();
+        assert!(matches!(serde_json::from_value::<Check>(serde_json::to_value(check).unwrap()).unwrap(), Check::GuardedStation { expected: 4, .. }));
+        assert_eq!(station_verification(guard, 4, &digest, &status), Verification::Incomplete);
+        status.update(guard.properties()[0], &RawValue::Int(4));
+        assert_eq!(station_verification(guard, 4, &digest, &status), Verification::Passed);
+        status.update(guard.properties()[2], &RawValue::Int(1));
+        assert_eq!(station_verification(guard, 4, &digest, &status), Verification::OtherSettingsChanged);
+        status.update(guard.properties()[2], &RawValue::Int(9));
+        assert_eq!(station_verification(guard, 4, &digest, &status), Verification::Incomplete);
+    }
+
+    #[test]
+    fn station_temperature_proof_rejects_changed_or_missing_washing_modes() {
+        let guard = StationGuard::WaterTemperature;
+        let mut status = Status::default();
+        status.update(guard.properties()[0], &RawValue::Int(2));
+        status.update(guard.properties()[1], &RawValue::Int(1));
+        status.update(guard.properties()[2], &RawValue::Int(0));
+        let digest = station_proof(guard, &status).unwrap();
+        status.update(guard.properties()[0], &RawValue::Int(3));
+        assert_eq!(station_verification(guard, 3, &digest, &status), Verification::Passed);
+        status.update(guard.properties()[2], &RawValue::Int(1));
+        assert_eq!(station_verification(guard, 3, &digest, &status), Verification::OtherSettingsChanged);
+        status.raw.remove(&guard.properties()[1]);
+        assert_eq!(station_receipt_matches(guard, 3, &digest, &status), None);
+    }
 
     #[test]
     fn maximum_suction_proof_requires_preserved_customization_and_neighbors() {

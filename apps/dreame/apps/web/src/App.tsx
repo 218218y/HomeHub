@@ -888,6 +888,10 @@ export function App() {
           {page === 'station' && <div className="secondary-content station-layout">
             <section className="panel detail"><h2>{t('station')}</h2>
               {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
+              {snapshot.stationStatus === 'stationDrying' && snapshot.dryingProgress != null && <div className="setting-line">
+                <label htmlFor="station-drying-progress">{t('dryingProgress')} · {snapshot.dryingProgress}%</label>
+                <progress id="station-drying-progress" max={100} value={snapshot.dryingProgress}/>
+              </div>}
               {Boolean(snapshot.supplies?.length) && <dl>{snapshot.supplies?.map(item =>
                 <div className="supply-line" key={item.name}><dt>{t(item.name as TextKey)}</dt><dd>{t(item.state as TextKey)}</dd></div>)}</dl>}
               {Boolean(stationActions.length || cancelButton) && <div className="station-actions">{stationActions}{cancelButton}</div>}

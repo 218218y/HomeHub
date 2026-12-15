@@ -176,6 +176,11 @@ pub(super) async fn prepare(
             let command = setting.command(&status)?;
             if let Some((key, code)) = setting.auto_switch_write(&status)? {
                 (command, Verify::Route(key, code, status))
+            } else if let Some(guard) = setting.station_guard() {
+                let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected station property write") };
+                let expected = value.as_i64().ok_or_else(|| anyhow::anyhow!("invalid station property value"))?;
+                let digest = super::verify::station_proof(guard, &status).ok_or_else(|| anyhow::anyhow!("station dependencies unavailable"))?;
+                (command, Verify::GuardedStation { guard, expected, digest })
             } else if setting.property() == crate::device_settings::OFF_PEAK_CHARGING {
                 let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected charging window write") };
                 let expected = dreame_model::codec::off_peak::OffPeakCharging::decode(value)?;
