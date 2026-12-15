@@ -9,7 +9,7 @@ import { localizedRoom, MapView } from './MapView';
 import { Modal } from './Modal';
 import { ShortcutLevelControls } from './ShortcutLevelControls';
 import { suctionLabel } from './CleaningChoiceIcons';
-import { shortcutStartLevels, type ShortcutLevels } from './shortcutLevels';
+import { changedShortcutIds, shortcutStartLevels, type ShortcutLevels } from './shortcutLevels';
 
 type Operation = ExclusionMode | 'sequence';
 type RunState = ReturnType<typeof decodeExclusionRun>;
@@ -28,6 +28,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const [expanded, setExpanded] = useState(false);
   const shortcutPanel = useId();
   const [saved, setSaved] = useState<SavedLivingKitchen[]>();
+  const publishedDefinitions = useRef<SavedLivingKitchen[]>([]);
   const [editing, setEditing] = useState<string>();
   const [renaming, setRenaming] = useState<SavedLivingKitchen>();
   const [renameValue, setRenameValue] = useState('');
@@ -51,7 +52,21 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const [override, setOverride] = useState<Record<string, 1 | 2>>({});
   const [levelOverrides, setLevelOverrides] = useState<Record<string, ShortcutLevels>>({});
   const supportsLevels = runState?.levelOverrides === true;
-  function resetLevels(id: string) { setLevelOverrides(old => { const next = {...old}; delete next[id]; return next; }); }
+  const extendedOverrides = runState?.shortcutRunOverrides === true;
+  function resetLevels(id: string) {
+    setLevelOverrides(old => { const next = {...old}; delete next[id]; return next; });
+    setOverride(old => { const next = {...old}; delete next[id]; return next; });
+  }
+  function publishSaved(value: SavedLivingKitchen[], refreshed = false) {
+    const changed = changedShortcutIds(publishedDefinitions.current, value);
+    publishedDefinitions.current = value;
+    if (changed.size) {
+      setLevelOverrides(old => Object.fromEntries(Object.entries(old).filter(([id]) => !changed.has(id))));
+      setOverride(old => Object.fromEntries(Object.entries(old).filter(([id]) => !changed.has(id))));
+      if (refreshed) setNotice('planDefinitionsChanged');
+    }
+    setSaved(value);
+  }
   const [problem, setProblem] = useState<TextKey>();
   const [notice, setNotice] = useState<TextKey>();
   const [draftRevision, setDraftRevision] = useState(map.revision);
@@ -82,17 +97,23 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function refresh(initial = false) {
+    async function refresh() {
       const version = generation.current;
       try {
         const value = await read(endpoint, decodeSavedLivingKitchen, 'GET', undefined, undefined, controller.signal);
-        if (!controller.signal.aborted && version === generation.current && !inFlight.current) setSaved(value);
+        if (!controller.signal.aborted && version === generation.current && !inFlight.current) {
+          publishSaved(value, true);
+          setProblem(old => old === 'planLoadFailed' || old === 'planBridgeUpdate' ? undefined : old);
+        }
       } catch (error) {
-        if (initial && !controller.signal.aborted) setProblem(error instanceof ApiError && error.status === 404 ? 'planBridgeUpdate' : 'planLoadFailed');
+        if (!controller.signal.aborted && version === generation.current && !inFlight.current) {
+          setSaved(undefined);
+          setProblem(error instanceof ApiError && error.status === 404 ? 'planBridgeUpdate' : 'planLoadFailed');
+        }
       }
       if (expanded && !controller.signal.aborted) timer = setTimeout(refresh, 3000);
     }
-    void refresh(true);
+    void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [endpoint, open, expanded]);
   useEffect(() => {
@@ -142,8 +163,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action, calibration: draft,
         ...(action === 'save' && { previous: editing ?? null, expected: editedVersion.current, name: name.trim(), mode, sweepPasses: operation === 'sequence' ? sweepPasses : null, settings }),
       }, csrf);
-      setSaved(result.saved); setPreview(result.preview ?? undefined); setReviewed(false);
-      if (action === 'save') { if (editing) { setOverride(old => { const next = {...old}; delete next[editing]; return next; }); resetLevels(editing); } setEditing(result.saved.find(entry => entry.name === name.trim())?.id); setNotice('planSaved'); setOpen(false); }
+      publishSaved(result.saved); setPreview(result.preview ?? undefined); setReviewed(false);
+      if (action === 'save') { if (editing) resetLevels(editing); setEditing(result.saved.find(entry => entry.name === name.trim())?.id); setNotice('planSaved'); setOpen(false); }
     } catch (error) { setProblem(error instanceof ApiError && error.status === 422 ? 'planInvalidTable' : error instanceof ApiError && error.status === 409 ? 'planConflict' : 'planLoadFailed'); }
     finally { generation.current++; inFlight.current = false; setBusy(false); }
   }
@@ -151,7 +172,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     if (locked || !coordinated && held && owner(entry) || inFlight.current || !window.confirm(`${t('removeShortcut')} ${entry.name}?`)) return;
     inFlight.current = true; setBusy(true); setProblem(undefined);
     generation.current++;
-    try { const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action: 'remove', id: entry.id, expected: entry }, csrf); setSaved(result.saved); resetLevels(entry.id); }
+    try { const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action: 'remove', id: entry.id, expected: entry }, csrf); publishSaved(result.saved); resetLevels(entry.id); }
     catch { setProblem('planConflict'); } finally { generation.current++; inFlight.current = false; setBusy(false); }
   }
   async function rename() {
@@ -161,7 +182,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     try {
       const result = await read(endpoint, decodeLivingKitchenPreview, 'POST',
         { action: 'rename', id: renaming.id, expected: renaming, name: renameValue }, csrf);
-      setSaved(result.saved); setRenaming(undefined); setNotice('planSaved');
+      publishSaved(result.saved); setRenaming(undefined); setNotice('planSaved');
     } catch { setProblem('planConflict'); }
     finally { generation.current++; inFlight.current = false; setBusy(false); }
   }
@@ -175,7 +196,10 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     if (coordinated && (held || !map.revision || action === 'remove' ||
         (action === 'apply' ? !canHold || permanent(entry) : !canCoordinate))) return;
     const levels = shortcutStartLevels(entry, levelOverrides[entry.id]);
-    if (action === 'start' && Object.keys(levels).length && !supportsLevels) { setProblem('planBridgeUpdate'); return; }
+    if (action === 'start' && (Object.keys(levels).length && !supportsLevels ||
+        !extendedOverrides && (levels.water !== undefined || levels.wetness !== undefined || levels.sweepPasses !== undefined))) { setProblem('planBridgeUpdate'); return; }
+    if (action === 'start' && (levels.wetness !== undefined && typeof snapshot.wetness !== 'number' ||
+        levels.water !== undefined && !(snapshot.waterLevels ?? []).includes(levels.water))) { setProblem('planMoistureUnavailable'); return; }
     inFlight.current = true; setBusy(true); setProblem(undefined); setNotice(undefined);
     generation.current++;
     try {
@@ -190,7 +214,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         return;
       }
       const result = await read(runEndpoint, decodeExclusionRun, 'POST', { id: entry.id, action,
-        ...(action === 'start' ? { passes: override[entry.id] ?? entry.calibration.mopPasses, ...levels } : {}) }, csrf);
+        ...(action === 'start' ? { passes: override[entry.id] ?? entry.calibration.mopPasses, ...levels } : {}),
+        ...(extendedOverrides && action !== 'remove' ? { expected: entry } : {}) }, csrf);
       generation.current++; setRunState(result); setOpen(false);
       if (action === 'start') resetLevels(entry.id);
     } catch {
@@ -231,7 +256,9 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
           onClick={() => { setRenaming(entry); setRenameValue(entry.name); setProblem(undefined); }}>{t('planRename')}</button>
         <small>{roomNames(entry.calibration.roomIds)}</small>
         <ShortcutLevelControls entry={entry} levels={snapshot.suctionLevels} override={levelOverrides[entry.id]}
-          disabled={!canUse || !supportsLevels} t={t} reset={() => resetLevels(entry.id)}
+          disabled={!canUse || !supportsLevels} extended={extendedOverrides}
+          wetnessAvailable={typeof snapshot.wetness === 'number'} waterLevels={snapshot.waterLevels ?? []}
+          t={t} reset={() => resetLevels(entry.id)}
           change={patch => setLevelOverrides(old => ({...old, [entry.id]: {...old[entry.id], ...patch}}))}/>
         {!supportsLevels && compatible && <small>{t('planLevelsBridgeUpdate')}{engineVersion && <> · {t('engineVersion')}: <bdi>{engineVersion}</bdi></>}</small>}
         <div className="plan-stage-line"><span>{t(entry.mode === 'mop' ? 'planMopPasses' : 'planSweepPasses')}</span>

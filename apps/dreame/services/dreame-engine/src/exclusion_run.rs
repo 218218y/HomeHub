@@ -1070,6 +1070,10 @@ pub(super) struct Start {
     passes: Option<u8>,
     suction: Option<String>,
     route: Option<String>,
+    water: Option<String>,
+    wetness: Option<u8>,
+    sweep_passes: Option<u8>,
+    expected: Option<living_kitchen::Saved>,
     #[serde(default)] action: Operation,
 }
 
@@ -1081,6 +1085,9 @@ pub struct ShortcutOverrides {
     route: Option<String>,
     water: Option<String>,
     wetness: Option<u8>,
+    // Preserve the payload proof of already-submitted legacy requests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sweep_passes: Option<u8>,
 }
 
 pub(super) fn coordinated_shortcut(app: &App, device: Uuid, floor: i64, revision: &str,
@@ -1090,17 +1097,16 @@ pub(super) fn coordinated_shortcut(app: &App, device: Uuid, floor: i64, revision
     if blocked(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
     let mut plan = living_kitchen::saved(app, device, floor)?.into_iter()
         .find(|plan| plan == expected).ok_or(StatusCode::CONFLICT)?;
-    if !living_kitchen::valid_replica_plan(&plan) || (levels.water.is_some() && levels.wetness.is_some())
-        || (levels.water.is_some() || levels.wetness.is_some()) && plan.mode != PlanMode::Mop {
+    if !living_kitchen::valid_replica_plan(&plan) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    plan.settings = effective_settings(plan.mode, plan.sweep_passes, &plan.settings, &Start {
+    let input = Start {
         id: plan.id, action: Operation::Start, passes: levels.passes,
         suction: levels.suction.clone(), route: levels.route.clone(),
-    })?;
-    if let Some(water) = &levels.water { plan.settings.water = Some(water.clone()); plan.settings.wetness = None; }
-    if let Some(wetness) = levels.wetness { plan.settings.water = None; plan.settings.wetness = Some(wetness); }
-    if !plan.settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+        water: levels.water.clone(), wetness: levels.wetness, sweep_passes: levels.sweep_passes, expected: None,
+    };
+    plan.settings = effective_settings(plan.mode, plan.sweep_passes, &plan.settings, &input)?;
+    plan.sweep_passes = input.sweep_passes.or(plan.sweep_passes);
     if let Some(passes) = levels.passes { plan.calibration.mop_passes = passes; }
     plan.calibration.revision = revision.to_owned();
     Ok(plan)
@@ -1114,22 +1120,27 @@ pub(super) fn held_definition(data: &FsPath, device: Uuid, floor: i64) -> Result
 
 // Apply overrides to the in-memory execution plan only, never to saved plans.
 fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen::PlanSettings, input: &Start) -> Result<living_kitchen::PlanSettings, StatusCode> {
-    if input.action != Operation::Start && (input.passes.is_some() || input.suction.is_some() || input.route.is_some())
+    let moisture = input.water.is_some() || input.wetness.is_some();
+    if input.action != Operation::Start && (input.passes.is_some() || input.suction.is_some() || input.route.is_some() || moisture || input.sweep_passes.is_some())
         || input.passes.is_some_and(|n| !matches!(n, 1 | 2))
         || input.suction.is_some() && mode != PlanMode::Sweep && sweep.is_none()
-        || input.route.is_some() && mode != PlanMode::Mop {
+        || (input.route.is_some() || moisture) && mode != PlanMode::Mop
+        || input.water.is_some() && input.wetness.is_some()
+        || input.sweep_passes.is_some_and(|n| mode != PlanMode::Mop || sweep.is_none() || !matches!(n, 1 | 2)) {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     let mut settings = saved.clone();
     if let Some(value) = &input.suction { settings.suction = Some(value.clone()); }
     if let Some(value) = &input.route { settings.route = Some(value.clone()); }
+    if let Some(value) = &input.water { settings.water = Some(value.clone()); settings.wetness = None; }
+    if let Some(value) = input.wetness { settings.wetness = Some(value); settings.water = None; }
     if !settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
     Ok(settings)
 }
 
 fn record_view(record: &Recovery, restriction: &str) -> Value {
     let phase = if record.phase == "checkpoint" { "preparing" } else { &record.phase };
-    let mut view = json!({"phase": phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true});
+    let mut view = json!({"phase": phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true, "shortcutRunOverrides": true});
     if let Some(progress) = &record.progress { view["progress"] = progress.view(); }
     if let Some(dust) = record.dust_service { view["dustService"] = json!(dust); }
     view
@@ -1170,9 +1181,10 @@ pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<
             }
             value["restriction"] = json!("inactive");
             value["levelOverrides"] = json!(true);
+            value["shortcutRunOverrides"] = json!(true);
             Ok(Json(value))
         },
-        Err(_) => Ok(Json(json!({"phase":"recovery", "restriction":"unknown", "levelOverrides":true}))),
+        Err(_) => Ok(Json(json!({"phase":"recovery", "restriction":"unknown", "levelOverrides":true, "shortcutRunOverrides":true}))),
     }
 }
 
@@ -1210,9 +1222,17 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
     let existing = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
     if existing.as_ref().is_some_and(|r| r.phase != "held" || r.floor != floor || r.plan != input.id) { return Err(StatusCode::CONFLICT); }
     if input.action == Operation::Remove && existing.is_none() || input.action == Operation::Apply && existing.is_some() { return Err(StatusCode::CONFLICT); }
-    let mut plan = living_kitchen::saved(&app, device, floor)?.into_iter().find(|p| p.id == input.id).ok_or(StatusCode::NOT_FOUND)?;
+    let original = living_kitchen::saved(&app, device, floor)?.into_iter().find(|p| p.id == input.id).ok_or(StatusCode::NOT_FOUND)?;
+    // A new client must identify the exact definition it reviewed. Legacy
+    // clients retain their original API but still get the preflight race check.
+    if (input.water.is_some() || input.wetness.is_some() || input.sweep_passes.is_some()) && input.expected.is_none() {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    if input.expected.as_ref().is_some_and(|expected| expected != &original) { return Err(StatusCode::CONFLICT); }
+    let mut plan = original.clone();
     if plan.format != 2 || !plan.settings.valid() || !matches!(plan.calibration.mop_passes, 1 | 2) || plan.sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || plan.mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
     plan.settings = effective_settings(plan.mode, plan.sweep_passes, &plan.settings, &input)?;
+    plan.sweep_passes = input.sweep_passes.or(plan.sweep_passes);
     let stop = app.stop.subscribe();
     let preflight = async {
         if let Some(record) = existing {
@@ -1243,7 +1263,10 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
     });
     {
         let _definitions = app.map_views.lock().unwrap();
-        if input.action == Operation::Apply && !living_kitchen::saved(&app, device, floor)?.contains(&plan) {
+        // Sync/edit may change the definition during the network preflight.
+        // Compare the original, not the temporary settings, under the same
+        // lock used for definition mutations. Removal restores the held map.
+        if input.action != Operation::Remove && !living_kitchen::saved(&app, device, floor)?.contains(&original) {
             return Err(StatusCode::CONFLICT);
         }
         persist(&app, device, &record).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -2621,9 +2644,32 @@ mod tests {
         assert_eq!(effective_settings(PlanMode::Mop, Some(1), &saved, &request(json!({}))).unwrap(), saved);
         assert!(effective_settings(PlanMode::Mop, None, &saved, &input).is_err());
         assert!(effective_settings(PlanMode::Sweep, None, &saved, &input).is_err());
+        let water = effective_settings(PlanMode::Mop, Some(1), &saved, &request(json!({"water":"high"}))).unwrap();
+        assert_eq!(water.water.as_deref(), Some("high"));
+        assert_eq!(water.wetness, None);
+        let wetness = effective_settings(PlanMode::Mop, None, &water, &request(json!({"wetness":12}))).unwrap();
+        assert_eq!(wetness.wetness, Some(12));
+        assert_eq!(wetness.water, None);
+        assert_eq!(saved.wetness, Some(24));
+        let sequence = request(json!({"sweepPasses":2,"passes":1}));
+        assert!(effective_settings(PlanMode::Mop, Some(1), &saved, &sequence).is_ok());
+        assert_eq!(stages(PlanMode::Mop, sequence.sweep_passes.or(Some(1)), 2, sequence.passes), vec![(StageMode::Sweep,2),(StageMode::Mop,1)]);
+        assert!(effective_settings(PlanMode::Mop, None, &saved, &sequence).is_err());
+        assert!(effective_settings(PlanMode::Sweep, None, &saved, &request(json!({"wetness":12}))).is_err());
+        for fields in [json!({"wetness":0}), json!({"wetness":33}), json!({"water":"bad"}), json!({"water":"high","wetness":10}), json!({"sweepPasses":3}), json!({"action":"apply","water":"low"}), json!({"action":"remove","sweepPasses":2})] {
+            assert!(effective_settings(PlanMode::Mop, Some(1), &saved, &request(fields)).is_err());
+        }
         for fields in [json!({"suction":"bad"}), json!({"route":"bad"}), json!({"passes":3}), json!({"action":"apply","suction":"quiet"}), json!({"action":"remove","route":"quick"})] {
             assert!(effective_settings(PlanMode::Mop, Some(1), &saved, &request(fields)).is_err());
         }
+    }
+    #[test]
+    fn coordinated_override_serialization_preserves_legacy_request_proof() {
+        let legacy = json!({"passes":1,"suction":null,"route":"quick","water":null,"wetness":22});
+        let overrides: ShortcutOverrides = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&overrides).unwrap(), legacy);
+        let new: ShortcutOverrides = serde_json::from_value(json!({"sweepPasses":2})).unwrap();
+        assert_eq!(serde_json::to_value(new).unwrap()["sweepPasses"], 2);
     }
     #[test]
     fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {

@@ -5,7 +5,7 @@ import { edgeCenter, resizeRectangle, moveRectangle, editRectangle, rectangleKey
 import { mapTransform } from '../packages/map-renderer/transform.ts';
 import { livingKitchenCalibration } from '../apps/web/src/livingKitchenPlan.ts';
 import { decodeLivingKitchenPreview, decodeExclusionRun, decodeSavedLivingKitchen } from '../packages/api-contracts/decode.ts';
-import { shortcutLevels, shortcutStartLevels, shortcutStages } from '../apps/web/src/shortcutLevels.ts';
+import { changedShortcutIds, shortcutLevels, shortcutStartLevels, shortcutStages } from '../apps/web/src/shortcutLevels.ts';
 import { maxCleaningZones } from '../packages/api-contracts/index.ts';
 
 const a = [-1000, 0, -500, 1000], b = [0, 0, 500, 1000];
@@ -116,8 +116,8 @@ test('each handle follows the same world edge after rotation, zoom and pan', () 
 
 test('shortcut levels are per-run, respect stage defaults and never mutate saved settings', () => {
   const entry = { mode:'mop', sweepPasses:1, settings:{suction:'strong',route:'slow',wetness:24} };
-  assert.deepEqual(shortcutLevels(entry), {suction:'strong',route:'slow'});
-  assert.deepEqual(shortcutLevels(entry,{suction:'quiet',route:'quick'}), {suction:'quiet',route:'quick'});
+  assert.deepEqual(shortcutLevels(entry), {suction:'strong',route:'slow',wetness:24,sweepPasses:1});
+  assert.deepEqual(shortcutLevels(entry,{suction:'quiet',route:'quick'}), {suction:'quiet',route:'quick',wetness:24,sweepPasses:1});
   assert.deepEqual(shortcutStartLevels(entry,{suction:'quiet',route:'quick'}), {suction:'quiet',route:'quick'});
   assert.deepEqual(shortcutStartLevels(entry,{suction:'strong',route:'slow'}), {});
   assert.deepEqual(shortcutStartLevels(entry), {});
@@ -128,8 +128,29 @@ test('shortcut levels are per-run, respect stage defaults and never mutate saved
   assert.deepEqual(shortcutStartLevels(sweep,{suction:'quiet',route:'quick'}),{suction:'quiet'});
   assert.deepEqual(shortcutStartLevels(mop,{suction:'quiet',route:'quick'}),{route:'quick'});
   const legacy = {...entry,settings:undefined};
-  assert.deepEqual(shortcutLevels(legacy),{suction:undefined,route:'slow'});
+  assert.deepEqual(shortcutLevels(legacy),{suction:undefined,route:'slow',sweepPasses:1});
   assert.deepEqual(shortcutStartLevels(legacy,{suction:'standard'}),{suction:'standard'});
+});
+
+test('one-run moisture and sweep count overrides are stage-aware and mutually exclusive', () => {
+  const entry = {mode:'mop',sweepPasses:1,settings:{suction:'strong',route:'slow',wetness:24}};
+  assert.deepEqual(shortcutStartLevels(entry,{wetness:14,sweepPasses:2}), {wetness:14,sweepPasses:2});
+  assert.deepEqual(shortcutStartLevels(entry,{wetness:24,sweepPasses:1}), {});
+  assert.deepEqual(shortcutStartLevels(entry,{water:'low'}), {water:'low'});
+  const water = {...entry,settings:{water:'medium'}};
+  assert.deepEqual(shortcutStartLevels(water,{wetness:20}), {wetness:20});
+  assert.deepEqual(shortcutStartLevels({...entry,mode:'sweep',sweepPasses:undefined},{wetness:10,sweepPasses:2}), {});
+  assert.deepEqual(shortcutStartLevels({...entry,sweepPasses:undefined},{wetness:10,sweepPasses:2}), {wetness:10});
+  assert.deepEqual(entry.settings,{suction:'strong',route:'slow',wetness:24});
+  assert.equal(entry.sweepPasses,1);
+});
+
+test('refreshed definitions invalidate drafts only for changed or removed shortcuts', () => {
+  const a = {id:'a',mode:'mop',settings:{wetness:24}};
+  const b = {id:'b',mode:'sweep',settings:{suction:'quiet'}};
+  const c = {id:'c',mode:'mop',settings:{route:'slow'}};
+  assert.deepEqual([...changedShortcutIds([a,b,c],[{...b}, {...a,settings:{wetness:14}}])], ['a','c']);
+  assert.equal(changedShortcutIds([a,b],[{...b},{...a}]).size,0);
 });
 
 test('shortcut-level override support requires an explicit boolean capability', () => {
@@ -138,6 +159,9 @@ test('shortcut-level override support requires an explicit boolean capability', 
   assert.equal(decodeExclusionRun({...status,levelOverrides:true}).levelOverrides,true);
   assert.equal(decodeExclusionRun({...status,levelOverrides:false}).levelOverrides,false);
   assert.throws(() => decodeExclusionRun({...status,levelOverrides:'true'}));
+  assert.equal(decodeExclusionRun(status).shortcutRunOverrides,undefined);
+  assert.equal(decodeExclusionRun({...status,shortcutRunOverrides:true}).shortcutRunOverrides,true);
+  assert.throws(() => decodeExclusionRun({...status,shortcutRunOverrides:'true'}));
 });
 
 

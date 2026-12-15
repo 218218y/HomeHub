@@ -867,7 +867,7 @@ mod tests {
             Request::builder().method(Method::PUT).uri(&url).header(header::HOST, address)
                 .header("x-homehub-replica", candidate).header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({"expected": [], "saved": [{
-                    "format": 2, "id": id, "name": "Living room", "mode": "mop",
+                    "format": 2, "id": id, "name": "Living room", "mode": "mop", "sweepPasses": 1,
                     "baseSignature": Uuid::new_v4(), "strategy": "rooms",
                     "calibration": {"revision": "map", "roomIds": [1], "tableExclusion": [0,0,100,200],
                         "marginMm": 20, "mopPasses": 2}
@@ -885,9 +885,10 @@ mod tests {
             live.geometry.insert(1, json!({"revision": "map"}));
         });
         let saved = living_kitchen::saved(&app, device, 1).unwrap().remove(0);
-        let overrides = serde_json::from_value(json!({"passes":1,"wetness":22,"route":"quick"})).unwrap();
+        let overrides = serde_json::from_value(json!({"passes":1,"wetness":22,"route":"quick","sweepPasses":2})).unwrap();
         let snapshot = exclusion_run::coordinated_shortcut(&app, device, 1, "map", &saved, &overrides).unwrap();
         assert_eq!(snapshot.calibration.mop_passes, 1);
+        assert_eq!(snapshot.sweep_passes, Some(2));
         assert_eq!(snapshot.settings.wetness, Some(22));
         assert_eq!(snapshot.settings.route.as_deref(), Some("quick"));
         let mut stale = saved.clone();
