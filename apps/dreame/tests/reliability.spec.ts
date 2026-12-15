@@ -2106,3 +2106,50 @@ test('quiet hours policies are hidden when the observed daily window is disabled
   await expect(page.getByRole('switch', { name: 'Prevent resuming during quiet hours' })).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Reduce volume during quiet hours' })).toHaveCount(0);
 });
+
+// A fully featured robot can report more controls than fit on any desktop.
+// The workspace must scroll, not the whole page, and neither column may be clipped.
+test('expanded robot settings scroll inside the desktop workspace and remain reachable on mobile', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: {
+    volume: 55, childLock: false, carpetBoost: true, carpetStrategy: 'adaptive', autoMountMop: true,
+    cleanCarpetsFirst: true, sideBrushCarpetRotate: true, resumeCleaning: true, customizedCleaning: false,
+    selfClean: true, smartMopWashing: false, waterTemperature: 'warm', autoAddDetergent: true,
+    autoDry: true, silentDrying: false, mopExtend: true, mopExtendFrequency: 'standard', sideReach: true,
+    collisionAvoidance: true, intensiveCarpet: true, floorDirection: true, gapCleaning: true,
+    mopUnderFurniture: true, fillLight: true, petFocusedCleaning: false,
+    offPeakCharging: { enabled: false, start: '22:00', end: '08:00' },
+    dndSchedule: { source: 'task', enabled: true, start: '23:00', end: '07:00' },
+    dndDisableResumeCleaning: true, dndDisableAutoEmpty: true, dndReduceVolume: false,
+  } });
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const workspace = page.locator('.content[data-page="settings"]');
+  const volume = workspace.getByRole('slider', { name: /Voice volume/ });
+  const last = workspace.getByRole('switch', { name: 'Reduce volume during quiet hours', exact: true });
+  await expect(volume).toBeInViewport({ ratio: 1 });
+  for (const viewport of [{ width: 1024, height: 600 }, { width: 1440, height: 930 }, { width: 800, height: 600 }]) {
+    await page.setViewportSize(viewport);
+    await expect.poll(() => workspace.evaluate(element => ({
+      fits: document.documentElement.scrollHeight <= innerHeight,
+      scrollable: element.scrollHeight > element.clientHeight,
+      widthFits: element.scrollWidth <= element.clientWidth,
+    }))).toEqual({ fits: true, scrollable: true, widthFits: true });
+    await volume.focus();
+    await expect(volume).toBeInViewport({ ratio: 1 });
+    await last.focus();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await workspace.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(page.locator('.sidebar')).toBeInViewport({ ratio: 1 });
+  }
+  // Switching away removes the desktop scroll constraint; reopening starts at the top.
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(volume).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+});

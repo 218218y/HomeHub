@@ -734,6 +734,8 @@ test('robot settings fit the desktop and persist in the demo', async ({ page }) 
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
   expect(await fits()).toBe(true);
+  const workspace = page.locator('.content[data-page="settings"]');
+  expect(await workspace.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   const childLock = page.getByRole('switch', { name: 'נעילת ילדים' });
   await expect(childLock).toHaveAttribute('aria-checked', 'false');
   await childLock.click();
@@ -759,6 +761,13 @@ test('robot settings fit the desktop and persist in the demo', async ({ page }) 
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
   await expect(volume).toHaveValue('100');
   await expect(childLock).toHaveAttribute('aria-checked', 'true');
+  // The last robot setting must remain reachable without scrolling the document.
+  const wash = workspace.getByRole('switch', { name: 'שטיפת מגבים במהלך ניקיון' });
+  await wash.focus();
+  await expect(wash).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.sidebar')).toBeInViewport({ ratio: 1 });
+  expect(await fits()).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
 test('zoom and pan survive reopening and reset restores the fitted view', async ({ page }) => {

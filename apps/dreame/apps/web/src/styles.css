@@ -545,6 +545,9 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .plan-coverage { fill: #087c64; fill-opacity: .45; }
 .zone-draft.plan-exclusion { fill: #d82038; fill-opacity: .35; stroke: #d82038; }
 @media (min-width: 741px) {
+  /* Settings grow with reported robot capabilities. Keep the workspace inside
+     the viewport and scroll all its cards and status notices together. */
+  .content[data-page="settings"] { max-block-size: 100dvh; overflow: auto; scrollbar-gutter: stable; }
   .dashboard { min-height: 390px; height: calc(100dvh - 24px); grid-template-rows: minmax(0, 1fr); }
   .dashboard > :is(.map-card, .controls) { align-self: stretch; min-height: 0; }
   .dashboard > .controls { overflow: hidden; }
