@@ -903,6 +903,11 @@ export function App() {
             <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive}
               savedMapReady={snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)} t={t}
               save={setting => command({ kind: 'setting', setting })}/>
+            {!demo && snapshot.deviceSettings?.volume != null && <section className="panel detail">
+              <h2>{t('locateRobot')}</h2><p className="info-copy">{t('locateRobotHint')}</p>
+              <button type="button" className="secondary-button" disabled={settingsDisabled || !inactive}
+                onClick={() => void command({ kind: 'locate' })}>{t('locateRobot')}</button>
+            </section>}
             {!demo && snapshot.device && csrf && <VoiceSettings key={snapshot.device.id} device={snapshot.device.id}
               model={snapshot.device.model} csrf={csrf} disabled={settingsDisabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>}
             </div>

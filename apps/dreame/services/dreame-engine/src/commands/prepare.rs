@@ -28,6 +28,15 @@ fn setting_preflight_properties(setting: &crate::device_settings::DeviceSetting)
     ids
 }
 
+const LOCATE_VOLUME: PropId = PropId::new(7, 1);
+
+fn locate_command(status: &Status) -> anyhow::Result<(Command, Verify)> {
+    // A fresh response from the speaker service is a conservative prerequisite,
+    // not proof the sound was played. There is no observable playback state.
+    anyhow::ensure!(status.volume.is_some_and(|n| (0..=100).contains(&n)), "speaker unavailable");
+    Ok((wire::locate(), Verify::Ack))
+}
+
 fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
     anyhow::ensure!(
         passes.is_none_or(|n| (1..=3).contains(&n)),
@@ -120,6 +129,7 @@ pub(super) async fn prepare(
             ));
         }
         Suction { .. } => &[SUCTION],
+        Locate { .. } => &[LOCATE_VOLUME],
         Water { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Wetness { .. } => &[WETNESS],
         Wash | Empty => STATION_READINESS,
@@ -158,6 +168,7 @@ pub(super) async fn prepare(
             anyhow::bail!("not a manual cleaning command"),
         Pause => (wire::pause(), Verify::State("paused")),
         Dock => (wire::dock(), Verify::State("returning")),
+        Locate { .. } => locate_command(&status)?,
         Setting { setting } => {
             let command = setting.command(&status)?;
             if let Some((key, code)) = setting.auto_switch_write(&status)? {
@@ -515,7 +526,7 @@ mod tests {
     #[test]
     fn setting_preflight_keeps_dependencies_and_route_verification_context() {
         use crate::device_settings::DeviceSetting;
-        for setting in [DeviceSetting::StainAvoidance { value: true }, DeviceSetting::HotWashing { value: false }, DeviceSetting::AutoDry { value: true }] {
+        for setting in [DeviceSetting::StainAvoidance { value: true }, DeviceSetting::HotWashing { value: false }, DeviceSetting::UltraCleanMode { value: true }, DeviceSetting::AutoDry { value: true }] {
             let ids = super::setting_preflight_properties(&setting);
             for id in setting.read_properties().into_iter().chain([super::MODE, super::ROUTE, super::WATER, super::WETNESS]) {
                 assert_eq!(ids.iter().filter(|candidate| **candidate == id).count(), 1);
@@ -528,6 +539,24 @@ mod tests {
     use super::*;
     use dreame_map::{Frame, Trailer, header::{FrameType, Header, Pose}};
     use serde_json::json;
+
+    #[test]
+    fn locate_is_sound_only_and_cannot_replace_work() {
+        let request: Request = serde_json::from_value(json!({"kind":"locate"})).unwrap();
+        assert_eq!(request, Request::Locate {});
+        assert_eq!(request.kind(), "locate");
+        assert!(!request.can_replace_work());
+        assert!(!request.can_initiate_motion());
+        let mut status = Status::default();
+        assert!(locate_command(&status).is_err());
+        status.update(LOCATE_VOLUME, &RawValue::Int(55));
+        let (command, verify) = locate_command(&status).unwrap();
+        let Command::Action { id, input } = command else { panic!("not an action") };
+        assert_eq!((id.siid, id.aiid), (7, 1));
+        assert!(input.is_empty());
+        assert!(matches!(verify, Verify::Ack));
+        assert!(serde_json::from_value::<Request>(json!({"kind":"locate","value":1})).is_err());
+    }
 
     fn zone_test_map() -> dreame_map::Map {
         dreame_map::Map::from_frame(&Frame {

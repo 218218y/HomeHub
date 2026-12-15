@@ -82,7 +82,7 @@ export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'cus
   | 'collisionAvoidance' | 'floorDirection' | 'intensiveCarpet'
   | 'gapCleaning' | 'mopUnderFurniture' | 'smartDrying'
   | 'fillLight' | 'petFocusedCleaning' | 'smartMopWashing' | 'silentDrying'
-  | 'cleanCarpetsFirst' | 'sideBrushCarpetRotate' | 'autoMountMop' | 'autoAddDetergent' | 'hotWashing' | 'stainAvoidance';
+  | 'cleanCarpetsFirst' | 'sideBrushCarpetRotate' | 'autoMountMop' | 'autoAddDetergent' | 'hotWashing' | 'stainAvoidance' | 'ultraCleanMode';
 export const carpetStrategies = ['avoid', 'adaptive', 'removeMop'] as const;
 export type CarpetStrategy = typeof carpetStrategies[number];
 export const carpetSensitivityLevels = ['low', 'medium', 'high'] as const;
@@ -144,7 +144,7 @@ export type Snapshot = {
   consumables: Consumable[]; autoEmptyFrequency?: number | null;
 };
 export type Command =
-  | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
+  | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' | 'locate' }
   | { kind: 'coordinatedClean'; floor: string; plan: Pick<PassPreset, 'target' | 'mapRevision' | 'sweepPasses' | 'mopPasses'> & { mode: Mode } }
   | { kind: 'coordinatedShortcut'; floor: string; revision: string; shortcut: SavedLivingKitchen; overrides: ExclusionSettings & { passes?: 1 | 2 }; mapOnly?: true }
   | { kind: 'coordinatedPause' | 'coordinatedResume' | 'coordinatedStop' | 'removeMapHold'; run: string }

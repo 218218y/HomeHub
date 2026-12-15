@@ -239,6 +239,18 @@ mod tests {
     }
 
 #[test]
+    fn intensive_station_wash_verification_preserves_other_settings() {
+        let mut before = Status::default();
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"SuperWash","v":0},{"k":"HotWash","v":1},{"k":"CleanRoute","v":4}]"#.into()));
+        let mut after = before.clone();
+        assert_eq!(route_verification(keys::SUPER_WASH, 1, &before, &after), Verification::Incomplete);
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SuperWash","v":1},{"k":"HotWash","v":1},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(route_verification(keys::SUPER_WASH, 1, &before, &after), Verification::Passed);
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SuperWash","v":1},{"k":"HotWash","v":0},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(route_verification(keys::SUPER_WASH, 1, &before, &after), Verification::OtherSettingsChanged);
+    }
+
+#[test]
     fn extension_frequency_requires_exact_readback_and_preserves_extension() {
         let mut before = Status::default();
         before.update(ROUTE, &RawValue::Str(r#"[{"k":"MopExtrSwitch","v":1},{"k":"ExtrFreq","v":7},{"k":"CleanRoute","v":4}]"#.into()));

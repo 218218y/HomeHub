@@ -95,7 +95,7 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
       part.id === command.id ? { ...part, percent: 100, hours: undefined } : part) };
     case 'editMap': case 'schedule': case 'goTo': case 'exclusionClean': case 'startNativeShortcut':
     case 'coordinatedClean': case 'coordinatedShortcut': case 'coordinatedPause': case 'coordinatedResume': case 'coordinatedStop': case 'removeMapHold': return next;
-    case 'cleanGenius': case 'cleanGeniusMode': return next;
+    case 'cleanGenius': case 'cleanGeniusMode': case 'locate': return next;
     case 'stopWash': return { ...next, phase: 'stationBusy', station: ['wash'], stationStatus: 'stationPaused' };
     case 'stopDry': return { ...next, phase: 'docked', station: idleStation, stationStatus: 'stationIdle' };
     case 'wash': return { ...next, phase: 'stationBusy', station: ['stopWash'], stationStatus: 'stationWashing' };

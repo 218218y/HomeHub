@@ -325,7 +325,7 @@ fn held_access(request: &commands::Request) -> HeldAccess {
         EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } |
         StartNativeShortcut { .. } | StartAllStage { .. } | CoordinatedClean { .. } | CoordinatedShortcut { .. } |
         CoordinatedPause { .. } | CoordinatedResume { .. } | CoordinatedStop { .. } | RemoveMapHold { .. } => HeldAccess::Deny,
-        Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
+        Pause | Stop | Dock | Locate { .. } | Wash | Dry | Empty | StopWash | StopDry |
         Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
         CleanGenius { .. } | CleanGeniusMode { .. } | Setting { .. } | ResetConsumable { .. } => HeldAccess::Allow,
     }
@@ -2634,6 +2634,7 @@ mod tests {
         assert_eq!(held_access(&Request::Zone { map_id: commands::MapId(1), revision: "r".into(), zone: Some([0.,0.,100.,100.]), zones: None, passes: Some(1), expected_mode: None }), HeldAccess::VerifyMap);
         assert_eq!(held_access(&Request::Pause), HeldAccess::Allow);
         assert_eq!(held_access(&Request::Dock), HeldAccess::Allow);
+        assert_eq!(held_access(&Request::Locate {}), HeldAccess::Allow);
         assert_eq!(held_access(&Request::Mode { value: "mop".into() }), HeldAccess::Allow);
         assert_eq!(held_access(&Request::GoTo { map_id: commands::MapId(1), revision: "r".into(), point: [0.,0.] }), HeldAccess::Deny);
     }

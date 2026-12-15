@@ -25,6 +25,7 @@ pub enum DeviceSetting {
     WaterTemperature { value: WaterTemperature },
     MopWashLevel { value: MopWashLevel },
     HotWashing { value: bool },
+    UltraCleanMode { value: bool },
     StainAvoidance { value: bool },
     AutoEmptyFrequency { value: u8 },
     AutoDry { value: bool },
@@ -181,6 +182,7 @@ const SIDE_BRUSH_CARPET_ROTATE: PropId = PropId::new(28, 29);
 pub(crate) const ADVANCED_CARPET_SETTINGS: &[PropId] = &[CLEAN_CARPETS_FIRST, SIDE_BRUSH_CARPET_ROTATE];
 const AI_OBSTACLE: PropId = PropId::new(4, 22);
 const SELF_CLEAN: PropId = PropId::new(4, 34);
+const AUTO_WATER_REFILLING: PropId = PropId::new(4, 51);
 const SMART_MOP_WASHING: PropId = PropId::new(28, 22);
 const SILENT_DRYING: PropId = PropId::new(28, 27);
 const WATER_TEMPERATURE: PropId = PropId::new(28, 8);
@@ -243,6 +245,18 @@ fn hot_washing(status: &Status) -> Option<bool> {
         return None;
     }
     auto_switch_value(status, keys::HOT_WASH)
+}
+
+// SuperWash is the legacy intensive station-wash mode, not CleanGenius or
+// the global cleaning route. Upstream requires self-clean and auto water refill.
+fn ultra_clean_mode(status: &Status) -> Option<bool> {
+    if reported_switch(status, SELF_CLEAN) != Some(true)
+        || reported_switch(status, AUTO_WATER_REFILLING) != Some(true)
+        || status.raw.contains_key(&SMART_MOP_WASHING)
+        || status.raw.contains_key(&WATER_TEMPERATURE) {
+        return None;
+    }
+    auto_switch_value(status, keys::SUPER_WASH)
 }
 
 // StainIdentify is NOT a binary 0/1 setting: 1 = off, 2 = on.
@@ -365,6 +379,7 @@ enum SettingTarget {
     CarpetStrategy(CarpetStrategy),
     AutoSwitch(&'static str, bool),
     HotWashing(bool),
+    UltraCleanMode(bool),
     StainAvoidance(bool),
     MopExtendFrequency(MopExtendFrequency),
     SecondCleaning(&'static str, SecondCleaning),
@@ -418,6 +433,7 @@ impl DeviceSetting {
             Self::WaterTemperature { value } => SettingTarget::WaterTemperature(value),
             Self::MopWashLevel { value } => SettingTarget::MopWashLevel(value),
             Self::HotWashing { value } => SettingTarget::HotWashing(value),
+            Self::UltraCleanMode { value } => SettingTarget::UltraCleanMode(value),
             Self::StainAvoidance { value } => SettingTarget::StainAvoidance(value),
             Self::AutoEmptyFrequency { value } => Property(Setting::AutoEmptyFrequency(value)),
             Self::AutoDry { value } => AutoSwitch(AUTO_DRY, value),
@@ -446,6 +462,10 @@ impl DeviceSetting {
             SettingTarget::HotWashing(value) => {
                 anyhow::ensure!(hot_washing(status).is_some(), "legacy hot washing unavailable");
                 Some((keys::HOT_WASH, i64::from(value)))
+            }
+            SettingTarget::UltraCleanMode(value) => {
+                anyhow::ensure!(ultra_clean_mode(status).is_some(), "legacy intensive washing unavailable");
+                Some((keys::SUPER_WASH, i64::from(value)))
             }
             SettingTarget::StainAvoidance(value) => {
                 anyhow::ensure!(stain_avoidance(status).is_some(), "stain avoidance unavailable");
@@ -477,7 +497,7 @@ impl DeviceSetting {
             SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
             SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
             SettingTarget::MopWashLevel(_) => MOP_WASH_LEVEL,
-            SettingTarget::AutoSwitch(..) | SettingTarget::HotWashing(_) | SettingTarget::StainAvoidance(_)
+            SettingTarget::AutoSwitch(..) | SettingTarget::HotWashing(_) | SettingTarget::UltraCleanMode(_) | SettingTarget::StainAvoidance(_)
             | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
         }
     }
@@ -489,6 +509,7 @@ impl DeviceSetting {
             Self::WaterTemperature { .. } => vec![WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
             Self::HotWashing { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE],
             Self::StainAvoidance { .. } => vec![crate::commands::ROUTE, AI_OBSTACLE],
+            Self::UltraCleanMode { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, AUTO_WATER_REFILLING, SMART_MOP_WASHING, WATER_TEMPERATURE],
             Self::MopWashLevel { .. } => vec![MOP_WASH_LEVEL, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE, crate::commands::ROUTE],
             Self::CleanCarpetsFirst { .. } | Self::SideBrushCarpetRotate { .. } =>
                 vec![self.property(), CARPET_RECOGNITION, CARPET_CLEANING],
@@ -512,7 +533,7 @@ impl DeviceSetting {
         if matches!(self, Self::MopWashLevel { .. }) {
             anyhow::ensure!(legacy_station_supported(robot), "legacy station capability unavailable");
         }
-        if matches!(self, Self::HotWashing { .. }) {
+        if matches!(self, Self::HotWashing { .. } | Self::UltraCleanMode { .. }) {
             anyhow::ensure!(legacy_washing_controls(robot), "legacy station capability unavailable");
         }
         Ok(())
@@ -586,6 +607,7 @@ pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     }
     if !legacy_washing_controls(robot) {
         settings["hotWashing"] = Value::Null;
+        settings["ultraCleanMode"] = Value::Null;
     }
     settings
 }
@@ -620,6 +642,7 @@ fn values(status: &Status) -> Value {
         "waterTemperature": water_temperature(status),
         "mopWashLevel": mop_wash_level(status),
         "hotWashing": hot_washing(status),
+        "ultraCleanMode": ultra_clean_mode(status),
         "stainAvoidance": stain_avoidance(status),
         "autoDry": auto_switch_value(status, AUTO_DRY),
         "mopExtend": auto_switch_value(status, MOP_EXTEND),
@@ -641,6 +664,40 @@ fn values(status: &Status) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ultra_clean_requires_legacy_station_refill_and_known_switch() {
+        let on = DeviceSetting::UltraCleanMode { value: true };
+        let off = DeviceSetting::UltraCleanMode { value: false };
+        let route = crate::commands::ROUTE;
+        let mut status = Status::default();
+        assert_eq!(on.read_properties(), vec![route, SELF_CLEAN, AUTO_WATER_REFILLING, SMART_MOP_WASHING, WATER_TEMPERATURE]);
+        assert!(!on.can_set_while_busy());
+        status.update(SELF_CLEAN, &RawValue::Int(1));
+        status.update(route, &RawValue::Str(r#"[{"k":"SuperWash","v":0},{"k":"CleanRoute","v":4}]"#.into()));
+        assert!(on.command(&status).is_err());
+        status.update(AUTO_WATER_REFILLING, &RawValue::Int(1));
+        status.update(MOP_WASH_LEVEL, &RawValue::Int(1));
+        assert_eq!(values(&status)["ultraCleanMode"], json!(false));
+        assert_eq!(values(&status)["mopWashLevel"], json!("daily"));
+        assert_eq!(on.command(&status).unwrap(), Command::write(route, AutoSwitchSettings::encode_single(keys::SUPER_WASH, 1)));
+        status.update(route, &RawValue::Str(r#"[{"k":"SuperWash","v":1},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(values(&status)["ultraCleanMode"], json!(true));
+        assert!(values(&status)["mopWashLevel"].is_null());
+        assert_eq!(off.command(&status).unwrap(), Command::write(route, AutoSwitchSettings::encode_single(keys::SUPER_WASH, 0)));
+        for invalid in [-1, 2, 99] {
+            status.update(route, &RawValue::Str(json!([{"k":"SuperWash","v":invalid}]).to_string()));
+            assert!(values(&status)["ultraCleanMode"].is_null());
+            assert!(on.command(&status).is_err());
+        }
+        status.update(route, &RawValue::Str(r#"[{"k":"SuperWash","v":1}]"#.into()));
+        status.update(AUTO_WATER_REFILLING, &RawValue::Int(0));
+        assert!(off.command(&status).is_err());
+        status.update(AUTO_WATER_REFILLING, &RawValue::Int(1));
+        status.update(SMART_MOP_WASHING, &RawValue::Int(0));
+        assert!(on.command(&status).is_err());
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"ultraCleanMode","value":1})).is_err());
+    }
 
     #[test]
     fn manual_water_temperature_requires_reported_manual_washing_and_known_codes() {

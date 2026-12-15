@@ -31,7 +31,7 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
 test('new auto-switch settings retain false and null and reject invalid types', () => {
   for (const key of ['autoDry', 'mopExtend', 'sideReach',
     'collisionAvoidance', 'floorDirection', 'intensiveCarpet',
-    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning', 'smartMopWashing', 'silentDrying', 'cleanCarpetsFirst', 'sideBrushCarpetRotate', 'autoMountMop', 'autoAddDetergent', 'hotWashing', 'stainAvoidance']) {
+    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning', 'smartMopWashing', 'silentDrying', 'cleanCarpetsFirst', 'sideBrushCarpetRotate', 'autoMountMop', 'autoAddDetergent', 'hotWashing', 'stainAvoidance', 'ultraCleanMode']) {
     assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
     for (const value of [false, true, null]) {
       const input = { ...snapshot, deviceSettings: { [key]: value } };
@@ -221,4 +221,11 @@ test('demo vacuum mode exposes two routes without changing suction or water', as
   assert.equal(quick.suction, sweep.suction);
   assert.equal(quick.water, sweep.water);
   assert.deepEqual(runDemo(quick, { kind: 'mode', value: 'mop' }).routes, ['standard', 'intensive', 'slow', 'quick']);
+});
+
+
+test('locating a demo robot never changes its cleaning or device settings', async () => {
+  const { demoSnapshot, runDemo } = await import('../apps/web/src/demo.ts');
+  const next = runDemo(demoSnapshot, { kind: 'locate' });
+  assert.deepEqual({ ...next, updatedAt: demoSnapshot.updatedAt }, demoSnapshot);
 });

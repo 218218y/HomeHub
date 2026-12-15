@@ -1853,3 +1853,69 @@ test('live area selection sends all retained rectangles in one request', async (
   expect(command.zones).toHaveLength(2);
   command.zones.forEach((zone, i) => zone.forEach((value, j) => expect(value).toBeCloseTo(bounds[i][j], 7)));
 });
+
+
+test('legacy intensive washing sends a single typed setting from the regular wash state', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { selfClean: true, ultraCleanMode: false, mopWashLevel: 'daily' } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const control = page.getByRole('switch', { name: 'Extra-intensive mop washing', exact: true });
+  await expect(control).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByRole('combobox', { name: 'Station mop wash level', exact: true })).toBeVisible();
+  await control.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'ultraCleanMode', value: true } }]);
+});
+for (const [name, partial, hidden, busy] of [
+  ['active intensive mode', { deviceSettings: { selfClean: true, ultraCleanMode: true, mopWashLevel: 'daily' } }, false, false],
+  ['modern station', { deviceSettings: { selfClean: true, ultraCleanMode: true, smartMopWashing: false } }, true, false],
+  ['no reported support', { deviceSettings: { selfClean: true } }, true, false],
+  ['busy station', { phase: 'stationBusy', workActive: true, deviceSettings: { selfClean: true, ultraCleanMode: false } }, false, true],
+] as const) {
+  test(`intensive washing respects ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('switch', { name: 'Extra-intensive mop washing', exact: true });
+    if (hidden) await expect(control).toHaveCount(0);
+    else if (busy) await expect(control).toBeDisabled();
+    else await expect(control).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('combobox', { name: 'Station mop wash level', exact: true })).toHaveCount(0);
+  });
+}
+
+test('locate robot sends one sound-only command and reports acknowledgement', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { volume: 55 } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'accepted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Locate robot', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'locate' }]);
+  await expect(page.getByText('The robot acknowledged the command', { exact: true })).toBeVisible();
+});
+for (const [name, partial, hidden] of [
+  ['no speaker report', { deviceSettings: {} }, true],
+  ['active cleaning', { phase: 'cleaning', workActive: true, deviceSettings: { volume: 55 } }, false],
+  ['coordinated lock', { exclusionBusy: true, deviceSettings: { volume: 55 } }, false],
+] as const) {
+  test(`locate robot respects ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('button', { name: 'Locate robot', exact: true });
+    if (hidden) await expect(control).toHaveCount(0);
+    else await expect(control).toBeDisabled();
+  });
+}

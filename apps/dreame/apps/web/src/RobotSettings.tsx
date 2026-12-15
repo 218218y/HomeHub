@@ -14,6 +14,7 @@ const switches = [
   ['selfClean', 'selfCleanHint', Waves],
   ['smartMopWashing', 'smartMopWashingHint', Waves],
   ['hotWashing', 'hotWashingHint', Waves],
+  ['ultraCleanMode', 'ultraCleanModeHint', Waves],
   ['autoAddDetergent', 'autoAddDetergentHint', Waves],
   ['autoDry', 'autoDryHint', Wind],
   ['silentDrying', 'silentDryingHint', Wind],
@@ -37,9 +38,9 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   const [volumeDraft, setVolumeDraft] = useState<number>();
   const rows = switches.filter(([key]) => settings?.[key] != null
     && (key !== 'smartMopWashing' || settings?.selfClean === true)
-    && (key !== 'hotWashing' || (settings?.selfClean === true && settings.smartMopWashing == null && settings.waterTemperature == null)));
+    && ((key !== 'hotWashing' && key !== 'ultraCleanMode') || (settings?.selfClean === true && settings.smartMopWashing == null && settings.waterTemperature == null)));
   const temperature = settings?.selfClean === true && settings.smartMopWashing === false ? settings.waterTemperature : undefined;
-  const washLevel = settings?.selfClean === true && settings.smartMopWashing == null ? settings.mopWashLevel : undefined;
+  const washLevel = settings?.selfClean === true && settings.smartMopWashing == null && settings.waterTemperature == null && settings.ultraCleanMode !== true ? settings.mopWashLevel : undefined;
   const strategy = settings?.carpetStrategy;
   const mountingLocked = strategy === 'removeMop';
   const sensitivity = settings?.carpetBoost === true ? settings.carpetSensitivity : undefined;
