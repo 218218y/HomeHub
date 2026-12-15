@@ -67,6 +67,15 @@ test('mop extension frequency retains only known semantic values', () => {
   rejects(d.decodeSnapshot, [0, 1, 7, -1, false, 'other', {}].map(value => ({ ...snapshot,
     deviceSettings: { mopExtend: true, mopExtendFrequency: value } })));
 });
+test('legacy mop swing accepts only semantic modes and preserves absent and null values', () => {
+  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.mopPadSwing, undefined);
+  for (const value of ['off', 'auto', 'daily', 'weekly', null]) {
+    const input = { ...snapshot, deviceSettings: { mopPadSwing: value } };
+    assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
+  }
+  rejects(d.decodeSnapshot, [-7, -2, -1, 0, 1, 2, 7, true, 'high', {}].map(value => ({ ...snapshot,
+    deviceSettings: { mopPadSwing: value } })));
+});
 test('carpet sensitivity exposes only known semantic levels', () => {
   assert.equal(d.decodeSnapshot(snapshot).deviceSettings.carpetSensitivity, undefined);
   for (const value of ['low', 'medium', 'high', null]) {

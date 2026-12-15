@@ -238,3 +238,11 @@ Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/drive' -WebSession $dreameSessi
 אימות חומרה: השווה את SuperWash לאפליקציה המקורית רק אם השואב מדווח על היכולת ומילוי מים פעיל; החלף את המצב ובדוק את הקריאה החוזרת ושאר ההגדרות. אל תפעיל מילוי מים כדי לאלץ הופעת היכולת. בכל שואב פנוי, בדוק איתור פעם אחת וודא שהצליל נשמע, שעוצמת הקול לא שונתה ושלא החלה משימה. אם לא נשמע צליל, בדוק את השואב לפני שליחה חוזרת; קבלת הפקודה אינה הוכחת השמעה.
 
 פערים: SuctionMax דורש תיאום עם בורר השאיבה הקיים; BackWashType דורש שמירת ערך השטח/זמן והתאמה למצב ולדגם. טווחי ייבוש וטמפרטורה מרבית דורשים גילוי יכולת נוסף. נדרשת גם השלמת תזמון DND, טעינה, ניקוי נקודתי וקיצורים מקוריים. אין לאלץ כתיבות על סמך שם הדגם בלבד.
+
+
+### Legacy mop swing / intensive carpet
+
+- Contract tests: semantic swing values, absent/null compatibility, rejection of raw codes.
+- Engine tests: signed disable, exact single-key encoding, reject unknown values and modern extension evidence; intensive carpet requires fresh recognition and compatible carpet strategy.
+- Browser tests: exact semantic request, hide unsupported/competing swing, disable while working, hide intensive carpet on avoidance.
+- Hardware acceptance: for a robot reporting `MopScalable` without extension, compare all four choices with the native app; verify a signed disabled value remains disabled. On L20/X40 with extension support the legacy selector must remain absent. Check that changing carpet strategy to avoidance removes the intensive setting and direct requests are rejected. No assumption that the legacy swing is available on either of these models.

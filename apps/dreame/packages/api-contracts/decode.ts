@@ -4,7 +4,7 @@
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
   PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -177,6 +177,7 @@ const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolea
   carpetStrategy: maybeNull(choice(...carpetStrategies)),
   carpetSensitivity: maybeNull(choice(...carpetSensitivityLevels)),
   mopExtendFrequency: maybeNull(choice(...mopExtendFrequencies)),
+  mopPadSwing: maybeNull(choice(...mopPadSwingModes)),
   autoRecleaning: maybeNull(choice(...secondCleaningModes)), autoRewashing: maybeNull(choice(...secondCleaningModes)) });
 export const decodeSnapshot: Decoder<Snapshot> = shape({
   vaultIssue: optional(choice(...vaultIssues)),

@@ -526,7 +526,7 @@ mod tests {
     #[test]
     fn setting_preflight_keeps_dependencies_and_route_verification_context() {
         use crate::device_settings::DeviceSetting;
-        for setting in [DeviceSetting::StainAvoidance { value: true }, DeviceSetting::HotWashing { value: false }, DeviceSetting::UltraCleanMode { value: true }, DeviceSetting::AutoDry { value: true }] {
+        for setting in [DeviceSetting::StainAvoidance { value: true }, DeviceSetting::HotWashing { value: false }, DeviceSetting::UltraCleanMode { value: true }, DeviceSetting::AutoDry { value: true }, DeviceSetting::IntensiveCarpet { value: true }, DeviceSetting::MopPadSwing { value: crate::device_settings::MopPadSwing::Weekly }] {
             let ids = super::setting_preflight_properties(&setting);
             for id in setting.read_properties().into_iter().chain([super::MODE, super::ROUTE, super::WATER, super::WETNESS]) {
                 assert_eq!(ids.iter().filter(|candidate| **candidate == id).count(), 1);

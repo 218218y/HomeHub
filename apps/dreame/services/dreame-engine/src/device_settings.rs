@@ -40,6 +40,7 @@ pub enum DeviceSetting {
     FillLight { value: bool },
     PetFocusedCleaning { value: bool },
     MopExtendFrequency { value: MopExtendFrequency },
+    MopPadSwing { value: MopPadSwing },
     AutoRecleaning { value: SecondCleaning },
     AutoRewashing { value: SecondCleaning },
 }
@@ -116,6 +117,52 @@ impl SecondCleaning {
             Self::AllModes => 2,
         })
     }
+}
+
+// The older swing mechanism uses signed off values and a different code
+// table from physical mop extension. Never expose both mechanisms together.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MopPadSwing { Off, Auto, Daily, Weekly }
+
+impl MopPadSwing {
+    fn from_code(code: i64) -> Option<Self> {
+        match code {
+            -7 | -2 | -1 | 0 => Some(Self::Off),
+            1 => Some(Self::Auto),
+            2 => Some(Self::Daily),
+            7 => Some(Self::Weekly),
+            _ => None,
+        }
+    }
+    fn write_code(self, current: i64) -> Option<i64> {
+        Self::from_code(current)?;
+        Some(match self {
+            Self::Off if current > 0 => -current,
+            Self::Off => current,
+            Self::Auto => 1,
+            Self::Daily => 2,
+            Self::Weekly => 7,
+        })
+    }
+}
+
+fn mop_pad_swing_code(status: &Status) -> Option<i64> {
+    let settings = status.settings.as_ref()?;
+    // Even a disabled or malformed extension field proves that the legacy
+    // selector is not safe to offer. Do not infer absence from its value.
+    if [MOP_EXTEND, MOP_EXTEND_FREQUENCY].iter().any(|key|
+        settings.values.contains_key(*key) || settings.other.contains_key(*key)) {
+        return None;
+    }
+    if settings.other.contains_key(keys::MOP_SCALABLE) { return None; }
+    let code = settings.get(keys::MOP_SCALABLE)?;
+    MopPadSwing::from_code(code)?;
+    Some(code)
+}
+
+fn mop_pad_swing(status: &Status) -> Option<MopPadSwing> {
+    MopPadSwing::from_code(mop_pad_swing_code(status)?)
 }
 
 fn second_cleaning(status: &Status, key: &str) -> Option<SecondCleaning> {
@@ -348,15 +395,21 @@ fn carpet_sensitivity(status: &Status) -> Option<CarpetSensitivityLevel> {
     }
 }
 
+fn carpet_cleaning_enabled(status: &Status) -> bool {
+    // Shared prerequisite for carpet-only controls; never silently enable
+    // recognition or change the strategy as part of a setting write.
+    reported_switch(status, CARPET_RECOGNITION) == Some(true)
+        && matches!(status.raw.get(&CARPET_CLEANING), Some(RawValue::Int(2..=5)))
+}
+
+fn intensive_carpet(status: &Status) -> Option<bool> {
+    if !carpet_cleaning_enabled(status) { return None; }
+    auto_switch_value(status, INTENSIVE_CARPET)
+}
+
 fn direct_switch(status: &Status, id: PropId) -> Option<bool> {
-    if ADVANCED_CARPET_SETTINGS.contains(&id) {
-        // Only known carpet-cleaning strategies, not avoidance, crossing or
-        // unknown/ambiguous codes. Never change the strategy to enable a switch.
-        if reported_switch(status, CARPET_RECOGNITION) != Some(true)
-            || !matches!(status.raw.get(&CARPET_CLEANING), Some(RawValue::Int(2..=5)))
-        {
-            return None;
-        }
+    if ADVANCED_CARPET_SETTINGS.contains(&id) && !carpet_cleaning_enabled(status) {
+        return None;
     }
     if id == AUTO_MOUNT_MOP {
         return auto_mount_mop(status);
@@ -382,6 +435,8 @@ enum SettingTarget {
     UltraCleanMode(bool),
     StainAvoidance(bool),
     MopExtendFrequency(MopExtendFrequency),
+    MopPadSwing(MopPadSwing),
+    IntensiveCarpet(bool),
     SecondCleaning(&'static str, SecondCleaning),
 }
 
@@ -441,13 +496,14 @@ impl DeviceSetting {
             Self::SideReach { value } => AutoSwitch(SIDE_REACH, value),
             Self::CollisionAvoidance { value } => AutoSwitch(COLLISION_AVOIDANCE, value),
             Self::FloorDirection { value } => AutoSwitch(FLOOR_DIRECTION, value),
-            Self::IntensiveCarpet { value } => AutoSwitch(INTENSIVE_CARPET, value),
+            Self::IntensiveCarpet { value } => SettingTarget::IntensiveCarpet(value),
             Self::GapCleaning { value } => AutoSwitch(GAP_CLEANING, value),
             Self::MopUnderFurniture { value } => AutoSwitch(MOP_UNDER_FURNITURE, value),
             Self::SmartDrying { value } => AutoSwitch(SMART_DRYING, value),
             Self::FillLight { value } => AutoSwitch(FILL_LIGHT, value),
             Self::PetFocusedCleaning { value } => AutoSwitch(PET_FOCUSED_CLEANING, value),
             Self::MopExtendFrequency { value } => SettingTarget::MopExtendFrequency(value),
+            Self::MopPadSwing { value } => SettingTarget::MopPadSwing(value),
             Self::AutoRecleaning { value } => SettingTarget::SecondCleaning(keys::SMART_AUTO_MOP, value),
             Self::AutoRewashing { value } => SettingTarget::SecondCleaning(keys::SMART_AUTO_WASH, value),
         }
@@ -470,6 +526,15 @@ impl DeviceSetting {
             SettingTarget::StainAvoidance(value) => {
                 anyhow::ensure!(stain_avoidance(status).is_some(), "stain avoidance unavailable");
                 Some((keys::STAIN_IDENTIFY, if value { 2 } else { 1 }))
+            }
+            SettingTarget::IntensiveCarpet(value) => {
+                anyhow::ensure!(intensive_carpet(status).is_some(), "intensive carpet cleaning unavailable");
+                Some((INTENSIVE_CARPET, i64::from(value)))
+            }
+            SettingTarget::MopPadSwing(value) => {
+                let code = mop_pad_swing_code(status).and_then(|current| value.write_code(current))
+                    .ok_or_else(|| anyhow::anyhow!("legacy mop swing unavailable"))?;
+                Some((keys::MOP_SCALABLE, code))
             }
             SettingTarget::MopExtendFrequency(value) => {
                 anyhow::ensure!(mop_extend_frequency(status).is_some(), "mop extension frequency unavailable");
@@ -498,7 +563,8 @@ impl DeviceSetting {
             SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
             SettingTarget::MopWashLevel(_) => MOP_WASH_LEVEL,
             SettingTarget::AutoSwitch(..) | SettingTarget::HotWashing(_) | SettingTarget::UltraCleanMode(_) | SettingTarget::StainAvoidance(_)
-            | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
+            | SettingTarget::MopExtendFrequency(_) | SettingTarget::MopPadSwing(_) | SettingTarget::IntensiveCarpet(_)
+            | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
         }
     }
 
@@ -509,6 +575,7 @@ impl DeviceSetting {
             Self::WaterTemperature { .. } => vec![WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
             Self::HotWashing { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE],
             Self::StainAvoidance { .. } => vec![crate::commands::ROUTE, AI_OBSTACLE],
+            Self::IntensiveCarpet { .. } => vec![crate::commands::ROUTE, CARPET_RECOGNITION, CARPET_CLEANING],
             Self::UltraCleanMode { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, AUTO_WATER_REFILLING, SMART_MOP_WASHING, WATER_TEMPERATURE],
             Self::MopWashLevel { .. } => vec![MOP_WASH_LEVEL, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE, crate::commands::ROUTE],
             Self::CleanCarpetsFirst { .. } | Self::SideBrushCarpetRotate { .. } =>
@@ -530,6 +597,9 @@ impl DeviceSetting {
     }
 
     pub fn validate_robot(&self, robot: &dreame::Robot) -> anyhow::Result<()> {
+        if matches!(self, Self::MopPadSwing { .. }) {
+            anyhow::ensure!(robot.has(dreame_model::Feature::MopExtend) != Some(true), "legacy mop swing unavailable on extending mop");
+        }
         if matches!(self, Self::MopWashLevel { .. }) {
             anyhow::ensure!(legacy_station_supported(robot), "legacy station capability unavailable");
         }
@@ -602,6 +672,9 @@ impl DeviceSetting {
 
 pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     let mut settings = values(status);
+    if robot.has(dreame_model::Feature::MopExtend) == Some(true) {
+        settings["mopPadSwing"] = Value::Null;
+    }
     if !legacy_station_supported(robot) {
         settings["mopWashLevel"] = Value::Null;
     }
@@ -649,13 +722,14 @@ fn values(status: &Status) -> Value {
         "sideReach": auto_switch_value(status, SIDE_REACH),
         "collisionAvoidance": auto_switch_value(status, COLLISION_AVOIDANCE),
         "floorDirection": auto_switch_value(status, FLOOR_DIRECTION),
-        "intensiveCarpet": auto_switch_value(status, INTENSIVE_CARPET),
+        "intensiveCarpet": intensive_carpet(status),
         "gapCleaning": auto_switch_value(status, GAP_CLEANING),
         "mopUnderFurniture": auto_switch_value(status, MOP_UNDER_FURNITURE),
         "smartDrying": auto_switch_value(status, SMART_DRYING),
         "fillLight": auto_switch_value(status, FILL_LIGHT),
         "petFocusedCleaning": auto_switch_value(status, PET_FOCUSED_CLEANING),
         "mopExtendFrequency": mop_extend_frequency(status),
+        "mopPadSwing": mop_pad_swing(status),
         "autoRecleaning": second_cleaning(status, keys::SMART_AUTO_MOP),
         "autoRewashing": second_cleaning(status, keys::SMART_AUTO_WASH),
     })
@@ -664,6 +738,69 @@ fn values(status: &Status) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_mop_swing_preserves_signed_off_codes_and_excludes_extension() {
+        let route = crate::commands::ROUTE;
+        let mut status = Status::default();
+        for (label, value, target) in [("off", MopPadSwing::Off, 0), ("auto", MopPadSwing::Auto, 1),
+            ("daily", MopPadSwing::Daily, 2), ("weekly", MopPadSwing::Weekly, 7)] {
+            let request = DeviceSetting::MopPadSwing { value };
+            assert_eq!(serde_json::from_value::<DeviceSetting>(json!({"kind":"mopPadSwing","value":label})).unwrap(), request);
+            assert_eq!(request.property(), route);
+            assert!(!request.can_set_while_busy());
+            for current in [-8, -7, -3, -2, -1, 0, 1, 2, 3, 7, 8] {
+                status.update(route, &RawValue::Str(json!([{"k":keys::MOP_SCALABLE,"v":current},{"k":"CleanRoute","v":4}]).to_string()));
+                if let Some(observed) = MopPadSwing::from_code(current) {
+                    let expected = if target == 0 { if current > 0 { -current } else { current } } else { target };
+                    assert_eq!(values(&status)["mopPadSwing"], json!(observed));
+                    assert_eq!(request.auto_switch_write(&status).unwrap(), Some((keys::MOP_SCALABLE, expected)));
+                    assert_eq!(request.command(&status).unwrap(), Command::write(route, AutoSwitchSettings::encode_single(keys::MOP_SCALABLE, expected)));
+                } else {
+                    assert!(values(&status)["mopPadSwing"].is_null());
+                    assert!(request.command(&status).is_err());
+                }
+            }
+            for (key, raw) in [(MOP_EXTEND, json!(0)), (MOP_EXTEND, json!(1)), (MOP_EXTEND, json!("unknown")), (MOP_EXTEND_FREQUENCY, json!(7))] {
+                status.update(route, &RawValue::Str(json!([{"k":keys::MOP_SCALABLE,"v":2},{"k":key,"v":raw}]).to_string()));
+                assert!(values(&status)["mopPadSwing"].is_null());
+                assert!(request.command(&status).is_err());
+            }
+            assert!(request.command(&Status::default()).is_err());
+        }
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"mopPadSwing","value":7})).is_err());
+    }
+
+    #[test]
+    fn intensive_carpet_requires_fresh_recognition_and_compatible_strategy() {
+        let route = crate::commands::ROUTE;
+        let mut status = Status::default();
+        status.update(route, &RawValue::Str(json!([{"k":INTENSIVE_CARPET,"v":0}]).to_string()));
+        let on = DeviceSetting::IntensiveCarpet { value: true };
+        let off = DeviceSetting::IntensiveCarpet { value: false };
+        assert_eq!(on.read_properties(), vec![route, CARPET_RECOGNITION, CARPET_CLEANING]);
+        assert!(on.command(&status).is_err());
+        for recognition in [0, 1, 2] {
+            status.update(CARPET_RECOGNITION, &RawValue::Int(recognition));
+            for strategy in [0, 1, 2, 3, 4, 5, 6, 7, 8] {
+                status.update(CARPET_CLEANING, &RawValue::Int(strategy));
+                if recognition == 1 && (2..=5).contains(&strategy) {
+                    assert_eq!(values(&status)["intensiveCarpet"], json!(false));
+                    assert_eq!(on.auto_switch_write(&status).unwrap(), Some((INTENSIVE_CARPET, 1)));
+                    assert_eq!(off.auto_switch_write(&status).unwrap(), Some((INTENSIVE_CARPET, 0)));
+                } else {
+                    assert!(values(&status)["intensiveCarpet"].is_null());
+                    assert!(on.command(&status).is_err());
+                    assert!(off.command(&status).is_err());
+                }
+            }
+        }
+        status.update(CARPET_RECOGNITION, &RawValue::Bool(true));
+        status.update(CARPET_CLEANING, &RawValue::Int(2));
+        status.update(route, &RawValue::Str(json!([{"k":INTENSIVE_CARPET,"v":2}]).to_string()));
+        assert!(values(&status)["intensiveCarpet"].is_null());
+        assert!(on.command(&status).is_err());
+    }
 
     #[test]
     fn ultra_clean_requires_legacy_station_refill_and_known_switch() {
@@ -758,7 +895,6 @@ mod tests {
             (DeviceSetting::SideReach { value: true }, SIDE_REACH, "sideReach"),
             (DeviceSetting::CollisionAvoidance { value: true }, COLLISION_AVOIDANCE, "collisionAvoidance"),
             (DeviceSetting::FloorDirection { value: true }, FLOOR_DIRECTION, "floorDirection"),
-            (DeviceSetting::IntensiveCarpet { value: true }, INTENSIVE_CARPET, "intensiveCarpet"),
             (DeviceSetting::GapCleaning { value: true }, GAP_CLEANING, "gapCleaning"),
             (DeviceSetting::MopUnderFurniture { value: true }, MOP_UNDER_FURNITURE, "mopUnderFurniture"),
             (DeviceSetting::SmartDrying { value: true }, SMART_DRYING, "smartDrying"),

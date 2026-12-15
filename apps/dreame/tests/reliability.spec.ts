@@ -1919,3 +1919,44 @@ for (const [name, partial, hidden] of [
     else await expect(control).toBeDisabled();
   });
 }
+
+
+test('legacy mop swing sends exactly one semantic selection', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { mopPadSwing: 'daily' } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const swing = page.getByRole('combobox', { name: 'Mop edge swing', exact: true });
+  await expect(swing).toHaveValue('daily');
+  await expect(swing.locator('option')).toHaveCount(4);
+  await swing.selectOption('off');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'mopPadSwing', value: 'off' } }]);
+});
+for (const [name, partial, visible] of [
+  ['unreported', { deviceSettings: { mopPadSwing: null } }, false],
+  ['extension disabled but present', { deviceSettings: { mopPadSwing: 'daily', mopExtend: false } }, false],
+  ['extension frequency present', { deviceSettings: { mopPadSwing: 'daily', mopExtendFrequency: 'high' } }, false],
+  ['busy', { phase: 'cleaning', workActive: true, canCancel: true, deviceSettings: { mopPadSwing: 'weekly' } }, true],
+] as const) {
+  test(`legacy mop swing respects ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const swing = page.getByRole('combobox', { name: 'Mop edge swing', exact: true });
+    if (visible) await expect(swing).toBeDisabled();
+    else await expect(swing).toHaveCount(0);
+  });
+}
+
+test('intensive carpet switch is hidden when carpet avoidance is selected', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { intensiveCarpet: true, carpetStrategy: 'avoid' } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('switch', { name: 'Intensive carpet cleaning', exact: true })).toHaveCount(0);
+});
