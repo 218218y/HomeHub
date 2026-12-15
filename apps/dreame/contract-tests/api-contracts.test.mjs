@@ -4,6 +4,8 @@ import * as d from '../packages/api-contracts/decode.ts';
 import { emptySnapshot } from '../packages/api-contracts/index.ts';
 import { nativeShortcutObservationMatches, nativeShortcutReady, nativeShortcutStartCommand } from '../apps/web/src/nativeShortcutObservation.ts';
 
+import { roomDefaults, withScheduleRooms, moveScheduleRoom, validScheduleDraft } from '../apps/web/src/scheduleDraft.ts';
+
 const device = { id: 'robot', name: 'Robot', model: 'L20', firmware: '1' };
 const map = { id: '1', name: 'Floor', revision: 'rev', rotation: 0, bounds: [0, 0, 100, 100],
   rooms: [{ id: 1, name: 'Room', center: [20, 20], order: null, type: null, nameIndex: null }],
@@ -395,4 +397,35 @@ test('schedule room settings are optional and must match the room IDs in order',
   rejects(d.decodeSchedules, [response([]), response([second, first]), response([first, first]), response([first]),
     response([first, { ...second, wetness: 0 }]), response([first, { ...second, mode: 3 }]),
     response([first, { ...second, suction: 4 }]), response([first, { ...second, passes: 4 }])]);
+});
+
+
+test('individual schedule creation preserves task settings by room and validates exact order', () => {
+  const initial = { floor: '7', mapRevision: 'rev', rooms: [2,4], time: '09:00', days: Array(7).fill(true), weekly: true,
+    passes: 1, suction: 1, mode: 2, wetness: 16 };
+  const allowed = new Set([2,4,5,64]);
+  const draft = { ...initial, roomTasks: [roomDefaults(initial,2), { ...roomDefaults(initial,4), wetness: 24, passes: 3 }] };
+  assert.equal(validScheduleDraft(initial, allowed, false), true);
+  assert.equal(validScheduleDraft(draft, allowed, false), false);
+  assert.equal(validScheduleDraft(draft, allowed, true), true);
+  const moved = moveScheduleRoom(draft, 1, -1);
+  assert.deepEqual(moved.rooms, [4,2]);
+  assert.deepEqual(moved.roomTasks, [draft.roomTasks[1], draft.roomTasks[0]]);
+  assert.deepEqual(moveScheduleRoom(draft, 0, -1), draft);
+  assert.deepEqual(draft.rooms, [2,4]);
+  const edited = withScheduleRooms(moved, [4,5]);
+  assert.deepEqual(edited.roomTasks, [draft.roomTasks[1], roomDefaults(initial,5)]);
+  assert.equal(validScheduleDraft(edited, allowed, true), true);
+  assert.equal(validScheduleDraft({ ...initial, rooms: [64] }, allowed, false), true);
+  assert.equal(validScheduleDraft({ ...initial, rooms: [64], roomTasks: [roomDefaults(initial,64)] }, allowed, true), false);
+  for (const invalid of [{ ...draft, rooms: [2,2] }, { ...draft, rooms: [2,3] }, { ...draft, rooms: [4,2] },
+    { ...draft, time: '9:00' }, { ...draft, days: Array(7).fill(false) }, { ...draft, roomTasks: [] },
+    { ...draft, roomTasks: [draft.roomTasks[0], { ...draft.roomTasks[1], wetness: 0 }] }]) {
+    assert.equal(validScheduleDraft(invalid, allowed, true), false);
+  }
+  const response = { supported: true, items: [], revision: 'v1' };
+  assert.equal(d.decodeSchedules(response).roomCreationSettings, undefined);
+  assert.equal(d.decodeSchedules({ ...response, roomCreationSettings: true }).roomCreationSettings, true);
+  assert.equal(d.decodeSchedules({ ...response, roomCreationSettings: false }).roomCreationSettings, false);
+  rejects(d.decodeSchedules, [{ ...response, roomCreationSettings: 'true' }]);
 });

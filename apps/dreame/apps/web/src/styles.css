@@ -378,6 +378,15 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .schedule-room-summary-grid { display: grid; gap: 6px; margin-block-start: 6px; }
 .schedule-room-summary-grid > div { display: grid; gap: 3px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow-wrap: anywhere; }
 .schedule-room-editor { padding: 10px; margin: 0; }
+.schedule-room-order { display: grid; gap: 6px; min-width: 0; }
+.schedule-room-order ol { display: grid; gap: 5px; margin: 0; padding-inline-start: 24px; }
+.schedule-room-order li { padding: 4px 0; border-block-end: 1px solid var(--line); }
+.schedule-room-order li > span { display: inline-block; max-width: calc(100% - 88px); overflow-wrap: anywhere; vertical-align: middle; }
+.schedule-room-order .icon-button { display: inline-flex; vertical-align: middle; min-width: 36px; min-height: 36px; margin-inline-start: 4px; }
+.schedule-independent-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.schedule-independent-option input { flex: none; width: 20px; height: 20px; margin: 2px 0; }
+.schedule-independent-option span { display: grid; gap: 3px; min-width: 0; }
+.schedule-independent-option small { color: var(--muted); }
 .schedule-room-editor legend { padding-inline: 5px; font-weight: 600; }
 .schedule-room-editor .schedule-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
 

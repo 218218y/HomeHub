@@ -2628,3 +2628,54 @@ test('schedule room options edit independently and use the captured revision', a
   await expect(dialog.locator('fieldset').nth(0).locator('select').nth(1)).toHaveValue('3');
   await expect(dialog.locator('fieldset').nth(1).locator('input[type=number]')).toHaveValue('24');
 });
+
+
+test('creates a native schedule with individual settings in the selected room order', async ({ page }) => {
+  const floor = { id: '7', name: 'Main floor', revision: 'schedule-map' };
+  await mockBridge(page, { activeMap: floor.id, maps: [floor], wetness: 16, mode: 'both', suction: 'standard' });
+  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
+    ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id,
+    rooms: [{ id: 2, name: 'Room A', center: [50,50] }, { id: 4, name: 'Room B', center: [90,90] }],
+  } }));
+  let list = { supported: true, revision: 'v1', roomCreationSettings: true, items: [] as unknown[] };
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/schedules', route => route.fulfill({ json: list }));
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    const draft = body.command.change.draft;
+    list = { ...list, revision: 'v2', items: [{ id: 1, time: draft.time, days: draft.days, weekly: true,
+      enabled: true, rooms: draft.rooms, roomTasks: draft.roomTasks }] };
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Schedules', exact: true }).click();
+  await page.getByRole('button', { name: 'Schedule cleaning', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Schedule cleaning' });
+  await dialog.getByRole('button', { name: 'Room A', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Room B', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: /Individual room settings/ }).check();
+  const rooms = dialog.locator('.schedule-room-editor');
+  await rooms.nth(0).locator('select').nth(1).selectOption('3');
+  await rooms.nth(1).locator('input[type=number]').fill('24');
+  await dialog.getByRole('button', { name: 'Move room earlier Room B', exact: true }).click();
+  await expect(rooms.nth(0).locator('legend')).toHaveText('Room B');
+  await expect(rooms.nth(0).locator('input[type=number]')).toHaveValue('24');
+  await expect(rooms.nth(1).locator('select').nth(1)).toHaveValue('3');
+  await rooms.nth(0).locator('input[type=number]').fill('0');
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  await rooms.nth(0).locator('input[type=number]').fill('24');
+  expect(sent).toEqual([]);
+  await save.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'schedule', revision: 'v1', change: { kind: 'add', draft: {
+    floor: '7', mapRevision: 'schedule-map', rooms: [4,2], time: '09:00', days: Array(7).fill(true), weekly: true,
+    passes: 1, suction: 1, mode: 2, wetness: 16, roomTasks: [
+      { room: 4, passes: 1, suction: 1, mode: 2, wetness: 24 }, { room: 2, passes: 3, suction: 1, mode: 2, wetness: 16 },
+    ],
+  } } }]);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.schedule-list')).toContainText('09:00');
+});

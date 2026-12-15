@@ -44,6 +44,7 @@ pub(super) async fn get_schedules(State(app): State<App>) -> Api<Value> {
             let mut value = list.value();
             value["supported"] = json!(true);
             value["blocked"] = json!(blocked);
+            value["roomCreationSettings"] = json!(true);
             value
         },
     )))
@@ -86,6 +87,7 @@ pub struct Draft {
     suction: u8,
     mode: u8,
     wetness: u8,
+    room_tasks: Option<Vec<RoomSettings>>,
 }
 
 impl Draft {
@@ -106,11 +108,14 @@ impl Draft {
             "invalid schedule options"
         );
         let time = HhMm::parse(&self.time)?;
-        let tasks: Vec<_> = self
-            .rooms
-            .iter()
-            .map(|&id| RoomTask::new(id, self.passes, self.suction, self.mode, self.wetness))
-            .collect();
+        anyhow::ensure!(time.to_string() == self.time, "expected HH:MM");
+        let tasks: Vec<_> = if let Some(tasks) = &self.room_tasks {
+            anyhow::ensure!(tasks.len() == self.rooms.len() && tasks.iter().zip(&self.rooms)
+                .all(|(task, room)| task.room == *room && task.valid()), "invalid room settings or order");
+            tasks.iter().map(RoomSettings::new_task).collect()
+        } else {
+            self.rooms.iter().map(|&id| RoomTask::new(id, self.passes, self.suction, self.mode, self.wetness)).collect()
+        };
         let mut slot =
             ScheduleSlot::new_rooms(id, time, &schedule::mask_from_days(&self.days), &tasks);
         if !self.weekly {
@@ -292,6 +297,9 @@ impl RoomSettings {
     fn valid(&self) -> bool {
         (1..=63).contains(&self.room) && (1..=3).contains(&self.passes)
             && self.suction <= 3 && self.mode <= 2 && (1..=32).contains(&self.wetness)
+    }
+    fn new_task(&self) -> RoomTask {
+        RoomTask::new(self.room, self.passes, self.suction, self.mode, self.wetness)
     }
     fn from_task(task: &RoomTask) -> Self {
         Self { room: task.room, passes: task.passes, suction: task.suction, mode: task.mode, wetness: task.wetness }
@@ -559,6 +567,50 @@ mod tests {
         assert!(after.verifies(expected, None));
         assert!(after.plan(before.revision(), &change).is_err());
         assert!(after.plan(after.revision(), &change).is_err());
+    }
+
+    #[test]
+    fn add_individual_room_settings_in_one_verified_list_write() {
+        let input = json!({
+            "floor":"5", "mapRevision":"floor", "rooms":[4,2], "time":"12:15",
+            "days":[false,false,false,true,false,false,false], "weekly":true,
+            "passes":1, "suction":1, "mode":2, "wetness":16,
+            "roomTasks":[{"room":4,"passes":3,"suction":3,"mode":0,"wetness":16},
+                         {"room":2,"passes":2,"suction":1,"mode":1,"wetness":24}]
+        });
+        let draft: Draft = serde_json::from_value(input.clone()).unwrap();
+        let before = list("6-0-18:00-0000011-0-1-1-3-0");
+        let change = Change::Add { draft };
+        let (Command::SetProperty { value: RawValue::Str(updated), .. }, expected, removed) =
+            before.plan(before.revision(), &change).unwrap().unwrap() else { panic!() };
+        assert!(updated.starts_with("6-0-18:00-0000011-0-1-1-3-0;"));
+        assert!(removed.is_none());
+        let after = list(&updated);
+        assert!(after.verifies(expected, None));
+        let value = after.value();
+        let item = &value["items"][1];
+        assert_eq!(item["rooms"], json!([4,2]));
+        assert_eq!(item["roomTasks"], input["roomTasks"]);
+        assert!(after.plan(before.revision(), &change).is_err());
+        assert!(after.plan(after.revision(), &change).is_err());
+        assert!(!list(&updated.replace("18:00", "19:00")).verifies(expected, None));
+
+        for bad in [json!([]), json!([input["roomTasks"][0].clone()]),
+            json!([input["roomTasks"][1].clone(), input["roomTasks"][0].clone()]),
+            json!([input["roomTasks"][0].clone(), input["roomTasks"][0].clone()]),
+            json!([input["roomTasks"][0].clone(), {"room":2,"passes":4,"suction":1,"mode":1,"wetness":24}]),
+            json!([input["roomTasks"][0].clone(), {"room":2,"passes":2,"suction":1,"mode":1,"wetness":0}])
+        ] {
+            let mut invalid = input.clone();
+            invalid["roomTasks"] = bad;
+            let draft: Draft = serde_json::from_value(invalid).unwrap();
+            assert!(draft.slot(1).is_err());
+        }
+        let mut legacy = input;
+        legacy.as_object_mut().unwrap().remove("roomTasks");
+        let draft: Draft = serde_json::from_value(legacy).unwrap();
+        let tasks = draft.slot(1).unwrap().room_tasks().unwrap();
+        assert_eq!(tasks.iter().map(room_options).collect::<Vec<_>>(), vec![(4,1,1,2,16), (2,1,1,2,16)]);
     }
 
     #[test]

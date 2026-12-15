@@ -915,7 +915,7 @@ export function App() {
             demo={demo} waiting={!recorded && Boolean(snapshot.device)} dateFormat={dateFormat}
             failed={!demo && history?.deviceId === deviceId && history?.failed === true} retry={() => retryHistory(value => value + 1)}
             load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>}
-          {page === 'schedules' && <Schedules key={deviceId ?? 'none'} snapshot={snapshot} demo={demo} t={t}
+          {page === 'schedules' && <Schedules key={view} snapshot={snapshot} demo={demo} t={t}
             load={loadSchedules} mapRepository={mapRepository}
             openJournal={openJournal}
             save={(change, revision) => command({ kind: 'schedule', revision, change })}/>}

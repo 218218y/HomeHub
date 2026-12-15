@@ -249,7 +249,7 @@ export const decodeHistoryMap: Decoder<HistoryMap | null> = nullable(shape({ map
 const scheduleRoom = shape({ room: checked(positiveInteger, n => n <= 63), passes: checked(positiveInteger, n => n <= 3),
   suction: checked(integer, n => n >= 0 && n <= 3), mode: checked(integer, n => n >= 0 && n <= 2),
   wetness: checked(positiveInteger, n => n <= 32) });
-export const decodeSchedules: Decoder<ScheduleList> = shape({ supported: boolean, blocked: optional(boolean), revision: optional(string),
+export const decodeSchedules: Decoder<ScheduleList> = shape({ supported: boolean, blocked: optional(boolean), revision: optional(string), roomCreationSettings: optional(boolean),
   items: list(checked(shape({ id: integer, time: string, days: checked(list(boolean), days => days.length === 7), weekly: boolean,
     enabled: boolean, rooms: nullable(list(integer)), timingEditable: optional(boolean),
     roomTasks: optional(checked(unique(list(scheduleRoom), task => task.room), tasks => tasks.length > 0 && tasks.length <= 63)) }),

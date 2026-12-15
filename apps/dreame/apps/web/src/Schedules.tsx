@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarPlus, Clock3, Pencil, SlidersHorizontal, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarPlus, Clock3, Pencil, SlidersHorizontal, RefreshCw, Trash2 } from 'lucide-react';
 import { isClockTime, type Receipt, type Schedule, type ScheduleChange, type ScheduleDraft, type ScheduleList, type ScheduleRoomSettings, type Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { localizedRoom } from './MapView';
@@ -7,14 +7,27 @@ import { Modal } from './Modal';
 import { demoMaps } from './demo';
 import type { MapRepository } from './map-repository';
 import { useLiveMap } from './useLiveMap';
+import { validScheduleRoomId, validRoomSettings, roomDefaults, withScheduleRooms, moveScheduleRoom, validScheduleDraft } from './scheduleDraft';
 
 const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const modes = ['sweep', 'mop', 'both'] as const;
 const suction = ['quiet', 'standard', 'strong', 'turbo'] as const;
-const validRoomSettings = (task: ScheduleRoomSettings) => Number.isInteger(task.passes) && task.passes >= 1 && task.passes <= 3
-  && Number.isInteger(task.suction) && task.suction >= 0 && task.suction <= 3
-  && Number.isInteger(task.mode) && task.mode >= 0 && task.mode <= 2
-  && Number.isInteger(task.wetness) && task.wetness >= 1 && task.wetness <= 32;
+type RoomOptions = Omit<ScheduleRoomSettings, 'room'>;
+
+function ScheduleOptions({ value, update, t, common = false }: {
+  value: RoomOptions; update: (value: Partial<RoomOptions>) => void; t: (key: TextKey) => string; common?: boolean;
+}) {
+  return <div className="schedule-fields">
+    <label>{t('mode')}<select value={value.mode} onChange={e => update({ mode: Number(e.target.value) })}>
+      {modes.map((mode, index) => <option key={mode} value={index}>{t(mode)}</option>)}</select></label>
+    <label>{t('passes')}<select value={value.passes} onChange={e => update({ passes: Number(e.target.value) })}>
+      {[1, 2, 3].map(n => <option key={n}>{n}</option>)}</select></label>
+    {(common || value.mode !== 1 || !Number.isInteger(value.suction) || value.suction < 0 || value.suction > 3) && <label>{t('suction')}<select value={value.suction} onChange={e => update({ suction: Number(e.target.value) })}>
+      {suction.map((level, index) => <option key={level} value={index}>{t(level)}</option>)}</select></label>}
+    {(common || value.mode !== 0 || !Number.isInteger(value.wetness) || value.wetness < 1 || value.wetness > 32) && <label>{t('wetness')}<input type="number" min="1" max="32" required value={value.wetness}
+      onChange={e => update({ wetness: Number(e.target.value) })}/></label>}
+  </div>;
+}
 
 export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJournal }: {
   snapshot: Snapshot; demo: boolean; t: (key: TextKey) => string;
@@ -53,10 +66,14 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
   }, [load, demo, online, attempt]);
   const floor = useLiveMap(mapRepository, !demo && online ? snapshot.device?.id : undefined, active ?? '', revision ?? '');
   const map = demo ? demoMaps[active ?? ''] : floor.current ? floor.map : undefined;
-  const rooms = map?.rooms ?? [];
+  const rooms = (map?.rooms ?? []).filter(room => validScheduleRoomId(room.id));
   const names = new Map(rooms.map(room => [room.id, localizedRoom(room, demo, t)]));
   const blocked = Boolean(list?.blocked);
   const canAdd = (demo || (typeof snapshot.wetness === 'number' && snapshot.freshness?.geometry !== 'stale')) && rooms.length > 0;
+  const independent = demo || list?.roomCreationSettings === true;
+  const canSaveDraft = !!draft && !busy && !failed && !blocked && online && !!list?.supported && canAdd
+    && draft.floor === active && (demo || (draft.mapRevision === revision && !!draftRevision && draftRevision === list?.revision))
+    && validScheduleDraft(draft, new Set(rooms.map(room => room.id)), independent);
   function reload() {
     if (demo) return;
     setDraft(undefined); setTiming(undefined); setRoomEdit(undefined); setDeleteId(undefined); setList(undefined);
@@ -82,7 +99,7 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
           if (change.kind === 'delete') return { supported: true, items: items.filter(item => item.id !== change.id) };
           const { time, days, weekly, rooms } = change.draft;
           const id = Math.max(0, ...items.map(item => item.id)) + 1;
-          return { supported: true, items: [...items, { id, time, days, weekly, rooms, enabled: true, timingEditable: true, roomTasks: rooms.map(room => ({ room, passes: change.draft.passes, suction: change.draft.suction, mode: change.draft.mode, wetness: change.draft.wetness })) }] };
+          return { supported: true, items: [...items, { id, time, days, weekly, rooms, enabled: true, timingEditable: true, roomTasks: change.draft.roomTasks ?? rooms.map(room => roomDefaults(change.draft, room)) }] };
         });
       } else {
         if (!base || (await save(change, base))?.status !== 'verified') {
@@ -154,7 +171,7 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
       </li>)}
     </ul>
     {draft && <Modal title={t('scheduleNew')} closeLabel={t('close')} close={() => setDraft(undefined)}>
-      <form className="schedule-form" onSubmit={event => { event.preventDefault(); void write({ kind: 'add', draft }, draftRevision); }}>
+      <form className="schedule-form" onSubmit={event => { event.preventDefault(); if (canSaveDraft) void write({ kind: 'add', draft }, draftRevision); }}>
         <div className="schedule-fields">
           <label>{t('scheduleTime')}<input type="time" required value={draft.time}
             onChange={e => setDraft({ ...draft, time: e.target.value })}/></label>
@@ -169,23 +186,34 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
         </div>
         <div className="room-choices" role="group" aria-label={t('rooms')}>
           {rooms.map(room => <button type="button" key={room.id} aria-pressed={draft.rooms.includes(room.id)}
-            onClick={() => setDraft({ ...draft, rooms: draft.rooms.includes(room.id) ? draft.rooms.filter(id => id !== room.id) : [...draft.rooms, room.id] })}>
+            disabled={busy || (draft.roomTasks !== undefined && room.id > 63)} onClick={() => setDraft(current => current && withScheduleRooms(current, current.rooms.includes(room.id) ? current.rooms.filter(id => id !== room.id) : [...current.rooms, room.id]))}>
             {names.get(room.id)}</button>)}
         </div>
-        <div className="schedule-fields">
-          <label>{t('mode')}<select value={draft.mode} onChange={e => setDraft({ ...draft, mode: Number(e.target.value) })}>
-            {modes.map((mode, index) => <option key={mode} value={index}>{t(mode)}</option>)}</select></label>
-          <label>{t('suction')}<select value={draft.suction} onChange={e => setDraft({ ...draft, suction: Number(e.target.value) })}>
-            {suction.map((level, index) => <option key={level} value={index}>{t(level)}</option>)}</select></label>
-          <label>{t('passes')}<select value={draft.passes} onChange={e => setDraft({ ...draft, passes: Number(e.target.value) })}>
-            {[1, 2, 3].map(n => <option key={n}>{n}</option>)}</select></label>
-          <label>{t('wetness')}<input type="number" min="1" max="32" required value={draft.wetness}
-            onChange={e => setDraft({ ...draft, wetness: Number(e.target.value) })}/></label>
-        </div>
+        {draft.rooms.length > 0 && <div className="schedule-room-order">
+          <strong>{t('scheduleRoomOrder')}</strong>
+          <ol>{draft.rooms.map((room, index) => <li key={room}>
+            <span>{names.get(room) ?? `#${room}`}</span>
+            <button type="button" className="icon-button" disabled={busy || index === 0} aria-label={`${t('scheduleRoomEarlier')} ${names.get(room) ?? `#${room}`}`}
+              onClick={() => setDraft(current => current && moveScheduleRoom(current, index, -1))}><ArrowUp size={16}/></button>
+            <button type="button" className="icon-button" disabled={busy || index === draft.rooms.length - 1} aria-label={`${t('scheduleRoomLater')} ${names.get(room) ?? `#${room}`}`}
+              onClick={() => setDraft(current => current && moveScheduleRoom(current, index, 1))}><ArrowDown size={16}/></button>
+          </li>)}</ol>
+        </div>}
+        {independent && <label className="schedule-independent-option">
+          <input type="checkbox" checked={draft.roomTasks !== undefined} disabled={busy || (draft.roomTasks === undefined && (!draft.rooms.every(room => room <= 63) || !validRoomSettings(roomDefaults(draft, 1))))}
+            onChange={e => { const checked = e.target.checked; setDraft(current => current && ({ ...current, roomTasks: checked ? current.rooms.map(room => roomDefaults(current, room)) : undefined })); }}/>
+          <span><strong>{t('scheduleIndependentRooms')}</strong><small>{t('scheduleIndependentHint')}</small></span>
+        </label>}
+        {draft.roomTasks === undefined ? <ScheduleOptions value={draft} common t={t} update={value => setDraft(current => current && ({ ...current, ...value }))}/>
+          : draft.roomTasks.map(task => <fieldset className="schedule-room-editor" key={task.room} disabled={busy}>
+            <legend>{names.get(task.room) ?? `#${task.room}`}</legend>
+            <ScheduleOptions value={task} t={t} update={value => setDraft(current => current && ({ ...current,
+              roomTasks: current.roomTasks?.map(entry => entry.room === task.room ? { ...entry, ...value } : entry) }))}/>
+          </fieldset>)}
         {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
         {failed && <button type="button" className="secondary-button" onClick={reload}>{t('refreshList')}</button>}
-        <button className="primary-button" disabled={busy || failed || !online || !canAdd || draft.floor !== active
-          || (!demo && (draft.mapRevision !== revision || draftRevision !== list?.revision)) || !draft.days.some(Boolean) || !draft.rooms.length}>
+        {!demo && (draft.floor !== active || draft.mapRevision !== revision || draftRevision !== list?.revision) && <p role="alert" className="feature-error">{t('scheduleDraftStale')}</p>}
+        <button className="primary-button" disabled={!canSaveDraft}>
           {t('saveSetting')}</button>
       </form>
     </Modal>}
@@ -220,16 +248,7 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
             tasks: current.tasks.map((entry, i) => index === i ? { ...entry, ...value } : entry) }));
           return <fieldset className="schedule-room-editor" key={task.room} disabled={busy}>
             <legend>{t('rooms')} · {demo ? names.get(task.room) ?? `#${task.room}` : `#${task.room}`}</legend>
-            <div className="schedule-fields">
-              <label>{t('mode')}<select value={task.mode} onChange={e => update({ mode: Number(e.target.value) })}>
-                {modes.map((mode, i) => <option key={mode} value={i}>{t(mode)}</option>)}</select></label>
-              <label>{t('passes')}<select value={task.passes} onChange={e => update({ passes: Number(e.target.value) })}>
-                {[1, 2, 3].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
-              {task.mode !== 1 && <label>{t('suction')}<select value={task.suction} onChange={e => update({ suction: Number(e.target.value) })}>
-                {suction.map((level, i) => <option key={level} value={i}>{t(level)}</option>)}</select></label>}
-              {task.mode !== 0 && <label>{t('wetness')}<input type="number" required min="1" max="32" value={task.wetness}
-                onChange={e => update({ wetness: Number(e.target.value) })}/></label>}
-            </div>
+            <ScheduleOptions value={task} update={update} t={t}/>
           </fieldset>;
         })}
         <button className="primary-button" disabled={busy || failed || blocked || !online || (!demo && (roomEdit.revision !== list?.revision || typeof snapshot.wetness !== 'number'))
