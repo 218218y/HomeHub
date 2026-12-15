@@ -662,40 +662,54 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
         &robot.cloud_link().device.model,
         robot.has(Feature::SelfWashBase) == Some(true) || s.station.self_wash_base.is_some(),
     );
-    json!({
-        "phase": phase(s), "battery": s.battery.filter(|n| (0..=100).contains(n)),
-        "charging": s.charging.map(|v| v.known() == Some(ChargingStatus::Charging)),
-        "warning": faults.first().map(|fault| fault.code), "faults": faults,
-        "area": s.cleaned_area_m2, "minutes": s.cleaning_time_min, "updatedAt": crate::timestamp(),
-        "independentNativePassGuard": true,
-        "mode": mode(s).map(mode_key), "modes": modes(robot, s).into_iter().map(mode_key).collect::<Vec<_>>(),
-        "suction": s.suction.and_then(|v| v.label()), "suctionLevels": levels,
-        "maximumSuctionActive": maximum_suction_active(s), "maximumSuctionAvailable": maximum_suction_available(s),
-        "water": water_level(s).filter(|_| wetness.is_none()).map(|value| value.label()),
-        "waterLevels": water_levels,
-        "wetness": wetness,
-        "vacuumRoutes": vacuum_routes(s),
-        "route": current, "routes": routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default(),
-        "workActive": active_work(s), "canCancel": can_cancel(s), "cleaningJob": cleaning_job(s),
-        "cleaningScope": cleaning_scope(s),
-        "station": station_options(robot, s, false),
-        "stationAfterCancel": if can_cancel(s) { station_options(robot, s, true) } else { vec![] },
-        "stationStatus": if washing_paused(s) { Some("stationPaused") } else { station_state(s).map(|value| match value {
+    // As in device_settings::values, avoid a recursive object macro for
+    // the growing snapshot schema. Every key remains at the same API level.
+    Value::Object([
+        ("phase", json!(phase(s))),
+        ("battery", json!(s.battery.filter(|n| (0..=100).contains(n)))),
+        ("charging", json!(s.charging.map(|v| v.known() == Some(ChargingStatus::Charging)))),
+        ("warning", json!(faults.first().map(|fault| fault.code))),
+        ("faults", json!(faults)),
+        ("area", json!(s.cleaned_area_m2)),
+        ("minutes", json!(s.cleaning_time_min)),
+        ("updatedAt", json!(crate::timestamp())),
+        ("independentNativePassGuard", json!(true)),
+        ("mode", json!(mode(s).map(mode_key))),
+        ("modes", json!(modes(robot, s).into_iter().map(mode_key).collect::<Vec<_>>())),
+        ("suction", json!(s.suction.and_then(|v| v.label()))),
+        ("suctionLevels", json!(levels)),
+        ("maximumSuctionActive", json!(maximum_suction_active(s))),
+        ("maximumSuctionAvailable", json!(maximum_suction_available(s))),
+        ("water", json!(water_level(s).filter(|_| wetness.is_none()).map(|value| value.label()))),
+        ("waterLevels", json!(water_levels)),
+        ("wetness", json!(wetness)),
+        ("vacuumRoutes", json!(vacuum_routes(s))),
+        ("route", json!(current)),
+        ("routes", json!(routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default())),
+        ("workActive", json!(active_work(s))),
+        ("canCancel", json!(can_cancel(s))),
+        ("cleaningJob", json!(cleaning_job(s))),
+        ("cleaningScope", json!(cleaning_scope(s))),
+        ("station", json!(station_options(robot, s, false))),
+        ("stationAfterCancel", json!(if can_cancel(s) { station_options(robot, s, true) } else { vec![] })),
+        ("stationStatus", json!(if washing_paused(s) { Some("stationPaused") } else { station_state(s).map(|value| match value {
             SelfWashBaseStatus::Idle => "stationIdle",
             SelfWashBaseStatus::Washing => "stationWashing",
             SelfWashBaseStatus::Drying => "stationDrying",
             SelfWashBaseStatus::Paused => "stationPaused",
             SelfWashBaseStatus::CleanAddWater => "stationRinsing",
             _ => "stationReturning",
-        }) },
-        "dryingProgress": drying_progress(s),
-        "supplies": station_supplies(s), "deviceSettings": device_settings::values_for_robot(robot, s),
-        "cleanGenius": genius(s).filter(|_| s.ctx.self_wash_base).map(|code| json!({
+        }) })),
+        ("dryingProgress", json!(drying_progress(s))),
+        ("supplies", json!(station_supplies(s))),
+        ("deviceSettings", device_settings::values_for_robot(robot, s)),
+        ("cleanGenius", json!(genius(s).filter(|_| s.ctx.self_wash_base).map(|code| json!({
             "level": genius_key(code),
             "mode": genius_mode(s).map(|value| if value == 2 { "both" } else { "sweepThenMop" })
-        })),
-        "consumables": maintenance::report(s), "autoEmptyFrequency": device_settings::auto_empty_frequency(s),
-    })
+        })))),
+        ("consumables", json!(maintenance::report(s))),
+        ("autoEmptyFrequency", json!(device_settings::auto_empty_frequency(s))),
+    ].into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
 }
 
 pub(super) fn motion_readiness_properties() -> Vec<PropId> {

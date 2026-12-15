@@ -1151,55 +1151,103 @@ fn values(status: &Status) -> Value {
                 _ => None,
             })
     };
-    json!({
-        "volume": status.volume.filter(|n| (0..=100).contains(n)),
-        "offPeakCharging": off_peak_charging(status).map(ChargingWindow::from_report),
-        "dndSchedule": dnd_schedule(status),
-        "dndTaskList": dnd_task_list(status),
-        "dndTaskEmptyRevision": empty_dnd_revision(status),
-        "dndDisableResumeCleaning": dnd_policy(status, DND_DISABLE_RESUME),
-        "dndDisableAutoEmpty": dnd_policy(status, DND_DISABLE_EMPTY),
-        "dndReduceVolume": dnd_policy(status, DND_REDUCE_VOLUME),
-        "childLock": reported_bool(4, 27),
-        "carpetBoost": reported_bool(4, 12),
-        "cleanCarpetsFirst": direct_switch(status, CLEAN_CARPETS_FIRST),
-        "sideBrushCarpetRotate": direct_switch(status, SIDE_BRUSH_CARPET_ROTATE),
-        "carpetStrategy": carpet_strategy(status),
-        "autoMountMop": auto_mount_mop(status),
-        "autoAddDetergent": auto_add_detergent(status),
-        "carpetSensitivity": carpet_sensitivity(status),
-        "resumeCleaning": reported_bool(4, 11),
-        "customizedCleaning": reported_bool(4, 26),
-        "selfClean": reported_bool(4, 34),
-        "smartMopWashing": direct_switch(status, SMART_MOP_WASHING),
-        "silentDrying": direct_switch(status, SILENT_DRYING),
-        "waterTemperature": water_temperature(status),
-        "washFrequency": wash_frequency(status),
-        "mopWashLevel": mop_wash_level(status),
-        "hotWashing": hot_washing(status),
-        "ultraCleanMode": ultra_clean_mode(status),
-        "stainAvoidance": stain_avoidance(status),
-        "autoDry": auto_switch_value(status, AUTO_DRY),
-        "mopExtend": auto_switch_value(status, MOP_EXTEND),
-        "sideReach": auto_switch_value(status, SIDE_REACH),
-        "collisionAvoidance": auto_switch_value(status, COLLISION_AVOIDANCE),
-        "floorDirection": auto_switch_value(status, FLOOR_DIRECTION),
-        "intensiveCarpet": intensive_carpet(status),
-        "gapCleaning": auto_switch_value(status, GAP_CLEANING),
-        "mopUnderFurniture": auto_switch_value(status, MOP_UNDER_FURNITURE),
-        "smartDrying": auto_switch_value(status, SMART_DRYING),
-        "fillLight": auto_switch_value(status, FILL_LIGHT),
-        "petFocusedCleaning": auto_switch_value(status, PET_FOCUSED_CLEANING),
-        "mopExtendFrequency": mop_extend_frequency(status),
-        "mopPadSwing": mop_pad_swing(status),
-        "autoRecleaning": second_cleaning(status, keys::SMART_AUTO_MOP),
-        "autoRewashing": second_cleaning(status, keys::SMART_AUTO_WASH),
-    })
+    // Serialize each field independently: serde_json's object macro recursively
+    // expands its entire field list and exceeds the default recursion limit as
+    // this API grows. Keep the flat wire shape (including explicit nulls).
+    Value::Object([
+        ("volume", json!(status.volume.filter(|n| (0..=100).contains(n)))),
+        ("offPeakCharging", json!(off_peak_charging(status).map(ChargingWindow::from_report))),
+        ("dndSchedule", json!(dnd_schedule(status))),
+        ("dndTaskList", json!(dnd_task_list(status))),
+        ("dndTaskEmptyRevision", json!(empty_dnd_revision(status))),
+        ("dndDisableResumeCleaning", json!(dnd_policy(status, DND_DISABLE_RESUME))),
+        ("dndDisableAutoEmpty", json!(dnd_policy(status, DND_DISABLE_EMPTY))),
+        ("dndReduceVolume", json!(dnd_policy(status, DND_REDUCE_VOLUME))),
+        ("childLock", json!(reported_bool(4, 27))),
+        ("carpetBoost", json!(reported_bool(4, 12))),
+        ("cleanCarpetsFirst", json!(direct_switch(status, CLEAN_CARPETS_FIRST))),
+        ("sideBrushCarpetRotate", json!(direct_switch(status, SIDE_BRUSH_CARPET_ROTATE))),
+        ("carpetStrategy", json!(carpet_strategy(status))),
+        ("autoMountMop", json!(auto_mount_mop(status))),
+        ("autoAddDetergent", json!(auto_add_detergent(status))),
+        ("carpetSensitivity", json!(carpet_sensitivity(status))),
+        ("resumeCleaning", json!(reported_bool(4, 11))),
+        ("customizedCleaning", json!(reported_bool(4, 26))),
+        ("selfClean", json!(reported_bool(4, 34))),
+        ("smartMopWashing", json!(direct_switch(status, SMART_MOP_WASHING))),
+        ("silentDrying", json!(direct_switch(status, SILENT_DRYING))),
+        ("waterTemperature", json!(water_temperature(status))),
+        ("washFrequency", json!(wash_frequency(status))),
+        ("mopWashLevel", json!(mop_wash_level(status))),
+        ("hotWashing", json!(hot_washing(status))),
+        ("ultraCleanMode", json!(ultra_clean_mode(status))),
+        ("stainAvoidance", json!(stain_avoidance(status))),
+        ("autoDry", json!(auto_switch_value(status, AUTO_DRY))),
+        ("mopExtend", json!(auto_switch_value(status, MOP_EXTEND))),
+        ("sideReach", json!(auto_switch_value(status, SIDE_REACH))),
+        ("collisionAvoidance", json!(auto_switch_value(status, COLLISION_AVOIDANCE))),
+        ("floorDirection", json!(auto_switch_value(status, FLOOR_DIRECTION))),
+        ("intensiveCarpet", json!(intensive_carpet(status))),
+        ("gapCleaning", json!(auto_switch_value(status, GAP_CLEANING))),
+        ("mopUnderFurniture", json!(auto_switch_value(status, MOP_UNDER_FURNITURE))),
+        ("smartDrying", json!(auto_switch_value(status, SMART_DRYING))),
+        ("fillLight", json!(auto_switch_value(status, FILL_LIGHT))),
+        ("petFocusedCleaning", json!(auto_switch_value(status, PET_FOCUSED_CLEANING))),
+        ("mopExtendFrequency", json!(mop_extend_frequency(status))),
+        ("mopPadSwing", json!(mop_pad_swing(status))),
+        ("autoRecleaning", json!(second_cleaning(status, keys::SMART_AUTO_MOP))),
+        ("autoRewashing", json!(second_cleaning(status, keys::SMART_AUTO_WASH))),
+    ].into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_projection_preserves_flat_wire_contract_and_explicit_nulls() {
+        let mut status = Status::default();
+        status.volume = None;
+        let empty = values(&status);
+        let fields = empty.as_object().expect("settings object");
+        let expected = [
+            "volume", "offPeakCharging", "dndSchedule", "dndTaskList",
+            "dndTaskEmptyRevision", "dndDisableResumeCleaning", "dndDisableAutoEmpty", "dndReduceVolume",
+            "childLock", "carpetBoost", "cleanCarpetsFirst", "sideBrushCarpetRotate",
+            "carpetStrategy", "autoMountMop", "autoAddDetergent", "carpetSensitivity",
+            "resumeCleaning", "customizedCleaning", "selfClean", "smartMopWashing",
+            "silentDrying", "waterTemperature", "washFrequency", "mopWashLevel",
+            "hotWashing", "ultraCleanMode", "stainAvoidance", "autoDry",
+            "mopExtend", "sideReach", "collisionAvoidance", "floorDirection",
+            "intensiveCarpet", "gapCleaning", "mopUnderFurniture", "smartDrying",
+            "fillLight", "petFocusedCleaning", "mopExtendFrequency", "mopPadSwing",
+            "autoRecleaning", "autoRewashing",
+        ];
+        assert_eq!(fields.len(), expected.len());
+        for key in expected {
+            assert_eq!(fields.get(key), Some(&Value::Null), "missing or non-null {key}");
+        }
+
+        status.volume = Some(55);
+        status.update(PropId::new(4, 27), &RawValue::Int(0));
+        status.update(CARPET_BOOST, &RawValue::Int(1));
+        status.update(CARPET_SENSITIVITY, &RawValue::Int(2));
+        status.update(DND_TASK, &RawValue::Str("[]".into()));
+        let reported = values(&status);
+        assert_eq!(reported.as_object().unwrap().len(), fields.len());
+        assert_eq!(reported["volume"], json!(55));
+        assert_eq!(reported["childLock"], json!(false));
+        assert_eq!(reported["carpetBoost"], json!(true));
+        assert_eq!(reported["carpetSensitivity"], json!("medium"));
+        assert_eq!(reported["dndSchedule"]["source"], json!("task"));
+        assert_eq!(reported["dndSchedule"]["enabled"], json!(false));
+        assert!(reported["dndTaskEmptyRevision"].is_string());
+        assert!(reported["dndTaskList"].is_null());
+        assert!(reported["waterTemperature"].is_null());
+
+        status.volume = Some(101);
+        assert!(values(&status)["volume"].is_null());
+    }
 
     #[test]
     fn drying_duration_is_bounded_and_requires_compatible_observed_settings() {
