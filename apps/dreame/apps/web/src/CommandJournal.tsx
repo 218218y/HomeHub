@@ -12,7 +12,7 @@ const labels: Record<string, TextKey> = {
   rooms: 'rooms', zone: 'zone', exclusionClean: 'planTitle', goTo: 'goToPoint', mode: 'mode', route: 'route', suction: 'suction', water: 'water',
   wetness: 'wetness', cleanGenius: 'cleanGenius', cleanGeniusMode: 'cleanGenius',
   setting: 'deviceSettings', resetConsumable: 'resetCounter', editMap: 'saveEdit',
-  scheduleAdd: 'scheduleNew', scheduleToggle: 'schedules', scheduleEditTiming: 'scheduleEditTiming', scheduleDelete: 'scheduleDelete',
+  scheduleAdd: 'scheduleNew', scheduleToggle: 'schedules', scheduleEditTiming: 'scheduleEditTiming', scheduleEditRooms: 'scheduleEditRooms', scheduleDelete: 'scheduleDelete',
 };
 
 function statusLabel(status: ReceiptRecord['status']): TextKey {

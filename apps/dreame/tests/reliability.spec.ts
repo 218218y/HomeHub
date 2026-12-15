@@ -2594,3 +2594,37 @@ test('drying progress is displayed only during station drying', async ({ page })
   await page.getByRole('button', { name: 'Dock station', exact: true }).click();
   await expect(page.getByRole('progressbar', { name: 'Drying progress · 42%' })).toHaveAttribute('value', '42');
 });
+
+
+test('schedule room options edit independently and use the captured revision', async ({ page }) => {
+  await mockBridge(page, { ...emptySnapshot, device, connection: 'online', phase: 'docked', wetness: 16 });
+  const tasks = [{ room: 2, passes: 1, suction: 1, mode: 2, wetness: 16 }, { room: 4, passes: 1, suction: 1, mode: 2, wetness: 16 }];
+  const item = { id: 1, time: '22:00', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2, 4], roomTasks: tasks };
+  let list = { supported: true, revision: 'v1', items: [item] };
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/schedules', route => route.fulfill({ json: list }));
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    list = { ...list, revision: 'v2', items: [{ ...item, roomTasks: body.command.change.tasks }] };
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Schedules', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit cleaning settings 22:00' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit cleaning settings' });
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  await dialog.locator('fieldset').nth(0).locator('select').nth(1).selectOption('3');
+  await dialog.locator('fieldset').nth(1).locator('input[type=number]').fill('24');
+  expect(sent).toEqual([]);
+  await save.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'schedule', revision: 'v1', change: { kind: 'editRooms', id: 1,
+    tasks: [{ ...tasks[0], passes: 3 }, { ...tasks[1], wetness: 24 }] } }]);
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit cleaning settings 22:00' }).click();
+  await expect(dialog.locator('fieldset').nth(0).locator('select').nth(1)).toHaveValue('3');
+  await expect(dialog.locator('fieldset').nth(1).locator('input[type=number]')).toHaveValue('24');
+});

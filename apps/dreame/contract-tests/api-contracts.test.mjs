@@ -383,3 +383,16 @@ test('native shortcut admission requires matching fresh catalogue and detail obs
     assert.equal(nativeShortcutStartCommand(catalogue, detail, 32, floor), undefined);
   }
 });
+
+
+test('schedule room settings are optional and must match the room IDs in order', () => {
+  const first = { room: 2, passes: 1, suction: 1, mode: 2, wetness: 16 };
+  const second = { room: 4, passes: 3, suction: 3, mode: 0, wetness: 32 };
+  const item = { id: 1, time: '22:00', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2, 4] };
+  const response = roomTasks => ({ supported: true, revision: 'revision', items: [{ ...item, roomTasks }] });
+  assert.deepEqual(d.decodeSchedules(response([first, second])).items[0].roomTasks, [first, second]);
+  assert.equal(d.decodeSchedules(response(null)).items[0].roomTasks, undefined);
+  rejects(d.decodeSchedules, [response([]), response([second, first]), response([first, first]), response([first]),
+    response([first, { ...second, wetness: 0 }]), response([first, { ...second, mode: 3 }]),
+    response([first, { ...second, suction: 4 }]), response([first, { ...second, passes: 4 }])]);
+});

@@ -70,13 +70,14 @@ export type Water = 'low' | 'medium' | 'high';
 export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type FaultAlert = { code: number; meaning: number };
-export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null; timingEditable?: boolean };
+export type ScheduleRoomSettings = { room: number; passes: number; suction: number; mode: number; wetness: number };
+export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null; timingEditable?: boolean; roomTasks?: ScheduleRoomSettings[] };
 export type ScheduleList = { supported: boolean; blocked?: boolean; revision?: string; items: Schedule[] };
 export type ScheduleDraft = {
   floor: string; mapRevision: string; rooms: number[]; time: string; days: boolean[]; weekly: boolean;
   passes: number; suction: number; mode: number; wetness: number;
 };
-export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'editTiming'; id: number; time: string; days: boolean[] } | { kind: 'delete'; id: number };
+export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'editTiming'; id: number; time: string; days: boolean[] } | { kind: 'editRooms'; id: number; tasks: ScheduleRoomSettings[] } | { kind: 'delete'; id: number };
 export type ObstaclePhoto = { id: string; pet: boolean };
 export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean'
   | 'autoDry' | 'mopExtend' | 'sideReach'

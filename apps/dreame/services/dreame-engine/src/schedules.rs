@@ -57,6 +57,7 @@ pub enum Change {
     Add { draft: Draft },
     Toggle { id: i64, enabled: bool },
     EditTiming { id: i64, time: String, days: [bool; 7] },
+    EditRooms { id: i64, tasks: Vec<RoomSettings> },
     Delete { id: i64 },
 }
 
@@ -66,6 +67,7 @@ impl Change {
             Self::Add { .. } => "scheduleAdd",
             Self::Toggle { .. } => "scheduleToggle",
             Self::EditTiming { .. } => "scheduleEditTiming",
+            Self::EditRooms { .. } => "scheduleEditRooms",
             Self::Delete { .. } => "scheduleDelete",
         }
     }
@@ -129,6 +131,7 @@ impl ScheduleList {
         json!({"revision": self.revision(), "items": self.slots.iter().filter(|s| !s.invalid()).map(|s| json!({
             "id": s.id, "time": s.time.to_string(), "days": s.days(), "weekly": !s.once(),
             "enabled": s.enabled(), "timingEditable": self.timing_record(s.id).is_ok(),
+            "roomTasks": self.editable_rooms(s.id).ok().map(|(_, _, tasks)| tasks.iter().map(RoomSettings::from_task).collect::<Vec<_>>()),
             "rooms": s.room_tasks().map(|tasks| tasks.iter().map(|task| task.room).collect::<Vec<_>>()),
         })).collect::<Vec<_>>()})
     }
@@ -228,6 +231,40 @@ impl ScheduleList {
         Ok(Some(Command::write(PROPERTY, RawValue::Str(records.join(";")))))
     }
 
+    // Only the observed 1-0-0 room scope is editable. Preserve all record fields
+    // and the undecoded bits of each room; never reconstruct an opaque scope.
+    fn editable_rooms(&self, id: i64) -> anyhow::Result<(usize, Vec<&str>, Vec<RoomTask>)> {
+        let (index, fields) = self.timing_record(id)?;
+        let tail: Vec<_> = fields[5].split('-').collect();
+        anyhow::ensure!(tail.len() == 4 && tail.starts_with(&["1", "0", "0"]), "unknown room schedule scope");
+        let tasks = self.target(id)?.room_tasks().ok_or_else(|| anyhow::anyhow!("unknown room tasks"))?;
+        let mut seen = HashSet::new();
+        anyhow::ensure!(!tasks.is_empty() && tasks.len() <= 63 && tasks.iter().all(|task|
+            RoomSettings::from_task(task).valid() && seen.insert(task.room)), "invalid room tasks");
+        anyhow::ensure!(tail[3] == tasks.iter().map(|task| task.raw.to_string()).collect::<Vec<_>>().join(","), "ambiguous room encoding");
+        Ok((index, fields, tasks))
+    }
+
+    fn edit_rooms(&self, id: i64, requested: &[RoomSettings]) -> anyhow::Result<Option<Command>> {
+        let (index, fields, mut tasks) = self.editable_rooms(id)?;
+        anyhow::ensure!(requested.len() == tasks.len() && requested.iter().zip(&tasks).all(|(settings, task)|
+            settings.valid() && settings.room == task.room), "room selection or order changed");
+        if requested.iter().zip(&tasks).all(|(settings, task)| settings == &RoomSettings::from_task(task)) {
+            return Ok(None);
+        }
+        for (task, settings) in tasks.iter_mut().zip(requested) {
+            task.passes = settings.passes;
+            task.suction = settings.suction;
+            task.mode = settings.mode;
+            task.wetness = settings.wetness;
+        }
+        let encoded = tasks.iter().map(|task| task.encode().to_string()).collect::<Vec<_>>().join(",");
+        let record = format!("{}-{}-{}-{}-{}-1-0-0-{}", fields[0], fields[1], fields[2], fields[3], fields[4], encoded);
+        let mut records: Vec<_> = self.raw.split(';').collect();
+        records[index] = &record;
+        Ok(Some(Command::write(PROPERTY, RawValue::Str(records.join(";")))))
+    }
+
     fn target(&self, id: i64) -> anyhow::Result<&ScheduleSlot> {
         let mut matches = self.slots.iter().filter(|slot| slot.id == id);
         let slot = matches
@@ -238,6 +275,26 @@ impl ScheduleList {
             return Err(Failure(StatusCode::CONFLICT).into());
         }
         Ok(slot)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoomSettings {
+    room: u8,
+    passes: u8,
+    suction: u8,
+    mode: u8,
+    wetness: u8,
+}
+
+impl RoomSettings {
+    fn valid(&self) -> bool {
+        (1..=63).contains(&self.room) && (1..=3).contains(&self.passes)
+            && self.suction <= 3 && self.mode <= 2 && (1..=32).contains(&self.wetness)
+    }
+    fn from_task(task: &RoomTask) -> Self {
+        Self { room: task.room, passes: task.passes, suction: task.suction, mode: task.mode, wetness: task.wetness }
     }
 }
 
@@ -357,6 +414,10 @@ async fn prepare(
             "room schedules unavailable"
         );
     }
+    if matches!(change, Change::EditRooms { .. }) {
+        let status = crate::commands::fresh(robot, &[crate::commands::WETNESS]).await?;
+        anyhow::ensure!(crate::commands::wetness_level(robot, &status).is_some(), "room schedules unavailable");
+    }
     // Read last, after the slower floor lookup, to shrink the window for a
     // concurrent change in the original app. The wire protocol has no CAS.
     let list = read(robot)
@@ -419,6 +480,10 @@ impl ScheduleList {
             }
             Change::EditTiming { id, time, days } => {
                 let Some(command) = self.edit_timing(*id, time, days)? else { return Ok(None); };
+                command
+            }
+            Change::EditRooms { id, tasks } => {
+                let Some(command) = self.edit_rooms(*id, tasks)? else { return Ok(None); };
                 command
             }
             Change::Delete { id } => {
@@ -511,6 +576,59 @@ mod tests {
         assert!(after.plan(before.revision(), &change).is_err());
         assert!(after.plan(after.revision(), &change).unwrap().is_none());
         assert_eq!(after.value()["items"][0]["timingEditable"], true);
+    }
+
+    #[test]
+    fn room_edit_matches_observed_codec_and_preserves_other_records() {
+        // r2579a samples in the pinned codec: room 10 -> 3 passes, room 12 -> max suction.
+        let raw = ";1-1-22:00-1111111-1-1-0-0-1126240522,1126240524;6-0-18:00-0000011-0-1-1-3-0;";
+        let before = list(raw);
+        let (_, _, original) = before.editable_rooms(1).unwrap();
+        let mut tasks: Vec<_> = original.iter().map(RoomSettings::from_task).collect();
+        assert_eq!(before.value()["items"][0]["roomTasks"], json!(tasks));
+        tasks[0].passes = 3;
+        tasks[1].suction = 3;
+        let change = Change::EditRooms { id: 1, tasks: tasks.clone() };
+        let (Command::SetProperty { value: RawValue::Str(updated), .. }, expected, removed) =
+            before.plan(before.revision(), &change).unwrap().unwrap() else { panic!() };
+        assert_eq!(updated, raw.replace("1126240522,1126240524", "1126241034,1126371596"));
+        assert!(removed.is_none());
+        let after = list(&updated);
+        assert!(after.verifies(expected, None));
+        assert!(!list(&updated.replace("18:00", "19:00")).verifies(expected, None));
+        assert!(after.plan(before.revision(), &change).is_err());
+        assert!(after.plan(after.revision(), &change).unwrap().is_none());
+        assert!(after.value()["items"][1]["roomTasks"].is_null());
+    }
+
+    #[test]
+    fn room_edit_preserves_opaque_bits_and_rejects_invalid_or_changed_rooms() {
+        let raw = format!("1-2-22:00-1111111-1-1-0-0-{},1126240524", 1126240522u32 ^ (1 << 12));
+        let before = list(&raw);
+        let (_, _, original) = before.editable_rooms(1).unwrap();
+        let mut tasks: Vec<_> = original.iter().map(RoomSettings::from_task).collect();
+        tasks[0].mode = 0;
+        let Command::SetProperty { value: RawValue::Str(updated), .. } =
+            before.edit_rooms(1, &tasks).unwrap().unwrap() else { panic!() };
+        let after = list(&updated);
+        let (_, _, decoded) = after.editable_rooms(1).unwrap();
+        assert_eq!(decoded[0].raw & !(0xf << 20), original[0].raw & !(0xf << 20));
+        assert_eq!(decoded[0].mode, 0);
+        assert_eq!(decoded[1].raw, original[1].raw);
+        assert_eq!(after.slots[0].state, 2);
+        assert!(before.edit_rooms(1, &tasks[..1]).is_err());
+        tasks.swap(0, 1);
+        assert!(before.edit_rooms(1, &tasks).is_err());
+        tasks.swap(0, 1);
+        tasks[0].wetness = 0;
+        assert!(before.edit_rooms(1, &tasks).is_err());
+        for raw in ["1-1-22:00-1111111-1-0-0-0-1126240522", "1-1-22:00-1111111-1-1-1-0-1126240522",
+            "1-1-22:00-1111111-1-1-0-0-1126240522,1126240522", "1-1-22:00-1111111-1-1-0-0-0",
+            "1-1-22:00-1111111-1-1-0-0-01126240522"] {
+            let before = list(raw);
+            assert!(before.editable_rooms(1).is_err(), "{raw}");
+            assert!(before.value()["items"][0]["roomTasks"].is_null());
+        }
     }
 
     #[test]

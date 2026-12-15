@@ -373,6 +373,14 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .schedule-list li > div { display: grid; gap: 2px; justify-items: start; }
 .schedule-list li > div span { color: var(--muted); font-size: 12px; }
 .schedule-panel .schedule-list li > .schedule-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.schedule-panel .schedule-room-summary { grid-column: 2 / -1; min-width: 0; color: var(--muted); font-size: 12px; }
+.schedule-room-summary summary { cursor: pointer; padding-block: 5px; }
+.schedule-room-summary-grid { display: grid; gap: 6px; margin-block-start: 6px; }
+.schedule-room-summary-grid > div { display: grid; gap: 3px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; overflow-wrap: anywhere; }
+.schedule-room-editor { padding: 10px; margin: 0; }
+.schedule-room-editor legend { padding-inline: 5px; font-weight: 600; }
+.schedule-room-editor .schedule-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+
 #command-journal .schedule-list li, .shortcut-list li { grid-template-columns: minmax(0, 1fr) auto; }
 #command-journal .schedule-list li > div, .shortcut-list li > div { overflow-wrap: anywhere; }
 #command-journal .schedule-list .feature-toolbar, .shortcut-list .feature-toolbar { justify-items: end; }
