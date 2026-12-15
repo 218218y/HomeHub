@@ -1,5 +1,5 @@
 use super::fresh;
-use super::status::{MODE, ROUTE, STATE, STATION, WATER, WETNESS, genius, phase, station_state};
+use super::status::{MODE, ROUTE, STATE, STATION, SUCTION, WATER, WETNESS, genius, phase, station_state};
 use crate::{maintenance, maps};
 use crate::device_settings::{OFF_PEAK_CHARGING, off_peak_charging};
 use dreame_model::codec::{off_peak::OffPeakCharging, HhMm, dnd::DND_TASK};
@@ -20,10 +20,11 @@ pub(super) enum Verify {
     OffPeak(OffPeakCharging),
     Clock(PropId, HhMm),
     DndTask(serde_json::Value, i64),
-    Mode {
+    Composite {
+        control: CompositeControl,
         expected: RawValue,
-        genius: Option<i64>,
-        already_set: bool,
+        switch: Option<i64>,
+        before: Status,
     },
     Route(&'static str, i64, Status),
     MapEdit(i64, maps::VerifyEdit),
@@ -41,6 +42,8 @@ pub enum Check {
         expected: i64,
         manual: bool,
     },
+    // Expected complete observation, not just the packed cleaning mode.
+    CompositeFull { digest: Option<String>, fields: [Option<i64>; 4] },
     OffPeak { expected: OffPeakCharging },
     OffPeakProof { digest: String },
     Clock { siid: u32, piid: u32, expected: HhMm },
@@ -66,9 +69,9 @@ impl Verify {
     pub(super) fn check(&self) -> Option<Check> {
         let (id, value, manual) = match self {
             Self::Property(id, value) => (*id, value, false),
-            Self::Mode {
-                expected, genius, ..
-            } => (MODE, expected, *genius == Some(0)),
+            Self::Composite { control, expected, switch, before } => {
+                return composite_check(*control, expected, *switch, before);
+            },
             Self::OffPeak(expected) => return Some(Check::OffPeakProof { digest: json_proof(&serde_json::json!(expected)) }),
             Self::Clock(id, expected) => return Some(Check::Clock { siid: id.siid, piid: id.piid, expected: *expected }),
             Self::DndTask(expected, _) => return Some(Check::DndTaskProof { digest: json_proof(expected) }),
@@ -113,6 +116,10 @@ impl Check {
                         let mode_matches = if *manual { genius(&status)? == 0 } else { true };
                         Some(value == *expected && mode_matches)
                     })
+            }
+            Self::CompositeFull { digest, fields } => {
+                let status = fresh(robot, COMPOSITE_PROPERTIES).await?;
+                composite_receipt_matches(digest.as_deref(), fields, &status)
             }
             Self::Clock { siid, piid, expected } => {
                 let id = PropId::new(*siid, *piid);
@@ -167,17 +174,9 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             let status = fresh(robot, &[OFF_PEAK_CHARGING]).await?;
             return Ok(off_peak_verification(&expected, &status));
         }
-        Verify::Mode {
-            expected,
-            genius: old_genius,
-            ..
-        } => {
-            let status = fresh(robot, &[MODE, ROUTE]).await?;
-            status
-                .raw
-                .get(&MODE)
-                .is_some_and(|actual| actual.as_i64() == expected.as_i64())
-                && (old_genius != Some(0) || genius(&status) == Some(0))
+        Verify::Composite { control, expected, switch, before } => {
+            let status = fresh(robot, COMPOSITE_PROPERTIES).await?;
+            return Ok(composite_verification(control, &expected, switch, &before, &status));
         }
         Verify::State(expected) => {
             let status = fresh(robot, &[STATE]).await?;
@@ -269,6 +268,96 @@ fn route_proof(settings: &dreame_model::codec::auto_switch::AutoSwitchSettings) 
     json_proof(&serde_json::json!({"values":settings.values,"other":settings.other}))
 }
 
+// The order is part of the durable receipt schema. Do not reorder it.
+pub(super) const COMPOSITE_PROPERTIES: &[PropId] = &[MODE, WATER, WETNESS, SUCTION, ROUTE];
+const COMPOSITE_FIELDS: [PropId; 4] = [MODE, WATER, WETNESS, SUCTION];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CompositeControl { Mode, Suction }
+impl CompositeControl {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Mode => dreame_model::codec::auto_switch::keys::SMART_HOST,
+            Self::Suction => "SuctionMax",
+        }
+    }
+    fn primary(self) -> usize {
+        match self { Self::Mode => 0, Self::Suction => 3 }
+    }
+    fn valid_switch(self, value: i64) -> bool {
+        match self { Self::Mode => (0..=2).contains(&value), Self::Suction => (0..=1).contains(&value) }
+    }
+    pub(super) fn observed_switch(self, before: &Status, cached: &Status) -> anyhow::Result<Option<i64>> {
+        let current = before.settings.as_ref().and_then(|s| s.get(self.key()));
+        let prior = cached.settings.as_ref().and_then(|s| s.get(self.key()));
+        let prior_other = cached.settings.as_ref().is_some_and(|s| s.other.contains_key(self.key()));
+        anyhow::ensure!(!before.settings.as_ref().is_some_and(|s| s.other.contains_key(self.key())),
+            "dependent switch has an unsupported representation");
+        anyhow::ensure!(before.settings.is_some() || (!before.raw.contains_key(&ROUTE) && cached.settings.is_none() && !cached.raw.contains_key(&ROUTE)),
+            "Auto-switch observation missing or malformed");
+        anyhow::ensure!(current.is_some_and(|v| self.valid_switch(v)) || current.is_none() && prior.is_none() && !prior_other,
+            "dependent switch unavailable");
+        Ok(current)
+    }
+    pub(super) fn disable(self) -> dreame_model::Command {
+        dreame_model::Command::write(ROUTE,
+            dreame_model::codec::auto_switch::AutoSwitchSettings::encode_single(self.key(), 0))
+    }
+}
+
+fn composite_fields(status: &Status) -> [Option<i64>; 4] {
+    COMPOSITE_FIELDS.map(|id| status.raw.get(&id).and_then(RawValue::as_i64))
+}
+
+fn composite_check(control: CompositeControl, expected: &RawValue, switch: Option<i64>, before: &Status) -> Option<Check> {
+    let mut fields = composite_fields(before);
+    fields[control.primary()] = Some(expected.as_i64()?);
+    let digest = before.settings.as_ref().map(|settings| {
+        let mut expected = settings.clone();
+        if switch.is_some() {
+            expected.values.insert(control.key().to_string(), 0);
+        }
+        route_proof(&expected)
+    });
+    if switch.is_some() && digest.is_none() { return None; }
+    Some(Check::CompositeFull { digest, fields })
+}
+
+fn composite_receipt_matches(digest: Option<&str>, fields: &[Option<i64>; 4], status: &Status) -> Option<bool> {
+    let observed = composite_fields(status);
+    if fields.iter().zip(observed).any(|(before, after)| before.is_some() && after.is_none()) {
+        return None;
+    }
+    let actual_digest = status.settings.as_ref().map(route_proof);
+    if digest.is_some() && actual_digest.is_none() { return None; }
+    Some(*fields == observed && digest == actual_digest.as_deref())
+}
+
+pub(super) fn composite_verification(control: CompositeControl, expected: &RawValue, switch: Option<i64>, before: &Status, after: &Status) -> Verification {
+    let Some(Check::CompositeFull { digest, fields }) = composite_check(control, expected, switch, before) else {
+        return Verification::Incomplete;
+    };
+    if composite_fields(after)[control.primary()] != fields[control.primary()]
+        || (switch.is_some() && after.settings.as_ref().and_then(|s| s.get(control.key())) != Some(0)) {
+        return Verification::Incomplete;
+    }
+    match composite_receipt_matches(digest.as_deref(), &fields, after) {
+        Some(true) => Verification::Passed,
+        Some(false) => Verification::OtherSettingsChanged,
+        None => Verification::Incomplete,
+    }
+}
+
+// A dependent switch may change its primary field. Rebuild that field from
+// the confirmed observation, never adopt an unrelated setting as our own.
+pub(super) fn composite_switch_preserved(control: CompositeControl, before: &Status, after: &Status) -> bool {
+    let (Some(old), Some(new)) = (&before.settings, &after.settings) else { return false; };
+    let mut expected = old.clone();
+    expected.values.insert(control.key().to_string(), 0);
+    &expected == new && composite_fields(before).iter().zip(composite_fields(after)).enumerate()
+        .all(|(index, (old, new))| index == control.primary() || *old == new)
+}
+
 fn route_receipt_matches(digest: &str, fields: &[Option<i64>; 3], status: &Status) -> Option<bool> {
     let actual = status.settings.as_ref()?;
     let observed = route_fields(status);
@@ -357,6 +446,41 @@ mod tests {
         after.update(ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"CleanRoute","v":1},{"k":"Vendor","v":"x"}]"#.into()));
         assert_eq!(route_receipt_matches(&digest, &fields, &after), Some(false));
         assert_eq!(route_receipt_matches(&digest, &fields, &Status::default()), None);
+    }
+
+    #[test]
+    fn composite_receipt_requires_complete_observation_and_known_switch() {
+        let control = CompositeControl::Suction;
+        let mut before = Status::default();
+        before.update(MODE, &RawValue::Int(0x020a00));
+        before.update(SUCTION, &RawValue::Int(1));
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":1},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(control.observed_switch(&before, &Status::default()).unwrap(), Some(1));
+        assert!(control.observed_switch(&Status::default(), &before).is_err());
+        let mut after = before.clone();
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":9}]"#.into()));
+        assert!(control.observed_switch(&after, &before).is_err());
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":"unexpected"}]"#.into()));
+        assert!(control.observed_switch(&after, &Status::default()).is_err());
+        assert!(control.observed_switch(&Status::default(), &after).is_err());
+        let mut malformed = Status::default();
+        malformed.raw.insert(ROUTE, RawValue::Int(3));
+        assert!(control.observed_switch(&malformed, &Status::default()).is_err());
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":0},{"k":"CleanRoute","v":4}]"#.into()));
+        assert!(composite_switch_preserved(control, &before, &after));
+        let target = RawValue::Int(2);
+        assert_eq!(composite_verification(control, &target, Some(1), &before, &after), Verification::Incomplete);
+        after.update(SUCTION, &target);
+        let check = composite_check(control, &target, Some(1), &before).unwrap();
+        let Check::CompositeFull { digest, fields } = serde_json::from_value::<Check>(serde_json::to_value(check).unwrap()).unwrap() else { panic!("composite proof") };
+        assert_eq!(composite_receipt_matches(digest.as_deref(), &fields, &after), Some(true));
+        assert_eq!(composite_verification(control, &target, Some(1), &before, &after), Verification::Passed);
+        assert_eq!(composite_receipt_matches(digest.as_deref(), &fields, &Status::default()), None);
+        after.update(MODE, &RawValue::Int(0x020b00));
+        assert!(!composite_switch_preserved(control, &before, &after));
+        assert_eq!(composite_verification(control, &target, Some(1), &before, &after), Verification::OtherSettingsChanged);
+        assert_eq!(composite_receipt_matches(digest.as_deref(), &fields, &after), Some(false));
+        assert!(matches!(serde_json::from_value::<Check>(json!({"kind":"property","siid":4,"piid":23,"expected":1,"manual":true})).unwrap(), Check::Property { manual: true, .. }));
     }
 
     #[test]

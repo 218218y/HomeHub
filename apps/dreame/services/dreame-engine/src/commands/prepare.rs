@@ -4,7 +4,7 @@ use super::status::{
     navigation_status_safe, phase, route_options, station_options, washing_paused, water_level,
     water_write, wetness_level,
 };
-use super::{Request, fresh, verify::Verify};
+use super::{Request, fresh, verify::{CompositeControl, COMPOSITE_PROPERTIES, Verify}};
 use crate::maps;
 use dreame::Robot;
 use dreame::control::{self, CleanOptions};
@@ -101,7 +101,8 @@ pub(super) async fn prepare(
         _ => Vec::new(),
     };
     let extras: &[PropId] = match request {
-        Mode { .. } | Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
+        Mode { .. } | Suction { .. } => COMPOSITE_PROPERTIES,
+        Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Zone { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE],
         ExclusionClean { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE, PropId::new(4, 26)],
         Rooms { .. } => &[ROUTE],
@@ -128,7 +129,6 @@ pub(super) async fn prepare(
                 Verify::Consumable(part, before),
             ));
         }
-        Suction { .. } => &[SUCTION],
         Locate { .. } => &[LOCATE_VOLUME],
         Water { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Wetness { .. } => &[WETNESS],
@@ -295,7 +295,11 @@ pub(super) async fn prepare(
                 anyhow::ensure!(route_options(&status).is_some_and(|r| r.options.iter().any(|(key, code)| *key == settings.route() && *code == r.current)), "requested mopping route not verified");
             }
             if expected == CleaningMode::Sweeping {
-                anyhow::ensure!(settings.suction.as_deref().is_none_or(|v| status.suction.and_then(|level| level.label()) == Some(v)), "requested suction not verified");
+                if let Some(value) = settings.suction.as_deref() {
+                    let max = CompositeControl::Suction.observed_switch(&status, &robot.status())?;
+                    anyhow::ensure!(max.is_none_or(|code| code == 0)
+                        && status.suction.and_then(|level| level.label()) == Some(value), "requested suction not verified");
+                }
             } else {
                 anyhow::ensure!(settings.water.as_deref().is_none_or(|v| water_level(&status).is_some_and(|level| level.label() == v)), "requested water level not verified");
                 anyhow::ensure!(settings.wetness.is_none_or(|v| wetness_level(robot, &status) == Some(v)), "requested wetness not verified");
@@ -352,6 +356,8 @@ pub(super) async fn prepare(
             )
         }
         Mode { value } => {
+            let control = CompositeControl::Mode;
+            let switch = control.observed_switch(&status, &robot.status())?;
             let chosen = modes(robot, &status)
                 .into_iter()
                 .find(|m| mode_key(*m) == value)
@@ -361,11 +367,7 @@ pub(super) async fn prepare(
             let Command::SetProperty { value, .. } = &command else {
                 unreachable!()
             };
-            let verify = Verify::Mode {
-                expected: value.clone(),
-                genius: genius(&status),
-                already_set: mode(&status) == Some(chosen),
-            };
+            let verify = Verify::Composite { control, expected: value.clone(), switch, before: status };
             (command, verify)
         }
         Route { value } => {
@@ -387,7 +389,16 @@ pub(super) async fn prepare(
         }
         Suction { value } => {
             anyhow::ensure!(status.suction.is_some(), "suction unavailable");
-            property(wire::set_suction(parse_level::<SuctionLevel>(value)?))
+            let control = CompositeControl::Suction;
+            let switch = control.observed_switch(&status, &robot.status())?;
+            let command = wire::set_suction(parse_level::<SuctionLevel>(value)?);
+            if switch.is_none() {
+                property(command)
+            } else {
+                let Command::SetProperty { value, .. } = &command else { unreachable!() };
+                let verify = Verify::Composite { control, expected: value.clone(), switch, before: status };
+                (command, verify)
+            }
         }
         Water { value } => {
             anyhow::ensure!(wetness_level(robot, &status).is_none(), "water unavailable");

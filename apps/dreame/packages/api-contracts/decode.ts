@@ -261,13 +261,14 @@ export const decodeCameraDiagnostic: Decoder<CameraDiagnostic> = shape({ model: 
   providerSource: nullable(choice('robot', 'cloudCache')), providerReadCode: nullable(number), providerInitialized: nullable(boolean),
   cameraStatusReadable: boolean, cameraStatusCode: optionalNullNumber, vendorValueShape: optional(string), cacheValueShape: optional(string),
   robotProbe: optional(choice('replied', 'unavailable', 'timeout')), cacheProbe: optional(choice('replied', 'unavailable', 'timeout')), knownModelFlags: optional(boolean) });
-export const probeFields = ['cleanRoute', 'cleanType', 'cleaningModeGroup', 'mopEffectSwitch', 'mopEffectState', 'waterVolume', 'wetness'] as const;
+export const probeFields = ['cleanRoute', 'cleanType', 'cleaningModeGroup', 'mopEffectSwitch', 'mopEffectState', 'waterVolume', 'wetness', 'suctionMax', 'backWashType', 'washInterval'] as const;
 export type Probe = { model: string; firmware: string; engineVersion: string; mode?: string; phase: string;
   battery?: number; cleanGenius?: number; suction?: number; observedAt: number; readMillis: number;
   routeProbe: Partial<Record<typeof probeFields[number], number | null>> };
 export const decodeProbe: Decoder<Probe> = shape({ model: string, firmware: string, engineVersion: string, mode: optional(string), phase,
   battery: optional(percent), cleanGenius: optional(number), suction: optional(number), observedAt: timestamp, readMillis: number,
   routeProbe: shape({ cleanRoute: optionalNullNumber, cleanType: optionalNullNumber, cleaningModeGroup: optionalNullNumber,
-    mopEffectSwitch: optionalNullNumber, mopEffectState: optionalNullNumber, waterVolume: optionalNullNumber, wetness: optionalNullNumber }) });
+    mopEffectSwitch: optionalNullNumber, mopEffectState: optionalNullNumber, waterVolume: optionalNullNumber, wetness: optionalNullNumber,
+    suctionMax: optionalNullNumber, backWashType: optionalNullNumber, washInterval: optionalNullNumber }) });
 
 export const decodeExclusionRun = checked(shape({ levelOverrides: optional(boolean), phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted', 'held'), floor: optional(nonempty), plan: optional(nonempty), restriction: optional(choice('inactive', 'active', 'unknown', 'permanent')) }), value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined));

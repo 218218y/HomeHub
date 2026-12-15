@@ -200,10 +200,13 @@ test('drive and receipt decoders distinguish acknowledgement from invalid or unc
 });
 test('read-only diagnostics validate nested probe and photo data without exposing unknown fields', () => {
   const probe = { model: 'L20', firmware: '1', engineVersion: '1', phase: 'docked', observedAt: 1, readMillis: 0,
-    routeProbe: { cleanRoute: null, wetness: 0 }, secret: 'not a contract field' };
+    routeProbe: { cleanRoute: null, wetness: 0, suctionMax: 0, backWashType: 2, washInterval: 15 }, secret: 'not a contract field' };
   assert.deepEqual(d.decodeProbe(probe).routeProbe, probe.routeProbe);
   assert.equal(Object.hasOwn(d.decodeProbe(probe), 'secret'), false);
-  rejects(d.decodeProbe, [{ ...probe, routeProbe: null }, { ...probe, routeProbe: { wetness: '20' } }]);
+  rejects(d.decodeProbe, [{ ...probe, routeProbe: null }, { ...probe, routeProbe: { wetness: '20' } },
+    { ...probe, routeProbe: { suctionMax: true } }, { ...probe, routeProbe: { backWashType: '2' } },
+    { ...probe, routeProbe: { washInterval: '15' } }]);
+  assert.deepEqual(d.decodeProbe({ ...probe, routeProbe: { cleanRoute: null } }).routeProbe, { cleanRoute: null });
   rejects(d.decodePhotos, [[{ id: 'photo', pet: 'false' }]]);
 });
 

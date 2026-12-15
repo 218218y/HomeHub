@@ -264,3 +264,26 @@ Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/drive' -WebSession $dreameSessi
 - Reopen the command journal after an Auto-switch setting with a large store and after a DND list or charging window with extra fields. Compare current observations; change another key or task and confirm the full proof no longer matches. Existing receipt files remain readable. Verify that new records remain within 1 KB; no extra write is sent by reconciliation.
 - Layout: check 1024×600 desktop and mobile with multiple windows; reach every control by scrolling within the established settings layout.
 - Remaining work: the verified `BackWashType` mapping is insufficient for writing the wash frequency alone: upstream also updates the middle byte of packed cleaning mode 4:23, with model/wetness-dependent bounds. `SuctionMax` must coordinate with all ordinary suction writes, including shortcut stages. Do not enable either on guessed ranges or incomplete command plans. Other priorities: drying duration by firmware, separate sweep route in private shortcuts, native shortcut editing, map backup/recovery.
+
+### סבב המשך — פקודות משולבות ואבחון יכולות (2026-12-15)
+
+מצב נוכחי ביחס לתכנית השדרוג (הסעיפים לעיל מתארים גם גרסאות קודמות):
+
+| שלב | מצב / פעולה הבאה |
+| --- | --- |
+| 1 | סקירת מסלולי הפקודות, החוזים והבדיקות הרלוונטיות בוצעה; בנייה מלאה וחומרה עדיין לא אומתו. |
+| 2 | מסלול משותף למצב ידני ולשאיבה רגילה עם מתג תלוי, הוכחה לפני כתיבה, אימות שלב ביניים ותוצאה. עדיין נדרש להרחיב לתכניות מרובות כתיבות, לבדיקות ניתוק/העברת בעלות ולשחזור מבוקר. אין CAS אטומי מול אפליקציה חיצונית. |
+| 3 | אבחון BackWashType והערך האמצעי של 4:23 בלבד. הצעד הבא: איסוף תצפיות בכל קושחה, טווחי שטח/זמן לפי רטיבות, תכנית מתואמת המשמרת את כל רכיבי מצב הניקוי, כולל ערכי מעבר לחדר/חכם. אין כתיבה בטווח לא ידוע. |
+| 4 | שינוי שאיבה רגילה מתואם עם SuctionMax. נותר להוסיף בחירה מרבית, מגבלות מצב, התאמה לניקוי ישיר/אזור/חדר ולפרופילי ניקוי וקיצורים, וזיהוי חלקיקים. |
+| 5 | שלבי הקיצור הפרטי המשתמשים בפקודת suction נהנים מהתיאום; בדיקת תחילת שלב עם שאיבה מפורשת מונעת התחלה כאשר SuctionMax עדיין פעיל. נותר מסלול שאיבה נפרד, הגדרות לכל קבוצה ובדיקת התאוששות והסרת חסימה. אין שינוי בנתונים, במיגרציות או בפרוטוקול הסנכרון. |
+| 6 | קריאה והפעלה מקוריות קיימות. ב־Tasshack קיימים מסלולי שינוי שם ומחיקה; יש לאמת את חוזה הפרוטוקול, רענון/גרסה, הרשאות וקריאת תוצאה לפני מימוש. יצירה, שכפול ועריכת פעולות לא אומתו. |
+| 7–8 | קיימות הגדרות תחנה, שטיחים, הארכת מגב, חומר ניקוי ו־SuperWash; להשלים גילוי טווחי ייבוש, טמפרטורה, תדירות ריקון ויכולות ניקוי חכם. |
+| 9 | קיימים ניווט לנקודה ופקודות עריכת מפה; להשלים גיבוי ושחזור, גרסאות ותאימות לקיצורים. |
+| 10 | טעינה בשעות מוגדרות ועריכת חלונות DND קיימות; להשלים שינוי ימי שבוע ויצירה/מחיקה של חלונות נוספים, ולסקור את התזמונים המקוריים הקיימים לפני הרחבה. |
+| 11 | נדרש אימות פריסה אמיתי ב־1024×600, בנייד ובעברית, ורפקטור מבוסס יכולות לפי הצורך. |
+
+בדיקות שנוספו: תרחישי תעבורה מדומה למתג פעיל, כיבוי שלא הוחל, ערך לא מוכר, מעבר ללא כתיבה שנייה, שינוי חיצוני של מפתח שכן, ACK ללא שינוי, דחייה ו־timeout; קריאה חוזרת של הוכחה מהיומן, תאימות לפורמט ישן וגודל רשומה. חוזי API ותרחיש Playwright מורחבים עבור שלושת שדות האבחון.
+
+אימות חומרה נדרש בנפרד ב־L20 Ultra ו־X40 Ultra, כשהשואב פנוי: תעד את הערכים לפני כל שינוי, השווה ל־Dreamehome, בדוק מעבר רגיל ממצב SuctionMax (אם זמין באפליקציה המקורית) לעוצמה רגילה, ואת המעבר מ־CleanGenius למצב ידני. בדוק שהמצב, הרטיבות, התדירות והגדרות Auto-switch השכנות נשמרו. בדוק שינוי חיצוני והפסקת תקשורת, ללא שליחת פקודה כפולה. אין להפעיל כתיבה לתדירות או שאיבה מרבית ממסך האבחון. אין לעדכן קושחה לצורך הבדיקה.
+
+בפועל בסביבת העדכון: 52 בדיקות חוזים, 155 בדיקות portable, 34 בדיקות cluster (אחת דולגה), 19 בדיקות Python ובדיקת נעילות עברו. בדיקת TypeScript ממוקדת בחוזים ובדיקת תחביר TSX/TS עברו. ההרצה הראשונה של בדיקות portable/cluster חסרה משתני סביבת Windows; ההרצה עם סביבת CI מתאימה עברה. התקנת npm במצב offline נכשלה עקב Vite 8.3.8 שאינו במטמון. אין cargo/rustc; בדיקות Rust החדשות, בניית Vite, Playwright, Windows, Supabase חי וחומרה לא הורצו. אין להציג עדכון זה כאימות CI מלא או כאישור לשימוש בייצור.

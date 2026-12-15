@@ -74,8 +74,10 @@ export function HardwareValidation({ device, path, enabled, t }: {
           {report.runs.map((run, index) => <fieldset key={index} className="schedule-form">
             <legend>{t(index === 0 ? 'hardwareBaseline' : 'hardwareComparison')}</legend>
             <button type="button" className="secondary-button" disabled={!enabled || busy} onClick={() => void capture(index)}>{t('hardwareCapture')}</button>
-            {run.probe && <output dir="ltr">CleanRoute {run.probe.routeProbe.cleanRoute ?? '—'} ·
-              CleanType {run.probe.routeProbe.cleanType ?? '—'} · {t('wetness')} {run.probe.routeProbe.wetness ?? '—'}</output>}
+            {run.probe && <><output dir="ltr">CleanRoute {run.probe.routeProbe.cleanRoute ?? '—'} ·
+              CleanType {run.probe.routeProbe.cleanType ?? '—'} · {t('wetness')} {run.probe.routeProbe.wetness ?? '—'}</output>
+              <output dir="ltr">SuctionMax {run.probe.routeProbe.suctionMax ?? '—'} ·
+                BackWashType {run.probe.routeProbe.backWashType ?? '—'} · 4:23 mid {run.probe.routeProbe.washInterval ?? '—'}</output></>}
             <label>{t('hardwareMinutes')}<input type="number" min=".01" max="999" step=".01" value={run.minutes ?? ''}
               onChange={event => setRun(index, { minutes: event.target.validity.valid ? event.target.valueAsNumber || undefined : undefined })}/></label>
             <label>{t('hardwareArea')}<input type="number" min=".01" max="999" step=".01" value={run.area ?? ''}

@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
-use prepare::{genius_write, prepare, station_command};
+use prepare::{prepare, station_command};
 pub use request::Request;
 pub(crate) use request::i64_string::Id as MapId;
 pub(crate) async fn sequence_status(robot: &Robot) -> anyhow::Result<(bool, Option<&'static str>)> {
@@ -132,7 +132,7 @@ impl Dispatch<'_> {
         self.check(stop)
     }
 
-    fn record_check(
+    fn persist_check(
         &mut self,
         verify: &Verify,
         stop: &tokio::sync::watch::Receiver<u64>,
@@ -144,6 +144,11 @@ impl Dispatch<'_> {
                 .finish(self.id, self.entry)
                 .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE))?;
         }
+        self.check(Some(stop))
+    }
+
+    fn record_check(&mut self, verify: &Verify, stop: &tokio::sync::watch::Receiver<u64>) -> anyhow::Result<()> {
+        self.persist_check(verify, stop)?;
         self.before_send(Some(stop))
     }
 }
@@ -202,23 +207,25 @@ pub async fn execute(
         Err(_) if partial => return Ok(Outcome::Partial),
         Err(error) => return Err(error),
     };
-    let switched_from_genius = matches!(
-        verify,
-        Verify::Mode {
-            genius: Some(1 | 2),
-            ..
-        }
-    );
-    if switched_from_genius {
-        if let Err(error) = dispatch.before_send(Some(&stop)) {
+    let prerequisite = match &verify {
+        Verify::Composite { control, switch: Some(1 | 2), .. } => Some(*control),
+        _ => None,
+    };
+    if let Some(control) = prerequisite {
+        // Record the conservative final proof before the first write. If
+        // the firmware changes packed fields on shutdown, only a fresh,
+        // guarded re-plan may replace this proof before the second write.
+        if let Err(error) = dispatch.record_check(&verify, &stop) {
             return if partial {
                 Ok(Outcome::Partial)
             } else {
                 Err(error)
             };
         }
-        let off_result =
-            tokio::time::timeout(Duration::from_secs(8), send_once(robot, &genius_write(0))).await;
+        let off_result = tokio::time::timeout_at(
+            dispatch.deadline.min(tokio::time::Instant::now() + Duration::from_secs(8)),
+            send_once(robot, &control.disable()),
+        ).await;
         if let Ok(Ok(Some(code))) = off_result {
             if code != 0 {
                 return if partial {
@@ -236,11 +243,7 @@ pub async fn execute(
         };
         let Ok(Ok((
             new_command,
-            new_verify @ Verify::Mode {
-                genius: Some(0),
-                already_set,
-                ..
-            },
+            new_verify @ Verify::Composite { switch: Some(0), .. },
         ))) = next
         else {
             return Ok(if partial {
@@ -250,7 +253,17 @@ pub async fn execute(
             });
         };
         partial = true;
-        if already_set {
+        let (Verify::Composite { before, .. }, Verify::Composite { control: next_control, before: observed, expected, .. }) = (&verify, &new_verify) else {
+            return Ok(Outcome::Partial);
+        };
+        if control != *next_control || !verify::composite_switch_preserved(control, before, observed) {
+            return Ok(Outcome::Partial);
+        }
+        // A no-op second step still needs a durable full-result proof.
+        if verify::composite_verification(control, expected, Some(0), observed, observed) == Verification::Passed {
+            if dispatch.persist_check(&new_verify, &stop).is_err() {
+                return Ok(Outcome::Partial);
+            }
             return Ok(Outcome::Verified);
         }
         command = new_command;
@@ -264,8 +277,10 @@ pub async fn execute(
         };
     }
     // Once sending starts, transport errors and timeouts can both mean the command ran.
+    let send_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let send_deadline = if prerequisite.is_some() { send_deadline.min(dispatch.deadline) } else { send_deadline };
     let (code, uncertain) =
-        match tokio::time::timeout(Duration::from_secs(10), send_once(robot, &command)).await {
+        match tokio::time::timeout_at(send_deadline, send_once(robot, &command)).await {
             Ok(Ok(value)) => (value, false),
             Ok(Err(error))
                 if matches!(
@@ -292,15 +307,19 @@ pub async fn execute(
     } else {
         3
     };
+    let verify_deadline = tokio::time::Instant::now() + Duration::from_secs(verify_seconds);
+    let verify_deadline = if prerequisite.is_some() { verify_deadline.min(dispatch.deadline) } else { verify_deadline };
     let verification = tokio::select! {
         biased;
         _ = stop.changed() => None,
-        result = tokio::time::timeout(Duration::from_secs(verify_seconds), verify_after(robot, verify)) => result.ok(),
+        result = tokio::time::timeout_at(verify_deadline, verify_after(robot, verify)) => result.ok(),
     };
     Ok(match (verification, code) {
         (Some(Ok(Verification::Passed)), _) => Outcome::Verified,
         (Some(Ok(Verification::OtherSettingsChanged)), _) => Outcome::SettingsChanged,
-        _ if partial && uncertain => Outcome::Partial,
+        // A completed first step and unverified final step are not a
+        // successful composite action, even if transport acknowledged it.
+        _ if prerequisite.is_some() || partial && uncertain => Outcome::Partial,
         _ if uncertain => Outcome::Unknown,
         (_, Some(0)) => Outcome::Accepted,
         _ => Outcome::Submitted,
@@ -536,6 +555,14 @@ mod tests {
             },
         )
         .await;
+        if entry.dispatched == Some(true) && matches!(request, Request::Mode { .. } | Request::Suction { .. }) {
+            let persisted = Journal::new(&dir).get(id).unwrap().unwrap();
+            assert!(matches!(&persisted.check, Some(Check::CompositeFull { .. })));
+            if matches!(&result, Ok(Outcome::Verified)) {
+                let check = persisted.check.unwrap();
+                assert_eq!(check.observe(robot).await.unwrap(), Some(true));
+            }
+        }
         std::fs::remove_file(dir.join("command-receipts").join(format!("{id}.json"))).unwrap();
         std::fs::remove_dir(dir.join("command-receipts")).unwrap();
         std::fs::remove_dir(dir).unwrap();
@@ -543,7 +570,7 @@ mod tests {
     }
 
 #[tokio::test]
-    async fn a_manual_mode_requires_confirmed_genius_shutdown_and_preserves_packed_values() {
+    async fn composite_controls_confirm_shutdown_preserve_neighbors_and_persist_final_proof() {
         use dreame_cloud::http::BoxFuture;
         use dreame_cloud::{
             CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region,
@@ -553,8 +580,11 @@ mod tests {
         struct ModeTransport {
             writes: Mutex<Vec<(i64, Value)>>,
             applies_off: bool,
-            reject_mode: bool,
+            reject_primary: bool,
             slow_read: bool,
+            suction_case: bool,
+            change_neighbor: bool,
+            ignore_primary: bool,
         }
         impl HttpTransport for ModeTransport {
             fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
@@ -573,15 +603,23 @@ mod tests {
                                 let off = self.applies_off && !writes.is_empty();
                                 let packed = writes
                                     .last()
-                                    .filter(|(id, _)| *id == 23)
+                                    .filter(|(id, _)| *id == 23 && !self.ignore_primary)
                                     .and_then(|(_, value)| value.as_i64())
-                                    .unwrap_or(if off { 0x020b00 } else { 0x020a00 });
+                                    .unwrap_or(if off && !self.suction_case { 0x020b00 } else { 0x020a00 });
+                                let suction = writes.last().filter(|(id, _)| *id == 4 && !self.ignore_primary)
+                                    .and_then(|(_, value)| value.as_i64()).unwrap_or(1);
+                                let key = if self.suction_case { "SuctionMax" } else { "SmartHost" };
+                                let switch = if off { 0 } else if self.suction_case { 1 } else { 2 };
                                 json!([
                                     {"siid":2,"piid":1,"code":0,"value":State::Charging.code()},
                                     {"siid":4,"piid":7,"code":0,"value":TaskStatus::Completed.code()},
                                     {"siid":4,"piid":25,"code":0,"value":SelfWashBaseStatus::Idle.code()},
                                     {"siid":4,"piid":23,"code":0,"value":packed},
-                                    {"siid":4,"piid":50,"code":0,"value":format!("[{{\"k\":\"SmartHost\",\"v\":{}}}]", if off {0} else {2})},
+                                    {"siid":4,"piid":4,"code":0,"value":suction},
+                                    {"siid":4,"piid":50,"code":0,"value":json!([
+                                        {"k":key,"v":switch},
+                                        {"k":"CleanRoute","v":if off && self.change_neighbor {4} else {1}}
+                                    ]).to_string()},
                                 ])
                             }
                             "set_properties" => {
@@ -590,7 +628,7 @@ mod tests {
                                     property["piid"].as_i64().unwrap(),
                                     property["value"].clone(),
                                 ));
-                                json!([{"code":i64::from(self.reject_mode && property["piid"] == 23)}])
+                                json!([{"code":i64::from(self.reject_primary && property["piid"] != 50)}])
                             }
                             method => panic!("unexpected method: {method}"),
                         };
@@ -603,18 +641,26 @@ mod tests {
                 })
             }
         }
-        for (applies_off, value, mode_writes, reject_mode, slow_read) in [
-            (false, "sweepThenMop", 0, false, false),
-            (true, "both", 0, false, false),
-            (true, "sweepThenMop", 1, false, false),
-            (true, "sweepThenMop", 1, true, false),
-            (true, "sweepThenMop", 0, false, true),
+        // Both controls exercise the same executor: no replay after a lost
+        // write, no second step on conflicting observations, no ACK-only success.
+        for (suction_case, applies_off, value, primary_writes, reject_primary, slow_read, change_neighbor, ignore_primary, expected) in [
+            (false, false, "sweepThenMop", 0, false, false, false, false, "unknown"),
+            (false, true, "both", 0, false, false, false, false, "verified"),
+            (false, true, "sweepThenMop", 1, false, false, false, false, "verified"),
+            (false, true, "sweepThenMop", 1, true, false, false, false, "partial"),
+            (false, true, "sweepThenMop", 0, false, true, false, false, "timeout"),
+            (false, true, "sweepThenMop", 0, false, false, true, false, "partial"),
+            (false, true, "sweepThenMop", 1, false, false, false, true, "partial"),
+            (true, false, "strong", 0, false, false, false, false, "unknown"),
+            (true, true, "standard", 0, false, false, false, false, "verified"),
+            (true, true, "strong", 1, false, false, false, false, "verified"),
+            (true, true, "strong", 0, false, false, true, false, "partial"),
+            (true, true, "strong", 1, false, false, false, true, "partial"),
+            (true, true, "strong", 1, true, false, false, false, "partial"),
         ] {
             let transport = Arc::new(ModeTransport {
-                writes: Default::default(),
-                applies_off,
-                reject_mode,
-                slow_read,
+                writes: Default::default(), applies_off, reject_primary, slow_read,
+                suction_case, change_neighbor, ignore_primary,
             });
             let config = CloudConfig::default().with_transport(transport.clone());
             let client =
@@ -631,11 +677,11 @@ mod tests {
                 },
             );
             let (_signal, stop) = tokio::sync::watch::channel(0);
+            let request = if suction_case { Request::Suction { value: value.into() } }
+                else { Request::Mode { value: value.into() } };
             let receipt = execute_with_journal(
                 &robot,
-                &Request::Mode {
-                    value: value.into(),
-                },
+                &request,
                 false,
                 stop,
                 if slow_read {
@@ -654,19 +700,13 @@ mod tests {
                 continue;
             }
             let receipt = receipt.unwrap();
-            assert!(if reject_mode {
-                matches!(receipt, Outcome::Partial)
-            } else if applies_off {
-                matches!(receipt, Outcome::Verified)
-            } else {
-                matches!(receipt, Outcome::Unknown)
-            });
+            assert_eq!(serde_json::to_value(receipt).unwrap(), json!(expected));
             let writes = transport.writes.lock().unwrap();
-            assert_eq!(writes.len(), 1 + mode_writes);
+            assert_eq!(writes.len(), 1 + primary_writes);
             assert_eq!(writes[0].0, 50);
-            assert!(writes[0].1.as_str().unwrap().contains("SmartHost"));
-            if mode_writes == 1 {
-                assert_eq!(writes[1], (23, json!(0x020b03)));
+            assert!(writes[0].1.as_str().unwrap().contains(if suction_case { "SuctionMax" } else { "SmartHost" }));
+            if primary_writes == 1 {
+                assert_eq!(writes[1], if suction_case { (4, json!(2)) } else { (23, json!(0x020b03)) });
             }
         }
     }

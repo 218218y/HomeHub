@@ -1204,7 +1204,7 @@ test('hardware validation captures separate read-only comparisons and exports ob
   await page.route('**/api/v1/diagnostics/hardware', route => {
     expect(route.request().method()).toBe('GET');
     return route.fulfill({ json: { model: 'L20', firmware: 'test', phase: 'docked', engineVersion: 'test', observedAt: 1700000000000, readMillis: 5,
-      routeProbe: { cleanRoute: ++reads, wetness: 24 } } });
+      routeProbe: { cleanRoute: ++reads, wetness: 24, suctionMax: reads - 1, backWashType: 2, washInterval: 15 } } });
   });
   await page.route('**/api/v1/commands', route => {
     expect(route.request().method()).toBe('GET');
@@ -1216,8 +1216,10 @@ test('hardware validation captures separate read-only comparisons and exports ob
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('group', { name: 'Baseline' }).getByRole('button', { name: 'Read robot values' }).click();
   await expect(dialog.getByText(/CleanRoute 1/)).toBeVisible();
+  await expect(dialog.getByText(/SuctionMax 0.*BackWashType 2.*4:23 mid 15/)).toBeVisible();
   await dialog.getByRole('group', { name: 'Comparison' }).getByRole('button', { name: 'Read robot values' }).click();
   await expect(dialog.getByText(/CleanRoute 2/)).toBeVisible();
+  await expect(dialog.getByText(/SuctionMax 1.*BackWashType 2.*4:23 mid 15/)).toBeVisible();
   await dialog.getByText('Physical test results').click();
   await dialog.getByLabel('Model, firmware and status read').selectOption('passed');
   const download = page.waitForEvent('download');

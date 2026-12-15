@@ -262,6 +262,8 @@ pub fn route_probe(s: &Status) -> Value {
         "mopEffectSwitch": value(keys::MOP_EFFECT_SWITCH), "mopEffectState": value("MopEffectState"),
         "cleaningModeGroup": s.cleaning_mode.map(|group| group.raw),
         "waterVolume": s.water_volume.map(|water| water.code()), "wetness": s.wetness,
+        "suctionMax": value("SuctionMax"), "backWashType": value(keys::BACK_WASH_TYPE),
+        "washInterval": s.cleaning_mode.map(|group| group.mid),
     })
 }
 
