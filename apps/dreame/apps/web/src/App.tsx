@@ -931,7 +931,9 @@ export function App() {
                 <dl><dt>{t('engineVersion')}</dt><dd dir="ltr">{engineVersion}</dd>
                   <dt>{t('webVersion')}</dt><dd dir="ltr">{releaseManifest.version}</dd></dl>
               </section>}
-            <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive}
+            {/* Sibling panels need distinct identities, even for the same robot.
+                Reuse the runtime view so a new session cannot inherit an old draft. */}
+            <RobotSettings key={`robot-settings:${view}`} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive}
               savedMapReady={snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)} t={t}
               save={setting => command({ kind: 'setting', setting })}/>
             {!demo && snapshot.deviceSettings?.volume != null && <section className="panel detail">
@@ -939,7 +941,7 @@ export function App() {
               <button type="button" className="secondary-button" disabled={settingsDisabled || !inactive}
                 onClick={() => void command({ kind: 'locate' })}>{t('locateRobot')}</button>
             </section>}
-            {!demo && snapshot.device && csrf && <VoiceSettings key={snapshot.device.id} device={snapshot.device.id}
+            {!demo && snapshot.device && csrf && <VoiceSettings key={`voice-settings:${view}`} device={snapshot.device.id}
               model={snapshot.device.model} csrf={csrf} disabled={settingsDisabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>}
             </div>
             <div className="secondary-content">

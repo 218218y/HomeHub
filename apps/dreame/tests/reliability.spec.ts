@@ -27,7 +27,12 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, engineVe
 // Tests of individual settings explicitly open all available groups. The
 // dedicated group-navigation test below exercises the default compact view.
 async function expandRobotSettings(page: Page) {
-  const expand = page.getByRole('button', { name: 'Expand all settings', exact: true });
+  // All callers use a connected mock robot. Wait for its session before checking
+  // optional capabilities; never select an arbitrary copy of a duplicated panel.
+  await expect(page.locator('.voice-settings-column > .voice-settings')).toHaveCount(1);
+  const panel = page.getByRole('region', { name: 'Robot settings', exact: true });
+  await expect(panel).toHaveCount(1);
+  const expand = panel.getByRole('button', { name: 'Expand all settings', exact: true });
   if (await expand.isVisible() && await expand.isEnabled()) await expand.click();
 }
 
@@ -2451,6 +2456,83 @@ test('quiet hours policies are hidden when the observed daily window is disabled
   await expect(page.getByRole('switch', { name: 'Prevent resuming during quiet hours' })).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Reduce volume during quiet hours' })).toHaveCount(0);
 });
+
+// Real React reconciliation regression: the voice and settings panels share a
+// robot, not a sibling key. Exercise live updates and conditional siblings with
+// the matching release (no warning) and mismatched release (warning present).
+for (const matching of [true, false]) {
+  test(`settings panels remain unique through live updates (${matching ? 'matching' : 'different'} release)`, async ({ page }) => {
+    const initial: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+      deviceSettings: { volume: 55, dndReadUnavailable: true } };
+    await mockBridge(page, initial, matching ? releaseManifest.version : '0.0.1');
+    await page.route('**/health', route => route.fulfill({ json: { service: 'dreame-bridge', supervised: true } }));
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON(); sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    const duplicateKeys: string[] = [];
+    page.on('console', message => {
+      if (/two children with the same key|encountered two children/i.test(message.text())) duplicateKeys.push(message.text());
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Robot settings', exact: true });
+    const voice = page.locator('.voice-settings-column > .voice-settings');
+    const quiet = panel.getByRole('button', { name: 'Quiet hours & charging', exact: true });
+    const start = panel.getByLabel('Quiet hours start', { exact: true });
+    const warning = page.getByRole('alert', { name: 'Dreame versions do not match' });
+    async function unique() {
+      await expect(page.locator('.robot-settings')).toHaveCount(1);
+      await expect(page.locator('#robot-settings-heading')).toHaveCount(1);
+      await expect(voice).toHaveCount(1);
+      await expect(panel).toHaveCount(1);
+      await expect(quiet).toHaveCount(1);
+      await expect(page.locator('#robot-settings-quiet')).toHaveCount(1);
+      await expect(panel.getByRole('button', { name: 'Expand all settings', exact: true })).toHaveCount(1);
+      await expect(warning).toHaveCount(matching ? 0 : 1);
+    }
+    const publish = (next: Snapshot) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+      data: JSON.stringify(value),
+    })), next);
+    await expect(voice).toBeVisible();
+    await unique();
+    await quiet.click();
+    await expect(panel.getByText(/No valid quiet-hours data was received/)).toBeVisible();
+    const recovered: Snapshot = { ...initial, deviceSettings: { volume: 56, dndReadUnavailable: false,
+      dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' } } };
+    await publish(recovered);
+    await expect(start).toHaveValue('22:00');
+    await unique();
+    await start.fill('23:30');
+    // Remove the conditional Locate robot panel, then restore it. A routine
+    // snapshot must not reset an unsaved quiet-hours draft or leave stale DOM.
+    await publish({ ...recovered, deviceSettings: { ...recovered.deviceSettings, volume: null } });
+    await expect(page.getByRole('button', { name: 'Locate robot', exact: true })).toHaveCount(0);
+    await expect(start).toHaveValue('23:30');
+    await unique();
+    await publish({ ...recovered, deviceSettings: { ...recovered.deviceSettings, volume: 57 } });
+    await expect(panel.getByRole('slider', { name: /Voice volume/ })).toHaveValue('57');
+    await expect(start).toHaveValue('23:30');
+    await unique();
+    const toggle = panel.getByRole('switch', { name: 'Enable quiet hours', exact: true });
+    await expect(toggle).toHaveCount(1);
+    await expect(toggle).toBeEnabled();
+    expect(sent).toEqual([]);
+    await panel.getByRole('button', { name: 'Save start time', exact: true }).click();
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndStart', value: '23:30' } }]);
+    await unique();
+    // The same workspace must not retain the old robot's controls or draft.
+    const other = { ...device, id: 'other-robot', name: 'Other robot' };
+    await publish({ ...initial, device: other, deviceSettings: { dndSchedule: { source: 'legacy', enabled: false, start: '21:00', end: '07:00' } } });
+    await expect(start).toHaveValue('21:00');
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await unique();
+    expect(duplicateKeys).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
+}
 
 test('settings groups are capability-driven, searchable and keep the previous expansion state', async ({ page }) => {
   await mockBridge(page, { deviceSettings: { volume: 55, childLock: false, carpetBoost: true,
