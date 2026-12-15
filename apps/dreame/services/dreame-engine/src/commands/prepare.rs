@@ -190,6 +190,9 @@ pub(super) async fn prepare(
                 let expected = crate::device_settings::dnd_task_json(value).ok_or_else(|| anyhow::anyhow!("invalid DND task write"))?;
                 let task_id = match setting {
                     crate::device_settings::DeviceSetting::DndTaskEdit { value } => i64::from(value.id),
+                    crate::device_settings::DeviceSetting::DndTaskDelete { value } => i64::from(value.id),
+                    crate::device_settings::DeviceSetting::DndTaskAdd { .. } => expected.as_array().and_then(|tasks| tasks.last()).and_then(|task| task.get("id")).and_then(serde_json::Value::as_i64)
+                        .ok_or_else(|| anyhow::anyhow!("missing new DND task identity"))?,
                     _ => expected[0]["id"].as_i64().ok_or_else(|| anyhow::anyhow!("missing DND task identity"))?,
                 };
                 (command, Verify::DndTask(expected, task_id))

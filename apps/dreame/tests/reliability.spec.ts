@@ -2172,6 +2172,56 @@ test('a changed quiet-window list resets stale drafts and coordination locks the
   await expect(group.getByRole('button', { name: 'Save quiet hours' })).toBeDisabled();
 });
 
+test('a fresh empty quiet-window list permits creation with an explicit revision', async ({ page }) => {
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  await mockBridge(page, { deviceSettings: { dndTaskEmptyRevision: revision, dndTaskList: null } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByText('No quiet windows are saved on the robot.')).toBeVisible();
+  await page.getByRole('button', { name: 'New quiet window', exact: true }).click();
+  const group = page.getByRole('group', { name: 'New quiet window' });
+  await group.getByLabel('Quiet hours start', { exact: true }).fill('14:00');
+  await group.getByLabel('Quiet hours end', { exact: true }).fill('14:00');
+  await expect(group.getByRole('button', { name: 'Add quiet window' })).toBeDisabled();
+  await group.getByLabel('Quiet hours end', { exact: true }).fill('16:00');
+  expect(sent).toEqual([]);
+  await group.getByRole('button', { name: 'Add quiet window' }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskAdd', value: {
+    revision, window: { enabled: true, start: '14:00', end: '16:00' } } } }]);
+});
+
+test('quiet-window deletion is explicit and a changed list invalidates the confirmation', async ({ page }) => {
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const newer = '12345678-1234-5678-9abc-123456789abd';
+  const task = { id: 9, enabled: true, start: '22:00', end: '08:00', weekdays: 127 };
+  await mockBridge(page, { deviceSettings: { dndTaskList: { revision, tasks: [task], managementSupported: true } } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete window 9', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Confirm deletion' })).toBeVisible();
+  expect(sent).toEqual([]);
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
+    ...emptySnapshot, device, connection: 'online', phase: 'docked',
+    deviceSettings: { dndTaskList: { revision: newer, tasks: [{ ...task, start: '21:00' }], managementSupported: true } },
+  });
+  await expect(page.getByRole('button', { name: 'Confirm deletion' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Delete window 9', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm deletion' }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskDelete', value: { id: 9, revision: newer } } }]);
+});
+
 test('legacy DND saves one field explicitly and rejects an equal active interval', async ({ page }) => {
   await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' } } });
   const sent: unknown[] = [];

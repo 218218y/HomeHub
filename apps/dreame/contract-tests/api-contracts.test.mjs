@@ -109,6 +109,21 @@ test('existing DND task lists require unique valid task identities and a revisio
     { revision, tasks: [{ ...task, id: 0 }] }, { revision, tasks: [{ ...task, start: '24:00' }] }]
     .map(value => ({ ...snapshot, deviceSettings: { dndTaskList: value } })));
 });
+test('quiet-window management is capability gated and distinguishes an empty list from missing data', async () => {
+  const { observedDndTaskList } = await import('../packages/api-contracts/index.ts');
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const task = { id: 9, enabled: false, start: '23:00', end: '07:00', weekdays: 127 };
+  const decode = deviceSettings => d.decodeSnapshot({ ...snapshot, deviceSettings }).deviceSettings;
+  assert.equal(observedDndTaskList(decode({})), undefined);
+  assert.equal(observedDndTaskList(decode({ dndTaskList: null, dndTaskEmptyRevision: null })), undefined);
+  assert.deepEqual(observedDndTaskList(decode({ dndTaskEmptyRevision: revision })), { revision, tasks: [], managementSupported: true });
+  const list = { revision, tasks: [task], managementSupported: true };
+  assert.deepEqual(observedDndTaskList(decode({ dndTaskList: list })), list);
+  assert.equal(observedDndTaskList(decode({ dndTaskList: { revision, tasks: [task] } })).managementSupported, undefined);
+  rejects(d.decodeSnapshot, [{ dndTaskEmptyRevision: 'old' }, { dndTaskList: { ...list, managementSupported: 'true' } }]
+    .map(deviceSettings => ({ ...snapshot, deviceSettings })));
+});
+
 test('charging windows are typed daily wall-clock values without exposing firmware fields', () => {
   assert.equal(d.decodeSnapshot(snapshot).deviceSettings.offPeakCharging, undefined);
   for (const value of [null, { enabled: false, start: '22:00', end: '08:00' }, { enabled: true, start: '00:00', end: '23:59' }]) {
@@ -289,6 +304,29 @@ test('demo vacuum mode exposes two routes without changing suction or water', as
   assert.deepEqual(runDemo(quick, { kind: 'mode', value: 'mop' }).routes, ['standard', 'intensive', 'slow', 'quick']);
 });
 
+
+test('demo quiet-window add and delete preserve the other entries and reject stale revisions', async () => {
+  const { demoSnapshot, runDemo } = await import('../apps/web/src/demo.ts');
+  const { observedDndTaskList } = await import('../packages/api-contracts/index.ts');
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const original = { id: 9, enabled: false, start: '23:00', end: '07:00', weekdays: 31 };
+  const state = { ...demoSnapshot, deviceSettings: { ...demoSnapshot.deviceSettings, dndTaskList: { revision, tasks: [original], managementSupported: true } } };
+  const add = { kind: 'setting', setting: { kind: 'dndTaskAdd', value: { revision, window: { enabled: true, start: '14:00', end: '16:00' } } } };
+  const added = runDemo(state, add);
+  const list = observedDndTaskList(added.deviceSettings);
+  assert.deepEqual(list.tasks, [original, { id: 10, weekdays: 127, ...add.setting.value.window }]);
+  assert.notEqual(list.revision, revision);
+  assert.deepEqual(runDemo(added, add).deviceSettings, added.deviceSettings);
+  const remove = (id, revision) => ({ kind: 'setting', setting: { kind: 'dndTaskDelete', value: { id, revision } } });
+  assert.deepEqual(runDemo(added, remove(9, revision)).deviceSettings, added.deviceSettings);
+  const removed = runDemo(added, remove(10, list.revision));
+  assert.deepEqual(observedDndTaskList(removed.deviceSettings).tasks, [original]);
+  const empty = runDemo(removed, remove(9, observedDndTaskList(removed.deviceSettings).revision));
+  assert.equal(empty.deviceSettings.dndTaskList, null);
+  assert.deepEqual(observedDndTaskList(empty.deviceSettings).tasks, []);
+  const recreated = runDemo(empty, { ...add, setting: { ...add.setting, value: { ...add.setting.value, revision: empty.deviceSettings.dndTaskEmptyRevision } } });
+  assert.equal(observedDndTaskList(recreated.deviceSettings).tasks[0].id, 1);
+});
 
 test('locating a demo robot never changes its cleaning or device settings', async () => {
   const { demoSnapshot, runDemo } = await import('../apps/web/src/demo.ts');

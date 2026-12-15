@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Clock, ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
-import { isClockTime, type ChargingWindow, type DndSchedule, waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
+import { isClockTime, observedDndTaskList, type ChargingWindow, type DndSchedule, type DndTaskList, waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const switches = [
@@ -34,24 +34,30 @@ const switches = [
   ['dndReduceVolume', 'dndReduceVolumeHint', Volume2],
 ] as const;
 
-function DailySchedule({ current, disabled, t, save, dnd = false, task }: {
+function DailySchedule({ current, disabled, t, save, dnd = false, task, createRevision, cancelCreate }: {
   current: ChargingWindow; disabled: boolean; dnd?: boolean;
-  task?: { id: number; weekdays: number; revision: string }; t: (key: TextKey) => string;
+  task?: { id: number; weekdays: number; revision: string }; createRevision?: string; cancelCreate?: () => void; t: (key: TextKey) => string;
   save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
 }) {
   const [draft, setDraft] = useState<ChargingWindow>({ enabled: current.enabled, start: current.start, end: current.end });
-  const quiet = dnd || task != null;
-  const dirty = draft.enabled !== current.enabled || draft.start !== current.start || draft.end !== current.end;
-  const valid = isClockTime(draft.start) && isClockTime(draft.end) && (!draft.enabled || draft.start !== draft.end);
+  const creating = createRevision != null;
+  const quiet = dnd || task != null || creating;
+  const dirty = creating || draft.enabled !== current.enabled || draft.start !== current.start || draft.end !== current.end;
+  const valid = isClockTime(draft.start) && isClockTime(draft.end) && (!draft.enabled && !creating || draft.start !== draft.end);
   function submit() {
     if (!dirty || !valid || disabled) return;
-    if (task) void save({ kind: 'dndTaskEdit', value: { id: task.id, revision: task.revision, window: draft } });
+    if (createRevision != null) {
+      void save({ kind: 'dndTaskAdd', value: { revision: createRevision, window: draft } }).then(receipt => {
+        if (receipt?.status === 'verified') cancelCreate?.();
+      });
+    } else if (task) void save({ kind: 'dndTaskEdit', value: { id: task.id, revision: task.revision, window: draft } });
     else void save({ kind: quiet ? 'dndTaskWindow' : 'offPeakCharging', value: draft });
   }
-  return <div className="robot-setting-row charging-row" role={task ? 'group' : undefined}
-    aria-label={task ? `${t('dndExistingTask')} ${task.id}` : undefined}>
+  return <div className="robot-setting-row charging-row" role={task || creating ? 'group' : undefined}
+    aria-label={task ? `${t('dndExistingTask')} ${task.id}` : creating ? t('dndNewTask') : undefined}>
     <span className="small-icon"><Clock size={17}/></span>
     <div>{task ? <><strong>{t('dndExistingTask')} <bdi>{task.id}</bdi></strong><small>{t(task.weekdays === 127 ? 'dndTaskDaily' : 'dndTaskRepeatPreserved')}</small></>
+      : creating ? <><strong>{t('dndNewTask')}</strong><small>{t('dndTaskDaily')}</small></>
       : <><strong>{t(quiet ? 'dndSchedule' : 'offPeakCharging')}</strong><small>{t(quiet ? 'dndScheduleHint' : 'offPeakChargingHint')}</small></>}</div>
     <button type="button" role="switch" className="settings-switch" aria-label={t(quiet ? 'dndEnabled' : 'chargingEnabled')} aria-checked={draft.enabled}
       disabled={disabled} onClick={() => setDraft(value => ({ ...value, enabled: !value.enabled }))}><span/></button>
@@ -61,12 +67,53 @@ function DailySchedule({ current, disabled, t, save, dnd = false, task }: {
       <label>{t(quiet ? 'dndEnd' : 'chargingEnd')}<input type="time" dir="ltr" value={draft.end} disabled={disabled}
         onChange={event => setDraft(value => ({ ...value, end: event.target.value }))}/></label>
       <button type="button" className="secondary-button" disabled={disabled || !dirty || !valid}
-        onClick={submit}>{t(quiet ? 'saveDndSchedule' : 'saveChargingSchedule')}</button>
+        onClick={submit}>{t(creating ? 'dndAddTask' : quiet ? 'saveDndSchedule' : 'saveChargingSchedule')}</button>
+      {creating && <button type="button" className="secondary-button" disabled={disabled} onClick={cancelCreate}>{t('cancelEdit')}</button>}
       {dirty && <small>{t('chargingUnsaved')}</small>}
       {!valid && <small role="status">{t('chargingInvalid')}</small>}
       {valid && draft.enabled && draft.start > draft.end && <small>{t(quiet ? 'dndOvernight' : 'chargingOvernight')}</small>}
     </div>
   </div>;
+}
+
+function QuietWindows({ list, disabled, t, save }: {
+  list: DndTaskList; disabled: boolean; t: (key: TextKey) => string;
+  save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
+}) {
+  // Parent keys this component by the complete device list revision. A new
+  // observation discards both unsaved edits and pending delete confirmation.
+  const [creating, setCreating] = useState(false);
+  const [deleteId, setDeleteId] = useState<number>();
+  const [saving, setSaving] = useState(false);
+  const locked = disabled || saving;
+  async function write(setting: DeviceSetting) {
+    if (locked) return;
+    setSaving(true);
+    try { return await save(setting); }
+    finally { setSaving(false); }
+  }
+  return <>
+    <h3>{t('dndSchedule')}</h3><p className="info-copy">{t('dndTaskListHint')}</p>
+    {list.tasks.length === 0 && <p className="info-copy">{t('dndNoTasks')}</p>}
+    {list.tasks.map(task => <Fragment key={task.id}>
+      <DailySchedule current={task} task={{ id: task.id, weekdays: task.weekdays, revision: list.revision }}
+        disabled={locked || deleteId != null || creating} t={t} save={write}/>
+      {list.managementSupported === true && (deleteId === task.id
+        ? <div className="dnd-task-actions" role="group" aria-label={`${t('dndDeleteTask')} ${task.id}`}>
+            <p>{t('dndDeleteConfirm')} <bdi>{task.id}</bdi></p>
+            <button type="button" className="secondary-button" disabled={locked} onClick={() => setDeleteId(undefined)}>{t('cancelEdit')}</button>
+            <button type="button" className="secondary-button" disabled={locked} onClick={() => {
+              void write({ kind: 'dndTaskDelete', value: { id: task.id, revision: list.revision } }).then(() => setDeleteId(undefined));
+            }}>{t('dndConfirmDelete')}</button>
+          </div>
+        : <div className="dnd-task-actions"><button type="button" className="secondary-button" disabled={locked || deleteId != null || creating}
+            aria-label={`${t('dndDeleteTask')} ${task.id}`} onClick={() => setDeleteId(task.id)}>{t('dndDeleteTask')}</button></div>)}
+    </Fragment>)}
+    {list.managementSupported === true && (creating
+      ? <DailySchedule current={{ enabled: true, start: '22:00', end: '08:00' }} createRevision={list.revision} cancelCreate={() => setCreating(false)} disabled={locked} t={t} save={write}/>
+      : <div className="dnd-task-actions"><button type="button" className="secondary-button" disabled={locked || deleteId != null || list.tasks.length >= 128 || list.tasks.some(task => task.id === 0xffffffff)}
+          onClick={() => setCreating(true)}>{t('dndNewTask')}</button></div>)}
+  </>;
 }
 
 function LegacyDnd({ current, disabled, t, save }: {
@@ -119,7 +166,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   const swing = settings?.mopExtend == null && settings?.mopExtendFrequency == null ? settings?.mopPadSwing : undefined;
   const secondCleaningRows = (['autoRecleaning', 'autoRewashing'] as const).filter(key => settings?.[key] != null);
   const charging = settings?.offPeakCharging;
-  const dndList = settings?.dndTaskList;
+  const dndList = observedDndTaskList(settings);
   const dnd = dndList == null ? settings?.dndSchedule : undefined;
   const volume = volumeDraft ?? settings?.volume;
   const dirtyVolume = volumeDraft != null && volumeDraft !== settings?.volume;
@@ -147,11 +194,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
     {dnd != null && (dnd.source === 'task'
       ? <DailySchedule key={`dnd/${dnd.enabled}/${dnd.start}/${dnd.end}`} current={dnd} dnd disabled={disabled || !idle} t={t} save={save}/>
       : <LegacyDnd key="dnd-legacy" current={dnd} disabled={disabled || !idle} t={t} save={save}/>)}
-    {dndList != null && <>
-      <h3>{t('dndSchedule')}</h3><p className="info-copy">{t('dndTaskListHint')}</p>
-      {dndList.tasks.map(task => <DailySchedule key={`${dndList.revision}/${task.id}/${task.enabled}/${task.start}/${task.end}`} current={task} task={{ id: task.id, weekdays: task.weekdays, revision: dndList.revision }}
-        disabled={disabled || !idle} t={t} save={save}/>)}
-    </>}
+    {dndList != null && <QuietWindows key={dndList.revision} list={dndList} disabled={disabled || !idle} t={t} save={save}/>}
     {strategy != null && <div className="robot-setting-row">
       <span className="small-icon"><SlidersHorizontal size={17}/></span>
       <label htmlFor="carpet-strategy"><strong>{t('carpetStrategy')}</strong><small>{t('carpetStrategyHint')}</small></label>

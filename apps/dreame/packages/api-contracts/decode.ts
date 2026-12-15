@@ -168,9 +168,11 @@ const optionalNullNumber = maybeNull(number);
 const clockTime = checked(string, isClockTime);
 const dndTask = shape({ id: checked(positiveInteger, id => id <= 0xffffffff), enabled: boolean,
   start: clockTime, end: clockTime, weekdays: checked(integer, n => n >= 1 && n <= 127) });
-const dndTaskList = shape({ revision: checked(string, value => /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)),
+const dndRevision = checked(string, value => /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value));
+const dndTaskList = shape({ revision: dndRevision,
+  managementSupported: optional(boolean),
   tasks: checked(unique(list(dndTask), task => task.id), tasks => tasks.length > 0 && tasks.length <= 128) });
-const settings = shape({ dndTaskList: maybeNull(dndTaskList), dndSchedule: maybeNull(shape({ source: choice('legacy', 'task'), enabled: boolean, start: clockTime, end: clockTime })), offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
+const settings = shape({ dndTaskList: maybeNull(dndTaskList), dndTaskEmptyRevision: maybeNull(dndRevision), dndSchedule: maybeNull(shape({ source: choice('legacy', 'task'), enabled: boolean, start: clockTime, end: clockTime })), offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
   dndDisableResumeCleaning: maybeNull(boolean), dndDisableAutoEmpty: maybeNull(boolean), dndReduceVolume: maybeNull(boolean),
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
   dryingTime: maybeNull(checked(integer, n => n >= 2 && n <= 4)),

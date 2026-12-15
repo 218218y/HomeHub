@@ -245,11 +245,19 @@ fn numeric_property_matches(actual: &RawValue, expected: &RawValue) -> bool {
 fn dnd_task_verification(expected: &serde_json::Value, task_id: i64, status: &Status) -> Verification {
     let Some(actual) = status.raw.get(&DND_TASK).and_then(dnd_task_json) else { return Verification::Incomplete; };
     if actual == *expected { return Verification::Passed; }
-    // Compare the actual edited task, not necessarily the first task.
-    let Some(expected_task) = expected.as_array().and_then(|list| list.iter().find(|task|
-        task.get("id").and_then(serde_json::Value::as_i64) == Some(task_id))) else { return Verification::Incomplete; };
-    let same_task = actual.as_array().is_some_and(|list| list.iter().any(|task|
-        ["id", "en", "st", "et"].iter().all(|key| task.get(*key) == expected_task.get(*key))));
+    // Full equality is the only success. When a target was deleted, an absent
+    // ID with a differing list means another setting changed, not success.
+    let Some(expected_tasks) = expected.as_array() else { return Verification::Incomplete; };
+    let Some(actual_tasks) = actual.as_array() else { return Verification::Incomplete; };
+    let task_id_matches = |task: &serde_json::Value| task.get("id").and_then(serde_json::Value::as_i64) == Some(task_id);
+    let mut matches = actual_tasks.iter().filter(|task| task_id_matches(task));
+    let actual_task = matches.next();
+    if matches.next().is_some() { return Verification::Incomplete; }
+    let same_task = match (expected_tasks.iter().find(|task| task_id_matches(task)), actual_task) {
+        (None, None) => true,
+        (Some(expected_task), Some(actual_task)) => ["id", "en", "st", "et", "wk"].iter().all(|key| actual_task.get(*key) == expected_task.get(*key)),
+        _ => false,
+    };
     if same_task { Verification::OtherSettingsChanged } else { Verification::Incomplete }
 }
 
@@ -621,6 +629,25 @@ mod tests {
         assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::OtherSettingsChanged);
         status.update(DND_TASK, &RawValue::Str(expected.to_string()));
         assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::Passed);
+    }
+
+    #[test]
+    fn dnd_deletion_requires_the_complete_remaining_list_and_verifies_empty() {
+        let expected = json!([{"id":1,"en":true,"st":"22:00","et":"08:00","wk":31}]);
+        let original = json!([expected[0], {"id":2,"en":true,"st":"13:00","et":"15:00","wk":127}]);
+        let mut status = Status::default();
+        status.update(DND_TASK, &RawValue::Str(original.to_string()));
+        assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::Incomplete);
+        let mut changed = expected.clone(); changed[0]["wk"] = json!(127);
+        status.update(DND_TASK, &RawValue::Str(changed.to_string()));
+        assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::OtherSettingsChanged);
+        assert_eq!(dnd_task_verification(&expected, 1, &status), Verification::Incomplete);
+        status.update(DND_TASK, &RawValue::Str(expected.to_string()));
+        assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::Passed);
+        status.update(DND_TASK, &RawValue::Str("[]".into()));
+        assert_eq!(dnd_task_verification(&json!([]), 1, &status), Verification::Passed);
+        let check = Verify::DndTask(json!([]), 1).check().unwrap();
+        assert!(matches!(check, Check::DndTaskProof { digest } if digest == json_proof(&json!([]))));
     }
 
     #[test]

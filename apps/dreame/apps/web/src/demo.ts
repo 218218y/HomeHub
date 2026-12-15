@@ -1,4 +1,4 @@
-import type { Command, History, MapData, MapEdit, Snapshot } from '../../../packages/api-contracts';
+import { observedDndTaskList, type Command, type History, type MapData, type MapEdit, type Snapshot } from '../../../packages/api-contracts/index.ts';
 import type { TextKey } from '../../../packages/i18n';
 
 export const demoRoomKeys: Record<number, TextKey> = {
@@ -100,11 +100,30 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
           : setting.kind === 'dndStart' ? { ...current, start: setting.value } : { ...current, end: setting.value };
         return { ...next, deviceSettings: { ...next.deviceSettings, dndSchedule } };
       }
-      if (setting.kind === 'dndTaskEdit') {
-        const list = next.deviceSettings?.dndTaskList;
-        if (!list || list.revision !== setting.value.revision || !list.tasks.some(task => task.id === setting.value.id)) return next;
-        return { ...next, deviceSettings: { ...next.deviceSettings, dndTaskList: { ...list,
-          tasks: list.tasks.map(task => task.id === setting.value.id ? { ...task, ...setting.value.window } : task) } } };
+      if (setting.kind === 'dndTaskEdit' || setting.kind === 'dndTaskAdd' || setting.kind === 'dndTaskDelete') {
+        const list = observedDndTaskList(next.deviceSettings);
+        if (!list || list.revision !== setting.value.revision) return next;
+        let tasks = list.tasks;
+        if (setting.kind === 'dndTaskAdd') {
+          if (!list.managementSupported || tasks.length >= 128 || setting.value.window.start === setting.value.window.end ||
+            tasks.some(task => task.weekdays === 127 && task.start === setting.value.window.start && task.end === setting.value.window.end)) return next;
+          const id = Math.max(0, ...tasks.map(task => task.id)) + 1;
+          if (id > 0xffffffff) return next;
+          tasks = [...tasks, { id, weekdays: 127, ...setting.value.window }];
+        } else {
+          if (!tasks.some(task => task.id === setting.value.id)) return next;
+          if (setting.kind === 'dndTaskDelete') {
+            if (!list.managementSupported) return next;
+            tasks = tasks.filter(task => task.id !== setting.value.id);
+          } else tasks = tasks.map(task => task.id === setting.value.id ? { ...task, ...setting.value.window } : task);
+        }
+        // Demo-only opaque revision; match the wire revision shape.
+        const token = crypto.randomUUID();
+        const revision = `${token.slice(0, 14)}5${token.slice(15)}`;
+        const daily = tasks.length === 1 && tasks[0].weekdays === 127 ? tasks[0] : undefined;
+        return { ...next, deviceSettings: { ...next.deviceSettings, dndTaskList: tasks.length ? { ...list, revision, tasks } : null,
+          dndTaskEmptyRevision: tasks.length ? null : revision,
+          dndSchedule: daily ? { source: 'task', enabled: daily.enabled, start: daily.start, end: daily.end } : null } };
       }
       return { ...next, deviceSettings: { ...next.deviceSettings, [setting.kind]: setting.value } };
     }

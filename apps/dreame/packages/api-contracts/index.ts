@@ -102,12 +102,21 @@ export type MopWashLevel = typeof mopWashLevels[number];
 export type ChargingWindow = { enabled: boolean; start: string; end: string };
 export type DndSchedule = ChargingWindow & { source: 'legacy' | 'task' };
 export type DndTask = ChargingWindow & { id: number; weekdays: number };
-export type DndTaskList = { revision: string; tasks: DndTask[] };
+export type DndTaskList = { revision: string; tasks: DndTask[]; managementSupported?: boolean };
 export type DndTaskEdit = { id: number; revision: string; window: ChargingWindow };
+export type DndTaskAdd = { revision: string; window: ChargingWindow };
+export type DndTaskDelete = { id: number; revision: string };
 export const isClockTime = (value: string): boolean => /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
 export type WashFrequency = { method: 'area' | 'time'; interval: number } | { method: 'room' | 'smart'; interval: null };
-export type DeviceSettings = { dryingTime?: number | null; washFrequency?: WashFrequency | null; dndTaskList?: DndTaskList | null; dndSchedule?: DndSchedule | null; offPeakCharging?: ChargingWindow | null; mopPadSwing?: MopPadSwingMode | null; waterTemperature?: WaterTemperature | null; mopWashLevel?: MopWashLevel | null; carpetStrategy?: CarpetStrategy | null; carpetSensitivity?: CarpetSensitivityLevel | null; autoRecleaning?: SecondCleaningMode | null; autoRewashing?: SecondCleaningMode | null; volume?: number | null; mopExtendFrequency?: MopExtendFrequency | null } & Partial<Record<DeviceSwitch, boolean | null>>;
-export type DeviceSetting = { kind: 'dndTaskEdit'; value: DndTaskEdit } | { kind: 'dndTaskWindow'; value: ChargingWindow } | { kind: 'dndEnabled'; value: boolean } | { kind: 'dndStart' | 'dndEnd'; value: string } | { kind: 'offPeakCharging'; value: ChargingWindow } | { kind: 'mopPadSwing'; value: MopPadSwingMode } | { kind: 'waterTemperature'; value: WaterTemperature } | { kind: 'mopWashLevel'; value: MopWashLevel } | { kind: 'volume' | 'autoEmptyFrequency' | 'dryingTime'; value: number } | { kind: DeviceSwitch; value: boolean } | { kind: 'carpetStrategy'; value: CarpetStrategy } | { kind: 'carpetSensitivity'; value: CarpetSensitivityLevel } | { kind: 'mopExtendFrequency'; value: MopExtendFrequency } | { kind: 'autoRecleaning' | 'autoRewashing'; value: SecondCleaningMode };
+export type DeviceSettings = { dryingTime?: number | null; washFrequency?: WashFrequency | null; dndTaskList?: DndTaskList | null; dndTaskEmptyRevision?: string | null; dndSchedule?: DndSchedule | null; offPeakCharging?: ChargingWindow | null; mopPadSwing?: MopPadSwingMode | null; waterTemperature?: WaterTemperature | null; mopWashLevel?: MopWashLevel | null; carpetStrategy?: CarpetStrategy | null; carpetSensitivity?: CarpetSensitivityLevel | null; autoRecleaning?: SecondCleaningMode | null; autoRewashing?: SecondCleaningMode | null; volume?: number | null; mopExtendFrequency?: MopExtendFrequency | null } & Partial<Record<DeviceSwitch, boolean | null>>;
+// A separate empty-list revision keeps older v1 clients compatible with the
+// original nonempty dndTaskList contract. Never infer support from absence.
+export function observedDndTaskList(settings?: DeviceSettings): DndTaskList | undefined {
+  if (settings?.dndTaskList) return settings.dndTaskList;
+  if (settings?.dndTaskEmptyRevision) return { revision: settings.dndTaskEmptyRevision, tasks: [], managementSupported: true };
+  return undefined;
+}
+export type DeviceSetting = { kind: 'dndTaskAdd'; value: DndTaskAdd } | { kind: 'dndTaskDelete'; value: DndTaskDelete } | { kind: 'dndTaskEdit'; value: DndTaskEdit } | { kind: 'dndTaskWindow'; value: ChargingWindow } | { kind: 'dndEnabled'; value: boolean } | { kind: 'dndStart' | 'dndEnd'; value: string } | { kind: 'offPeakCharging'; value: ChargingWindow } | { kind: 'mopPadSwing'; value: MopPadSwingMode } | { kind: 'waterTemperature'; value: WaterTemperature } | { kind: 'mopWashLevel'; value: MopWashLevel } | { kind: 'volume' | 'autoEmptyFrequency' | 'dryingTime'; value: number } | { kind: DeviceSwitch; value: boolean } | { kind: 'carpetStrategy'; value: CarpetStrategy } | { kind: 'carpetSensitivity'; value: CarpetSensitivityLevel } | { kind: 'mopExtendFrequency'; value: MopExtendFrequency } | { kind: 'autoRecleaning' | 'autoRewashing'; value: SecondCleaningMode };
 export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };
 export type RestrictionKind = 'noGo' | 'noMop' | 'wall';
 export type MapEdit =
