@@ -727,12 +727,38 @@ test('map edits preview, confirm and update names and restrictions in the demo',
   await expect(page.locator('.map-canvas .no-mop')).toHaveCount(0);
 });
 
+test('Hebrew settings search and compact groups fit small screens in both themes', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'הגדרות השואב', exact: true });
+  const search = panel.getByRole('textbox', { name: 'חיפוש בהגדרות השואב' });
+  const washing = panel.getByRole('button', { name: 'תחנה · שטיפת מגבים', exact: true });
+  await search.fill('שְׁטִיפַת מַגָּבִים');
+  await expect(washing).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByRole('switch', { name: 'שטיפת מגבים במהלך ניקיון' })).toBeVisible();
+  await search.press('Escape');
+  await panel.getByRole('button', { name: 'פתיחת הכל', exact: true }).click();
+  for (const viewport of [{ width: 1024, height: 600 }, { width: 390, height: 844 }, { width: 320, height: 700 }]) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark']) {
+      const root = page.locator('html');
+      if (await root.getAttribute('data-theme') !== theme) await page.locator('.dreame-theme-toggle:visible').click();
+      await expect(root).toHaveAttribute('data-theme', theme);
+      await expect(root).toHaveAttribute('dir', 'rtl');
+      await expect.poll(() => panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+  }
+});
+
 test('robot settings fit the desktop and persist in the demo', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 600 });
   await page.goto('/');
   const fits = () => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await page.getByRole('button', { name: 'פתיחת הכל', exact: true }).click();
   expect(await fits()).toBe(true);
   const workspace = page.locator('.content[data-page="settings"]');
   expect(await workspace.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -759,6 +785,7 @@ test('robot settings fit the desktop and persist in the demo', async ({ page }) 
   await expect(saveVolume).toBeDisabled();
   await page.getByRole('button', { name: 'לוח שליטה' }).click();
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await page.getByRole('button', { name: 'פתיחת הכל', exact: true }).click();
   await expect(volume).toHaveValue('100');
   await expect(childLock).toHaveAttribute('aria-checked', 'true');
   // The last robot setting must remain reachable without scrolling the document.

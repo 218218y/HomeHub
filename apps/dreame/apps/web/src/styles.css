@@ -850,3 +850,70 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .independent-match, .independent-lan-note { font-size: .82rem; margin: 0; line-height: 1.5; }
 .independent-lan-note { border-top: 1px solid var(--line); padding-top: 8px; color: var(--muted); }
 .independent-passes .native-shortcut-stages { margin: 0; }
+
+/* Robot settings: group-level disclosure/search keeps dependent controls and
+   unsaved schedule drafts together. All colors follow the shared theme. */
+.robot-settings { min-inline-size: 0; container: robot-settings / inline-size; }
+.robot-settings-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.robot-settings-search { display: flex; align-items: center; flex: 1 1 180px; min-inline-size: 0;
+  gap: 7px; padding-inline: 10px 4px; min-height: 40px; border: 1px solid var(--control-line);
+  border-radius: 10px; background: var(--surface-raised); color: var(--control-text); }
+.robot-settings-search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.robot-settings-search > svg { flex: none; }
+.robot-settings-search input { flex: 1; width: 0; min-width: 0; min-height: 38px; padding: 0; font: inherit;
+  font-size: 14px; color: var(--text); background: transparent; border: 0; outline: none; }
+.robot-settings-search input::placeholder { color: var(--muted); }
+.robot-settings-clear { display: grid; place-items: center; flex: none; width: 32px; height: 32px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--control-text); }
+.robot-settings-clear:hover { background: var(--green-tint); }
+.robot-settings-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.robot-settings-actions .secondary-button { min-height: 34px; font-size: 11px; padding: 5px 8px; }
+.robot-settings .robot-settings-search-status { margin: 7px 0 10px; font-size: 12px; }
+.robot-settings-groups { display: grid; gap: 8px; }
+.robot-settings-group { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.robot-settings-group[hidden], .robot-settings-group-body[hidden] { display: none; }
+.robot-settings-group-heading { margin: 0; font-size: inherit; }
+.robot-settings-group-toggle { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: 10px; width: 100%; min-height: 57px; padding: 9px 11px; text-align: start;
+  border: 0; border-radius: 11px; background: transparent; color: var(--text); }
+.robot-settings-group-toggle:hover { background: var(--surface-raised); }
+.robot-settings-group-toggle[aria-expanded="true"] { background: var(--green-tint); border-end-start-radius: 0; border-end-end-radius: 0; }
+.robot-settings-group-icon { width: 35px; height: 35px; display: grid; place-items: center; border-radius: 10px;
+  color: var(--green-dark); background: var(--surface-raised); }
+.robot-settings-group-toggle[aria-expanded="true"] .robot-settings-group-icon { background: var(--surface); }
+.robot-settings-group-copy { min-width: 0; overflow-wrap: anywhere; }
+.robot-settings-group-copy strong, .robot-settings-group-copy small { display: block; }
+.robot-settings-group-copy strong { font-size: 14px; font-weight: 700; }
+.robot-settings-group-copy small { font-size: 11px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+.robot-settings-chevron { color: var(--control-text); }
+.robot-settings-group-toggle[aria-expanded="true"] .robot-settings-chevron { transform: rotate(180deg); }
+.robot-settings-group-body { min-width: 0; padding: 0 10px 5px; border-block-start: 1px solid var(--line); }
+.robot-settings-group-body > .robot-setting-row:first-child { border-block-start: 0; }
+.robot-settings-group-body > h3 { font-size: 13px; margin: 12px 0 4px; }
+.robot-settings .robot-setting-row { grid-template-columns: auto minmax(0,1fr) auto; min-width: 0; gap: 9px; padding-block: 10px; }
+.robot-settings .robot-setting-row > :nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.robot-settings .robot-setting-row small { line-height: 1.4; }
+.robot-settings .robot-setting-row:has(> .small-select), .robot-settings .robot-setting-row:has(> .robot-setting-value) {
+  grid-template-columns: auto minmax(0,1fr) minmax(0,42%); }
+.robot-settings .robot-setting-row > .small-select { min-width: 0; max-width: 100%; }
+.robot-settings .robot-setting-row > .small-select select { width: 100%; min-height: 34px; text-overflow: ellipsis; }
+.robot-setting-value { font-size: 12px; font-weight: 650; color: var(--control-text); text-align: end; overflow-wrap: anywhere; }
+.robot-settings .robot-setting-row.volume-row { grid-template-columns: auto minmax(0,1fr); }
+.robot-settings .volume-controls { grid-column: 2 / -1; }
+.robot-settings .charging-controls .secondary-button { white-space: normal; }
+@container robot-settings (max-width: 420px) {
+  .robot-settings .robot-setting-row:has(> .small-select), .robot-settings .robot-setting-row:has(> .robot-setting-value) {
+    grid-template-columns: auto minmax(0,1fr); }
+  .robot-settings .robot-setting-row > .small-select, .robot-settings .robot-setting-value { grid-column: 2 / -1; text-align: start; }
+  .robot-settings .charging-controls, .robot-settings .volume-controls { grid-column: 1 / -1; }
+  .robot-settings .legacy-dnd-controls .secondary-button { grid-column: 1 / -1; }
+}
+@media (max-width: 740px) {
+  .robot-settings.detail { padding: 13px; }
+  .robot-settings .settings-switch { width: 44px; height: 32px; padding: 4px; border-radius: 20px; }
+  .robot-settings .settings-switch span { width: 24px; height: 24px; }
+  .robot-settings .robot-setting-row > .small-select select { min-height: 40px; font-size: 14px; }
+  .robot-settings-search input { font-size: 16px; }
+  .robot-settings-group-toggle { min-height: 60px; }
+  .robot-settings-actions .secondary-button { min-height: 40px; }
+}

@@ -23,6 +23,13 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, engineVe
   } }));
 }
 
+// Tests of individual settings explicitly open all available groups. The
+// dedicated group-navigation test below exercises the default compact view.
+async function expandRobotSettings(page: Page) {
+  const expand = page.getByRole('button', { name: 'Expand all settings', exact: true });
+  if (await expand.isVisible() && await expand.isEnabled()) await expand.click();
+}
+
 test('native shortcuts display the cloud sequence and refresh app-side edits without dispatching', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor] });
@@ -1421,6 +1428,7 @@ test('new robot settings show only reported switches and issue typed commands', 
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const drying = page.getByRole('switch', { name: 'Automatic pad drying' });
   await expect(drying).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByRole('switch', { name: 'Mop extension' })).toHaveAttribute('aria-checked', 'true');
@@ -1476,6 +1484,7 @@ for (const [kind, label] of extendedSettings) {
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('switch', { name: label, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'true');
     for (const [other, otherLabel] of extendedSettings) {
@@ -1491,6 +1500,7 @@ test('extended robot settings remain read-only while the robot is working', asyn
     deviceSettings: { ...Object.fromEntries(extendedSettings.map(([kind]) => [kind, false])), childLock: false } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   for (const [, label] of extendedSettings) {
     const control = page.getByRole('switch', { name: label, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'false');
@@ -1512,6 +1522,7 @@ test('mop extension frequency sends a semantic value only when supported and idl
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const frequency = page.getByRole('combobox', { name: 'Mop extension frequency' });
   await expect(frequency).toHaveValue('standard');
   await expect(frequency.locator('option')).toHaveCount(3);
@@ -1529,6 +1540,7 @@ for (const [name, partial, visible] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const frequency = page.getByRole('combobox', { name: 'Mop extension frequency' });
     if (visible) {
       await expect(frequency).toHaveValue('intelligent');
@@ -1548,6 +1560,7 @@ test('carpet sensitivity selects a semantic level when carpet boost is enabled',
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const control = page.getByRole('combobox', { name: 'Carpet detection sensitivity', exact: true });
   await expect(control).toHaveValue('medium');
   await expect(control.locator('option')).toHaveCount(3);
@@ -1570,6 +1583,7 @@ for (const [kind, label, dependencies] of [
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('switch', { name: label, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'false');
     await control.click();
@@ -1586,6 +1600,7 @@ for (const [name, partial, visible] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const controls = [page.getByRole('combobox', { name: 'Carpet detection sensitivity', exact: true }),
       page.getByRole('switch', { name: 'Smart mop washing', exact: true }),
       page.getByRole('switch', { name: 'Quiet pad drying', exact: true })];
@@ -1611,6 +1626,7 @@ for (const [kind, label] of [
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('switch', { name: label, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'false');
     await control.click();
@@ -1627,6 +1643,7 @@ for (const [name, partial, visible] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     for (const label of ['Clean carpets first', 'Side brush rotation on carpets']) {
       const control = page.getByRole('switch', { name: label, exact: true });
       if (visible) await expect(control).toBeDisabled();
@@ -1650,6 +1667,7 @@ for (const [kind, label] of [
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('switch', { name: label, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'false');
     await control.click();
@@ -1668,6 +1686,7 @@ test('carpet strategy sends a single semantic choice and locks mounting during r
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const strategy = page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true });
   await expect(strategy).toHaveValue('removeMop');
   await expect(strategy.locator('option')).toHaveCount(3);
@@ -1681,6 +1700,7 @@ test('carpet strategy does not offer pad removal with automatic mounting disable
   await mockBridge(page, { deviceSettings: { carpetStrategy: 'adaptive', autoMountMop: false } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const strategy = page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true });
   await expect(strategy).toHaveValue('adaptive');
   await expect(strategy.locator('option')).toHaveCount(2);
@@ -1697,6 +1717,7 @@ for (const [name, partial, visible] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     for (const control of [page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true }),
       page.getByRole('switch', { name: 'Automatic mop mounting', exact: true }),
       page.getByRole('switch', { name: 'Automatic detergent addition', exact: true })]) {
@@ -1721,6 +1742,7 @@ for (const [kind, label, settings, value] of [
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('combobox', { name: label, exact: true });
     await expect(control).toBeEnabled();
     await control.selectOption(value);
@@ -1737,6 +1759,7 @@ for (const [name, partial, busy] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const temperature = page.getByRole('combobox', { name: 'Mop wash water temperature', exact: true });
     if (busy) await expect(temperature).toBeDisabled();
     else await expect(temperature).toHaveCount(0);
@@ -1759,6 +1782,7 @@ for (const [kind, label, settings] of [
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('switch', { name: label, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'false');
     await control.click();
@@ -1775,6 +1799,7 @@ for (const [name, settings] of [
     await mockBridge(page, { deviceSettings: settings });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     await expect(page.getByRole('switch', { name: 'Hot water mop washing', exact: true })).toHaveCount(0);
     await expect(page.getByRole('switch', { name: 'Liquid avoidance', exact: true })).toHaveCount(0);
   });
@@ -1784,6 +1809,7 @@ test('liquid avoidance and legacy hot washing remain read-only during work', asy
     deviceSettings: { selfClean: true, hotWashing: true, stainAvoidance: true } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   for (const name of ['Hot water mop washing', 'Liquid avoidance']) {
     const control = page.getByRole('switch', { name, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'true');
@@ -1813,6 +1839,7 @@ for (const [key, label] of secondCleaningSettings) {
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('combobox', { name: label, exact: true });
     await expect(control).toHaveValue('deepMode');
     await expect(control.locator('option')).toHaveCount(3);
@@ -1839,6 +1866,7 @@ for (const [name, partial, visible] of [
     } }));
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     for (const [, label] of secondCleaningSettings) {
       const control = page.getByRole('combobox', { name: label, exact: true });
       if (visible) await expect(control).toBeDisabled();
@@ -1949,6 +1977,7 @@ test('legacy intensive washing sends a single typed setting from the regular was
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const control = page.getByRole('switch', { name: 'Extra-intensive mop washing', exact: true });
   await expect(control).toHaveAttribute('aria-checked', 'false');
   await expect(page.getByRole('combobox', { name: 'Station mop wash level', exact: true })).toBeVisible();
@@ -1965,6 +1994,7 @@ for (const [name, partial, hidden, busy] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('switch', { name: 'Extra-intensive mop washing', exact: true });
     if (hidden) await expect(control).toHaveCount(0);
     else if (busy) await expect(control).toBeDisabled();
@@ -1984,6 +2014,7 @@ test('locate robot sends one sound-only command and reports acknowledgement', as
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await page.getByRole('button', { name: 'Locate robot', exact: true }).click();
   await expect.poll(() => sent).toEqual([{ kind: 'locate' }]);
   await expect(page.getByText('The robot acknowledged the command', { exact: true })).toBeVisible();
@@ -1997,6 +2028,7 @@ for (const [name, partial, hidden] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const control = page.getByRole('button', { name: 'Locate robot', exact: true });
     if (hidden) await expect(control).toHaveCount(0);
     else await expect(control).toBeDisabled();
@@ -2015,6 +2047,7 @@ test('legacy mop swing sends exactly one semantic selection', async ({ page }) =
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const swing = page.getByRole('combobox', { name: 'Mop edge swing', exact: true });
   await expect(swing).toHaveValue('daily');
   await expect(swing.locator('option')).toHaveCount(4);
@@ -2031,6 +2064,7 @@ for (const [name, partial, visible] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const swing = page.getByRole('combobox', { name: 'Mop edge swing', exact: true });
     if (visible) await expect(swing).toBeDisabled();
     else await expect(swing).toHaveCount(0);
@@ -2041,6 +2075,7 @@ test('intensive carpet switch is hidden when carpet avoidance is selected', asyn
   await mockBridge(page, { deviceSettings: { intensiveCarpet: true, carpetStrategy: 'avoid' } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await expect(page.getByRole('switch', { name: 'Intensive carpet cleaning', exact: true })).toHaveCount(0);
 });
 
@@ -2057,6 +2092,7 @@ test('charging schedule saves one complete overnight window without intermediate
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const save = page.getByRole('button', { name: 'Save charging schedule', exact: true });
   const toggle = page.getByRole('switch', { name: 'Enable charging schedule', exact: true });
   await expect(save).toBeDisabled();
@@ -2074,6 +2110,7 @@ test('charging schedule rejects an empty enabled interval and discards stale dra
   await mockBridge(page, { deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const save = page.getByRole('button', { name: 'Save charging schedule', exact: true });
   const end = page.getByLabel('Charging end', { exact: true });
   await end.fill('22:00');
@@ -2097,6 +2134,7 @@ for (const [name, partial, visible] of [
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     const toggle = page.getByRole('switch', { name: 'Enable charging schedule' });
     if (!visible) await expect(toggle).toHaveCount(0);
     else {
@@ -2120,6 +2158,7 @@ test('daily DND task saves a complete window without leaking its source field', 
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await page.getByRole('switch', { name: 'Enable quiet hours', exact: true }).click();
   await page.getByLabel('Quiet hours start', { exact: true }).fill('23:30');
   await page.getByLabel('Quiet hours end', { exact: true }).fill('06:15');
@@ -2141,6 +2180,7 @@ test('existing quiet windows edit only the selected task and carry the current l
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const first = page.getByRole('group', { name: 'Quiet window 1', exact: true });
   const second = page.getByRole('group', { name: 'Quiet window 2', exact: true });
   await expect(first.getByText('Existing weekdays are preserved')).toBeVisible();
@@ -2160,6 +2200,7 @@ test('a changed quiet-window list resets stale drafts and coordination locks the
   await mockBridge(page, { deviceSettings: { dndTaskList: { revision, tasks: [task] } } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const group = page.getByRole('group', { name: 'Quiet window 1', exact: true });
   await group.getByLabel('Quiet hours start', { exact: true }).fill('23:30');
   await expect(group.getByRole('button', { name: 'Save quiet hours' })).toBeEnabled();
@@ -2183,6 +2224,7 @@ test('a fresh empty quiet-window list permits creation with an explicit revision
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await expect(page.getByText('No quiet windows are saved on the robot.')).toBeVisible();
   await page.getByRole('button', { name: 'New quiet window', exact: true }).click();
   const group = page.getByRole('group', { name: 'New quiet window' });
@@ -2209,6 +2251,7 @@ test('quiet-window deletion is explicit and a changed list invalidates the confi
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await page.getByRole('button', { name: 'Delete window 9', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Confirm deletion' })).toBeVisible();
   expect(sent).toEqual([]);
@@ -2233,6 +2276,7 @@ test('legacy DND saves one field explicitly and rejects an equal active interval
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const start = page.getByLabel('Quiet hours start', { exact: true });
   const save = page.getByRole('button', { name: 'Save start time', exact: true });
   await start.fill('08:00');
@@ -2249,6 +2293,7 @@ for (const source of ['legacy', 'task'] as const) {
     await mockBridge(page, { exclusionBusy: true, deviceSettings: { dndSchedule: { source, enabled: true, start: '22:00', end: '08:00' } } });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeDisabled();
     await expect(page.getByLabel('Quiet hours start', { exact: true })).toBeDisabled();
   });
@@ -2270,6 +2315,7 @@ for (const [field, label] of [
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
     await page.getByRole('switch', { name: label, exact: true }).click();
     await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: field, value: true } }]);
   });
@@ -2279,9 +2325,92 @@ test('quiet hours policies are hidden when the observed daily window is disabled
   await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' }, dndDisableAutoEmpty: true, dndDisableResumeCleaning: true, dndReduceVolume: true } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await expect(page.getByRole('switch', { name: 'Prevent emptying during quiet hours' })).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Prevent resuming during quiet hours' })).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Reduce volume during quiet hours' })).toHaveCount(0);
+});
+
+test('settings groups are capability-driven, searchable and keep the previous expansion state', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { volume: 55, childLock: false, carpetBoost: true,
+    autoDry: true, smartDrying: false, silentDrying: false, dryingTime: 3 } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Robot settings', exact: true });
+  const general = panel.getByRole('button', { name: 'General & safety', exact: true });
+  const carpets = panel.getByRole('button', { name: 'Carpets & pads', exact: true });
+  const drying = panel.getByRole('button', { name: 'Dock · pad drying', exact: true });
+  await expect(panel.locator('[data-settings-group]')).toHaveCount(3);
+  await expect(general).toHaveAttribute('aria-expanded', 'true');
+  await expect(carpets).toHaveAttribute('aria-expanded', 'false');
+  await expect(drying).toHaveAttribute('aria-expanded', 'false');
+  await carpets.focus();
+  await page.keyboard.press('Enter');
+  await expect(carpets).toHaveAttribute('aria-expanded', 'true');
+  const search = panel.getByRole('textbox', { name: 'Search robot settings' });
+  await search.fill('PAD drying duration');
+  await expect(drying).toHaveAttribute('aria-expanded', 'true');
+  await expect(general).not.toBeVisible();
+  await expect(carpets).not.toBeVisible();
+  await expect(panel.getByRole('combobox', { name: 'Pad drying duration' })).toHaveValue('3');
+  await expect(panel.getByRole('switch', { name: 'Automatic pad drying' })).toBeVisible();
+  await search.fill('nonexistent xyz');
+  await expect(panel.getByRole('status')).toHaveText('No matching groups. Try another word.');
+  await panel.getByRole('button', { name: 'Clear settings search' }).click();
+  await expect(search).toBeFocused();
+  await expect(general).toHaveAttribute('aria-expanded', 'true');
+  await expect(carpets).toHaveAttribute('aria-expanded', 'true');
+  await expect(drying).toHaveAttribute('aria-expanded', 'false');
+  await panel.getByRole('button', { name: 'Collapse all settings' }).click();
+  await expect(panel.locator('.robot-settings-group-body:visible')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Expand all settings' }).click();
+  await expect(panel.locator('.robot-settings-group-body:visible')).toHaveCount(3);
+  expect(sent).toEqual([]);
+});
+
+test('folding and filtering keep a quiet-window draft but a newer revision discards it', async ({ page }) => {
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const task = { id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 127 };
+  await mockBridge(page, { deviceSettings: { volume: 55, dndTaskList: { revision, tasks: [task], managementSupported: true } } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const quiet = page.getByRole('button', { name: 'Quiet hours & charging', exact: true });
+  await quiet.click();
+  const quietWindow = page.getByRole('group', { name: 'Quiet window 1', exact: true });
+  const start = quietWindow.getByLabel('Quiet hours start', { exact: true });
+  const save = quietWindow.getByRole('button', { name: 'Save quiet hours' });
+  await start.fill('23:30');
+  await quiet.click();
+  await expect(start).not.toBeVisible();
+  await quiet.click();
+  await expect(start).toHaveValue('23:30');
+  await expect(save).toBeEnabled();
+  const search = page.getByRole('textbox', { name: 'Search robot settings' });
+  await search.fill('voice volume');
+  await expect(start).not.toBeVisible();
+  await search.press('Escape');
+  await expect(start).toHaveValue('23:30');
+  await quiet.click();
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
+    ...emptySnapshot, device, connection: 'online', phase: 'docked',
+    deviceSettings: { volume: 55, dndTaskList: { revision: '12345678-1234-5678-9abc-123456789abd', tasks: [{ ...task, start: '21:30' }], managementSupported: true } },
+  });
+  await quiet.click();
+  await expect(start).toHaveValue('21:30');
+  await expect(save).toBeDisabled();
+  expect(sent).toEqual([]);
 });
 
 // A fully featured robot can report more controls than fit on any desktop.
@@ -2302,6 +2431,7 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
   await page.setViewportSize({ width: 1024, height: 600 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const workspace = page.locator('.content[data-page="settings"]');
   const volume = workspace.getByRole('slider', { name: /Voice volume/ });
   const last = workspace.getByRole('switch', { name: 'Reduce volume during quiet hours', exact: true });
@@ -2333,6 +2463,7 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
   // Switching away removes the desktop scroll constraint; reopening starts at the top.
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await expect(volume).toBeInViewport({ ratio: 1 });
   await expect.poll(() => workspace.evaluate(element => element.scrollTop)).toBe(0);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -2342,6 +2473,7 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await expect(volume).toBeInViewport({ ratio: 1 });
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 });
@@ -2361,6 +2493,7 @@ test('blocked schedules navigate directly to the command journal without changin
   await expect(journal.getByRole('heading')).toBeInViewport({ ratio: 1 });
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   await expect(page.getByRole('slider', { name: /Voice volume/ })).toBeInViewport({ ratio: 1 });
   await expect(journal).not.toBeFocused();
   await expect.poll(() => page.locator('.content[data-page="settings"]').evaluate(element => element.scrollTop)).toBe(0);
@@ -2446,6 +2579,7 @@ test('manual drying duration sends a single setting and wash frequency is read-o
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
   const control = page.getByRole('combobox', { name: 'Pad drying duration', exact: true });
   await expect(control).toBeEnabled();
   await expect(control.locator('option')).toHaveCount(3);
