@@ -1623,6 +1623,44 @@ for (const [name, partial, visible] of [
   });
 }
 
+for (const [kind, label, settings, value] of [
+  ['waterTemperature', 'Mop wash water temperature', { selfClean: true, smartMopWashing: false, waterTemperature: 'warm' }, 'hot'],
+  ['mopWashLevel', 'Station mop wash level', { selfClean: true, mopWashLevel: 'daily' }, 'deep'],
+] as const) {
+  test(`${kind} sends only the selected station setting`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: settings });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('combobox', { name: label, exact: true });
+    await expect(control).toBeEnabled();
+    await control.selectOption(value);
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value } }]);
+  });
+}
+
+for (const [name, partial, busy] of [
+  ['smart washing enabled', { deviceSettings: { selfClean: true, smartMopWashing: true, waterTemperature: 'warm', mopWashLevel: 'daily' } }, false],
+  ['station busy', { phase: 'stationBusy', workActive: true, deviceSettings: { selfClean: true, smartMopWashing: false, waterTemperature: 'warm' } }, true],
+  ['no wash capability', { deviceSettings: { selfClean: false, waterTemperature: 'warm', mopWashLevel: 'daily' } }, false],
+] as const) {
+  test(`station wash selectors respect ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const temperature = page.getByRole('combobox', { name: 'Mop wash water temperature', exact: true });
+    if (busy) await expect(temperature).toBeDisabled();
+    else await expect(temperature).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Station mop wash level', exact: true })).toHaveCount(0);
+  });
+}
+
 const secondCleaningSettings = [
   ['autoRecleaning', 'Automatic recleaning'],
   ['autoRewashing', 'Automatic mop rewashing'],

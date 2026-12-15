@@ -681,7 +681,7 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         }
         commands::Request::CleanGeniusMode { .. } => vec![commands::GENIUS_MODE, commands::ROUTE],
         commands::Request::Route { .. } => vec![commands::MODE, commands::ROUTE, commands::WETNESS],
-        commands::Request::Setting { setting } => setting.read_properties(),
+        commands::Request::Setting { setting } => setting.refresh_properties(),
         commands::Request::ResetConsumable { id } => {
             dreame_model::codec::consumables::Consumable::from_siid(*id)
                 .map_or_else(Vec::new, |part| vec![part.percent_prop(), part.time_prop()])

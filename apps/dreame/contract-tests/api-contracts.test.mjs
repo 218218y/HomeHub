@@ -40,6 +40,16 @@ test('new auto-switch settings retain false and null and reject invalid types', 
     rejects(d.decodeSnapshot, [1, 0, 'true', {}].map(value => ({ ...snapshot, deviceSettings: { [key]: value } })));
   }
 });
+test('station wash selectors accept only semantic levels and preserve absent and null values', () => {
+  for (const [key, choices] of [['waterTemperature', ['normal', 'mild', 'warm', 'hot']], ['mopWashLevel', ['waterSaving', 'daily', 'deep']]]) {
+    assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
+    for (const value of [...choices, null]) {
+      const input = { ...snapshot, deviceSettings: { [key]: value } };
+      assert.deepEqual(d.decodeSnapshot(input).deviceSettings, input.deviceSettings);
+    }
+    rejects(d.decodeSnapshot, [0, 1, 4, true, 'max', 'unknown', {}].map(value => ({ ...snapshot, deviceSettings: { [key]: value } })));
+  }
+});
 test('carpet strategy accepts only the three supported semantic values', () => {
   assert.equal(d.decodeSnapshot(snapshot).deviceSettings.carpetStrategy, undefined);
   for (const value of ['avoid', 'adaptive', 'removeMop', null]) {

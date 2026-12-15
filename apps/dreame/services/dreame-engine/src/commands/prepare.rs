@@ -119,6 +119,7 @@ pub(super) async fn prepare(
     // Repeat-cleaning configuration requires an identified saved map, not a
     // temporary or ambiguous floor. Read it before the final activity check.
     if let Setting { setting } = request {
+        setting.validate_robot(robot)?;
         if setting.requires_saved_map() {
             let floors = maps::read_floors(robot).await?;
             anyhow::ensure!(floors.current.is_some() && floors.navigation.is_some(), "saved map unavailable");

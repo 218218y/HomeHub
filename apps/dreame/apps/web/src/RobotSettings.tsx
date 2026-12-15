@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
-import { carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
+import { waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const switches = [
@@ -34,6 +34,8 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
 }) {
   const [volumeDraft, setVolumeDraft] = useState<number>();
   const rows = switches.filter(([key]) => settings?.[key] != null && (key !== 'smartMopWashing' || settings?.selfClean === true));
+  const temperature = settings?.selfClean === true && settings.smartMopWashing === false ? settings.waterTemperature : undefined;
+  const washLevel = settings?.selfClean === true && settings.smartMopWashing == null ? settings.mopWashLevel : undefined;
   const strategy = settings?.carpetStrategy;
   const mountingLocked = strategy === 'removeMop';
   const sensitivity = settings?.carpetBoost === true ? settings.carpetSensitivity : undefined;
@@ -82,6 +84,28 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
             <span/>
           </button>
         </div>
+        {key === 'smartMopWashing' && temperature != null && <div className="robot-setting-row">
+          <span className="small-icon"><Waves size={17}/></span>
+          <label htmlFor="wash-temperature"><strong>{t('waterTemperature')}</strong><small>{t('waterTemperatureHint')}</small></label>
+          <span className="small-select"><select id="wash-temperature" value={temperature} aria-label={t('waterTemperature')} disabled={disabled || !idle}
+            onChange={event => {
+              const value = waterTemperatures.find(option => option === event.target.value);
+              if (value && value !== temperature) void save({ kind: 'waterTemperature', value });
+            }}>
+            {waterTemperatures.map(value => <option key={value} value={value}>{t(value === 'normal' ? 'washTemperatureNormal' : value === 'mild' ? 'washTemperatureMild' : value === 'warm' ? 'washTemperatureWarm' : 'washTemperatureHot')}</option>)}
+          </select><ChevronDown size={12}/></span>
+        </div>}
+        {key === 'selfClean' && washLevel != null && <div className="robot-setting-row">
+          <span className="small-icon"><Waves size={17}/></span>
+          <label htmlFor="mop-wash-level"><strong>{t('mopWashLevel')}</strong><small>{t('mopWashLevelHint')}</small></label>
+          <span className="small-select"><select id="mop-wash-level" value={washLevel} aria-label={t('mopWashLevel')} disabled={disabled || !idle}
+            onChange={event => {
+              const value = mopWashLevels.find(option => option === event.target.value);
+              if (value && value !== washLevel) void save({ kind: 'mopWashLevel', value });
+            }}>
+            {mopWashLevels.map(value => <option key={value} value={value}>{t(value === 'waterSaving' ? 'mopWashWaterSaving' : value === 'daily' ? 'mopWashDaily' : 'mopWashDeep')}</option>)}
+          </select><ChevronDown size={12}/></span>
+        </div>}
         {key === 'autoMountMop' && mountingLocked && <p className="info-copy">{t('autoMountMopLocked')}</p>}
         {key === 'carpetBoost' && sensitivity != null && <div className="robot-setting-row">
           <span className="small-icon"><SlidersHorizontal size={17}/></span>
@@ -118,6 +142,6 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
       </select><ChevronDown size={12}/></span>
     </div>)}
     {secondCleaningRows.length > 0 && !savedMapReady && <p className="info-copy">{t('secondCleaningMapRequired')}</p>}
-    {!idle && (frequency != null || sensitivity != null || strategy != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
+    {!idle && (temperature != null || washLevel != null || frequency != null || sensitivity != null || strategy != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
   </section>;
 }

@@ -21,6 +21,8 @@ pub enum DeviceSetting {
     SelfClean { value: bool },
     SmartMopWashing { value: bool },
     SilentDrying { value: bool },
+    WaterTemperature { value: WaterTemperature },
+    MopWashLevel { value: MopWashLevel },
     AutoEmptyFrequency { value: u8 },
     AutoDry { value: bool },
     MopExtend { value: bool },
@@ -177,7 +179,80 @@ pub(crate) const ADVANCED_CARPET_SETTINGS: &[PropId] = &[CLEAN_CARPETS_FIRST, SI
 const SELF_CLEAN: PropId = PropId::new(4, 34);
 const SMART_MOP_WASHING: PropId = PropId::new(28, 22);
 const SILENT_DRYING: PropId = PropId::new(28, 27);
-pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[SMART_MOP_WASHING, SILENT_DRYING];
+const WATER_TEMPERATURE: PropId = PropId::new(28, 8);
+const MOP_WASH_LEVEL: PropId = PropId::new(4, 46);
+pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[SMART_MOP_WASHING, SILENT_DRYING, WATER_TEMPERATURE];
+
+// The optional fifth temperature is model-specific. Do not offer or replace
+// it until the firmware's supported values are known, not just its current value.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum WaterTemperature { Normal, Mild, Warm, Hot }
+
+impl WaterTemperature {
+    fn from_code(code: i64) -> Option<Self> {
+        match code { 0 => Some(Self::Normal), 1 => Some(Self::Mild), 2 => Some(Self::Warm),
+            3 => Some(Self::Hot), _ => None }
+    }
+    fn code(self) -> i64 {
+        match self { Self::Normal => 0, Self::Mild => 1, Self::Warm => 2, Self::Hot => 3 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MopWashLevel { WaterSaving, Daily, Deep }
+
+impl MopWashLevel {
+    fn from_code(code: i64) -> Option<Self> {
+        match code { 0 => Some(Self::WaterSaving), 1 => Some(Self::Daily), 2 => Some(Self::Deep), _ => None }
+    }
+    fn code(self) -> i64 {
+        match self { Self::WaterSaving => 0, Self::Daily => 1, Self::Deep => 2 }
+    }
+}
+
+fn water_temperature(status: &Status) -> Option<WaterTemperature> {
+    if reported_switch(status, SELF_CLEAN) != Some(true)
+        || reported_switch(status, SMART_MOP_WASHING) != Some(false) {
+        return None;
+    }
+    match status.raw.get(&WATER_TEMPERATURE)? {
+        RawValue::Int(code) => WaterTemperature::from_code(*code),
+        _ => None,
+    }
+}
+
+fn legacy_station_supported(robot: &dreame::Robot) -> bool {
+    // A failed optional read must not resurrect a legacy selector on a known
+    // smart station. Discovery/cache presence and known model flags veto it.
+    robot.capabilities().is_some_and(|caps| {
+        !caps.has_flag("SMART_MOP_WASHING")
+            && !caps.present(SMART_MOP_WASHING)
+            && !caps.present(WATER_TEMPERATURE)
+            && caps.present(MOP_WASH_LEVEL)
+    })
+}
+
+fn mop_wash_level(status: &Status) -> Option<MopWashLevel> {
+    // The legacy wash level is distinct from smart station washing. A model
+    // reporting either new property must use its own settings. Never implicitly
+    // turn off SuperWash (the upstream legacy setter sometimes does so).
+    if reported_switch(status, SELF_CLEAN) != Some(true)
+        || status.raw.contains_key(&SMART_MOP_WASHING)
+        || status.raw.contains_key(&WATER_TEMPERATURE) {
+        return None;
+    }
+    let settings = status.settings.as_ref()?;
+    if settings.other.contains_key(keys::SUPER_WASH)
+        || settings.get(keys::SUPER_WASH).is_some_and(|code| code != 0) {
+        return None;
+    }
+    match status.raw.get(&MOP_WASH_LEVEL)? {
+        RawValue::Int(code) => MopWashLevel::from_code(*code),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -253,6 +328,8 @@ fn direct_switch(status: &Status, id: PropId) -> Option<bool> {
 enum SettingTarget {
     Property(Setting),
     DirectSwitch(PropId, bool),
+    WaterTemperature(WaterTemperature),
+    MopWashLevel(MopWashLevel),
     CarpetStrategy(CarpetStrategy),
     AutoSwitch(&'static str, bool),
     MopExtendFrequency(MopExtendFrequency),
@@ -304,6 +381,8 @@ impl DeviceSetting {
             Self::SelfClean { value } => Property(Setting::SelfClean(value)),
             Self::SmartMopWashing { value } => SettingTarget::DirectSwitch(SMART_MOP_WASHING, value),
             Self::SilentDrying { value } => SettingTarget::DirectSwitch(SILENT_DRYING, value),
+            Self::WaterTemperature { value } => SettingTarget::WaterTemperature(value),
+            Self::MopWashLevel { value } => SettingTarget::MopWashLevel(value),
             Self::AutoEmptyFrequency { value } => Property(Setting::AutoEmptyFrequency(value)),
             Self::AutoDry { value } => AutoSwitch(AUTO_DRY, value),
             Self::MopExtend { value } => AutoSwitch(MOP_EXTEND, value),
@@ -338,7 +417,8 @@ impl DeviceSetting {
                     .ok_or_else(|| anyhow::anyhow!("second cleaning setting unavailable"))?;
                 Some((key, code))
             }
-            SettingTarget::Property(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_) => None,
+            SettingTarget::Property(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_)
+            | SettingTarget::WaterTemperature(_) | SettingTarget::MopWashLevel(_) => None,
         })
     }
 
@@ -351,6 +431,8 @@ impl DeviceSetting {
             SettingTarget::Property(setting) => setting.properties()[0],
             SettingTarget::DirectSwitch(id, _) => id,
             SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
+            SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
+            SettingTarget::MopWashLevel(_) => MOP_WASH_LEVEL,
             SettingTarget::AutoSwitch(..) | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
         }
     }
@@ -359,12 +441,31 @@ impl DeviceSetting {
         match self {
             Self::CarpetSensitivity { .. } => vec![CARPET_SENSITIVITY, CARPET_BOOST, CARPET_RECOGNITION],
             Self::SmartMopWashing { .. } => vec![SMART_MOP_WASHING, SELF_CLEAN],
+            Self::WaterTemperature { .. } => vec![WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
+            Self::MopWashLevel { .. } => vec![MOP_WASH_LEVEL, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE, crate::commands::ROUTE],
             Self::CleanCarpetsFirst { .. } | Self::SideBrushCarpetRotate { .. } =>
                 vec![self.property(), CARPET_RECOGNITION, CARPET_CLEANING],
             Self::CarpetStrategy { .. } => vec![CARPET_CLEANING, CARPET_RECOGNITION, AUTO_MOUNT_MOP],
             Self::AutoMountMop { .. } => vec![AUTO_MOUNT_MOP, CARPET_RECOGNITION, CARPET_CLEANING],
             _ => vec![self.property()],
         }
+    }
+
+    pub fn refresh_properties(&self) -> Vec<PropId> {
+        if matches!(self, Self::SmartMopWashing { .. }) {
+            // Keep the existing pre-write request small; the manual selector
+            // should use a fresh temperature after the smart mode changes.
+            vec![SMART_MOP_WASHING, SELF_CLEAN, WATER_TEMPERATURE]
+        } else {
+            self.read_properties()
+        }
+    }
+
+    pub fn validate_robot(&self, robot: &dreame::Robot) -> anyhow::Result<()> {
+        if matches!(self, Self::MopWashLevel { .. }) {
+            anyhow::ensure!(legacy_station_supported(robot), "legacy station capability unavailable");
+        }
+        Ok(())
     }
 
     pub fn can_set_while_busy(&self) -> bool {
@@ -376,6 +477,14 @@ impl DeviceSetting {
             return Ok(Command::write(crate::commands::ROUTE, AutoSwitchSettings::encode_single(key, code)));
         }
         let upstream = match self.target() {
+            SettingTarget::WaterTemperature(value) => {
+                anyhow::ensure!(water_temperature(status).is_some(), "manual water temperature unavailable");
+                return Ok(Command::write(WATER_TEMPERATURE, RawValue::Int(value.code())));
+            }
+            SettingTarget::MopWashLevel(value) => {
+                anyhow::ensure!(mop_wash_level(status).is_some(), "legacy mop wash level unavailable");
+                return Ok(Command::write(MOP_WASH_LEVEL, RawValue::Int(value.code())));
+            }
             SettingTarget::CarpetStrategy(value) => {
                 anyhow::ensure!(carpet_strategy(status).is_some(), "carpet strategy unavailable");
                 anyhow::ensure!(value != CarpetStrategy::RemoveMop || auto_mount_mop(status) == Some(true),
@@ -420,7 +529,15 @@ impl DeviceSetting {
     }
 }
 
-pub fn values(status: &Status) -> Value {
+pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
+    let mut settings = values(status);
+    if !legacy_station_supported(robot) {
+        settings["mopWashLevel"] = Value::Null;
+    }
+    settings
+}
+
+fn values(status: &Status) -> Value {
     let reported_bool = |siid, piid| {
         status
             .raw
@@ -447,6 +564,8 @@ pub fn values(status: &Status) -> Value {
         "selfClean": reported_bool(4, 34),
         "smartMopWashing": direct_switch(status, SMART_MOP_WASHING),
         "silentDrying": direct_switch(status, SILENT_DRYING),
+        "waterTemperature": water_temperature(status),
+        "mopWashLevel": mop_wash_level(status),
         "autoDry": auto_switch_value(status, AUTO_DRY),
         "mopExtend": auto_switch_value(status, MOP_EXTEND),
         "sideReach": auto_switch_value(status, SIDE_REACH),
@@ -467,6 +586,57 @@ pub fn values(status: &Status) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_water_temperature_requires_reported_manual_washing_and_known_codes() {
+        for (name, code) in [("normal", 0), ("mild", 1), ("warm", 2), ("hot", 3)] {
+            let request: DeviceSetting = serde_json::from_value(json!({"kind":"waterTemperature", "value":name})).unwrap();
+            assert_eq!(request.read_properties(), vec![WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING]);
+            assert!(!request.can_set_while_busy());
+            let mut s = Status::default();
+            s.update(WATER_TEMPERATURE, &RawValue::Int(code));
+            assert!(request.command(&s).is_err());
+            s.update(SELF_CLEAN, &RawValue::Int(1));
+            assert!(request.command(&s).is_err());
+            s.update(SMART_MOP_WASHING, &RawValue::Int(1));
+            assert!(request.command(&s).is_err());
+            s.update(SMART_MOP_WASHING, &RawValue::Int(0));
+            assert_eq!(values(&s)["waterTemperature"], json!(name));
+            assert_eq!(request.command(&s).unwrap(), Command::write(WATER_TEMPERATURE, RawValue::Int(code)));
+            for invalid in [RawValue::Int(-1), RawValue::Int(4), RawValue::Int(5), RawValue::Bool(true)] {
+                s.update(WATER_TEMPERATURE, &invalid);
+                assert!(values(&s)["waterTemperature"].is_null());
+                assert!(request.command(&s).is_err());
+            }
+        }
+        for invalid in [json!(4), json!("max"), json!(true), json!(null)] {
+            assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"waterTemperature","value":invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn legacy_mop_wash_level_never_overrides_smart_or_ultra_washing() {
+        for (name, code) in [("waterSaving", 0), ("daily", 1), ("deep", 2)] {
+            let request: DeviceSetting = serde_json::from_value(json!({"kind":"mopWashLevel","value":name})).unwrap();
+            assert_eq!(request.read_properties(), vec![MOP_WASH_LEVEL, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE, crate::commands::ROUTE]);
+            assert!(!request.can_set_while_busy());
+            let mut s = Status::default();
+            s.update(MOP_WASH_LEVEL, &RawValue::Int(code));
+            s.update(SELF_CLEAN, &RawValue::Int(1));
+            assert!(request.command(&s).is_err());
+            s.update(crate::commands::ROUTE, &RawValue::Str(r#"[{"k":"SuperWash","v":1}]"#.into()));
+            assert!(request.command(&s).is_err());
+            s.update(crate::commands::ROUTE, &RawValue::Str(r#"[{"k":"SuperWash","v":0}]"#.into()));
+            assert_eq!(values(&s)["mopWashLevel"], json!(name));
+            assert_eq!(request.command(&s).unwrap(), Command::write(MOP_WASH_LEVEL, RawValue::Int(code)));
+            s.update(MOP_WASH_LEVEL, &RawValue::Int(3));
+            assert!(request.command(&s).is_err());
+            s.update(MOP_WASH_LEVEL, &RawValue::Int(code));
+            s.update(SMART_MOP_WASHING, &RawValue::Int(0));
+            assert!(values(&s)["mopWashLevel"].is_null());
+            assert!(request.command(&s).is_err());
+        }
+    }
 
     #[test]
     fn auto_switch_settings_require_a_reported_boolean_and_write_only_one_key() {

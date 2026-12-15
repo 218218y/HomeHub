@@ -629,7 +629,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             SelfWashBaseStatus::CleanAddWater => "stationRinsing",
             _ => "stationReturning",
         }) },
-        "supplies": station_supplies(s), "deviceSettings": device_settings::values(s),
+        "supplies": station_supplies(s), "deviceSettings": device_settings::values_for_robot(robot, s),
         "cleanGenius": genius(s).filter(|_| s.ctx.self_wash_base).map(|code| json!({
             "level": genius_key(code),
             "mode": genius_mode(s).map(|value| if value == 2 { "both" } else { "sweepThenMop" })
