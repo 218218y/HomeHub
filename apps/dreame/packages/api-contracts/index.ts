@@ -82,15 +82,17 @@ export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'cus
   | 'collisionAvoidance' | 'floorDirection' | 'intensiveCarpet'
   | 'gapCleaning' | 'mopUnderFurniture' | 'smartDrying'
   | 'fillLight' | 'petFocusedCleaning' | 'smartMopWashing' | 'silentDrying'
-  | 'cleanCarpetsFirst' | 'sideBrushCarpetRotate';
+  | 'cleanCarpetsFirst' | 'sideBrushCarpetRotate' | 'autoMountMop' | 'autoAddDetergent';
+export const carpetStrategies = ['avoid', 'adaptive', 'removeMop'] as const;
+export type CarpetStrategy = typeof carpetStrategies[number];
 export const carpetSensitivityLevels = ['low', 'medium', 'high'] as const;
 export type CarpetSensitivityLevel = typeof carpetSensitivityLevels[number];
 export const mopExtendFrequencies = ['standard', 'intelligent', 'high'] as const;
 export type MopExtendFrequency = typeof mopExtendFrequencies[number];
 export const secondCleaningModes = ['off', 'deepMode', 'allModes'] as const;
 export type SecondCleaningMode = typeof secondCleaningModes[number];
-export type DeviceSettings = { carpetSensitivity?: CarpetSensitivityLevel | null; autoRecleaning?: SecondCleaningMode | null; autoRewashing?: SecondCleaningMode | null; volume?: number | null; mopExtendFrequency?: MopExtendFrequency | null } & Partial<Record<DeviceSwitch, boolean | null>>;
-export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean } | { kind: 'carpetSensitivity'; value: CarpetSensitivityLevel } | { kind: 'mopExtendFrequency'; value: MopExtendFrequency } | { kind: 'autoRecleaning' | 'autoRewashing'; value: SecondCleaningMode };
+export type DeviceSettings = { carpetStrategy?: CarpetStrategy | null; carpetSensitivity?: CarpetSensitivityLevel | null; autoRecleaning?: SecondCleaningMode | null; autoRewashing?: SecondCleaningMode | null; volume?: number | null; mopExtendFrequency?: MopExtendFrequency | null } & Partial<Record<DeviceSwitch, boolean | null>>;
+export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean } | { kind: 'carpetStrategy'; value: CarpetStrategy } | { kind: 'carpetSensitivity'; value: CarpetSensitivityLevel } | { kind: 'mopExtendFrequency'; value: MopExtendFrequency } | { kind: 'autoRecleaning' | 'autoRewashing'; value: SecondCleaningMode };
 export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };
 export type RestrictionKind = 'noGo' | 'noMop' | 'wall';
 export type MapEdit =

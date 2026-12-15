@@ -1552,6 +1552,77 @@ for (const [name, partial, visible] of [
   });
 }
 
+for (const [kind, label] of [
+  ['autoMountMop', 'Automatic mop mounting'],
+  ['autoAddDetergent', 'Automatic detergent addition'],
+] as const) {
+  test(`${label} sends a single boolean setting`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: { carpetStrategy: 'adaptive', [kind]: false } });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('switch', { name: label, exact: true });
+    await expect(control).toHaveAttribute('aria-checked', 'false');
+    await control.click();
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value: true } }]);
+  });
+}
+
+test('carpet strategy sends a single semantic choice and locks mounting during removal', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { carpetStrategy: 'removeMop', autoMountMop: true } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const strategy = page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true });
+  await expect(strategy).toHaveValue('removeMop');
+  await expect(strategy.locator('option')).toHaveCount(3);
+  await expect(page.getByRole('switch', { name: 'Automatic mop mounting', exact: true })).toBeDisabled();
+  await expect(page.getByText('Choose a carpet strategy that does not remove pads before disabling automatic mounting.')).toBeVisible();
+  await strategy.selectOption('adaptive');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'carpetStrategy', value: 'adaptive' } }]);
+});
+
+test('carpet strategy does not offer pad removal with automatic mounting disabled', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { carpetStrategy: 'adaptive', autoMountMop: false } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const strategy = page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true });
+  await expect(strategy).toHaveValue('adaptive');
+  await expect(strategy.locator('option')).toHaveCount(2);
+  await expect(strategy.locator('option[value="removeMop"]')).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: 'Automatic mop mounting', exact: true })).toBeEnabled();
+});
+
+for (const [name, partial, visible] of [
+  ['unreported settings', { deviceSettings: { carpetStrategy: null, autoMountMop: null, autoAddDetergent: null } }, false],
+  ['busy robot', { phase: 'cleaning', workActive: true, canCancel: true,
+    deviceSettings: { carpetStrategy: 'adaptive', autoMountMop: true, autoAddDetergent: true } }, true],
+] as const) {
+  test(`carpet and detergent settings respect ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    for (const control of [page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true }),
+      page.getByRole('switch', { name: 'Automatic mop mounting', exact: true }),
+      page.getByRole('switch', { name: 'Automatic detergent addition', exact: true })]) {
+      if (visible) await expect(control).toBeDisabled();
+      else await expect(control).toHaveCount(0);
+    }
+  });
+}
+
 const secondCleaningSettings = [
   ['autoRecleaning', 'Automatic recleaning'],
   ['autoRewashing', 'Automatic mop rewashing'],

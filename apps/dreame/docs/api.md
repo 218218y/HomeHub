@@ -141,3 +141,12 @@
 פקודה לדוגמה: `{"kind":"setting","setting":{"kind":"cleanCarpetsFirst","value":true}}`. המנוע קורא מחדש את הפעילות, המאפיין המבוקש ושני תנאי התלות. אין הפסקת ניקיון אוטומטית לשם שינוי ההגדרה. הכתיבה למאפיין יחיד נשמרת בטיפוס המספרי/בוליאני שנקרא, והאימות משתמש במנגנון הקריאה החוזרת הקיים. מאפייני 28:2 ו־28:29 נקראים בטלמטריה אופציונלית נפרדת עם timeout של שלוש שניות, אינם מתקבלים ממטמון הענן לבדו, ונקראים מחדש יחד עם התלויות לאחר פקודה.
 
 מקורות: [פרופיל הספרייה הנעולה](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/profile/table.rs), [תנאי זמינות ומיפוי Tasshack](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [הוראות יצרן לסיבוב מברשת ב־X40](https://support.dreametech.com/hc/en-us/articles/12948851868559-How-to-Enable-the-Side-Brush-Rotation-on-Carpet-for-X40-Ultra). אין שינוי במסד הנתונים או במפות ובקיצורים.
+
+### אסטרטגיית שטיחים וחיבור מגבים (L20/X40 וקושחות תואמות)
+
+- `deviceSettings.carpetStrategy`: `avoid` (4:36=1), `adaptive` (2), `removeMop` (3); `null` אם לא ניתן לזהות אסטרטגיה בטוחה.
+- `deviceSettings.autoMountMop`: מצב 4:45. נדרש זיהוי שטיחים פעיל (4:33), ערך חיבור מגבים מדווח ואסטרטגיה נתמכת. `removeMop` אפשרי רק כאשר 4:45 פעיל. לא מכבים את 4:45 כאשר 4:36=3; בוחרים תחילה אסטרטגיה אחרת.
+- `deviceSettings.autoAddDetergent`: 4:37, ערכי 0/1 שלמים בלבד. ערך 2 מציין אי־זמינות וערך 3 אינו נכתב באמצעות המתג הבינארי.
+- פקודות: `{"kind":"setting","setting":{"kind":"carpetStrategy","value":"adaptive"}}`, או `autoMountMop` / `autoAddDetergent` עם ערך בוליאני.
+- ההגדרות מבוססות על הקריאה הקיימת של שירות 4. לפני כתיבה נקראים מחדש מאפיין המטרה והתלויות, ונדרש מצב פנוי. כל בקשה כותבת מאפיין אחד ומאמתת אותו בקריאה חוזרת. אין שינוי מרומז של זיהוי שטיחים או חיבור מגבים. קודים 4–7 ומצבים לא מזוהים אינם חלק מבורר זה.
+- מקורות: [פרופיל Dreame Control הנעול](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/profile/table.rs), [Tasshack types](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [Tasshack device](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/device.py), [הנחיות Dreame להוספת חומר ניקוי ב-X40](https://support.dreametech.com/hc/en-us/articles/12948750105871-How-to-Resolve-the-Issue-of-No-Automatic-Distribution-of-Detergent-on-X40-Ultra-X30-Ultra-or-L10s-Pro-Ultra).

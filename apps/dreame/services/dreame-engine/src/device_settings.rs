@@ -12,6 +12,9 @@ pub enum DeviceSetting {
     CarpetBoost { value: bool },
     CleanCarpetsFirst { value: bool },
     SideBrushCarpetRotate { value: bool },
+    CarpetStrategy { value: CarpetStrategy },
+    AutoMountMop { value: bool },
+    AutoAddDetergent { value: bool },
     CarpetSensitivity { value: CarpetSensitivityLevel },
     ResumeCleaning { value: bool },
     CustomizedCleaning { value: bool },
@@ -118,6 +121,56 @@ const CARPET_BOOST: PropId = PropId::new(4, 12);
 const CARPET_SENSITIVITY: PropId = PropId::new(4, 28);
 const CARPET_RECOGNITION: PropId = PropId::new(4, 33);
 const CARPET_CLEANING: PropId = PropId::new(4, 36);
+const AUTO_ADD_DETERGENT: PropId = PropId::new(4, 37);
+const AUTO_MOUNT_MOP: PropId = PropId::new(4, 45);
+
+// Only the three strategies shared by the mop-unmounting family are exposed.
+// Other codes have different capability requirements and are not guessed.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CarpetStrategy {
+    Avoid,
+    Adaptive,
+    RemoveMop,
+}
+
+impl CarpetStrategy {
+    fn code(self) -> i64 {
+        match self {
+            Self::Avoid => 1,
+            Self::Adaptive => 2,
+            Self::RemoveMop => 3,
+        }
+    }
+}
+
+fn carpet_strategy(status: &Status) -> Option<CarpetStrategy> {
+    if reported_switch(status, CARPET_RECOGNITION) != Some(true) {
+        return None;
+    }
+    let auto_mount = reported_switch(status, AUTO_MOUNT_MOP)?;
+    match status.raw.get(&CARPET_CLEANING)? {
+        RawValue::Int(1) => Some(CarpetStrategy::Avoid),
+        RawValue::Int(2) => Some(CarpetStrategy::Adaptive),
+        RawValue::Int(3) if auto_mount => Some(CarpetStrategy::RemoveMop),
+        _ => None,
+    }
+}
+
+fn auto_mount_mop(status: &Status) -> Option<bool> {
+    carpet_strategy(status)?;
+    reported_switch(status, AUTO_MOUNT_MOP)
+}
+
+fn auto_add_detergent(status: &Status) -> Option<bool> {
+    // 2 means unavailable; 3 has extended semantics. Do not overwrite it
+    // with the legacy binary setting. The property is integer-valued.
+    match status.raw.get(&AUTO_ADD_DETERGENT)? {
+        RawValue::Int(0) => Some(false),
+        RawValue::Int(1) => Some(true),
+        _ => None,
+    }
+}
 const CLEAN_CARPETS_FIRST: PropId = PropId::new(28, 2);
 const SIDE_BRUSH_CARPET_ROTATE: PropId = PropId::new(28, 29);
 pub(crate) const ADVANCED_CARPET_SETTINGS: &[PropId] = &[CLEAN_CARPETS_FIRST, SIDE_BRUSH_CARPET_ROTATE];
@@ -184,6 +237,12 @@ fn direct_switch(status: &Status, id: PropId) -> Option<bool> {
             return None;
         }
     }
+    if id == AUTO_MOUNT_MOP {
+        return auto_mount_mop(status);
+    }
+    if id == AUTO_ADD_DETERGENT {
+        return auto_add_detergent(status);
+    }
     if id == SMART_MOP_WASHING && reported_switch(status, SELF_CLEAN) != Some(true) {
         return None;
     }
@@ -194,6 +253,7 @@ fn direct_switch(status: &Status, id: PropId) -> Option<bool> {
 enum SettingTarget {
     Property(Setting),
     DirectSwitch(PropId, bool),
+    CarpetStrategy(CarpetStrategy),
     AutoSwitch(&'static str, bool),
     MopExtendFrequency(MopExtendFrequency),
     SecondCleaning(&'static str, SecondCleaning),
@@ -235,6 +295,9 @@ impl DeviceSetting {
             Self::CarpetBoost { value } => Property(Setting::CarpetBoost(value)),
             Self::CleanCarpetsFirst { value } => SettingTarget::DirectSwitch(CLEAN_CARPETS_FIRST, value),
             Self::SideBrushCarpetRotate { value } => SettingTarget::DirectSwitch(SIDE_BRUSH_CARPET_ROTATE, value),
+            Self::CarpetStrategy { value } => SettingTarget::CarpetStrategy(value),
+            Self::AutoMountMop { value } => SettingTarget::DirectSwitch(AUTO_MOUNT_MOP, value),
+            Self::AutoAddDetergent { value } => SettingTarget::DirectSwitch(AUTO_ADD_DETERGENT, value),
             Self::CarpetSensitivity { value } => Property(Setting::CarpetSensitivity(value.upstream())),
             Self::ResumeCleaning { value } => Property(Setting::ResumeCleaning(value)),
             Self::CustomizedCleaning { value } => Property(Setting::CustomizedCleaning(value)),
@@ -275,7 +338,7 @@ impl DeviceSetting {
                     .ok_or_else(|| anyhow::anyhow!("second cleaning setting unavailable"))?;
                 Some((key, code))
             }
-            SettingTarget::Property(_) | SettingTarget::DirectSwitch(..) => None,
+            SettingTarget::Property(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_) => None,
         })
     }
 
@@ -287,6 +350,7 @@ impl DeviceSetting {
         match self.target() {
             SettingTarget::Property(setting) => setting.properties()[0],
             SettingTarget::DirectSwitch(id, _) => id,
+            SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
             SettingTarget::AutoSwitch(..) | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
         }
     }
@@ -297,6 +361,8 @@ impl DeviceSetting {
             Self::SmartMopWashing { .. } => vec![SMART_MOP_WASHING, SELF_CLEAN],
             Self::CleanCarpetsFirst { .. } | Self::SideBrushCarpetRotate { .. } =>
                 vec![self.property(), CARPET_RECOGNITION, CARPET_CLEANING],
+            Self::CarpetStrategy { .. } => vec![CARPET_CLEANING, CARPET_RECOGNITION, AUTO_MOUNT_MOP],
+            Self::AutoMountMop { .. } => vec![AUTO_MOUNT_MOP, CARPET_RECOGNITION, CARPET_CLEANING],
             _ => vec![self.property()],
         }
     }
@@ -310,8 +376,16 @@ impl DeviceSetting {
             return Ok(Command::write(crate::commands::ROUTE, AutoSwitchSettings::encode_single(key, code)));
         }
         let upstream = match self.target() {
+            SettingTarget::CarpetStrategy(value) => {
+                anyhow::ensure!(carpet_strategy(status).is_some(), "carpet strategy unavailable");
+                anyhow::ensure!(value != CarpetStrategy::RemoveMop || auto_mount_mop(status) == Some(true),
+                    "enable automatic mop mounting before selecting removal");
+                return Ok(Command::write(CARPET_CLEANING, RawValue::Int(value.code())));
+            }
             SettingTarget::DirectSwitch(id, value) => {
                 anyhow::ensure!(direct_switch(status, id).is_some(), "direct setting unavailable");
+                anyhow::ensure!(id != AUTO_MOUNT_MOP || value || carpet_strategy(status) != Some(CarpetStrategy::RemoveMop),
+                    "select another carpet strategy before disabling automatic mop mounting");
                 let raw = match status.raw.get(&id) {
                     Some(RawValue::Bool(_)) => RawValue::Bool(value),
                     Some(RawValue::Int(_)) => RawValue::Int(i64::from(value)),
@@ -364,6 +438,9 @@ pub fn values(status: &Status) -> Value {
         "carpetBoost": reported_bool(4, 12),
         "cleanCarpetsFirst": direct_switch(status, CLEAN_CARPETS_FIRST),
         "sideBrushCarpetRotate": direct_switch(status, SIDE_BRUSH_CARPET_ROTATE),
+        "carpetStrategy": carpet_strategy(status),
+        "autoMountMop": auto_mount_mop(status),
+        "autoAddDetergent": auto_add_detergent(status),
         "carpetSensitivity": carpet_sensitivity(status),
         "resumeCleaning": reported_bool(4, 11),
         "customizedCleaning": reported_bool(4, 26),
@@ -620,6 +697,78 @@ mod tests {
                 assert!(off.command(&status).is_err());
             }
         }
+    }
+
+    #[test]
+    fn carpet_strategy_and_mounting_never_silently_change_each_other() {
+        let mut status = Status::default();
+        let remove = DeviceSetting::CarpetStrategy { value: CarpetStrategy::RemoveMop };
+        let avoid = DeviceSetting::CarpetStrategy { value: CarpetStrategy::Avoid };
+        let adaptive = DeviceSetting::CarpetStrategy { value: CarpetStrategy::Adaptive };
+        let mount = DeviceSetting::AutoMountMop { value: true };
+        let unmount = DeviceSetting::AutoMountMop { value: false };
+        assert_eq!(remove.read_properties(), vec![CARPET_CLEANING, CARPET_RECOGNITION, AUTO_MOUNT_MOP]);
+        assert_eq!(mount.read_properties(), vec![AUTO_MOUNT_MOP, CARPET_RECOGNITION, CARPET_CLEANING]);
+        assert!(!remove.can_set_while_busy());
+        assert!(!mount.can_set_while_busy());
+        assert!(remove.command(&status).is_err());
+        status.update(CARPET_RECOGNITION, &RawValue::Int(1));
+        status.update(CARPET_CLEANING, &RawValue::Int(2));
+        assert!(avoid.command(&status).is_err());
+        status.update(AUTO_MOUNT_MOP, &RawValue::Int(0));
+        assert_eq!(values(&status)["carpetStrategy"], json!("adaptive"));
+        assert_eq!(values(&status)["autoMountMop"], json!(false));
+        assert!(remove.command(&status).is_err());
+        assert_eq!(mount.command(&status).unwrap(), Command::write(AUTO_MOUNT_MOP, RawValue::Int(1)));
+        assert_eq!(avoid.command(&status).unwrap(), Command::write(CARPET_CLEANING, RawValue::Int(1)));
+        status.update(AUTO_MOUNT_MOP, &RawValue::Int(1));
+        assert_eq!(remove.command(&status).unwrap(), Command::write(CARPET_CLEANING, RawValue::Int(3)));
+        status.update(CARPET_CLEANING, &RawValue::Int(3));
+        assert_eq!(values(&status)["carpetStrategy"], json!("removeMop"));
+        assert!(unmount.command(&status).is_err());
+        assert_eq!(adaptive.command(&status).unwrap(), Command::write(CARPET_CLEANING, RawValue::Int(2)));
+        status.update(CARPET_CLEANING, &RawValue::Int(2));
+        assert_eq!(unmount.command(&status).unwrap(), Command::write(AUTO_MOUNT_MOP, RawValue::Int(0)));
+        for code in [-1, 0, 4, 5, 6, 7, 99] {
+            status.update(CARPET_CLEANING, &RawValue::Int(code));
+            assert!(values(&status)["carpetStrategy"].is_null());
+            assert!(values(&status)["autoMountMop"].is_null());
+            assert!(avoid.command(&status).is_err());
+            assert!(unmount.command(&status).is_err());
+        }
+        status.update(CARPET_CLEANING, &RawValue::Int(3));
+        status.update(AUTO_MOUNT_MOP, &RawValue::Int(0));
+        assert!(avoid.command(&status).is_err());
+        status.update(CARPET_CLEANING, &RawValue::Int(2));
+        status.update(CARPET_RECOGNITION, &RawValue::Int(0));
+        assert!(mount.command(&status).is_err());
+        assert_eq!(serde_json::from_value::<DeviceSetting>(json!({"kind":"carpetStrategy","value":"removeMop"})).unwrap(), remove);
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"carpetStrategy","value":3})).is_err());
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"autoMountMop","value":1})).is_err());
+    }
+
+    #[test]
+    fn detergent_switch_refuses_unavailable_and_extended_codes() {
+        let on = DeviceSetting::AutoAddDetergent { value: true };
+        let off = DeviceSetting::AutoAddDetergent { value: false };
+        let mut status = Status::default();
+        assert_eq!(on.read_properties(), vec![AUTO_ADD_DETERGENT]);
+        assert!(!on.can_set_while_busy());
+        assert!(on.command(&status).is_err());
+        for code in [0, 1] {
+            status.update(AUTO_ADD_DETERGENT, &RawValue::Int(code));
+            assert_eq!(values(&status)["autoAddDetergent"], json!(code == 1));
+            assert_eq!(on.command(&status).unwrap(), Command::write(AUTO_ADD_DETERGENT, RawValue::Int(1)));
+            assert_eq!(off.command(&status).unwrap(), Command::write(AUTO_ADD_DETERGENT, RawValue::Int(0)));
+        }
+        for raw in [RawValue::Int(-1), RawValue::Int(2), RawValue::Int(3), RawValue::Bool(true), RawValue::Str("1".into())] {
+            status.update(AUTO_ADD_DETERGENT, &raw);
+            assert!(values(&status)["autoAddDetergent"].is_null());
+            assert!(on.command(&status).is_err());
+            assert!(off.command(&status).is_err());
+        }
+        assert_eq!(serde_json::from_value::<DeviceSetting>(json!({"kind":"autoAddDetergent","value":true})).unwrap(), on);
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"autoAddDetergent","value":1})).is_err());
     }
 
     #[test]
