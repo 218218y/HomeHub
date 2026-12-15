@@ -106,7 +106,10 @@ impl ChargingWindow {
 }
 
 // DND is either a legacy three-property window or a task-list property.
-// Do not infer a legacy window from a malformed or non-daily task list.
+// A usable task list has priority, including empty and weekly lists. A
+// successful read of 5:4 alone is not proof of that protocol: some firmware
+// reports an undecodable value alongside a complete, usable 5:1–5:3 window.
+// Never reconstruct a list from legacy fields or write an invalid list.
 const DND_WINDOW_PROPERTIES: &[PropId] = &[DND_ENABLED, DND_START, DND_END, DND_TASK];
 const DND_DISABLE_RESUME: PropId = PropId::new(28, 14);
 const DND_DISABLE_EMPTY: PropId = PropId::new(28, 15);
@@ -115,8 +118,7 @@ const DND_POLICY_PROPERTIES: &[PropId] = &[DND_DISABLE_RESUME, DND_DISABLE_EMPTY
 pub(crate) const DND_SETTINGS: &[PropId] = &[DND_ENABLED, DND_START, DND_END, DND_TASK, DND_DISABLE_RESUME, DND_DISABLE_EMPTY, DND_REDUCE_VOLUME];
 
 fn dnd_policy(status: &Status, id: PropId) -> Option<bool> {
-    let enabled = if status.raw.contains_key(&DND_TASK) {
-        let (_, tasks) = editable_dnd_list(status)?;
+    let enabled = if let Some((_, tasks)) = editable_dnd_list(status) {
         tasks.iter().any(|task| task.enabled && task.start != task.end)
             && tasks.iter().all(|task| !task.enabled || task.start != task.end)
     } else {
@@ -148,8 +150,7 @@ pub(crate) fn dnd_task_json(raw: &RawValue) -> Option<Value> {
 }
 
 fn daily_task(status: &Status) -> Option<(ChargingWindow, Value)> {
-    let raw = status.raw.get(&DND_TASK)?;
-    let (list, tasks) = decoded_dnd_list(raw)?;
+    let (list, tasks) = editable_dnd_list(status)?;
     let window = match tasks.as_slice() {
         // Upstream initializes an empty list with one daily task (id 1).
         [] => ChargingWindow { enabled: false, start: HhMm::new(22, 0).ok()?, end: HhMm::new(8, 0).ok()? },
@@ -160,7 +161,7 @@ fn daily_task(status: &Status) -> Option<(ChargingWindow, Value)> {
 }
 
 fn legacy_dnd(status: &Status) -> Option<ChargingWindow> {
-    if status.raw.contains_key(&DND_TASK) { return None; }
+    if editable_dnd_list(status).is_some() { return None; }
     Some(ChargingWindow {
         enabled: reported_switch(status, DND_ENABLED)?,
         start: HhMm::decode(status.raw.get(&DND_START)?).ok()?,
@@ -169,13 +170,13 @@ fn legacy_dnd(status: &Status) -> Option<ChargingWindow> {
 }
 
 fn dnd_schedule(status: &Status) -> Option<Value> {
-    let (source, window) = if status.raw.contains_key(&DND_TASK) {
+    let (source, window) = if editable_dnd_list(status).is_some() {
         ("task", daily_task(status)?.0)
     } else { ("legacy", legacy_dnd(status)?) };
     Some(json!({"source":source, "enabled":window.enabled, "start":window.start, "end":window.end}))
 }
 
-fn known_task_dnd(robot: &dreame::Robot) -> bool {
+pub(crate) fn known_task_dnd(robot: &dreame::Robot) -> bool {
     robot.has(dreame_model::Feature::DndTask) == Some(true)
         || robot.capabilities().is_some_and(|caps| caps.present(DND_TASK))
 }
@@ -1129,9 +1130,8 @@ impl DeviceSetting {
     }
 
     pub fn validate_robot(&self, robot: &dreame::Robot) -> anyhow::Result<()> {
-        if matches!(self.target(), SettingTarget::DndLegacy(_)) {
-            anyhow::ensure!(!known_task_dnd(robot), "legacy DND unavailable on task-list firmware");
-        }
+        // DND protocol selection belongs to command() and its fresh report,
+        // not discovery presence. Presence does not imply a decodable list.
         if matches!(self, Self::MopPadSwing { .. }) {
             anyhow::ensure!(robot.has(dreame_model::Feature::MopExtend) != Some(true), "legacy mop swing unavailable on extending mop");
         }
@@ -1148,7 +1148,12 @@ impl DeviceSetting {
         if matches!(self, Self::DryingTime { .. }) {
             anyhow::ensure!(drying_profile(robot, status), "drying duration profile unavailable");
         }
-        if DND_POLICY_PROPERTIES.contains(&self.property()) && known_task_dnd(robot) {
+        // A missing fresh response on known task firmware is not evidence for
+        // switching protocols. An explicitly returned but unusable value is
+        // different: the complete independently reported legacy window may
+        // be used, and command() still rejects legacy writes for usable lists.
+        if (matches!(self.target(), SettingTarget::DndLegacy(_)) || DND_POLICY_PROPERTIES.contains(&self.property()))
+            && known_task_dnd(robot) {
             anyhow::ensure!(status.raw.contains_key(&DND_TASK), "DND task observation unavailable");
         }
         Ok(())
@@ -1278,7 +1283,7 @@ pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -
     }
 }
 
-pub(crate) fn dnd_probe(status: &Status, is_stale: impl Fn(PropId) -> bool) -> Value {
+pub(crate) fn dnd_probe(status: &Status, is_stale: impl Fn(PropId) -> bool, known_task: bool) -> Value {
     let fields = [("legacyEnabled", DND_ENABLED), ("legacyStart", DND_START), ("legacyEnd", DND_END),
         ("taskList", DND_TASK), ("disableResume", DND_DISABLE_RESUME), ("disableEmpty", DND_DISABLE_EMPTY), ("reduceVolume", DND_REDUCE_VOLUME)];
     let mut probe = serde_json::Map::new();
@@ -1292,6 +1297,38 @@ pub(crate) fn dnd_probe(status: &Status, is_stale: impl Fn(PropId) -> bool) -> V
         };
         probe.insert(name.into(), json!(observation));
     }
+    // Distinguish an unsupported/unknown wire shape from a structurally
+    // decoded list rejected by safety constraints, without exporting times
+    // or raw task contents. Report the actual usable source after freshness.
+    let shape = match status.raw.get(&DND_TASK) {
+        None => "missing",
+        Some(_) if is_stale(DND_TASK) => "stale",
+        Some(_) if editable_dnd_list(status).is_some() => "usable",
+        Some(raw) if decoded_dnd_list(raw).is_some() => "invalidListConstraints",
+        Some(RawValue::Str(text)) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Array(_)) => "invalidArray",
+            Ok(Value::Object(_)) => "object",
+            Ok(Value::Null) => "null",
+            Ok(_) => "scalar",
+            Err(_) => "invalidText",
+        },
+        Some(RawValue::Json(Value::Array(_))) => "invalidArray",
+        Some(RawValue::Json(Value::Object(_))) => "object",
+        Some(RawValue::Json(Value::Null)) => "null",
+        Some(_) => "scalar",
+    };
+    probe.insert("taskListShape".into(), json!(shape));
+    let mut projection = json!({
+        "dndSchedule": dnd_schedule(status),
+        "dndTaskList": dnd_task_list(status),
+        "dndTaskEmptyRevision": empty_dnd_revision(status),
+    });
+    suppress_unobserved_task_fallback(&mut projection, status, known_task);
+    retain_fresh_dnd(&mut projection, is_stale);
+    let source = if !projection["dndTaskList"].is_null() || !projection["dndTaskEmptyRevision"].is_null() {
+        "task"
+    } else { projection["dndSchedule"]["source"].as_str().unwrap_or("unavailable") };
+    probe.insert("selectedSource".into(), json!(source));
     Value::Object(probe)
 }
 
@@ -1322,16 +1359,20 @@ pub(crate) fn retain_fresh_station(settings: &mut Value, status: &Status, is_sta
     }
 }
 
+fn suppress_unobserved_task_fallback(settings: &mut Value, status: &Status, known_task: bool) {
+    if known_task && !status.raw.contains_key(&DND_TASK) {
+        for key in ["dndSchedule", "dndDisableResumeCleaning", "dndDisableAutoEmpty", "dndReduceVolume"] {
+            settings[key] = Value::Null;
+        }
+    }
+}
+
 pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     let mut settings = values(status);
     if drying_profile(robot, status) {
         settings["dryingTime"] = json!(manual_drying_time(status));
     }
-    if known_task_dnd(robot) && !status.raw.contains_key(&DND_TASK) {
-        for key in ["dndSchedule", "dndDisableResumeCleaning", "dndDisableAutoEmpty", "dndReduceVolume"] {
-            settings[key] = Value::Null;
-        }
-    }
+    suppress_unobserved_task_fallback(&mut settings, status, known_task_dnd(robot));
     if robot.has(dreame_model::Feature::MopExtend) == Some(true) {
         settings["mopPadSwing"] = Value::Null;
     }
@@ -1590,6 +1631,105 @@ mod tests {
     }
 
     #[test]
+    fn valid_legacy_window_survives_unusable_task_observation_as_in_both_hardware_reports() {
+        // Both exported diagnostics report valid 5:1–5:3 and invalid 5:4.
+        // The exports omit raw values; these inputs exercise representative
+        // invalid shapes, not purported captures of the devices' raw payloads.
+        for raw in [RawValue::Int(0), RawValue::Json(Value::Null),
+            RawValue::Str("null".into()), RawValue::Str("{}".into()),
+            RawValue::Str("not-json".into()), RawValue::Str(r#"[{"id":1}]"#.into())] {
+            for policies_reported in [false, true] {
+                let mut status = Status::default();
+                status.update(DND_ENABLED, &RawValue::Bool(true));
+                status.update(DND_START, &RawValue::Str("22:00".into()));
+                status.update(DND_END, &RawValue::Str("08:00".into()));
+                status.update(DND_TASK, &raw);
+                for id in DND_POLICY_PROPERTIES {
+                    if policies_reported { status.update(*id, &RawValue::Int(0)); }
+                }
+                let mut projection = values(&status);
+                retain_fresh_dnd(&mut projection, |_| false);
+                assert_eq!(projection["dndSchedule"], json!({"source":"legacy","enabled":true,"start":"22:00","end":"08:00"}));
+                assert_eq!(projection["dndReadUnavailable"], false);
+                assert!(projection["dndTaskList"].is_null());
+                assert!(projection["dndTaskEmptyRevision"].is_null());
+                let probe = dnd_probe(&status, |_| false, true);
+                assert_eq!(probe["taskList"], "invalid");
+                assert_eq!(probe["selectedSource"], "legacy");
+                let enabled = DeviceSetting::DndEnabled { value: false };
+                let start = DeviceSetting::DndStart { value: HhMm::new(23, 30).unwrap() };
+                let end = DeviceSetting::DndEnd { value: HhMm::new(7, 0).unwrap() };
+                assert_eq!(enabled.command(&status).unwrap(), Command::write(DND_ENABLED, RawValue::Bool(false)));
+                assert_eq!(start.command(&status).unwrap(), Command::write(DND_START, RawValue::Str("23:30".into())));
+                assert_eq!(end.command(&status).unwrap(), Command::write(DND_END, RawValue::Str("07:00".into())));
+                for (request, id, field) in [
+                    (DeviceSetting::DndDisableResumeCleaning { value: true }, DND_DISABLE_RESUME, "dndDisableResumeCleaning"),
+                    (DeviceSetting::DndDisableAutoEmpty { value: true }, DND_DISABLE_EMPTY, "dndDisableAutoEmpty"),
+                    (DeviceSetting::DndReduceVolume { value: true }, DND_REDUCE_VOLUME, "dndReduceVolume"),
+                ] {
+                    assert_eq!(projection[field].as_bool(), policies_reported.then_some(false));
+                    if policies_reported {
+                        assert_eq!(request.command(&status).unwrap(), Command::write(id, RawValue::Int(1)));
+                    } else { assert!(request.command(&status).is_err()); }
+                }
+                // Never initialize or overwrite the undecodable task list.
+                let task: DeviceSetting = serde_json::from_value(json!({"kind":"dndTaskWindow","value":{"enabled":true,"start":"23:30","end":"07:00"}})).unwrap();
+                assert!(task.command(&status).is_err());
+                retain_fresh_dnd(&mut projection, |id| id == DND_START);
+                assert!(projection["dndSchedule"].is_null());
+                assert!(projection["dndDisableAutoEmpty"].is_null());
+                assert_eq!(projection["dndReadUnavailable"], true);
+                assert_eq!(dnd_probe(&status, |id| id == DND_START, true)["selectedSource"], "unavailable");
+            }
+        }
+    }
+
+    #[test]
+    fn usable_task_list_always_wins_over_legacy_even_when_empty_weekly_or_disabled() {
+        let mut status = Status::default();
+        status.update(DND_ENABLED, &RawValue::Int(1));
+        status.update(DND_START, &RawValue::Str("22:00".into()));
+        status.update(DND_END, &RawValue::Str("08:00".into()));
+        status.update(DND_DISABLE_EMPTY, &RawValue::Int(0));
+        let legacy = DeviceSetting::DndEnabled { value: false };
+        for (raw, policy_available) in [
+            ("", false), ("[]", false),
+            (r#"[{"id":1,"en":false,"st":"22:00","et":"08:00","wk":127}]"#, false),
+            (r#"[{"id":1,"en":true,"st":"22:00","et":"08:00","wk":31}]"#, true),
+            (r#"[{"id":1,"en":true,"st":"22:00","et":"08:00","wk":127},{"id":2,"en":false,"st":"14:00","et":"16:00","wk":127}]"#, true),
+        ] {
+            status.update(DND_TASK, &RawValue::Str(raw.into()));
+            let mut projection = values(&status);
+            assert!(legacy.command(&status).is_err());
+            assert_ne!(projection["dndSchedule"]["source"], "legacy");
+            assert_eq!(projection["dndDisableAutoEmpty"].as_bool(), policy_available.then_some(false));
+            assert_eq!(dnd_probe(&status, |_| false, true)["selectedSource"], "task");
+            retain_fresh_dnd(&mut projection, |id| id == DND_TASK);
+            assert_eq!(projection["dndReadUnavailable"], true);
+            assert!(projection["dndDisableAutoEmpty"].is_null());
+            assert_eq!(dnd_probe(&status, |id| id == DND_TASK, true)["selectedSource"], "unavailable");
+        }
+    }
+
+    #[test]
+    fn invalid_task_and_incomplete_legacy_observations_never_enable_writes() {
+        let mut status = Status::default();
+        status.update(DND_TASK, &RawValue::Str("{}".into()));
+        status.update(DND_ENABLED, &RawValue::Bool(true));
+        status.update(DND_START, &RawValue::Str("22:00".into()));
+        assert!(values(&status)["dndSchedule"].is_null());
+        assert!(DeviceSetting::DndEnabled { value: false }.command(&status).is_err());
+        status.update(DND_END, &RawValue::Str("08:00".into()));
+        status.update(DND_ENABLED, &RawValue::Int(2));
+        assert!(values(&status)["dndSchedule"].is_null());
+        assert!(DeviceSetting::DndEnabled { value: false }.command(&status).is_err());
+        status.update(DND_ENABLED, &RawValue::Bool(true));
+        status.raw.remove(&DND_TASK);
+        assert_eq!(dnd_probe(&status, |_| false, false)["selectedSource"], "legacy");
+        assert_eq!(dnd_probe(&status, |_| false, true)["selectedSource"], "unavailable");
+    }
+
+    #[test]
     fn explicitly_empty_dnd_task_text_supports_creation_but_invalid_text_does_not() {
         let mut status = Status::default();
         assert!(values(&status)["dndTaskEmptyRevision"].is_null());
@@ -1613,7 +1753,7 @@ mod tests {
             status.update(DND_TASK, &raw);
             assert!(dnd_task_json(&raw).is_none());
             assert!(empty_dnd_revision(&status).is_none());
-            assert_eq!(dnd_probe(&status, |_| false)["taskList"], "invalid");
+            assert_eq!(dnd_probe(&status, |_| false, true)["taskList"], "invalid");
         }
         assert!(DND_SETTINGS.iter().all(|id| requires_direct_observation(*id)));
     }

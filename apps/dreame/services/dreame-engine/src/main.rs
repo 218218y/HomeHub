@@ -425,7 +425,7 @@ async fn diagnostics(State(app): State<App>) -> Json<Value> {
         "rawFaultCode": live.telemetry.status.error.map(|code| code.code()),
         "faults": status["faults"],
         "routeProbe": live.robot.as_ref().map(|_| commands::route_probe(&live.telemetry.status)),
-        "dndProbe": live.robot.as_ref().map(|_| device_settings::dnd_probe(&live.telemetry.status, |id| live.telemetry.is_stale(id))),
+        "dndProbe": live.robot.as_ref().map(|robot| device_settings::dnd_probe(&live.telemetry.status, |id| live.telemetry.is_stale(id), device_settings::known_task_dnd(robot))),
     }))
 }
 

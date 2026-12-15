@@ -544,12 +544,14 @@ mod tests {
     use dreame_model::enums::CodeEnum;
 
     #[tokio::test]
-    async fn dnd_reads_keep_explicit_values_despite_unaddressed_errors_and_reject_ambiguous_success() {
+    async fn dnd_reads_keep_explicit_values_and_select_protocol_from_fresh_decoded_observations() {
         use dreame_cloud::http::BoxFuture;
         use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region};
         use dreame_model::codec::dnd::{DND_ENABLED, DND_START, DND_END, DND_TASK};
         use std::sync::Arc;
-        struct DndTransport { ambiguous: bool }
+        #[derive(Clone, Copy)]
+        enum TaskReply { UnaddressedError, UnaddressedSuccess, Invalid, Valid }
+        struct DndTransport { task: TaskReply }
         impl HttpTransport for DndTransport {
             fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
                 Box::pin(async move {
@@ -558,11 +560,17 @@ mod tests {
                     } else {
                         let payload: Value = serde_json::from_slice(&req.body).unwrap();
                         assert_eq!(payload["data"]["method"], "get_properties");
+                        let task = match self.task {
+                            TaskReply::UnaddressedError => json!({"siid":5,"code":-1,"value":""}),
+                            TaskReply::UnaddressedSuccess => json!({"siid":5,"code":0,"value":""}),
+                            TaskReply::Invalid => json!({"siid":5,"piid":4,"code":0,"value":"{}"}),
+                            TaskReply::Valid => json!({"siid":5,"piid":4,"code":0,"value":r#"[{"id":1,"en":true,"st":"23:00","et":"07:00","wk":31}]"#}),
+                        };
                         let result = json!([
                             {"siid":5,"piid":1,"code":0,"value":true},
                             {"siid":5,"piid":2,"code":0,"value":"22:00"},
                             {"siid":5,"piid":3,"code":0,"value":"08:00"},
-                            {"siid":5,"code":if self.ambiguous { 0 } else { -1 },"value":""},
+                            task,
                         ]);
                         json!({"code":0,"success":true,"data":{"result":result}})
                     };
@@ -570,20 +578,41 @@ mod tests {
                 })
             }
         }
-        for ambiguous in [false, true] {
-            let config = CloudConfig::default().with_transport(Arc::new(DndTransport { ambiguous }));
-            let client = CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test").await.unwrap();
-            let robot = Robot::cloud(Arc::new(client), DeviceInfo { did: "test".into(),
-                model: "dreame.vacuum.r2253w".into(), firmware: "4.3.6_1639".into(), ..Default::default() });
-            let result = fresh(&robot, &[DND_ENABLED, DND_START, DND_END, DND_TASK]).await;
-            if ambiguous {
-                assert!(result.is_err());
-            } else {
+        for (model, firmware) in [("dreame.vacuum.r2253w", "4.3.6_1639"), ("dreame.vacuum.r2416c", "4.3.9_1771")] {
+            for task in [TaskReply::UnaddressedError, TaskReply::UnaddressedSuccess, TaskReply::Invalid, TaskReply::Valid] {
+                let config = CloudConfig::default().with_transport(Arc::new(DndTransport { task }));
+                let client = CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test").await.unwrap();
+                let robot = Robot::cloud(Arc::new(client), DeviceInfo { did: "test".into(),
+                    model: model.into(), firmware: firmware.into(), ..Default::default() });
+                let setting = crate::device_settings::DeviceSetting::DndEnabled { value: false };
+                let result = fresh(&robot, &setting.read_properties()).await;
+                if matches!(task, TaskReply::UnaddressedSuccess) {
+                    assert!(result.is_err());
+                    continue;
+                }
                 let report = result.unwrap();
                 assert_eq!(report.raw.get(&DND_ENABLED), Some(&RawValue::Bool(true)));
                 assert_eq!(report.raw.get(&DND_START), Some(&RawValue::Str("22:00".into())));
                 assert_eq!(report.raw.get(&DND_END), Some(&RawValue::Str("08:00".into())));
-                assert!(!report.raw.contains_key(&DND_TASK));
+                match task {
+                    TaskReply::UnaddressedError => assert!(!report.raw.contains_key(&DND_TASK)),
+                    TaskReply::Invalid => {
+                        assert_eq!(report.raw.get(&DND_TASK), Some(&RawValue::Str("{}".into())));
+                        setting.validate_robot(&robot).unwrap();
+                        setting.validate_observation(&robot, &report).unwrap();
+                        assert_eq!(setting.command(&report).unwrap(), Command::write(DND_ENABLED, RawValue::Bool(false)));
+                        let settings = crate::device_settings::values_for_robot(&robot, &report);
+                        assert_eq!(settings["dndSchedule"]["source"], "legacy");
+                        assert!(settings["dndTaskList"].is_null());
+                    }
+                    TaskReply::Valid => {
+                        assert!(setting.command(&report).is_err());
+                        let settings = crate::device_settings::values_for_robot(&robot, &report);
+                        assert!(settings["dndSchedule"].is_null());
+                        assert_eq!(settings["dndTaskList"]["tasks"][0]["weekdays"], 31);
+                    }
+                    TaskReply::UnaddressedSuccess => unreachable!(),
+                }
             }
         }
     }
