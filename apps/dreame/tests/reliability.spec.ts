@@ -1292,7 +1292,7 @@ test('hardware validation captures separate read-only comparisons and exports ob
   await page.route('**/api/v1/diagnostics/hardware', route => {
     expect(route.request().method()).toBe('GET');
     return route.fulfill({ json: { model: 'L20', firmware: 'test', phase: 'docked', engineVersion: 'test', observedAt: 1700000000000, readMillis: 5,
-      routeProbe: { cleanRoute: ++reads, wetness: 24, suctionMax: reads - 1, backWashType: 2, washInterval: 15 } } });
+      routeProbe: { cleanRoute: ++reads, wetness: 24, suctionMax: reads - 1, backWashType: 2, washInterval: 15, aiObstacleMask: reads === 1 ? 8 : 2056 } } });
   });
   await page.route('**/api/v1/commands', route => {
     expect(route.request().method()).toBe('GET');
@@ -1308,6 +1308,8 @@ test('hardware validation captures separate read-only comparisons and exports ob
   await dialog.getByRole('group', { name: 'Comparison' }).getByRole('button', { name: 'Read robot values' }).click();
   await expect(dialog.getByText(/CleanRoute 2/)).toBeVisible();
   await expect(dialog.getByText(/SuctionMax 1.*BackWashType 2.*4:23 mid 15/)).toBeVisible();
+  await expect(dialog.getByText(/AI 4:22 8.*LargeParticlesBoost bit 0/)).toBeVisible();
+  await expect(dialog.getByText(/AI 4:22 2056.*LargeParticlesBoost bit 1/)).toBeVisible();
   await dialog.getByText('Physical test results').click();
   await dialog.getByLabel('Model, firmware and status read').selectOption('passed');
   const download = page.waitForEvent('download');
@@ -1693,6 +1695,41 @@ test('separate detergent controls distinguish the station and floor settings', a
   await expect(floor).toHaveAttribute('aria-checked', 'false');
   await floor.click();
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'moppingWithDetergent', value: true } }]);
+});
+
+for (const [kind, label, initial, selected, value, options] of [
+  ['mopPressure', 'Mop pressure', 'light', 'normal', 'normal', ['light', 'normal']],
+  ['mopTemperature', 'Mop temperature during cleaning', 'normal', 'warm', 'warm', ['normal', 'warm']],
+  ['batteryChargeLimit', 'Battery charge limit', 100, '80', 80, ['80', '90', '100']],
+] as const) {
+  test(`reported ${kind} sends a single typed choice`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: { [kind]: initial } });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON(); sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(page);
+    const control = page.getByRole('combobox', { name: label, exact: true });
+    await expect(control).toHaveValue(String(initial));
+    expect(await control.locator('option').evaluateAll(nodes => nodes.map(node => (node as HTMLOptionElement).value))).toEqual([...options]);
+    await control.selectOption(selected);
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value } }]);
+  });
+}
+
+test('advanced levels are hidden when unreported and disabled while cleaning', async ({ page }) => {
+  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
+    deviceSettings: { mopPressure: 'normal', mopTemperature: null, batteryChargeLimit: 90 } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  await expect(page.getByRole('combobox', { name: 'Mop pressure', exact: true })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Battery charge limit', exact: true })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Mop temperature during cleaning', exact: true })).toHaveCount(0);
 });
 
 test('carpet strategy sends a single semantic choice and locks mounting during removal', async ({ page }) => {

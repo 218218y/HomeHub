@@ -20,7 +20,7 @@ pub(crate) const ROUTE: PropId = PropId::new(4, 50);
 pub(crate) const GENIUS_MODE: PropId = PropId::new(28, 5);
 pub(super) const STATION: PropId = PropId::new(4, 25);
 pub(crate) const DRYING_PROGRESS: PropId = PropId::new(4, 64);
-const WATER_TANK: PropId = PropId::new(4, 6);
+pub(crate) const WATER_TANK: PropId = PropId::new(4, 6);
 const MOP_IN_STATION: PropId = PropId::new(4, 52);
 const MOP_PAD_INSTALLED: PropId = PropId::new(4, 53);
 pub(crate) const DUST_COLLECTION: PropId = PropId::new(15, 3);
@@ -268,30 +268,30 @@ pub(super) fn water_write(status: &Status, value: WaterVolume) -> anyhow::Result
 
 pub fn route_probe(s: &Status) -> Value {
     let value = |key| s.settings.as_ref().and_then(|settings| settings.get(key));
-    json!({
+    let mut probe = json!({
         "cleanRoute": value(keys::CLEAN_ROUTE), "cleanType": value(keys::CLEAN_TYPE),
         "mopEffectSwitch": value(keys::MOP_EFFECT_SWITCH), "mopEffectState": value("MopEffectState"),
         "cleaningModeGroup": s.cleaning_mode.map(|group| group.raw),
         "waterVolume": s.water_volume.map(|water| water.code()), "wetness": s.wetness,
         "suctionMax": value("SuctionMax"), "backWashType": value(keys::BACK_WASH_TYPE),
         "washInterval": s.cleaning_mode.map(|group| group.mid),
-    })
+        "aiObstacleMask": device_settings::ai_obstacle_mask(s),
+    });
+    for (field, value) in device_settings::advanced_level_probe(s) { probe[field] = json!(value); }
+    probe
 }
 
 pub async fn read_hardware_probe(robot: &Robot) -> anyhow::Result<Value> {
-    let status = fresh(
-        robot,
-        &[
-            STATE,
-            MODE,
-            ROUTE,
-            WATER,
-            WETNESS,
-            SUCTION,
-            PropId::new(3, 1),
-        ],
-    )
-    .await?;
+    // Read the optional extension independently and with a short timeout so
+    // older firmware can still return the baseline diagnostic.
+    let baseline = [STATE, MODE, ROUTE, WATER, WETNESS, SUCTION, PropId::new(3, 1)];
+    let ids = [&[device_settings::AI_OBSTACLE][..], device_settings::ADVANCED_CLEANING_SETTINGS].concat();
+    let (status, optional) = tokio::join!(fresh(robot, &baseline),
+        tokio::time::timeout(std::time::Duration::from_secs(3), fresh(robot, &ids)));
+    let mut status = status?;
+    if let Ok(Ok(report)) = optional {
+        for (id, value) in report.raw { status.update(id, &value); }
+    }
     anyhow::ensure!(status.state.is_some(), "robot state unreadable");
     Ok(json!({
         "phase": phase(&status), "battery": status.battery,

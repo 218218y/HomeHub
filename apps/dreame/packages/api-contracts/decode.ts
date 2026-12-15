@@ -4,7 +4,7 @@
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
   PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { isClockTime, waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { isClockTime, mopPressures, mopTemperatures, batteryChargeLimits, waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -176,6 +176,8 @@ const settings = shape({ dndTaskList: maybeNull(dndTaskList), dndTaskEmptyRevisi
   dndDisableResumeCleaning: maybeNull(boolean), dndDisableAutoEmpty: maybeNull(boolean), dndReduceVolume: maybeNull(boolean),
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
   dryingTime: maybeNull(checked(integer, n => n >= 2 && n <= 4)),
+  mopPressure: maybeNull(choice(...mopPressures)), mopTemperature: maybeNull(choice(...mopTemperatures)),
+  batteryChargeLimit: maybeNull(checked(integer, n => batteryChargeLimits.some(limit => limit === n))),
   washFrequency: maybeNull((value) => {
     const method = shape({ method: choice('area', 'time', 'room', 'smart') })(value).method;
     return method === 'area' || method === 'time'
@@ -279,7 +281,7 @@ export const decodeCameraDiagnostic: Decoder<CameraDiagnostic> = shape({ model: 
   providerSource: nullable(choice('robot', 'cloudCache')), providerReadCode: nullable(number), providerInitialized: nullable(boolean),
   cameraStatusReadable: boolean, cameraStatusCode: optionalNullNumber, vendorValueShape: optional(string), cacheValueShape: optional(string),
   robotProbe: optional(choice('replied', 'unavailable', 'timeout')), cacheProbe: optional(choice('replied', 'unavailable', 'timeout')), knownModelFlags: optional(boolean) });
-export const probeFields = ['cleanRoute', 'cleanType', 'cleaningModeGroup', 'mopEffectSwitch', 'mopEffectState', 'waterVolume', 'wetness', 'suctionMax', 'backWashType', 'washInterval'] as const;
+export const probeFields = ['cleanRoute', 'cleanType', 'cleaningModeGroup', 'mopEffectSwitch', 'mopEffectState', 'waterVolume', 'wetness', 'suctionMax', 'backWashType', 'washInterval', 'aiObstacleMask', 'mopPressureRaw', 'mopTemperatureRaw', 'batteryChargeLimitRaw'] as const;
 export type Probe = { model: string; firmware: string; engineVersion: string; mode?: string; phase: string;
   battery?: number; cleanGenius?: number; suction?: number; observedAt: number; readMillis: number;
   routeProbe: Partial<Record<typeof probeFields[number], number | null>> };
@@ -287,6 +289,7 @@ export const decodeProbe: Decoder<Probe> = shape({ model: string, firmware: stri
   battery: optional(percent), cleanGenius: optional(number), suction: optional(number), observedAt: timestamp, readMillis: number,
   routeProbe: shape({ cleanRoute: optionalNullNumber, cleanType: optionalNullNumber, cleaningModeGroup: optionalNullNumber,
     mopEffectSwitch: optionalNullNumber, mopEffectState: optionalNullNumber, waterVolume: optionalNullNumber, wetness: optionalNullNumber,
-    suctionMax: optionalNullNumber, backWashType: optionalNullNumber, washInterval: optionalNullNumber }) });
+    suctionMax: optionalNullNumber, backWashType: optionalNullNumber, washInterval: optionalNullNumber, aiObstacleMask: maybeNull(checked(integer, n => n >= 0 && n <= 0xffffffff)),
+    mopPressureRaw: maybeNull(integer), mopTemperatureRaw: maybeNull(integer), batteryChargeLimitRaw: maybeNull(integer) }) });
 
 export const decodeExclusionRun = checked(shape({ levelOverrides: optional(boolean), shortcutRunOverrides: optional(boolean), shortcutSweepRoute: optional(boolean), phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted', 'held'), floor: optional(nonempty), plan: optional(nonempty), restriction: optional(choice('inactive', 'active', 'unknown', 'permanent')) }), value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined));

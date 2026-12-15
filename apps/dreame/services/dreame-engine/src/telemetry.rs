@@ -57,7 +57,8 @@ impl Telemetry {
         let wall_now = crate::timestamp();
         for property in properties {
             // 4:64 is push-only. Cached progress can belong to a prior cycle.
-            if property.id == crate::commands::DRYING_PROGRESS { continue; }
+            if property.id == crate::commands::DRYING_PROGRESS
+                || device_settings::requires_direct_observation(property.id) { continue; }
             let at = property
                 .updated_ms
                 .and_then(|time| u64::try_from(time).ok())
@@ -122,6 +123,13 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     {
         cleaning_settings.push(genius);
     }
+    // A dedicated optional group keeps unsupported extended levels isolated
+    // from core telemetry and never promotes a cloud-cache value to a control.
+    let advanced_levels: Vec<_> = device_settings::ADVANCED_CLEANING_SETTINGS.iter().copied()
+        .filter(|id| ids.contains(id)
+            && robot.profile().prop(*id).is_none_or(|prop| !prop.access.documented_unreadable())
+            && robot.capabilities().is_none_or(|caps| caps.present(*id)))
+        .collect();
     // Keep new optional station reads separate so an unsupported property or
     // slow station reply cannot take down core telemetry or other settings.
     let station_settings: Vec<_> = device_settings::ADVANCED_STATION_SETTINGS.iter().copied()
@@ -140,7 +148,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             && robot.capabilities().is_none_or(|caps| caps.present(*id)))
         .collect();
     let link = robot.cloud_link();
-    let (cache, direct, settings, advanced_station, advanced_carpet, dnd) = tokio::join!(
+    let (cache, direct, settings, advanced_station, advanced_carpet, dnd, levels) = tokio::join!(
         link.client.cached_properties(&link.device.did, &ids),
         crate::commands::fresh(robot, &core),
         async {
@@ -163,9 +171,14 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             tokio::time::timeout(Duration::from_secs(3), crate::commands::fresh(robot, &dnd_settings))
                 .await.ok().and_then(Result::ok)
         },
+        async {
+            if advanced_levels.is_empty() { return None; }
+            tokio::time::timeout(Duration::from_secs(3), crate::commands::fresh(robot, &advanced_levels))
+                .await.ok().and_then(Result::ok)
+        },
     );
     let mut status = direct?;
-    for report in [settings, advanced_station, advanced_carpet, dnd].into_iter().flatten() {
+    for report in [settings, advanced_station, advanced_carpet, dnd, levels].into_iter().flatten() {
         for (id, value) in report.raw {
             status.update(id, &value);
         }
@@ -174,6 +187,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     cache.retain(|property| property.id != MAP_FRAMES && !core.contains(&property.id)
         && ![device_settings::DRYING_TIME, crate::commands::DRYING_PROGRESS,
             crate::commands::MODE, crate::commands::ROUTE, PropId::new(4, 34), PropId::new(4, 37), STATION].contains(&property.id)
+        && !device_settings::requires_direct_observation(property.id)
         && !device_settings::ADVANCED_STATION_SETTINGS.contains(&property.id)
         && !device_settings::ADVANCED_CARPET_SETTINGS.contains(&property.id)
         && !device_settings::DND_SETTINGS.contains(&property.id)
@@ -236,6 +250,18 @@ mod tests {
         report.update(progress, &RawValue::Int(0));
         telemetry.merge(&report, Instant::now(), Some(&[progress]));
         assert_eq!(crate::commands::drying_progress(&telemetry.status), Some(0));
+    }
+
+    #[test]
+    fn extended_settings_and_ai_dependencies_never_use_cloud_cache() {
+        let mut telemetry = Telemetry::default();
+        let ids = [device_settings::ADVANCED_CLEANING_SETTINGS, &[device_settings::AI_OBSTACLE,
+            crate::commands::WATER_TANK, crate::commands::CUSTOMIZED_CLEANING, crate::commands::MODE, crate::commands::ROUTE]].concat();
+        let now = Instant::now();
+        let cache: Vec<_> = ids.iter().copied().map(|id| CachedProp { id, value: RawValue::Int(0),
+            updated_ms: Some(crate::timestamp() as i64) }).collect();
+        telemetry.merge_cache(&cache, now);
+        for id in ids { assert!(telemetry.is_stale(id)); assert!(!telemetry.status.raw.contains_key(&id)); }
     }
 
     #[test]

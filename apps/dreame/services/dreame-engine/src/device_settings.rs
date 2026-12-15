@@ -2,7 +2,7 @@ use dreame::Setting;
 use dreame_model::codec::ai_obstacle::{AiFlags, AiObstacle};
 use dreame_model::codec::{HhMm, off_peak::OffPeakCharging, dnd::{DND_ENABLED, DND_START, DND_END, DND_TASK, decode_tasks}};
 use dreame_cloud::{PropId, RawValue};
-use dreame_model::{Command, Status, codec::auto_switch::{AutoSwitchSettings, keys}, enums::CarpetSensitivity};
+use dreame_model::{Command, Status, codec::auto_switch::{AutoSwitchSettings, keys}, enums::{CarpetSensitivity, CleaningMode}};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -36,6 +36,9 @@ pub enum DeviceSetting {
     SmartMopWashing { value: bool },
     SilentDrying { value: bool },
     DryingTime { value: u8 },
+    MopPressure { value: MopPressure },
+    MopTemperature { value: MopTemperature },
+    BatteryChargeLimit { value: u8 },
     WaterTemperature { value: WaterTemperature },
     MopWashLevel { value: MopWashLevel },
     HotWashing { value: bool },
@@ -509,7 +512,7 @@ fn auto_add_detergent(status: &Status) -> Option<bool> {
 const CLEAN_CARPETS_FIRST: PropId = PropId::new(28, 2);
 const SIDE_BRUSH_CARPET_ROTATE: PropId = PropId::new(28, 29);
 pub(crate) const ADVANCED_CARPET_SETTINGS: &[PropId] = &[CLEAN_CARPETS_FIRST, SIDE_BRUSH_CARPET_ROTATE];
-const AI_OBSTACLE: PropId = PropId::new(4, 22);
+pub(crate) const AI_OBSTACLE: PropId = PropId::new(4, 22);
 const SELF_CLEAN: PropId = PropId::new(4, 34);
 const AUTO_WATER_REFILLING: PropId = PropId::new(4, 51);
 const SMART_MOP_WASHING: PropId = PropId::new(28, 22);
@@ -518,6 +521,83 @@ pub(crate) const DRYING_TIME: PropId = PropId::new(4, 40);
 const WATER_TEMPERATURE: PropId = PropId::new(28, 8);
 const MOP_WASH_LEVEL: PropId = PropId::new(4, 46);
 pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[SMART_MOP_WASHING, SILENT_DRYING, WATER_TEMPERATURE, MOPPING_WITH_DETERGENT, DETERGENT_STATUS];
+
+// Independent vendor integer properties. A known live value is required;
+// never derive their availability from a robot model name or a cached value.
+const MOP_PRESSURE: PropId = PropId::new(28, 86);
+const MOP_TEMPERATURE: PropId = PropId::new(28, 46);
+const BATTERY_CHARGE_LIMIT: PropId = PropId::new(28, 47);
+pub(crate) const ADVANCED_CLEANING_SETTINGS: &[PropId] = &[MOP_PRESSURE, MOP_TEMPERATURE, BATTERY_CHARGE_LIMIT];
+
+pub(crate) fn requires_direct_observation(id: PropId) -> bool {
+    ADVANCED_CLEANING_SETTINGS.contains(&id)
+        || [AI_OBSTACLE, crate::commands::WATER_TANK, crate::commands::CUSTOMIZED_CLEANING,
+            crate::commands::MODE, crate::commands::ROUTE].contains(&id)
+}
+
+pub(crate) fn advanced_level_probe(status: &Status) -> [(&'static str, Option<i64>); 3] {
+    [("mopPressureRaw", integer_setting(status, MOP_PRESSURE)),
+     ("mopTemperatureRaw", integer_setting(status, MOP_TEMPERATURE)),
+     ("batteryChargeLimitRaw", integer_setting(status, BATTERY_CHARGE_LIMIT))]
+        .map(|(key, value)| (key, value.filter(|number| (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(number))))
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MopPressure { Light, Normal }
+impl MopPressure {
+    fn from_code(code: i64) -> Option<Self> {
+        match code { 0 => Some(Self::Light), 2 => Some(Self::Normal), _ => None }
+    }
+    fn code(self) -> i64 { match self { Self::Light => 0, Self::Normal => 2 } }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MopTemperature { Normal, Warm }
+impl MopTemperature {
+    fn from_code(code: i64) -> Option<Self> {
+        match code { 0 => Some(Self::Normal), 1 => Some(Self::Warm), _ => None }
+    }
+    fn code(self) -> i64 { match self { Self::Normal => 0, Self::Warm => 1 } }
+}
+
+fn integer_setting(status: &Status, id: PropId) -> Option<i64> {
+    match status.raw.get(&id)? { RawValue::Int(value) => Some(*value), _ => None }
+}
+
+// Conservative manual mop context. Do not infer a missing SmartHost or tank
+// observation as a disabled feature. This deliberately excludes sweep-only,
+// sweep-then-mop, customized rooms and CleanGenius.
+fn manual_mop_dependencies(status: &Status) -> Option<Value> {
+    let packed = integer_setting(status, crate::commands::MODE)?;
+    if !status.ctx.self_wash_base || packed < 0 || !status.raw.contains_key(&crate::commands::ROUTE) { return None; }
+    let mode = status.cleaning_mode?.logical(status.ctx.polarity).known()?;
+    let store = status.settings.as_ref()?;
+    if !matches!(mode, CleaningMode::Mopping | CleaningMode::SweepingAndMopping)
+        || store.other.contains_key(keys::SMART_HOST) || store.get(keys::SMART_HOST) != Some(0)
+        || reported_switch(status, crate::commands::CUSTOMIZED_CLEANING) != Some(false) {
+        return None;
+    }
+    let tank = integer_setting(status, crate::commands::WATER_TANK)?;
+    if !matches!(tank, 1 | 2 | 3) { return None; }
+    Some(json!({"mode":packed, "smartHost":0,
+        "customized":false, "tank":tank}))
+}
+
+fn mop_pressure(status: &Status) -> Option<MopPressure> {
+    manual_mop_dependencies(status)?;
+    MopPressure::from_code(integer_setting(status, MOP_PRESSURE)?)
+}
+fn mop_temperature(status: &Status) -> Option<MopTemperature> {
+    manual_mop_dependencies(status)?;
+    MopTemperature::from_code(integer_setting(status, MOP_TEMPERATURE)?)
+}
+fn battery_charge_limit(status: &Status) -> Option<u8> {
+    match integer_setting(status, BATTERY_CHARGE_LIMIT)? {
+        value @ (80 | 90 | 100) => Some(value as u8), _ => None,
+    }
+}
 
 // The optional fifth temperature is model-specific. Do not offer or replace
 // it until the firmware's supported values are known, not just its current value.
@@ -596,13 +676,16 @@ fn wash_frequency(status: &Status) -> Option<Value> {
 // property reads from journal records. The first ID is always the write target.
 #[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum StationGuard { DryingTime, WaterTemperature, FloorDetergent }
+pub enum StationGuard { DryingTime, WaterTemperature, FloorDetergent, MopPressure, MopTemperature, BatteryChargeLimit }
 impl StationGuard {
     pub(crate) fn properties(self) -> &'static [PropId] {
         match self {
             Self::DryingTime => &[DRYING_TIME, crate::commands::ROUTE, SILENT_DRYING],
             Self::WaterTemperature => &[WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
             Self::FloorDetergent => &[MOPPING_WITH_DETERGENT, AUTO_ADD_DETERGENT, DETERGENT_STATUS],
+            Self::MopPressure => &[MOP_PRESSURE, crate::commands::MODE, crate::commands::ROUTE, crate::commands::CUSTOMIZED_CLEANING, crate::commands::WATER_TANK],
+            Self::MopTemperature => &[MOP_TEMPERATURE, crate::commands::MODE, crate::commands::ROUTE, crate::commands::CUSTOMIZED_CLEANING, crate::commands::WATER_TANK],
+            Self::BatteryChargeLimit => &[BATTERY_CHARGE_LIMIT],
         }
     }
     pub(crate) fn dependencies(self, status: &Status) -> Option<Value> {
@@ -619,6 +702,20 @@ impl StationGuard {
             Self::WaterTemperature => {
                 Some(json!({"selfClean":reported_switch(status, SELF_CLEAN)?,
                     "smartWash":reported_switch(status, SMART_MOP_WASHING)?}))
+            }
+            Self::BatteryChargeLimit => {
+                // No neighboring settings are required, but retain strict
+                // integer readback using the existing compact journal check.
+                battery_charge_limit(status)?;
+                Some(json!({}))
+            }
+            Self::MopPressure => {
+                mop_pressure(status)?;
+                manual_mop_dependencies(status)
+            }
+            Self::MopTemperature => {
+                mop_temperature(status)?;
+                manual_mop_dependencies(status)
             }
             Self::FloorDetergent => {
                 // Verify the neighbouring dose switch and cartridge code, not
@@ -672,14 +769,21 @@ fn ultra_clean_mode(status: &Status) -> Option<bool> {
     auto_switch_value(status, keys::SUPER_WASH)
 }
 
+pub(crate) fn ai_obstacle_mask(status: &Status) -> Option<u32> {
+    u32::try_from(integer_setting(status, AI_OBSTACLE)?).ok()
+}
+
 // StainIdentify is NOT a binary 0/1 setting: 1 = off, 2 = on.
 // Only expose the verified integer AI representation, and only while fluid
 // detection is actually enabled. Never turn on the AI sensor implicitly.
 fn stain_avoidance(status: &Status) -> Option<bool> {
     let raw = status.raw.get(&AI_OBSTACLE)?;
+    ai_obstacle_mask(status)?;
     let AiObstacle::Bits(flags) = AiObstacle::decode(raw).ok()? else { return None; };
     if !flags.has(AiFlags::FLUID) { return None; }
-    match status.settings.as_ref()?.get(keys::STAIN_IDENTIFY)? {
+    let store = status.settings.as_ref()?;
+    if store.other.contains_key(keys::STAIN_IDENTIFY) { return None; }
+    match store.get(keys::STAIN_IDENTIFY)? {
         1 => Some(false),
         2 => Some(true),
         _ => None,
@@ -803,6 +907,7 @@ enum SettingTarget {
     DirectSwitch(PropId, bool),
     WaterTemperature(WaterTemperature),
     DryingTime(u8),
+    DirectLevel(PropId, i64),
     MopWashLevel(MopWashLevel),
     CarpetStrategy(CarpetStrategy),
     AutoSwitch(&'static str, bool),
@@ -873,6 +978,9 @@ impl DeviceSetting {
             Self::SmartMopWashing { value } => SettingTarget::DirectSwitch(SMART_MOP_WASHING, value),
             Self::SilentDrying { value } => SettingTarget::DirectSwitch(SILENT_DRYING, value),
             Self::DryingTime { value } => SettingTarget::DryingTime(value),
+            Self::MopPressure { value } => SettingTarget::DirectLevel(MOP_PRESSURE, value.code()),
+            Self::MopTemperature { value } => SettingTarget::DirectLevel(MOP_TEMPERATURE, value.code()),
+            Self::BatteryChargeLimit { value } => SettingTarget::DirectLevel(BATTERY_CHARGE_LIMIT, i64::from(value)),
             Self::WaterTemperature { value } => SettingTarget::WaterTemperature(value),
             Self::MopWashLevel { value } => SettingTarget::MopWashLevel(value),
             Self::HotWashing { value } => SettingTarget::HotWashing(value),
@@ -935,7 +1043,7 @@ impl DeviceSetting {
                 Some((key, code))
             }
             SettingTarget::Property(_) | SettingTarget::OffPeakCharging(_) | SettingTarget::DndTaskWindow(_) | SettingTarget::DndTaskEdit(_) | SettingTarget::DndTaskAdd(_) | SettingTarget::DndTaskDelete(_) | SettingTarget::DndLegacy(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_)
-            | SettingTarget::WaterTemperature(_) | SettingTarget::MopWashLevel(_) | SettingTarget::DryingTime(_) => None,
+            | SettingTarget::WaterTemperature(_) | SettingTarget::MopWashLevel(_) | SettingTarget::DryingTime(_) | SettingTarget::DirectLevel(..) => None,
         })
     }
 
@@ -949,7 +1057,7 @@ impl DeviceSetting {
             SettingTarget::OffPeakCharging(_) => OFF_PEAK_CHARGING,
             SettingTarget::DndTaskWindow(_) | SettingTarget::DndTaskEdit(_) | SettingTarget::DndTaskAdd(_) | SettingTarget::DndTaskDelete(_) => DND_TASK,
             SettingTarget::DndLegacy(change) => change.property(),
-            SettingTarget::DirectSwitch(id, _) => id,
+            SettingTarget::DirectSwitch(id, _) | SettingTarget::DirectLevel(id, _) => id,
             SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
             SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
             SettingTarget::DryingTime(_) => DRYING_TIME,
@@ -971,6 +1079,8 @@ impl DeviceSetting {
             Self::WaterTemperature { .. } => StationGuard::WaterTemperature.properties().to_vec(),
             Self::DryingTime { .. } => StationGuard::DryingTime.properties().to_vec(),
             Self::MoppingWithDetergent { .. } => StationGuard::FloorDetergent.properties().to_vec(),
+            Self::MopPressure { .. } => StationGuard::MopPressure.properties().to_vec(),
+            Self::MopTemperature { .. } => StationGuard::MopTemperature.properties().to_vec(),
             Self::HotWashing { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE],
             Self::StainAvoidance { .. } => vec![crate::commands::ROUTE, AI_OBSTACLE],
             Self::IntensiveCarpet { .. } => vec![crate::commands::ROUTE, CARPET_RECOGNITION, CARPET_CLEANING],
@@ -989,6 +1099,9 @@ impl DeviceSetting {
             Self::DryingTime { .. } => Some(StationGuard::DryingTime),
             Self::WaterTemperature { .. } => Some(StationGuard::WaterTemperature),
             Self::MoppingWithDetergent { .. } => Some(StationGuard::FloorDetergent),
+            Self::MopPressure { .. } => Some(StationGuard::MopPressure),
+            Self::MopTemperature { .. } => Some(StationGuard::MopTemperature),
+            Self::BatteryChargeLimit { .. } => Some(StationGuard::BatteryChargeLimit),
             _ => None,
         }
     }
@@ -1068,6 +1181,17 @@ impl DeviceSetting {
                     "enable automatic mop mounting before selecting removal");
                 return Ok(Command::write(CARPET_CLEANING, RawValue::Int(value.code())));
             }
+            SettingTarget::DirectLevel(id, value) => {
+                let allowed = if id == MOP_PRESSURE {
+                    mop_pressure(status).is_some() && MopPressure::from_code(value).is_some()
+                } else if id == MOP_TEMPERATURE {
+                    mop_temperature(status).is_some() && MopTemperature::from_code(value).is_some()
+                } else if id == BATTERY_CHARGE_LIMIT {
+                    battery_charge_limit(status).is_some() && matches!(value, 80 | 90 | 100)
+                } else { false };
+                anyhow::ensure!(allowed, "setting value or manual cleaning context unavailable");
+                return Ok(Command::write(id, RawValue::Int(value)));
+            }
             SettingTarget::DirectSwitch(id, value) => {
                 anyhow::ensure!(direct_switch(status, id).is_some(), "direct setting unavailable");
                 anyhow::ensure!(id != AUTO_MOUNT_MOP || value || carpet_strategy(status) != Some(CarpetStrategy::RemoveMop),
@@ -1146,6 +1270,10 @@ pub(crate) fn retain_fresh_station(settings: &mut Value, status: &Status, is_sta
     let Some(fields) = settings.as_object_mut() else { return; };
     for (field, ids) in [
         ("waterTemperature", StationGuard::WaterTemperature.properties()),
+        ("mopPressure", StationGuard::MopPressure.properties()),
+        ("mopTemperature", StationGuard::MopTemperature.properties()),
+        ("batteryChargeLimit", &[BATTERY_CHARGE_LIMIT][..]),
+        ("stainAvoidance", &[AI_OBSTACLE, crate::commands::ROUTE][..]),
         ("moppingWithDetergent", StationGuard::FloorDetergent.properties()),
         ("autoAddDetergent", &[AUTO_ADD_DETERGENT][..]),
         ("smartMopWashing", &[SMART_MOP_WASHING, SELF_CLEAN][..]),
@@ -1205,6 +1333,9 @@ fn values(status: &Status) -> Value {
     // this API grows. Keep the flat wire shape (including explicit nulls).
     Value::Object([
         ("volume", json!(status.volume.filter(|n| (0..=100).contains(n)))),
+        ("mopPressure", json!(mop_pressure(status))),
+        ("mopTemperature", json!(mop_temperature(status))),
+        ("batteryChargeLimit", json!(battery_charge_limit(status))),
         ("offPeakCharging", json!(off_peak_charging(status).map(ChargingWindow::from_report))),
         ("dndSchedule", json!(dnd_schedule(status))),
         ("dndTaskList", json!(dnd_task_list(status))),
@@ -1261,7 +1392,7 @@ mod tests {
         let empty = values(&status);
         let fields = empty.as_object().expect("settings object");
         let expected = [
-            "volume", "offPeakCharging", "dndSchedule", "dndTaskList",
+            "volume", "mopPressure", "mopTemperature", "batteryChargeLimit", "offPeakCharging", "dndSchedule", "dndTaskList",
             "dndTaskEmptyRevision", "dndDisableResumeCleaning", "dndDisableAutoEmpty", "dndReduceVolume",
             "childLock", "carpetBoost", "cleanCarpetsFirst", "sideBrushCarpetRotate",
             "carpetStrategy", "autoMountMop", "autoAddDetergent", "moppingWithDetergent", "carpetSensitivity",
@@ -1297,6 +1428,67 @@ mod tests {
 
         status.volume = Some(101);
         assert!(values(&status)["volume"].is_null());
+    }
+
+    #[test]
+    fn advanced_levels_require_live_known_integer_values_and_manual_mop_context() {
+        let mut status = Status::new(dreame_model::DecodeContext { self_wash_base: true, ..Default::default() });
+        let pressure = DeviceSetting::MopPressure { value: MopPressure::Normal };
+        let temperature = DeviceSetting::MopTemperature { value: MopTemperature::Warm };
+        let limit = DeviceSetting::BatteryChargeLimit { value: 80 };
+        assert!(pressure.command(&status).is_err());
+        assert!(temperature.command(&status).is_err());
+        assert!(limit.command(&status).is_err());
+        status.update(BATTERY_CHARGE_LIMIT, &RawValue::Int(100));
+        assert_eq!(limit.command(&status).unwrap(), Command::write(BATTERY_CHARGE_LIMIT, RawValue::Int(80)));
+        for value in [0, 79, 85, 95, 101] {
+            assert!(DeviceSetting::BatteryChargeLimit { value }.command(&status).is_err());
+        }
+        status.update(BATTERY_CHARGE_LIMIT, &RawValue::Int(85));
+        assert!(limit.command(&status).is_err());
+        status.update(MOP_PRESSURE, &RawValue::Int(0));
+        status.update(MOP_TEMPERATURE, &RawValue::Int(0));
+        status.update(crate::commands::MODE, &RawValue::Int(0x02_0a_01));
+        status.update(crate::commands::ROUTE, &RawValue::Str(json!([{"k":keys::SMART_HOST,"v":0}]).to_string()));
+        status.update(crate::commands::CUSTOMIZED_CLEANING, &RawValue::Int(0));
+        assert!(pressure.command(&status).is_err());
+        status.update(crate::commands::WATER_TANK, &RawValue::Int(1));
+        assert_eq!(pressure.command(&status).unwrap(), Command::write(MOP_PRESSURE, RawValue::Int(2)));
+        assert_eq!(temperature.command(&status).unwrap(), Command::write(MOP_TEMPERATURE, RawValue::Int(1)));
+        let before = StationGuard::MopPressure.dependencies(&status).unwrap();
+        status.update(MOP_PRESSURE, &RawValue::Int(2));
+        assert_eq!(StationGuard::MopPressure.dependencies(&status).unwrap(), before);
+        let mut projection = values(&status);
+        retain_fresh_station(&mut projection, &status, |id| id == crate::commands::WATER_TANK);
+        assert!(projection["mopPressure"].is_null());
+        assert!(projection["mopTemperature"].is_null());
+        status.update(crate::commands::CUSTOMIZED_CLEANING, &RawValue::Int(1));
+        assert!(pressure.command(&status).is_err());
+        status.update(crate::commands::CUSTOMIZED_CLEANING, &RawValue::Int(0));
+        status.update(crate::commands::ROUTE, &RawValue::Str(json!([{"k":keys::SMART_HOST,"v":1}]).to_string()));
+        assert!(temperature.command(&status).is_err());
+        status.update(crate::commands::ROUTE, &RawValue::Str(json!([{"k":keys::SMART_HOST,"v":0}]).to_string()));
+        status.update(MOP_PRESSURE, &RawValue::Int(1));
+        assert!(pressure.command(&status).is_err());
+        status.update(MOP_TEMPERATURE, &RawValue::Bool(false));
+        assert!(temperature.command(&status).is_err());
+    }
+
+    #[test]
+    fn ai_mask_requires_unsigned_integer_and_stale_sensor_hides_liquid_avoidance() {
+        let mut status = Status::default();
+        status.update(AI_OBSTACLE, &RawValue::Int(2056));
+        assert_eq!(ai_obstacle_mask(&status), Some(2056));
+        status.update(crate::commands::ROUTE, &RawValue::Str(r#"[{"k":"StainIdentify","v":2}]"#.into()));
+        let mut projection = values(&status);
+        assert_eq!(projection["stainAvoidance"], json!(true));
+        retain_fresh_station(&mut projection, &status, |id| id == AI_OBSTACLE);
+        assert!(projection["stainAvoidance"].is_null());
+        for raw in [RawValue::Int(-1), RawValue::Int(i64::from(u32::MAX) + 1), RawValue::Bool(true), RawValue::Str("2056".into())] {
+            status.update(AI_OBSTACLE, &raw);
+            assert!(ai_obstacle_mask(&status).is_none());
+            assert!(stain_avoidance(&status).is_none());
+        }
     }
 
     #[test]

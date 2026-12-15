@@ -260,12 +260,12 @@ test('drive and receipt decoders distinguish acknowledgement from invalid or unc
 });
 test('read-only diagnostics validate nested probe and photo data without exposing unknown fields', () => {
   const probe = { model: 'L20', firmware: '1', engineVersion: '1', phase: 'docked', observedAt: 1, readMillis: 0,
-    routeProbe: { cleanRoute: null, wetness: 0, suctionMax: 0, backWashType: 2, washInterval: 15 }, secret: 'not a contract field' };
+    routeProbe: { cleanRoute: null, wetness: 0, suctionMax: 0, backWashType: 2, washInterval: 15, aiObstacleMask: 2056, mopPressureRaw: 0, mopTemperatureRaw: 1, batteryChargeLimitRaw: 80 }, secret: 'not a contract field' };
   assert.deepEqual(d.decodeProbe(probe).routeProbe, probe.routeProbe);
   assert.equal(Object.hasOwn(d.decodeProbe(probe), 'secret'), false);
   rejects(d.decodeProbe, [{ ...probe, routeProbe: null }, { ...probe, routeProbe: { wetness: '20' } },
     { ...probe, routeProbe: { suctionMax: true } }, { ...probe, routeProbe: { backWashType: '2' } },
-    { ...probe, routeProbe: { washInterval: '15' } }]);
+    { ...probe, routeProbe: { washInterval: '15' } }, ...[-1, 4294967296, 1.5, '2056', true].map(aiObstacleMask => ({...probe, routeProbe:{aiObstacleMask}}))]);
   assert.deepEqual(d.decodeProbe({ ...probe, routeProbe: { cleanRoute: null } }).routeProbe, { cleanRoute: null });
   rejects(d.decodePhotos, [[{ id: 'photo', pet: 'false' }]]);
 });
@@ -354,6 +354,17 @@ test('locating a demo robot never changes its cleaning or device settings', asyn
   assert.deepEqual({ ...next, updatedAt: demoSnapshot.updatedAt }, demoSnapshot);
 });
 
+
+test('advanced mop and battery levels preserve optional/null observations and reject unknown values', () => {
+  for (const [mopPressure, mopTemperature, batteryChargeLimit] of [['light', 'warm', 80], ['normal', 'normal', 90], ['normal', 'warm', 100], [null, null, null]]) {
+    const deviceSettings = { mopPressure, mopTemperature, batteryChargeLimit };
+    assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings }).deviceSettings, deviceSettings);
+  }
+  assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings: {} }).deviceSettings, {});
+  for (const [key, invalidValues] of [['mopPressure', [1, 'strong', true]], ['mopTemperature', [0, 'hot', false]], ['batteryChargeLimit', [0, 85, 101, '80', true]]]) {
+    rejects(d.decodeSnapshot, invalidValues.map(value => ({ ...snapshot, deviceSettings: { [key]: value } })));
+  }
+});
 
 test('station duration, wash method and reported drying progress are strictly decoded', () => {
   for (const dryingTime of [2, 3, 4, null]) {

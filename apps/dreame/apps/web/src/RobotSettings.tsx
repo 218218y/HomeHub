@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Clock, ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind, Search, X } from 'lucide-react';
-import { isClockTime, observedDndTaskList, dndPolicyAvailable, type ChargingWindow, type DndSchedule, type DndTaskList, waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
+import { isClockTime, observedDndTaskList, dndPolicyAvailable, type ChargingWindow, type DndSchedule, type DndTaskList, mopPressures, mopTemperatures, batteryChargeLimits, waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { robotSettingGroups, matchesSettingGroup, type RobotSettingGroupId } from './robotSettingsGroups';
 
@@ -201,6 +201,28 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
         </button>
       </div>
     </div>);
+  // Use a shared selector for independently reported, enumerated levels.
+  function addLevel<T extends string | number>(group: RobotSettingGroupId, id: string, label: TextKey, hint: TextKey,
+      current: T | null | undefined, options: readonly T[], optionLabel: (value: T) => string, change: (value: T) => DeviceSetting) {
+    if (current == null || !options.includes(current)) return;
+    add(group, id, [label, hint], <div className="robot-setting-row">
+      <span className="small-icon"><SlidersHorizontal size={17}/></span>
+      <label htmlFor={id}><strong>{t(label)}</strong><small>{t(hint)}</small></label>
+      <span className="small-select"><select id={id} aria-label={t(label)} value={current} disabled={disabled || !idle}
+        onChange={event => {
+          const value = options.find(option => String(option) === event.target.value);
+          if (value !== undefined && value !== current) void save(change(value));
+        }}>
+        {options.map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
+      </select><ChevronDown size={12}/></span>
+    </div>);
+  }
+  addLevel('cleaning', 'mop-pressure', 'mopPressure', 'mopPressureHint', settings?.mopPressure, mopPressures,
+    value => t(value === 'light' ? 'mopPressureLight' : 'mopPressureNormal'), value => ({ kind: 'mopPressure', value }));
+  addLevel('cleaning', 'mop-temperature', 'mopTemperature', 'mopTemperatureHint', settings?.mopTemperature, mopTemperatures,
+    value => t(value === 'warm' ? 'mopTemperatureWarm' : 'mopTemperatureNormal'), value => ({ kind: 'mopTemperature', value }));
+  addLevel('quiet', 'battery-charge-limit', 'batteryChargeLimit', 'batteryChargeLimitHint', settings?.batteryChargeLimit, batteryChargeLimits,
+    value => `${value}%`, value => ({ kind: 'batteryChargeLimit', value }));
   if (charging != null) add('quiet', 'charging', ['offPeakCharging', 'offPeakChargingHint'], <DailySchedule key={`${charging.enabled}/${charging.start}/${charging.end}`} current={charging}
       disabled={disabled || !idle} t={t} save={save}/>);
   if (dnd != null) add('quiet', 'dnd', ['dndSchedule', 'dndScheduleHint'], (dnd.source === 'task'

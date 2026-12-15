@@ -519,6 +519,38 @@ mod tests {
     }
 
     #[test]
+    fn mop_level_proofs_check_manual_context_and_strict_readback() {
+        for (guard, initial, expected) in [(StationGuard::MopPressure, 0, 2), (StationGuard::MopTemperature, 0, 1)] {
+            let mut status = Status::new(DecodeContext { self_wash_base: true, ..Default::default() });
+            let ids = guard.properties();
+            status.update(ids[0], &RawValue::Int(initial));
+            status.update(ids[1], &RawValue::Int(0x02_0a_01));
+            status.update(ids[2], &RawValue::Str(serde_json::json!([{"k":keys::SMART_HOST,"v":0}]).to_string()));
+            status.update(ids[3], &RawValue::Int(0));
+            status.update(ids[4], &RawValue::Int(1));
+            let digest = station_proof(guard, &status).unwrap();
+            let check = Verify::GuardedStation { guard, expected, digest: digest.clone() }.check().unwrap();
+            assert!(matches!(serde_json::from_value::<Check>(serde_json::to_value(check).unwrap()).unwrap(), Check::GuardedStation { .. }));
+            assert_eq!(station_verification(guard, expected, &digest, &status), Verification::Incomplete);
+            status.update(ids[0], &RawValue::Int(expected));
+            assert_eq!(station_verification(guard, expected, &digest, &status), Verification::Passed);
+            status.update(ids[4], &RawValue::Int(2));
+            assert_eq!(station_verification(guard, expected, &digest, &status), Verification::OtherSettingsChanged);
+            status.raw.remove(&ids[4]);
+            assert_eq!(station_receipt_matches(guard, expected, &digest, &status), None);
+        }
+        let guard = StationGuard::BatteryChargeLimit;
+        let mut status = Status::default();
+        let id = guard.properties()[0];
+        status.update(id, &RawValue::Int(100));
+        let digest = station_proof(guard, &status).unwrap();
+        status.update(id, &RawValue::Str("80".into()));
+        assert_eq!(station_receipt_matches(guard, 80, &digest, &status), None);
+        status.update(id, &RawValue::Int(80));
+        assert_eq!(station_receipt_matches(guard, 80, &digest, &status), Some(true));
+    }
+
+    #[test]
     fn maximum_suction_proof_requires_preserved_customization_and_neighbors() {
         let mut before = Status::default();
         before.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":0},{"k":"CleanRoute","v":1}]"#.into()));

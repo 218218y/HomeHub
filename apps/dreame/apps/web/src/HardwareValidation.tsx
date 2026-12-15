@@ -77,7 +77,9 @@ export function HardwareValidation({ device, path, enabled, t }: {
             {run.probe && <><output dir="ltr">CleanRoute {run.probe.routeProbe.cleanRoute ?? '—'} ·
               CleanType {run.probe.routeProbe.cleanType ?? '—'} · {t('wetness')} {run.probe.routeProbe.wetness ?? '—'}</output>
               <output dir="ltr">SuctionMax {run.probe.routeProbe.suctionMax ?? '—'} ·
-                BackWashType {run.probe.routeProbe.backWashType ?? '—'} · 4:23 mid {run.probe.routeProbe.washInterval ?? '—'}</output></>}
+                BackWashType {run.probe.routeProbe.backWashType ?? '—'} · 4:23 mid {run.probe.routeProbe.washInterval ?? '—'}</output>
+              <output dir="ltr">AI 4:22 {run.probe.routeProbe.aiObstacleMask ?? '—'} · LargeParticlesBoost bit {run.probe.routeProbe.aiObstacleMask == null ? '—' : (run.probe.routeProbe.aiObstacleMask & 2048) !== 0 ? 1 : 0}</output>
+              <output dir="ltr">28:86 {run.probe.routeProbe.mopPressureRaw ?? '—'} · 28:46 {run.probe.routeProbe.mopTemperatureRaw ?? '—'} · 28:47 {run.probe.routeProbe.batteryChargeLimitRaw ?? '—'}</output></>}
             <label>{t('hardwareMinutes')}<input type="number" min=".01" max="999" step=".01" value={run.minutes ?? ''}
               onChange={event => setRun(index, { minutes: event.target.validity.valid ? event.target.valueAsNumber || undefined : undefined })}/></label>
             <label>{t('hardwareArea')}<input type="number" min=".01" max="999" step=".01" value={run.area ?? ''}
