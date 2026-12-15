@@ -1077,7 +1077,7 @@ pub(super) struct Start {
     passes: Option<u8>,
     suction: Option<String>,
     route: Option<String>,
-    #[serde(default]
+    #[serde(default)]
     sweep_route: Option<String>,
     water: Option<String>,
     wetness: Option<u8>,

@@ -5,7 +5,8 @@ param(
     [string]$ReportPath,
     [string]$HubOutputDirectory,
     [string]$NodeBinary = (Get-Command node.exe).Source,
-    [string]$GatewayOutputDirectory
+    [string]$GatewayOutputDirectory,
+    [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/WorkspaceWebAccess.ps1"
@@ -21,6 +22,9 @@ $known = @('platform') + @($registry.apps.PSObject.Properties.Name)
 if ($Component -notin (@('all','lifecycle') + $known)) { throw "Unknown test component $Component." }
 if ($HubOutputDirectory -and $Component -ne 'hub') { throw 'HubOutputDirectory requires -Component hub.' }
 if ($GatewayOutputDirectory -and $Component -ne 'platform') { throw 'GatewayOutputDirectory requires -Component platform.' }
+if ($BuildOnly -and ($ReportPath -or !($HubOutputDirectory -or $GatewayOutputDirectory))) {
+    throw 'BuildOnly requires a Hub or Gateway bundle destination and does not generate a test report.'
+}
 $targets = if ($Component -eq 'all') { $known } else { @($Component.ToLowerInvariant()) }
 if ($ReportPath -and $Component -notin 'platform','camera','lifecycle') { throw 'Select one supported Node test suite for a report.' }
 $nodeReport = @(if ($ReportPath) { Get-HomeHubTestReporter $ReportPath })
@@ -40,6 +44,7 @@ foreach ($id in $targets) {
                 $hubDestination = if ($HubOutputDirectory) { (Resolve-Path -LiteralPath $HubOutputDirectory).Path } else { '--check' }
                 & $NodeBinary "$root/hub/build.mjs" $hubDestination
                 if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
+                if ($BuildOnly) { return }
                 & $NodeBinary --test "$root/tests/hub-contracts.test.mjs" "$root/tests/native-shortcuts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
                 if ($LASTEXITCODE) { throw 'Hub system contracts failed.' }
             }
@@ -55,6 +60,7 @@ foreach ($id in $targets) {
                 $gatewayDestination = if ($GatewayOutputDirectory) { (Resolve-Path -LiteralPath $GatewayOutputDirectory).Path } else { '--check' }
                 & $NodeBinary "$root/hub/build-gateway.mjs" $gatewayDestination
                 if ($LASTEXITCODE) { throw 'Gateway dashboard build check failed.' }
+                if ($BuildOnly) { return }
                 $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/gateway-web-ui.test.mjs", "$root/tests/presentation-assets.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/native-shortcuts.test.mjs", "$root/tests/maintenance.test.mjs",
                     "$root/tests/workspace-storage.test.mjs", "$root/tests/updater-source.test.mjs", "$root/tests/distribution-trust.test.mjs",
                     "$root/tests/coordinators.test.mjs", "$root/tests/supervisor-rpc.test.mjs", "$root/tests/supervisor-dispatch.test.mjs",

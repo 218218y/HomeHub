@@ -51,6 +51,7 @@ try {
                 throw "The latest $id package is from commit $($manifest.commit), but this checkout is $expectedCommit. Finish Build.ps1 -Component all before packaging."
             }
             $evidence = $manifest.verification
+            if ($evidence.updateCi) { throw "Rebuild $id with local verification before packaging a distribution." }
             if ($manifest.testsPassed -ne $true -or $evidence.format -ne 1 -or $evidence.status -ne 'passed' -or
                 $evidence.runId -cne $manifest.buildId -or $evidence.sourceSha256 -cnotmatch '^[a-f0-9]{64}$' -or !$evidence.suites.Count) {
                 throw "Build and test $id with source verification before packaging it."

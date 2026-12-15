@@ -4,11 +4,13 @@ param(
     [string] $RuntimeDirectory,
     [switch] $Rollback,
     [switch] $TestOnly,
-    [switch] $Race
+    [switch] $Race,
+    [switch] $BuildOnly
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Race -and (!$TestOnly -or $Rollback)) { throw 'Use -Race with -TestOnly.' }
+if ($BuildOnly -and ($TestOnly -or $Rollback)) { throw 'BuildOnly requires a Camera Device build.' }
 if (!$RuntimeDirectory) { $RuntimeDirectory = Join-Path $PSScriptRoot 'local' }
 $runtime = [IO.Path]::GetFullPath($RuntimeDirectory)
 $installed = Join-Path $runtime 'camera-device.exe'
@@ -151,9 +153,11 @@ try {
         $env:CGO_ENABLED = if ($Race) { '1' } else { '0' }
         $moduleVersion = & go list -mod=readonly -m -f '{{.Version}}' github.com/AlexxIT/go2rtc
         if ($LASTEXITCODE -ne 0 -or $moduleVersion -cne ('v' + $pin.go2rtc)) { throw 'Camera Device go2rtc library does not match the source pin.' }
-        $testFlags = @(if ($Race) { '-race' })
-        & go test @testFlags -mod=readonly -trimpath -buildvcs=false -count=1 ./cmd/... ./internal/...
-        if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
+        if (!$BuildOnly) {
+            $testFlags = @(if ($Race) { '-race' })
+            & go test @testFlags -mod=readonly -trimpath -buildvcs=false -count=1 ./cmd/... ./internal/...
+            if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
+        }
         if ($TestOnly) { return }
         & go build -mod=readonly -trimpath -buildvcs=false -o 'camera-device.exe' ./cmd/camera-hub
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the camera device tool.' }

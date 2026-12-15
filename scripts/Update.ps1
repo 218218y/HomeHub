@@ -49,6 +49,7 @@ foreach ($id in $requested) {
 if (![IO.File]::Exists($PlatformPointer)) { throw 'Install HomeHub before updating it.' }
 $results = [ordered]@{}
 foreach ($id in $requested) { $results[$id] = 'pending' }
+$homeHubWebAccess = $null
 try {
     foreach ($id in $requested) {
         if ($id -ne 'platform' -and !(Test-Path -LiteralPath "$DataRoot/state/$id.json" -PathType Leaf)) {
@@ -56,15 +57,23 @@ try {
             if ($Component -eq $id) { throw "Install $id before updating it." }
             continue
         }
-        if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {
-            Write-Host "[$id] Running tests and building the package"
-            try { & "$PSScriptRoot/Build.ps1" -Component $id | Out-Host }
-            catch { $results[$id] = 'failed'; throw }
+    }
+    $pending = @($requested | Where-Object { $results[$_] -eq 'pending' })
+    if ($pending.Count -and !$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1" -PathType Leaf)) {
+        try {
+            . "$PSScriptRoot/WorkspaceWebAccess.ps1"
+            $homeHubWebAccess = Open-HomeHubWebAccess $RootDirectory
+            Write-Host "Building update packages for $($pending -join ', ')."
+            & "$PSScriptRoot/Build.ps1" -Component $pending -UsePassedCI | Out-Host
+        } catch {
+            $failed = $_.Exception.Data['HomeHubBuildComponent']
+            if ($failed -notin $pending) { $failed = $pending[0] }
+            $results[$failed] = 'failed'
+            throw
         }
     }
     $lock = OpenHomeHubArtifacts
     try {
-        $pending = @($requested | Where-Object { $results[$_] -eq 'pending' })
         $packages = @{}
         foreach ($id in $pending) {
             try {
@@ -88,6 +97,7 @@ try {
         }
     } finally { if ($lock) { $lock.Dispose() } }
 } finally {
+    if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() }
     $summary = foreach ($id in $requested) {
         @{ id = $id; result = if ($results[$id] -eq 'pending') { 'skipped' } else { $results[$id] } }
     }

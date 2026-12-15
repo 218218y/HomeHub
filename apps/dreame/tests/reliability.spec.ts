@@ -134,7 +134,7 @@ test('private shortcut editor preserves a saved vacuum route independently of th
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({json:null}));
   const entry: SavedLivingKitchen = {format:2,id:'saved-route',name:'Independent route',mode:'mop',sweepPasses:1,
     settings:{suction:'standard',route:'slow',sweepRoute:'standard',wetness:22},baseSignature:'sig',strategy:null,
-    calibration:{revision:'v1',roomIds:[1],tableExclusion:[100,100,400,400],marginMm:20,mopPasses:2}};
+    calibration:{revision:'v1',roomIds:[1],tableExclusion:[180,140,340,280],marginMm:20,mopPasses:2}};
   let saved = entry;
   const writes: unknown[] = [];
   const stage = {path:'M110 72h25v25h-25Z',minimumZones:1,zones:null,allRooms:true};
@@ -142,7 +142,7 @@ test('private shortcut editor preserves a saved vacuum route independently of th
     if (route.request().method() === 'GET') return route.fulfill({json:[saved]});
     const body = route.request().postDataJSON();
     if (body.action === 'save') {writes.push(body); saved = {...saved,settings:body.settings};}
-    return route.fulfill({json:{saved:[saved],preview:{exclusion:[80,80,420,420],sweep:stage,mop:stage,zoneLimit:4,nativeRooms:true}}});
+    return route.fulfill({json:{saved:[saved],preview:{exclusion:[160,120,360,300],sweep:stage,mop:stage,zoneLimit:4,nativeRooms:true}}});
   });
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({json:{phase:'idle',restriction:'inactive',levelOverrides:true,shortcutRunOverrides:true,shortcutSweepRoute:true}}));
   await page.goto('/');
@@ -154,7 +154,9 @@ test('private shortcut editor preserves a saved vacuum route independently of th
   await expect(dialog.getByLabel('Vacuum route')).toHaveValue('standard');
   await dialog.getByLabel('Vacuum route').selectOption('quick');
   await expect(dialog.getByLabel('Mopping route')).toHaveValue('slow');
-  await dialog.getByRole('button',{name:'Preview cleaning area'}).click();
+  const preview = dialog.getByRole('button',{name:'Preview cleaning area'});
+  await expect(preview).toBeEnabled();
+  await preview.click();
   await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
   await dialog.getByRole('button',{name:'Save shortcut',exact:true}).click();
   await expect.poll(() => writes.length).toBe(1);

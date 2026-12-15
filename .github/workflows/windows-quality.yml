@@ -304,6 +304,7 @@ jobs:
             ${{ runner.temp }}/homehub-go.log
 
   windows-browser:
+    name: windows-browser (${{ matrix.suite }})
     runs-on: windows-2025
     timeout-minutes: 15
     strategy:

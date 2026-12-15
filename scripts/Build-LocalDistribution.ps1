@@ -64,7 +64,7 @@ try {
                 Get-Content -LiteralPath (Join-Path $package 'release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             } catch { $null }
             $reusable = !$Rebuild -and $env:HOMEHUB_FRESH_BUILD -ne '1' -and $manifest.id -ceq $id -and $manifest.commit -ceq $source.commit -and $manifest.dirty -eq $false -and
-                $manifest.testsPassed -eq $true -and $manifest.verification.sourceSha256 -ceq $source.sourceSha256 -and
+                $manifest.testsPassed -eq $true -and !$manifest.verification.updateCi -and $manifest.verification.sourceSha256 -ceq $source.sourceSha256 -and
                 !(Test-Path -LiteralPath (Join-Path $package 'release.json.p7s'))
             if ($reusable) {
                 & $NodeBinary "$RootDirectory/platform/verify-package.mjs" $package $id --build-integrity

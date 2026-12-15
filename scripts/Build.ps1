@@ -1,10 +1,11 @@
 [CmdletBinding()]
 param(
-    [string]$Component = 'all',
+    [string[]]$Component = @('all'),
     [string]$Go2RtcBinary = $env:HOMEHUB_GO2RTC_BINARY,
     [string]$NodeBinary,
     [string]$SigningThumbprint,
-    [string]$TimestampServer
+    [string]$TimestampServer,
+    [switch]$UsePassedCI
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/WorkspaceWebAccess.ps1"
@@ -17,7 +18,11 @@ try {
 $root = Split-Path -Parent $PSScriptRoot
 $registry = ReadHomeHubRegistry
 $apps = @($registry.apps.PSObject.Properties.Name)
-$components = if ($Component -eq 'all') { @('platform') + $apps } else { @($Component) }
+$components = if ($Component.Count -eq 1 -and $Component[0] -eq 'all') { @('platform') + $apps } else { @($Component) }
+foreach ($id in $components) {
+    if ($id -notin (@('platform') + $apps)) { throw "Unknown component $id." }
+}
+if ($UsePassedCI -and $SigningThumbprint) { throw 'A signed build requires local verification.' }
 $requiresPinnedNode = $components -contains 'platform' -or $components -contains 'camera'
 if ($requiresPinnedNode) {
     $NodeBinary = Resolve-PinnedBuildNode $registry.node $NodeBinary $Node
@@ -41,8 +46,21 @@ if ($SigningThumbprint -and !$certificate.HasPrivateKey) { throw 'The signing ce
 function CheckExit([string]$step) {
     if ($LASTEXITCODE) { throw "$step exited with $LASTEXITCODE." }
 }
+$evidenceTool = "$root/platform/build-evidence.mjs"
+$buildSource = & $NodeBinary $evidenceTool --source
+CheckExit 'Source verification fingerprint'
+$snapshot = $buildSource | ConvertFrom-Json
+$ciReceipt = $null
+if ($UsePassedCI -and !$snapshot.dirty -and $env:HOMEHUB_FRESH_BUILD -ne '1') {
+    $receipt = & $NodeBinary --use-system-ca $evidenceTool --find-update-ci $snapshot.commit
+    if ($LASTEXITCODE -eq 0 -and ($receipt | ConvertFrom-Json)) {
+        $ciReceipt = $receipt
+        Write-Host "Using passing Windows quality tests for $($snapshot.commit)."
+    }
+}
+$runTests = !$ciReceipt
+if ($UsePassedCI -and $runTests) { Write-Host 'No matching CI evidence for this build. Running local verification.' }
 foreach ($id in $components) {
-    if (($id -ne 'platform') -and ($apps -notcontains $id)) { throw "Unknown component $id." }
     $id = $id.ToLowerInvariant()
     $mutex = [Threading.Mutex]::new($false, "Local\HomeHub-build-$id")
     $locked = $false
@@ -59,8 +77,7 @@ foreach ($id in $components) {
         $bundle = Join-Path $stage $id
         New-Item -ItemType Directory -Path $bundle -Force | Out-Null
         $sourceEvidence = Join-Path $stage 'tested-source.json'
-        & $NodeBinary "$root/platform/build-evidence.mjs" $sourceEvidence
-        CheckExit 'Source verification fingerprint'
+        [IO.File]::WriteAllText($sourceEvidence, $buildSource)
         $source = Join-Path $root "apps/$id"
         $version = '1.0.0'
         switch ($id) {
@@ -72,7 +89,8 @@ foreach ($id in $components) {
                 if ((FileDigest $bundledNode) -ne $registry.node.sha256) { throw 'The platform Node.js executable changed during the build.' }
                 $localTools = Join-Path ([IO.Path]::GetTempPath()) "HomeHub-Node-$nodeVersion"
                 & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage -LocalToolDirectory $localTools
-                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -ReportPath "$bundle/test-results.json" -GatewayOutputDirectory $bundle
+                $verification = if ($runTests) { @{ReportPath="$bundle/test-results.json"} } else { @{BuildOnly=$true} }
+                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -GatewayOutputDirectory $bundle @verification
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
                 $cluster = New-Item -ItemType Directory -Path "$bundle/cluster"
@@ -108,14 +126,16 @@ foreach ($id in $components) {
                     Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
                     Copy-Item -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png" -Destination $frontend.FullName
-                & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary -HubOutputDirectory $frontend.FullName
+                & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary -HubOutputDirectory $frontend.FullName -BuildOnly:(!$runTests)
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/presentation.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/frontend"
             }
             'camera' {
-                $cameraReporter = @(Get-HomeHubTestReporter "$bundle/test-results.json")
-                Invoke-HomeHubCameraNodeTests $NodeBinary ($cameraReporter + "$source/tests/*.test.mjs") $stage
+                if ($runTests) {
+                    $cameraReporter = @(Get-HomeHubTestReporter "$bundle/test-results.json")
+                    Invoke-HomeHubCameraNodeTests $NodeBinary ($cameraReporter + "$source/tests/*.test.mjs") $stage
+                }
                 if (!$Go2RtcBinary) {
                     $cameraState = Join-Path $DataRoot 'state/camera.json'
                     if (Test-Path -LiteralPath $cameraState -PathType Leaf) {
@@ -131,7 +151,7 @@ foreach ($id in $components) {
                     throw 'go2rtc SHA256 does not match config/apps.json.'
                 }
                 $binaryDir = Join-Path $stage 'camera-tool'
-                & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir
+                & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir -BuildOnly:(!$runTests)
                 New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
                 Copy-Item -Path "$source/*.mjs","$source/*.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
@@ -145,7 +165,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/licenses/go2rtc-LICENSE.txt","$root/shared/licenses/XiaomiViewer-LICENSE.txt" -Destination $bundle
             }
             'dreame' {
-                & "$source/scripts/build.ps1" -RunTests
+                & "$source/scripts/build.ps1" -RunTests:$runTests
                 $bridge = Join-Path $source 'target/release/DreameBridge.exe'
                 $version = & $bridge --version
                 CheckExit 'Dreame version'
@@ -159,7 +179,7 @@ foreach ($id in $components) {
                     throw "Invalid Python build registration for $id."
                 }
                 $builder = Join-Path $source $spec.script
-                & $builder -BundleDirectory $freeze -RunTests
+                & $builder -BundleDirectory $freeze -RunTests:$runTests
                 . "$root/shared/powershell/InstallLocalHome.ps1"
                 $python = Get-HomeHubBuildPython $source
                 Push-Location $source
@@ -182,7 +202,12 @@ foreach ($id in $components) {
             default { throw "No build adapter is registered for $id." }
         }
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
-        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle $sourceEvidence
+        $verification = @()
+        if ($ciReceipt) {
+            [IO.File]::WriteAllText("$bundle/update-ci.json", $ciReceipt)
+            $verification = @('--update-ci')
+        }
+        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle $sourceEvidence @verification
         CheckExit 'Package manifest'
         if ($certificate) { SignHomeHubDigest "$bundle/release.json" $certificate -ReleaseManifest }
         $releasePath = Join-Path $artifacts "$id-$build"
@@ -211,6 +236,9 @@ foreach ($id in $components) {
         } finally { if ($lock) { $lock.Dispose() } }
         Write-Output "Built $id $version at $archive"
         Write-Host "[$id] Build and verification completed in $($componentTimer.Elapsed.ToString('hh\:mm\:ss'))."
+    } catch {
+        $_.Exception.Data['HomeHubBuildComponent'] = $id
+        throw
     } finally {
         if ($stage -and (Test-Path -LiteralPath $stage -PathType Container)) {
             try { Remove-WorkspaceEntry (Get-Item -LiteralPath $stage -Force) -Apply | Out-Null }

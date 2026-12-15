@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { qualityEvidence, sourceEvidence, validateTestReport, verifyComponentTestReport } from '../platform/build-evidence.mjs';
+import { findUpdateCi, qualityEvidence, sourceEvidence, updateCiEvidence, validateTestReport, verifyComponentTestReport } from '../platform/build-evidence.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { testWorkspace } from './workspace.mjs';
 
@@ -158,18 +158,19 @@ test('a Python component manifest preserves a single test suite label', async t 
   assert.deepEqual(manifest.verification.suites, ['Python regression and frozen application build']);
 });
 
+const qualityJobNames = ['platform-and-camera', 'windows-browser (device-display)', 'windows-browser (camera-archive)',
+  'source-dev', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-apps (climate)', 'python-apps (lighting)',
+  'python-apps (switcher)', 'python-apps (aircare)', 'portable-streams (22.16.0)', 'portable-streams (24.11.1)', 'portable-streams (24.22.3)'];
+
 test('distribution source evidence requires every passing CI lane and report from the package commit', async t => {
   const folder = await testWorkspace(t, 'build-evidence');
   const file = join(folder, 'source-ci.json');
   const commit = 'b'.repeat(40);
-  const names = ['platform-and-camera', 'windows-browser (device-display)', 'windows-browser (camera-archive)',
-    'source-dev', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-apps (climate)', 'python-apps (lighting)', 'python-apps (switcher)', 'python-apps (aircare)',
-    'portable-streams (22.16.0)', 'portable-streams (24.11.1)', 'portable-streams (24.22.3)'];
   const reports = ['platform-camera', 'windows-browser-device-display', 'windows-browser-camera-archive',
     'source-dev', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-climate', 'python-lighting', 'python-switcher', 'python-aircare',
     'streams-22.16.0', 'streams-24.11.1', 'streams-24.22.3'];
   const report = { headSha: commit, run: 'https://github.com/example/HomeHub/actions/runs/1234', conclusion: 'success',
-    jobs: names.map(name => ({ name, conclusion: 'success' })),
+    jobs: qualityJobNames.map(name => ({ name, conclusion: 'success' })),
     reports: reports.map((name, index) => ({ id: index + 1, name: name + '-' + commit })) };
   await writeFile(file, JSON.stringify(report));
   assert.equal((await qualityEvidence(file, commit)).headSha, commit);
@@ -185,6 +186,48 @@ test('distribution source evidence requires every passing CI lane and report fro
   // Diagnostic artifacts in the same run are allowed, but cannot replace a required report.
   await writeFile(file, JSON.stringify({ ...report, reports: [...report.reports, { name: 'diagnostics', id: 100 }] }));
   assert.equal((await qualityEvidence(file, commit)).headSha, commit);
+});
+
+test('update CI requires a successful canonical push and a complete job inventory for the exact commit', async t => {
+  const folder = await testWorkspace(t, 'update-ci');
+  const file = join(folder, 'update-ci.json');
+  const commit = 'b'.repeat(40);
+  const runUrl = 'https://github.com/218218y/HomeHub/actions/runs/42';
+  const run = { id: 42, run_attempt: 2, html_url: runUrl, head_sha: commit, head_branch: 'main', event: 'push',
+    path: '.github/workflows/windows-quality.yml', head_repository: { full_name: '218218y/HomeHub' },
+    status: 'completed', conclusion: 'success' };
+  const jobs = qualityJobNames.map((name, index) => ({ name, id: index + 1, run_id: run.id, head_sha: commit,
+    run_attempt: index ? 1 : 2, status: 'completed', conclusion: 'success' }));
+  jobs[1].name = 'windows-browser (device-display, dreame, apps/climate/package-lock.json)';
+  jobs[2].name = 'windows-browser (camera-archive, camera)';
+  const calls = [];
+  const find = (metadata, results) => findUpdateCi(commit, async url => {
+    calls.push(url);
+    const value = new URL(url);
+    assert.equal(value.origin, 'https://api.github.com');
+    if (value.pathname.endsWith('/workflows/windows-quality.yml/runs')) {
+      assert.equal(value.searchParams.get('head_sha'), commit);
+      return Response.json({ workflow_runs: [metadata] });
+    }
+    assert.match(value.pathname, /\/runs\/42\/jobs$/);
+    return Response.json({ jobs: results });
+  });
+  const evidence = await find(run, jobs);
+  assert.equal(calls.length, 2);
+  assert.equal(evidence?.run, runUrl);
+  await writeFile(file, JSON.stringify(evidence));
+  assert.equal((await updateCiEvidence(file, commit)).attempt, 2);
+  await assert.rejects(updateCiEvidence(file, 'a'.repeat(40)), /exact source commit/);
+  for (const invalid of [{ event: 'pull_request' }, { status: 'in_progress' }, { conclusion: 'failure' },
+    { head_sha: 'a'.repeat(40) }, { head_branch: 'topic' }, { head_repository: { full_name: 'fork/HomeHub' } }]) {
+    assert.equal(await find({ ...run, ...invalid }, jobs), null);
+  }
+  assert.equal(await find(run, jobs.slice(1)), null);
+  for (const invalid of [{ conclusion: 'skipped' }, { head_sha: 'a'.repeat(40) }, { run_id: 43 }, { run_attempt: 3 },
+    { name: jobs[1].name }, { id: jobs[1].id }]) {
+    assert.equal(await find(run, [{ ...jobs[0], ...invalid }, ...jobs.slice(1)]), null);
+  }
+  assert.equal(await findUpdateCi(commit, async () => { throw new Error('offline'); }), null);
 });
 
 // The packaging test performs eight sequential, isolated Windows PowerShell

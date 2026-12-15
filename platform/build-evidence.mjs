@@ -76,6 +76,18 @@ const qualityReports = new Map([
   ...pythonComponents.map(component => ['python-apps (' + component + ')', 'python-' + component]),
 ]);
 
+const qualityJobAliases = new Map([
+  ['windows-browser (device-display, dreame, apps/climate/package-lock.json)', 'windows-browser (device-display)'],
+  ['windows-browser (camera-archive, camera)', 'windows-browser (camera-archive)'],
+]);
+
+function hasPassingQualityJobs(jobs) {
+  if (!Array.isArray(jobs) || jobs.length !== qualityReports.size) return false;
+  const names = jobs.map(job => qualityJobAliases.get(job?.name) ?? job?.name);
+  return new Set(names).size === qualityReports.size &&
+    names.every((name, index) => qualityReports.has(name) && jobs[index].conclusion === 'success');
+}
+
 export async function qualityEvidence(path, commit) {
   const bytes = await fs.readFile(path);
   const report = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
@@ -84,9 +96,7 @@ export async function qualityEvidence(path, commit) {
   const requiredReports = Array.isArray(reports) ? reports.filter(item => expectedReports.has(item?.name)) : [];
   if (headSha !== commit || !/^[a-f0-9]{40}$/.test(commit) || conclusion !== 'success' ||
       typeof run !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(run) ||
-      !Array.isArray(jobs) || jobs.length !== qualityReports.size || !Array.isArray(reports) ||
-      new Set(jobs.map(job => job?.name)).size !== jobs.length ||
-      !jobs.every(job => qualityReports.has(job?.name) && job.conclusion === 'success') ||
+      !hasPassingQualityJobs(jobs) ||
       requiredReports.length !== expectedReports.size ||
       new Set(requiredReports.map(item => item.name)).size !== expectedReports.size ||
       new Set(requiredReports.map(item => item.id)).size !== expectedReports.size ||
@@ -94,6 +104,62 @@ export async function qualityEvidence(path, commit) {
     throw new Error('Source CI evidence does not match the release commit or required reports.');
   }
   return { headSha, run, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
+const repository = '218218y/HomeHub';
+const qualityWorkflow = 'windows-quality.yml';
+const actionsApi = 'https://api.github.com/repos/' + repository + '/actions';
+const qualityRunUrl = id => 'https://github.com/' + repository + '/actions/runs/' + id;
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
+
+export function validateUpdateCi(record, commit) {
+  const { headSha, run, runId, attempt, conclusion, jobs } = record ?? {};
+  if (!/^[a-f0-9]{40}$/.test(commit) || headSha !== commit || conclusion !== 'success' ||
+      !positiveInteger(runId) || !positiveInteger(attempt) || run !== qualityRunUrl(runId) ||
+      !hasPassingQualityJobs(jobs) || new Set(jobs.map(job => job.id)).size !== jobs.length ||
+      !jobs.every(job => job.headSha === commit && positiveInteger(job.id) &&
+        positiveInteger(job.attempt) && job.attempt <= attempt)) {
+    throw new Error('Update CI evidence does not cover the exact source commit and all required jobs.');
+  }
+  return { headSha, run, attempt };
+}
+
+// A PR run may test a synthetic merge commit. Only canonical pushes attest
+// the identical source tree that Update will build.
+export async function findUpdateCi(commit, fetchResponse = fetch) {
+  if (!/^[a-f0-9]{40}$/.test(commit)) return null;
+  const signal = AbortSignal.timeout(8000);
+  const get = async path => {
+    const response = await fetchResponse(actionsApi + path, {
+      signal, redirect: 'error', headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HomeHub-Update' },
+    });
+    if (!response.ok) throw new Error('GitHub Actions metadata is unavailable.');
+    return response.json();
+  };
+  try {
+    const { workflow_runs } = await get('/workflows/' + qualityWorkflow + '/runs?branch=main&event=push&head_sha=' + commit);
+    const run = workflow_runs?.[0];
+    if (run?.head_sha !== commit || run.head_branch !== 'main' || run.event !== 'push' ||
+        run.path !== '.github/workflows/' + qualityWorkflow || run.head_repository?.full_name !== repository ||
+        run.status !== 'completed' || run.conclusion !== 'success' || !positiveInteger(run.id) ||
+        !positiveInteger(run.run_attempt) || run.html_url !== qualityRunUrl(run.id)) return null;
+    const { jobs } = await get('/runs/' + run.id + '/jobs?filter=latest&per_page=100');
+    if (!Array.isArray(jobs) || jobs.some(job => job?.run_id !== run.id || job.status !== 'completed')) return null;
+    const record = {
+      headSha: commit, run: run.html_url, runId: run.id, attempt: run.run_attempt, conclusion: run.conclusion,
+      jobs: jobs.map(job => ({ name: job.name, id: job.id, conclusion: job.conclusion,
+        headSha: job.head_sha, attempt: job.run_attempt })),
+    };
+    validateUpdateCi(record, commit);
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateCiEvidence(path, commit) {
+  const bytes = await fs.readFile(path);
+  return { ...validateUpdateCi(JSON.parse(bytes), commit), sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 export function validateTestReport(report, suite, version = process.version) {
@@ -155,6 +221,7 @@ if (import.meta.main) {
   if (process.argv[2] === '--test-report') console.log(JSON.stringify(await testEvidence(process.argv[3], process.argv[4])));
   else if (process.argv[2] === '--component-test-report') await verifyComponentTestReport(process.argv[3], process.argv[4]);
   else if (process.argv[2] === '--quality-report') console.log(JSON.stringify(await qualityEvidence(process.argv[3], process.argv[4])));
+  else if (process.argv[2] === '--find-update-ci') console.log(JSON.stringify(await findUpdateCi(process.argv[3])));
   else if (process.argv[2] === '--source') console.log(JSON.stringify(await sourceEvidence()));
   else await fs.writeFile(process.argv[2], JSON.stringify(await sourceEvidence()), { flag: 'wx' });
 }

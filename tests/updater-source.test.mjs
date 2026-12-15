@@ -449,6 +449,79 @@ foreach ($scenario in $cases) {
   assert.equal(await git('status', '--porcelain'), '');
 });
 
+test('update builds reuse passing CI only for a clean source snapshot', { skip: process.platform !== 'win32', timeout: 60_000 }, async t => {
+  const root = await testWorkspace(t, 'update-build-ci');
+  const write = async (path, contents = '') => {
+    const file = join(root, path);
+    await fs.mkdir(dirname(file), { recursive: true });
+    await fs.writeFile(file, contents);
+  };
+  await write('scripts/Build.ps1', await fs.readFile(new URL('../scripts/Build.ps1', import.meta.url)));
+  await write('scripts/WorkspaceWebAccess.ps1', await fs.readFile(new URL('../scripts/WorkspaceWebAccess.ps1', import.meta.url)));
+  await write('scripts/Common.ps1', `
+function ReadHomeHubRegistry { @{apps = [pscustomobject]@{hub = @{adapter='node'}}} }
+function FileDigest([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+function OpenHomeHubArtifacts([switch]$Write) {}
+`);
+  await write('scripts/WorkspaceStorage.ps1', `
+function Clear-WorkspaceBuildStages([string]$Pattern, [datetime]$Before, [switch]$Apply) {}
+function Clear-ComponentArtifacts([string]$Id, [switch]$Apply) {}
+function Remove-WorkspaceEntry($Item, [switch]$Apply) {}
+`);
+  await write('scripts/Build-Tools.ps1');
+  await write('scripts/Test-Evidence.ps1');
+  await write('scripts/Test.ps1', `
+param($Component, $NodeBinary, $HubOutputDirectory, [switch]$BuildOnly)
+if ($Component -ne 'hub') { throw 'Unexpected component' }
+[IO.File]::WriteAllText("$HubOutputDirectory/mode", $(if ($BuildOnly) { 'ci' } else { 'local' }))
+`);
+  await write('platform/build-evidence.mjs', `
+import { appendFileSync } from 'node:fs';
+if (process.argv[2] === '--source') {
+  console.log(JSON.stringify({ commit: 'b'.repeat(40), dirty: process.env.UPDATE_TEST_CASE === 'dirty' }));
+} else if (process.argv[2] === '--find-update-ci') {
+  appendFileSync('lookups.txt', process.env.UPDATE_TEST_CASE + '\\n');
+  console.log(JSON.stringify(process.env.UPDATE_TEST_CASE === 'passed' ? { headSha: process.argv[3] } : null));
+} else throw new Error('Unexpected evidence command');
+`);
+  await write('platform/seal-build.mjs', `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const target = process.argv[5];
+const mode = readFileSync(join(target, 'frontend', 'mode'), 'utf8');
+const receipt = existsSync(join(target, 'update-ci.json'));
+if (receipt !== (mode === 'ci') || receipt !== process.argv.includes('--update-ci')) throw new Error('Evidence and build mode disagree');
+writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
+`);
+  for (const file of ['hub/server.mjs', 'hub/shortcut-http.mjs', 'platform/rpc.mts', 'platform/upstream-websocket.mjs',
+    ...['camera-inventory.js', 'camera-http.js', 'talk-capture.js'].map(name => 'apps/camera/public/' + name),
+    ...['native-shortcut-contract.mts', 'dreame-shortcut-contract.mts', 'camera-shortcut-contract.mts', 'index.html'].map(name => 'hub/frontend/' + name),
+    ...['homehub.webmanifest', 'homehub-192.png', 'homehub-512.png', 'base.css', 'theme.js', 'icons.svg', 'favicon.svg',
+      'presentation.css', 'presentation.js', 'floating-notice.css'].map(name => 'shared/ui/' + name),
+    'shared/node/managed-http.mjs', 'config/apps.json']) await write(file);
+  await write('verify.ps1', `
+$ErrorActionPreference = 'Stop'
+foreach ($case in 'passed','missing','dirty') {
+    $env:UPDATE_TEST_CASE = $case
+    & "$PSScriptRoot/scripts/Build.ps1" -Component hub -NodeBinary $env:UPDATE_TEST_NODE -UsePassedCI
+    $package = [IO.File]::ReadAllText("$PSScriptRoot/artifacts/hub.latest").Trim()
+    $manifest = Get-Content -LiteralPath "$PSScriptRoot/artifacts/$package/release.json" -Raw | ConvertFrom-Json
+    Write-Output "$case=$($manifest.mode)"
+}
+`);
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', join(root, 'verify.ps1')], {
+    cwd: root, env: { ...process.env, UPDATE_TEST_NODE: process.execPath, HOMEHUB_FRESH_BUILD: '0' },
+    timeout: 45_000, windowsHide: true, signal: t.signal,
+  });
+  assert.deepEqual(stdout.match(/^(?:passed|missing|dirty)=\w+/gm), ['passed=ci', 'missing=local', 'dirty=local']);
+  assert.equal(await fs.readFile(join(root, 'lookups.txt'), 'utf8'), 'passed\nmissing\n');
+});
+
 test('update menu resolves numbers and names through the same component selection', {
   skip: process.platform !== 'win32', timeout: 120000,
 }, async t => {
@@ -462,6 +535,7 @@ test('update menu resolves numbers and names through the same component selectio
   const choices = ['all', ...ids, 'platform', 'changed'];
   await fs.writeFile(join(config, 'apps.json'), JSON.stringify(registry));
   await fs.copyFile(new URL('../scripts/Update.ps1', import.meta.url), join(scripts, 'Update.ps1'));
+  await fs.copyFile(new URL('../scripts/WorkspaceWebAccess.ps1', import.meta.url), join(scripts, 'WorkspaceWebAccess.ps1'));
   await fs.copyFile(new URL('../Update.cmd', import.meta.url), join(root, 'Update.cmd'));
   // Exercise the real entry script and its selection/dispatch without a real installation or build.
   await fs.writeFile(join(scripts, 'Common.ps1'), `
@@ -477,8 +551,9 @@ function UpdatePlatform { @{ unchanged = $false } }
 function StartHomeHubSupervisor {}
 function InvokeHomeHub { '{"unchanged":false}' }
 `);
-  await fs.writeFile(join(scripts, 'Build.ps1'), `param([string]$Component)
-Add-Content -LiteralPath "$PSScriptRoot/../builds.txt" -Value $Component
+  await fs.writeFile(join(scripts, 'Build.ps1'), `param([string[]]$Component, [switch]$UsePassedCI)
+if (!$UsePassedCI) { throw 'Update must opt into CI verification.' }
+Add-Content -LiteralPath "$PSScriptRoot/../builds.txt" -Value ($Component -join ',')
 `);
   await fs.writeFile(join(scripts, 'Get-Affected.ps1'), `param([string]$Since, [switch]$AgainstInstalled)
 $mode = if ($AgainstInstalled) { 'AgainstInstalled' } else { "Since:$Since" }
@@ -555,6 +630,9 @@ foreach ($scenario in $scenarios) {
   assert.match(none.stdout, /No affected components\./);
   assert.deepEqual(selected(await run('cmd.exe', ['/d', '/c', 'Update.cmd', '3'], options)), ['camera']);
   const builds = await fs.readFile(join(root, 'builds.txt'), 'utf8');
+  assert.deepEqual(builds.trim().split(/\r?\n/), [
+    'camera', 'camera', ['platform', ...ids].join(','), 'platform', 'camera', 'camera', 'camera', 'camera',
+  ]);
   const invalid = ['0', String(choices.length + 1), '999999999999999999999', '-1', '3.5', 'unknown', ' '];
   const rejected = await batch([...invalid.map(value => interactive(value)),
     { selection: 'changed', packagesOnly: true }, interactive(number('changed'), true),
