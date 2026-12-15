@@ -7,6 +7,7 @@ import { independentStages, matchingNativePassCommand, passCount } from './clean
 import type { PassCount, PassScope, PassStage } from './cleaningPassPlan';
 import { localizedRoom } from './MapView';
 import { read } from './api';
+import { nativeShortcutObservationMatches, nativeShortcutReady } from './nativeShortcutObservation';
 
 type Translator = (key: TextKey) => string;
 type Run = (command: Command) => Promise<Receipt | undefined>;
@@ -36,7 +37,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
         if (!list.shortcuts.some(item => item.id === selected)) return;
         const result = await read(`${endpoint}/${selected}`, decodeNativeShortcut, 'GET', undefined, undefined, abort.signal);
         if (abort.signal.aborted) return;
-        if (result.shortcut.id !== selected) throw Error('shortcut identity changed');
+        if (!nativeShortcutObservationMatches(list, result, selected)) throw Error('shortcut observation changed');
         setDetail(result);
       } catch { if (!abort.signal.aborted) setFailed(true); }
       finally { if (!abort.signal.aborted) setLoading(false); }
@@ -48,8 +49,8 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
   const command = detail && detail.shortcut.id === selected && matchingNativePassCommand(detail, {
     scope: 'rooms', mapId: map.id, mapRevision: map.revision ?? '', rooms, stages,
   });
-  const permitted = Boolean(command && canStart && catalogue?.status === 'online' &&
-    catalogue.shortcuts.every(item => item.activity === 'idle') && !loading && !failed && !dispatched.current);
+  const permitted = Boolean(command && canStart && nativeShortcutReady(catalogue, detail, selected) &&
+    !loading && !failed && !dispatched.current);
 
   async function start() {
     if (!permitted || !command || dispatched.current || !window.confirm(t('independentNativeConfirm'))) return;

@@ -11,7 +11,7 @@ import test from 'node:test';
 import { mountedHtml } from '../platform/gateway-proxy.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
-import { clickCameraControl, exerciseCameraPlayback } from './camera-playback-fixture.mjs';
+import { assertRecoveredPlaybackControls, clickCameraControl, exerciseCameraPlayback } from './camera-playback-fixture.mjs';
 
 const run = promisify(execFile);
 
@@ -775,6 +775,32 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
     assert.equal(await indicator.count(), 0);
   }
   assert.deepEqual(errors, []);
+});
+
+test('camera recovery waits for a delayed control commit without accepting missing or clipped controls', { timeout: 15000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(1500);
+  const render = (width = 32, extra = '') => page.setContent(`
+    <style>.camera-card{position:relative;width:300px;height:140px}button{width:${width}px;height:32px}${extra}</style>
+    <article class="camera-card" data-state="live"><button data-action="sound" hidden>sound</button>
+    <button data-action="size">size</button><button data-action="fullscreen">full</button></article>`);
+  const tile = page.locator('.camera-card');
+  const sound = tile.locator('[data-action="sound"]');
+  await render();
+  assert.equal(await sound.isVisible(), false);
+  await page.evaluate(() => setTimeout(() => { document.querySelector('[data-action="sound"]').hidden = false; }, 100));
+  await assertRecoveredPlaybackControls(tile);
+  await render();
+  await assert.rejects(assertRecoveredPlaybackControls(tile), /sound control did not become visible/);
+  await render(20);
+  await sound.evaluate(el => { el.hidden = false; });
+  await assert.rejects(assertRecoveredPlaybackControls(tile), /sound has a usable width/);
+  await render(32, 'button[data-action="fullscreen"]{position:absolute;left:295px}');
+  await sound.evaluate(el => { el.hidden = false; });
+  await assert.rejects(assertRecoveredPlaybackControls(tile), /fullscreen stays within the camera tile/);
 });
 
 test('the Camera React shell preserves the live workspace, recording navigation and theme', { timeout: 60000 }, async t => {

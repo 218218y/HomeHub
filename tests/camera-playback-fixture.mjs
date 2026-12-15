@@ -6,6 +6,25 @@ export async function clickCameraControl(card, name) {
   await card.locator(`[data-action="${name}"]`).click();
 }
 
+// The first fresh frame sets data-state=live synchronously, but a React
+// portal may still be hidden until its next commit. Wait for each actual
+// control, then keep the original size and containment requirements.
+export async function assertRecoveredPlaybackControls(tile) {
+  for (const name of ['sound', 'size', 'fullscreen']) {
+    const button = tile.locator(`[data-action="${name}"]`);
+    await button.waitFor({ state: 'visible' }).catch(error => {
+      throw new Error(`Camera ${name} control did not become visible after playback recovery`, { cause: error });
+    });
+    assert.equal(await button.isVisible(), true, `${name} is visible`);
+    assert.ok((await button.boundingBox()).width >= 28, `${name} has a usable width`);
+    assert.equal(await button.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const card = el.closest('.camera-card').getBoundingClientRect();
+      return rect.left >= card.left && rect.right <= card.right;
+    }), true, `${name} stays within the camera tile`);
+  }
+}
+
 export async function installMockLiveTransport(page, mount = '', recordingSource, sourceModule = false) {
   await page.route(url => !url.search && (sourceModule ? url.pathname.endsWith('/apps/camera/public/mse-player.js')
     : url.pathname === `${mount}/assets/mse-player.js`), route => route.fulfill({
@@ -160,7 +179,8 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(await same(peer, peerVideo), true);
   await choose('xiaomi');
   await live(id, 'xiaomi');
-  assert.equal(await tile.locator('.ptz-controls').isVisible(), true);
+  // Movement controls are a React portal, not part of the synchronous card state.
+  await tile.locator('.ptz-controls').waitFor({ state: 'visible' });
   assert.equal(await action(tile, 'focus').isVisible(), false);
   const currentSession = key => page.evaluateHandle(key => window.fixtureSessions.find(session =>
     !session.closed && new URL(session.path, location.href).searchParams.get('id') === key), key);
@@ -190,16 +210,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(await same(tile, returningVideo), true);
   await returning.evaluate(session => { session.freeze = false; });
   await live(id, 'xiaomi');
-  for (const name of ['sound', 'size', 'fullscreen']) {
-    const button = action(tile, name);
-    assert.equal(await button.isVisible(), true);
-    assert.ok((await button.boundingBox()).width >= 28);
-    assert.equal(await button.evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      const card = el.closest('.camera-card').getBoundingClientRect();
-      return rect.left >= card.left && rect.right <= card.right;
-    }), true);
-  }
+  await assertRecoveredPlaybackControls(tile);
   const smallWidth = (await tile.locator('[data-direction="up"]').boundingBox()).width;
   const xiaomi = await tile.locator('.video-layer video').elementHandle();
   const before = await count();

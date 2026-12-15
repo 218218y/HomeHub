@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as d from '../packages/api-contracts/decode.ts';
 import { emptySnapshot } from '../packages/api-contracts/index.ts';
+import { nativeShortcutObservationMatches, nativeShortcutReady, nativeShortcutStartCommand } from '../apps/web/src/nativeShortcutObservation.ts';
 
 const device = { id: 'robot', name: 'Robot', model: 'L20', firmware: '1' };
 const map = { id: '1', name: 'Floor', revision: 'rev', rotation: 0, bounds: [0, 0, 100, 100],
@@ -296,4 +297,39 @@ test('station duration, wash method and reported drying progress are strictly de
   rejects(d.decodeSnapshot, [{ method: 'area', interval: 0 }, { method: 'time', interval: 256 }, { method: 'room', interval: 10 }, { method: 'smart' }, { method: 'other', interval: null }].map(washFrequency => ({ ...snapshot, deviceSettings: { washFrequency } })));
   for (const dryingProgress of [0, 50, 100, null]) assert.equal(d.decodeSnapshot({ ...snapshot, dryingProgress }).dryingProgress, dryingProgress);
   rejects(d.decodeSnapshot, [-1, 101, 1.5, '50'].map(dryingProgress => ({ ...snapshot, dryingProgress })));
+});
+
+
+test('native shortcut admission requires matching fresh catalogue and detail observations', () => {
+  const shortcut = { id: 32, name: 'Kitchen', activity: 'idle' };
+  const catalogue = { status: 'online', shortcuts: [shortcut, { id: 33, name: 'Other', activity: 'idle' }] };
+  const detail = { shortcut: {...shortcut}, mapId: '1', revision: 'a'.repeat(64), trialStart: true,
+    tasks: [[{ roomId: 1, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null }]] };
+  assert.equal(nativeShortcutObservationMatches(catalogue, detail, 32), true);
+  assert.equal(nativeShortcutReady(catalogue, detail, 32), true);
+  assert.deepEqual(nativeShortcutStartCommand(catalogue, detail, 32, map), {
+    kind: 'startNativeShortcut', shortcutId: 32, revision: detail.revision, mapId: '1', mapRevision: map.revision,
+  });
+  for (const [list, value, id] of [
+    [undefined, detail, 32], [catalogue, undefined, 32], [catalogue, detail, undefined], [catalogue, detail, 33],
+    [{status: 'unsupported', shortcuts: []}, detail, 32], [{...catalogue, shortcuts: []}, detail, 32],
+    [catalogue, {...detail, shortcut: {...shortcut, name: 'Renamed'}}, 32],
+    [catalogue, {...detail, shortcut: {...shortcut, activity: 'running'}}, 32],
+  ]) {
+    assert.equal(nativeShortcutObservationMatches(list, value, id), false);
+    assert.equal(nativeShortcutReady(list, value, id), false);
+    assert.equal(nativeShortcutStartCommand(list, value, id, map), undefined);
+  }
+  for (const value of [{...detail, trialStart: false}, {...detail, tasks: null}, {...detail, tasks: []}]) {
+    assert.equal(nativeShortcutReady(catalogue, value, 32), false);
+  }
+  for (const activity of ['running', 'unknown']) {
+    const list = {...catalogue, shortcuts: [shortcut, {...catalogue.shortcuts[1], activity}]};
+    assert.equal(nativeShortcutObservationMatches(list, detail, 32), true);
+    assert.equal(nativeShortcutReady(list, detail, 32), false);
+    assert.equal(nativeShortcutStartCommand(list, detail, 32, map), undefined);
+  }
+  for (const floor of [undefined, {...map, id:'2'}, {...map, revision:undefined}]) {
+    assert.equal(nativeShortcutStartCommand(catalogue, detail, 32, floor), undefined);
+  }
 });

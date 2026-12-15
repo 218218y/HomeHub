@@ -42,8 +42,10 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
     status: 'online', shortcuts: [detail.shortcut],
   } }));
   let detailUnavailable = false;
+  let conflictingDetail = false;
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route =>
-    detailUnavailable ? route.fulfill({ status: 503 }) : route.fulfill({ json: detail }));
+    detailUnavailable ? route.fulfill({ status: 503 }) : route.fulfill({ json: conflictingDetail
+      ? { ...detail, shortcut: { ...detail.shortcut, name: 'Changed between reads' } } : detail }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
   const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
@@ -51,15 +53,37 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(dialog.locator('.native-shortcut-stages')).toContainText('Vacuum · ×1');
   await expect(dialog.locator('.native-shortcut-stages')).toContainText('Mop · ×2');
   await expect(dialog.getByRole('button', { name: 'Start supervised trial' })).toHaveCount(0);
-  detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' },
+  detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' }, trialStart: true,
     tasks: [[{ ...detail.tasks![0][0], roomId: 3 }]], revision: 'b'.repeat(64) };
   await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
   await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
   await expect(dialog.locator('.native-shortcut-stages')).toContainText('Dining room');
-  detailUnavailable = true;
+  const start = dialog.getByRole('button', { name: 'Start supervised trial' });
+  await expect(start).toBeEnabled();
+  conflictingDetail = true;
   await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
   await expect(dialog.getByRole('alert')).toContainText('may be stale');
   await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Changed between reads' })).toHaveCount(0);
+  await expect(start).toBeDisabled();
+  conflictingDetail = false;
+  await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(dialog.locator('.native-shortcut-detail')).toHaveAttribute('aria-busy', 'false');
+  await expect(start).toBeEnabled();
+  detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited while away' }, revision: 'c'.repeat(64) };
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(dialog.getByRole('heading', { name: 'Edited while away' })).toBeVisible();
+  detailUnavailable = true;
+  await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('may be stale');
+  await expect(dialog.getByRole('heading', { name: 'Edited while away' })).toBeVisible();
+  await expect(start).toBeDisabled();
   expect(writes).toEqual([]);
 });
 
