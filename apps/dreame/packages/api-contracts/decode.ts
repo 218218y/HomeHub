@@ -4,7 +4,7 @@
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
   PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { isClockTime, waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -163,7 +163,8 @@ function maybeNull<T>(parse: Decoder<T>): Decoder<T | null | undefined> {
 const optionalNullNumber = maybeNull(number);
 // Keep explicitly nullable fields as null, but normalize absent Option fields
 // whose domain type is non-nullable. Non-null malformed values always fail.
-const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
+const clockTime = checked(string, isClockTime);
+const settings = shape({ offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
   autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean),
   collisionAvoidance: maybeNull(boolean), floorDirection: maybeNull(boolean), intensiveCarpet: maybeNull(boolean),

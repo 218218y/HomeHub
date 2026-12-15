@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
-import { ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
-import { waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
+import { Clock, ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
+import { isClockTime, type ChargingWindow, waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const switches = [
@@ -31,6 +31,32 @@ const switches = [
   ['petFocusedCleaning', 'petFocusedCleaningHint', Wind],
 ] as const;
 
+function ChargingSchedule({ current, disabled, t, save }: {
+  current: ChargingWindow; disabled: boolean; t: (key: TextKey) => string;
+  save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
+}) {
+  const [draft, setDraft] = useState(current);
+  const dirty = draft.enabled !== current.enabled || draft.start !== current.start || draft.end !== current.end;
+  const valid = isClockTime(draft.start) && isClockTime(draft.end) && (!draft.enabled || draft.start !== draft.end);
+  return <div className="robot-setting-row charging-row">
+    <span className="small-icon"><Clock size={17}/></span>
+    <div><strong>{t('offPeakCharging')}</strong><small>{t('offPeakChargingHint')}</small></div>
+    <button type="button" role="switch" className="settings-switch" aria-label={t('chargingEnabled')} aria-checked={draft.enabled}
+      disabled={disabled} onClick={() => setDraft(value => ({ ...value, enabled: !value.enabled }))}><span/></button>
+    <div className="charging-controls">
+      <label>{t('chargingStart')}<input type="time" dir="ltr" value={draft.start} disabled={disabled}
+        onChange={event => setDraft(value => ({ ...value, start: event.target.value }))}/></label>
+      <label>{t('chargingEnd')}<input type="time" dir="ltr" value={draft.end} disabled={disabled}
+        onChange={event => setDraft(value => ({ ...value, end: event.target.value }))}/></label>
+      <button type="button" className="secondary-button" disabled={disabled || !dirty || !valid}
+        onClick={() => { if (dirty && valid && !disabled) void save({ kind: 'offPeakCharging', value: draft }); }}>{t('saveChargingSchedule')}</button>
+      {dirty && <small>{t('chargingUnsaved')}</small>}
+      {!valid && <small role="status">{t('chargingInvalid')}</small>}
+      {valid && draft.enabled && draft.start > draft.end && <small>{t('chargingOvernight')}</small>}
+    </div>
+  </div>;
+}
+
 export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save }: {
   settings?: DeviceSettings; disabled: boolean; idle: boolean; savedMapReady: boolean;
   t: (key: TextKey) => string; save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
@@ -48,6 +74,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   const frequency = settings?.mopExtend === true ? settings.mopExtendFrequency : undefined;
   const swing = settings?.mopExtend == null && settings?.mopExtendFrequency == null ? settings?.mopPadSwing : undefined;
   const secondCleaningRows = (['autoRecleaning', 'autoRewashing'] as const).filter(key => settings?.[key] != null);
+  const charging = settings?.offPeakCharging;
   const volume = volumeDraft ?? settings?.volume;
   const dirtyVolume = volumeDraft != null && volumeDraft !== settings?.volume;
   useEffect(() => {
@@ -55,7 +82,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   }, [volumeDraft, settings?.volume]);
   return <section className="panel detail robot-settings">
     <div className="robot-settings-title"><span className="small-icon"><Settings2 size={18}/></span><h2>{t('robotSettings')}</h2></div>
-    {volume == null && swing == null && frequency == null && sensitivity == null && strategy == null && rows.length === 0 && secondCleaningRows.length === 0 && <p>{t('noSettings')}</p>}
+    {charging == null && volume == null && swing == null && frequency == null && sensitivity == null && strategy == null && rows.length === 0 && secondCleaningRows.length === 0 && <p>{t('noSettings')}</p>}
     {volume != null && <div className="robot-setting-row volume-row">
       <span className="small-icon"><Volume2 size={17}/></span>
       <label htmlFor="robot-volume"><strong>{t('volume')}</strong><small>{t('volumeHint')}</small></label>
@@ -69,6 +96,8 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
         </button>
       </div>
     </div>}
+    {charging != null && <ChargingSchedule key={`${charging.enabled}/${charging.start}/${charging.end}`} current={charging}
+      disabled={disabled || !idle} t={t} save={save}/>}
     {strategy != null && <div className="robot-setting-row">
       <span className="small-icon"><SlidersHorizontal size={17}/></span>
       <label htmlFor="carpet-strategy"><strong>{t('carpetStrategy')}</strong><small>{t('carpetStrategyHint')}</small></label>
@@ -160,6 +189,6 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
       </select><ChevronDown size={12}/></span>
     </div>)}
     {secondCleaningRows.length > 0 && !savedMapReady && <p className="info-copy">{t('secondCleaningMapRequired')}</p>}
-    {!idle && (temperature != null || washLevel != null || frequency != null || swing != null || sensitivity != null || strategy != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
+    {!idle && (charging != null || temperature != null || washLevel != null || frequency != null || swing != null || sensitivity != null || strategy != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
   </section>;
 }

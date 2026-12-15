@@ -173,6 +173,10 @@ pub(super) async fn prepare(
             let command = setting.command(&status)?;
             if let Some((key, code)) = setting.auto_switch_write(&status)? {
                 (command, Verify::Route(key, code, status))
+            } else if setting.property() == crate::device_settings::OFF_PEAK_CHARGING {
+                let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected charging window write") };
+                let expected = dreame_model::codec::off_peak::OffPeakCharging::decode(value)?;
+                (command, Verify::OffPeak(expected))
             } else {
                 property(command)
             }

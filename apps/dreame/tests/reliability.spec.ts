@@ -1960,3 +1960,66 @@ test('intensive carpet switch is hidden when carpet avoidance is selected', asyn
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('switch', { name: 'Intensive carpet cleaning', exact: true })).toHaveCount(0);
 });
+
+// Editing a three-field charging window is local until explicit save. The
+// same request enables the schedule and sets both times, even across midnight.
+test('charging schedule saves one complete overnight window without intermediate writes', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { offPeakCharging: { enabled: false, start: '22:00', end: '08:00' } } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const save = page.getByRole('button', { name: 'Save charging schedule', exact: true });
+  const toggle = page.getByRole('switch', { name: 'Enable charging schedule', exact: true });
+  await expect(save).toBeDisabled();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await page.getByLabel('Charging start', { exact: true }).fill('23:30');
+  await page.getByLabel('Charging end', { exact: true }).fill('06:15');
+  await expect(page.getByText('The charging window ends the next day.', { exact: true })).toBeVisible();
+  expect(sent).toEqual([]);
+  await save.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'offPeakCharging', value: { enabled: true, start: '23:30', end: '06:15' } } }]);
+});
+
+test('charging schedule rejects an empty enabled interval and discards stale drafts on new observation', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const save = page.getByRole('button', { name: 'Save charging schedule', exact: true });
+  const end = page.getByLabel('Charging end', { exact: true });
+  await end.fill('22:00');
+  await expect(save).toBeDisabled();
+  await expect(page.getByText('Choose valid, different times when the schedule is enabled.')).toBeVisible();
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
+    ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    deviceSettings: { offPeakCharging: { enabled: false, start: '21:00', end: '07:00' } },
+  });
+  await expect(end).toHaveValue('07:00');
+  await expect(page.getByRole('switch', { name: 'Enable charging schedule' })).toHaveAttribute('aria-checked', 'false');
+  await expect(save).toBeDisabled();
+});
+
+for (const [name, partial, visible] of [
+  ['unsupported', { deviceSettings: { offPeakCharging: null } }, false],
+  ['busy', { phase: 'cleaning', workActive: true, deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } }, true],
+  ['coordination lock', { exclusionBusy: true, deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } }, true],
+] as const) {
+  test(`charging schedule respects ${name}`, async ({ page }) => {
+    await mockBridge(page, partial);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const toggle = page.getByRole('switch', { name: 'Enable charging schedule' });
+    if (!visible) await expect(toggle).toHaveCount(0);
+    else {
+      await expect(toggle).toBeDisabled();
+      await expect(page.getByLabel('Charging start', { exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Save charging schedule' })).toBeDisabled();
+    }
+  });
+}

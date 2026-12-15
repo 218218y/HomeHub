@@ -406,6 +406,11 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .volume-controls input { width: 100%; min-width: 0; margin: 0; accent-color: var(--green); }
 .volume-controls output { color: var(--green); font-weight: 690; font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
 .volume-controls .secondary-button { min-height: 30px; }
+.charging-controls { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.charging-controls label { display: grid; gap: 4px; font-size: 12px; min-width: 0; }
+.charging-controls input { width: 100%; min-width: 0; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); color: var(--text); }
+.charging-controls .secondary-button, .charging-controls > small { grid-column: 1 / -1; }
+.charging-controls .secondary-button { justify-self: end; }
 .settings-switch { display: flex; align-items: center; width: 43px; height: 25px; padding: 3px; border-radius: 14px; border: 0;
   background: var(--switch-off); }
 .settings-switch span { width: 19px; height: 19px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #2546362f; }

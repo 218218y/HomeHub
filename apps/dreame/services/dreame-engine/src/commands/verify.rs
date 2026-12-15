@@ -1,6 +1,8 @@
 use super::fresh;
 use super::status::{MODE, ROUTE, STATE, STATION, WATER, WETNESS, genius, phase, station_state};
 use crate::{maintenance, maps};
+use crate::device_settings::{OFF_PEAK_CHARGING, off_peak_charging};
+use dreame_model::codec::off_peak::OffPeakCharging;
 use dreame::Robot;
 use dreame_cloud::{PropId, RawValue};
 use dreame_model::Status;
@@ -13,6 +15,7 @@ pub(super) enum Verify {
     State(&'static str),
     Station(SelfWashBaseStatus),
     Property(PropId, RawValue),
+    OffPeak(OffPeakCharging),
     Mode {
         expected: RawValue,
         genius: Option<i64>,
@@ -34,6 +37,7 @@ pub enum Check {
         expected: i64,
         manual: bool,
     },
+    OffPeak { expected: OffPeakCharging },
     Route {
         key: String,
         expected: i64,
@@ -51,6 +55,7 @@ impl Verify {
             Self::Mode {
                 expected, genius, ..
             } => (MODE, expected, *genius == Some(0)),
+            Self::OffPeak(expected) => return Some(Check::OffPeak { expected: expected.clone() }),
             Self::Route(key, code, _) => {
                 return Some(Check::Route {
                     key: (*key).into(),
@@ -94,6 +99,8 @@ impl Check {
                         Some(value == *expected && mode_matches)
                     })
             }
+            Self::OffPeak { expected } => off_peak_charging(&fresh(robot, &[OFF_PEAK_CHARGING]).await?)
+                .map(|observed| observed == *expected),
             Self::Route { key, expected } => fresh(robot, &[ROUTE])
                 .await?
                 .settings
@@ -119,7 +126,11 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             .await?
             .raw
             .get(&id)
-            .is_some_and(|actual| actual.as_i64() == value.as_i64()),
+            .is_some_and(|actual| numeric_property_matches(actual, &value)),
+        Verify::OffPeak(expected) => {
+            let status = fresh(robot, &[OFF_PEAK_CHARGING]).await?;
+            return Ok(off_peak_verification(&expected, &status));
+        }
         Verify::Mode {
             expected,
             genius: old_genius,
@@ -169,6 +180,21 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
     })
 }
 
+fn numeric_property_matches(actual: &RawValue, expected: &RawValue) -> bool {
+    actual.as_i64().zip(expected.as_i64()).is_some_and(|(a, b)| a == b)
+}
+
+fn off_peak_verification(expected: &OffPeakCharging, status: &Status) -> Verification {
+    let Some(actual) = off_peak_charging(status) else { return Verification::Incomplete; };
+    if actual.enable != expected.enable || actual.start != expected.start || actual.end != expected.end {
+        Verification::Incomplete
+    } else if actual.extra != expected.extra {
+        Verification::OtherSettingsChanged
+    } else {
+        Verification::Passed
+    }
+}
+
 fn route_verification(key: &str, code: i64, before: &Status, after: &Status) -> Verification {
     let (Some(before_settings), Some(after_settings)) = (&before.settings, &after.settings) else {
         return Verification::Incomplete;
@@ -209,7 +235,30 @@ mod tests {
     use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
     use serde_json::json;
 
-#[test]
+    #[test]
+    fn charging_window_verifies_all_fields_and_survives_receipt_reload() {
+        let expected = OffPeakCharging::decode(&RawValue::Str(r#"{"enable":true,"startTime":"23:30","endTime":"06:15","vendor":2}"#.into())).unwrap();
+        let check = Verify::OffPeak(expected.clone()).check().unwrap();
+        let decoded: Check = serde_json::from_value(serde_json::to_value(check).unwrap()).unwrap();
+        assert!(matches!(decoded, Check::OffPeak { expected: value } if value == expected));
+        assert_eq!(off_peak_verification(&expected, &Status::default()), Verification::Incomplete);
+        for (raw, result) in [
+            (r#"{"vendor":2,"endTime":"06:15","startTime":"23:30","enable":true}"#, Verification::Passed),
+            (r#"{"enable":false,"startTime":"23:30","endTime":"06:15","vendor":2}"#, Verification::Incomplete),
+            (r#"{"enable":true,"startTime":"23:30","endTime":"06:16","vendor":2}"#, Verification::Incomplete),
+            (r#"{"enable":true,"startTime":"23:30","endTime":"06:15","vendor":3}"#, Verification::OtherSettingsChanged),
+            (r#"{"enable":true,"startTime":"23:30","endTime":"06:15"}"#, Verification::OtherSettingsChanged),
+            (r#"{"enable":true}"#, Verification::Incomplete),
+        ] {
+            let mut status = Status::default();
+            status.update(OFF_PEAK_CHARGING, &RawValue::Str(raw.into()));
+            assert_eq!(off_peak_verification(&expected, &status), result);
+        }
+        assert!(!numeric_property_matches(&RawValue::Str("bad".into()), &RawValue::Str("bad".into())));
+        assert!(numeric_property_matches(&RawValue::Int(1), &RawValue::Bool(true)));
+    }
+
+    #[test]
     fn clean_genius_requires_known_reported_values_and_verifies_the_setting() {
         let mut before = Status::default();
         before.update(ROUTE, &RawValue::Str(r#"[{"k":"SmartHost","v":0}]"#.into()));

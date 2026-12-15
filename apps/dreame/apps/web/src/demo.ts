@@ -47,7 +47,7 @@ export const demoSnapshot: Snapshot = {
     coverage: { sweep: demoPath, mop: 'M140 397H360 M140 420H360 M140 484H355 M140 508H276 M140 532H276' } },
   station: idleStation,
   stationStatus: 'stationIdle', supplies: [{name: 'cleanTank', state: 'installed'}, {name: 'dirtyTank', state: 'installed'}, {name: 'dustBag', state: 'installed'}],
-  deviceSettings: { volume: 55, childLock: false, carpetBoost: true, resumeCleaning: true, customizedCleaning: false, selfClean: true },
+  deviceSettings: { offPeakCharging: { enabled: false, start: '22:00', end: '08:00' }, volume: 55, childLock: false, carpetBoost: true, resumeCleaning: true, customizedCleaning: false, selfClean: true },
   autoEmptyFrequency: 1,
   consumables: [
     { id: 9, name: 'mainBrush', percent: 84, hours: 252, canReset: true },

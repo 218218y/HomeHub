@@ -1,5 +1,6 @@
 use dreame::Setting;
 use dreame_model::codec::ai_obstacle::{AiFlags, AiObstacle};
+use dreame_model::codec::{HhMm, off_peak::OffPeakCharging};
 use dreame_cloud::{PropId, RawValue};
 use dreame_model::{Command, Status, codec::auto_switch::{AutoSwitchSettings, keys}, enums::CarpetSensitivity};
 use serde::Deserialize;
@@ -9,6 +10,7 @@ use serde_json::{Value, json};
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DeviceSetting {
     Volume { value: u8 },
+    OffPeakCharging { value: ChargingWindow },
     ChildLock { value: bool },
     CarpetBoost { value: bool },
     CleanCarpetsFirst { value: bool },
@@ -43,6 +45,49 @@ pub enum DeviceSetting {
     MopPadSwing { value: MopPadSwing },
     AutoRecleaning { value: SecondCleaning },
     AutoRewashing { value: SecondCleaning },
+}
+
+pub(crate) const OFF_PEAK_CHARGING: PropId = PropId::new(3, 3);
+
+/// A daily wall-clock window in the robot's local time. No host timezone conversion.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ChargingWindow {
+    pub enabled: bool,
+    #[serde(deserialize_with = "canonical_clock")]
+    pub start: HhMm,
+    #[serde(deserialize_with = "canonical_clock")]
+    pub end: HhMm,
+}
+
+fn canonical_clock<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<HhMm, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    let clock = HhMm::parse(&text).map_err(serde::de::Error::custom)?;
+    if clock.to_string() != text {
+        return Err(serde::de::Error::custom("expected HH:MM"));
+    }
+    Ok(clock)
+}
+
+pub(crate) fn off_peak_charging(status: &Status) -> Option<OffPeakCharging> {
+    OffPeakCharging::decode(status.raw.get(&OFF_PEAK_CHARGING)?).ok()
+}
+
+impl ChargingWindow {
+    fn from_report(report: OffPeakCharging) -> Self {
+        Self { enabled: report.enable, start: report.start, end: report.end }
+    }
+
+    fn write(self, status: &Status) -> anyhow::Result<OffPeakCharging> {
+        anyhow::ensure!(!self.enabled || self.start != self.end, "charging window must not be empty");
+        let mut current = off_peak_charging(status)
+            .ok_or_else(|| anyhow::anyhow!("off-peak charging unavailable"))?;
+        current.enable = self.enabled;
+        current.start = self.start;
+        current.end = self.end;
+        // Retain all unknown firmware fields from the fresh observation.
+        Ok(current)
+    }
 }
 
 // Auto-switch keys are individual fields in property 4:50, not separate
@@ -426,6 +471,7 @@ fn direct_switch(status: &Status, id: PropId) -> Option<bool> {
 // All auto-switch variants share one single-key write and exact verification.
 enum SettingTarget {
     Property(Setting),
+    OffPeakCharging(ChargingWindow),
     DirectSwitch(PropId, bool),
     WaterTemperature(WaterTemperature),
     MopWashLevel(MopWashLevel),
@@ -472,6 +518,7 @@ impl DeviceSetting {
         use SettingTarget::{AutoSwitch, Property};
         match *self {
             Self::Volume { value } => Property(Setting::Volume(value)),
+            Self::OffPeakCharging { value } => SettingTarget::OffPeakCharging(value),
             Self::ChildLock { value } => Property(Setting::ChildLock(value)),
             Self::CarpetBoost { value } => Property(Setting::CarpetBoost(value)),
             Self::CleanCarpetsFirst { value } => SettingTarget::DirectSwitch(CLEAN_CARPETS_FIRST, value),
@@ -546,7 +593,7 @@ impl DeviceSetting {
                     .ok_or_else(|| anyhow::anyhow!("second cleaning setting unavailable"))?;
                 Some((key, code))
             }
-            SettingTarget::Property(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_)
+            SettingTarget::Property(_) | SettingTarget::OffPeakCharging(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_)
             | SettingTarget::WaterTemperature(_) | SettingTarget::MopWashLevel(_) => None,
         })
     }
@@ -558,6 +605,7 @@ impl DeviceSetting {
     pub fn property(&self) -> PropId {
         match self.target() {
             SettingTarget::Property(setting) => setting.properties()[0],
+            SettingTarget::OffPeakCharging(_) => OFF_PEAK_CHARGING,
             SettingTarget::DirectSwitch(id, _) => id,
             SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
             SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
@@ -618,6 +666,10 @@ impl DeviceSetting {
             return Ok(Command::write(crate::commands::ROUTE, AutoSwitchSettings::encode_single(key, code)));
         }
         let upstream = match self.target() {
+            SettingTarget::OffPeakCharging(window) => {
+                let expected = window.write(status)?;
+                return Ok(Command::write(OFF_PEAK_CHARGING, expected.encode()));
+            }
             SettingTarget::WaterTemperature(value) => {
                 anyhow::ensure!(water_temperature(status).is_some(), "manual water temperature unavailable");
                 return Ok(Command::write(WATER_TEMPERATURE, RawValue::Int(value.code())));
@@ -699,6 +751,7 @@ fn values(status: &Status) -> Value {
     };
     json!({
         "volume": status.volume.filter(|n| (0..=100).contains(n)),
+        "offPeakCharging": off_peak_charging(status).map(ChargingWindow::from_report),
         "childLock": reported_bool(4, 27),
         "carpetBoost": reported_bool(4, 12),
         "cleanCarpetsFirst": direct_switch(status, CLEAN_CARPETS_FIRST),
@@ -738,6 +791,37 @@ fn values(status: &Status) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn charging_window_requires_report_and_preserves_firmware_fields() {
+        let request: DeviceSetting = serde_json::from_value(json!({
+            "kind":"offPeakCharging", "value":{"enabled":true,"start":"23:30","end":"06:15"}
+        })).unwrap();
+        assert_eq!(request.read_properties(), vec![OFF_PEAK_CHARGING]);
+        assert!(!request.can_set_while_busy());
+        assert!(request.command(&Status::default()).is_err());
+        let mut status = Status::default();
+        status.update(OFF_PEAK_CHARGING, &RawValue::Str(r#"{"enable":false,"startTime":"22:00","endTime":"08:00","vendor":{"version":2}}"#.into()));
+        assert_eq!(values(&status)["offPeakCharging"], json!({"enabled":false,"start":"22:00","end":"08:00"}));
+        let Command::SetProperty { id, value } = request.command(&status).unwrap() else { panic!("expected write") };
+        assert_eq!(id, OFF_PEAK_CHARGING);
+        let decoded = OffPeakCharging::decode(&value).unwrap();
+        assert!(decoded.enable);
+        assert_eq!(decoded.start.to_string(), "23:30");
+        assert_eq!(decoded.end.to_string(), "06:15");
+        assert_eq!(decoded.extra["vendor"], json!({"version":2}));
+        let empty: DeviceSetting = serde_json::from_value(json!({"kind":"offPeakCharging","value":{"enabled":true,"start":"08:00","end":"08:00"}})).unwrap();
+        assert!(empty.command(&status).is_err());
+        let disabled: DeviceSetting = serde_json::from_value(json!({"kind":"offPeakCharging","value":{"enabled":false,"start":"08:00","end":"08:00"}})).unwrap();
+        assert!(disabled.command(&status).is_ok());
+        for malformed in [json!({"enabled":true,"start":"8:00","end":"08:00"}), json!({"enabled":true,"start":"24:00","end":"08:00"}), json!({"enabled":true,"start":"22:00","end":"08:60"}), json!({"enabled":true,"start":"22:00"}), json!({"enabled":1,"start":"22:00","end":"08:00"}), json!({"enabled":true,"start":"22:00","end":"08:00","vendor":1})] {
+            assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"offPeakCharging","value":malformed})).is_err());
+        }
+        let mut malformed = Status::default();
+        malformed.update(OFF_PEAK_CHARGING, &RawValue::Str(r#"{"enable":1,"startTime":"22:00","endTime":"08:00"}"#.into()));
+        assert!(values(&malformed)["offPeakCharging"].is_null());
+        assert!(request.command(&malformed).is_err());
+    }
 
     #[test]
     fn legacy_mop_swing_preserves_signed_off_codes_and_excludes_extension() {

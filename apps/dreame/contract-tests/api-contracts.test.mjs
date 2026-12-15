@@ -67,6 +67,15 @@ test('mop extension frequency retains only known semantic values', () => {
   rejects(d.decodeSnapshot, [0, 1, 7, -1, false, 'other', {}].map(value => ({ ...snapshot,
     deviceSettings: { mopExtend: true, mopExtendFrequency: value } })));
 });
+test('charging windows are typed daily wall-clock values without exposing firmware fields', () => {
+  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.offPeakCharging, undefined);
+  for (const value of [null, { enabled: false, start: '22:00', end: '08:00' }, { enabled: true, start: '00:00', end: '23:59' }]) {
+    assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings: { offPeakCharging: value } }).deviceSettings.offPeakCharging, value);
+  }
+  const valid = { enabled: true, start: '23:30', end: '06:15' };
+  assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings: { offPeakCharging: { ...valid, vendor: 2 } } }).deviceSettings.offPeakCharging, valid);
+  rejects(d.decodeSnapshot, [true, {}, { ...valid, enabled: 1 }, { ...valid, start: '24:00' }, { ...valid, end: '08:60' }, { ...valid, start: '8:00' }, { enabled: true, start: '22:00' }].map(value => ({ ...snapshot, deviceSettings: { offPeakCharging: value } })));
+});
 test('legacy mop swing accepts only semantic modes and preserves absent and null values', () => {
   assert.equal(d.decodeSnapshot(snapshot).deviceSettings.mopPadSwing, undefined);
   for (const value of ['off', 'auto', 'daily', 'weekly', null]) {
