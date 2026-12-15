@@ -2023,3 +2023,86 @@ for (const [name, partial, visible] of [
     }
   });
 }
+
+// Quiet hours have two different write models. The legacy editor never
+// issues a hidden multi-write and a task-list save carries only API fields.
+test('daily DND task saves a complete window without leaking its source field', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'task', enabled: false, start: '22:00', end: '08:00' } } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('switch', { name: 'Enable quiet hours', exact: true }).click();
+  await page.getByLabel('Quiet hours start', { exact: true }).fill('23:30');
+  await page.getByLabel('Quiet hours end', { exact: true }).fill('06:15');
+  expect(sent).toEqual([]);
+  await page.getByRole('button', { name: 'Save quiet hours', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskWindow', value: { enabled: true, start: '23:30', end: '06:15' } } }]);
+});
+
+test('legacy DND saves one field explicitly and rejects an equal active interval', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' } } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const start = page.getByLabel('Quiet hours start', { exact: true });
+  const save = page.getByRole('button', { name: 'Save start time', exact: true });
+  await start.fill('08:00');
+  await expect(save).toBeDisabled();
+  await start.fill('23:30');
+  await page.getByLabel('Quiet hours end', { exact: true }).fill('06:15');
+  expect(sent).toEqual([]);
+  await save.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndStart', value: '23:30' } }]);
+});
+
+for (const source of ['legacy', 'task'] as const) {
+  test(`quiet hours ${source} cannot be edited during coordinated work`, async ({ page }) => {
+    await mockBridge(page, { exclusionBusy: true, deviceSettings: { dndSchedule: { source, enabled: true, start: '22:00', end: '08:00' } } });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeDisabled();
+    await expect(page.getByLabel('Quiet hours start', { exact: true })).toBeDisabled();
+  });
+}
+
+for (const [field, label] of [
+  ['dndDisableResumeCleaning', 'Prevent resuming during quiet hours'],
+  ['dndDisableAutoEmpty', 'Prevent emptying during quiet hours'],
+  ['dndReduceVolume', 'Reduce volume during quiet hours'],
+] as const) {
+  test(`quiet hours policy ${field} writes only its own switch`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' }, [field]: false } });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('switch', { name: label, exact: true }).click();
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: field, value: true } }]);
+  });
+}
+
+test('quiet hours policies are hidden when the observed daily window is disabled', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' }, dndDisableAutoEmpty: true, dndDisableResumeCleaning: true, dndReduceVolume: true } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('switch', { name: 'Prevent emptying during quiet hours' })).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: 'Prevent resuming during quiet hours' })).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: 'Reduce volume during quiet hours' })).toHaveCount(0);
+});

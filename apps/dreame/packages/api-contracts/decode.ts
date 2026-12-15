@@ -164,7 +164,8 @@ const optionalNullNumber = maybeNull(number);
 // Keep explicitly nullable fields as null, but normalize absent Option fields
 // whose domain type is non-nullable. Non-null malformed values always fail.
 const clockTime = checked(string, isClockTime);
-const settings = shape({ offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
+const settings = shape({ dndSchedule: maybeNull(shape({ source: choice('legacy', 'task'), enabled: boolean, start: clockTime, end: clockTime })), offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
+  dndDisableResumeCleaning: maybeNull(boolean), dndDisableAutoEmpty: maybeNull(boolean), dndReduceVolume: maybeNull(boolean),
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
   autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean),
   collisionAvoidance: maybeNull(boolean), floorDirection: maybeNull(boolean), intensiveCarpet: maybeNull(boolean),

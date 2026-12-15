@@ -394,6 +394,10 @@ pub(super) fn update_freshness(live: &mut Live) {
     } else {
         json!(commands::cleaning_scope(&live.telemetry.status))
     };
+    if let Some(settings) = live.snapshot.get_mut("deviceSettings") {
+        let telemetry = &live.telemetry;
+        device_settings::retain_fresh_dnd(settings, |id| telemetry.is_stale(id));
+    }
     let now = timestamp();
     let age = |key: &str, limit| {
         live.snapshot["freshness"][key]

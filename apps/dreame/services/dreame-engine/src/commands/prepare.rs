@@ -170,6 +170,7 @@ pub(super) async fn prepare(
         Dock => (wire::dock(), Verify::State("returning")),
         Locate { .. } => locate_command(&status)?,
         Setting { setting } => {
+            setting.validate_observation(robot, &status)?;
             let command = setting.command(&status)?;
             if let Some((key, code)) = setting.auto_switch_write(&status)? {
                 (command, Verify::Route(key, code, status))
@@ -177,6 +178,14 @@ pub(super) async fn prepare(
                 let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected charging window write") };
                 let expected = dreame_model::codec::off_peak::OffPeakCharging::decode(value)?;
                 (command, Verify::OffPeak(expected))
+            } else if setting.property() == dreame_model::codec::dnd::DND_TASK {
+                let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected DND task write") };
+                let expected = crate::device_settings::dnd_task_json(value).ok_or_else(|| anyhow::anyhow!("invalid DND task write"))?;
+                (command, Verify::DndTask(expected))
+            } else if [dreame_model::codec::dnd::DND_START, dreame_model::codec::dnd::DND_END].contains(&setting.property()) {
+                let Command::SetProperty { id, value } = &command else { anyhow::bail!("expected DND clock write") };
+                let verify = Verify::Clock(*id, dreame_model::codec::HhMm::decode(value)?);
+                (command, verify)
             } else {
                 property(command)
             }

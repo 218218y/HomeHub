@@ -2,7 +2,8 @@ use super::fresh;
 use super::status::{MODE, ROUTE, STATE, STATION, WATER, WETNESS, genius, phase, station_state};
 use crate::{maintenance, maps};
 use crate::device_settings::{OFF_PEAK_CHARGING, off_peak_charging};
-use dreame_model::codec::off_peak::OffPeakCharging;
+use dreame_model::codec::{off_peak::OffPeakCharging, HhMm, dnd::DND_TASK};
+use crate::device_settings::dnd_task_json;
 use dreame::Robot;
 use dreame_cloud::{PropId, RawValue};
 use dreame_model::Status;
@@ -16,6 +17,8 @@ pub(super) enum Verify {
     Station(SelfWashBaseStatus),
     Property(PropId, RawValue),
     OffPeak(OffPeakCharging),
+    Clock(PropId, HhMm),
+    DndTask(serde_json::Value),
     Mode {
         expected: RawValue,
         genius: Option<i64>,
@@ -38,6 +41,8 @@ pub enum Check {
         manual: bool,
     },
     OffPeak { expected: OffPeakCharging },
+    Clock { siid: u32, piid: u32, expected: HhMm },
+    DndTask { expected: serde_json::Value },
     Route {
         key: String,
         expected: i64,
@@ -56,6 +61,8 @@ impl Verify {
                 expected, genius, ..
             } => (MODE, expected, *genius == Some(0)),
             Self::OffPeak(expected) => return Some(Check::OffPeak { expected: expected.clone() }),
+            Self::Clock(id, expected) => return Some(Check::Clock { siid: id.siid, piid: id.piid, expected: *expected }),
+            Self::DndTask(expected) => return Some(Check::DndTask { expected: expected.clone() }),
             Self::Route(key, code, _) => {
                 return Some(Check::Route {
                     key: (*key).into(),
@@ -99,6 +106,12 @@ impl Check {
                         Some(value == *expected && mode_matches)
                     })
             }
+            Self::Clock { siid, piid, expected } => {
+                let id = PropId::new(*siid, *piid);
+                fresh(robot, &[id]).await?.raw.get(&id).and_then(|raw| HhMm::decode(raw).ok()).map(|actual| actual == *expected)
+            }
+            Self::DndTask { expected } => fresh(robot, &[DND_TASK]).await?.raw.get(&DND_TASK)
+                .and_then(dnd_task_json).map(|actual| actual == *expected),
             Self::OffPeak { expected } => off_peak_charging(&fresh(robot, &[OFF_PEAK_CHARGING]).await?)
                 .map(|observed| observed == *expected),
             Self::Route { key, expected } => fresh(robot, &[ROUTE])
@@ -127,6 +140,12 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             .raw
             .get(&id)
             .is_some_and(|actual| numeric_property_matches(actual, &value)),
+        Verify::Clock(id, expected) => fresh(robot, &[id]).await?.raw.get(&id)
+            .and_then(|raw| HhMm::decode(raw).ok()).is_some_and(|actual| actual == expected),
+        Verify::DndTask(expected) => {
+            let status = fresh(robot, &[DND_TASK]).await?;
+            return Ok(dnd_task_verification(&expected, &status));
+        }
         Verify::OffPeak(expected) => {
             let status = fresh(robot, &[OFF_PEAK_CHARGING]).await?;
             return Ok(off_peak_verification(&expected, &status));
@@ -184,6 +203,17 @@ fn numeric_property_matches(actual: &RawValue, expected: &RawValue) -> bool {
     actual.as_i64().zip(expected.as_i64()).is_some_and(|(a, b)| a == b)
 }
 
+fn dnd_task_verification(expected: &serde_json::Value, status: &Status) -> Verification {
+    let Some(actual) = status.raw.get(&DND_TASK).and_then(dnd_task_json) else { return Verification::Incomplete; };
+    if actual == *expected { return Verification::Passed; }
+    // A write changes only one daily task. If its requested fields match but
+    // any other part of the list differs, report the side effect distinctly.
+    let expected_task = &expected[0];
+    let same_task = actual.as_array().is_some_and(|list| list.iter().any(|task|
+        ["id", "en", "st", "et"].iter().all(|key| task.get(*key) == expected_task.get(*key))));
+    if same_task { Verification::OtherSettingsChanged } else { Verification::Incomplete }
+}
+
 fn off_peak_verification(expected: &OffPeakCharging, status: &Status) -> Verification {
     let Some(actual) = off_peak_charging(status) else { return Verification::Incomplete; };
     if actual.enable != expected.enable || actual.start != expected.start || actual.end != expected.end {
@@ -234,6 +264,29 @@ mod tests {
     use dreame_model::DecodeContext;
     use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
     use serde_json::json;
+
+    #[test]
+    fn dnd_receipt_checks_preserve_clock_and_complete_task_list() {
+        let clock = HhMm::new(23, 30).unwrap();
+        let id = dreame_model::codec::dnd::DND_START;
+        let saved = serde_json::to_value(Verify::Clock(id, clock).check().unwrap()).unwrap();
+        assert!(matches!(serde_json::from_value::<Check>(saved).unwrap(), Check::Clock { siid: 5, piid: 2, expected } if expected == clock));
+        let expected = json!([{"id":1,"en":true,"st":"23:30","et":"06:15","wk":127,"ss":0,"vendor":2}]);
+        let saved = serde_json::to_value(Verify::DndTask(expected.clone()).check().unwrap()).unwrap();
+        assert!(matches!(serde_json::from_value::<Check>(saved).unwrap(), Check::DndTask { expected: actual } if actual == expected));
+        assert_eq!(dnd_task_json(&RawValue::Str(expected.to_string())), Some(expected.clone()));
+        let mut changed = expected.clone();
+        changed[0]["vendor"] = json!(3);
+        let mut status = Status::default();
+        assert_eq!(dnd_task_verification(&expected, &status), Verification::Incomplete);
+        status.update(DND_TASK, &RawValue::Str(expected.to_string()));
+        assert_eq!(dnd_task_verification(&expected, &status), Verification::Passed);
+        status.update(DND_TASK, &RawValue::Str(changed.to_string()));
+        assert_eq!(dnd_task_verification(&expected, &status), Verification::OtherSettingsChanged);
+        changed[0]["en"] = json!(false);
+        status.update(DND_TASK, &RawValue::Str(changed.to_string()));
+        assert_eq!(dnd_task_verification(&expected, &status), Verification::Incomplete);
+    }
 
     #[test]
     fn charging_window_verifies_all_fields_and_survives_receipt_reload() {

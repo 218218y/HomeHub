@@ -67,6 +67,14 @@ test('mop extension frequency retains only known semantic values', () => {
   rejects(d.decodeSnapshot, [0, 1, 7, -1, false, 'other', {}].map(value => ({ ...snapshot,
     deviceSettings: { mopExtend: true, mopExtendFrequency: value } })));
 });
+test('DND windows explicitly distinguish task-list and legacy firmware', () => {
+  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.dndSchedule, undefined);
+  for (const value of [null, { source: 'task', enabled: false, start: '22:00', end: '08:00' }, { source: 'legacy', enabled: true, start: '23:30', end: '06:15' }]) {
+    assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings: { dndSchedule: value } }).deviceSettings.dndSchedule, value);
+  }
+  const good = { source: 'task', enabled: true, start: '23:30', end: '06:15' };
+  rejects(d.decodeSnapshot, [{ ...good, source: 'other' }, { ...good, enabled: 1 }, { ...good, start: '24:00' }, { ...good, end: '8:00' }, {}].map(value => ({ ...snapshot, deviceSettings: { dndSchedule: value } })));
+});
 test('charging windows are typed daily wall-clock values without exposing firmware fields', () => {
   assert.equal(d.decodeSnapshot(snapshot).deviceSettings.offPeakCharging, undefined);
   for (const value of [null, { enabled: false, start: '22:00', end: '08:00' }, { enabled: true, start: '00:00', end: '23:59' }]) {

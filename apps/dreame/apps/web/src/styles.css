@@ -411,6 +411,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .charging-controls input { width: 100%; min-width: 0; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); color: var(--text); }
 .charging-controls .secondary-button, .charging-controls > small { grid-column: 1 / -1; }
 .charging-controls .secondary-button { justify-self: end; }
+.legacy-dnd-controls .secondary-button { grid-column: auto; justify-self: stretch; }
 .settings-switch { display: flex; align-items: center; width: 43px; height: 25px; padding: 3px; border-radius: 14px; border: 0;
   background: var(--switch-off); }
 .settings-switch span { width: 19px; height: 19px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #2546362f; }
