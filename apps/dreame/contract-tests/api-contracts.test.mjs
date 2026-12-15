@@ -31,7 +31,7 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
 test('new auto-switch settings retain false and null and reject invalid types', () => {
   for (const key of ['autoDry', 'mopExtend', 'sideReach',
     'collisionAvoidance', 'floorDirection', 'intensiveCarpet',
-    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning', 'smartMopWashing', 'silentDrying', 'cleanCarpetsFirst', 'sideBrushCarpetRotate', 'autoMountMop', 'autoAddDetergent']) {
+    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning', 'smartMopWashing', 'silentDrying', 'cleanCarpetsFirst', 'sideBrushCarpetRotate', 'autoMountMop', 'autoAddDetergent', 'hotWashing', 'stainAvoidance']) {
     assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
     for (const value of [false, true, null]) {
       const input = { ...snapshot, deviceSettings: { [key]: value } };

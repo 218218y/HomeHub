@@ -18,6 +18,16 @@ use dreame_model::enums::{CleaningMode, CodeEnum, SelfWashBaseStatus, SuctionLev
 use dreame_model::{Command, Status, commands as wire};
 use std::collections::HashSet;
 
+fn setting_preflight_properties(setting: &crate::device_settings::DeviceSetting) -> Vec<PropId> {
+    let mut ids = setting.read_properties();
+    if setting.property() == ROUTE {
+        for id in [MODE, ROUTE, WATER, WETNESS] {
+            if !ids.contains(&id) { ids.push(id); }
+        }
+    }
+    ids
+}
+
 fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
     anyhow::ensure!(
         passes.is_none_or(|n| (1..=3).contains(&n)),
@@ -78,7 +88,7 @@ pub(super) async fn prepare(
         return Ok((command, Verify::Ack));
     }
     let setting_properties = match request {
-        Setting { setting } => setting.read_properties(),
+        Setting { setting } => setting_preflight_properties(setting),
         _ => Vec::new(),
     };
     let extras: &[PropId] = match request {
@@ -88,7 +98,6 @@ pub(super) async fn prepare(
         Rooms { .. } => &[ROUTE],
         CleanGenius { .. } => &[ROUTE, MODE, WATER, WETNESS],
         CleanGeniusMode { .. } => &[ROUTE, GENIUS_MODE],
-        Setting { setting } if setting.property() == ROUTE => &[MODE, ROUTE, WATER, WETNESS],
         Setting { .. } => &setting_properties,
         ResetConsumable { id } => {
             let part =
@@ -503,6 +512,19 @@ pub(super) fn genius_write(code: i64) -> Command {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn setting_preflight_keeps_dependencies_and_route_verification_context() {
+        use crate::device_settings::DeviceSetting;
+        for setting in [DeviceSetting::StainAvoidance { value: true }, DeviceSetting::HotWashing { value: false }, DeviceSetting::AutoDry { value: true }] {
+            let ids = super::setting_preflight_properties(&setting);
+            for id in setting.read_properties().into_iter().chain([super::MODE, super::ROUTE, super::WATER, super::WETNESS]) {
+                assert_eq!(ids.iter().filter(|candidate| **candidate == id).count(), 1);
+            }
+        }
+        let volume = DeviceSetting::Volume { value: 30 };
+        assert_eq!(super::setting_preflight_properties(&volume), volume.read_properties());
+    }
+
     use super::*;
     use dreame_map::{Frame, Trailer, header::{FrameType, Header, Pose}};
     use serde_json::json;

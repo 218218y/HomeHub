@@ -172,6 +172,7 @@ const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolea
   smartMopWashing: maybeNull(boolean), silentDrying: maybeNull(boolean),
   cleanCarpetsFirst: maybeNull(boolean), sideBrushCarpetRotate: maybeNull(boolean),
   autoMountMop: maybeNull(boolean), autoAddDetergent: maybeNull(boolean),
+  hotWashing: maybeNull(boolean), stainAvoidance: maybeNull(boolean),
   waterTemperature: maybeNull(choice(...waterTemperatures)), mopWashLevel: maybeNull(choice(...mopWashLevels)),
   carpetStrategy: maybeNull(choice(...carpetStrategies)),
   carpetSensitivity: maybeNull(choice(...carpetSensitivityLevels)),

@@ -158,3 +158,11 @@
 - שני השדות אופציונליים ב־API; `null` כשאין ערך נתמך. פקודות לדוגמה: `{"kind":"setting","setting":{"kind":"waterTemperature","value":"hot"}}` או `{"kind":"setting","setting":{"kind":"mopWashLevel","value":"deep"}}`.
 - מנגנון הקריאה האופציונלית של התחנה כולל 28:8. כל פקודה כותבת מאפיין יחיד בלבד, דורשת שואב פנוי ומאמתת את הערך בקריאה חוזרת. לאחר שינוי שטיפה חכמה מרועננים גם הבוררים התלויים בה. לא משנים תזמון, מפות או סנכרון.
 - מקורות: [Tasshack types](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [Tasshack device](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/device.py), [פרופיל Dreame Control הנעול](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/profile/table.rs).
+
+### זיהוי נוזלים ושטיפה חמה בתחנות ותיקות
+
+- `deviceSettings.stainAvoidance`: מפתח `StainIdentify` בתוך 4:50. הערך 1 מציין כבוי ו־2 פעיל. נדרש דיווח מספרי תקין של 4:22 עם דגל FLUID פעיל (8). צורת JSON ישנה וערכים אחרים אינם נתמכים בשלב זה. אין שינוי של הגדרות AI אחרות.
+- `deviceSettings.hotWashing`: מפתח `HotWash` בתוך 4:50 (0/1), רק כששטיפת המגבים פעילה (4:34), אין מאפייני תחנה חכמה 28:22 או טמפרטורה 28:8 ואין תמיכה מזוהה בהם או דגל SMART_MOP_WASHING. דרוש גילוי יכולות. אין הסקת תמיכה לפי שם דגם.
+- פקודות: `{"kind":"setting","setting":{"kind":"stainAvoidance","value":true}}` או `hotWashing` עם ערך בוליאני. קריאת ההכנה כוללת את כל התלויות ואת MODE/WATER/WETNESS הדרושים לאימות כתיבה ב־4:50. המנוע מאמת את הקוד שנכתב ואת יתר המפתחות.
+- `SuctionMax` ותדירות שטיפה `BackWashType` אינם מתגים עצמאיים: המימוש של Tasshack מתאם אותם עם עוצמת השאיבה הרגילה או ערך תדירות השטיפה. נדרש מימוש מתואם ואימות טווחי הדגם לפני חשיפה.
+- מקורות: [Tasshack types](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/types.py), [switch](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/switch.py), [device](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/device.py), [AI codec (pinned)](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/codec/ai_obstacle.rs).

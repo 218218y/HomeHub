@@ -13,12 +13,14 @@ const switches = [
   ['customizedCleaning', 'customizedCleaningHint', SlidersHorizontal],
   ['selfClean', 'selfCleanHint', Waves],
   ['smartMopWashing', 'smartMopWashingHint', Waves],
+  ['hotWashing', 'hotWashingHint', Waves],
   ['autoAddDetergent', 'autoAddDetergentHint', Waves],
   ['autoDry', 'autoDryHint', Wind],
   ['silentDrying', 'silentDryingHint', Wind],
   ['mopExtend', 'mopExtendHint', Waves],
   ['sideReach', 'sideReachHint', RotateCw],
   ['collisionAvoidance', 'collisionAvoidanceHint', LockKeyhole],
+  ['stainAvoidance', 'stainAvoidanceHint', Waves],
   ['floorDirection', 'floorDirectionHint', SlidersHorizontal],
   ['intensiveCarpet', 'intensiveCarpetHint', Wind],
   ['gapCleaning', 'gapCleaningHint', Waves],
@@ -33,7 +35,9 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   t: (key: TextKey) => string; save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
 }) {
   const [volumeDraft, setVolumeDraft] = useState<number>();
-  const rows = switches.filter(([key]) => settings?.[key] != null && (key !== 'smartMopWashing' || settings?.selfClean === true));
+  const rows = switches.filter(([key]) => settings?.[key] != null
+    && (key !== 'smartMopWashing' || settings?.selfClean === true)
+    && (key !== 'hotWashing' || (settings?.selfClean === true && settings.smartMopWashing == null && settings.waterTemperature == null)));
   const temperature = settings?.selfClean === true && settings.smartMopWashing === false ? settings.waterTemperature : undefined;
   const washLevel = settings?.selfClean === true && settings.smartMopWashing == null ? settings.mopWashLevel : undefined;
   const strategy = settings?.carpetStrategy;

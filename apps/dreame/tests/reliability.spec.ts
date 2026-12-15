@@ -1661,6 +1661,53 @@ for (const [name, partial, busy] of [
   });
 }
 
+for (const [kind, label, settings] of [
+  ['hotWashing', 'Hot water mop washing', { selfClean: true, hotWashing: false }],
+  ['stainAvoidance', 'Liquid avoidance', { stainAvoidance: false }],
+] as const) {
+  test(`${kind} dispatches a typed command only for the reported setting`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: settings });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const control = page.getByRole('switch', { name: label, exact: true });
+    await expect(control).toHaveAttribute('aria-checked', 'false');
+    await control.click();
+    await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value: true } }]);
+  });
+}
+for (const [name, settings] of [
+  ['smart station', { selfClean: true, hotWashing: true, smartMopWashing: false }],
+  ['manual temperature', { selfClean: true, hotWashing: true, waterTemperature: 'warm' }],
+  ['washing disabled', { selfClean: false, hotWashing: true }],
+  ['not reported', { selfClean: true, hotWashing: null }],
+] as const) {
+  test(`legacy hot washing is hidden for ${name}`, async ({ page }) => {
+    await mockBridge(page, { deviceSettings: settings });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('switch', { name: 'Hot water mop washing', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('switch', { name: 'Liquid avoidance', exact: true })).toHaveCount(0);
+  });
+}
+test('liquid avoidance and legacy hot washing remain read-only during work', async ({ page }) => {
+  await mockBridge(page, { phase: 'stationBusy', workActive: true,
+    deviceSettings: { selfClean: true, hotWashing: true, stainAvoidance: true } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  for (const name of ['Hot water mop washing', 'Liquid avoidance']) {
+    const control = page.getByRole('switch', { name, exact: true });
+    await expect(control).toHaveAttribute('aria-checked', 'true');
+    await expect(control).toBeDisabled();
+  }
+});
+
 const secondCleaningSettings = [
   ['autoRecleaning', 'Automatic recleaning'],
   ['autoRewashing', 'Automatic mop rewashing'],

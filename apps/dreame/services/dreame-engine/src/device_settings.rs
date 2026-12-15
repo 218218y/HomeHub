@@ -1,4 +1,5 @@
 use dreame::Setting;
+use dreame_model::codec::ai_obstacle::{AiFlags, AiObstacle};
 use dreame_cloud::{PropId, RawValue};
 use dreame_model::{Command, Status, codec::auto_switch::{AutoSwitchSettings, keys}, enums::CarpetSensitivity};
 use serde::Deserialize;
@@ -23,6 +24,8 @@ pub enum DeviceSetting {
     SilentDrying { value: bool },
     WaterTemperature { value: WaterTemperature },
     MopWashLevel { value: MopWashLevel },
+    HotWashing { value: bool },
+    StainAvoidance { value: bool },
     AutoEmptyFrequency { value: u8 },
     AutoDry { value: bool },
     MopExtend { value: bool },
@@ -176,6 +179,7 @@ fn auto_add_detergent(status: &Status) -> Option<bool> {
 const CLEAN_CARPETS_FIRST: PropId = PropId::new(28, 2);
 const SIDE_BRUSH_CARPET_ROTATE: PropId = PropId::new(28, 29);
 pub(crate) const ADVANCED_CARPET_SETTINGS: &[PropId] = &[CLEAN_CARPETS_FIRST, SIDE_BRUSH_CARPET_ROTATE];
+const AI_OBSTACLE: PropId = PropId::new(4, 22);
 const SELF_CLEAN: PropId = PropId::new(4, 34);
 const SMART_MOP_WASHING: PropId = PropId::new(28, 22);
 const SILENT_DRYING: PropId = PropId::new(28, 27);
@@ -223,15 +227,43 @@ fn water_temperature(status: &Status) -> Option<WaterTemperature> {
     }
 }
 
-fn legacy_station_supported(robot: &dreame::Robot) -> bool {
-    // A failed optional read must not resurrect a legacy selector on a known
-    // smart station. Discovery/cache presence and known model flags veto it.
+// A legacy HotWash switch must not compete with modern temperature controls.
+fn legacy_washing_controls(robot: &dreame::Robot) -> bool {
     robot.capabilities().is_some_and(|caps| {
         !caps.has_flag("SMART_MOP_WASHING")
             && !caps.present(SMART_MOP_WASHING)
             && !caps.present(WATER_TEMPERATURE)
-            && caps.present(MOP_WASH_LEVEL)
     })
+}
+
+fn hot_washing(status: &Status) -> Option<bool> {
+    if reported_switch(status, SELF_CLEAN) != Some(true)
+        || status.raw.contains_key(&SMART_MOP_WASHING)
+        || status.raw.contains_key(&WATER_TEMPERATURE) {
+        return None;
+    }
+    auto_switch_value(status, keys::HOT_WASH)
+}
+
+// StainIdentify is NOT a binary 0/1 setting: 1 = off, 2 = on.
+// Only expose the verified integer AI representation, and only while fluid
+// detection is actually enabled. Never turn on the AI sensor implicitly.
+fn stain_avoidance(status: &Status) -> Option<bool> {
+    let raw = status.raw.get(&AI_OBSTACLE)?;
+    let AiObstacle::Bits(flags) = AiObstacle::decode(raw).ok()? else { return None; };
+    if !flags.has(AiFlags::FLUID) { return None; }
+    match status.settings.as_ref()?.get(keys::STAIN_IDENTIFY)? {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+fn legacy_station_supported(robot: &dreame::Robot) -> bool {
+    // A failed optional read must not resurrect a legacy selector on a known
+    // smart station. Discovery/cache presence and known model flags veto it.
+    legacy_washing_controls(robot)
+        && robot.capabilities().is_some_and(|caps| caps.present(MOP_WASH_LEVEL))
 }
 
 fn mop_wash_level(status: &Status) -> Option<MopWashLevel> {
@@ -332,6 +364,8 @@ enum SettingTarget {
     MopWashLevel(MopWashLevel),
     CarpetStrategy(CarpetStrategy),
     AutoSwitch(&'static str, bool),
+    HotWashing(bool),
+    StainAvoidance(bool),
     MopExtendFrequency(MopExtendFrequency),
     SecondCleaning(&'static str, SecondCleaning),
 }
@@ -383,6 +417,8 @@ impl DeviceSetting {
             Self::SilentDrying { value } => SettingTarget::DirectSwitch(SILENT_DRYING, value),
             Self::WaterTemperature { value } => SettingTarget::WaterTemperature(value),
             Self::MopWashLevel { value } => SettingTarget::MopWashLevel(value),
+            Self::HotWashing { value } => SettingTarget::HotWashing(value),
+            Self::StainAvoidance { value } => SettingTarget::StainAvoidance(value),
             Self::AutoEmptyFrequency { value } => Property(Setting::AutoEmptyFrequency(value)),
             Self::AutoDry { value } => AutoSwitch(AUTO_DRY, value),
             Self::MopExtend { value } => AutoSwitch(MOP_EXTEND, value),
@@ -406,6 +442,14 @@ impl DeviceSetting {
             SettingTarget::AutoSwitch(key, value) => {
                 anyhow::ensure!(auto_switch_value(status, key).is_some(), "setting unavailable");
                 Some((key, if value { 1 } else { 0 }))
+            }
+            SettingTarget::HotWashing(value) => {
+                anyhow::ensure!(hot_washing(status).is_some(), "legacy hot washing unavailable");
+                Some((keys::HOT_WASH, i64::from(value)))
+            }
+            SettingTarget::StainAvoidance(value) => {
+                anyhow::ensure!(stain_avoidance(status).is_some(), "stain avoidance unavailable");
+                Some((keys::STAIN_IDENTIFY, if value { 2 } else { 1 }))
             }
             SettingTarget::MopExtendFrequency(value) => {
                 anyhow::ensure!(mop_extend_frequency(status).is_some(), "mop extension frequency unavailable");
@@ -433,7 +477,8 @@ impl DeviceSetting {
             SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
             SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
             SettingTarget::MopWashLevel(_) => MOP_WASH_LEVEL,
-            SettingTarget::AutoSwitch(..) | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
+            SettingTarget::AutoSwitch(..) | SettingTarget::HotWashing(_) | SettingTarget::StainAvoidance(_)
+            | SettingTarget::MopExtendFrequency(_) | SettingTarget::SecondCleaning(..) => crate::commands::ROUTE,
         }
     }
 
@@ -442,6 +487,8 @@ impl DeviceSetting {
             Self::CarpetSensitivity { .. } => vec![CARPET_SENSITIVITY, CARPET_BOOST, CARPET_RECOGNITION],
             Self::SmartMopWashing { .. } => vec![SMART_MOP_WASHING, SELF_CLEAN],
             Self::WaterTemperature { .. } => vec![WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
+            Self::HotWashing { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE],
+            Self::StainAvoidance { .. } => vec![crate::commands::ROUTE, AI_OBSTACLE],
             Self::MopWashLevel { .. } => vec![MOP_WASH_LEVEL, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE, crate::commands::ROUTE],
             Self::CleanCarpetsFirst { .. } | Self::SideBrushCarpetRotate { .. } =>
                 vec![self.property(), CARPET_RECOGNITION, CARPET_CLEANING],
@@ -464,6 +511,9 @@ impl DeviceSetting {
     pub fn validate_robot(&self, robot: &dreame::Robot) -> anyhow::Result<()> {
         if matches!(self, Self::MopWashLevel { .. }) {
             anyhow::ensure!(legacy_station_supported(robot), "legacy station capability unavailable");
+        }
+        if matches!(self, Self::HotWashing { .. }) {
+            anyhow::ensure!(legacy_washing_controls(robot), "legacy station capability unavailable");
         }
         Ok(())
     }
@@ -534,6 +584,9 @@ pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     if !legacy_station_supported(robot) {
         settings["mopWashLevel"] = Value::Null;
     }
+    if !legacy_washing_controls(robot) {
+        settings["hotWashing"] = Value::Null;
+    }
     settings
 }
 
@@ -566,6 +619,8 @@ fn values(status: &Status) -> Value {
         "silentDrying": direct_switch(status, SILENT_DRYING),
         "waterTemperature": water_temperature(status),
         "mopWashLevel": mop_wash_level(status),
+        "hotWashing": hot_washing(status),
+        "stainAvoidance": stain_avoidance(status),
         "autoDry": auto_switch_value(status, AUTO_DRY),
         "mopExtend": auto_switch_value(status, MOP_EXTEND),
         "sideReach": auto_switch_value(status, SIDE_REACH),
@@ -679,6 +734,70 @@ mod tests {
                     assert_eq!(disable.command(&status).unwrap(), Command::write(crate::commands::ROUTE,
                         RawValue::Str(json!({"k": key, "v": 0}).to_string())));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn stain_avoidance_requires_live_fluid_detection_and_preserves_vendor_codes() {
+        let on = DeviceSetting::StainAvoidance { value: true };
+        let off = DeviceSetting::StainAvoidance { value: false };
+        let mut status = Status::default();
+        let route = crate::commands::ROUTE;
+        assert!(on.read_properties().contains(&AI_OBSTACLE));
+        assert!(!on.can_set_while_busy());
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"stainAvoidance", "value":2})).is_err());
+        for code in [0, 1, 2, 3, -1] {
+            status.update(route, &RawValue::Str(json!([{"k":"StainIdentify","v":code},{"k":"CleanRoute","v":4}]).to_string()));
+            for flags in [0, 2, 8, 271] {
+                status.update(AI_OBSTACLE, &RawValue::Int(flags));
+                let supported = flags & 8 != 0 && matches!(code, 1 | 2);
+                if supported {
+                    assert_eq!(values(&status)["stainAvoidance"], json!(code == 2));
+                    assert_eq!(on.auto_switch_write(&status).unwrap(), Some((keys::STAIN_IDENTIFY, 2)));
+                    assert_eq!(off.command(&status).unwrap(), Command::write(route, AutoSwitchSettings::encode_single(keys::STAIN_IDENTIFY, 1)));
+                } else {
+                    assert!(values(&status)["stainAvoidance"].is_null());
+                    assert!(on.command(&status).is_err());
+                    assert!(off.command(&status).is_err());
+                }
+            }
+        }
+        let mut missing = Status::default();
+        missing.update(route, &RawValue::Str(r#"[{"k":"StainIdentify","v":1}]"#.into()));
+        assert!(on.command(&missing).is_err());
+        missing.update(AI_OBSTACLE, &RawValue::Str(r#"{"fluid":true}"#.into()));
+        assert!(on.command(&missing).is_err());
+    }
+
+    #[test]
+    fn legacy_hot_washing_requires_enabled_wash_and_no_modern_station_controls() {
+        let on = DeviceSetting::HotWashing { value: true };
+        let off = DeviceSetting::HotWashing { value: false };
+        let route = crate::commands::ROUTE;
+        assert!(!on.can_set_while_busy());
+        for id in [route, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE] {
+            assert!(on.read_properties().contains(&id));
+        }
+        for (self_clean, smart, temp, code, supported) in [
+            (None, None, None, 0, false), (Some(0), None, None, 1, false),
+            (Some(1), None, None, 0, true), (Some(1), None, None, 1, true),
+            (Some(1), None, None, 2, false), (Some(1), None, None, -1, false),
+            (Some(1), Some(0), None, 1, false), (Some(1), Some(1), None, 1, false),
+            (Some(1), None, Some(0), 0, false),
+        ] {
+            let mut status = Status::default();
+            status.update(route, &RawValue::Str(json!([{"k":"HotWash","v":code}]).to_string()));
+            for (id, value) in [(SELF_CLEAN, self_clean), (SMART_MOP_WASHING, smart), (WATER_TEMPERATURE, temp)] {
+                if let Some(value) = value { status.update(id, &RawValue::Int(value)); }
+            }
+            if supported {
+                assert_eq!(values(&status)["hotWashing"], json!(code == 1));
+                assert_eq!(on.command(&status).unwrap(), Command::write(route, AutoSwitchSettings::encode_single(keys::HOT_WASH, 1)));
+                assert_eq!(off.auto_switch_write(&status).unwrap(), Some((keys::HOT_WASH, 0)));
+            } else {
+                assert!(values(&status)["hotWashing"].is_null());
+                assert!(on.command(&status).is_err());
             }
         }
     }
