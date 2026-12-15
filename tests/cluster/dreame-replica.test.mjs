@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DreameReplica, reconcileDreame } from '../../platform/cluster/dreame-replica.mts';
-import { dreamePassScope, dreameScope, openDreame, sealDreame } from '../../platform/cluster/dreame-sync.mts';
+import { dreamePassScope, dreameScope, dreameShortcut, openDreame, sealDreame } from '../../platform/cluster/dreame-sync.mts';
 import { testWorkspace } from '../workspace.mjs';
 
 test('Dreame replicas converge after disconnects and lost mutation receipts and preserve competing edits', async t => {
@@ -14,9 +14,17 @@ test('Dreame replicas converge after disconnects and lost mutation receipts and 
   const key = randomBytes(32);
   const id = randomUUID();
   const plan = { format: 2, id, name: 'סלון ומטבח', mode: 'mop', sweepPasses: 1,
-    settings: { suction: null, route: 'slow', water: null, wetness: 16 },
+    settings: { suction: null, route: 'slow', water: null, wetness: 16, sweepRoute: 'quick' },
     baseSignature: randomUUID(), strategy: 'rooms',
     calibration: { revision: 'map', roomIds: [1, 6], tableExclusion: [0, 0, 100, 200], marginMm: 20, mopPasses: 2 } };
+  const legacy = {...plan, settings: {...plan.settings}};
+  delete legacy.settings.sweepRoute;
+  assert.deepEqual(dreameShortcut(legacy, id), legacy);
+  assert.deepEqual(openDreame(scope, id, sealDreame(scope, id, plan, key), key), plan);
+  for (const sweepRoute of ['slow', 'intensive', null, true]) {
+    assert.throws(() => dreameShortcut({...plan,settings:{...plan.settings,sweepRoute}},id), /Invalid Dreame shortcut/);
+  }
+  assert.throws(() => dreameShortcut({...plan,sweepPasses:null},id), /Invalid Dreame shortcut/);
   let cursor = 0;
   const records = new Map();
   const receipts = new Map();

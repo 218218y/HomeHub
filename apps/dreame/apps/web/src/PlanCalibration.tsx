@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { MapPinOff, ChevronDown, ListChecks, Play, Plus, PencilLine, Trash2, Wind, Droplets, ShieldCheck, ShieldOff } from 'lucide-react';
-import type { Bounds, Command, ExclusionMode, ExclusionSettings, Level, Receipt, Route, Water, LivingKitchenPreview, MapData, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
+import type { Bounds, Command, ExclusionMode, ExclusionSettings, Level, Receipt, Route, VacuumRoute, Water, LivingKitchenPreview, MapData, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
 import { decodeExclusionRun, decodeLivingKitchenPreview, decodeSavedLivingKitchen } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
@@ -9,7 +9,7 @@ import { localizedRoom, MapView } from './MapView';
 import { Modal } from './Modal';
 import { ShortcutLevelControls } from './ShortcutLevelControls';
 import { suctionLabel } from './CleaningChoiceIcons';
-import { changedShortcutIds, shortcutStartLevels, type ShortcutLevels } from './shortcutLevels';
+import { changedShortcutIds, shortcutLevels, shortcutStartLevels, type ShortcutLevels } from './shortcutLevels';
 
 type Operation = ExclusionMode | 'sequence';
 type RunState = ReturnType<typeof decodeExclusionRun>;
@@ -53,6 +53,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const [levelOverrides, setLevelOverrides] = useState<Record<string, ShortcutLevels>>({});
   const supportsLevels = runState?.levelOverrides === true;
   const extendedOverrides = runState?.shortcutRunOverrides === true;
+  const sweepRouteSupport = extendedOverrides && runState?.shortcutSweepRoute === true;
+  const vacuumRoutes = sweepRouteSupport && snapshot.connection === 'online' ? snapshot.vacuumRoutes ?? [] : [];
   function resetLevels(id: string) {
     setLevelOverrides(old => { const next = {...old}; delete next[id]; return next; });
     setOverride(old => { const next = {...old}; delete next[id]; return next; });
@@ -161,7 +163,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     generation.current++;
     try {
       const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action, calibration: draft,
-        ...(action === 'save' && { previous: editing ?? null, expected: editedVersion.current, name: name.trim(), mode, sweepPasses: operation === 'sequence' ? sweepPasses : null, settings }),
+        ...(action === 'save' && { previous: editing ?? null, expected: editedVersion.current, name: name.trim(), mode, sweepPasses: operation === 'sequence' ? sweepPasses : null, settings: { ...settings, sweepRoute: hasSweep ? settings.sweepRoute : undefined } }),
       }, csrf);
       publishSaved(result.saved); setPreview(result.preview ?? undefined); setReviewed(false);
       if (action === 'save') { if (editing) resetLevels(editing); setEditing(result.saved.find(entry => entry.name === name.trim())?.id); setNotice('planSaved'); setOpen(false); }
@@ -196,6 +198,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     if (coordinated && (held || !map.revision || action === 'remove' ||
         (action === 'apply' ? !canHold || permanent(entry) : !canCoordinate))) return;
     const levels = shortcutStartLevels(entry, levelOverrides[entry.id]);
+    const selectedRoute = shortcutLevels(entry, levelOverrides[entry.id]).sweepRoute;
+    if (action === 'start' && selectedRoute !== undefined && !vacuumRoutes.includes(selectedRoute)) { setProblem('sweepRouteUnavailable'); return; }
     if (action === 'start' && (Object.keys(levels).length && !supportsLevels ||
         !extendedOverrides && (levels.water !== undefined || levels.wetness !== undefined || levels.sweepPasses !== undefined))) { setProblem('planBridgeUpdate'); return; }
     if (action === 'start' && (levels.wetness !== undefined && typeof snapshot.wetness !== 'number' ||
@@ -244,6 +248,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     {held && runState?.floor !== map.id && <p role="status">{t('planHeldOtherFloor')}</p>}
     {saved?.length ? <div className="plan-quick-list">{saved.map(entry => {
       const count = override[entry.id] ?? entry.calibration.mopPasses;
+      const selectedRoute = shortcutLevels(entry, levelOverrides[entry.id]).sweepRoute;
       const owns = owner(entry);
       const current = entry.format === 2 && (!!entry.baseSignature || entry.calibration.revision === map.revision || held && owns);
       const restriction = !runState || !mapReady ? 'unknown' : owns && (active || held) ? runState.restriction ?? 'unknown' : (active || held) ? 'unknown' : permanent(entry) ? 'permanent' : 'inactive';
@@ -256,7 +261,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
           onClick={() => { setRenaming(entry); setRenameValue(entry.name); setProblem(undefined); }}>{t('planRename')}</button>
         <small>{roomNames(entry.calibration.roomIds)}</small>
         <ShortcutLevelControls entry={entry} levels={snapshot.suctionLevels} override={levelOverrides[entry.id]}
-          disabled={!canUse || !supportsLevels} extended={extendedOverrides}
+          disabled={!canUse || !supportsLevels} extended={extendedOverrides} vacuumRoutes={vacuumRoutes}
           wetnessAvailable={typeof snapshot.wetness === 'number'} waterLevels={snapshot.waterLevels ?? []}
           t={t} reset={() => resetLevels(entry.id)}
           change={patch => setLevelOverrides(old => ({...old, [entry.id]: {...old[entry.id], ...patch}}))}/>
@@ -265,7 +270,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
           <div className="plan-segment" role="group" aria-label={`${entry.name} ${t('passes')}`}>{([1,2] as const).map(n => <button type="button" key={n} disabled={unavailable || held && !owns} aria-pressed={count === n} onClick={() => setOverride(prev => ({...prev,[entry.id]:n}))}>×{n}</button>)}</div>
         </div>
         <div className="plan-restriction-state" data-state={restriction} role="status"><MapPinOff size={16}/>{t(restrictionLabel[restriction])}</div>
-        <button type="button" className="primary-button plan-run-button" disabled={!canUse || coordinated && (!canCoordinate || held)} onClick={() => void perform(entry, 'start')}><Play size={15}/>{t('start')}</button>
+        <button type="button" className="primary-button plan-run-button" disabled={!canUse || coordinated && (!canCoordinate || held) || (selectedRoute !== undefined && !vacuumRoutes.includes(selectedRoute))} onClick={() => void perform(entry, 'start')}><Play size={15}/>{t('start')}</button>
         <div className="plan-manual-actions">
           <button type="button" className="secondary-button" disabled={!canUse || held || restriction !== 'inactive' || coordinated && !canHold} onClick={() => void perform(entry, 'apply')}><ShieldCheck size={16}/>{t('planManualApply')}</button>
           {!coordinated && <button type="button" className="secondary-button" disabled={!canUse || !held || !owns} onClick={() => void perform(entry, 'remove')}><ShieldOff size={16}/>{t('planManualRemove')}</button>}
@@ -306,7 +311,10 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
           <div className="plan-stage-config" data-enabled={hasSweep}>
             <label className="plan-stage-toggle"><Wind size={20}/><strong>{t('sweep')}</strong><input type="checkbox" checked={hasSweep} disabled={editLocked || !hasMop} onChange={() => changeStage('sweep')}/></label>
             {hasSweep && <div className="plan-fields"><label>{t('planSweepPasses')}<select value={sweepPasses} disabled={editLocked} onChange={e => { const n = e.target.value === '2' ? 2 : 1; setSweepPasses(n); resetReview(); }}><option value="1">1</option><option value="2">2</option></select></label>
-              <label>{t('suction')}<select value={settings.suction ?? ''} disabled={editLocked} onChange={e => patchSettings({suction: (e.target.value || undefined) as Level | undefined})}><option value="">{t('planDeviceLevel')}</option>{suctionLevels.map(level => <option key={level} value={level}>{t(suctionLabel(level, suctionLevels))}</option>)}</select></label></div>}
+              <label>{t('suction')}<select value={settings.suction ?? ''} disabled={editLocked} onChange={e => patchSettings({suction: (e.target.value || undefined) as Level | undefined})}><option value="">{t('planDeviceLevel')}</option>{suctionLevels.map(level => <option key={level} value={level}>{t(suctionLabel(level, suctionLevels))}</option>)}</select></label>
+              {(vacuumRoutes.length > 0 || settings.sweepRoute !== undefined) && <label>{t('sweepRoute')}<select value={settings.sweepRoute ?? ''} disabled={editLocked || !sweepRouteSupport} onChange={e => patchSettings({sweepRoute: (e.target.value || undefined) as VacuumRoute | undefined})}>
+                <option value="">{t('planCurrentRoute')}</option>{Array.from(new Set([...vacuumRoutes, ...(settings.sweepRoute ? [settings.sweepRoute] : [])])).map(route => <option key={route} value={route} disabled={!vacuumRoutes.includes(route)}>{t(route)}</option>)}
+              </select></label>}</div>}
           </div>
           <div className="plan-stage-config" data-enabled={hasMop}>
             <label className="plan-stage-toggle"><Droplets size={20}/><strong>{t('mop')}</strong><input type="checkbox" checked={hasMop} disabled={editLocked || !hasSweep} onChange={() => changeStage('mop')}/></label>

@@ -430,7 +430,7 @@ test('the admission wake queues an immutable private shortcut with a separate, i
   setExtendedExecutor(executor.node);
   setExtendedReady(true);
   const selected = { ...plan, calibration: { ...plan.calibration, mopPasses: 1 },
-    settings: { suction: 'strong', route: 'quick', water: null, wetness: 22 } };
+    settings: { suction: 'strong', route: 'quick', water: null, wetness: 22, sweepRoute: 'standard' } };
   const request = randomUUID();
   assert.equal(await controller.fromDashboard(selected, request, true), 'submitted');
   assert.equal(prepares[0].operation, 'prepare');

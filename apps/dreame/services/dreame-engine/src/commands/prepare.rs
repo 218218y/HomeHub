@@ -302,6 +302,9 @@ pub(super) async fn prepare(
                 anyhow::ensure!(route_options(&status).is_some_and(|r| r.options.iter().any(|(key, code)| *key == settings.route() && *code == r.current)), "requested mopping route not verified");
             }
             if expected == CleaningMode::Sweeping {
+                if let Some(value) = settings.sweep_route.as_deref() {
+                    anyhow::ensure!(route_options(&status).is_some_and(|r| r.property_key == keys::CLEAN_ROUTE && r.options.iter().any(|(key, code)| *key == value && *code == r.current)), "requested vacuum route not verified");
+                }
                 if let Some(value) = settings.suction.as_deref() {
                     let max = CompositeControl::Suction.observed_switch(&status, &robot.status())?;
                     anyhow::ensure!(max.is_none_or(|code| code == 0)
@@ -377,7 +380,14 @@ pub(super) async fn prepare(
             let verify = Verify::Composite { control, expected: value.clone(), switch, before: status };
             (command, verify)
         }
-        Route { value } => {
+        Route { value, expected_mode } => {
+            if let Some(expected) = expected_mode {
+                let required = match expected {
+                    crate::living_kitchen::PlanMode::Sweep => CleaningMode::Sweeping,
+                    crate::living_kitchen::PlanMode::Mop => CleaningMode::Mopping,
+                };
+                anyhow::ensure!(mode(&status) == Some(required), "cleaning mode changed before route write");
+            }
             let route =
                 route_options(&status).ok_or_else(|| anyhow::anyhow!("route is unavailable"))?;
             let target = route

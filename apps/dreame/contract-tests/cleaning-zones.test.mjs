@@ -145,6 +145,20 @@ test('one-run moisture and sweep count overrides are stage-aware and mutually ex
   assert.equal(entry.sweepPasses,1);
 });
 
+test('independent vacuum route is preserved, overridden only for the next run, and never leaks into mop-only shortcuts', () => {
+  const plan = {mode:'mop',sweepPasses:1,settings:{route:'slow',sweepRoute:'standard'}};
+  assert.equal(shortcutLevels(plan).sweepRoute,'standard');
+  assert.deepEqual(shortcutStartLevels(plan,{sweepRoute:'quick',route:'intensive'}),{sweepRoute:'quick',route:'intensive'});
+  assert.deepEqual(shortcutStartLevels(plan,{sweepRoute:'standard'}),{});
+  assert.deepEqual(shortcutStartLevels({...plan,sweepPasses:undefined},{sweepRoute:'quick'}),{});
+  assert.deepEqual(shortcutStartLevels({...plan,mode:'sweep',sweepPasses:undefined},{sweepRoute:'quick',route:'slow'}),{sweepRoute:'quick'});
+  assert.equal(plan.settings.sweepRoute,'standard');
+  assert.equal(plan.settings.route,'slow');
+  const status = {phase:'idle',restriction:'inactive'};
+  assert.equal(decodeExclusionRun(status).shortcutSweepRoute,undefined);
+  assert.equal(decodeExclusionRun({...status,shortcutSweepRoute:true}).shortcutSweepRoute,true);
+  assert.throws(() => decodeExclusionRun({...status,shortcutSweepRoute:'true'}));
+});
 test('refreshed definitions invalidate drafts only for changed or removed shortcuts', () => {
   const a = {id:'a',mode:'mop',settings:{wetness:24}};
   const b = {id:'b',mode:'sweep',settings:{suction:'quiet'}};

@@ -18,6 +18,7 @@ export function shortcutLevels(entry: SavedLivingKitchen, override?: ShortcutLev
   return {
     ...(stages.mop ? moisture : {}),
     ...(entry.sweepPasses !== undefined && stages.mop ? { sweepPasses: override?.sweepPasses ?? entry.sweepPasses } : {}),
+    ...(stages.sweep && (override?.sweepRoute ?? entry.settings?.sweepRoute) !== undefined ? { sweepRoute: override?.sweepRoute ?? entry.settings?.sweepRoute } : {}),
     suction: stages.sweep ? override?.suction ?? entry.settings?.suction : undefined,
     route: stages.mop ? override?.route ?? entry.settings?.route ?? 'slow' : undefined,
   };
@@ -29,6 +30,7 @@ export function shortcutStartLevels(entry: SavedLivingKitchen, override?: Shortc
   const defaults = shortcutLevels(entry);
   const selected = shortcutLevels(entry, override);
   return {
+    ...(selected.sweepRoute !== undefined && selected.sweepRoute !== defaults.sweepRoute && { sweepRoute: selected.sweepRoute }),
     ...(selected.suction !== defaults.suction && { suction: selected.suction }),
     ...(selected.route !== defaults.route && { route: selected.route }),
     ...(selected.water !== undefined && selected.water !== defaults.water && { water: selected.water }),

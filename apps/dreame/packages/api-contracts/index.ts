@@ -49,7 +49,8 @@ export type LivingKitchenCalibration = {
   mopPasses: 1 | 2;
 };
 export type ExclusionMode = 'sweep' | 'mop';
-export type ExclusionSettings = { suction?: Level; route?: Route; water?: Water; wetness?: number };
+export type VacuumRoute = 'standard' | 'quick';
+export type ExclusionSettings = { suction?: Level; route?: Route; sweepRoute?: VacuumRoute; water?: Water; wetness?: number };
 export type SavedLivingKitchen = { format: 1 | 2; id: string; name: string; mode: ExclusionMode; sweepPasses?: 1 | 2; settings?: ExclusionSettings; baseSignature?: string; strategy: 'zones' | 'rooms' | null; calibration: LivingKitchenCalibration };
 export type LivingKitchenStage = { path: string; minimumZones: number; zones: Bounds[] | null; allRooms?: boolean };
 export type LivingKitchenPreview = {
@@ -132,7 +133,7 @@ export type Snapshot = {
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
   maximumSuctionActive?: boolean | null; maximumSuctionAvailable?: boolean;
   cleanGenius?: { level: GeniusLevel; mode?: GeniusMode | null } | null;
-  water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
+  water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[]; vacuumRoutes?: VacuumRoute[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string | null; navigationMap?: string | null; live?: MapLive;
   station: StationAction[]; stationAfterCancel?: StationAction[];
   exclusionBusy?: boolean;

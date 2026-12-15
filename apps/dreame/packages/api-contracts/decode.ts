@@ -111,13 +111,15 @@ const savedLivingKitchen: Decoder<SavedLivingKitchen> = checked(shape({
   settings: optional(checked(shape({
     suction: optional(choice('quiet', 'standard', 'strong', 'turbo', 'max')),
     route: optional(choice('quick', 'standard', 'intensive', 'slow')),
+    sweepRoute: optional(choice('standard', 'quick')),
     water: optional(choice('low', 'medium', 'high')),
     wetness: optional(checked(integer, n => n >= 1 && n <= 32)),
   }), value => !(value.water && value.wetness !== undefined))),
   baseSignature: optional(nonempty),
   strategy: nullable(choice('zones', 'rooms')),
   calibration,
-}), entry => entry.sweepPasses === undefined || entry.mode === 'mop');
+}), entry => (entry.sweepPasses === undefined || entry.mode === 'mop') &&
+  (entry.settings?.sweepRoute === undefined || entry.mode === 'sweep' || entry.sweepPasses !== undefined));
 export const decodeSavedLivingKitchen = checked(unique(list(savedLivingKitchen), entry => entry.id), entries => entries.length <= 12);
 const livingKitchenStage = shape({ path: string, minimumZones: checked(integer, n => n >= 0), allRooms: optional(boolean),
   zones: nullable(checked(list(checked(tuple4, ([a,b,c,d]) => a < c && b < d)), values => values.length > 0 && values.length <= 4)) });
@@ -207,7 +209,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   mode: optional(mode), modes: list(mode), suction: optional(suction), suctionLevels: list(suction),
   maximumSuctionActive: maybeNull(boolean), maximumSuctionAvailable: optional(boolean),
   cleanGenius: maybeNull(shape({ level: choice('off', 'routine', 'deep'), mode: maybeNull(choice('both', 'sweepThenMop')) })),
-  water: maybeNull(water), waterLevels: optional(list(water)), wetness: optionalNullNumber, route: optional(route), routes: list(route),
+  water: maybeNull(water), waterLevels: optional(list(water)), wetness: optionalNullNumber, route: optional(route), routes: list(route), vacuumRoutes: optional(unique(list(choice('standard', 'quick')), value => value)),
   maps: unique(list(floor), value => value.id), activeMap: maybeNull(nonempty), navigationMap: maybeNull(nonempty), live: optional(live),
   exclusionBusy: optional(boolean), exclusionCanPause: optional(boolean), independentNativePassGuard: optional(boolean),
   coordinationArmed: optional(boolean),
@@ -279,4 +281,4 @@ export const decodeProbe: Decoder<Probe> = shape({ model: string, firmware: stri
     mopEffectSwitch: optionalNullNumber, mopEffectState: optionalNullNumber, waterVolume: optionalNullNumber, wetness: optionalNullNumber,
     suctionMax: optionalNullNumber, backWashType: optionalNullNumber, washInterval: optionalNullNumber }) });
 
-export const decodeExclusionRun = checked(shape({ levelOverrides: optional(boolean), shortcutRunOverrides: optional(boolean), phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted', 'held'), floor: optional(nonempty), plan: optional(nonempty), restriction: optional(choice('inactive', 'active', 'unknown', 'permanent')) }), value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined));
+export const decodeExclusionRun = checked(shape({ levelOverrides: optional(boolean), shortcutRunOverrides: optional(boolean), shortcutSweepRoute: optional(boolean), phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted', 'held'), floor: optional(nonempty), plan: optional(nonempty), restriction: optional(choice('inactive', 'active', 'unknown', 'permanent')) }), value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined));

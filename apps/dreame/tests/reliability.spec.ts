@@ -91,7 +91,7 @@ test('a bound private shortcut uses the shared ledger and keeps its map and leve
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'mop',
     coordinationArmed: true, coordinatedPlansAvailable: true, coordinatedPlansReady: true,
-    coordinationUpdatedAt: Date.now(), suctionLevels: ['standard', 'strong'], wetness: 22 };
+    coordinationUpdatedAt: Date.now(), suctionLevels: ['standard', 'strong'], wetness: 22, vacuumRoutes: ['standard','quick'] };
   await mockBridge(page, snapshot, '0.2.10');
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
@@ -102,7 +102,7 @@ test('a bound private shortcut uses the shared ledger and keeps its map and leve
   let localStarts = 0;
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
     if (route.request().method() === 'POST') localStarts++;
-    return route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true, shortcutRunOverrides: true } });
+    return route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true, shortcutRunOverrides: true, shortcutSweepRoute: true } });
   });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
@@ -118,12 +118,48 @@ test('a bound private shortcut uses the shared ledger and keeps its map and leve
   await expect(tile.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
   await tile.getByRole('group', {name: `${shortcut.name} · Vacuum passes`}).getByRole('button', { name: '×2' }).click();
   await tile.getByRole('combobox', {name: `${shortcut.name} · Mop wetness`}).selectOption('18');
+  await tile.getByRole('group', {name: `${shortcut.name} · Vacuum route`}).getByRole('button', {name:'Quick',exact:true}).click();
   await tile.getByRole('group', {name: `${shortcut.name} Passes`, exact: true}).getByRole('button', { name: '×1' }).click();
   expect(sent).toEqual([]);
   await tile.locator('.plan-run-button').click();
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: 'main', revision: 'v1',
-    shortcut, overrides: { passes: 1, sweepPasses: 2, wetness: 18 } }]);
+    shortcut, overrides: { passes: 1, sweepRoute: 'quick', sweepPasses: 2, wetness: 18 } }]);
   expect(localStarts).toBe(0);
+});
+
+test('private shortcut editor preserves a saved vacuum route independently of the mop route', async ({page}) => {
+  const floor = {id:'main',name:'Main floor',revision:'v1'};
+  await mockBridge(page, {activeMap:floor.id,maps:[floor],mode:'mop',suctionLevels:['standard'],wetness:22,vacuumRoutes:['standard','quick']});
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({json:{...demoMaps.main,revision:floor.revision,deviceId:device.id}}));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({json:null}));
+  const entry: SavedLivingKitchen = {format:2,id:'saved-route',name:'Independent route',mode:'mop',sweepPasses:1,
+    settings:{suction:'standard',route:'slow',sweepRoute:'standard',wetness:22},baseSignature:'sig',strategy:null,
+    calibration:{revision:'v1',roomIds:[1],tableExclusion:[100,100,400,400],marginMm:20,mopPasses:2}};
+  let saved = entry;
+  const writes: unknown[] = [];
+  const stage = {path:'M110 72h25v25h-25Z',minimumZones:1,zones:null,allRooms:true};
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => {
+    if (route.request().method() === 'GET') return route.fulfill({json:[saved]});
+    const body = route.request().postDataJSON();
+    if (body.action === 'save') {writes.push(body); saved = {...saved,settings:body.settings};}
+    return route.fulfill({json:{saved:[saved],preview:{exclusion:[80,80,420,420],sweep:stage,mop:stage,zoneLimit:4,nativeRooms:true}}});
+  });
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({json:{phase:'idle',restriction:'inactive',levelOverrides:true,shortcutRunOverrides:true,shortcutSweepRoute:true}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Cleaning shortcuts',exact:true}).click();
+  const tile = page.locator('.plan-shortcut-tile').filter({hasText:entry.name});
+  await expect(tile.getByRole('group',{name:`${entry.name} · Vacuum route`})).toBeVisible();
+  await tile.getByRole('button',{name:`Edit / preview ${entry.name}`,exact:true}).click();
+  const dialog = page.getByRole('dialog',{name:'Room cleaning with exclusion'});
+  await expect(dialog.getByLabel('Vacuum route')).toHaveValue('standard');
+  await dialog.getByLabel('Vacuum route').selectOption('quick');
+  await expect(dialog.getByLabel('Mopping route')).toHaveValue('slow');
+  await dialog.getByRole('button',{name:'Preview cleaning area'}).click();
+  await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
+  await dialog.getByRole('button',{name:'Save shortcut',exact:true}).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({expected:entry,settings:{...entry.settings,sweepRoute:'quick'}});
+  await expect(tile.getByRole('group',{name:`${entry.name} · Vacuum route`}).getByRole('button',{name:'Quick',exact:true})).toHaveAttribute('aria-pressed','true');
 });
 
 test('a verified map hold separates native Start and Stop from removal', async ({ page }) => {
@@ -176,7 +212,7 @@ test('a verified map hold separates native Start and Stop from removal', async (
 test('exclusion sequence saves a marking without a permanent edit and starts with selected passes', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'sweep',
-    modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet','standard','strong','turbo'], wetness: 16, routes: [], deviceSettings: { customizedCleaning: true } };
+    modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet','standard','strong','turbo'], wetness: 16, routes: [], vacuumRoutes:['standard','quick'], deviceSettings: { customizedCleaning: true } };
   await mockBridge(page, snapshot, '0.2.5');
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
     ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
@@ -218,7 +254,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
       else if (body.action === 'remove') { phase = 'idle'; restriction = 'inactive'; }
       else { phase = 'preparing'; restriction = 'unknown'; }
     }
-    return route.fulfill({ json: { phase, restriction, floor:'main', plan:'saved-plan', ...(levelSupport ? {levelOverrides:true} : {}), ...(extendedSupport ? {shortcutRunOverrides:true} : {}) } });
+    return route.fulfill({ json: { phase, restriction, floor:'main', plan:'saved-plan', ...(levelSupport ? {levelOverrides:true} : {}), ...(extendedSupport ? {shortcutRunOverrides:true,shortcutSweepRoute:true} : {}) } });
   });
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -337,7 +373,10 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await tile.getByRole('button', {name:'Add temporary no-go'}).click();
   await expect(tile).toContainText('Temporary exclusion active');
   await expect(tile.getByRole('combobox', {name:'Rooms minus table · Mop wetness'})).toHaveCount(0);
+  await expect(tile.getByRole('group', {name:'Rooms minus table · Vacuum route'})).toHaveCount(0);
   extendedSupport = true;
+  const vacuum = tile.getByRole('group', {name:'Rooms minus table · Vacuum route'});
+  await vacuum.getByRole('button', {name:'Quick',exact:true}).click();
   const moisture = tile.getByRole('combobox', {name:'Rooms minus table · Mop wetness'});
   const sweep = tile.getByRole('group', {name:'Rooms minus table · Vacuum passes'});
   await expect(moisture).toHaveValue('24');
@@ -346,7 +385,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await tile.getByRole('group', {name:'Rooms minus table Passes', exact:true}).getByRole('button', {name:'×1', exact:true}).click();
   expect(starts).toHaveLength(3);
   await tile.getByRole('button', {name:'Start cleaning', exact:true}).click();
-  await expect.poll(() => starts).toEqual([{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'remove'},{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'start',passes:1,suction:'quiet',route:'quick',wetness:12,sweepPasses:2,expected:saved[0]}]);
+  await expect.poll(() => starts).toEqual([{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'remove'},{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'start',passes:1,suction:'quiet',route:'quick',sweepRoute:'quick',wetness:12,sweepPasses:2,expected:saved[0]}]);
   await expect(tile.getByRole('button', {name:'Start cleaning', exact:true})).toBeDisabled();
   phase = 'sweeping'; restriction = 'active'; await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
   phase = 'mopping'; await expect(page.locator('.plan-run-status')).toContainText('Mopping stage');
@@ -355,6 +394,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await expect(suction.getByRole('button', {name:'Turbo', exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(routes.getByRole('button', {name:'Intensive & slow', exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(moisture).toHaveValue('24');
+  await expect(vacuum.getByRole('button', {name:'Quick',exact:true})).toHaveAttribute('aria-pressed','false');
   await expect(sweep.getByRole('button', {name:'×1', exact:true})).toHaveAttribute('aria-pressed','true');
   expect(saved[0].settings).toEqual({suction:'strong',route:'slow',wetness:24});
   expect(saved[0].sweepPasses).toBe(1);

@@ -68,7 +68,7 @@ pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) use status::{
     AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DUST_COLLECTION, DRYING_PROGRESS, GENIUS_MODE, MODE, ROUTE, SUCTION, WETNESS, cleaning_scope, drying_progress,
     drive_qualification_status, drive_recovery_ready, drive_status_safe, robot_supports_wetness,
-    wetness_level,
+    wetness_level, vacuum_routes,
 };
 pub use verify::Check;
 use verify::{Verification, Verify, verify_after};

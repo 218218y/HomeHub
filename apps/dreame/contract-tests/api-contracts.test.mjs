@@ -29,6 +29,18 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
   assert.equal(parsed.consumables[0].canReset, false);
   assert.deepEqual(d.decodeSnapshot(emptySnapshot), emptySnapshot);
 });
+test('vacuum route capability and saved independent routes accept only supported values and stages', () => {
+  assert.equal(d.decodeSnapshot(snapshot).vacuumRoutes, undefined);
+  assert.deepEqual(d.decodeSnapshot({...snapshot, vacuumRoutes:['standard','quick']}).vacuumRoutes, ['standard','quick']);
+  rejects(d.decodeSnapshot, [['slow'], ['quick','quick'], true].map(vacuumRoutes => ({...snapshot,vacuumRoutes})));
+  const plan = {format:2, id:'p', name:'Plan', mode:'mop', sweepPasses:1, strategy:null,
+    calibration:{revision:'r', roomIds:[1], tableExclusion:[0,0,100,100], marginMm:0, mopPasses:2}, settings:{route:'slow',sweepRoute:'quick'}};
+  assert.deepEqual(d.decodeSavedLivingKitchen([plan]), [plan]);
+  const legacy = {...plan,settings:{route:'slow'}};
+  assert.deepEqual(d.decodeSavedLivingKitchen([legacy]), [legacy]);
+  rejects(d.decodeSavedLivingKitchen, [[{...plan,sweepPasses:undefined}], [{...plan,settings:{sweepRoute:'slow'}}], [{...plan,settings:{sweepRoute:true}}]]);
+  assert.equal(d.decodeSavedLivingKitchen([{...plan,mode:'sweep',sweepPasses:undefined}])[0].settings.sweepRoute,'quick');
+});
 test('maximum suction is a separate optional fresh observation, not a stored ordinary level', () => {
   assert.equal(d.decodeSnapshot(snapshot).maximumSuctionActive, undefined);
   for (const active of [true, false, null]) {

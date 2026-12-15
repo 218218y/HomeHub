@@ -62,7 +62,9 @@ const optionalLevel = (value: unknown, options: string[]) =>
 export function dreameShortcut(input: unknown, id: string) {
   const saved = document(input, ['format', 'id', 'name', 'mode', 'sweepPasses', 'settings', 'baseSignature', 'strategy', 'calibration']);
   const { name, mode, sweepPasses, baseSignature, strategy } = saved;
-  const settings = document(saved.settings, ['suction', 'route', 'water', 'wetness']);
+  const settingsFields = ['suction', 'route', 'water', 'wetness'];
+  if (Object.hasOwn(jsonObject(saved.settings), 'sweepRoute')) settingsFields.push('sweepRoute');
+  const settings = document(saved.settings, settingsFields);
   const { revision, roomIds, tableExclusion, marginMm, mopPasses } =
     document(saved.calibration, ['revision', 'roomIds', 'tableExclusion', 'marginMm', 'mopPasses']);
   if (saved.format !== 2 || saved.id !== id ||
@@ -71,6 +73,8 @@ export function dreameShortcut(input: unknown, id: string) {
       !isUuid(baseSignature) || (strategy !== null && strategy !== 'rooms' && strategy !== 'zones') ||
       !optionalLevel(settings.suction, ['quiet', 'standard', 'strong', 'turbo', 'max']) ||
       !optionalLevel(settings.route, ['quick', 'standard', 'intensive', 'slow']) ||
+      (Object.hasOwn(settings, 'sweepRoute') && (typeof settings.sweepRoute !== 'string' || !['standard', 'quick'].includes(settings.sweepRoute) ||
+        (mode !== 'sweep' && sweepPasses === null))) ||
       !optionalLevel(settings.water, ['low', 'medium', 'high']) ||
       (settings.wetness !== null && (settings.water !== null || !validInteger(settings.wetness, 1, 32))) ||
       typeof revision !== 'string' || !revision || Buffer.byteLength(revision) > 80 ||

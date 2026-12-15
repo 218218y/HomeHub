@@ -885,12 +885,13 @@ mod tests {
             live.geometry.insert(1, json!({"revision": "map"}));
         });
         let saved = living_kitchen::saved(&app, device, 1).unwrap().remove(0);
-        let overrides = serde_json::from_value(json!({"passes":1,"wetness":22,"route":"quick","sweepPasses":2})).unwrap();
+        let overrides = serde_json::from_value(json!({"passes":1,"wetness":22,"route":"quick","sweepPasses":2,"sweepRoute":"standard"})).unwrap();
         let snapshot = exclusion_run::coordinated_shortcut(&app, device, 1, "map", &saved, &overrides).unwrap();
         assert_eq!(snapshot.calibration.mop_passes, 1);
         assert_eq!(snapshot.sweep_passes, Some(2));
         assert_eq!(snapshot.settings.wetness, Some(22));
         assert_eq!(snapshot.settings.route.as_deref(), Some("quick"));
+        assert_eq!(snapshot.settings.sweep_route.as_deref(), Some("standard"));
         let mut stale = saved.clone();
         stale.name.push('!');
         assert_eq!(exclusion_run::coordinated_shortcut(&app, device, 1, "map", &stale, &overrides).unwrap_err(), StatusCode::CONFLICT);
@@ -1115,6 +1116,7 @@ mod tests {
             assert_eq!(body["phase"], phase);
             assert_eq!(body["restriction"], restriction);
             assert_eq!(body["levelOverrides"], true);
+            assert_eq!(body["shortcutSweepRoute"], true);
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

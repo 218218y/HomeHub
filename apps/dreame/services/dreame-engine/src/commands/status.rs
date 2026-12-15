@@ -2,7 +2,7 @@ use super::fresh;
 use crate::{device_settings, maintenance};
 use dreame::Robot;
 use dreame_cloud::{PropId, RawValue};
-use dreame_model::codec::auto_switch::keys;
+use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
 use dreame_model::codec::faults::{FaultFilter, Faults};
 use dreame_model::enums::{
     ChargingStatus, CleanWaterTankStatus, CleaningMode, CodeEnum, DetergentStatus,
@@ -430,20 +430,33 @@ pub(super) struct RouteOptions {
     pub(super) current: i64,
 }
 
+const VACUUM_ROUTES: &[(&str, i64)] = &[("standard", 1), ("quick", 4)];
+
+fn clean_route_value(settings: &AutoSwitchSettings) -> Option<i64> {
+    if settings.other.contains_key(keys::CLEAN_ROUTE) { return None; }
+    settings.get(keys::CLEAN_ROUTE).filter(|v| (1..=4).contains(v))
+}
+
+pub(crate) fn vacuum_routes(s: &Status) -> Vec<&'static str> {
+    if mode(s).is_some() && s.settings.as_ref().and_then(clean_route_value).is_some() {
+        VACUUM_ROUTES.iter().map(|(key, _)| *key).collect()
+    } else { Vec::new() }
+}
+
 pub(super) fn route_options(s: &Status) -> Option<RouteOptions> {
     let settings = s.settings.as_ref()?;
     let mode = mode(s)?;
     // CleanRoute applies to vacuuming as well as mopping. In vacuum and
     // simultaneous mode only Standard (1) and Quick (4) are offered.
     // Do not infer support from the model name or from legacy CleanType.
-    if let Some(current @ 1..=4) = settings.get(keys::CLEAN_ROUTE) {
+    if let Some(current) = clean_route_value(settings) {
         let options: &[_] = if matches!(
             mode,
             CleaningMode::Mopping | CleaningMode::MoppingAfterSweeping
         ) {
             &[("standard", 1), ("intensive", 2), ("slow", 3), ("quick", 4)]
         } else {
-            &[("standard", 1), ("quick", 4)]
+            VACUUM_ROUTES
         };
         return Some(RouteOptions {
             property_key: keys::CLEAN_ROUTE,
@@ -661,6 +674,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
         "water": water_level(s).filter(|_| wetness.is_none()).map(|value| value.label()),
         "waterLevels": water_levels,
         "wetness": wetness,
+        "vacuumRoutes": vacuum_routes(s),
         "route": current, "routes": routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default(),
         "workActive": active_work(s), "canCancel": can_cancel(s), "cleaningJob": cleaning_job(s),
         "cleaningScope": cleaning_scope(s),
@@ -875,12 +889,14 @@ mod tests {
             assert!(route_options(&s).is_none());
             s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanType","v":0},{"k":"MopEffectSwitch","v":1}]"#.into()));
             assert!(route_options(&s).is_none());
+            assert!(vacuum_routes(&s).is_empty());
             for current in 1..=4 {
                 s.update(ROUTE, &RawValue::Str(format!(r#"[{{"k":"CleanRoute","v":{current}}},{{"k":"CleanType","v":0}},{{"k":"MopEffectSwitch","v":1}}]"#)));
                 let route = route_options(&s).unwrap();
                 assert_eq!(route.property_key, keys::CLEAN_ROUTE);
                 assert_eq!(route.options, &[("standard", 1), ("quick", 4)]);
                 assert_eq!(route.current, current);
+                assert_eq!(vacuum_routes(&s), vec!["standard", "quick"]);
             }
             s.update(ROUTE, &RawValue::Str(r#"[{"k":"CleanRoute","v":0}]"#.into()));
             assert!(route_options(&s).is_none());
@@ -895,6 +911,7 @@ mod tests {
                 let route = route_options(&s).unwrap();
                 assert_eq!(route.property_key, keys::CLEAN_ROUTE);
                 assert_eq!(route.options.len(), expected_routes);
+                assert_eq!(vacuum_routes(&s), vec!["standard", "quick"]);
                 assert!(route.options.contains(&("standard", 1)));
                 assert!(route.options.contains(&("quick", 4)));
                 assert_eq!(route.options.contains(&("intensive", 2)), expected_routes == 4);

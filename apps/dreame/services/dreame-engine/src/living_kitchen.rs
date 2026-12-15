@@ -58,6 +58,9 @@ fn legacy_mode() -> PlanMode {
 pub(crate) struct PlanSettings {
     pub(crate) suction: Option<String>,
     pub(crate) route: Option<String>,
+    // Omit absent values to preserve the wire form and proofs of older plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sweep_route: Option<String>,
     pub(crate) water: Option<String>,
     pub(crate) wetness: Option<u8>,
 }
@@ -65,9 +68,13 @@ impl PlanSettings {
     pub(crate) fn valid(&self) -> bool {
         self.suction.as_deref().is_none_or(|v| matches!(v, "quiet" | "standard" | "strong" | "turbo" | "max"))
             && self.route.as_deref().is_none_or(|v| matches!(v, "quick" | "standard" | "intensive" | "slow"))
+            && self.sweep_route.as_deref().is_none_or(|v| matches!(v, "standard" | "quick"))
             && self.water.as_deref().is_none_or(|v| matches!(v, "low" | "medium" | "high"))
             && self.wetness.is_none_or(|n| (1..=32).contains(&n))
             && !(self.water.is_some() && self.wetness.is_some())
+    }
+    pub(crate) fn valid_for(&self, mode: PlanMode, sweep: Option<u8>) -> bool {
+        self.valid() && (self.sweep_route.is_none() || mode == PlanMode::Sweep || sweep.is_some())
     }
     pub(crate) fn route(&self) -> &str { self.route.as_deref().unwrap_or("slow") }
 }
@@ -231,7 +238,7 @@ pub(super) fn valid_replica_plan(item: &Saved) -> bool {
     let [left, bottom, right, top] = plan.table_exclusion;
     item.format == FORMAT && item.base_signature.as_ref().is_some_and(|s| Uuid::parse_str(s).is_ok()) &&
         !item.name.is_empty() && item.name == item.name.trim() && item.name.chars().count() <= 40 &&
-        !item.name.chars().any(char::is_control) && item.settings.valid() &&
+        !item.name.chars().any(char::is_control) && item.settings.valid_for(item.mode, item.sweep_passes) &&
         item.sweep_passes.is_none_or(|n| item.mode == PlanMode::Mop && matches!(n, 1 | 2)) &&
         !plan.revision.is_empty() && plan.revision.len() <= 80 &&
         (1..=63).contains(&plan.room_ids.len()) && plan.room_ids.iter().all(|id| (1..=63).contains(id)) &&
@@ -344,7 +351,7 @@ pub(super) async fn change(
         settings,
     } = change
     {
-        if !settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+        if !settings.valid_for(mode, sweep_passes) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
         if sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
         let name = checked_name(&name)?;
         if let Some(previous) = previous {
@@ -402,7 +409,8 @@ fn checked_name(input: &str) -> Result<String, StatusCode> {
 
 fn check_edit(app: &App, device: Uuid, floor: i64, entries: &[Saved], id: Uuid, expected: Option<&Saved>) -> Result<(), StatusCode> {
     if crate::exclusion_run::held_definition(&app.data_dir, device, floor)? == Some(id) ||
-        expected.is_some_and(|entry| entries.iter().find(|current| current.id == id) != Some(entry)) {
+        expected.is_some_and(|entry| entries.iter().find(|current| current.id == id) != Some(entry)) ||
+        (expected.is_none() && entries.iter().any(|entry| entry.id == id && entry.settings.sweep_route.is_some())) {
         return Err(StatusCode::CONFLICT);
     }
     Ok(())

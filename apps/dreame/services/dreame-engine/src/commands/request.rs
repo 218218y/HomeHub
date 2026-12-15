@@ -69,6 +69,8 @@ pub enum Request {
     },
     Route {
         value: String,
+        #[serde(default)]
+        expected_mode: Option<crate::living_kitchen::PlanMode>,
     },
     Suction {
         value: String,

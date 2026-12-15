@@ -1,12 +1,12 @@
 import { Droplets, RotateCcw, Wind } from 'lucide-react';
-import type { Level, SavedLivingKitchen, Water } from '../../../packages/api-contracts';
+import type { Level, SavedLivingKitchen, VacuumRoute, Water } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { RouteIcon, SuctionIcon, suctionLabel } from './CleaningChoiceIcons';
 import { moppingRoutes, shortcutLevels, shortcutStages, shortcutStartLevels, type ShortcutLevels } from './shortcutLevels';
 
-export function ShortcutLevelControls({ entry, levels, override, disabled, extended, wetnessAvailable, waterLevels, change, reset, t }: {
+export function ShortcutLevelControls({ entry, levels, override, disabled, extended, vacuumRoutes, wetnessAvailable, waterLevels, change, reset, t }: {
   entry: SavedLivingKitchen; levels: readonly Level[]; override?: ShortcutLevels; disabled: boolean;
-  extended: boolean; wetnessAvailable: boolean; waterLevels: readonly Water[];
+  extended: boolean; vacuumRoutes: readonly VacuumRoute[]; wetnessAvailable: boolean; waterLevels: readonly Water[];
   change: (patch: ShortcutLevels) => void; reset: () => void; t: (key: TextKey) => string;
 }) {
   const stages = shortcutStages(entry);
@@ -26,6 +26,17 @@ export function ShortcutLevelControls({ entry, levels, override, disabled, exten
           </button>;
         })}
       </div>
+      {(vacuumRoutes.length > 0 || selected.sweepRoute !== undefined) && <div className="plan-level-stage">
+        <small>{t('sweepRoute')}</small>
+        <div className="route-choices plan-icon-choices" role="group" aria-label={`${entry.name} · ${t('sweepRoute')}`}>
+          {Array.from(new Set([...vacuumRoutes, ...(selected.sweepRoute ? [selected.sweepRoute] : [])])).map(route => <button type="button" key={route}
+            disabled={disabled || !vacuumRoutes.includes(route)} aria-pressed={selected.sweepRoute === route} aria-label={t(route)} title={t(route)} onClick={() => change({sweepRoute: route})}>
+            <RouteIcon value={route} size={25}/><span className="plan-choice-caption">{t(route)}</span>
+          </button>)}
+        </div>
+        {selected.sweepRoute === undefined && <small>{t('planCurrentRoute')}</small>}
+        {selected.sweepRoute !== undefined && !vacuumRoutes.includes(selected.sweepRoute) && <small role="status">{t('sweepRouteUnavailable')}</small>}
+      </div>}
       {(!selected.suction || !levels.includes(selected.suction)) && <small>{selected.suction ? t(suctionLabel(selected.suction, levels)) : t('planDeviceLevel')}</small>}
     </div>}
     {stages.mop && <div className="plan-level-stage">

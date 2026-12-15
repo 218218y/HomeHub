@@ -863,7 +863,7 @@ impl ExecutionPlan {
 
     fn coordinated_stages(&self) -> Option<Vec<(StageMode, u8)>> {
         match self {
-            Self::Exclusion(plan) if plan.format == 2 && plan.settings.valid() && matches!(plan.calibration.mop_passes, 1 | 2)
+            Self::Exclusion(plan) if plan.format == 2 && plan.settings.valid_for(plan.mode, plan.sweep_passes) && matches!(plan.calibration.mop_passes, 1 | 2)
                 && plan.sweep_passes.is_none_or(|n| matches!(n, 1 | 2) && plan.mode == PlanMode::Mop) =>
                 Some(stages(plan.mode, plan.sweep_passes, plan.calibration.mop_passes, None)),
             Self::Regular(plan) => plan.execution_stages(),
@@ -947,8 +947,9 @@ fn stage_settings(mode: PlanMode, settings: &living_kitchen::PlanSettings) -> Ve
     let mut requests = vec![Request::Mode { value: StageMode::from(mode).key().into() }];
     if mode == PlanMode::Sweep {
         if let Some(value) = &settings.suction { requests.push(Request::Suction { value: value.clone() }); }
+        if let Some(value) = &settings.sweep_route { requests.push(Request::Route { value: value.clone(), expected_mode: Some(PlanMode::Sweep) }); }
     } else {
-        requests.push(Request::Route { value: settings.route().into() });
+        requests.push(Request::Route { value: settings.route().into(), expected_mode: Some(PlanMode::Mop) });
         if let Some(value) = &settings.water { requests.push(Request::Water { value: value.clone() }); }
         if let Some(value) = settings.wetness { requests.push(Request::Wetness { value }); }
     }
@@ -970,6 +971,12 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
     stopped(stop)?;
     let stages = record.progress.as_ref().ok_or_else(|| anyhow::anyhow!("missing cleaning run record"))?.stages.clone();
     interruptible_read(stop, ensure_no_schedules(robot)).await??;
+    if let ExecutionPlan::Exclusion(plan) = &plan {
+        if let Some(route) = plan.settings.sweep_route.as_deref().filter(|_| stages.iter().any(|(mode, _)| *mode == StageMode::Sweep)) {
+            let status = interruptible_read(stop, tokio::time::timeout(Duration::from_secs(8), commands::fresh(robot, &[commands::MODE, commands::ROUTE]))).await???;
+            anyhow::ensure!(commands::vacuum_routes(&status).contains(&route), "vacuum route support unavailable");
+        }
+    }
     // Global settings must take precedence over room-specific profiles. Use
     // the normal typed setting command and require its readback, not a UI toggle.
     let custom_enabled = interruptible_read(stop, customized_cleaning(robot)).await??;
@@ -1070,6 +1077,8 @@ pub(super) struct Start {
     passes: Option<u8>,
     suction: Option<String>,
     route: Option<String>,
+    #[serde(default]
+    sweep_route: Option<String>,
     water: Option<String>,
     wetness: Option<u8>,
     sweep_passes: Option<u8>,
@@ -1083,6 +1092,8 @@ pub struct ShortcutOverrides {
     passes: Option<u8>,
     suction: Option<String>,
     route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sweep_route: Option<String>,
     water: Option<String>,
     wetness: Option<u8>,
     // Preserve the payload proof of already-submitted legacy requests.
@@ -1102,7 +1113,7 @@ pub(super) fn coordinated_shortcut(app: &App, device: Uuid, floor: i64, revision
     }
     let input = Start {
         id: plan.id, action: Operation::Start, passes: levels.passes,
-        suction: levels.suction.clone(), route: levels.route.clone(),
+        suction: levels.suction.clone(), route: levels.route.clone(), sweep_route: levels.sweep_route.clone(),
         water: levels.water.clone(), wetness: levels.wetness, sweep_passes: levels.sweep_passes, expected: None,
     };
     plan.settings = effective_settings(plan.mode, plan.sweep_passes, &plan.settings, &input)?;
@@ -1121,9 +1132,9 @@ pub(super) fn held_definition(data: &FsPath, device: Uuid, floor: i64) -> Result
 // Apply overrides to the in-memory execution plan only, never to saved plans.
 fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen::PlanSettings, input: &Start) -> Result<living_kitchen::PlanSettings, StatusCode> {
     let moisture = input.water.is_some() || input.wetness.is_some();
-    if input.action != Operation::Start && (input.passes.is_some() || input.suction.is_some() || input.route.is_some() || moisture || input.sweep_passes.is_some())
+    if input.action != Operation::Start && (input.passes.is_some() || input.suction.is_some() || input.route.is_some() || input.sweep_route.is_some() || moisture || input.sweep_passes.is_some())
         || input.passes.is_some_and(|n| !matches!(n, 1 | 2))
-        || input.suction.is_some() && mode != PlanMode::Sweep && sweep.is_none()
+        || (input.suction.is_some() || input.sweep_route.is_some()) && mode != PlanMode::Sweep && sweep.is_none()
         || (input.route.is_some() || moisture) && mode != PlanMode::Mop
         || input.water.is_some() && input.wetness.is_some()
         || input.sweep_passes.is_some_and(|n| mode != PlanMode::Mop || sweep.is_none() || !matches!(n, 1 | 2)) {
@@ -1132,15 +1143,16 @@ fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen:
     let mut settings = saved.clone();
     if let Some(value) = &input.suction { settings.suction = Some(value.clone()); }
     if let Some(value) = &input.route { settings.route = Some(value.clone()); }
+    if let Some(value) = &input.sweep_route { settings.sweep_route = Some(value.clone()); }
     if let Some(value) = &input.water { settings.water = Some(value.clone()); settings.wetness = None; }
     if let Some(value) = input.wetness { settings.wetness = Some(value); settings.water = None; }
-    if !settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    if !settings.valid_for(mode, sweep) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
     Ok(settings)
 }
 
 fn record_view(record: &Recovery, restriction: &str) -> Value {
     let phase = if record.phase == "checkpoint" { "preparing" } else { &record.phase };
-    let mut view = json!({"phase": phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true, "shortcutRunOverrides": true});
+    let mut view = json!({"phase": phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true, "shortcutRunOverrides": true, "shortcutSweepRoute": true});
     if let Some(progress) = &record.progress { view["progress"] = progress.view(); }
     if let Some(dust) = record.dust_service { view["dustService"] = json!(dust); }
     view
@@ -1182,9 +1194,10 @@ pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<
             value["restriction"] = json!("inactive");
             value["levelOverrides"] = json!(true);
             value["shortcutRunOverrides"] = json!(true);
+            value["shortcutSweepRoute"] = json!(true);
             Ok(Json(value))
         },
-        Err(_) => Ok(Json(json!({"phase":"recovery", "restriction":"unknown", "levelOverrides":true, "shortcutRunOverrides":true}))),
+        Err(_) => Ok(Json(json!({"phase":"recovery", "restriction":"unknown", "levelOverrides":true, "shortcutRunOverrides":true, "shortcutSweepRoute":true}))),
     }
 }
 
@@ -1225,12 +1238,13 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
     let original = living_kitchen::saved(&app, device, floor)?.into_iter().find(|p| p.id == input.id).ok_or(StatusCode::NOT_FOUND)?;
     // A new client must identify the exact definition it reviewed. Legacy
     // clients retain their original API but still get the preflight race check.
-    if (input.water.is_some() || input.wetness.is_some() || input.sweep_passes.is_some()) && input.expected.is_none() {
+    if (input.water.is_some() || input.wetness.is_some() || input.sweep_passes.is_some() || input.sweep_route.is_some() ||
+        (input.action != Operation::Remove && original.settings.sweep_route.is_some())) && input.expected.is_none() {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     if input.expected.as_ref().is_some_and(|expected| expected != &original) { return Err(StatusCode::CONFLICT); }
     let mut plan = original.clone();
-    if plan.format != 2 || !plan.settings.valid() || !matches!(plan.calibration.mop_passes, 1 | 2) || plan.sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || plan.mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    if plan.format != 2 || !plan.settings.valid_for(plan.mode, plan.sweep_passes) || !matches!(plan.calibration.mop_passes, 1 | 2) || plan.sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || plan.mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
     plan.settings = effective_settings(plan.mode, plan.sweep_passes, &plan.settings, &input)?;
     plan.sweep_passes = input.sweep_passes.or(plan.sweep_passes);
     let stop = app.stop.subscribe();
@@ -2619,16 +2633,19 @@ mod tests {
         assert_eq!(stages(PlanMode::Mop, Some(1), 2, None), vec![(StageMode::Sweep,1), (StageMode::Mop,2)]);
         assert_eq!(stages(PlanMode::Mop, Some(1), 2, Some(1)), vec![(StageMode::Sweep,1), (StageMode::Mop,1)]);
         assert_eq!(stages(PlanMode::Sweep, None, 2, None), vec![(StageMode::Sweep,2)]);
-        let settings = living_kitchen::PlanSettings { suction: Some("strong".into()), route: Some("intensive".into()), wetness: Some(20), water: None };
+        let settings = living_kitchen::PlanSettings { suction: Some("strong".into()), route: Some("intensive".into()), sweep_route: None, wetness: Some(20), water: None };
         assert_eq!(stage_settings(PlanMode::Sweep, &settings), vec![Request::Mode{value:"sweep".into()}, Request::Suction{value:"strong".into()}]);
-        assert_eq!(stage_settings(PlanMode::Mop, &settings), vec![Request::Mode{value:"mop".into()}, Request::Route{value:"intensive".into()}, Request::Wetness{value:20}]);
-        assert_eq!(stage_settings(PlanMode::Mop, &Default::default()), vec![Request::Mode{value:"mop".into()}, Request::Route{value:"slow".into()}]);
+        assert_eq!(stage_settings(PlanMode::Mop, &settings), vec![Request::Mode{value:"mop".into()}, Request::Route{value:"intensive".into(), expected_mode:Some(PlanMode::Mop)}, Request::Wetness{value:20}]);
+        assert_eq!(stage_settings(PlanMode::Mop, &Default::default()), vec![Request::Mode{value:"mop".into()}, Request::Route{value:"slow".into(), expected_mode:Some(PlanMode::Mop)}]);
         assert!(settings.valid());
+        let mut separate = settings.clone(); separate.sweep_route = Some("quick".into());
+        assert_eq!(stage_settings(PlanMode::Sweep, &separate), vec![Request::Mode{value:"sweep".into()}, Request::Suction{value:"strong".into()}, Request::Route{value:"quick".into(), expected_mode:Some(PlanMode::Sweep)}]);
+        assert_eq!(stage_settings(PlanMode::Mop, &separate), stage_settings(PlanMode::Mop, &settings));
         let mut invalid = settings.clone(); invalid.water = Some("high".into()); assert!(!invalid.valid());
     }
     #[test]
     fn run_levels_override_only_requested_stages_without_mutating_saved_defaults() {
-        let saved = living_kitchen::PlanSettings { suction: Some("strong".into()), route: Some("slow".into()), water: None, wetness: Some(24) };
+        let saved = living_kitchen::PlanSettings { suction: Some("strong".into()), route: Some("slow".into()), sweep_route: None, water: None, wetness: Some(24) };
         let request = |fields: Value| {
             let mut fields = fields;
             fields["id"] = json!(Uuid::nil());
@@ -2651,6 +2668,13 @@ mod tests {
         assert_eq!(wetness.wetness, Some(12));
         assert_eq!(wetness.water, None);
         assert_eq!(saved.wetness, Some(24));
+        let separate = effective_settings(PlanMode::Mop, Some(1), &saved, &request(json!({"sweepRoute":"quick"}))).unwrap();
+        assert_eq!(separate.sweep_route.as_deref(), Some("quick"));
+        assert_eq!(separate.route(), "slow");
+        assert!(saved.sweep_route.is_none());
+        assert!(effective_settings(PlanMode::Mop, None, &saved, &request(json!({"sweepRoute":"quick"}))).is_err());
+        assert!(effective_settings(PlanMode::Sweep, None, &saved, &request(json!({"sweepRoute":"intensive"}))).is_err());
+        assert!(effective_settings(PlanMode::Sweep, None, &saved, &request(json!({"action":"apply","sweepRoute":"quick"}))).is_err());
         let sequence = request(json!({"sweepPasses":2,"passes":1}));
         assert!(effective_settings(PlanMode::Mop, Some(1), &saved, &sequence).is_ok());
         assert_eq!(stages(PlanMode::Mop, sequence.sweep_passes.or(Some(1)), 2, sequence.passes), vec![(StageMode::Sweep,2),(StageMode::Mop,1)]);
@@ -2670,6 +2694,9 @@ mod tests {
         assert_eq!(serde_json::to_value(&overrides).unwrap(), legacy);
         let new: ShortcutOverrides = serde_json::from_value(json!({"sweepPasses":2})).unwrap();
         assert_eq!(serde_json::to_value(new).unwrap()["sweepPasses"], 2);
+        let route: ShortcutOverrides = serde_json::from_value(json!({"sweepRoute":"quick"})).unwrap();
+        assert_eq!(serde_json::to_value(route).unwrap()["sweepRoute"], "quick");
+        assert!(!serde_json::to_value(living_kitchen::PlanSettings::default()).unwrap().as_object().unwrap().contains_key("sweepRoute"));
     }
     #[test]
     fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {
