@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, rm, rename, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { testWorkspace } from '../../tests/workspace.mjs';
 import { components, root } from './config.mjs';
 import { startComponent } from './server.mjs';
 
 const executablePath = process.env.BROWSER_PATH ?? join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe');
 const playwright = process.env.PLAYWRIGHT_PATH ?? join(components.dreame.packageRoot, 'node_modules/playwright/index.mjs');
 const { chromium } = await import(pathToFileURL(playwright).href);
+const browserTimeout = 12_000;
+
+async function navigate(page, url) {
+  const response = await page.goto(url, { waitUntil: 'commit' });
+  assert.equal(response?.status(), 200, `Expected a DEV page at ${url}`);
+}
 
 async function isolatedPort(component) {
   const socket = createServer();
@@ -20,19 +27,22 @@ async function isolatedPort(component) {
 }
 
 const ready = {
-  hub: '#home-apps a', camera: '#camera-theme button', dreame: '#root button', climate: '#root button',
+  hub: '#home-apps a[data-state="ready"]', camera: '#camera-grid .camera-card:not([data-catalog-pending])',
+  dreame: '#root button', climate: '#root button',
   lighting: '#app button', switcher: '#app button', aircare: '#app button',
 };
 
 test('All seven source interfaces run in Edge and navigation stays in DEV', { timeout: 120000 }, async t => {
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await chromium.launch({ executablePath, timeout: browserTimeout });
+  const servers = [];
+  t.after(async () => {
+    try { await browser.close(); }
+    finally { await Promise.all(servers.map(server => server.close())); }
+  });
   const map = Object.fromEntries(await Promise.all(Object.entries(components).map(async ([id, component]) => [id, await isolatedPort(component)])));
   const selected = Object.keys(map);
-  const servers = [];
-  t.after(async () => { await Promise.all(servers.map(server => server.close())); });
-  for (const id of selected) servers.push(await startComponent(map[id], selected, map));
   const context = await browser.newContext();
+  context.setDefaultTimeout(browserTimeout);
   const origins = new Set(Object.values(map).map(component => component.origin));
   const outside = [];
   await context.route('**/*', route => {
@@ -44,19 +54,31 @@ test('All seven source interfaces run in Edge and navigation stays in DEV', { ti
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(map.hub.origin + '/apps/aircare');
-  assert.equal(new URL(page.url()).origin, map.aircare.origin);
-  await page.goto(map.aircare.origin + '/home');
-  assert.equal(new URL(page.url()).origin, map.hub.origin);
   for (const id of selected) {
-    await t.test(id, async () => {
-      const component = map[id];
-      assert.equal((await page.goto(component.origin + component.page)).status(), 200);
-      await page.locator('[role="note"]').getByText('DEV', { exact: false }).waitFor();
-      await page.locator(ready[id]).first().waitFor();
-    });
+    const component = map[id];
+    const url = component.origin + component.page;
+    try {
+      // Vite can still scan and bundle dependencies after listen(). Wait for
+      // this page to render before starting another cold optimizer.
+      const server = await startComponent(component, selected, map);
+      if (t.signal.aborted) await server.close();
+      t.signal.throwIfAborted();
+      servers.push(server);
+      await navigate(page, url);
+      await Promise.all([
+        page.locator('[role="note"]').getByText('DEV', { exact: false }).waitFor(),
+        page.locator(ready[id]).first().waitFor(),
+      ]);
+      t.diagnostic(`${id} ready`);
+    } catch (cause) {
+      throw new Error(`DEV ${id} failed to start or render at ${url}`, { cause });
+    }
   }
-  await page.goto(map.hub.origin);
+  await navigate(page, map.hub.origin + '/apps/aircare');
+  assert.equal(new URL(page.url()).origin, map.aircare.origin);
+  await navigate(page, map.aircare.origin + '/home');
+  assert.equal(new URL(page.url()).origin, map.hub.origin);
+  await page.locator(ready.hub).first().waitFor();
   await page.evaluate(entries => {
     for (const [port, id] of entries) document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
     window.dispatchEvent(new Event('homehub:shortcuts-changed'));
@@ -72,28 +94,24 @@ test('All seven source interfaces run in Edge and navigation stays in DEV', { ti
     assert.equal(await card.locator('iframe').count(), 0);
     await card.getByRole('button', { name: label, exact:true }).click();
     await card.getByText('הפעולה אומתה מול המכשיר.', {exact:true}).waitFor();
-    const response = await fetch(map[app].origin + path);
+    const response = await fetch(map[app].origin + path, { signal: AbortSignal.any([t.signal, AbortSignal.timeout(browserTimeout)]) });
     assert.ok(check(await response.json()), app);
   }
-  await page.goto(map.hub.origin + '/manage/');
-  await page.locator('#services').waitFor();
-  await page.goto(map.camera.origin + '/cameras/recordings/');
+  await navigate(page, map.hub.origin + '/manage/');
+  await page.locator('#services [data-state="ready"]').first().waitFor();
+  await navigate(page, map.camera.origin + '/cameras/recordings/');
   await page.locator('.review-camera-picker summary').waitFor();
   assert.deepEqual(outside, []);
   assert.deepEqual(errors, []);
 });
 
 test('React, CSS and shared component edits refresh AirCare with local state intact', { timeout: 90000 }, async t => {
-  const state = join(root, '.test-state');
-  await mkdir(state, { recursive: true });
-  const workspace = await mkdtemp(join(state, 'dev-browser-'));
   let browser, server;
-  t.after(async () => {
-    await browser?.close();
-    await server?.close();
-    await rm(workspace, { recursive: true, force: true });
+  const workspace = await testWorkspace(t, 'dev-browser', async () => {
+    try { await browser?.close(); }
+    finally { await server?.close(); }
   });
-  browser = await chromium.launch({ executablePath });
+  browser = await chromium.launch({ executablePath, timeout: browserTimeout });
   const source = join(workspace, 'apps/aircare/web');
   const sharedDirectory = join(workspace, 'shared/ui');
   await mkdir(join(workspace, 'hub'));
@@ -103,12 +121,15 @@ test('React, CSS and shared component edits refresh AirCare with local state int
     cp(join(root, 'hub/tsconfig.json'), join(workspace, 'hub/tsconfig.json')),
   ]);
   const app = { ...await isolatedPort(components.aircare), source };
-  server = await startComponent(app, ['hub', 'aircare'], { ...components, aircare: app }, { sharedDirectory });
+  server = await startComponent(app, ['hub', 'aircare'], { ...components, aircare: app }, {
+    sharedDirectory, cacheDirectory: join(workspace, 'vite-cache'),
+  });
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
-  const websocket = page.waitForEvent('websocket', { predicate: socket => socket.url().includes('token=') });
-  await page.goto(app.origin);
-  await websocket;
+  await Promise.all([
+    page.waitForEvent('websocket', { predicate: socket => socket.url().includes('token=') }),
+    navigate(page, app.origin),
+  ]);
   await page.getByRole('button', { name: 'ניהול חיבור המטהר' }).click();
   await page.getByRole('button', { name: 'עדכון חיבור מחשבון Xiaomi' }).click();
   const dialog = page.getByRole('dialog');
@@ -142,5 +163,5 @@ test('React, CSS and shared component edits refresh AirCare with local state int
   await replace(appFile, update.replace('בדיקת רענון', 'רענון שוחזר'));
   await page.locator('vite-error-overlay').waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'ניהול חיבור המטהר' }).waitFor();
-  assert.ok((await page.request.get(app.origin + '/api/devices')).ok());
+  assert.ok((await page.request.get(app.origin + '/api/devices', { timeout: browserTimeout })).ok());
 });

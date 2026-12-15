@@ -196,14 +196,19 @@ jobs:
           python-version: '3.14.10'
           cache: pip
           cache-dependency-path: apps/lighting/requirements.txt
-      - name: DEV checks through the Windows launcher
+      - name: DEV fixtures, manager and source servers
         run: |
           ./Dev.cmd check | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./Dev.cmd verify | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./Dev.cmd verify-browser | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
+      - name: DEV browser navigation and hot reload
+        timeout-minutes: 3
+        run: |
+          ./Dev.cmd verify-browser *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: DEV Lighting sandbox and dashboard preview
+        run: |
           ./Dev.cmd verify-sandbox | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/web-ui-preview.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append

@@ -48,7 +48,7 @@ function staticFile(c, path, sharedDirectory) {
   if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
   return null;
 }
-export async function startComponent(c, selected, map = components, { sharedDirectory = ui, sandbox, register, reportStatus } = {}) {
+export async function startComponent(c, selected, map = components, { sharedDirectory = ui, cacheDirectory, sandbox, register, reportStatus } = {}) {
   const fixture = sandbox ? null : createFixtures(c.id, selected, map, reportStatus);
   const hub = map.hub;
   const shortcutComponents = selected.filter(id => id !== 'hub').map(id => map[id]);
@@ -171,7 +171,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
   const packageRoot = c.packageRoot;
   const server = await createServer({
     root:c.source, configFile:false, base:'/', publicDir:usesServerRenderedPages(c.id) ? false : undefined,
-    cacheDir:await viteCache(c.id), clearScreen:false, html:{ cspNonce:nonce },
+    cacheDir:cacheDirectory ?? await viteCache(c.id), clearScreen:false, html:{ cspNonce:nonce },
     resolve:{ dedupe:['react','react-dom'] },
     optimizeDeps:{ entries:c.id === 'hub' ? ['home-client.tsx','manage-client.tsx'] : c.id === 'camera' ? ['client.tsx','shell.tsx'] : ['index.html'] },
     plugins:[plugin, react(), ...sourcePresentationPlugins(c.id)],
