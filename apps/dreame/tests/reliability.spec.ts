@@ -2216,9 +2216,11 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
 });
 
 test('blocked schedules navigate directly to the command journal without changing ordinary settings entry', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: { volume: 55 } });
+  await mockBridge(page, { deviceSettings: { volume: 55, childLock: false } });
   await page.route('**/api/v1/schedules', route => route.fulfill({ json: { supported: true, blocked: true, revision: 'blocked', items: [] } }));
-  await page.route('**/api/v1/commands', route => route.fulfill({ json: [] }));
+  await page.route('**/api/v1/commands', route => route.fulfill({ json: route.request().method() === 'POST'
+    ? { id: route.request().postDataJSON().id, status: 'settingsChanged' }
+    : [] }));
   await page.setViewportSize({ width: 1024, height: 600 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Schedules', exact: true }).click();
@@ -2231,6 +2233,10 @@ test('blocked schedules navigate directly to the command journal without changin
   await expect(page.getByRole('slider', { name: /Voice volume/ })).toBeInViewport({ ratio: 1 });
   await expect(journal).not.toBeFocused();
   await expect.poll(() => page.locator('.content[data-page="settings"]').evaluate(element => element.scrollTop)).toBe(0);
+  await page.getByRole('switch', { name: 'Child lock', exact: true }).click();
+  await page.getByRole('button', { name: 'Operations awaiting verification', exact: true }).click();
+  await expect(journal).toBeFocused();
+  await expect(journal.getByRole('heading')).toBeInViewport({ ratio: 1 });
 });
 
 

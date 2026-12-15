@@ -65,8 +65,11 @@ export function buildSuites(component) {
 
 const qualityReports = new Map([
   ['platform-and-camera', 'platform-camera'],
+  ['windows-browser (device-display)', 'windows-browser-device-display'],
+  ['windows-browser (camera-archive)', 'windows-browser-camera-archive'],
   ['source-dev', 'source-dev'],
   ['dreame', 'dreame'],
+  ['dreame-rust', 'dreame-rust'],
   ['cluster-auth', 'cluster-auth'],
   ['cluster-database', 'cluster-database'],
   ...['22.16.0', '24.11.1', registry.node.version].map(version => ['portable-streams (' + version + ')', 'streams-' + version]),

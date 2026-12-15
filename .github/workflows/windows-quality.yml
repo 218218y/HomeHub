@@ -232,7 +232,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 1.26.11
-          cache: false
+          cache: true
+          cache-dependency-path: |
+            apps/camera/build/go.mod
+            apps/camera/build/go.sum
       - name: Platform regression and Windows source checks
         run: |
           ./scripts/Test.ps1 -Component platform -ReportPath "${{ runner.temp }}/homehub-platform.json"
@@ -262,21 +265,11 @@ jobs:
           name: homehub-archive-player-${{ github.sha }}
           if-no-files-found: error
           path: ${{ runner.temp }}/archive-player-distribution
-      - name: Lighting, Switcher and Camera browser contracts
-        run: |
-          npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm.cmd --prefix apps/climate ci --ignore-scripts --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
-          $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          # These suites each launch Edge and measure media/browser behavior.
-          # Do not compete for the same runner CPU, decoder and audio resources.
-          node --test --test-concurrency=1 tests/device-ui.test.mjs tests/camera-archive-mse.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:HOMEHUB_DISPLAY_REPORT = "$env:RUNNER_TEMP/homehub-display"
-          node --test tests/display-stability.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log" -Append
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Cache the pinned FFmpeg archive
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: artifacts/build-tools/ffmpeg-*-essentials_build.7z
+          key: ffmpeg-windows-x64-${{ hashFiles('scripts/Provision-FFprobe.ps1') }}
       - name: Camera and Go regression
         run: |
           go version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log"
@@ -284,13 +277,6 @@ jobs:
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log" -Append
           node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-camera.json" camera
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Camera recording workspace in Edge
-        env:
-          HOMEHUB_RECORDINGS_FIXTURE: '1'
-        run: |
-          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.js').Path
-          $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          node apps/camera/tests/recordings.cjs
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         id: mingw
         with:
@@ -315,9 +301,75 @@ jobs:
           path: |
             ${{ runner.temp }}/homehub-platform.json
             ${{ runner.temp }}/homehub-camera.json
+            ${{ runner.temp }}/homehub-go.log
+
+  windows-browser:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      # The media timing tests need an isolated Edge instance on their own runner.
+      matrix:
+        include:
+          - suite: device-display
+            playwright-app: dreame
+            extra-lockfile: apps/climate/package-lock.json
+          - suite: camera-archive
+            playwright-app: camera
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/${{ matrix.playwright-app }}/package-lock.json
+            ${{ matrix.extra-lockfile }}
+      - name: Install the browser test driver
+        env:
+          PLAYWRIGHT_APP: ${{ matrix.playwright-app }}
+        run: |
+          npm.cmd --prefix "apps/$env:PLAYWRIGHT_APP" ci --ignore-scripts --prefer-offline --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $driver = Resolve-Path "apps/$env:PLAYWRIGHT_APP/node_modules/playwright/index.mjs"
+          "PLAYWRIGHT_PATH=$($driver.Path)" >> $env:GITHUB_ENV
+          "BROWSER_PATH=$(Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe')" >> $env:GITHUB_ENV
+      - name: Lighting, Switcher, Camera and display browser contracts
+        if: matrix.suite == 'device-display'
+        run: |
+          npm.cmd ci --ignore-scripts --prefer-offline --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd --prefix apps/climate ci --ignore-scripts --prefer-offline --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:HOMEHUB_DISPLAY_REPORT = "$env:RUNNER_TEMP/homehub-display"
+          node --test --test-concurrency=1 tests/device-ui.test.mjs tests/display-stability.test.mjs |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Camera archive media contracts
+        if: matrix.suite == 'camera-archive'
+        run: node --test tests/camera-archive-mse.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
+      - name: Camera recording workspace in Edge
+        if: matrix.suite == 'camera-archive'
+        env:
+          HOMEHUB_RECORDINGS_FIXTURE: '1'
+        run: |
+          ./scripts/Build-DeviceWeb.ps1 -Component camera -OutputDirectory "$env:GITHUB_WORKSPACE/apps/camera/.web"
+          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/camera/node_modules/playwright/index.js').Path
+          node apps/camera/tests/recordings.cjs *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log" -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-browser-${{ matrix.suite }}-${{ github.sha }}
+          path: |
             ${{ runner.temp }}/homehub-browser.log
             ${{ runner.temp }}/homehub-display
-            ${{ runner.temp }}/homehub-go.log
 
   dreame:
     runs-on: windows-2025
@@ -334,19 +386,47 @@ jobs:
           node-version: 24.22.3
           cache: npm
           cache-dependency-path: apps/dreame/package-lock.json
-      - name: Install the tested Rust toolchain
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-msvc
-          rustup default 1.100.1
-      - name: Dreame Rust and browser regression
-        run: |
-          rustc --version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame.log"
-          ./scripts/Test.ps1 -Component dreame *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame.log" -Append
+      - name: Dreame frontend, API contracts and browser regression
+        run: ./apps/dreame/scripts/build.ps1 -TestOnly -TestSuite Web *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: dreame-${{ github.sha }}
           path: ${{ runner.temp }}/homehub-dreame.log
+
+  dreame-rust:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the tested Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default 1.100.1
+      - name: Cache Dreame Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/dreame -> target
+          # Invalidate native outputs when the runner's MSVC or Windows SDK image changes.
+          env-vars: ImageVersion
+          cache-bin: false
+      - name: Dreame Rust regression
+        run: |
+          rustc --version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame-rust.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./apps/dreame/scripts/build.ps1 -TestOnly -TestSuite Rust -BuildWorkDirectory "$env:GITHUB_WORKSPACE/apps/dreame/target" *>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame-rust.log" -Append
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dreame-rust-${{ github.sha }}
+          path: ${{ runner.temp }}/homehub-dreame-rust.log
 
   python-apps:
     runs-on: windows-2025

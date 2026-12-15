@@ -162,9 +162,11 @@ test('distribution source evidence requires every passing CI lane and report fro
   const folder = await testWorkspace(t, 'build-evidence');
   const file = join(folder, 'source-ci.json');
   const commit = 'b'.repeat(40);
-  const names = ['platform-and-camera', 'source-dev', 'dreame', 'cluster-auth', 'cluster-database', 'python-apps (climate)', 'python-apps (lighting)', 'python-apps (switcher)', 'python-apps (aircare)',
+  const names = ['platform-and-camera', 'windows-browser (device-display)', 'windows-browser (camera-archive)',
+    'source-dev', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-apps (climate)', 'python-apps (lighting)', 'python-apps (switcher)', 'python-apps (aircare)',
     'portable-streams (22.16.0)', 'portable-streams (24.11.1)', 'portable-streams (24.22.3)'];
-  const reports = ['platform-camera', 'source-dev', 'dreame', 'cluster-auth', 'cluster-database', 'python-climate', 'python-lighting', 'python-switcher', 'python-aircare',
+  const reports = ['platform-camera', 'windows-browser-device-display', 'windows-browser-camera-archive',
+    'source-dev', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-climate', 'python-lighting', 'python-switcher', 'python-aircare',
     'streams-22.16.0', 'streams-24.11.1', 'streams-24.22.3'];
   const report = { headSha: commit, run: 'https://github.com/example/HomeHub/actions/runs/1234', conclusion: 'success',
     jobs: names.map(name => ({ name, conclusion: 'success' })),
@@ -172,6 +174,8 @@ test('distribution source evidence requires every passing CI lane and report fro
   await writeFile(file, JSON.stringify(report));
   assert.equal((await qualityEvidence(file, commit)).headSha, commit);
   await assert.rejects(qualityEvidence(file, 'a'.repeat(40)), /release commit/);
+  await writeFile(file, JSON.stringify({ ...report, jobs: report.jobs.filter(job => job.name !== 'dreame-rust') }));
+  await assert.rejects(qualityEvidence(file, commit), /required reports/);
   await writeFile(file, JSON.stringify({ ...report, reports: report.reports.slice(1) }));
   await assert.rejects(qualityEvidence(file, commit), /required reports/);
   await writeFile(file, JSON.stringify({ ...report, reports: report.reports.map(item => ({ ...item, id: 1 })) }));

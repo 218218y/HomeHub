@@ -1,6 +1,7 @@
 """Launch the production Lighting app with a network-free Yeelight adapter."""
 import asyncio
 import hmac
+from importlib.machinery import FileFinder, SOURCE_SUFFIXES, SourceFileLoader
 import os
 from pathlib import Path
 import socket
@@ -9,7 +10,25 @@ from contextlib import nullcontext
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "apps/lighting"), str(ROOT / "shared/python/local_home")]
+SOURCE_ROOTS = (ROOT / "apps/lighting", ROOT / "shared/python/local_home")
+
+
+class LiveSourceLoader(SourceFileLoader):
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        return self.source_to_code(self.get_data(path), path)
+
+
+def find_live_source(path):
+    if not any(Path(path).is_relative_to(root) for root in SOURCE_ROOTS):
+        raise ImportError
+    return FileFinder(path, (LiveSourceLoader, SOURCE_SUFFIXES))
+
+
+# Read local .py files on every reload, including edits that preserve size and mtime.
+# The interpreter can still reuse the standard library and venv's installed bytecode.
+sys.path_hooks.insert(0, find_live_source)
+sys.path[:0] = list(map(str, SOURCE_ROOTS))
 
 import lan
 from control import Controller

@@ -58,7 +58,7 @@ export async function startLightingSandbox(component, python, { workspace = root
 
   async function launch() {
     generation++;
-    const args = ['-I', '-B', '-X', 'pycache_prefix=' + join(directory, 'pycache'), entry,
+    const args = ['-I', '-B', entry,
       String(component.port), String(component.backendPort), data, directory];
     const child = spawn(hostExecutable ?? python, hostExecutable ? [python, ...args] : args, {
       ...settings, env: { ...env, HOMEHUB_DEV_PROXY_KEY: transport.key }, stdio: ['pipe', 'pipe', 'pipe'],
@@ -96,7 +96,11 @@ export async function startLightingSandbox(component, python, { workspace = root
       }
       await sleep(125);
     }
-    if (!closed) throw new Error(process.error || 'Lighting Sandbox readiness timed out.');
+    if (!closed) {
+      const stage = process.listening ? 'waiting for healthy workers' : 'waiting for the Python listener';
+      throw new Error(process.error || (process.ended ? 'Lighting Sandbox exited before it was ready.' :
+        'Lighting Sandbox readiness timed out while ' + stage + '.'));
+    }
   }
 
   function schedule() {

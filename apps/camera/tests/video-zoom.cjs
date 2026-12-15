@@ -75,9 +75,15 @@ async function exerciseVideoZoom(browser) {
     assert.ok(burst.reads <= 1 && burst.unchanged, 'one geometry read and no synchronous repaint for an input burst');
     await page.waitForFunction(() => recording.style.transform.includes('scale(10)'));
     const previous = await page.locator('#recording').evaluate(node => node.style.transform);
-    await page.mouse.move(190, 140);
+    const surface = page.locator('#archive');
+    await surface.hover();
+    const drag = await surface.boundingBox();
+    assert.ok(drag, 'the archive surface has a layout box');
+    const x = drag.x + drag.width / 2;
+    const y = drag.y + drag.height / 2;
+    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-video-zoom-surface]')?.id, { x, y }), 'archive');
     await page.mouse.down();
-    await page.mouse.move(230, 160, { steps: 5 });
+    await page.mouse.move(x + 40, y + 20, { steps: 5 });
     await page.mouse.up();
     await page.waitForFunction(before => recording.style.transform !== before, previous);
     await page.evaluate(() => { window.archiveZoom.setMode('page'); window.liveZoom.setMode('page'); });

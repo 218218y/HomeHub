@@ -1,12 +1,15 @@
-param([switch] $Package, [switch] $TestOnly, [switch] $RunTests, [string]$BuildWorkDirectory)
+param(
+    [switch]$Package,
+    [switch]$TestOnly,
+    [switch]$RunTests,
+    [string]$BuildWorkDirectory,
+    [ValidateSet('All','Web','Rust')][string]$TestSuite = 'All'
+)
 $ErrorActionPreference = 'Stop'
+if (!$TestOnly -and $TestSuite -ne 'All') { throw 'TestSuite requires -TestOnly.' }
 . "$PSScriptRoot/../../../scripts/WorkspaceWebAccess.ps1"
 $homeHubWebAccess = Open-HomeHubWebAccess ([IO.Path]::GetFullPath("$PSScriptRoot/../../.."))
 try {
-$profileDir = [Environment]::GetFolderPath('UserProfile')
-$cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-if (!$cargo) { $cargo = Join-Path $profileDir '.cargo/bin/cargo.exe' }
-if (!(Test-Path -LiteralPath $cargo -PathType Leaf)) { throw 'Install the Rust MSVC toolchain with rustup.' }
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
 $target = 'x86_64-pc-windows-msvc'
 $workspace = [IO.Path]::GetFullPath("$PSScriptRoot/../../..")
@@ -14,10 +17,28 @@ $workspace = [IO.Path]::GetFullPath("$PSScriptRoot/../../..")
 . "$workspace/scripts/Build-Cache.ps1"
 Push-Location (Split-Path $PSScriptRoot)
 try {
-    if (!$env:npm_config_cache) { $env:npm_config_cache = Join-Path $env:TEMP 'HomeHub-npm' }
-    Restore-HomeHubNpm (Get-Location).Path
-    npm.cmd run build
-    if ($LASTEXITCODE) { throw 'Web build failed' }
+    if ($TestSuite -ne 'Rust') {
+        if (!$env:CI -and !$env:npm_config_cache) { $env:npm_config_cache = Join-Path $env:TEMP 'HomeHub-npm' }
+        Restore-HomeHubNpm (Get-Location).Path
+        npm.cmd run build
+        if ($LASTEXITCODE) { throw 'Web build failed' }
+        if ($RunTests -or $TestOnly) {
+            if (!$env:DREAME_TEST_BROWSER) {
+                $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
+                if (Test-Path -LiteralPath $edge) { $env:DREAME_TEST_BROWSER = $edge }
+            }
+            $env:HOMEHUB_DREAME_ISOLATED_TEST = '1'
+            npm.cmd run test:contracts
+            if ($LASTEXITCODE) { throw 'Dreame API contract tests failed.' }
+            npm.cmd test
+            if ($LASTEXITCODE) { throw 'Dreame browser tests failed.' }
+        }
+        if ($TestSuite -eq 'Web') { return }
+    }
+    $profileDir = [Environment]::GetFolderPath('UserProfile')
+    $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+    if (!$cargo) { $cargo = Join-Path $profileDir '.cargo/bin/cargo.exe' }
+    if (!(Test-Path -LiteralPath $cargo -PathType Leaf)) { throw 'Install the Rust MSVC toolchain with rustup.' }
     $vcLink = Get-Command link.exe -ErrorAction SilentlyContinue
     if (!$env:VCToolsInstallDir -or !$vcLink) {
         $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -54,15 +75,6 @@ try {
     Write-Host "[dreame] Cargo target: $work (release profile)"
 
     if ($RunTests -or $TestOnly) {
-        if (!$env:DREAME_TEST_BROWSER) {
-            $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
-            if (Test-Path -LiteralPath $edge) { $env:DREAME_TEST_BROWSER = $edge }
-        }
-        $env:HOMEHUB_DREAME_ISOLATED_TEST = '1'
-        npm.cmd run test:contracts
-        if ($LASTEXITCODE) { throw 'Dreame API contract tests failed.' }
-        npm.cmd test
-        if ($LASTEXITCODE) { throw 'Dreame browser tests failed.' }
         & $cargo test --release --locked --target $target
         if ($LASTEXITCODE) { throw 'Dreame Rust tests failed.' }
         if ($TestOnly) { return }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { components, root } from './config.mjs';
 import { sandboxDirectory } from './control.mjs';
@@ -51,6 +53,17 @@ test('Lighting source Sandbox authenticates, verifies commands, streams state an
     copyFile(join(root, 'scripts/dev/lighting_sandbox.py'), join(workspace, 'scripts/dev/lighting_sandbox.py')),
     ...(await readdir(join(root, 'apps/lighting'))).filter(file => file.endsWith('.py')).map(file => copyFile(join(root, 'apps/lighting', file), join(sourceRoot, file))),
   ]);
+  // A different build may have left valid-looking timestamp-based bytecode.
+  const python = join(sourceRoot, 'run.py');
+  const source = await readFile(python);
+  const oldSource = Buffer.alloc(source.length, ' ');
+  oldSource.write('raise RuntimeError("stale Lighting source was loaded")\n');
+  const timestamp = new Date('2026-01-01T00:00:00Z');
+  await writeFile(python, oldSource);
+  await utimes(python, timestamp, timestamp);
+  await promisify(execFile)(process.env.HOMEHUB_DEV_PYTHON, ['-I', '-m', 'py_compile', python], { windowsHide: true });
+  await writeFile(python, source);
+  await utimes(python, timestamp, timestamp);
   const port = await freePort();
   const backendPort = await freePort();
   const app = { ...components.lighting, source: join(sourceRoot, 'web'), port, backendPort, origin: 'http://127.0.0.1:' + port };
@@ -114,8 +127,7 @@ test('Lighting source Sandbox authenticates, verifies commands, streams state an
   await writeFile(css, (await readFile(css, 'utf8')) + '\n:root { --sandbox-hmr: active; }');
   await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--sandbox-hmr').trim() === 'active');
   assert.equal(backend.snapshot().pid, initial);
-  const python = join(sourceRoot, 'run.py');
-  const original = await readFile(python, 'utf8');
+  const original = source.toString('utf8');
   const edit = async text => {
     await writeFile(python + '.new', text);
     await rename(python + '.new', python);

@@ -80,6 +80,12 @@ function RobotMark() {
   return <span className="robot-mark" aria-hidden="true"><span><i/></span></span>;
 }
 
+function focusCommandJournal(workspace: HTMLElement | null) {
+  const journal = workspace?.querySelector<HTMLElement>('#command-journal');
+  journal?.focus({ preventScroll: true });
+  journal?.scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+
 export function App() {
   const shortcut = shortcutMode();
   const lang = useSyncExternalStore(subscribePresentation, language);
@@ -103,11 +109,7 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
     const target = pageEntryTarget.current;
     pageEntryTarget.current = undefined;
-    if (page === 'settings' && target === 'journal') {
-      const journal = workspace.querySelector<HTMLElement>('#command-journal');
-      journal?.focus({ preventScroll: true });
-      journal?.scrollIntoView({ block: 'start', behavior: 'instant' });
-    }
+    if (page === 'settings' && target === 'journal') focusCommandJournal(workspace);
   }, [page]);
   const [driveHost, setDriveHost] = useState<HTMLDivElement | null>(null);
   const [supervised, setSupervised] = useState<boolean>();
@@ -437,8 +439,11 @@ export function App() {
     }
   }
   function openJournal() {
-    pageEntryTarget.current = 'journal';
-    setPage('settings');
+    if (page === 'settings') focusCommandJournal(workspaceRef.current);
+    else {
+      pageEntryTarget.current = 'journal';
+      setPage('settings');
+    }
     setNotice(undefined);
   }
   function requestChange(request: Command, interrupt = active) {
