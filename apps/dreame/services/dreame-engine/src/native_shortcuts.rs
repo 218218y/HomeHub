@@ -39,19 +39,20 @@ async fn catalog(robot: &Robot) -> anyhow::Result<Option<Value>> {
         .client
         .get_properties(&cloud.device, &[SHORTCUTS])
         .await?;
-    let Some(property) = replies.into_iter().find(|reply| reply.id == SHORTCUTS) else {
-        anyhow::bail!("shortcut property missing from reply");
-    };
-    if property.code == -4004 {
+    let mut properties = replies.into_iter().filter(|reply| reply.id == SHORTCUTS);
+    let property = properties.next().ok_or_else(|| anyhow::anyhow!("shortcut property missing from reply"))?;
+    anyhow::ensure!(properties.next().is_none(), "duplicate shortcut property");
+    catalogue_payload(property.code.into(), property.value.map(|value| value.to_json()))
+}
+
+fn catalogue_payload(code: i64, value: Option<Value>) -> anyhow::Result<Option<Value>> {
+    if code == -4004 {
         return Ok(None);
     }
-    if property.code != 0 {
-        anyhow::bail!("shortcut property rejected ({})", property.code);
-    }
-    property
-        .value
-        .map(|value| payload(value.to_json()))
-        .transpose()
+    anyhow::ensure!(code == 0, "shortcut property rejected ({code})");
+    let raw = payload(value.ok_or_else(|| anyhow::anyhow!("successful shortcut reply has no value"))?)?;
+    anyhow::ensure!(raw.is_array(), "invalid shortcut catalogue");
+    Ok(Some(raw))
 }
 
 async fn query(robot: &Robot, shortcut: Option<u32>) -> anyhow::Result<Value> {
@@ -70,17 +71,51 @@ async fn query(robot: &Robot, shortcut: Option<u32>) -> anyhow::Result<Value> {
             ],
         )
         .await?;
-    anyhow::ensure!(
-        response["code"].as_i64() == Some(0),
-        "shortcut read rejected"
-    );
-    let output = response["out"]
-        .as_array()
-        .and_then(|values| values.first())
-        .and_then(|entry| entry.get("value"))
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("shortcut data missing"))?;
-    payload(output)
+    query_payload(&response)
+}
+
+fn query_payload(response: &Value) -> anyhow::Result<Value> {
+    anyhow::ensure!(response["code"].as_i64() == Some(0), "shortcut read rejected");
+    // Only the single-output response is established by the current protocol
+    // evidence. Do not select an arbitrary output when the envelope changes.
+    let [entry] = response["out"].as_array().map(Vec::as_slice)
+        .ok_or_else(|| anyhow::anyhow!("shortcut output missing"))? else {
+        anyhow::bail!("ambiguous shortcut output");
+    };
+    let raw = payload(entry.get("value").cloned()
+        .ok_or_else(|| anyhow::anyhow!("shortcut data missing"))?)?;
+    anyhow::ensure!(raw.is_array(), "invalid shortcut query data");
+    Ok(raw)
+}
+
+// The vendor has no documented atomic snapshot or compare-and-swap. Two
+// matching observations reject detectable edits; they cannot exclude ABA or
+// an edit after the final observation. Keep raw equality, not lossy UI fields.
+struct ShortcutObservation {
+    catalogue: Value,
+    binding: Value,
+    detail: Value,
+}
+
+impl ShortcutObservation {
+    fn ensure_unchanged(&self, next: &Self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.catalogue == next.catalogue && self.binding == next.binding
+            && self.detail == next.detail, "shortcut changed during read");
+        Ok(())
+    }
+}
+
+async fn required_catalogue(robot: &Robot) -> anyhow::Result<Value> {
+    catalog(robot).await?.ok_or_else(|| anyhow::anyhow!("shortcut catalogue unavailable"))
+}
+
+async fn stable_observation(robot: &Robot, initial: Value, id: u32) -> anyhow::Result<ShortcutObservation> {
+    let (binding, detail) = tokio::try_join!(query(robot, None), query(robot, Some(id)))?;
+    let first = ShortcutObservation { catalogue: initial, binding, detail };
+    let (binding, detail) = tokio::try_join!(query(robot, None), query(robot, Some(id)))?;
+    let second = ShortcutObservation { catalogue: required_catalogue(robot).await?, binding, detail };
+    first.ensure_unchanged(&second)?;
+    Ok(second)
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -327,35 +362,40 @@ pub(super) async fn detail(
         .shortcut_reads
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-    let raw = read_timeout(catalog(&robot))
-        .await?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let entry = summaries(&raw)
-        .map_err(|_| StatusCode::BAD_GATEWAY)?
-        .into_iter()
-        .find(|entry| entry.id == id)
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let (binding, detail) = tokio::try_join!(
-        read_timeout(query(&robot, None)),
-        read_timeout(query(&robot, Some(id)))
-    )?;
+    // One overall deadline (also below the browser's 12-second GET budget).
+    let (entry, observation) = tokio::time::timeout(Duration::from_secs(8), async {
+        let raw = catalog(&robot).await.map_err(|_| StatusCode::BAD_GATEWAY)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let entry = summaries(&raw).map_err(|_| StatusCode::BAD_GATEWAY)?
+            .into_iter().find(|entry| entry.id == id).ok_or(StatusCode::NOT_FOUND)?;
+        let observation = stable_observation(&robot, raw, id).await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        Ok::<_, StatusCode>((entry, observation))
+    }).await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
     check_device(&app.live.read().unwrap(), device, epoch)?;
     Ok(Json(detail_view(
         &robot,
         trial_enabled(&robot, device),
         entry,
-        &binding,
-        &detail,
+        &observation.binding,
+        &observation.detail,
     )))
 }
 
-pub(crate) async fn running(robot: &Robot, id: u32) -> anyhow::Result<bool> {
-    let Some(raw) = catalog(robot).await? else {
-        return Ok(false);
-    };
-    Ok(summaries(&raw)?
-        .iter()
-        .any(|item| item.id == id && item.activity == Activity::Running))
+// This is evidence of a reported start only, never of run completion. Missing
+// catalogue/identity or an unrecognised state is not a negative observation.
+fn start_observed(raw: &Value, id: u32) -> anyhow::Result<bool> {
+    let entry = summaries(raw)?.into_iter().find(|entry| entry.id == id)
+        .ok_or_else(|| anyhow::anyhow!("shortcut absent from observation"))?;
+    match entry.activity {
+        Activity::Running => Ok(true),
+        Activity::Idle => Ok(false),
+        Activity::Unknown => anyhow::bail!("unknown shortcut activity"),
+    }
+}
+
+pub(crate) async fn start_activity_observed(robot: &Robot, id: u32) -> anyhow::Result<bool> {
+    start_observed(&required_catalogue(robot).await?, id)
 }
 
 pub(crate) async fn prepare_start(
@@ -369,14 +409,14 @@ pub(crate) async fn prepare_start(
         known_model(robot) && (26..=128).contains(&id),
         "shortcut start is not qualified"
     );
-    let (list, binding, raw, map) = tokio::try_join!(
-        catalog(robot),
-        query(robot, None),
-        query(robot, Some(id)),
+    let (observation, map) = tokio::try_join!(
+        async {
+            let list = required_catalogue(robot).await?;
+            stable_observation(robot, list, id).await
+        },
         maps::read_target(robot, floor, map_revision)
     )?;
-    let entries =
-        summaries(&list.ok_or_else(|| anyhow::anyhow!("shortcut catalogue unavailable"))?)?;
+    let entries = summaries(&observation.catalogue)?;
     anyhow::ensure!(
         entries.iter().all(|item| item.activity == Activity::Idle),
         "a native shortcut might already be active"
@@ -385,9 +425,9 @@ pub(crate) async fn prepare_start(
         .into_iter()
         .find(|item| item.id == id)
         .ok_or_else(|| anyhow::anyhow!("shortcut was removed"))?;
-    let detail = detail_view(robot, false, entry, &binding, &raw);
+    let detail = detail_view(robot, false, entry, &observation.binding, &observation.detail);
     anyhow::ensure!(
-        detail.revision == revision && floor_binding(&binding, id) == Some(floor),
+        detail.revision == revision && floor_binding(&observation.binding, id) == Some(floor),
         "shortcut changed"
     );
     let steps = detail
@@ -416,6 +456,49 @@ fn start_command(id: u32) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_unsupported_is_not_a_read_error() {
+        assert!(catalogue_payload(-4004, None).unwrap().is_none());
+        assert_eq!(catalogue_payload(0, Some(json!("[]"))).unwrap(), Some(json!([])));
+        for value in [None, Some(Value::Null), Some(json!({})), Some(json!("invalid"))] {
+            assert!(catalogue_payload(0, value).is_err());
+        }
+        assert!(catalogue_payload(-1, Some(json!([]))).is_err());
+    }
+
+    #[test]
+    fn query_requires_an_unambiguous_array_payload() {
+        assert_eq!(query_payload(&json!({"code": 0, "out": [{"value": "[]"}]})).unwrap(), json!([]));
+        for response in [json!({"code": 1, "out": [{"value": []}]}),
+            json!({"code": 0, "out": []}), json!({"code": 0, "out": [{}]}),
+            json!({"code": 0, "out": [{"value": null}]}),
+            json!({"code": 0, "out": [{"value": []}, {"value": []}]})] {
+            assert!(query_payload(&response).is_err());
+        }
+    }
+
+    #[test]
+    fn observation_fence_includes_raw_fields_and_activity() {
+        let snapshot = || ShortcutObservation { catalogue: json!([{"id": 32, "name": "VFJZ"}]),
+            binding: json!([{"id": 32, "mapId": 1}]), detail: json!([[[1, 1, 3, 1, 0, 33]]]) };
+        let first = snapshot();
+        assert!(first.ensure_unchanged(&snapshot()).is_ok());
+        let mut next = snapshot(); next.catalogue[0]["state"] = json!("1");
+        assert!(first.ensure_unchanged(&next).is_err());
+        let mut next = snapshot(); next.binding[0]["mapId"] = json!(2);
+        assert!(first.ensure_unchanged(&next).is_err());
+        let mut next = snapshot(); next.detail[0][0][5] = json!(34);
+        assert!(first.ensure_unchanged(&next).is_err());
+    }
+
+    #[test]
+    fn start_observation_does_not_confuse_missing_and_unknown_with_inactivity() {
+        assert!(start_observed(&json!([]), 32).is_err());
+        assert!(start_observed(&json!([{"id": 32, "name": "VFJZ", "state": "future"}]), 32).is_err());
+        assert!(!start_observed(&json!([{"id": 32, "name": "VFJZ"}]), 32).unwrap());
+        assert!(start_observed(&json!([{"id": 32, "name": "VFJZ", "state": "1"}]), 32).unwrap());
+    }
 
     #[test]
     fn catalogue_decodes_unicode_and_rejects_duplicates() {
@@ -466,6 +549,59 @@ mod tests {
                 "action": "4.1", "in": [{"piid": 1, "value": 25}, {"piid": 10, "value": "32"}]
             })
         );
+    }
+
+    // Deliberately not exposed through HTTP or the normal application build.
+    // Capture before/after one official-app edit; never send a write or start.
+    #[tokio::test]
+    #[ignore = "explicit local research capture; requires the selected device and private output path"]
+    async fn hardware_research_capture() -> anyhow::Result<()> {
+        use std::io::Write;
+        let directory = std::env::var_os("DREAME_SHORTCUT_QUALIFICATION_DATA")
+            .ok_or_else(|| anyhow::anyhow!("a qualification data directory is required"))?;
+        let output = std::env::var_os("DREAME_SHORTCUT_RESEARCH_OUTPUT")
+            .ok_or_else(|| anyhow::anyhow!("a private output path is required"))?;
+        let output = std::path::Path::new(&output);
+        anyhow::ensure!(output.is_absolute() && !output.exists(), "use a new absolute output path");
+        let model = std::env::var("DREAME_SHORTCUT_RESEARCH_MODEL")?;
+        anyhow::ensure!(!model.is_empty(), "the exact selected model is required");
+        let (device_id, robot) = crate::account::qualification_robot(std::path::Path::new(&directory), &model)
+            .await.map_err(|_| anyhow::anyhow!("the selected research device is unavailable"))?;
+        let (catalogue, binding, detail, target_id) = tokio::time::timeout(Duration::from_secs(20), async {
+            let catalogue = required_catalogue(&robot).await?;
+            let entries = summaries(&catalogue)?;
+            let mut targets = entries.iter().filter(|entry| entry.name == "HH-RESEARCH");
+            let target_id = targets.next().map(|entry| entry.id);
+            anyhow::ensure!(targets.next().is_none(), "ambiguous research shortcut name");
+            if let Some(id) = target_id {
+                let observation = stable_observation(&robot, catalogue, id).await?;
+                Ok::<_, anyhow::Error>((observation.catalogue, observation.binding, Some(observation.detail), Some(id)))
+            } else {
+                let binding = query(&robot, None).await?;
+                let binding_again = query(&robot, None).await?;
+                let catalogue_again = required_catalogue(&robot).await?;
+                anyhow::ensure!(catalogue == catalogue_again && binding == binding_again,
+                    "catalogue changed during baseline capture");
+                Ok((catalogue, binding, None, None))
+            }
+        }).await.map_err(|_| anyhow::anyhow!("research read timed out"))??;
+        let attached = &robot.cloud_link().device;
+        let capture = json!({
+            "schemaVersion": 1,
+            "capturedAtUnixMs": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+            "model": attached.model, "firmware": attached.firmware,
+            "localDeviceId": device_id,
+            "targetName": "HH-RESEARCH", "targetId": target_id,
+            "catalogue": catalogue, "bindings": binding, "detail": detail,
+        });
+        // No credentials, cloud session or complete transport envelopes are
+        // exported. Vendor payloads and names are private nonetheless.
+        let bytes = serde_json::to_vec_pretty(&capture)?;
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        println!("Private research capture saved (read-only, target present: {}).", target_id.is_some());
+        Ok(())
     }
 
     #[tokio::test]

@@ -175,7 +175,7 @@ pub(super) enum Verification {
 pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verification> {
     let verified = match verify {
         Verify::Ack => false,
-        Verify::NativeShortcut(id) => crate::native_shortcuts::running(robot, id).await?,
+        Verify::NativeShortcut(id) => crate::native_shortcuts::start_activity_observed(robot, id).await?,
         Verify::Property(id, value) => fresh(robot, &[id])
             .await?
             .raw

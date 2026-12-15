@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Droplet, ListOrdered, Play, RefreshCw, Waves, Wind } from 'lucide-react';
 import type { Command, MapData, Mode, NativeShortcutDetail, NativeShortcutList, Receipt } from '../../../packages/api-contracts';
 import { decodeNativeShortcut, decodeNativeShortcuts } from '../../../packages/api-contracts/decode';
@@ -18,33 +18,52 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
   const [catalogue, setCatalogue] = useState<NativeShortcutList>();
   const [selected, setSelected] = useState<number>();
   const [detail, setDetail] = useState<NativeShortcutDetail>();
-  const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [receipt, setReceipt] = useState<TextKey>();
   const dispatched = useRef(false);
+  const activeRead = useRef<AbortController | undefined>(undefined);
   const endpoint = `/devices/${encodeURIComponent(device)}/native-shortcuts`;
 
-  useEffect(() => {
+  const refresh = useCallback(async (id: number | undefined) => {
+    activeRead.current?.abort();
     const abort = new AbortController();
+    activeRead.current = abort;
     setLoading(true); setFailed(false); setCatalogue(undefined); setDetail(undefined);
-    async function load() {
-      try {
-        const list = await read(endpoint, decodeNativeShortcuts, 'GET', undefined, undefined, abort.signal);
-        if (abort.signal.aborted) return;
-        setCatalogue(list);
-        if (selected === undefined) return;
-        if (!list.shortcuts.some(item => item.id === selected)) return;
-        const result = await read(`${endpoint}/${selected}`, decodeNativeShortcut, 'GET', undefined, undefined, abort.signal);
-        if (abort.signal.aborted) return;
-        if (!nativeShortcutObservationMatches(list, result, selected)) throw Error('shortcut observation changed');
-        setDetail(result);
-      } catch { if (!abort.signal.aborted) setFailed(true); }
-      finally { if (!abort.signal.aborted) setLoading(false); }
+    try {
+      const list = await read(endpoint, decodeNativeShortcuts, 'GET', undefined, undefined, abort.signal);
+      if (abort.signal.aborted) return;
+      setCatalogue(list);
+      if (id === undefined || !list.shortcuts.some(item => item.id === id)) return;
+      const result = await read(`${endpoint}/${id}`, decodeNativeShortcut, 'GET', undefined, undefined, abort.signal);
+      if (abort.signal.aborted) return;
+      if (!nativeShortcutObservationMatches(list, result, id)) throw Error('shortcut observation changed');
+      setDetail(result);
+    } catch { if (!abort.signal.aborted) setFailed(true); }
+    finally {
+      if (activeRead.current === abort) {
+        activeRead.current = undefined;
+        if (!abort.signal.aborted) setLoading(false);
+      }
     }
-    void load();
-    return () => abort.abort();
-  }, [endpoint, selected, refresh]);
+  }, [endpoint]);
+
+  // The independently planned start must have the same visibility fence as
+  // the catalogue modal. A hidden tab cannot retain an actionable preview.
+  useEffect(() => {
+    if (!document.hidden) void refresh(undefined);
+    return () => { activeRead.current?.abort(); activeRead.current = undefined; };
+  }, [refresh]);
+  useEffect(() => {
+    const visibility = () => {
+      if (document.hidden) {
+        activeRead.current?.abort(); activeRead.current = undefined;
+        setLoading(true); setDetail(undefined);
+      } else { void refresh(selected); }
+    };
+    document.addEventListener('visibilitychange', visibility);
+    return () => document.removeEventListener('visibilitychange', visibility);
+  }, [refresh, selected]);
 
   const command = detail && detail.shortcut.id === selected && matchingNativePassCommand(detail, {
     scope: 'rooms', mapId: map.id, mapRevision: map.revision ?? '', rooms, stages,
@@ -53,7 +72,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
     !loading && !failed && !dispatched.current);
 
   async function start() {
-    if (!permitted || !command || dispatched.current || !window.confirm(t('independentNativeConfirm'))) return;
+    if (!permitted || !command || dispatched.current || document.hidden || activeRead.current || !window.confirm(t('independentNativeConfirm'))) return;
     dispatched.current = true;
     setReceipt('nativeSending');
     try {
@@ -68,15 +87,16 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
     <div className="independent-native-picker">
       <label>{t('nativeTitle')}
         <select value={selected ?? ''} disabled={loading || !!receipt} onChange={event => {
-          setDetail(undefined); setLoading(true);
-          setSelected(event.target.value ? Number(event.target.value) : undefined);
+          const id = event.target.value ? Number(event.target.value) : undefined;
+          setSelected(id);
+          void refresh(id);
         }}>
           <option value="">{t('independentChoose')}</option>
           {catalogue?.shortcuts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
       <button type="button" className="icon-button" disabled={loading || !!receipt} title={t('nativeRefresh')}
-        aria-label={t('nativeRefresh')} onClick={() => { setLoading(true); setRefresh(n => n + 1); }}><RefreshCw size={16}/></button>
+        aria-label={t('nativeRefresh')} onClick={() => void refresh(selected)}><RefreshCw size={16}/></button>
     </div>
     {loading && <p className="info-copy" role="status">{t('loading')}</p>}
     {failed && <p className="info-copy" role="alert">{t('nativeReadFailed')}</p>}
