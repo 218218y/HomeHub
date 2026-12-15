@@ -507,9 +507,32 @@ pub(crate) async fn send_once(robot: &Robot, command: &Command) -> anyhow::Resul
 
 pub(crate) async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Status> {
     let mut result = Status::new(robot.status().ctx);
-    for property in robot.link().read(ids).await? {
-        if let (0, Some(value)) = (property.code, property.value) {
-            result.update(property.id, &value);
+    let (dnd, ordinary): (Vec<_>, Vec<_>) = ids.iter().copied()
+        .partition(|id| crate::device_settings::DND_SETTINGS.contains(id));
+    if !ordinary.is_empty() {
+        for property in robot.link().read(&ordinary).await? {
+            if let (0, Some(value)) = (property.code, property.value) {
+                if !crate::device_settings::DND_SETTINGS.contains(&property.id) { result.update(property.id, &value); }
+            }
+        }
+    }
+    if !dnd.is_empty() {
+        // The pinned library's discovery reader tolerates error items without
+        // siid/piid, unlike get_properties. Some robots return those for the
+        // *other* DND protocol. Never accept an unaddressed success or cache.
+        use dreame_model::PropertyReader;
+        let link = robot.cloud_link();
+        let reader = dreame_model::discovery::CloudReader::new(&link.client, &link.device);
+        let properties = reader.read(&dnd).await?;
+        // The upstream reader reports positional assumptions. An ambiguous
+        // successful value is not evidence for a property, even if its array
+        // position happens to match. Fail closed rather than choosing legacy.
+        anyhow::ensure!(!reader.issues().iter().any(|issue| issue.code == Some(0)),
+            "ambiguous DND property response");
+        for property in properties {
+            if let (0, Some(value)) = (property.code, property.value) {
+                if dnd.contains(&property.id) { result.update(property.id, &value); }
+            }
         }
     }
     Ok(result)
@@ -519,6 +542,51 @@ pub(crate) async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Statu
 mod tests {
     use super::*;
     use dreame_model::enums::CodeEnum;
+
+    #[tokio::test]
+    async fn dnd_reads_keep_explicit_values_despite_unaddressed_errors_and_reject_ambiguous_success() {
+        use dreame_cloud::http::BoxFuture;
+        use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region};
+        use dreame_model::codec::dnd::{DND_ENABLED, DND_START, DND_END, DND_TASK};
+        use std::sync::Arc;
+        struct DndTransport { ambiguous: bool }
+        impl HttpTransport for DndTransport {
+            fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
+                Box::pin(async move {
+                    let reply = if req.path().ends_with("/oauth/token") {
+                        json!({"access_token":"test-access","refresh_token":"test-refresh"})
+                    } else {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        assert_eq!(payload["data"]["method"], "get_properties");
+                        let result = json!([
+                            {"siid":5,"piid":1,"code":0,"value":true},
+                            {"siid":5,"piid":2,"code":0,"value":"22:00"},
+                            {"siid":5,"piid":3,"code":0,"value":"08:00"},
+                            {"siid":5,"code":if self.ambiguous { 0 } else { -1 },"value":""},
+                        ]);
+                        json!({"code":0,"success":true,"data":{"result":result}})
+                    };
+                    Ok(HttpResponse { status: 200, body: serde_json::to_vec(&reply).unwrap() })
+                })
+            }
+        }
+        for ambiguous in [false, true] {
+            let config = CloudConfig::default().with_transport(Arc::new(DndTransport { ambiguous }));
+            let client = CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test").await.unwrap();
+            let robot = Robot::cloud(Arc::new(client), DeviceInfo { did: "test".into(),
+                model: "dreame.vacuum.r2253w".into(), firmware: "4.3.6_1639".into(), ..Default::default() });
+            let result = fresh(&robot, &[DND_ENABLED, DND_START, DND_END, DND_TASK]).await;
+            if ambiguous {
+                assert!(result.is_err());
+            } else {
+                let report = result.unwrap();
+                assert_eq!(report.raw.get(&DND_ENABLED), Some(&RawValue::Bool(true)));
+                assert_eq!(report.raw.get(&DND_START), Some(&RawValue::Str("22:00".into())));
+                assert_eq!(report.raw.get(&DND_END), Some(&RawValue::Str("08:00".into())));
+                assert!(!report.raw.contains_key(&DND_TASK));
+            }
+        }
+    }
 
     async fn execute_with_journal(
         robot: &Robot,

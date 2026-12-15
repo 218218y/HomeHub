@@ -58,7 +58,7 @@ export async function saveMapPreference(path: string, view: MapPreference, csrf:
     body: JSON.stringify(view),
   });
   if (response.status === 409) return decodeView(await response.json());
-  if (!response.ok) throw new Error('map preference was not saved');
+  if (!response.ok) throw new ApiError(response.status, 'mapPreferenceRejected');
   const saved = decodeView(await response.json());
   if (saved.zoom !== view.zoom || saved.rotation !== view.rotation || saved.offset.some((value, index) => value !== view.offset[index])
     || (saved.changedAt ?? 0) !== (view.changedAt ?? 0)) throw new Error('map preference was not confirmed');

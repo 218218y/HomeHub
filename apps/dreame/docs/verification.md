@@ -374,3 +374,10 @@ Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/drive' -WebSession $dreameSessi
 - מסכת AI: אם באפליקציה המקורית קיימת בפועל הגברת שאיבה עבור לכלוך גדול, השוו שתי דגימות 4:22 לאחר שינוי ההגדרה שם. ביט 2048 מדווח בלבד; נדרש אימות תמיכה נפרד לפני הוספת כתיבה. אין להפעיל חיישנים או לשנות ביטים אחרים אוטומטית. בדקו גם שהימנעות מנוזלים נעלמת כשהמסכה מיושנת או חסרה.
 - בדיקות חוזים ו-DEV/Supervisor הורצו בסביבת Linux/Node 22.16.0. בדיקות Rust/Playwright נוספו אך לא הורצו (Cargo/Rust חסרים; התקנת Vite 8.3.8 במצב offline נכשלה). אין אישור בנייה מלאה, CI Windows או חומרה. נדרשת הרצת מסלולי הבנייה הנעולים ללא החלשת הבדיקות.
 - המשך: תדירות שטיפה עם טווחים ותיאום BackWashType/4:23, SuctionMax בשלבי קיצורים פרטיים, עריכת קיצורים מקוריים, יכולות זיהוי לכלוך, גיבוי מפות. לא לכתוב ערך פרוטוקול לפני אימות המיפוי והתלויות.
+
+### Map view and DND read recovery (2026-12-15)
+
+- Regression: fractional map view JSON must preserve binary64 values across parsing, disk persistence, reload and same-revision retry. Browser must still reject mismatched geometry/version; HTTP errors remain visible and retryable.
+- DND: exercise a successful legacy read in the presence of an unaddressed error for 5:4; reject an unaddressed success. Verify explicitly empty task text and JSON arrays, malformed input, revision-guarded creation and independent expiry. Verify the settings group explains unavailable readings without enabling a write, then recovers on a fresh observation.
+- On L20 Ultra and X40 Ultra: after installing the updated engine and web UI, zoom/pan/rotate and reload; compare persisted presentation. Open Settings → Robot settings → Quiet hours & charging; compare against the vendor app. If missing, export diagnostics and inspect `dndProbe`. If save fails, record HTTP status and engine log. Do not delete saved maps or clear the robot account to diagnose a presentation save.
+- Rust/build/hardware tests must be confirmed by CI and real hardware before release.

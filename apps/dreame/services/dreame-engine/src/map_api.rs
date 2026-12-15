@@ -75,6 +75,11 @@ fn known_view(app: &App, device: Uuid, id: i64) -> Result<(), StatusCode> {
     Ok(())
 }
 
+fn view_storage_error(operation: &str, error: std::io::Error) -> StatusCode {
+    eprintln!("Map view {operation} failed: {:?}, OS code {:?}", error.kind(), error.raw_os_error());
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
 pub(super) async fn get_view(
     State(app): State<App>,
     Path((device, id)): Path<(Uuid, i64)>,
@@ -82,7 +87,7 @@ pub(super) async fn get_view(
     known_view(&app, device, id)?;
     views::read(&app.data_dir, device, id)
         .map(Json)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        .map_err(|error| view_storage_error("read", error))
 }
 
 pub(super) async fn save_view(
@@ -96,12 +101,12 @@ pub(super) async fn save_view(
         return Err(StatusCode::BAD_REQUEST);
     }
     if let Some(previous) =
-        views::read(&app.data_dir, device, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        views::read(&app.data_dir, device, id).map_err(|error| view_storage_error("preflight", error))?
         && view.is_obsolete(&previous)
     {
         return Ok((StatusCode::CONFLICT, Json(previous)).into_response());
     }
-    views::save(&app.data_dir, device, id, &view).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    views::save(&app.data_dir, device, id, &view).map_err(|error| view_storage_error("write", error))?;
     Ok(Json(view).into_response())
 }
 

@@ -127,19 +127,29 @@ fn dnd_policy(status: &Status, id: PropId) -> Option<bool> {
     reported_switch(status, id)
 }
 
-pub(crate) fn dnd_task_json(raw: &RawValue) -> Option<Value> {
-    decode_tasks(raw).ok()?;
-    match raw {
-        RawValue::Str(text) => serde_json::from_str(text).ok(),
-        RawValue::Json(value) => Some(value.clone()),
-        _ => None,
+fn decoded_dnd_list(raw: &RawValue) -> Option<(Value, Vec<dreame_model::codec::dnd::DndTask>)> {
+    // Tasshack treats an explicitly reported empty string as an empty task
+    // list. Missing observations, nulls, whitespace and malformed lists do
+    // not grant support. Preserve the full original JSON for revision/proof.
+    if matches!(raw, RawValue::Str(text) if text.is_empty()) {
+        return Some((json!([]), Vec::new()));
     }
+    let tasks = decode_tasks(raw).ok()?;
+    let list = match raw {
+        RawValue::Str(text) => serde_json::from_str(text).ok()?,
+        RawValue::Json(value) => value.clone(),
+        _ => return None,
+    };
+    Some((list, tasks))
+}
+
+pub(crate) fn dnd_task_json(raw: &RawValue) -> Option<Value> {
+    decoded_dnd_list(raw).map(|(list, _)| list)
 }
 
 fn daily_task(status: &Status) -> Option<(ChargingWindow, Value)> {
     let raw = status.raw.get(&DND_TASK)?;
-    let list = dnd_task_json(raw)?;
-    let tasks = decode_tasks(raw).ok()?;
+    let (list, tasks) = decoded_dnd_list(raw)?;
     let window = match tasks.as_slice() {
         // Upstream initializes an empty list with one daily task (id 1).
         [] => ChargingWindow { enabled: false, start: HhMm::new(22, 0).ok()?, end: HhMm::new(8, 0).ok()? },
@@ -226,8 +236,7 @@ const DND_LIST_LIMIT: usize = 128;
 
 fn editable_dnd_list(status: &Status) -> Option<(Value, Vec<dreame_model::codec::dnd::DndTask>)> {
     let raw = status.raw.get(&DND_TASK)?;
-    let list = dnd_task_json(raw)?;
-    let tasks = decode_tasks(raw).ok()?;
+    let (list, tasks) = decoded_dnd_list(raw)?;
     let mut ids = std::collections::HashSet::new();
     if tasks.len() > DND_LIST_LIMIT || tasks.iter().any(|task|
         !(1..=i64::from(u32::MAX)).contains(&task.id) || !(1..=127).contains(&task.weekdays)
@@ -530,7 +539,7 @@ const BATTERY_CHARGE_LIMIT: PropId = PropId::new(28, 47);
 pub(crate) const ADVANCED_CLEANING_SETTINGS: &[PropId] = &[MOP_PRESSURE, MOP_TEMPERATURE, BATTERY_CHARGE_LIMIT];
 
 pub(crate) fn requires_direct_observation(id: PropId) -> bool {
-    ADVANCED_CLEANING_SETTINGS.contains(&id)
+    DND_SETTINGS.contains(&id) || ADVANCED_CLEANING_SETTINGS.contains(&id)
         || [AI_OBSTACLE, crate::commands::WATER_TANK, crate::commands::CUSTOMIZED_CLEANING,
             crate::commands::MODE, crate::commands::ROUTE].contains(&id)
 }
@@ -1259,11 +1268,31 @@ pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -
     } else {
         valid_window && fields.get("dndSchedule").is_some_and(|window| window["enabled"] == true && window["start"] != window["end"])
     };
+    let available = ["dndSchedule", "dndTaskList", "dndTaskEmptyRevision"].iter()
+        .any(|key| fields.get(*key).is_some_and(|value| !value.is_null()));
+    fields.insert("dndReadUnavailable".into(), json!(!available));
     for (field, id) in [("dndDisableResumeCleaning", DND_DISABLE_RESUME), ("dndDisableAutoEmpty", DND_DISABLE_EMPTY), ("dndReduceVolume", DND_REDUCE_VOLUME)] {
         if (!policy_window || is_stale(id)) && fields.contains_key(field) {
             fields.insert(field.into(), Value::Null);
         }
     }
+}
+
+pub(crate) fn dnd_probe(status: &Status, is_stale: impl Fn(PropId) -> bool) -> Value {
+    let fields = [("legacyEnabled", DND_ENABLED), ("legacyStart", DND_START), ("legacyEnd", DND_END),
+        ("taskList", DND_TASK), ("disableResume", DND_DISABLE_RESUME), ("disableEmpty", DND_DISABLE_EMPTY), ("reduceVolume", DND_REDUCE_VOLUME)];
+    let mut probe = serde_json::Map::new();
+    for (name, id) in fields {
+        let observation = match status.raw.get(&id) {
+            None => "missing",
+            Some(_) if is_stale(id) => "stale",
+            Some(_) if id == DND_TASK => if editable_dnd_list(status).is_some() { "valid" } else { "invalid" },
+            Some(raw) if id == DND_START || id == DND_END => if HhMm::decode(raw).is_ok() { "valid" } else { "invalid" },
+            Some(_) => if reported_switch(status, id).is_some() { "valid" } else { "invalid" },
+        };
+        probe.insert(name.into(), json!(observation));
+    }
+    Value::Object(probe)
 }
 
 pub(crate) fn retain_fresh_station(settings: &mut Value, status: &Status, is_stale: impl Fn(PropId) -> bool) {
@@ -1558,6 +1587,35 @@ mod tests {
         assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"dndStart","value":"8:00"})).is_err());
         status.update(DND_TASK, &RawValue::Str("[]".into()));
         assert!(start.command(&status).is_err());
+    }
+
+    #[test]
+    fn explicitly_empty_dnd_task_text_supports_creation_but_invalid_text_does_not() {
+        let mut status = Status::default();
+        assert!(values(&status)["dndTaskEmptyRevision"].is_null());
+        for raw in [RawValue::Str(String::new()), RawValue::Str("[]".into()), RawValue::Json(json!([]))] {
+            status.update(DND_TASK, &raw);
+            assert_eq!(dnd_task_json(&raw), Some(json!([])));
+            let mut projection = values(&status);
+            let revision = empty_dnd_revision(&status).unwrap();
+            assert_eq!(projection["dndTaskEmptyRevision"], json!(revision));
+            retain_fresh_dnd(&mut projection, |_| false);
+            assert_eq!(projection["dndReadUnavailable"], false);
+            let command = DeviceSetting::DndTaskAdd { value: DndTaskAdd { revision,
+                window: ChargingWindow { enabled: true, start: HhMm::new(22, 0).unwrap(), end: HhMm::new(8, 0).unwrap() } } }.command(&status).unwrap();
+            let Command::SetProperty { id, value } = command else { panic!("expected list write") };
+            assert_eq!(id, DND_TASK);
+            assert_eq!(dnd_task_json(&value), Some(json!([{"id":1,"en":true,"st":"22:00","et":"08:00","wk":127,"ss":0}])));
+            retain_fresh_dnd(&mut projection, |id| id == DND_TASK);
+            assert_eq!(projection["dndReadUnavailable"], true);
+        }
+        for raw in [RawValue::Str(" ".into()), RawValue::Str("null".into()), RawValue::Str("{}".into()), RawValue::Json(Value::Null)] {
+            status.update(DND_TASK, &raw);
+            assert!(dnd_task_json(&raw).is_none());
+            assert!(empty_dnd_revision(&status).is_none());
+            assert_eq!(dnd_probe(&status, |_| false)["taskList"], "invalid");
+        }
+        assert!(DND_SETTINGS.iter().all(|id| requires_direct_observation(*id)));
     }
 
     #[test]

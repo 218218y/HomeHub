@@ -142,11 +142,11 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             && robot.profile().prop(*id).is_none_or(|prop| !prop.access.documented_unreadable())
             && robot.capabilities().is_none_or(|caps| caps.present(*id)))
         .collect();
-    let dnd_settings: Vec<_> = device_settings::DND_SETTINGS.iter().copied()
-        .filter(|id| ids.contains(id)
-            && robot.profile().prop(*id).is_none_or(|prop| !prop.access.documented_unreadable())
-            && robot.capabilities().is_none_or(|caps| caps.present(*id)))
-        .collect();
+    // DND is readable on both the legacy and task-list protocols. Discovery
+    // presence is not a negative capability: a missing/failed initial probe
+    // must not permanently exclude a documented setting. The fresh reader
+    // accepts only successful, explicitly addressed values; cache is excluded.
+    let dnd_settings = device_settings::DND_SETTINGS;
     let link = robot.cloud_link();
     let (cache, direct, settings, advanced_station, advanced_carpet, dnd, levels) = tokio::join!(
         link.client.cached_properties(&link.device.did, &ids),
@@ -167,8 +167,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
                 .await.ok().and_then(Result::ok)
         },
         async {
-            if dnd_settings.is_empty() { return None; }
-            tokio::time::timeout(Duration::from_secs(3), crate::commands::fresh(robot, &dnd_settings))
+            tokio::time::timeout(Duration::from_secs(5), crate::commands::fresh(robot, dnd_settings))
                 .await.ok().and_then(Result::ok)
         },
         async {

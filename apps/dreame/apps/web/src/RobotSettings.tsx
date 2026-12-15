@@ -225,6 +225,8 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
     value => `${value}%`, value => ({ kind: 'batteryChargeLimit', value }));
   if (charging != null) add('quiet', 'charging', ['offPeakCharging', 'offPeakChargingHint'], <DailySchedule key={`${charging.enabled}/${charging.start}/${charging.end}`} current={charging}
       disabled={disabled || !idle} t={t} save={save}/>);
+  if (dnd == null && dndList == null && settings?.dndReadUnavailable === true) add('quiet', 'dndUnavailable', ['dndSchedule', 'dndReadUnavailable'],
+    <div className="info-copy"><strong>{t('dndSchedule')}</strong><p>{t('dndReadUnavailable')}</p></div>);
   if (dnd != null) add('quiet', 'dnd', ['dndSchedule', 'dndScheduleHint'], (dnd.source === 'task'
       ? <DailySchedule key={`dnd/${dnd.enabled}/${dnd.start}/${dnd.end}`} current={dnd} dnd disabled={disabled || !idle} t={t} save={save}/>
       : <LegacyDnd key="dnd-legacy" current={dnd} disabled={disabled || !idle} t={t} save={save}/>));

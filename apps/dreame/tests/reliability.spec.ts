@@ -1224,6 +1224,7 @@ test('failed map preference saves survive a reload and retry the newer rotation'
   await expect(page.locator('.orientation')).toContainText('90°');
   const retry = page.getByRole('button', { name: /Map view could not be saved/ });
   await expect(retry).toBeVisible();
+  await expect(retry).toContainText('HTTP 500');
   fail = false;
   await retry.click();
   await expect.poll(() => remote.rotation).toBe(90);
@@ -2402,6 +2403,21 @@ test('quiet hour policies remain available with multiple weekly windows', async 
     deviceSettings: { ...deviceSettings, dndTaskList: { revision, tasks: tasks.map(task => ({ ...task, enabled: false })) } },
   });
   await expect(policy).toHaveCount(0);
+});
+
+test('unavailable quiet-hours observation explains the missing controls and recovers without a command', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { volume: 55, dndReadUnavailable: true } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  await expect(page.getByText(/No valid quiet-hours data was received/)).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toHaveCount(0);
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
+    ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    deviceSettings: { volume: 55, dndReadUnavailable: false, dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' } },
+  });
+  await expect(page.getByText(/No valid quiet-hours data was received/)).toHaveCount(0);
+  await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeVisible();
 });
 
 test('quiet hours policies are hidden when the observed daily window is disabled', async ({ page }) => {

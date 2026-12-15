@@ -12,7 +12,7 @@ import { demoRoomKeys } from './demo';
 import { Modal } from './Modal';
 import { edgeCenter, resizeEdges, editRectangle, rectangleKeyDelta } from './exclusionResize';
 import type { ResizeEdge, RectangleOperation } from './exclusionResize';
-import { mapPreferencePath, read, saveMapPreference } from './api';
+import { ApiError, mapPreferencePath, read, saveMapPreference } from './api';
 
 export type DriveTarget = { selecting: boolean; point?: Point; onPick: (point?: Point) => void };
 export type Scope = 'all' | 'rooms' | 'zone';
@@ -163,7 +163,7 @@ export function MapView(props: Props) {
   const touches = useRef(new Map<number, Point>());
   const pinch = useRef<{ center: Point; span: number; initial: View; latest: View }>(null);
   const viewChanges = useRef(0);
-  const [saveFailure, setSaveFailure] = useState<string>();
+  const [saveFailure, setSaveFailure] = useState<{ key: string; status?: number }>();
   const [newerViews, setNewerViews] = useState(() => new Map<string, { value: View; conflict: boolean }>());
   const newerView = newerViews.get(mapKey);
   const [savingView, setSavingView] = useState<string>();
@@ -206,11 +206,11 @@ export function MapView(props: Props) {
           offerView(write.key, newer, true);
         }
         setSavingView(current => current === write.key ? undefined : current);
-        setSaveFailure(current => current === write.key ? undefined : current);
-      } catch {
+        setSaveFailure(current => current?.key === write.key ? undefined : current);
+      } catch (error) {
         if (pendingViews.current.get(write.key) === write.token) {
           setSavingView(current => current === write.key ? undefined : current);
-          setSaveFailure(write.key);
+          setSaveFailure({ key: write.key, status: error instanceof ApiError ? error.status : undefined });
         }
       }
     });
@@ -331,6 +331,7 @@ export function MapView(props: Props) {
     }
     if (persist && viewPath) {
       dismissView();
+      setSaveFailure(current => current?.key === mapKey ? undefined : current);
       setSavingView(mapKey);
     }
     setSavedView({ key: mapKey, value: next });
@@ -769,8 +770,9 @@ export function MapView(props: Props) {
           {newerView.conflict && <button type="button" className="text-button"
             onClick={() => updateView(view)}>{t('saveCurrentView')}</button>}
         </>}
-        {saveFailure === mapKey && <button type="button" className="text-button"
-          onClick={() => updateView(view, true, true)}>{t('retryMapPreference')}</button>}
+        {saveFailure?.key === mapKey && <button type="button" className="text-button"
+          title={saveFailure.status === undefined ? t('mapPreferenceUnconfirmed') : `${t('mapPreferenceRejected')} (HTTP ${saveFailure.status})`}
+          onClick={() => updateView(view, true, true)}>{t('retryMapPreference')}{saveFailure.status !== undefined && <bdi> (HTTP {saveFailure.status})</bdi>}</button>}
         {map && props.mapState && <span className="map-stale" role="status">{t('mapStale')}</span>}
         {map && props.mapState === 'failed' && <button type="button" className="text-button" onClick={props.retryMap}>{t('retry')}</button>}
         {props.updated && <span>{t('lastUpdate')} · <time dir="ltr">{props.updated}</time></span>}

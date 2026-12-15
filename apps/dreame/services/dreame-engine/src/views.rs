@@ -149,6 +149,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn map_view_json_round_trips_browser_fractional_coordinates_exactly() {
+        // Browser zoom/pan values are binary64, not rounded decimal settings.
+        let wire = r#"{"zoom":1.1051709180756477,"rotation":90,"offset":[0.9215686321258545,-0.12345678901234567],"changedAt":1797330000123456}"#;
+        let view: View = serde_json::from_str(wire).unwrap();
+        assert_eq!(view.zoom.to_bits(), 1.1051709180756477_f64.to_bits());
+        assert_eq!(view.offset[0].to_bits(), 0.9215686321258545_f64.to_bits());
+        assert_eq!(view.offset[1].to_bits(), (-0.12345678901234567_f64).to_bits());
+        let dir = std::env::temp_dir().join(format!("dreame-view-test-{}", Uuid::new_v4()));
+        let device = Uuid::new_v4();
+        save(&dir, device, 1, &view).unwrap();
+        let stored = read(&dir, device, 1).unwrap().unwrap();
+        assert_eq!(stored, view);
+        assert!(!view.is_obsolete(&stored));
+        // A retry with the same timestamp and geometry must be idempotent.
+        save(&dir, device, 1, &view).unwrap();
+        assert_eq!(read(&dir, device, 1).unwrap(), Some(view));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn older_map_views_cannot_replace_a_newer_view_regardless_of_arrival_order() {
         let newer = View {
             zoom: 1.0,
