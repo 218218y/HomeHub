@@ -2154,7 +2154,7 @@ test('quiet hours policies are hidden when the observed daily window is disabled
 // A fully featured robot can report more controls than fit on any desktop.
 // The workspace must scroll, not the whole page, and neither column may be clipped.
 test('expanded robot settings scroll inside the desktop workspace and remain reachable on mobile', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: {
+  const deviceSettings: Snapshot['deviceSettings'] = {
     volume: 55, childLock: false, carpetBoost: true, carpetStrategy: 'adaptive', autoMountMop: true,
     cleanCarpetsFirst: true, sideBrushCarpetRotate: true, resumeCleaning: true, customizedCleaning: false,
     selfClean: true, smartMopWashing: false, waterTemperature: 'warm', autoAddDetergent: true,
@@ -2164,7 +2164,8 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
     offPeakCharging: { enabled: false, start: '22:00', end: '08:00' },
     dndSchedule: { source: 'task', enabled: true, start: '23:00', end: '07:00' },
     dndDisableResumeCleaning: true, dndDisableAutoEmpty: true, dndReduceVolume: false,
-  } });
+  };
+  await mockBridge(page, { deviceSettings });
   await page.setViewportSize({ width: 1024, height: 600 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -2187,13 +2188,45 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expect(page.locator('.sidebar')).toBeInViewport({ ratio: 1 });
   }
+  // Live updates in the same workspace must not send the user back to the top.
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
+    ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    deviceSettings: { ...deviceSettings, volume: 56 },
+  });
+  await expect(volume).toHaveValue('56');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await workspace.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+
   // Switching away removes the desktop scroll constraint; reopening starts at the top.
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(volume).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => workspace.evaluate(element => element.scrollTop)).toBe(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(volume).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('blocked schedules navigate directly to the command journal without changing ordinary settings entry', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { volume: 55 } });
+  await page.route('**/api/v1/schedules', route => route.fulfill({ json: { supported: true, blocked: true, revision: 'blocked', items: [] } }));
+  await page.route('**/api/v1/commands', route => route.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Schedules', exact: true }).click();
+  await page.getByRole('button', { name: 'Operations awaiting verification', exact: true }).click();
+  const journal = page.getByRole('region', { name: 'Operations awaiting verification' });
+  await expect(journal).toBeFocused();
+  await expect(journal.getByRole('heading')).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('slider', { name: /Voice volume/ })).toBeInViewport({ ratio: 1 });
+  await expect(journal).not.toBeFocused();
+  await expect.poll(() => page.locator('.content[data-page="settings"]').evaluate(element => element.scrollTop)).toBe(0);
 });

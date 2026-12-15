@@ -91,6 +91,24 @@ export function App() {
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
   const { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession } = useDreameSession();
   const [page, setPage] = useState<Page>('control');
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const pageEntryTarget = useRef<'journal' | undefined>(undefined);
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    // The same content element changes between desktop overflow and document
+    // scrolling. Browsers can restore its old offset when overflow returns.
+    // Reset only on navigation, not on live snapshots or settings updates.
+    workspace.scrollTo({ top: 0, behavior: 'instant' });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const target = pageEntryTarget.current;
+    pageEntryTarget.current = undefined;
+    if (page === 'settings' && target === 'journal') {
+      const journal = workspace.querySelector<HTMLElement>('#command-journal');
+      journal?.focus({ preventScroll: true });
+      journal?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+  }, [page]);
   const [driveHost, setDriveHost] = useState<HTMLDivElement | null>(null);
   const [supervised, setSupervised] = useState<boolean>();
   useEffect(() => {
@@ -419,13 +437,9 @@ export function App() {
     }
   }
   function openJournal() {
+    pageEntryTarget.current = 'journal';
     setPage('settings');
     setNotice(undefined);
-    requestAnimationFrame(() => {
-      const journal = document.getElementById('command-journal');
-      journal?.focus({ preventScroll: true });
-      journal?.scrollIntoView({ block: 'start' });
-    });
   }
   function requestChange(request: Command, interrupt = active) {
     const data = bindStop(request);
@@ -694,7 +708,7 @@ export function App() {
 
     <main>
       <header className="mobile-brand">{brand}{themeButton}</header>
-      <div className="content" data-page={page}>
+      <div className="content" data-page={page} ref={workspaceRef}>
         {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && mapHold && <div className="map-warning" data-note="true">
           <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
