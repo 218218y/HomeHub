@@ -55,7 +55,7 @@ test('maximum suction is a separate optional fresh observation, not a stored ord
 test('new auto-switch settings retain false and null and reject invalid types', () => {
   for (const key of ['autoDry', 'mopExtend', 'sideReach',
     'collisionAvoidance', 'floorDirection', 'intensiveCarpet',
-    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning', 'smartMopWashing', 'silentDrying', 'cleanCarpetsFirst', 'sideBrushCarpetRotate', 'autoMountMop', 'autoAddDetergent', 'hotWashing', 'stainAvoidance', 'ultraCleanMode']) {
+    'gapCleaning', 'mopUnderFurniture', 'smartDrying', 'fillLight', 'petFocusedCleaning', 'smartMopWashing', 'silentDrying', 'cleanCarpetsFirst', 'sideBrushCarpetRotate', 'autoMountMop', 'autoAddDetergent', 'moppingWithDetergent', 'hotWashing', 'stainAvoidance', 'ultraCleanMode']) {
     assert.equal(d.decodeSnapshot(snapshot).deviceSettings[key], undefined);
     for (const value of [false, true, null]) {
       const input = { ...snapshot, deviceSettings: { [key]: value } };
@@ -124,6 +124,24 @@ test('quiet-window management is capability gated and distinguishes an empty lis
   assert.equal(observedDndTaskList(decode({ dndTaskList: { revision, tasks: [task] } })).managementSupported, undefined);
   rejects(d.decodeSnapshot, [{ dndTaskEmptyRevision: 'old' }, { dndTaskList: { ...list, managementSupported: 'true' } }]
     .map(deviceSettings => ({ ...snapshot, deviceSettings })));
+});
+
+test('quiet hour policies are available for valid enabled task lists, not only daily projections', async () => {
+  const { dndPolicyAvailable } = await import('../packages/api-contracts/index.ts');
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const task = { id: 1, enabled: true, start: '23:00', end: '07:00', weekdays: 31 };
+  const other = { id: 2, enabled: false, start: '14:00', end: '16:00', weekdays: 127 };
+  const legacy = { source: 'legacy', enabled: true, start: '22:00', end: '08:00' };
+  const available = deviceSettings => dndPolicyAvailable(d.decodeSnapshot({ ...snapshot, deviceSettings }).deviceSettings);
+  assert.equal(available({ dndTaskList: { revision, tasks: [task, other] }, dndSchedule: null }), true);
+  assert.equal(available({ dndTaskList: { revision, tasks: [task] } }), true);
+  assert.equal(available({ dndTaskList: { revision, tasks: [other] }, dndSchedule: legacy }), false);
+  assert.equal(available({ dndTaskList: { revision, tasks: [task, { ...other, enabled: true, end: other.start }] } }), false);
+  assert.equal(available({ dndTaskEmptyRevision: revision, dndSchedule: legacy }), false);
+  assert.equal(available({ dndSchedule: legacy }), true);
+  assert.equal(available({ dndSchedule: { ...legacy, enabled: false } }), false);
+  assert.equal(available({ dndSchedule: { ...legacy, end: legacy.start } }), false);
+  assert.equal(available({}), false);
 });
 
 test('charging windows are typed daily wall-clock values without exposing firmware fields', () => {

@@ -173,7 +173,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let mut cache = cache.unwrap_or_default();
     cache.retain(|property| property.id != MAP_FRAMES && !core.contains(&property.id)
         && ![device_settings::DRYING_TIME, crate::commands::DRYING_PROGRESS,
-            crate::commands::MODE, crate::commands::ROUTE, PropId::new(4, 34), STATION].contains(&property.id)
+            crate::commands::MODE, crate::commands::ROUTE, PropId::new(4, 34), PropId::new(4, 37), STATION].contains(&property.id)
         && !device_settings::ADVANCED_STATION_SETTINGS.contains(&property.id)
         && !device_settings::ADVANCED_CARPET_SETTINGS.contains(&property.id)
         && !device_settings::DND_SETTINGS.contains(&property.id)

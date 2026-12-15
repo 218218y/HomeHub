@@ -1655,6 +1655,7 @@ for (const [name, partial, visible] of [
 for (const [kind, label] of [
   ['autoMountMop', 'Automatic mop mounting'],
   ['autoAddDetergent', 'Automatic detergent addition'],
+  ['moppingWithDetergent', 'Detergent for floor mopping'],
 ] as const) {
   test(`${label} sends a single boolean setting`, async ({ page }) => {
     await mockBridge(page, { deviceSettings: { carpetStrategy: 'adaptive', [kind]: false } });
@@ -1674,6 +1675,25 @@ for (const [kind, label] of [
     await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value: true } }]);
   });
 }
+
+test('separate detergent controls distinguish the station and floor settings', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { autoAddDetergent: true, moppingWithDetergent: false } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  const station = page.getByRole('switch', { name: 'Detergent for mop washing', exact: true });
+  const floor = page.getByRole('switch', { name: 'Detergent for floor mopping', exact: true });
+  await expect(station).toHaveAttribute('aria-checked', 'true');
+  await expect(floor).toHaveAttribute('aria-checked', 'false');
+  await floor.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'moppingWithDetergent', value: true } }]);
+});
 
 test('carpet strategy sends a single semantic choice and locks mounting during removal', async ({ page }) => {
   await mockBridge(page, { deviceSettings: { carpetStrategy: 'removeMop', autoMountMop: true } });
@@ -2320,6 +2340,32 @@ for (const [field, label] of [
     await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: field, value: true } }]);
   });
 }
+
+test('quiet hour policies remain available with multiple weekly windows', async ({ page }) => {
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const tasks = [{ id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 },
+    { id: 2, enabled: false, start: '14:00', end: '16:00', weekdays: 127 }];
+  const deviceSettings = { dndTaskList: { revision, tasks }, dndSchedule: null, dndDisableAutoEmpty: false };
+  await mockBridge(page, { deviceSettings });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  const policy = page.getByRole('switch', { name: 'Prevent emptying during quiet hours', exact: true });
+  await expect(policy).toBeVisible();
+  await policy.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndDisableAutoEmpty', value: true } }]);
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
+    ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    deviceSettings: { ...deviceSettings, dndTaskList: { revision, tasks: tasks.map(task => ({ ...task, enabled: false })) } },
+  });
+  await expect(policy).toHaveCount(0);
+});
 
 test('quiet hours policies are hidden when the observed daily window is disabled', async ({ page }) => {
   await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' }, dndDisableAutoEmpty: true, dndDisableResumeCleaning: true, dndReduceVolume: true } });

@@ -84,7 +84,7 @@ export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'cus
   | 'collisionAvoidance' | 'floorDirection' | 'intensiveCarpet'
   | 'gapCleaning' | 'mopUnderFurniture' | 'smartDrying'
   | 'fillLight' | 'petFocusedCleaning' | 'smartMopWashing' | 'silentDrying'
-  | 'cleanCarpetsFirst' | 'sideBrushCarpetRotate' | 'autoMountMop' | 'autoAddDetergent' | 'hotWashing' | 'stainAvoidance' | 'ultraCleanMode'
+  | 'cleanCarpetsFirst' | 'sideBrushCarpetRotate' | 'autoMountMop' | 'autoAddDetergent' | 'moppingWithDetergent' | 'hotWashing' | 'stainAvoidance' | 'ultraCleanMode'
   | 'dndDisableResumeCleaning' | 'dndDisableAutoEmpty' | 'dndReduceVolume';
 export const carpetStrategies = ['avoid', 'adaptive', 'removeMop'] as const;
 export type CarpetStrategy = typeof carpetStrategies[number];
@@ -116,6 +116,13 @@ export function observedDndTaskList(settings?: DeviceSettings): DndTaskList | un
   if (settings?.dndTaskList) return settings.dndTaskList;
   if (settings?.dndTaskEmptyRevision) return { revision: settings.dndTaskEmptyRevision, tasks: [], managementSupported: true };
   return undefined;
+}
+// Policy switches are shared by all enabled windows, not just the daily view.
+export function dndPolicyAvailable(settings?: DeviceSettings): boolean {
+  const list = observedDndTaskList(settings);
+  const valid = (window: ChargingWindow) => window.enabled && isClockTime(window.start) && isClockTime(window.end) && window.start !== window.end;
+  if (list) return list.tasks.some(valid) && list.tasks.every(task => !task.enabled || valid(task));
+  return settings?.dndSchedule != null && valid(settings.dndSchedule);
 }
 export type DeviceSetting = { kind: 'dndTaskAdd'; value: DndTaskAdd } | { kind: 'dndTaskDelete'; value: DndTaskDelete } | { kind: 'dndTaskEdit'; value: DndTaskEdit } | { kind: 'dndTaskWindow'; value: ChargingWindow } | { kind: 'dndEnabled'; value: boolean } | { kind: 'dndStart' | 'dndEnd'; value: string } | { kind: 'offPeakCharging'; value: ChargingWindow } | { kind: 'mopPadSwing'; value: MopPadSwingMode } | { kind: 'waterTemperature'; value: WaterTemperature } | { kind: 'mopWashLevel'; value: MopWashLevel } | { kind: 'volume' | 'autoEmptyFrequency' | 'dryingTime'; value: number } | { kind: DeviceSwitch; value: boolean } | { kind: 'carpetStrategy'; value: CarpetStrategy } | { kind: 'carpetSensitivity'; value: CarpetSensitivityLevel } | { kind: 'mopExtendFrequency'; value: MopExtendFrequency } | { kind: 'autoRecleaning' | 'autoRewashing'; value: SecondCleaningMode };
 export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };

@@ -503,6 +503,22 @@ mod tests {
     }
 
     #[test]
+    fn floor_detergent_proof_preserves_station_dose_and_cartridge() {
+        let guard = StationGuard::FloorDetergent;
+        let mut status = Status::new(DecodeContext { self_wash_base: true, ..Default::default() });
+        for id in guard.properties() { status.update(*id, &RawValue::Int(0)); }
+        let digest = station_proof(guard, &status).unwrap();
+        let check = Verify::GuardedStation { guard, expected: 1, digest: digest.clone() }.check().unwrap();
+        assert!(matches!(serde_json::from_value::<Check>(serde_json::to_value(check).unwrap()).unwrap(), Check::GuardedStation { guard: StationGuard::FloorDetergent, expected: 1, .. }));
+        status.update(guard.properties()[0], &RawValue::Int(1));
+        assert_eq!(station_verification(guard, 1, &digest, &status), Verification::Passed);
+        status.update(guard.properties()[1], &RawValue::Int(1));
+        assert_eq!(station_verification(guard, 1, &digest, &status), Verification::OtherSettingsChanged);
+        status.raw.remove(&guard.properties()[2]);
+        assert_eq!(station_receipt_matches(guard, 1, &digest, &status), None);
+    }
+
+    #[test]
     fn maximum_suction_proof_requires_preserved_customization_and_neighbors() {
         let mut before = Status::default();
         before.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":0},{"k":"CleanRoute","v":1}]"#.into()));

@@ -28,6 +28,7 @@ pub enum DeviceSetting {
     CarpetStrategy { value: CarpetStrategy },
     AutoMountMop { value: bool },
     AutoAddDetergent { value: bool },
+    MoppingWithDetergent { value: bool },
     CarpetSensitivity { value: CarpetSensitivityLevel },
     ResumeCleaning { value: bool },
     CustomizedCleaning { value: bool },
@@ -111,8 +112,15 @@ const DND_POLICY_PROPERTIES: &[PropId] = &[DND_DISABLE_RESUME, DND_DISABLE_EMPTY
 pub(crate) const DND_SETTINGS: &[PropId] = &[DND_ENABLED, DND_START, DND_END, DND_TASK, DND_DISABLE_RESUME, DND_DISABLE_EMPTY, DND_REDUCE_VOLUME];
 
 fn dnd_policy(status: &Status, id: PropId) -> Option<bool> {
-    let window = if status.raw.contains_key(&DND_TASK) { daily_task(status)?.0 } else { legacy_dnd(status)? };
-    if !window.enabled || window.start == window.end { return None; }
+    let enabled = if status.raw.contains_key(&DND_TASK) {
+        let (_, tasks) = editable_dnd_list(status)?;
+        tasks.iter().any(|task| task.enabled && task.start != task.end)
+            && tasks.iter().all(|task| !task.enabled || task.start != task.end)
+    } else {
+        let window = legacy_dnd(status)?;
+        window.enabled && window.start != window.end
+    };
+    if !enabled { return None; }
     reported_switch(status, id)
 }
 
@@ -434,6 +442,21 @@ const CARPET_SENSITIVITY: PropId = PropId::new(4, 28);
 const CARPET_RECOGNITION: PropId = PropId::new(4, 33);
 const CARPET_CLEANING: PropId = PropId::new(4, 36);
 const AUTO_ADD_DETERGENT: PropId = PropId::new(4, 37);
+const MOPPING_WITH_DETERGENT: PropId = PropId::new(28, 52);
+const DETERGENT_STATUS: PropId = PropId::new(27, 4);
+
+// The independent floor-dose switch is only exposed on the binary profile.
+// A valid station dose setting and a present/low cartridge are required.
+fn mopping_with_detergent(status: &Status) -> Option<bool> {
+    if !status.ctx.self_wash_base { return None; }
+    auto_add_detergent(status)?;
+    if !matches!(status.raw.get(&DETERGENT_STATUS), Some(RawValue::Int(0 | 2))) { return None; }
+    match status.raw.get(&MOPPING_WITH_DETERGENT)? {
+        RawValue::Int(0) => Some(false),
+        RawValue::Int(1) => Some(true),
+        _ => None,
+    }
+}
 const AUTO_MOUNT_MOP: PropId = PropId::new(4, 45);
 
 // Only the three strategies shared by the mop-unmounting family are exposed.
@@ -494,7 +517,7 @@ const SILENT_DRYING: PropId = PropId::new(28, 27);
 pub(crate) const DRYING_TIME: PropId = PropId::new(4, 40);
 const WATER_TEMPERATURE: PropId = PropId::new(28, 8);
 const MOP_WASH_LEVEL: PropId = PropId::new(4, 46);
-pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[SMART_MOP_WASHING, SILENT_DRYING, WATER_TEMPERATURE];
+pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[SMART_MOP_WASHING, SILENT_DRYING, WATER_TEMPERATURE, MOPPING_WITH_DETERGENT, DETERGENT_STATUS];
 
 // The optional fifth temperature is model-specific. Do not offer or replace
 // it until the firmware's supported values are known, not just its current value.
@@ -573,12 +596,13 @@ fn wash_frequency(status: &Status) -> Option<Value> {
 // property reads from journal records. The first ID is always the write target.
 #[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum StationGuard { DryingTime, WaterTemperature }
+pub enum StationGuard { DryingTime, WaterTemperature, FloorDetergent }
 impl StationGuard {
     pub(crate) fn properties(self) -> &'static [PropId] {
         match self {
             Self::DryingTime => &[DRYING_TIME, crate::commands::ROUTE, SILENT_DRYING],
             Self::WaterTemperature => &[WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
+            Self::FloorDetergent => &[MOPPING_WITH_DETERGENT, AUTO_ADD_DETERGENT, DETERGENT_STATUS],
         }
     }
     pub(crate) fn dependencies(self, status: &Status) -> Option<Value> {
@@ -595,6 +619,13 @@ impl StationGuard {
             Self::WaterTemperature => {
                 Some(json!({"selfClean":reported_switch(status, SELF_CLEAN)?,
                     "smartWash":reported_switch(status, SMART_MOP_WASHING)?}))
+            }
+            Self::FloorDetergent => {
+                // Verify the neighbouring dose switch and cartridge code, not
+                // merely the new floor-dose value. Unknown states fail closed.
+                mopping_with_detergent(status)?;
+                Some(json!({"stationDose":auto_add_detergent(status)?,
+                    "cartridge":status.raw.get(&DETERGENT_STATUS)?.as_i64()?}))
             }
         }
     }
@@ -753,6 +784,7 @@ fn direct_switch(status: &Status, id: PropId) -> Option<bool> {
     if id == AUTO_ADD_DETERGENT {
         return auto_add_detergent(status);
     }
+    if id == MOPPING_WITH_DETERGENT { return mopping_with_detergent(status); }
     if id == SMART_MOP_WASHING && reported_switch(status, SELF_CLEAN) != Some(true) {
         return None;
     }
@@ -833,6 +865,7 @@ impl DeviceSetting {
             Self::CarpetStrategy { value } => SettingTarget::CarpetStrategy(value),
             Self::AutoMountMop { value } => SettingTarget::DirectSwitch(AUTO_MOUNT_MOP, value),
             Self::AutoAddDetergent { value } => SettingTarget::DirectSwitch(AUTO_ADD_DETERGENT, value),
+            Self::MoppingWithDetergent { value } => SettingTarget::DirectSwitch(MOPPING_WITH_DETERGENT, value),
             Self::CarpetSensitivity { value } => Property(Setting::CarpetSensitivity(value.upstream())),
             Self::ResumeCleaning { value } => Property(Setting::ResumeCleaning(value)),
             Self::CustomizedCleaning { value } => Property(Setting::CustomizedCleaning(value)),
@@ -937,6 +970,7 @@ impl DeviceSetting {
             Self::SmartMopWashing { .. } => vec![SMART_MOP_WASHING, SELF_CLEAN],
             Self::WaterTemperature { .. } => StationGuard::WaterTemperature.properties().to_vec(),
             Self::DryingTime { .. } => StationGuard::DryingTime.properties().to_vec(),
+            Self::MoppingWithDetergent { .. } => StationGuard::FloorDetergent.properties().to_vec(),
             Self::HotWashing { .. } => vec![crate::commands::ROUTE, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE],
             Self::StainAvoidance { .. } => vec![crate::commands::ROUTE, AI_OBSTACLE],
             Self::IntensiveCarpet { .. } => vec![crate::commands::ROUTE, CARPET_RECOGNITION, CARPET_CLEANING],
@@ -954,6 +988,7 @@ impl DeviceSetting {
         match self {
             Self::DryingTime { .. } => Some(StationGuard::DryingTime),
             Self::WaterTemperature { .. } => Some(StationGuard::WaterTemperature),
+            Self::MoppingWithDetergent { .. } => Some(StationGuard::FloorDetergent),
             _ => None,
         }
     }
@@ -1075,6 +1110,8 @@ impl DeviceSetting {
 /// the robot remains online. Preflight independently requires fresh values.
 pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -> bool) {
     let Some(fields) = settings.as_object_mut() else { return; };
+    let task_list_reported = ["dndTaskList", "dndTaskEmptyRevision"].iter()
+        .any(|key| fields.get(*key).is_some_and(|value| !value.is_null()));
     if is_stale(DND_TASK) {
         for key in ["dndTaskList", "dndTaskEmptyRevision"] {
             if fields.contains_key(key) { fields.insert(key.into(), Value::Null); }
@@ -1088,8 +1125,18 @@ pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -
     if !valid_window && fields.contains_key("dndSchedule") {
         fields.insert("dndSchedule".into(), Value::Null);
     }
+    // A task-list can be valid even when the compatibility daily projection
+    // is null. Do not let a legacy window override a reported list.
+    let policy_window = if let Some(tasks) = fields.get("dndTaskList").and_then(|list| list.get("tasks")).and_then(Value::as_array) {
+        !is_stale(DND_TASK) && tasks.iter().any(|task| task["enabled"] == true && task["start"] != task["end"])
+            && tasks.iter().all(|task| task["enabled"] != true || task["start"] != task["end"])
+    } else if task_list_reported {
+        false
+    } else {
+        valid_window && fields.get("dndSchedule").is_some_and(|window| window["enabled"] == true && window["start"] != window["end"])
+    };
     for (field, id) in [("dndDisableResumeCleaning", DND_DISABLE_RESUME), ("dndDisableAutoEmpty", DND_DISABLE_EMPTY), ("dndReduceVolume", DND_REDUCE_VOLUME)] {
-        if (!valid_window || is_stale(id)) && fields.contains_key(field) {
+        if (!policy_window || is_stale(id)) && fields.contains_key(field) {
             fields.insert(field.into(), Value::Null);
         }
     }
@@ -1099,6 +1146,8 @@ pub(crate) fn retain_fresh_station(settings: &mut Value, status: &Status, is_sta
     let Some(fields) = settings.as_object_mut() else { return; };
     for (field, ids) in [
         ("waterTemperature", StationGuard::WaterTemperature.properties()),
+        ("moppingWithDetergent", StationGuard::FloorDetergent.properties()),
+        ("autoAddDetergent", &[AUTO_ADD_DETERGENT][..]),
         ("smartMopWashing", &[SMART_MOP_WASHING, SELF_CLEAN][..]),
         ("silentDrying", &[SILENT_DRYING][..]),
         ("autoDry", &[crate::commands::ROUTE][..]),
@@ -1170,6 +1219,7 @@ fn values(status: &Status) -> Value {
         ("carpetStrategy", json!(carpet_strategy(status))),
         ("autoMountMop", json!(auto_mount_mop(status))),
         ("autoAddDetergent", json!(auto_add_detergent(status))),
+        ("moppingWithDetergent", json!(mopping_with_detergent(status))),
         ("carpetSensitivity", json!(carpet_sensitivity(status))),
         ("resumeCleaning", json!(reported_bool(4, 11))),
         ("customizedCleaning", json!(reported_bool(4, 26))),
@@ -1214,7 +1264,7 @@ mod tests {
             "volume", "offPeakCharging", "dndSchedule", "dndTaskList",
             "dndTaskEmptyRevision", "dndDisableResumeCleaning", "dndDisableAutoEmpty", "dndReduceVolume",
             "childLock", "carpetBoost", "cleanCarpetsFirst", "sideBrushCarpetRotate",
-            "carpetStrategy", "autoMountMop", "autoAddDetergent", "carpetSensitivity",
+            "carpetStrategy", "autoMountMop", "autoAddDetergent", "moppingWithDetergent", "carpetSensitivity",
             "resumeCleaning", "customizedCleaning", "selfClean", "smartMopWashing",
             "silentDrying", "waterTemperature", "washFrequency", "mopWashLevel",
             "hotWashing", "ultraCleanMode", "stainAvoidance", "autoDry",
@@ -1348,6 +1398,68 @@ mod tests {
             status.update(id, &RawValue::Int(2));
             assert!(request.command(&status).is_err());
         }
+    }
+
+    #[test]
+    fn dnd_policies_follow_the_full_task_list_and_independent_freshness() {
+        let request = DeviceSetting::DndDisableAutoEmpty { value: true };
+        let mut status = Status::default();
+        status.update(DND_DISABLE_EMPTY, &RawValue::Int(0));
+        for (raw, allowed) in [
+            (r#"[{"id":1,"en":true,"st":"22:00","et":"08:00","wk":31},{"id":2,"en":false,"st":"14:00","et":"16:00","wk":127}]"#, true),
+            (r#"[{"id":1,"en":true,"st":"22:00","et":"08:00","wk":31}]"#, true),
+            (r#"[{"id":1,"en":false,"st":"22:00","et":"08:00","wk":31}]"#, false),
+            (r#"[{"id":1,"en":true,"st":"22:00","et":"22:00","wk":127}]"#, false),
+            (r#"[{"id":1,"en":true,"st":"22:00","et":"08:00","wk":127},{"id":1,"en":true,"st":"14:00","et":"16:00","wk":127}]"#, false),
+            ("[]", false), ("{}", false),
+        ] {
+            status.update(DND_TASK, &RawValue::Str(raw.into()));
+            let projection = values(&status);
+            assert_eq!(projection["dndDisableAutoEmpty"].as_bool(), allowed.then_some(false));
+            assert_eq!(request.command(&status).is_ok(), allowed);
+            if allowed {
+                assert_eq!(request.command(&status).unwrap(), Command::write(DND_DISABLE_EMPTY, RawValue::Int(1)));
+                let mut fresh = projection.clone();
+                retain_fresh_dnd(&mut fresh, |id| id == DND_END);
+                assert_eq!(fresh["dndDisableAutoEmpty"], false);
+                retain_fresh_dnd(&mut fresh, |id| id == DND_DISABLE_EMPTY);
+                assert!(fresh["dndDisableAutoEmpty"].is_null());
+                let mut stale = projection;
+                retain_fresh_dnd(&mut stale, |id| id == DND_TASK);
+                assert!(stale["dndDisableAutoEmpty"].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn floor_detergent_requires_an_independent_binary_setting_and_valid_cartridge() {
+        let on = DeviceSetting::MoppingWithDetergent { value: true };
+        let off = DeviceSetting::MoppingWithDetergent { value: false };
+        let mut status = Status::new(dreame_model::DecodeContext { self_wash_base: true, ..Default::default() });
+        status.update(AUTO_ADD_DETERGENT, &RawValue::Int(0));
+        status.update(MOPPING_WITH_DETERGENT, &RawValue::Int(0));
+        assert!(on.command(&status).is_err());
+        for (cartridge, allowed) in [(0, true), (1, false), (2, true), (9, false)] {
+            status.update(DETERGENT_STATUS, &RawValue::Int(cartridge));
+            assert_eq!(values(&status)["moppingWithDetergent"].as_bool(), allowed.then_some(false));
+            assert_eq!(on.command(&status).is_ok(), allowed);
+        }
+        status.update(DETERGENT_STATUS, &RawValue::Int(0));
+        assert_eq!(on.read_properties(), vec![MOPPING_WITH_DETERGENT, AUTO_ADD_DETERGENT, DETERGENT_STATUS]);
+        assert_eq!(on.command(&status).unwrap(), Command::write(MOPPING_WITH_DETERGENT, RawValue::Int(1)));
+        assert_eq!(off.command(&status).unwrap(), Command::write(MOPPING_WITH_DETERGENT, RawValue::Int(0)));
+        let mut projection = values(&status);
+        retain_fresh_station(&mut projection, &status, |id| id == DETERGENT_STATUS);
+        assert!(projection["moppingWithDetergent"].is_null());
+        for code in [2, 3, 9] {
+            status.update(AUTO_ADD_DETERGENT, &RawValue::Int(code));
+            assert!(on.command(&status).is_err());
+        }
+        status.update(AUTO_ADD_DETERGENT, &RawValue::Int(1));
+        status.update(MOPPING_WITH_DETERGENT, &RawValue::Int(2));
+        assert!(on.command(&status).is_err());
+        assert!(!on.can_set_while_busy());
+        assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":"moppingWithDetergent","value":1})).is_err());
     }
 
     #[test]

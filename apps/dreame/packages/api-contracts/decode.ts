@@ -188,7 +188,7 @@ const settings = shape({ dndTaskList: maybeNull(dndTaskList), dndTaskEmptyRevisi
   fillLight: maybeNull(boolean), petFocusedCleaning: maybeNull(boolean),
   smartMopWashing: maybeNull(boolean), silentDrying: maybeNull(boolean),
   cleanCarpetsFirst: maybeNull(boolean), sideBrushCarpetRotate: maybeNull(boolean),
-  autoMountMop: maybeNull(boolean), autoAddDetergent: maybeNull(boolean),
+  autoMountMop: maybeNull(boolean), autoAddDetergent: maybeNull(boolean), moppingWithDetergent: maybeNull(boolean),
   hotWashing: maybeNull(boolean), stainAvoidance: maybeNull(boolean), ultraCleanMode: maybeNull(boolean),
   waterTemperature: maybeNull(choice(...waterTemperatures)), mopWashLevel: maybeNull(choice(...mopWashLevels)),
   carpetStrategy: maybeNull(choice(...carpetStrategies)),

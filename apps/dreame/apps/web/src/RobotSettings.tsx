@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Clock, ChevronDown, LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind, Search, X } from 'lucide-react';
-import { isClockTime, observedDndTaskList, type ChargingWindow, type DndSchedule, type DndTaskList, waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
+import { isClockTime, observedDndTaskList, dndPolicyAvailable, type ChargingWindow, type DndSchedule, type DndTaskList, waterTemperatures, mopWashLevels, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, type Receipt, type DeviceSetting, type DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { robotSettingGroups, matchesSettingGroup, type RobotSettingGroupId } from './robotSettingsGroups';
 
@@ -17,6 +17,7 @@ const switches = [
   ['hotWashing', 'hotWashingHint', Waves, 'washing'],
   ['ultraCleanMode', 'ultraCleanModeHint', Waves, 'washing'],
   ['autoAddDetergent', 'autoAddDetergentHint', Waves, 'washing'],
+  ['moppingWithDetergent', 'moppingWithDetergentHint', Waves, 'washing'],
   ['autoDry', 'autoDryHint', Wind, 'drying'],
   ['silentDrying', 'silentDryingHint', Wind, 'drying'],
   ['mopExtend', 'mopExtendHint', Waves, 'edges'],
@@ -86,12 +87,14 @@ function QuietWindows({ list, disabled, t, save }: {
   const [creating, setCreating] = useState(false);
   const [deleteId, setDeleteId] = useState<number>();
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const locked = disabled || saving;
   async function write(setting: DeviceSetting) {
-    if (locked) return;
+    if (locked || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try { return await save(setting); }
-    finally { setSaving(false); }
+    finally { savingRef.current = false; setSaving(false); }
   }
   return <>
     <h3>{t('dndSchedule')}</h3><p className="info-copy">{t('dndTaskListHint')}</p>
@@ -153,7 +156,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
 }) {
   const [volumeDraft, setVolumeDraft] = useState<number>();
   const rows = switches.filter(([key]) => settings?.[key] != null
-    && (!key.startsWith('dnd') || settings?.dndSchedule?.enabled === true)
+    && (!key.startsWith('dnd') || dndPolicyAvailable(settings))
     && (key !== 'intensiveCarpet' || settings?.carpetStrategy !== 'avoid')
     && (key !== 'smartMopWashing' || settings?.selfClean === true)
     && ((key !== 'hotWashing' && key !== 'ultraCleanMode') || (settings?.selfClean === true && settings.smartMopWashing == null && settings.waterTemperature == null)));
@@ -217,7 +220,10 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
       </select><ChevronDown size={12}/></span>
     </div>);
   rows.forEach(([key, hint, Icon, group]) => {
-    const keys: TextKey[] = [key, hint];
+    const splitDetergent = key === 'autoAddDetergent' && settings?.moppingWithDetergent != null;
+    const label: TextKey = splitDetergent ? 'mopWashingWithDetergent' : key;
+    const detail: TextKey = splitDetergent ? 'mopWashingWithDetergentHint' : hint;
+    const keys: TextKey[] = [key, hint, label, detail];
     if (key === 'autoDry' && dryingTime != null) keys.push('dryingTime', 'dryingTimeHint');
     if (key === 'selfClean' && settings?.washFrequency) keys.push('washFrequency', 'washFrequencyReadOnly');
     if (key === 'smartMopWashing' && temperature != null) keys.push('waterTemperature', 'waterTemperatureHint');
@@ -226,8 +232,8 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
     add(group, key, keys, <>
         <div className="robot-setting-row">
           <span className="small-icon"><Icon size={17}/></span>
-          <div><strong>{t(key)}</strong><small>{t(hint)}</small></div>
-          <button type="button" className="settings-switch" role="switch" aria-label={t(key)} aria-checked={settings?.[key] === true}
+          <div><strong>{t(label)}</strong><small>{t(detail)}</small></div>
+          <button type="button" className="settings-switch" role="switch" aria-label={t(label)} aria-checked={settings?.[key] === true}
             disabled={disabled || key !== 'childLock' && !idle || key === 'autoMountMop' && mountingLocked} onClick={() => void save({ kind: key, value: settings?.[key] !== true })}>
             <span/>
           </button>
