@@ -181,7 +181,11 @@ pub(super) async fn prepare(
             } else if setting.property() == dreame_model::codec::dnd::DND_TASK {
                 let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected DND task write") };
                 let expected = crate::device_settings::dnd_task_json(value).ok_or_else(|| anyhow::anyhow!("invalid DND task write"))?;
-                (command, Verify::DndTask(expected))
+                let task_id = match setting {
+                    crate::device_settings::DeviceSetting::DndTaskEdit { value } => i64::from(value.id),
+                    _ => expected[0]["id"].as_i64().ok_or_else(|| anyhow::anyhow!("missing DND task identity"))?,
+                };
+                (command, Verify::DndTask(expected, task_id))
             } else if [dreame_model::codec::dnd::DND_START, dreame_model::codec::dnd::DND_END].contains(&setting.property()) {
                 let Command::SetProperty { id, value } = &command else { anyhow::bail!("expected DND clock write") };
                 let verify = Verify::Clock(*id, dreame_model::codec::HhMm::decode(value)?);

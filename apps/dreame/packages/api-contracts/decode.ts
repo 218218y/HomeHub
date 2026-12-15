@@ -164,7 +164,11 @@ const optionalNullNumber = maybeNull(number);
 // Keep explicitly nullable fields as null, but normalize absent Option fields
 // whose domain type is non-nullable. Non-null malformed values always fail.
 const clockTime = checked(string, isClockTime);
-const settings = shape({ dndSchedule: maybeNull(shape({ source: choice('legacy', 'task'), enabled: boolean, start: clockTime, end: clockTime })), offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
+const dndTask = shape({ id: checked(positiveInteger, id => id <= 0xffffffff), enabled: boolean,
+  start: clockTime, end: clockTime, weekdays: checked(integer, n => n >= 1 && n <= 127) });
+const dndTaskList = shape({ revision: checked(string, value => /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)),
+  tasks: checked(unique(list(dndTask), task => task.id), tasks => tasks.length > 0 && tasks.length <= 128) });
+const settings = shape({ dndTaskList: maybeNull(dndTaskList), dndSchedule: maybeNull(shape({ source: choice('legacy', 'task'), enabled: boolean, start: clockTime, end: clockTime })), offPeakCharging: maybeNull(shape({ enabled: boolean, start: clockTime, end: clockTime })), volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
   dndDisableResumeCleaning: maybeNull(boolean), dndDisableAutoEmpty: maybeNull(boolean), dndReduceVolume: maybeNull(boolean),
   resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean),
   autoDry: maybeNull(boolean), mopExtend: maybeNull(boolean), sideReach: maybeNull(boolean),

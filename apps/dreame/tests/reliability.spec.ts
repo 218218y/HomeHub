@@ -2045,6 +2045,50 @@ test('daily DND task saves a complete window without leaking its source field', 
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskWindow', value: { enabled: true, start: '23:30', end: '06:15' } } }]);
 });
 
+test('existing quiet windows edit only the selected task and carry the current list revision', async ({ page }) => {
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const tasks = [{ id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 },
+    { id: 2, enabled: false, start: '14:00', end: '16:00', weekdays: 127 }];
+  await mockBridge(page, { deviceSettings: { dndTaskList: { revision, tasks } } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const first = page.getByRole('group', { name: 'Quiet window 1', exact: true });
+  const second = page.getByRole('group', { name: 'Quiet window 2', exact: true });
+  await expect(first.getByText('Existing weekdays are preserved')).toBeVisible();
+  await expect(second.getByText('Every day')).toBeVisible();
+  await second.getByRole('switch', { name: 'Enable quiet hours' }).click();
+  await second.getByLabel('Quiet hours start', { exact: true }).fill('13:30');
+  await expect(first.getByRole('button', { name: 'Save quiet hours' })).toBeDisabled();
+  expect(sent).toEqual([]);
+  await second.getByRole('button', { name: 'Save quiet hours' }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskEdit', value: {
+    id: 2, revision, window: { enabled: true, start: '13:30', end: '16:00' } } } }]);
+});
+
+test('a changed quiet-window list resets stale drafts and coordination locks the editor', async ({ page }) => {
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const task = { id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 };
+  await mockBridge(page, { deviceSettings: { dndTaskList: { revision, tasks: [task] } } });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const group = page.getByRole('group', { name: 'Quiet window 1', exact: true });
+  await group.getByLabel('Quiet hours start', { exact: true }).fill('23:30');
+  await expect(group.getByRole('button', { name: 'Save quiet hours' })).toBeEnabled();
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
+    ...emptySnapshot, device, connection: 'online', phase: 'docked', exclusionBusy: true,
+    deviceSettings: { dndTaskList: { revision: '12345678-1234-5678-9abc-123456789abd', tasks: [{ ...task, start: '21:30' }] } },
+  });
+  await expect(group.getByLabel('Quiet hours start', { exact: true })).toHaveValue('21:30');
+  await expect(group.getByLabel('Quiet hours start', { exact: true })).toBeDisabled();
+  await expect(group.getByRole('button', { name: 'Save quiet hours' })).toBeDisabled();
+});
+
 test('legacy DND saves one field explicitly and rejects an equal active interval', async ({ page }) => {
   await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' } } });
   const sent: unknown[] = [];

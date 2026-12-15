@@ -34,28 +34,37 @@ const switches = [
   ['dndReduceVolume', 'dndReduceVolumeHint', Volume2],
 ] as const;
 
-function DailySchedule({ current, disabled, t, save, dnd = false }: {
-  current: ChargingWindow; disabled: boolean; dnd?: boolean; t: (key: TextKey) => string;
+function DailySchedule({ current, disabled, t, save, dnd = false, task }: {
+  current: ChargingWindow; disabled: boolean; dnd?: boolean;
+  task?: { id: number; weekdays: number; revision: string }; t: (key: TextKey) => string;
   save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
 }) {
-  const [draft, setDraft] = useState(current);
+  const [draft, setDraft] = useState<ChargingWindow>({ enabled: current.enabled, start: current.start, end: current.end });
+  const quiet = dnd || task != null;
   const dirty = draft.enabled !== current.enabled || draft.start !== current.start || draft.end !== current.end;
   const valid = isClockTime(draft.start) && isClockTime(draft.end) && (!draft.enabled || draft.start !== draft.end);
-  return <div className="robot-setting-row charging-row">
+  function submit() {
+    if (!dirty || !valid || disabled) return;
+    if (task) void save({ kind: 'dndTaskEdit', value: { id: task.id, revision: task.revision, window: draft } });
+    else void save({ kind: quiet ? 'dndTaskWindow' : 'offPeakCharging', value: draft });
+  }
+  return <div className="robot-setting-row charging-row" role={task ? 'group' : undefined}
+    aria-label={task ? `${t('dndExistingTask')} ${task.id}` : undefined}>
     <span className="small-icon"><Clock size={17}/></span>
-    <div><strong>{t(dnd ? 'dndSchedule' : 'offPeakCharging')}</strong><small>{t(dnd ? 'dndScheduleHint' : 'offPeakChargingHint')}</small></div>
-    <button type="button" role="switch" className="settings-switch" aria-label={t(dnd ? 'dndEnabled' : 'chargingEnabled')} aria-checked={draft.enabled}
+    <div>{task ? <><strong>{t('dndExistingTask')} <bdi>{task.id}</bdi></strong><small>{t(task.weekdays === 127 ? 'dndTaskDaily' : 'dndTaskRepeatPreserved')}</small></>
+      : <><strong>{t(quiet ? 'dndSchedule' : 'offPeakCharging')}</strong><small>{t(quiet ? 'dndScheduleHint' : 'offPeakChargingHint')}</small></>}</div>
+    <button type="button" role="switch" className="settings-switch" aria-label={t(quiet ? 'dndEnabled' : 'chargingEnabled')} aria-checked={draft.enabled}
       disabled={disabled} onClick={() => setDraft(value => ({ ...value, enabled: !value.enabled }))}><span/></button>
     <div className="charging-controls">
-      <label>{t(dnd ? 'dndStart' : 'chargingStart')}<input type="time" dir="ltr" value={draft.start} disabled={disabled}
+      <label>{t(quiet ? 'dndStart' : 'chargingStart')}<input type="time" dir="ltr" value={draft.start} disabled={disabled}
         onChange={event => setDraft(value => ({ ...value, start: event.target.value }))}/></label>
-      <label>{t(dnd ? 'dndEnd' : 'chargingEnd')}<input type="time" dir="ltr" value={draft.end} disabled={disabled}
+      <label>{t(quiet ? 'dndEnd' : 'chargingEnd')}<input type="time" dir="ltr" value={draft.end} disabled={disabled}
         onChange={event => setDraft(value => ({ ...value, end: event.target.value }))}/></label>
       <button type="button" className="secondary-button" disabled={disabled || !dirty || !valid}
-        onClick={() => { if (dirty && valid && !disabled) void save({ kind: dnd ? 'dndTaskWindow' : 'offPeakCharging', value: { enabled: draft.enabled, start: draft.start, end: draft.end } }); }}>{t(dnd ? 'saveDndSchedule' : 'saveChargingSchedule')}</button>
+        onClick={submit}>{t(quiet ? 'saveDndSchedule' : 'saveChargingSchedule')}</button>
       {dirty && <small>{t('chargingUnsaved')}</small>}
       {!valid && <small role="status">{t('chargingInvalid')}</small>}
-      {valid && draft.enabled && draft.start > draft.end && <small>{t(dnd ? 'dndOvernight' : 'chargingOvernight')}</small>}
+      {valid && draft.enabled && draft.start > draft.end && <small>{t(quiet ? 'dndOvernight' : 'chargingOvernight')}</small>}
     </div>
   </div>;
 }
@@ -109,7 +118,8 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   const swing = settings?.mopExtend == null && settings?.mopExtendFrequency == null ? settings?.mopPadSwing : undefined;
   const secondCleaningRows = (['autoRecleaning', 'autoRewashing'] as const).filter(key => settings?.[key] != null);
   const charging = settings?.offPeakCharging;
-  const dnd = settings?.dndSchedule;
+  const dndList = settings?.dndTaskList;
+  const dnd = dndList == null ? settings?.dndSchedule : undefined;
   const volume = volumeDraft ?? settings?.volume;
   const dirtyVolume = volumeDraft != null && volumeDraft !== settings?.volume;
   useEffect(() => {
@@ -117,7 +127,7 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
   }, [volumeDraft, settings?.volume]);
   return <section className="panel detail robot-settings">
     <div className="robot-settings-title"><span className="small-icon"><Settings2 size={18}/></span><h2>{t('robotSettings')}</h2></div>
-    {dnd == null && charging == null && volume == null && swing == null && frequency == null && sensitivity == null && strategy == null && rows.length === 0 && secondCleaningRows.length === 0 && <p>{t('noSettings')}</p>}
+    {dnd == null && dndList == null && charging == null && volume == null && swing == null && frequency == null && sensitivity == null && strategy == null && rows.length === 0 && secondCleaningRows.length === 0 && <p>{t('noSettings')}</p>}
     {volume != null && <div className="robot-setting-row volume-row">
       <span className="small-icon"><Volume2 size={17}/></span>
       <label htmlFor="robot-volume"><strong>{t('volume')}</strong><small>{t('volumeHint')}</small></label>
@@ -136,6 +146,11 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
     {dnd != null && (dnd.source === 'task'
       ? <DailySchedule key={`dnd/${dnd.enabled}/${dnd.start}/${dnd.end}`} current={dnd} dnd disabled={disabled || !idle} t={t} save={save}/>
       : <LegacyDnd key="dnd-legacy" current={dnd} disabled={disabled || !idle} t={t} save={save}/>)}
+    {dndList != null && <>
+      <h3>{t('dndSchedule')}</h3><p className="info-copy">{t('dndTaskListHint')}</p>
+      {dndList.tasks.map(task => <DailySchedule key={`${dndList.revision}/${task.id}/${task.enabled}/${task.start}/${task.end}`} current={task} task={{ id: task.id, weekdays: task.weekdays, revision: dndList.revision }}
+        disabled={disabled || !idle} t={t} save={save}/>)}
+    </>}
     {strategy != null && <div className="robot-setting-row">
       <span className="small-icon"><SlidersHorizontal size={17}/></span>
       <label htmlFor="carpet-strategy"><strong>{t('carpetStrategy')}</strong><small>{t('carpetStrategyHint')}</small></label>
@@ -227,6 +242,6 @@ export function RobotSettings({ settings, disabled, idle, savedMapReady, t, save
       </select><ChevronDown size={12}/></span>
     </div>)}
     {secondCleaningRows.length > 0 && !savedMapReady && <p className="info-copy">{t('secondCleaningMapRequired')}</p>}
-    {!idle && (dnd != null || charging != null || temperature != null || washLevel != null || frequency != null || swing != null || sensitivity != null || strategy != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
+    {!idle && (dnd != null || dndList != null || charging != null || temperature != null || washLevel != null || frequency != null || swing != null || sensitivity != null || strategy != null || secondCleaningRows.length > 0 || rows.some(([key]) => key !== 'childLock')) && <p className="info-copy">{t('settingsWhenIdle')}</p>}
   </section>;
 }

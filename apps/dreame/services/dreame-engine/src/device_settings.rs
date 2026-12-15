@@ -12,6 +12,7 @@ pub enum DeviceSetting {
     Volume { value: u8 },
     OffPeakCharging { value: ChargingWindow },
     DndTaskWindow { value: ChargingWindow },
+    DndTaskEdit { value: DndTaskEdit },
     DndEnabled { value: bool },
     DndDisableResumeCleaning { value: bool },
     DndDisableAutoEmpty { value: bool },
@@ -128,7 +129,7 @@ fn daily_task(status: &Status) -> Option<(ChargingWindow, Value)> {
     let window = match tasks.as_slice() {
         // Upstream initializes an empty list with one daily task (id 1).
         [] => ChargingWindow { enabled: false, start: HhMm::new(22, 0).ok()?, end: HhMm::new(8, 0).ok()? },
-        [task] if task.weekdays == 127 => ChargingWindow { enabled: task.enabled, start: task.start, end: task.end },
+        [task] if task.weekdays == 127 && (1..=i64::from(u32::MAX)).contains(&task.id) => ChargingWindow { enabled: task.enabled, start: task.start, end: task.end },
         _ => return None,
     };
     Some((window, list))
@@ -179,6 +180,56 @@ impl DndChange {
         anyhow::ensure!(!current.enabled || current.start != current.end, "DND window must not be empty");
         Ok(Command::write(self.property(), value))
     }
+}
+
+// Existing multi-window/weekly schedules can be edited by stable task ID.
+// Do not infer the weekday bit order or create extra tasks without evidence.
+// The revision covers the full raw list, including unknown firmware fields.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DndTaskEdit {
+    pub id: u32,
+    pub revision: uuid::Uuid,
+    pub window: ChargingWindow,
+}
+
+fn editable_dnd_list(status: &Status) -> Option<(Value, Vec<dreame_model::codec::dnd::DndTask>)> {
+    let raw = status.raw.get(&DND_TASK)?;
+    let list = dnd_task_json(raw)?;
+    let tasks = decode_tasks(raw).ok()?;
+    let mut ids = std::collections::HashSet::new();
+    if tasks.is_empty() || tasks.len() > 128 || tasks.iter().any(|task|
+        !(1..=i64::from(u32::MAX)).contains(&task.id) || !(1..=127).contains(&task.weekdays)
+        || !ids.insert(task.id)) {
+        return None;
+    }
+    Some((list, tasks))
+}
+
+fn dnd_list_revision(list: &Value) -> uuid::Uuid {
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, list.to_string().as_bytes())
+}
+
+fn dnd_task_list(status: &Status) -> Option<Value> {
+    // Keep the existing daily editor for empty/single daily lists.
+    if daily_task(status).is_some() { return None; }
+    let (list, tasks) = editable_dnd_list(status)?;
+    Some(json!({"revision": dnd_list_revision(&list), "tasks": tasks.iter().map(|task|
+        json!({"id":task.id,"enabled":task.enabled,"start":task.start,"end":task.end,"weekdays":task.weekdays})
+    ).collect::<Vec<_>>() }))
+}
+
+fn edit_dnd_task(edit: DndTaskEdit, status: &Status) -> anyhow::Result<Command> {
+    anyhow::ensure!(!edit.window.enabled || edit.window.start != edit.window.end, "DND window must not be empty");
+    let (mut list, _) = editable_dnd_list(status).ok_or_else(|| anyhow::anyhow!("DND task list unavailable"))?;
+    anyhow::ensure!(dnd_list_revision(&list) == edit.revision, "DND task list changed; refresh first");
+    let task = list.as_array_mut().and_then(|tasks| tasks.iter_mut().find(|task|
+        task.get("id").and_then(Value::as_i64) == Some(i64::from(edit.id))))
+        .and_then(Value::as_object_mut).ok_or_else(|| anyhow::anyhow!("DND task unavailable"))?;
+    task.insert("en".into(), json!(edit.window.enabled));
+    task.insert("st".into(), json!(edit.window.start));
+    task.insert("et".into(), json!(edit.window.end));
+    Ok(Command::write(DND_TASK, RawValue::Str(serde_json::to_string(&list)?)))
 }
 
 fn dnd_task_command(window: ChargingWindow, status: &Status) -> anyhow::Result<Command> {
@@ -581,6 +632,7 @@ enum SettingTarget {
     Property(Setting),
     OffPeakCharging(ChargingWindow),
     DndTaskWindow(ChargingWindow),
+    DndTaskEdit(DndTaskEdit),
     DndLegacy(DndChange),
     DirectSwitch(PropId, bool),
     WaterTemperature(WaterTemperature),
@@ -630,6 +682,7 @@ impl DeviceSetting {
             Self::Volume { value } => Property(Setting::Volume(value)),
             Self::OffPeakCharging { value } => SettingTarget::OffPeakCharging(value),
             Self::DndTaskWindow { value } => SettingTarget::DndTaskWindow(value),
+            Self::DndTaskEdit { value } => SettingTarget::DndTaskEdit(value),
             Self::DndEnabled { value } => SettingTarget::DndLegacy(DndChange::Enabled(value)),
             Self::DndDisableResumeCleaning { value } => SettingTarget::DirectSwitch(DND_DISABLE_RESUME, value),
             Self::DndDisableAutoEmpty { value } => SettingTarget::DirectSwitch(DND_DISABLE_EMPTY, value),
@@ -710,7 +763,7 @@ impl DeviceSetting {
                     .ok_or_else(|| anyhow::anyhow!("second cleaning setting unavailable"))?;
                 Some((key, code))
             }
-            SettingTarget::Property(_) | SettingTarget::OffPeakCharging(_) | SettingTarget::DndTaskWindow(_) | SettingTarget::DndLegacy(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_)
+            SettingTarget::Property(_) | SettingTarget::OffPeakCharging(_) | SettingTarget::DndTaskWindow(_) | SettingTarget::DndTaskEdit(_) | SettingTarget::DndLegacy(_) | SettingTarget::DirectSwitch(..) | SettingTarget::CarpetStrategy(_)
             | SettingTarget::WaterTemperature(_) | SettingTarget::MopWashLevel(_) => None,
         })
     }
@@ -723,7 +776,7 @@ impl DeviceSetting {
         match self.target() {
             SettingTarget::Property(setting) => setting.properties()[0],
             SettingTarget::OffPeakCharging(_) => OFF_PEAK_CHARGING,
-            SettingTarget::DndTaskWindow(_) => DND_TASK,
+            SettingTarget::DndTaskWindow(_) | SettingTarget::DndTaskEdit(_) => DND_TASK,
             SettingTarget::DndLegacy(change) => change.property(),
             SettingTarget::DirectSwitch(id, _) => id,
             SettingTarget::CarpetStrategy(_) => CARPET_CLEANING,
@@ -737,7 +790,7 @@ impl DeviceSetting {
 
     pub fn read_properties(&self) -> Vec<PropId> {
         match self {
-            Self::DndTaskWindow { .. } => vec![DND_TASK],
+            Self::DndTaskWindow { .. } | Self::DndTaskEdit { .. } => vec![DND_TASK],
             Self::DndEnabled { .. } | Self::DndStart { .. } | Self::DndEnd { .. } => DND_WINDOW_PROPERTIES.to_vec(),
             Self::DndDisableResumeCleaning { .. } | Self::DndDisableAutoEmpty { .. } | Self::DndReduceVolume { .. } =>
                 [DND_WINDOW_PROPERTIES, &[self.property()]].concat(),
@@ -758,7 +811,7 @@ impl DeviceSetting {
     }
 
     pub fn refresh_properties(&self) -> Vec<PropId> {
-        if matches!(self, Self::DndTaskWindow { .. } | Self::DndEnabled { .. } | Self::DndStart { .. } | Self::DndEnd { .. }) {
+        if matches!(self, Self::DndTaskWindow { .. } | Self::DndTaskEdit { .. } | Self::DndEnabled { .. } | Self::DndStart { .. } | Self::DndEnd { .. }) {
             return DND_SETTINGS.to_vec();
         }
         if matches!(self, Self::SmartMopWashing { .. }) {
@@ -803,6 +856,7 @@ impl DeviceSetting {
         }
         let upstream = match self.target() {
             SettingTarget::DndTaskWindow(window) => return dnd_task_command(window, status),
+            SettingTarget::DndTaskEdit(edit) => return edit_dnd_task(edit, status),
             SettingTarget::DndLegacy(change) => return change.command(status),
             SettingTarget::OffPeakCharging(window) => {
                 let expected = window.write(status)?;
@@ -864,6 +918,9 @@ impl DeviceSetting {
 /// the robot remains online. Preflight independently requires fresh values.
 pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -> bool) {
     let Some(fields) = settings.as_object_mut() else { return; };
+    if is_stale(DND_TASK) && fields.contains_key("dndTaskList") {
+        fields.insert("dndTaskList".into(), Value::Null);
+    }
     let valid_window = match fields.get("dndSchedule").and_then(|value| value.get("source")).and_then(Value::as_str) {
         Some("task") => !is_stale(DND_TASK),
         Some("legacy") => [DND_ENABLED, DND_START, DND_END].into_iter().all(|id| !is_stale(id)),
@@ -915,6 +972,7 @@ fn values(status: &Status) -> Value {
         "volume": status.volume.filter(|n| (0..=100).contains(n)),
         "offPeakCharging": off_peak_charging(status).map(ChargingWindow::from_report),
         "dndSchedule": dnd_schedule(status),
+        "dndTaskList": dnd_task_list(status),
         "dndDisableResumeCleaning": dnd_policy(status, DND_DISABLE_RESUME),
         "dndDisableAutoEmpty": dnd_policy(status, DND_DISABLE_EMPTY),
         "dndReduceVolume": dnd_policy(status, DND_REDUCE_VOLUME),
@@ -1039,6 +1097,35 @@ mod tests {
                 } else { assert_eq!(output[0]["id"], json!(1)); }
             }
         }
+    }
+
+    #[test]
+    fn existing_dnd_list_edits_one_task_with_revision_and_preserves_other_data() {
+        let mut status = Status::default();
+        let original = json!([{"id":1,"en":true,"st":"22:00","et":"08:00","wk":31,"ss":0,"vendor":1},
+            {"id":2,"en":false,"st":"14:00","et":"16:00","wk":127,"ss":3,"vendor":{"x":2}}]);
+        status.update(DND_TASK, &RawValue::Str(original.to_string()));
+        let projection = values(&status)["dndTaskList"].clone();
+        assert_eq!(projection["tasks"][0]["weekdays"], json!(31));
+        assert!(projection["tasks"][0].get("vendor").is_none());
+        let request: DeviceSetting = serde_json::from_value(json!({"kind":"dndTaskEdit","value":{
+            "id":2,"revision":projection["revision"],"window":{"enabled":true,"start":"13:30","end":"16:00"}}})).unwrap();
+        let Command::SetProperty { id, value } = request.command(&status).unwrap() else { panic!("expected write") };
+        assert_eq!(id, DND_TASK);
+        let mut expected = original.clone();
+        expected[1]["en"] = json!(true);
+        expected[1]["st"] = json!("13:30");
+        assert_eq!(dnd_task_json(&value), Some(expected));
+        let mut changed = original.clone();
+        changed[0]["vendor"] = json!(2);
+        status.update(DND_TASK, &RawValue::Str(changed.to_string()));
+        assert!(request.command(&status).is_err());
+        changed[1]["id"] = json!(1);
+        status.update(DND_TASK, &RawValue::Str(changed.to_string()));
+        assert!(values(&status)["dndTaskList"].is_null());
+        let mut settings = json!({"dndTaskList":projection});
+        retain_fresh_dnd(&mut settings, |id| id == DND_TASK);
+        assert!(settings["dndTaskList"].is_null());
     }
 
     #[test]

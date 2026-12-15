@@ -10,6 +10,7 @@ use dreame_model::Status;
 use dreame_model::codec::consumables::{Consumable, ConsumableLife};
 use dreame_model::enums::SelfWashBaseStatus;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 pub(super) enum Verify {
@@ -18,7 +19,7 @@ pub(super) enum Verify {
     Property(PropId, RawValue),
     OffPeak(OffPeakCharging),
     Clock(PropId, HhMm),
-    DndTask(serde_json::Value),
+    DndTask(serde_json::Value, i64),
     Mode {
         expected: RawValue,
         genius: Option<i64>,
@@ -41,11 +42,19 @@ pub enum Check {
         manual: bool,
     },
     OffPeak { expected: OffPeakCharging },
+    OffPeakProof { digest: String },
     Clock { siid: u32, piid: u32, expected: HhMm },
     DndTask { expected: serde_json::Value },
+    DndTaskProof { digest: String },
     Route {
         key: String,
         expected: i64,
+    },
+    // A bounded proof of the entire expected store plus observed packed settings.
+    // Keep the old Route variant readable for journal compatibility.
+    RouteFull {
+        digest: String,
+        fields: [Option<i64>; 3],
     },
     Map {
         id: i64,
@@ -60,14 +69,13 @@ impl Verify {
             Self::Mode {
                 expected, genius, ..
             } => (MODE, expected, *genius == Some(0)),
-            Self::OffPeak(expected) => return Some(Check::OffPeak { expected: expected.clone() }),
+            Self::OffPeak(expected) => return Some(Check::OffPeakProof { digest: json_proof(&serde_json::json!(expected)) }),
             Self::Clock(id, expected) => return Some(Check::Clock { siid: id.siid, piid: id.piid, expected: *expected }),
-            Self::DndTask(expected) => return Some(Check::DndTask { expected: expected.clone() }),
-            Self::Route(key, code, _) => {
-                return Some(Check::Route {
-                    key: (*key).into(),
-                    expected: *code,
-                });
+            Self::DndTask(expected, _) => return Some(Check::DndTaskProof { digest: json_proof(expected) }),
+            Self::Route(key, code, before) => {
+                let mut expected = before.settings.as_ref()?.clone();
+                expected.values.insert((*key).to_string(), *code);
+                return Some(Check::RouteFull { digest: route_proof(&expected), fields: route_fields(before) });
             }
             Self::MapEdit(id, edit) => {
                 return edit
@@ -112,13 +120,22 @@ impl Check {
             }
             Self::DndTask { expected } => fresh(robot, &[DND_TASK]).await?.raw.get(&DND_TASK)
                 .and_then(dnd_task_json).map(|actual| actual == *expected),
+            Self::DndTaskProof { digest } => fresh(robot, &[DND_TASK]).await?.raw.get(&DND_TASK)
+                .and_then(dnd_task_json).map(|actual| json_proof(&actual) == *digest),
             Self::OffPeak { expected } => off_peak_charging(&fresh(robot, &[OFF_PEAK_CHARGING]).await?)
                 .map(|observed| observed == *expected),
+            Self::OffPeakProof { digest } => off_peak_charging(&fresh(robot, &[OFF_PEAK_CHARGING]).await?)
+                .map(|observed| json_proof(&serde_json::json!(observed)) == *digest),
             Self::Route { key, expected } => fresh(robot, &[ROUTE])
                 .await?
                 .settings
                 .and_then(|settings| settings.get(key))
-                .map(|value| value == *expected),
+                // Legacy journals cannot prove preservation of other settings.
+                .and_then(|value| (value != *expected).then_some(false)),
+            Self::RouteFull { digest, fields } => {
+                let status = fresh(robot, &[ROUTE, MODE, WATER, WETNESS]).await?;
+                route_receipt_matches(digest, fields, &status)
+            }
             Self::Map { id, expected } => expected.observe(robot, *id).await?,
         })
     }
@@ -142,9 +159,9 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             .is_some_and(|actual| numeric_property_matches(actual, &value)),
         Verify::Clock(id, expected) => fresh(robot, &[id]).await?.raw.get(&id)
             .and_then(|raw| HhMm::decode(raw).ok()).is_some_and(|actual| actual == expected),
-        Verify::DndTask(expected) => {
+        Verify::DndTask(expected, task_id) => {
             let status = fresh(robot, &[DND_TASK]).await?;
-            return Ok(dnd_task_verification(&expected, &status));
+            return Ok(dnd_task_verification(&expected, task_id, &status));
         }
         Verify::OffPeak(expected) => {
             let status = fresh(robot, &[OFF_PEAK_CHARGING]).await?;
@@ -203,12 +220,12 @@ fn numeric_property_matches(actual: &RawValue, expected: &RawValue) -> bool {
     actual.as_i64().zip(expected.as_i64()).is_some_and(|(a, b)| a == b)
 }
 
-fn dnd_task_verification(expected: &serde_json::Value, status: &Status) -> Verification {
+fn dnd_task_verification(expected: &serde_json::Value, task_id: i64, status: &Status) -> Verification {
     let Some(actual) = status.raw.get(&DND_TASK).and_then(dnd_task_json) else { return Verification::Incomplete; };
     if actual == *expected { return Verification::Passed; }
-    // A write changes only one daily task. If its requested fields match but
-    // any other part of the list differs, report the side effect distinctly.
-    let expected_task = &expected[0];
+    // Compare the actual edited task, not necessarily the first task.
+    let Some(expected_task) = expected.as_array().and_then(|list| list.iter().find(|task|
+        task.get("id").and_then(serde_json::Value::as_i64) == Some(task_id))) else { return Verification::Incomplete; };
     let same_task = actual.as_array().is_some_and(|list| list.iter().any(|task|
         ["id", "en", "st", "et"].iter().all(|key| task.get(*key) == expected_task.get(*key))));
     if same_task { Verification::OtherSettingsChanged } else { Verification::Incomplete }
@@ -223,6 +240,42 @@ fn off_peak_verification(expected: &OffPeakCharging, status: &Status) -> Verific
     } else {
         Verification::Passed
     }
+}
+
+fn route_fields(status: &Status) -> [Option<i64>; 3] {
+    [MODE, WATER, WETNESS].map(|id| status.raw.get(&id).and_then(RawValue::as_i64))
+}
+
+// Canonicalize object keys recursively, preserving list order. The proof
+// must not depend on firmware JSON formatting or map insertion order.
+fn canonical_json(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let sorted: std::collections::BTreeMap<_, _> = map.iter()
+                .map(|(key, value)| (key.clone(), canonical_json(value))).collect();
+            Value::Object(sorted.into_iter().collect())
+        }
+        Value::Array(list) => Value::Array(list.iter().map(canonical_json).collect()),
+        _ => value.clone(),
+    }
+}
+
+fn json_proof(value: &serde_json::Value) -> String {
+    format!("{:x}", Sha256::digest(canonical_json(value).to_string().as_bytes()))
+}
+
+fn route_proof(settings: &dreame_model::codec::auto_switch::AutoSwitchSettings) -> String {
+    json_proof(&serde_json::json!({"values":settings.values,"other":settings.other}))
+}
+
+fn route_receipt_matches(digest: &str, fields: &[Option<i64>; 3], status: &Status) -> Option<bool> {
+    let actual = status.settings.as_ref()?;
+    let observed = route_fields(status);
+    if fields.iter().zip(observed).any(|(before, after)| before.is_some() && after.is_none()) {
+        return None;
+    }
+    Some(route_proof(actual) == digest && *fields == observed)
 }
 
 fn route_verification(key: &str, code: i64, before: &Status, after: &Status) -> Verification {
@@ -248,6 +301,7 @@ fn route_verification(key: &str, code: i64, before: &Status, after: &Status) -> 
                 .get(key)
                 .is_some_and(|after| after != *before)
         })
+        || expected.other.iter().any(|(key, value)| after_settings.other.get(key).is_some_and(|actual| actual != value))
     {
         Verification::OtherSettingsChanged
     } else if &expected == after_settings && fields.iter().all(|(before, after)| before == after) {
@@ -272,20 +326,71 @@ mod tests {
         let saved = serde_json::to_value(Verify::Clock(id, clock).check().unwrap()).unwrap();
         assert!(matches!(serde_json::from_value::<Check>(saved).unwrap(), Check::Clock { siid: 5, piid: 2, expected } if expected == clock));
         let expected = json!([{"id":1,"en":true,"st":"23:30","et":"06:15","wk":127,"ss":0,"vendor":2}]);
-        let saved = serde_json::to_value(Verify::DndTask(expected.clone()).check().unwrap()).unwrap();
-        assert!(matches!(serde_json::from_value::<Check>(saved).unwrap(), Check::DndTask { expected: actual } if actual == expected));
+        let saved = serde_json::to_value(Verify::DndTask(expected.clone(), 1).check().unwrap()).unwrap();
+        assert!(matches!(serde_json::from_value::<Check>(saved).unwrap(), Check::DndTaskProof { digest } if digest == json_proof(&expected)));
+        // Existing receipts remain readable after upgrading.
+        assert!(matches!(serde_json::from_value::<Check>(json!({"kind":"dndTask","expected":expected})).unwrap(), Check::DndTask { .. }));
         assert_eq!(dnd_task_json(&RawValue::Str(expected.to_string())), Some(expected.clone()));
         let mut changed = expected.clone();
         changed[0]["vendor"] = json!(3);
         let mut status = Status::default();
-        assert_eq!(dnd_task_verification(&expected, &status), Verification::Incomplete);
+        assert_eq!(dnd_task_verification(&expected, 1, &status), Verification::Incomplete);
         status.update(DND_TASK, &RawValue::Str(expected.to_string()));
-        assert_eq!(dnd_task_verification(&expected, &status), Verification::Passed);
+        assert_eq!(dnd_task_verification(&expected, 1, &status), Verification::Passed);
         status.update(DND_TASK, &RawValue::Str(changed.to_string()));
-        assert_eq!(dnd_task_verification(&expected, &status), Verification::OtherSettingsChanged);
+        assert_eq!(dnd_task_verification(&expected, 1, &status), Verification::OtherSettingsChanged);
         changed[0]["en"] = json!(false);
         status.update(DND_TASK, &RawValue::Str(changed.to_string()));
-        assert_eq!(dnd_task_verification(&expected, &status), Verification::Incomplete);
+        assert_eq!(dnd_task_verification(&expected, 1, &status), Verification::Incomplete);
+    }
+
+    #[test]
+    fn durable_route_receipt_verifies_full_store_and_packed_fields() {
+        let mut before = Status::default();
+        before.update(MODE, &RawValue::Int(0x020a00));
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":0},{"k":"CleanRoute","v":4},{"k":"Vendor","v":"x"}]"#.into()));
+        let check = Verify::Route("AutoDry", 1, before.clone()).check().unwrap();
+        let Check::RouteFull { digest, fields } = serde_json::from_value::<Check>(serde_json::to_value(check).unwrap()).unwrap() else { panic!("full receipt") };
+        let mut after = before.clone();
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"CleanRoute","v":4},{"k":"Vendor","v":"x"}]"#.into()));
+        assert_eq!(route_receipt_matches(&digest, &fields, &after), Some(true));
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"CleanRoute","v":1},{"k":"Vendor","v":"x"}]"#.into()));
+        assert_eq!(route_receipt_matches(&digest, &fields, &after), Some(false));
+        assert_eq!(route_receipt_matches(&digest, &fields, &Status::default()), None);
+    }
+
+    #[test]
+    fn full_setting_proofs_remain_bounded_even_for_large_firmware_payloads() {
+        let mut status = Status::default();
+        let values = (0..200).map(|i| json!({"k":format!("Vendor{i}"),"v":i})).collect::<Vec<_>>();
+        status.update(ROUTE, &RawValue::Str(json!(values).to_string()));
+        let check = Verify::Route("Vendor1", 0, status).check().unwrap();
+        assert!(serde_json::to_vec(&check).unwrap().len() < 200);
+        let tasks = json!((1..=128).map(|id| json!({"id":id,"en":true,"st":"22:00","et":"08:00","wk":127,"vendor":"extra"})).collect::<Vec<_>>());
+        let check = Verify::DndTask(tasks, 1).check().unwrap();
+        assert!(serde_json::to_vec(&check).unwrap().len() < 200);
+        let large_window = OffPeakCharging::decode(&RawValue::Str(json!({"enable":true,"startTime":"22:00","endTime":"08:00","vendor":"x".repeat(8192)}).to_string())).unwrap();
+        let check = Verify::OffPeak(large_window).check().unwrap();
+        assert!(serde_json::to_vec(&check).unwrap().len() < 200);
+        assert_eq!(json_proof(&json!({"b":2,"a":{"y":2,"x":1}})), json_proof(&json!({"a":{"x":1,"y":2},"b":2})));
+        assert_ne!(json_proof(&json!([1,2])), json_proof(&json!([2,1])));
+        assert!(matches!(serde_json::from_value::<Check>(json!({"kind":"route","key":"AutoDry","expected":1})).unwrap(), Check::Route { .. }));
+    }
+
+    #[test]
+    fn multi_dnd_verification_checks_the_edited_task_not_the_first() {
+        let expected = json!([{"id":1,"en":true,"st":"22:00","et":"08:00","wk":31},
+            {"id":2,"en":true,"st":"13:00","et":"15:00","wk":127}]);
+        let mut changed = expected.clone();
+        changed[1]["st"] = json!("14:00");
+        let mut status = Status::default();
+        status.update(DND_TASK, &RawValue::Str(changed.to_string()));
+        assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::Incomplete);
+        changed = expected.clone(); changed[0]["wk"] = json!(127);
+        status.update(DND_TASK, &RawValue::Str(changed.to_string()));
+        assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::OtherSettingsChanged);
+        status.update(DND_TASK, &RawValue::Str(expected.to_string()));
+        assert_eq!(dnd_task_verification(&expected, 2, &status), Verification::Passed);
     }
 
     #[test]
@@ -293,7 +398,8 @@ mod tests {
         let expected = OffPeakCharging::decode(&RawValue::Str(r#"{"enable":true,"startTime":"23:30","endTime":"06:15","vendor":2}"#.into())).unwrap();
         let check = Verify::OffPeak(expected.clone()).check().unwrap();
         let decoded: Check = serde_json::from_value(serde_json::to_value(check).unwrap()).unwrap();
-        assert!(matches!(decoded, Check::OffPeak { expected: value } if value == expected));
+        assert!(matches!(decoded, Check::OffPeakProof { digest } if digest == json_proof(&json!(expected))));
+        assert!(matches!(serde_json::from_value::<Check>(json!({"kind":"offPeak","expected":expected})).unwrap(), Check::OffPeak { .. }));
         assert_eq!(off_peak_verification(&expected, &Status::default()), Verification::Incomplete);
         for (raw, result) in [
             (r#"{"vendor":2,"endTime":"06:15","startTime":"23:30","enable":true}"#, Verification::Passed),

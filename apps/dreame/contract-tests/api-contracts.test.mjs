@@ -75,6 +75,18 @@ test('DND windows explicitly distinguish task-list and legacy firmware', () => {
   const good = { source: 'task', enabled: true, start: '23:30', end: '06:15' };
   rejects(d.decodeSnapshot, [{ ...good, source: 'other' }, { ...good, enabled: 1 }, { ...good, start: '24:00' }, { ...good, end: '8:00' }, {}].map(value => ({ ...snapshot, deviceSettings: { dndSchedule: value } })));
 });
+test('existing DND task lists require unique valid task identities and a revision', () => {
+  const revision = '12345678-1234-5678-9abc-123456789abc';
+  const task = { id: 2, enabled: false, start: '23:00', end: '07:00', weekdays: 31 };
+  const good = { revision, tasks: [task, { ...task, id: 3, weekdays: 127 }] };
+  assert.deepEqual(d.decodeSnapshot({ ...snapshot, deviceSettings: { dndTaskList: good } }).deviceSettings.dndTaskList, good);
+  assert.equal(d.decodeSnapshot(snapshot).deviceSettings.dndTaskList, undefined);
+  assert.equal(d.decodeSnapshot({ ...snapshot, deviceSettings: { dndTaskList: null } }).deviceSettings.dndTaskList, null);
+  rejects(d.decodeSnapshot, [{ ...good, revision: 'old' }, { ...good, tasks: [] }, { ...good, tasks: [task, task] },
+    ...[0, 128, -1, '31'].map(weekdays => ({ revision, tasks: [{ ...task, weekdays }] })),
+    { revision, tasks: [{ ...task, id: 0 }] }, { revision, tasks: [{ ...task, start: '24:00' }] }]
+    .map(value => ({ ...snapshot, deviceSettings: { dndTaskList: value } })));
+});
 test('charging windows are typed daily wall-clock values without exposing firmware fields', () => {
   assert.equal(d.decodeSnapshot(snapshot).deviceSettings.offPeakCharging, undefined);
   for (const value of [null, { enabled: false, start: '22:00', end: '08:00' }, { enabled: true, start: '00:00', end: '23:59' }]) {

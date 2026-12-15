@@ -225,6 +225,27 @@ mod tests {
     }
 
     #[test]
+    fn compact_setting_proofs_survive_real_journal_publication_and_reload() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = Journal::new(&dir);
+        for check in [Check::RouteFull { digest: "a".repeat(64), fields: [Some(0x020a00), Some(2), Some(16)] },
+            Check::DndTaskProof { digest: "b".repeat(64) }, Check::OffPeakProof { digest: "c".repeat(64) }] {
+            let id = Uuid::new_v4();
+            let mut entry = Entry { device_id: Uuid::new_v4(), kind: Some("setting".into()),
+                payload_proof: Some("d".repeat(64)), dispatched: Some(false), issued_at: 123, ..Entry::default() };
+            journal.reserve(id, &entry).unwrap();
+            let expected = serde_json::to_value(&check).unwrap();
+            entry.check = Some(check);
+            entry.dispatched = Some(true);
+            journal.finish(id, &entry).unwrap();
+            let reopened = Journal::new(&dir).get(id).unwrap().unwrap();
+            assert_eq!(serde_json::to_value(reopened.check.unwrap()).unwrap(), expected);
+            assert!(fs::metadata(journal.path(id)).unwrap().len() <= MAX_RECEIPT_BYTES as u64);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn receipt_updates_require_existing_identity_and_cannot_rewind_dispatch() {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let journal = Journal::new(&dir);

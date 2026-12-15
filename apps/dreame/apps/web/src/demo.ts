@@ -88,9 +88,25 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     }
     case 'suction': case 'route': case 'water': case 'wetness':
       return { ...next, [command.kind]: command.value };
-    case 'setting': return command.setting.kind === 'autoEmptyFrequency'
-      ? { ...next, autoEmptyFrequency: command.setting.value }
-      : { ...next, deviceSettings: { ...next.deviceSettings, [command.setting.kind]: command.setting.value } };
+    case 'setting': {
+      const setting = command.setting;
+      if (setting.kind === 'autoEmptyFrequency') return { ...next, autoEmptyFrequency: setting.value };
+      const current = next.deviceSettings?.dndSchedule;
+      if (setting.kind === 'dndTaskWindow') return { ...next, deviceSettings: { ...next.deviceSettings, dndSchedule: { source: 'task', ...setting.value } } };
+      if (setting.kind === 'dndEnabled' || setting.kind === 'dndStart' || setting.kind === 'dndEnd') {
+        if (current?.source !== 'legacy') return next;
+        const dndSchedule = setting.kind === 'dndEnabled' ? { ...current, enabled: setting.value }
+          : setting.kind === 'dndStart' ? { ...current, start: setting.value } : { ...current, end: setting.value };
+        return { ...next, deviceSettings: { ...next.deviceSettings, dndSchedule } };
+      }
+      if (setting.kind === 'dndTaskEdit') {
+        const list = next.deviceSettings?.dndTaskList;
+        if (!list || list.revision !== setting.value.revision || !list.tasks.some(task => task.id === setting.value.id)) return next;
+        return { ...next, deviceSettings: { ...next.deviceSettings, dndTaskList: { ...list,
+          tasks: list.tasks.map(task => task.id === setting.value.id ? { ...task, ...setting.value.window } : task) } } };
+      }
+      return { ...next, deviceSettings: { ...next.deviceSettings, [setting.kind]: setting.value } };
+    }
     case 'resetConsumable': return { ...next, consumables: next.consumables.map(part =>
       part.id === command.id ? { ...part, percent: 100, hours: undefined } : part) };
     case 'editMap': case 'schedule': case 'goTo': case 'exclusionClean': case 'startNativeShortcut':
