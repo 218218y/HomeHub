@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import releaseManifest from '../package.json' with { type: 'json' };
 import type { Page } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { LivingKitchenCalibration, NativeShortcutDetail, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
@@ -2403,6 +2404,27 @@ test('quiet hour policies remain available with multiple weekly windows', async 
     deviceSettings: { ...deviceSettings, dndTaskList: { revision, tasks: tasks.map(task => ({ ...task, enabled: false })) } },
   });
   await expect(policy).toHaveCount(0);
+});
+
+test('settings disclose a different bridge release rather than silently blaming missing robot capabilities', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { volume: 55 } }, '0.0.1');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const alert = page.getByRole('alert', { name: 'Dreame versions do not match' });
+  await expect(alert).toBeVisible();
+  await expect(alert).toContainText('0.0.1');
+  await expect(alert).toContainText(releaseManifest.version);
+  await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toHaveCount(0);
+});
+
+test('a matching release exposes reported legacy quiet hours without a version warning', async ({ page }) => {
+  await mockBridge(page, { deviceSettings: { dndReadUnavailable: false,
+    dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' } } }, releaseManifest.version);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeVisible();
+  await expect(page.getByRole('alert', { name: 'Dreame versions do not match' })).toHaveCount(0);
 });
 
 test('unavailable quiet-hours observation explains the missing controls and recovers without a command', async ({ page }) => {

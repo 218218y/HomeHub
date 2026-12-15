@@ -21,6 +21,7 @@ import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
 import { RobotSettings } from './RobotSettings';
+import releaseManifest from '../../../package.json' with { type: 'json' };
 import { VoiceSettings } from './VoiceSettings';
 import { CleaningHistory } from './CleaningHistory';
 import { Maintenance } from './Maintenance';
@@ -923,6 +924,13 @@ export function App() {
             load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
           {page === 'settings' && <div className="settings-page">
             <div className="voice-settings-column">
+            {!demo && available && engineVersion && engineVersion !== releaseManifest.version &&
+              <section className="panel detail" role="alert" aria-label={t('engineVersionMismatchTitle')}>
+                <h2>{t('engineVersionMismatchTitle')}</h2>
+                <p className="info-copy">{t('engineVersionMismatchHint')}</p>
+                <dl><dt>{t('engineVersion')}</dt><dd dir="ltr">{engineVersion}</dd>
+                  <dt>{t('webVersion')}</dt><dd dir="ltr">{releaseManifest.version}</dd></dl>
+              </section>}
             <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive}
               savedMapReady={snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)} t={t}
               save={setting => command({ kind: 'setting', setting })}/>
@@ -950,6 +958,7 @@ export function App() {
               <dt>{t('model')}</dt><dd dir="auto">{snapshot.device?.model || '—'}</dd>
               <dt>{t('version')}</dt><dd dir="auto">{snapshot.device?.firmware || '—'}</dd>
               {engineVersion && <><dt>{t('engineVersion')}</dt><dd dir="ltr">{engineVersion}</dd></>}
+              <dt>{t('webVersion')}</dt><dd dir="ltr">{releaseManifest.version}</dd>
               {!demo && supervised != null && <><dt>{t('supervisor')}</dt>
                 <dd>{t(supervised ? 'supervisorActive' : 'supervisorInactive')}</dd></>}
               {!demo && snapshot.freshness && <>

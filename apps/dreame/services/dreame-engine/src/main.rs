@@ -410,6 +410,21 @@ async fn events(State(app): State<App>) -> impl IntoResponse {
     Sse::new(stream)
 }
 
+// Report the published snapshot separately from the raw-property probe.
+// Never export the actual schedule times or task contents here.
+fn dnd_presentation(snapshot: &Value) -> Value {
+    let settings = &snapshot["deviceSettings"];
+    json!({
+        "scheduleSource": settings["dndSchedule"]["source"].as_str(),
+        "taskListAvailable": settings["dndTaskList"].is_object(),
+        "emptyTaskListAvailable": settings["dndTaskEmptyRevision"].is_string(),
+        "readUnavailable": settings["dndReadUnavailable"].as_bool(),
+        "disableResumeAvailable": settings["dndDisableResumeCleaning"].is_boolean(),
+        "disableEmptyAvailable": settings["dndDisableAutoEmpty"].is_boolean(),
+        "reduceVolumeAvailable": settings["dndReduceVolume"].is_boolean(),
+    })
+}
+
 async fn diagnostics(State(app): State<App>) -> Json<Value> {
     let live = app.live.read().unwrap();
     let status = &live.snapshot;
@@ -426,6 +441,7 @@ async fn diagnostics(State(app): State<App>) -> Json<Value> {
         "faults": status["faults"],
         "routeProbe": live.robot.as_ref().map(|_| commands::route_probe(&live.telemetry.status)),
         "dndProbe": live.robot.as_ref().map(|robot| device_settings::dnd_probe(&live.telemetry.status, |id| live.telemetry.is_stale(id), device_settings::known_task_dnd(robot))),
+        "dndPresentation": dnd_presentation(status),
     }))
 }
 
@@ -811,6 +827,27 @@ mod tests {
     use crate::device_runtime::update_freshness;
     use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
     use tower::ServiceExt;
+
+    #[test]
+    fn dnd_diagnostics_distinguish_snapshot_projection_from_raw_probe_without_exporting_times() {
+        let snapshot = json!({"deviceSettings": {
+            "dndSchedule": {"source":"legacy", "enabled":true, "start":"21:45", "end":"06:15"},
+            "dndReadUnavailable": false, "dndDisableAutoEmpty": false, "dndReduceVolume": true
+        }});
+        let result = dnd_presentation(&snapshot);
+        assert_eq!(result, json!({"scheduleSource":"legacy", "taskListAvailable":false,
+            "emptyTaskListAvailable":false, "readUnavailable":false, "disableResumeAvailable":false,
+            "disableEmptyAvailable":true, "reduceVolumeAvailable":true}));
+        assert!(!result.to_string().contains("21:45"));
+        let unavailable = dnd_presentation(&json!({"deviceSettings":{"dndReadUnavailable":true}}));
+        assert_eq!(unavailable["readUnavailable"], true);
+        assert!(unavailable["scheduleSource"].is_null());
+        assert!(dnd_presentation(&json!({}))["readUnavailable"].is_null());
+        let tasks = dnd_presentation(&json!({"deviceSettings":{"dndTaskList":{"tasks":[]}}}));
+        assert_eq!(tasks["taskListAvailable"], true);
+        let empty = dnd_presentation(&json!({"deviceSettings":{"dndTaskEmptyRevision":"revision"}}));
+        assert_eq!(empty["emptyTaskListAvailable"], true);
+    }
 
     #[test]
     fn shared_presentation_assets_are_never_immutable() {

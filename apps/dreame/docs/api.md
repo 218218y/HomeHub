@@ -264,3 +264,9 @@
 - רשימת 5:4 תקינה (כולל ריקה, שבועית או מושבתת) מקבלת עדיפות. כאשר הרשימה אינה שמישה ושלושת מאפייני החלון הרגיל נקראו ותקינים, מוצג `dndSchedule.source=legacy` והכתיבות הן רק ל־5:1, 5:2 או 5:3 לפי הפקודה. אין אתחול או דריסה של 5:4 בלתי תקין, ואין יצירה/מחיקה של חלונות במקרה זה. בשואב שזוהה כתומך ברשימה, תשובה חסרה ל־5:4 בזמן preflight אינה היתר לעבור פרוטוקול; נדרשת תצפית ישירה.
 - מדיניות 28:14–16 תלויה בחלון פעיל ותקין ובערך בינארי טרי של כל מאפיין בנפרד. באבחון L20 שלוש הקריאות חסרות, באבחון X40 שלושתן תקינות. מצב מופעל בפועל ותוצאת כתיבה דורשים אימות חומרה.
 - `dndProbe.selectedSource` מציין `legacy`, `task` או `unavailable` לאחר בחירת המקור ובדיקת הטריות. `taskListShape` מבחין בין רשימה שמישה, מגבלות רשימה, מערך לא מפוענח, אובייקט, null, scalar, טקסט בלתי תקין, תצפית חסרה או מיושנת. אין ייצוא של תוכן החלונות. חוזה `deviceSettings` לא השתנה.
+
+
+### Release identification and DND presentation diagnostics (0.2.11)
+
+- `engineVersion` identifies the bridge release (0.2.11 for this update); the settings screen displays the web release independently and reports mismatches without changing robot capabilities or permissions.
+- `GET /api/v1/diagnostics` additionally exposes `dndPresentation`: `scheduleSource` (legacy/task/null), `taskListAvailable`, `emptyTaskListAvailable`, `readUnavailable` (boolean/null), and `disableResumeAvailable`, `disableEmptyAvailable`, `reduceVolumeAvailable`. These describe the published device snapshot, not the raw property probe. A false-valued policy is still available. No times, revisions, credentials or task contents are exported by this summary. Compare with `dndProbe.selectedSource` to isolate a publication failure from a client rendering failure. This is additive; API version and DND writes are unchanged.
