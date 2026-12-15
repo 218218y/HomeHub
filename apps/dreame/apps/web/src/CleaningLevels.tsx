@@ -11,18 +11,25 @@ export function CleaningLevels({ snapshot, disabled, change, t }: {
   useEffect(() => { setWetnessDraft(undefined); }, [snapshot.wetness, snapshot.cleaningJob, snapshot.cleaningScope]);
   const wetness = wetnessDraft?.reported === snapshot.wetness && wetnessDraft
     ? wetnessDraft.value : snapshot.wetness;
+  const maximumActive = snapshot.maximumSuctionActive === true;
+  const maximumAvailable = snapshot.maximumSuctionAvailable === true && snapshot.maximumSuctionActive != null && snapshot.mode === 'sweep';
   return <div className="cleaning-levels">
     {snapshot.suctionLevels.length > 0 && <div className="control-group">
       <h3>{t('suction')}</h3>
-      <div className="suction-choices" role="group" aria-label={t('suction')}>
+      <div className={`suction-choices${maximumAvailable || maximumActive ? ' suction-choices-extended' : ''}`} role="group" aria-label={t('suction')}>
         {snapshot.suctionLevels.map(level => {
           const label = suctionLabel(level, snapshot.suctionLevels);
-          return <button type="button" key={level} disabled={disabled} aria-pressed={snapshot.suction === level}
-            onClick={() => { if (snapshot.suction !== level) change({ kind: 'suction', value: level }); }}>
+          return <button type="button" key={level} disabled={disabled} aria-pressed={!maximumActive && snapshot.suction === level}
+            onClick={() => { if (maximumActive || snapshot.suction !== level) change({ kind: 'suction', value: level }); }}>
             <span><SuctionIcon value={level}/></span>{t(label)}
           </button>;
         })}
+        {(maximumAvailable || maximumActive) && <button type="button" disabled={disabled || !maximumAvailable} aria-pressed={maximumActive}
+          title={t('maximumSuctionHint')} onClick={() => { if (!maximumActive && maximumAvailable) change({ kind: 'suction', value: 'maximum' }); }}>
+          <span><SuctionIcon value="max"/></span>{t('maximumSuction')}
+        </button>}
       </div>
+      {maximumActive && <small className="info-copy">{t('maximumSuctionHint')}</small>}
     </div>}
     {typeof snapshot.wetness === 'number' && wetness != null ? <div className="control-group">
       <div className="wetness-header"><label htmlFor="mop-wetness"><Droplet size={15} aria-hidden="true"/>{t('wetness')}</label>

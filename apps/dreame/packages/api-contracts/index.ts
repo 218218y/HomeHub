@@ -69,13 +69,13 @@ export type Water = 'low' | 'medium' | 'high';
 export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type FaultAlert = { code: number; meaning: number };
-export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null };
+export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null; timingEditable?: boolean };
 export type ScheduleList = { supported: boolean; blocked?: boolean; revision?: string; items: Schedule[] };
 export type ScheduleDraft = {
   floor: string; mapRevision: string; rooms: number[]; time: string; days: boolean[]; weekly: boolean;
   passes: number; suction: number; mode: number; wetness: number;
 };
-export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'delete'; id: number };
+export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'editTiming'; id: number; time: string; days: boolean[] } | { kind: 'delete'; id: number };
 export type ObstaclePhoto = { id: string; pet: boolean };
 export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean'
   | 'autoDry' | 'mopExtend' | 'sideReach'
@@ -129,6 +129,7 @@ export type Snapshot = {
   device?: Device; devices?: Device[]; runtimeGeneration?: string; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
+  maximumSuctionActive?: boolean | null; maximumSuctionAvailable?: boolean;
   cleanGenius?: { level: GeniusLevel; mode?: GeniusMode | null } | null;
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string | null; navigationMap?: string | null; live?: MapLive;
@@ -164,7 +165,7 @@ export type Command =
   | ({ kind: 'zone'; mapId: string; revision: string; passes?: number; expectedMode?: Extract<Mode, 'both' | 'sweepThenMop'> } &
     ({ zones: Bounds[]; zone?: never } | { zone: Bounds; zones?: never }))
   | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
-  | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }
+  | { kind: 'suction'; value: Level | 'maximum' } | { kind: 'water'; value: Water }
   | { kind: 'wetness'; value: number }
   | { kind: 'cleanGenius'; value: GeniusLevel }
   | { kind: 'cleanGeniusMode'; value: GeniusMode }

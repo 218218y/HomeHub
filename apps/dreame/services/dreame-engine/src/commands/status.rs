@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub(super) const STATE: PropId = PropId::new(2, 1);
-pub(super) const SUCTION: PropId = PropId::new(4, 4);
+pub(crate) const SUCTION: PropId = PropId::new(4, 4);
 pub(super) const WATER: PropId = PropId::new(4, 5);
 pub(crate) const MODE: PropId = PropId::new(4, 23);
 pub(crate) const ROUTE: PropId = PropId::new(4, 50);
@@ -567,6 +567,37 @@ pub(super) fn genius(status: &Status) -> Option<i64> {
         .filter(|code| (0..=2).contains(code))
 }
 
+pub(super) const SUCTION_MAX_KEY: &str = "SuctionMax";
+pub(crate) const CUSTOMIZED_CLEANING: PropId = PropId::new(4, 26);
+
+pub(super) fn maximum_suction_active(status: &Status) -> Option<bool> {
+    let settings = status.settings.as_ref()?;
+    if settings.other.contains_key(SUCTION_MAX_KEY) { return None; }
+    match settings.get(SUCTION_MAX_KEY)? { 0 => Some(false), 1 => Some(true), _ => None }
+}
+
+// Conservative subset of Tasshack's availability: idle, manual sweeping,
+// no room customization. Extended sweep-then-mop needs further evidence.
+pub(super) fn customized_cleaning_off(status: &Status) -> Option<bool> {
+    match status.raw.get(&CUSTOMIZED_CLEANING)? {
+        RawValue::Int(0) | RawValue::Bool(false) => Some(true),
+        RawValue::Int(1) | RawValue::Bool(true) => Some(false),
+        _ => None,
+    }
+}
+
+pub(super) fn maximum_suction_available(status: &Status) -> bool {
+    maximum_suction_active(status).is_some()
+        && free_for_work(status)
+        && mode(status) == Some(CleaningMode::Sweeping)
+        && status.suction.and_then(|value| value.known()).is_some()
+        && customized_cleaning_off(status) == Some(true)
+        && status.settings.as_ref().is_some_and(|settings| {
+            !settings.other.contains_key(keys::SMART_HOST)
+                && settings.get(keys::SMART_HOST).is_none_or(|code| code == 0)
+        })
+}
+
 pub(super) fn genius_mode(status: &Status) -> Option<i64> {
     status
         .raw
@@ -615,6 +646,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
         "independentNativePassGuard": true,
         "mode": mode(s).map(mode_key), "modes": modes(robot, s).into_iter().map(mode_key).collect::<Vec<_>>(),
         "suction": s.suction.and_then(|v| v.label()), "suctionLevels": levels,
+        "maximumSuctionActive": maximum_suction_active(s), "maximumSuctionAvailable": maximum_suction_available(s),
         "water": water_level(s).filter(|_| wetness.is_none()).map(|value| value.label()),
         "waterLevels": water_levels,
         "wetness": wetness,
@@ -701,7 +733,45 @@ mod tests {
     use super::super::Request;
     use dreame_model::DecodeContext;
 
-#[test]
+    #[test]
+    fn maximum_suction_report_never_infers_an_unknown_switch() {
+        let mut status = Status::default();
+        assert_eq!(maximum_suction_active(&status), None);
+        for (raw, expected) in [(0, Some(false)), (1, Some(true)), (9, None)] {
+            status.update(ROUTE, &RawValue::Str(format!(r#"[{{"k":"SuctionMax","v":{raw}}}]"#)));
+            assert_eq!(maximum_suction_active(&status), expected);
+            assert!(!maximum_suction_available(&status));
+        }
+        status.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":"unknown"}]"#.into()));
+        assert_eq!(maximum_suction_active(&status), None);
+    }
+
+    #[test]
+    fn maximum_suction_requires_manual_sweeping_and_explicitly_disabled_customization() {
+        use dreame_model::codec::cleaning_mode::ModePolarity;
+        let mut status = Status::new(DecodeContext { polarity: ModePolarity::Tasshack, mop_pad_lifting: true,
+            ..DecodeContext::default() });
+        status.update(STATE, &RawValue::Int(State::Idle.code()));
+        status.update(TASK, &RawValue::Int(TaskStatus::Completed.code()));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
+        status.update(CLEANING_PAUSED, &RawValue::Int(0));
+        status.update(MODE, &RawValue::Int(0x02_0a_02));
+        status.update(SUCTION, &RawValue::Int(1));
+        status.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":0},{"k":"SmartHost","v":0}]"#.into()));
+        assert!(!maximum_suction_available(&status));
+        status.update(CUSTOMIZED_CLEANING, &RawValue::Int(0));
+        assert!(maximum_suction_available(&status));
+        status.update(CUSTOMIZED_CLEANING, &RawValue::Int(1));
+        assert!(!maximum_suction_available(&status));
+        status.update(CUSTOMIZED_CLEANING, &RawValue::Int(0));
+        status.update(MODE, &RawValue::Int(0x02_0a_00));
+        assert!(!maximum_suction_available(&status));
+        status.update(MODE, &RawValue::Int(0x02_0a_02));
+        status.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":0},{"k":"SmartHost","v":2}]"#.into()));
+        assert!(!maximum_suction_available(&status));
+    }
+
+    #[test]
     fn reported_cleaning_scope_does_not_invent_whole_home() {
         let mut status = Status::default();
         status.update(STATE, &RawValue::Int(State::Sweeping.code()));

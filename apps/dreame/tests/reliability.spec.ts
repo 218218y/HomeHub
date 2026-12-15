@@ -2232,3 +2232,67 @@ test('blocked schedules navigate directly to the command journal without changin
   await expect(journal).not.toBeFocused();
   await expect.poll(() => page.locator('.content[data-page="settings"]').evaluate(element => element.scrollTop)).toBe(0);
 });
+
+
+test('schedule timing edits use the captured revision and preserve the existing recurrence type', async ({ page }) => {
+  await mockBridge(page);
+  const first = { id: 4, time: '09:00', days: [true, false, false, false, false, false, false], weekly: true,
+    enabled: false, rooms: [1, 2], timingEditable: true };
+  const second = { ...first, id: 6, time: '18:00', timingEditable: false };
+  let list = { supported: true, revision: 'v1', items: [first, second] };
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/schedules', route => route.fulfill({ json: list }));
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    list = { ...list, revision: 'v2', items: [{ ...first, time: '10:15', days: [true, true, false, false, false, false, false] }, second] };
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Schedules', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Edit schedule timing 18:00' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit schedule timing 09:00' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit schedule timing' });
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel('Start time').fill('10:15');
+  await dialog.getByRole('button', { name: 'Tue', exact: true }).click();
+  expect(sent).toEqual([]);
+  await save.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'schedule', revision: 'v1', change: {
+    kind: 'editTiming', id: 4, time: '10:15', days: [true, true, false, false, false, false, false] } }]);
+  await expect(page.getByRole('button', { name: 'Edit schedule timing 10:15' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Enable schedule 10:15' })).toHaveAttribute('aria-checked', 'false');
+});
+
+test('special maximum suction is distinct from the stored regular fan level', async ({ page }) => {
+  const reported: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'docked',
+    mode: 'sweep', modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet', 'standard', 'strong', 'turbo'],
+    maximumSuctionActive: true, maximumSuctionAvailable: true };
+  await mockBridge(page, reported);
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  const group = page.getByRole('group', { name: 'Suction power', exact: true });
+  const normal = group.getByRole('button', { name: 'Standard', exact: true });
+  const maximum = group.getByRole('button', { name: 'Max+', exact: true });
+  await expect(maximum).toHaveAttribute('aria-pressed', 'true');
+  await expect(normal).toHaveAttribute('aria-pressed', 'false');
+  await normal.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'suction', value: 'standard' }]);
+  const publish = (value: Snapshot) => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify(next) })), value);
+  await publish({ ...reported, maximumSuctionActive: false });
+  await expect(normal).toHaveAttribute('aria-pressed', 'true');
+  await maximum.click();
+  await expect.poll(() => sent).toEqual([{ kind: 'suction', value: 'standard' }, { kind: 'suction', value: 'maximum' }]);
+  await publish({ ...reported, maximumSuctionActive: null, maximumSuctionAvailable: false });
+  await expect(maximum).toHaveCount(0);
+});

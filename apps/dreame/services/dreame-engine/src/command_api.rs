@@ -676,6 +676,7 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     }
     let updated_properties = match &input.command {
         commands::Request::Wetness { .. } => vec![commands::WETNESS],
+        commands::Request::Suction { .. } => vec![commands::SUCTION, commands::ROUTE, commands::MODE, commands::CUSTOMIZED_CLEANING],
         commands::Request::Mode { .. } | commands::Request::CleanGenius { .. } => {
             vec![commands::MODE, commands::ROUTE]
         }

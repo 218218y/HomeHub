@@ -1,5 +1,5 @@
 use super::fresh;
-use super::status::{MODE, ROUTE, STATE, STATION, SUCTION, WATER, WETNESS, genius, phase, station_state};
+use super::status::{CUSTOMIZED_CLEANING, MODE, ROUTE, STATE, STATION, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS, customized_cleaning_off, genius, phase, station_state};
 use crate::{maintenance, maps};
 use crate::device_settings::{OFF_PEAK_CHARGING, off_peak_charging};
 use dreame_model::codec::{off_peak::OffPeakCharging, HhMm, dnd::DND_TASK};
@@ -59,6 +59,7 @@ pub enum Check {
         digest: String,
         fields: [Option<i64>; 3],
     },
+    MaximumSuctionProof { digest: String, fields: [Option<i64>; 3] },
     Map {
         id: i64,
         expected: maps::CheckEdit,
@@ -78,7 +79,11 @@ impl Verify {
             Self::Route(key, code, before) => {
                 let mut expected = before.settings.as_ref()?.clone();
                 expected.values.insert((*key).to_string(), *code);
-                return Some(Check::RouteFull { digest: route_proof(&expected), fields: route_fields(before) });
+                let digest = route_proof(&expected);
+                let fields = route_fields(before);
+                return Some(if *key == SUCTION_MAX_KEY {
+                    Check::MaximumSuctionProof { digest, fields }
+                } else { Check::RouteFull { digest, fields } });
             }
             Self::MapEdit(id, edit) => {
                 return edit
@@ -143,6 +148,11 @@ impl Check {
                 let status = fresh(robot, &[ROUTE, MODE, WATER, WETNESS]).await?;
                 route_receipt_matches(digest, fields, &status)
             }
+            Self::MaximumSuctionProof { digest, fields } => {
+                let status = fresh(robot, &[ROUTE, MODE, WATER, WETNESS, CUSTOMIZED_CLEANING]).await?;
+                route_receipt_matches(digest, fields, &status)
+                    .zip(customized_cleaning_off(&status)).map(|(matches, off)| matches && off)
+            }
             Self::Map { id, expected } => expected.observe(robot, *id).await?,
         })
     }
@@ -186,7 +196,9 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             station_state(&fresh(robot, &[STATION]).await?) == Some(expected)
         }
         Verify::Route(key, code, before) => {
-            let after = fresh(robot, &[ROUTE, MODE, WATER, WETNESS]).await?;
+            let ids: &[PropId] = if key == SUCTION_MAX_KEY { &[ROUTE, MODE, WATER, WETNESS, CUSTOMIZED_CLEANING] }
+                else { &[ROUTE, MODE, WATER, WETNESS] };
+            let after = fresh(robot, ids).await?;
             return Ok(route_verification(key, code, &before, &after));
         }
         Verify::MapEdit(id, edit) => {
@@ -278,7 +290,7 @@ impl CompositeControl {
     pub(super) fn key(self) -> &'static str {
         match self {
             Self::Mode => dreame_model::codec::auto_switch::keys::SMART_HOST,
-            Self::Suction => "SuctionMax",
+            Self::Suction => super::status::SUCTION_MAX_KEY,
         }
     }
     fn primary(self) -> usize {
@@ -374,6 +386,13 @@ fn route_verification(key: &str, code: i64, before: &Status, after: &Status) -> 
     if after_settings.get(key) != Some(code) {
         return Verification::Incomplete;
     }
+    if key == SUCTION_MAX_KEY {
+        match customized_cleaning_off(after) {
+            Some(true) => (),
+            Some(false) => return Verification::OtherSettingsChanged,
+            None => return Verification::Incomplete,
+        }
+    }
     let mut expected = before_settings.clone();
     expected.values.insert(key.to_string(), code);
     let fields = [MODE, WATER, WETNESS].map(|id| {
@@ -407,6 +426,26 @@ mod tests {
     use dreame_model::DecodeContext;
     use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
     use serde_json::json;
+
+    #[test]
+    fn maximum_suction_proof_requires_preserved_customization_and_neighbors() {
+        let mut before = Status::default();
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":0},{"k":"CleanRoute","v":1}]"#.into()));
+        before.update(CUSTOMIZED_CLEANING, &RawValue::Int(0));
+        let mut after = before.clone();
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":1},{"k":"CleanRoute","v":1}]"#.into()));
+        assert_eq!(route_verification(SUCTION_MAX_KEY, 1, &before, &after), Verification::Passed);
+        let check = Verify::Route(SUCTION_MAX_KEY, 1, before.clone()).check().unwrap();
+        let serialized = serde_json::to_value(check).unwrap();
+        assert!(matches!(serde_json::from_value::<Check>(serialized).unwrap(), Check::MaximumSuctionProof { .. }));
+        after.update(CUSTOMIZED_CLEANING, &RawValue::Int(1));
+        assert_eq!(route_verification(SUCTION_MAX_KEY, 1, &before, &after), Verification::OtherSettingsChanged);
+        after.update(CUSTOMIZED_CLEANING, &RawValue::Int(9));
+        assert_eq!(route_verification(SUCTION_MAX_KEY, 1, &before, &after), Verification::Incomplete);
+        after.update(CUSTOMIZED_CLEANING, &RawValue::Int(0));
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SuctionMax","v":1},{"k":"CleanRoute","v":4}]"#.into()));
+        assert_eq!(route_verification(SUCTION_MAX_KEY, 1, &before, &after), Verification::OtherSettingsChanged);
+    }
 
     #[test]
     fn dnd_receipt_checks_preserve_clock_and_complete_task_list() {

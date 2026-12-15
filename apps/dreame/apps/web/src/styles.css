@@ -302,6 +302,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .cleaning-levels { display: grid; gap: 10px; padding-block: 8px; border-block: 1px solid var(--line); }
 .cleaning-levels:empty { display: none; }
 .suction-choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.suction-choices.suction-choices-extended { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(auto-fit,minmax(min(100%,45px),1fr)); }
 .suction-choices button { display: grid; justify-items: center; align-content: start; gap: 3px; padding: 2px 1px;
   min-width: 0; background: transparent; border: 0; border-radius: 8px; color: var(--control-text); font-size: 11px; line-height: 1.2; font-weight: 650; }
 .suction-choices button > span { display: grid; place-items: center; width: 35px; height: 35px;
@@ -371,6 +372,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
   border-block-start: 1px solid var(--line); padding-block: 10px; }
 .schedule-list li > div { display: grid; gap: 2px; justify-items: start; }
 .schedule-list li > div span { color: var(--muted); font-size: 12px; }
+.schedule-panel .schedule-list li > .schedule-row-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 #command-journal .schedule-list li, .shortcut-list li { grid-template-columns: minmax(0, 1fr) auto; }
 #command-journal .schedule-list li > div, .shortcut-list li > div { overflow-wrap: anywhere; }
 #command-journal .schedule-list .feature-toolbar, .shortcut-list .feature-toolbar { justify-items: end; }

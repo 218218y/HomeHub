@@ -198,6 +198,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   area: optional(number), minutes: optional(number), updatedAt: optional(timestamp), warning: maybeNull(integer),
   faults: optional(list(shape({ code: integer, meaning: integer }))),
   mode: optional(mode), modes: list(mode), suction: optional(suction), suctionLevels: list(suction),
+  maximumSuctionActive: maybeNull(boolean), maximumSuctionAvailable: optional(boolean),
   cleanGenius: maybeNull(shape({ level: choice('off', 'routine', 'deep'), mode: maybeNull(choice('both', 'sweepThenMop')) })),
   water: maybeNull(water), waterLevels: optional(list(water)), wetness: optionalNullNumber, route: optional(route), routes: list(route),
   maps: unique(list(floor), value => value.id), activeMap: maybeNull(nonempty), navigationMap: maybeNull(nonempty), live: optional(live),
@@ -236,7 +237,7 @@ export const decodeHistory: Decoder<History[]> = list(shape({ id: nonempty, star
 export const decodeHistoryMap: Decoder<HistoryMap | null> = nullable(shape({ map: decodeMap, path: string, coverage: optional(coverage) }));
 export const decodeSchedules: Decoder<ScheduleList> = shape({ supported: boolean, blocked: optional(boolean), revision: optional(string),
   items: list(shape({ id: integer, time: string, days: checked(list(boolean), days => days.length === 7), weekly: boolean,
-    enabled: boolean, rooms: nullable(list(integer)) })) });
+    enabled: boolean, rooms: nullable(list(integer)), timingEditable: optional(boolean) })) });
 export const decodePhotos: Decoder<ObstaclePhoto[]> = list(shape({ id: nonempty, pet: boolean }));
 export const decodeProfiles: Decoder<RoomProfilesReport> = shape({ profileRevision: optional(string), waterMin: optional(integer),
   waterMax: optional(integer), profiles: unique(list(shape({ roomId: integer, suction: checked(integer, n => n >= 0 && n <= 3), water: integer,

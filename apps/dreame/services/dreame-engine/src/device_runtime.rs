@@ -398,6 +398,14 @@ pub(super) fn update_freshness(live: &mut Live) {
         let telemetry = &live.telemetry;
         device_settings::retain_fresh_dnd(settings, |id| telemetry.is_stale(id));
     }
+    if live.telemetry.is_stale(commands::ROUTE) {
+        live.snapshot["maximumSuctionActive"] = Value::Null;
+        live.snapshot["maximumSuctionAvailable"] = json!(false);
+    }
+    if [commands::MODE, commands::SUCTION, commands::CUSTOMIZED_CLEANING].iter()
+        .any(|id| live.telemetry.is_stale(*id)) || stale {
+        live.snapshot["maximumSuctionAvailable"] = json!(false);
+    }
     let now = timestamp();
     let age = |key: &str, limit| {
         live.snapshot["freshness"][key]

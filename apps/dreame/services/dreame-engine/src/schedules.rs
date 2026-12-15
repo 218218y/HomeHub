@@ -56,6 +56,7 @@ const PROPERTY: PropId = PropId::new(8, 2);
 pub enum Change {
     Add { draft: Draft },
     Toggle { id: i64, enabled: bool },
+    EditTiming { id: i64, time: String, days: [bool; 7] },
     Delete { id: i64 },
 }
 
@@ -64,6 +65,7 @@ impl Change {
         match self {
             Self::Add { .. } => "scheduleAdd",
             Self::Toggle { .. } => "scheduleToggle",
+            Self::EditTiming { .. } => "scheduleEditTiming",
             Self::Delete { .. } => "scheduleDelete",
         }
     }
@@ -126,7 +128,7 @@ impl ScheduleList {
     pub fn value(&self) -> Value {
         json!({"revision": self.revision(), "items": self.slots.iter().filter(|s| !s.invalid()).map(|s| json!({
             "id": s.id, "time": s.time.to_string(), "days": s.days(), "weekly": !s.once(),
-            "enabled": s.enabled(),
+            "enabled": s.enabled(), "timingEditable": self.timing_record(s.id).is_ok(),
             "rooms": s.room_tasks().map(|tasks| tasks.iter().map(|task| task.room).collect::<Vec<_>>()),
         })).collect::<Vec<_>>()})
     }
@@ -189,6 +191,41 @@ impl ScheduleList {
             .collect::<Vec<_>>()
             .join(";");
         Command::write(PROPERTY, RawValue::Str(updated))
+    }
+
+    // Preserve the original record byte-for-byte except for the requested time
+    // and weekday fields. The pinned codec documents the last four fields as
+    // disputed across firmware; never reconstruct them for a timing edit.
+    fn timing_record(&self, id: i64) -> anyhow::Result<(usize, Vec<&str>)> {
+        let slot = self.target(id)?;
+        let mut records = self.raw.split(';').enumerate().filter_map(|(index, record)| {
+            let fields: Vec<_> = record.splitn(6, '-').collect();
+            (fields.first().and_then(|key| key.parse::<i64>().ok()) == Some(id))
+                .then_some((index, fields))
+        });
+        let (index, fields) = records.next().ok_or(Failure(StatusCode::NOT_FOUND))?;
+        anyhow::ensure!(records.next().is_none() && fields.len() == 6, "ambiguous schedule record");
+        anyhow::ensure!(matches!(fields[1], "0" | "1" | "2") && matches!(fields[4], "0" | "1")
+            && fields[3].len() <= 7 && !fields[3].is_empty()
+            && fields[3].bytes().all(|byte| matches!(byte, b'0' | b'1'))
+            && fields[2] == slot.time.to_string(), "unsupported schedule timing format");
+        Ok((index, fields))
+    }
+
+    fn edit_timing(&self, id: i64, time: &str, days: &[bool; 7]) -> anyhow::Result<Option<Command>> {
+        let slot = self.target(id)?;
+        let (index, fields) = self.timing_record(id)?;
+        let parsed = HhMm::parse(time)?;
+        anyhow::ensure!(parsed.to_string() == time, "expected HH:MM");
+        let changed_days = slot.days() != *days;
+        anyhow::ensure!(!changed_days || !slot.once() && days.iter().any(|day| *day),
+            "invalid weekdays for this schedule");
+        if !changed_days && slot.time == parsed { return Ok(None); }
+        let mask = if changed_days { schedule::mask_from_days(days) } else { fields[3].to_owned() };
+        let record = format!("{}-{}-{}-{}-{}-{}", fields[0], fields[1], time, mask, fields[4], fields[5]);
+        let mut records: Vec<_> = self.raw.split(';').collect();
+        records[index] = &record;
+        Ok(Some(Command::write(PROPERTY, RawValue::Str(records.join(";")))))
     }
 
     fn target(&self, id: i64) -> anyhow::Result<&ScheduleSlot> {
@@ -380,6 +417,10 @@ impl ScheduleList {
                 }
                 self.toggle(*id, *enabled)
             }
+            Change::EditTiming { id, time, days } => {
+                let Some(command) = self.edit_timing(*id, time, days)? else { return Ok(None); };
+                command
+            }
             Change::Delete { id } => {
                 self.target(*id)?;
                 return Ok(Some((
@@ -453,6 +494,39 @@ mod tests {
         assert!(after.verifies(expected, None));
         assert!(after.plan(before.revision(), &change).is_err());
         assert!(after.plan(after.revision(), &change).is_err());
+    }
+
+    #[test]
+    fn timing_edit_preserves_state_scope_opaque_fields_and_other_records() {
+        let original = ";4-2-09:00-1111100-1-0-2-2-opaque-with-dashes;6-0-18:00-0000011-0-1-1-3-0;";
+        let before = list(original);
+        let change = Change::EditTiming { id: 4, time: "10:15".into(), days: [false,false,false,true,false,false,false] };
+        let (Command::SetProperty { value: RawValue::Str(updated), .. }, expected, removed) =
+            before.plan(before.revision(), &change).unwrap().unwrap() else { panic!() };
+        assert_eq!(updated, original.replace("09:00-1111100", "10:15-0000100"));
+        assert!(removed.is_none());
+        let after = list(&updated);
+        assert!(after.verifies(expected, None));
+        assert!(!list(&updated.replace("18:00", "19:00")).verifies(expected, None));
+        assert!(after.plan(before.revision(), &change).is_err());
+        assert!(after.plan(after.revision(), &change).unwrap().is_none());
+        assert_eq!(after.value()["items"][0]["timingEditable"], true);
+    }
+
+    #[test]
+    fn timing_edit_rejects_invalid_or_ambiguous_input_and_preserves_once_mask() {
+        let before = list("4-0-09:00-1-0-0-2-2-opaque");
+        let days = before.slots[0].days();
+        let Command::SetProperty { value: RawValue::Str(updated), .. } =
+            before.edit_timing(4, "10:15", &days).unwrap().unwrap() else { panic!() };
+        assert_eq!(updated, "4-0-10:15-1-0-0-2-2-opaque");
+        assert!(before.edit_timing(4, "10:15", &[true; 7]).is_err());
+        assert!(before.edit_timing(4, "9:15", &days).is_err());
+        for raw in ["4-3-09:00-1-1-0-2-2-opaque", "4-1-09:00-12-1-0-2-2-opaque", "4-1-09:00-1-2-0-2-2-opaque", "4-1-09:00-1-1-0-2-2-opaque;4-0-09:00-1-1-0-2-2-opaque"] {
+            assert!(list(raw).edit_timing(4, "10:15", &days).is_err(), "{raw}");
+        }
+        let weekly = list("4-1-09:00-1111100-1-0-2-2-opaque");
+        assert!(weekly.edit_timing(4, "10:15", &[false; 7]).is_err());
     }
 
     #[tokio::test]

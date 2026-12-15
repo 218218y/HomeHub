@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CalendarPlus, Clock3, RefreshCw, Trash2 } from 'lucide-react';
-import type { Receipt, ScheduleChange, ScheduleDraft, ScheduleList, Snapshot } from '../../../packages/api-contracts';
+import { CalendarPlus, Clock3, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { isClockTime, type Receipt, type Schedule, type ScheduleChange, type ScheduleDraft, type ScheduleList, type Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { localizedRoom } from './MapView';
 import { Modal } from './Modal';
@@ -22,14 +22,19 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
   const [list, setList] = useState<ScheduleList | undefined>(() => demo ? { supported: true, items: [] } : undefined);
   const [attempt, setAttempt] = useState(0);
   const [draft, setDraft] = useState<ScheduleDraft>();
+  const [draftRevision, setDraftRevision] = useState<string>();
+  const [timing, setTiming] = useState<{ original: Schedule; time: string; days: boolean[]; revision?: string }>();
   const [deleteId, setDeleteId] = useState<number>();
+  const [deleteRevision, setDeleteRevision] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const active = snapshot.activeMap;
   const revision = snapshot.maps.find(item => item.id === active)?.revision;
   const online = snapshot.connection === 'online' && !!snapshot.device;
   useEffect(() => {
-    if (demo || !online) return;
+    if (demo) return;
+    setList(undefined); setDraft(undefined); setTiming(undefined); setDeleteId(undefined);
+    if (!online) return;
     const abort = new AbortController();
     setFailed(false);
     load(abort.signal).then(value => {
@@ -48,11 +53,16 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
   const canAdd = (demo || (typeof snapshot.wetness === 'number' && snapshot.freshness?.geometry !== 'stale')) && rooms.length > 0;
   function reload() {
     if (demo) return;
-    setDraft(undefined); setDeleteId(undefined); setList(undefined);
+    setDraft(undefined); setTiming(undefined); setDeleteId(undefined); setList(undefined);
     setAttempt(value => value + 1);
     floor.retry();
   }
-  async function write(change: ScheduleChange) {
+  function invalidateWrite() {
+    setDraft(undefined); setTiming(undefined); setDeleteId(undefined); setList(undefined);
+    setFailed(true);
+  }
+  async function write(change: ScheduleChange, base: string | undefined) {
+    if (busy || failed || blocked || !online || !list?.supported || (!demo && (!base || base !== list.revision))) return;
     setBusy(true);
     setFailed(false);
     try {
@@ -60,29 +70,31 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
         setList(current => {
           const items = current?.items ?? [];
           if (change.kind === 'toggle') return { supported: true, items: items.map(item => item.id === change.id ? { ...item, enabled: change.enabled } : item) };
+          if (change.kind === 'editTiming') return { supported: true, items: items.map(item => item.id === change.id ? { ...item, time: change.time, days: change.days } : item) };
           if (change.kind === 'delete') return { supported: true, items: items.filter(item => item.id !== change.id) };
           const { time, days, weekly, rooms } = change.draft;
           const id = Math.max(0, ...items.map(item => item.id)) + 1;
-          return { supported: true, items: [...items, { id, time, days, weekly, rooms, enabled: true }] };
+          return { supported: true, items: [...items, { id, time, days, weekly, rooms, enabled: true, timingEditable: true }] };
         });
       } else {
-        if (!list?.revision || (await save(change, list.revision))?.status !== 'verified') {
-          reload();
-          setFailed(true);
+        if (!base || (await save(change, base))?.status !== 'verified') {
+          invalidateWrite();
           return;
         }
         reload();
       }
       setDraft(undefined);
+      setTiming(undefined);
       setDeleteId(undefined);
     } catch {
-      setFailed(true);
+      invalidateWrite();
     } finally {
       setBusy(false);
     }
   }
   function add() {
     if (!active) return;
+    setDraftRevision(list?.revision);
     setDraft({ floor: active, mapRevision: revision ?? '', rooms: [], time: '09:00', days: days.map(() => true), weekly: true, passes: 1,
       suction: Math.max(0, ['quiet', 'standard', 'strong', 'turbo'].indexOf(snapshot.suction ?? 'standard')),
       mode: Math.max(0, modes.indexOf(snapshot.mode === 'sweepThenMop' || !snapshot.mode ? 'both' : snapshot.mode)),
@@ -112,13 +124,17 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
           <span>{item.rooms?.map(room => demo ? names.get(room) ?? `#${room}` : `#${room}`).join(' · ') || t('scheduleOther')}</span></div>
         <button type="button" className="settings-switch" role="switch" aria-checked={item.enabled}
           aria-label={`${t(item.enabled ? 'scheduleDisable' : 'scheduleEnable')} ${item.time}`}
-          disabled={busy || failed || blocked} onClick={() => void write({ kind: 'toggle', id: item.id, enabled: !item.enabled })}><span/></button>
-        <button type="button" className="icon-button" aria-label={`${t('scheduleDelete')} ${item.time}`}
-          disabled={busy || failed || blocked} onClick={() => setDeleteId(item.id)}><Trash2 size={16}/></button>
+          disabled={busy || failed || blocked} onClick={() => void write({ kind: 'toggle', id: item.id, enabled: !item.enabled }, list?.revision)}><span/></button>
+        <div className="schedule-row-actions">
+          {(demo || item.timingEditable === true) && <button type="button" className="icon-button" aria-label={`${t('scheduleEditTiming')} ${item.time}`}
+            disabled={busy || failed || blocked} onClick={() => setTiming({ original: item, time: item.time, days: [...item.days], revision: list?.revision })}><Pencil size={16}/></button>}
+          <button type="button" className="icon-button" aria-label={`${t('scheduleDelete')} ${item.time}`}
+            disabled={busy || failed || blocked} onClick={() => { setDeleteId(item.id); setDeleteRevision(list?.revision); }}><Trash2 size={16}/></button>
+        </div>
       </li>)}
     </ul>
     {draft && <Modal title={t('scheduleNew')} closeLabel={t('close')} close={() => setDraft(undefined)}>
-      <form className="schedule-form" onSubmit={event => { event.preventDefault(); void write({ kind: 'add', draft }); }}>
+      <form className="schedule-form" onSubmit={event => { event.preventDefault(); void write({ kind: 'add', draft }, draftRevision); }}>
         <div className="schedule-fields">
           <label>{t('scheduleTime')}<input type="time" required value={draft.time}
             onChange={e => setDraft({ ...draft, time: e.target.value })}/></label>
@@ -149,8 +165,26 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
         {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
         {failed && <button type="button" className="secondary-button" onClick={reload}>{t('refreshList')}</button>}
         <button className="primary-button" disabled={busy || failed || !online || !canAdd || draft.floor !== active
-          || (!demo && draft.mapRevision !== revision) || !draft.days.some(Boolean) || !draft.rooms.length}>
+          || (!demo && (draft.mapRevision !== revision || draftRevision !== list?.revision)) || !draft.days.some(Boolean) || !draft.rooms.length}>
           {t('saveSetting')}</button>
+      </form>
+    </Modal>}
+    {timing && <Modal title={t('scheduleEditTiming')} closeLabel={t('close')} close={() => setTiming(undefined)}>
+      <form className="schedule-form" onSubmit={event => {
+        event.preventDefault();
+        if (!isClockTime(timing.time) || (timing.original.weekly && !timing.days.some(Boolean))) return;
+        void write({ kind: 'editTiming', id: timing.original.id, time: timing.time, days: timing.days }, timing.revision);
+      }}>
+        <p>{t('scheduleTimingHint')}</p>
+        <div className="schedule-fields"><label>{t('scheduleTime')}<input type="time" dir="ltr" required value={timing.time} disabled={busy}
+          onChange={e => setTiming({ ...timing, time: e.target.value })}/></label></div>
+        {timing.original.weekly && <div className="schedule-week" role="group" aria-label={t('scheduleDays')}>
+          {days.map((day, index) => <button type="button" className="secondary-button" key={day} aria-pressed={timing.days[index]} disabled={busy}
+            onClick={() => setTiming({ ...timing, days: timing.days.map((on, i) => i === index ? !on : on) })}>{t(day)}</button>)}
+        </div>}
+        <button className="primary-button" disabled={busy || failed || blocked || !online || (!demo && timing.revision !== list?.revision)
+          || !isClockTime(timing.time) || (timing.original.weekly && !timing.days.some(Boolean))
+          || (timing.time === timing.original.time && timing.days.every((on, i) => on === timing.original.days[i]))}>{t('saveSetting')}</button>
       </form>
     </Modal>}
     {deleteId != null && <Modal title={t('scheduleDeleteTitle')} closeLabel={t('close')} close={() => setDeleteId(undefined)}>
@@ -158,7 +192,7 @@ export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJo
         {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
         {failed && <button type="button" className="secondary-button" onClick={reload}>{t('refreshList')}</button>}
         <button type="button" className="primary-button cancel-work-confirm" disabled={busy || failed}
-          onClick={() => void write({ kind: 'delete', id: deleteId })}>{t('scheduleDelete')}</button>
+          onClick={() => void write({ kind: 'delete', id: deleteId }, deleteRevision)}>{t('scheduleDelete')}</button>
       </div>
     </Modal>}
   </section>;

@@ -28,6 +28,15 @@ test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserv
   assert.equal(parsed.consumables[0].canReset, false);
   assert.deepEqual(d.decodeSnapshot(emptySnapshot), emptySnapshot);
 });
+test('maximum suction is a separate optional fresh observation, not a stored ordinary level', () => {
+  assert.equal(d.decodeSnapshot(snapshot).maximumSuctionActive, undefined);
+  for (const active of [true, false, null]) {
+    const result = d.decodeSnapshot({ ...snapshot, maximumSuctionActive: active, maximumSuctionAvailable: active !== null });
+    assert.equal(result.maximumSuctionActive, active);
+    assert.equal(result.maximumSuctionAvailable, active !== null);
+  }
+  rejects(d.decodeSnapshot, [{ ...snapshot, maximumSuctionActive: 1 }, { ...snapshot, maximumSuctionAvailable: 'true' }, { ...snapshot, suctionLevels: ['maximum'] }]);
+});
 test('new auto-switch settings retain false and null and reject invalid types', () => {
   for (const key of ['autoDry', 'mopExtend', 'sideReach',
     'collisionAvoidance', 'floorDirection', 'intensiveCarpet',
@@ -170,6 +179,9 @@ test('history accepts an absent map but rejects a corrupt historical geometry or
 test('schedule and profile decoders reject malformed arrays and nonnumeric settings', () => {
   const schedule = { id: 2, time: '08:00', days: Array(7).fill(true), weekly: true, enabled: false, rooms: null };
   assert.deepEqual(d.decodeSchedules({ supported: true, items: [schedule] }).items, [schedule]);
+  assert.equal(d.decodeSchedules({ supported: true, items: [{ ...schedule, timingEditable: false }] }).items[0].timingEditable, false);
+  assert.equal(d.decodeSchedules({ supported: true, items: [{ ...schedule, timingEditable: true }] }).items[0].timingEditable, true);
+  rejects(d.decodeSchedules, [{ supported: true, items: [{ ...schedule, timingEditable: 1 }] }]);
   rejects(d.decodeSchedules, [{ supported: true, items: [{ ...schedule, days: [true] }] }, { supported: 'true', items: [] }]);
   const profile = { roomId: 1, suction: 0, water: 18, passes: 1, route: null, routes: [] };
   assert.equal(d.decodeProfiles({ profiles: [profile] }).profiles[0].route, undefined);

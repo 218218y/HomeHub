@@ -1,5 +1,6 @@
 use super::status::{
-    ACTIVITY, GENIUS_MODE, MODE, ROUTE, STATION_READINESS, SUCTION, WATER, WETNESS,
+    ACTIVITY, CUSTOMIZED_CLEANING, GENIUS_MODE, MODE, ROUTE, STATION_READINESS, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS,
+    maximum_suction_available,
     active_work, free_for_work, genius, genius_mode, mode, mode_key, modes, motion_readiness_properties,
     navigation_status_safe, phase, route_options, station_options, washing_paused, water_level,
     water_write, wetness_level,
@@ -101,6 +102,7 @@ pub(super) async fn prepare(
         _ => Vec::new(),
     };
     let extras: &[PropId] = match request {
+        Suction { value } if value == "maximum" => &[MODE, WATER, WETNESS, SUCTION, ROUTE, CUSTOMIZED_CLEANING],
         Mode { .. } | Suction { .. } => COMPOSITE_PROPERTIES,
         Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Zone { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE],
@@ -386,6 +388,13 @@ pub(super) async fn prepare(
                 ),
                 Verify::Route(route.property_key, target, status),
             )
+        }
+        Suction { value } if value == "maximum" => {
+            anyhow::ensure!(maximum_suction_available(&status), "maximum suction unavailable in current settings");
+            let control = CompositeControl::Suction;
+            anyhow::ensure!(control.observed_switch(&status, &robot.status())?.is_some(), "maximum suction observation unavailable");
+            (Command::write(ROUTE, AutoSwitchSettings::encode_single(SUCTION_MAX_KEY, 1)),
+                Verify::Route(SUCTION_MAX_KEY, 1, status))
         }
         Suction { value } => {
             anyhow::ensure!(status.suction.is_some(), "suction unavailable");

@@ -86,7 +86,8 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
       return { ...next, mode: command.value, routes,
         route: next.route && routes.includes(next.route) ? next.route : 'standard' };
     }
-    case 'suction': case 'route': case 'water': case 'wetness':
+    case 'suction': return command.value === 'maximum' ? { ...next, maximumSuctionActive: true } : { ...next, suction: command.value, maximumSuctionActive: next.maximumSuctionActive == null ? next.maximumSuctionActive : false };
+    case 'route': case 'water': case 'wetness':
       return { ...next, [command.kind]: command.value };
     case 'setting': {
       const setting = command.setting;
