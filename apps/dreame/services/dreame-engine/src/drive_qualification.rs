@@ -22,7 +22,8 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
     );
     anyhow::ensure!(data.is_absolute(), "a selected Dreame account is required");
     let _lock = lock_data_store(&data)?;
-    let outcome = async {
+
+    async {
         let (selected, robot) = tokio::time::timeout(Duration::from_secs(16), account::qualification_robot(&data, MODEL))
             .await.ok().and_then(Result::ok).ok_or_else(|| anyhow::anyhow!("the selected robot is unavailable for qualification"))?;
         let device = &robot.cloud_link().device;
@@ -48,6 +49,5 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
         anyhow::ensure!(moved == Some(0) && stopped == Some(0), "motion or stop acknowledgement is unconfirmed");
         motion.clear()?;
         Ok(())
-    }.await;
-    outcome
+    }.await
 }

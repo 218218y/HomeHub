@@ -72,6 +72,49 @@ class TimeRules(unittest.TestCase):
         self.assertEqual(run[0], at.timestamp())
 
 
+class AddressChangeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.store = Store(Path(directory) / "store.db")
+        self.addCleanup(self.store.db.close)
+        self.controller = Controller(self.store)
+        self.entry = {"name": "סלון", "area": "קומה א", "favorite": True, "ip": "192.168.1.20",
+                      "version": 2, "firmware": "", "model": "", "hidden": False}
+        with self.store.transaction():
+            self.store.put("devices", DEVICE, self.entry)
+        self.stale = object()
+        self.controller.sessions[DEVICE] = self.stale
+        self.controller.poll_after[DEVICE] = float("inf")
+        self.polled = []
+
+        async def poll(id):
+            self.polled.append((id, self.store.get("devices", id)["ip"], id in self.controller.sessions))
+
+        self.enterContext(patch.object(self.controller, "poll", poll))
+
+    async def scan_at(self, address):
+        reply = {DEVICE: {"address": address, "_version": 2}}
+        with patch("backend.lan.discover", AsyncMock(return_value=reply)):
+            return await self.controller.scan()
+
+    async def test_a_new_address_replaces_the_session_and_is_polled_at_once(self):
+        self.assertEqual((await self.scan_at("192.168.1.57"))["count"], 1)
+        self.assertEqual(self.store.get("devices", DEVICE), {**self.entry, "ip": "192.168.1.57"})
+        self.assertEqual(self.polled, [(DEVICE, "192.168.1.57", False)])
+
+    async def test_an_unchanged_address_keeps_the_session_and_its_backoff(self):
+        await self.scan_at("192.168.1.20")
+        self.assertIs(self.controller.sessions[DEVICE], self.stale)
+        self.assertEqual(self.polled, [])
+
+    async def test_a_hidden_device_is_not_restored_by_a_broadcast(self):
+        hidden = {**self.entry, "hidden": True}
+        with self.store.transaction():
+            self.store.put("devices", DEVICE, hidden)
+        self.assertEqual((await self.scan_at("192.168.1.57"))["count"], 0)
+        self.assertEqual(self.store.get("devices", DEVICE), hidden)
+
+
 class ProtocolTests(unittest.TestCase):
     def test_both_encryption_versions(self):
         packet = {"t": "status", "cols": ["Pow", "SetTem"]}

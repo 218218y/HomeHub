@@ -8,9 +8,9 @@ use axum::{Json, extract::State, http::StatusCode};
 use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -44,9 +44,19 @@ impl Account {
 
     pub(super) async fn shutdown(&mut self, app: &App) {
         self.cancel_sign_in();
-        let runtimes: Vec<_> = app.runtimes.read().unwrap().values().map(|entry| entry.bridge.clone()).collect();
-        for runtime in &runtimes { runtime.drive.revoke(); }
-        for runtime in &runtimes { runtime.drive.drain().await; }
+        let runtimes: Vec<_> = app
+            .runtimes
+            .read()
+            .unwrap()
+            .values()
+            .map(|entry| entry.bridge.clone())
+            .collect();
+        for runtime in &runtimes {
+            runtime.drive.revoke();
+        }
+        for runtime in &runtimes {
+            runtime.drive.drain().await;
+        }
         self.stop_workers().await;
     }
 
@@ -60,8 +70,19 @@ impl Account {
     // Account replacement/disconnect is still a real lifecycle boundary.
     // Acquire every existing device gate before invalidating the session.
     fn idle_runtimes(app: &App) -> Result<Vec<tokio::sync::OwnedMutexGuard<()>>, StatusCode> {
-        app.runtimes.read().unwrap().values().map(|runtime|
-            runtime.bridge.commands.clone().try_lock_owned().map_err(|_| StatusCode::CONFLICT)).collect()
+        app.runtimes
+            .read()
+            .unwrap()
+            .values()
+            .map(|runtime| {
+                runtime
+                    .bridge
+                    .commands
+                    .clone()
+                    .try_lock_owned()
+                    .map_err(|_| StatusCode::CONFLICT)
+            })
+            .collect()
     }
 
     async fn retire_runtimes(&mut self, app: &App) {
@@ -73,7 +94,6 @@ impl Account {
         }
         self.stop_workers().await;
     }
-
 }
 
 fn vault(app: &App) -> Arc<Vault> {
@@ -121,22 +141,30 @@ fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
     let runtime = app.device_runtime(id);
     let mut snapshot = account_snapshot("connecting", account);
     snapshot["device"] = device(id, &info);
-    snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
+    snapshot["coordinationArmed"] =
+        json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
     snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
     let epoch = runtime.reset(snapshot);
     let client = account.client.clone().expect("worker requires an account");
     let worker_app = runtime.clone();
-    account.workers.insert(id, tokio::spawn(async move {
-        run_worker(&worker_app, epoch, client, id, info).await
-    }));
-    let entry = RuntimeEntry { router: device_routes(runtime.clone()), bridge: runtime };
+    account.workers.insert(
+        id,
+        tokio::spawn(async move { run_worker(&worker_app, epoch, client, id, info).await }),
+    );
+    let entry = RuntimeEntry {
+        router: device_routes(runtime.clone()),
+        bridge: runtime,
+    };
     app.runtimes.write().unwrap().insert(id, entry.clone());
     entry
 }
 
 fn select_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) -> Value {
     let runtime = ensure_runtime(app, account, id, info);
-    if let Some(previous) = app.selected_runtime().filter(|previous| !Arc::ptr_eq(previous, &runtime.bridge)) {
+    if let Some(previous) = app
+        .selected_runtime()
+        .filter(|previous| !Arc::ptr_eq(previous, &runtime.bridge))
+    {
         // A hold-to-drive lease belongs to the visible control surface, not
         // a background cleaning job. Stop steering when leaving that view.
         previous.view_active.store(false, Ordering::Release);
@@ -145,7 +173,8 @@ fn select_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
     runtime.bridge.view_active.store(true, Ordering::Release);
     let epoch = runtime.bridge.live.read().unwrap().epoch;
     runtime.bridge.update(epoch, |live| {
-        live.snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
+        live.snapshot["coordinationArmed"] =
+            json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
     });
     let snapshot = runtime.bridge.live.read().unwrap().snapshot.clone();
     app.selected.send_replace(Some(runtime));
@@ -255,19 +284,29 @@ fn config(vault: Arc<Vault>) -> CloudConfig {
     .with_token_store(vault)
 }
 
-pub(super) async fn qualification_robot(data: &std::path::Path, expected_model: &str) -> anyhow::Result<(Uuid, dreame::Robot)> {
+pub(super) async fn qualification_robot(
+    data: &std::path::Path,
+    expected_model: &str,
+) -> anyhow::Result<(Uuid, dreame::Robot)> {
     use dreame_cloud::TokenStore;
     let selected = std::fs::read_to_string(data.join("device"))?.parse::<Uuid>()?;
     let location = data.join("session.dpapi");
-    let saved = Vault::new(location.clone()).read()
+    let saved = Vault::new(location.clone())
+        .read()
         .map_err(|_| anyhow::anyhow!("the current Dreame account is unavailable"))?;
     // Store any token refresh in memory. This process cannot replace or clear the live vault.
     let staged = Arc::new(Vault::staged(location));
     staged.save(&saved);
     let client = Arc::new(CloudClient::from_store(config(staged)).await?);
     let namespace = Uuid::from_u128(0xf9312d98_8988_43da_a394_ec51e2870251);
-    let device = client.list_devices().await?.into_iter().find(|device| device.model == expected_model
-        && Uuid::new_v5(&namespace, device.did.as_bytes()) == selected)
+    let device = client
+        .list_devices()
+        .await?
+        .into_iter()
+        .find(|device| {
+            device.model == expected_model
+                && Uuid::new_v5(&namespace, device.did.as_bytes()) == selected
+        })
         .ok_or_else(|| anyhow::anyhow!("the selected model does not match the qualification"))?;
     Ok((selected, dreame::Robot::cloud(client, device)))
 }
@@ -419,10 +458,18 @@ async fn finish_sign_in(
     register(account, client, found, vault);
     // Resume the coordinated robot and any durable local recovery even if
     // the persisted UI selection points at a different robot.
-    let background: Vec<_> = account.devices.iter().filter(|(id, _)|
-        crate::exclusion_run::coordination_bound(&app.data_dir, *id) ||
-        crate::exclusion_run::blocked(&app.data_dir, *id)).cloned().collect();
-    for (id, info) in background { ensure_runtime(app, account, id, info); }
+    let background: Vec<_> = account
+        .devices
+        .iter()
+        .filter(|(id, _)| {
+            crate::exclusion_run::coordination_bound(&app.data_dir, *id)
+                || crate::exclusion_run::blocked(&app.data_dir, *id)
+        })
+        .cloned()
+        .collect();
+    for (id, info) in background {
+        ensure_runtime(app, account, id, info);
+    }
     let previous = restoring
         .then(|| std::fs::read_to_string(app.data_dir.join("device")).ok())
         .flatten()
@@ -478,7 +525,8 @@ pub(super) async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
 }
 
 async fn open_device(app: &App, target: Uuid, view_only: bool) -> Api<Value> {
-    let mut account = tokio::time::timeout(Duration::from_secs(2), app.account.lock()).await
+    let mut account = tokio::time::timeout(Duration::from_secs(2), app.account.lock())
+        .await
         .map_err(|_| StatusCode::CONFLICT)?;
     let (id, info) = account
         .devices

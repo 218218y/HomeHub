@@ -36,6 +36,8 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   let extendedExecutor = null;
   let extendedReady = false;
   let stationCycleObserved = false;
+  let cloudDown = false;
+  let robot = unit;
   const state = (withPermit = false) => ({
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
@@ -54,7 +56,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     let grant = null;
     let pendingBrowser = null;
     let decideBrowser;
-    const api = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
+    const cloud = { async dreameRegularRoomsAvailable() { return regularPlan !== null || backupStop; },
     async dreameExtendedExecutor() { return extendedExecutor; },
     async dreameReadyExtendedExecutor() { return extendedReady ? extendedExecutor : null; },
     ...(mapHold ? { async dreameMapHoldExecutor() { return extendedExecutor; } } : {}),
@@ -259,6 +261,11 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       row.version++;
       return state(operation === 'begin');
     } };
+    // An outage fails every cloud call before it reaches the database.
+    const api = Object.fromEntries(Object.entries(cloud).map(([name, call]) => [name, async (...args) => {
+      if (cloudDown) throw new Error('cloud unavailable');
+      return call(...args);
+    }]));
     const bridge = {
       generation: randomUUID(),
       async pendingManual() { return pendingBrowser; },
@@ -278,7 +285,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       },
       async plans() { return [plan]; },
       async regularPlans() { return regularPlan ? [regularPlan] : []; },
-      async identity() { return unit; },
+      async identity() { return robot; },
       async backupStop(snapshot, selected, generation, authority) {
         assert.equal(snapshot.link.run, row.runId);
         assert.equal(selected.deviceProof, unit);
@@ -385,7 +392,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     expireStop: () => { backupExpired = true; },
     setExtendedExecutor: node => { extendedExecutor = node; },
     setExtendedReady: ready => { extendedReady = ready; },
-    legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
+    legacy: active => { legacyActive = active; }, outage: down => { cloudDown = down; }, selectRobot: value => { robot = value; }, loseDisarm: () => { loseDisarm = true; },
     boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
     controlIntent: value => { row.controlIntent = value; },
     expire: () => { row.leaseUntil = deadline(false); } };
@@ -695,6 +702,60 @@ test('a sleeping controller is unnecessary after enqueue and the executor follow
   history.add('a'.repeat(64));
   await ticks(b, 4);
   assert.deepEqual(motion, [{ node: b.node, stage: 0 }, { node: b.node, stage: 1 }]);
+});
+
+test('a cloud outage during a stage holds the run and then records its completion once', async t => {
+  const { makeNode, motion, begins, outage } = await scenario(t);
+  const node = await makeNode('executor');
+  await node.worker.command(node.context, 'start', plan.id, node.node);
+  await ticks(node, 4);
+  assert.deepEqual(motion, [{ node: node.node, stage: 0 }]);
+  outage(true);
+  node.finish('a'.repeat(64));
+  await ticks(node, 8);
+  assert.deepEqual(begins, [{ node: node.node, stage: 0 }]);
+  assert.deepEqual(motion, [{ node: node.node, stage: 0 }], 'no stage starts without the cloud permit');
+  outage(false);
+  await ticks(node, 8);
+  assert.deepEqual(begins, [{ node: node.node, stage: 0 }, { node: node.node, stage: 1 }]);
+  assert.deepEqual(motion, [{ node: node.node, stage: 0 }, { node: node.node, stage: 1 }]);
+});
+
+test('selecting another robot between stages holds the run until the original robot returns', async t => {
+  const { makeNode, motion, begins, selectRobot } = await scenario(t);
+  const node = await makeNode('executor');
+  await node.worker.command(node.context, 'start', plan.id, node.node);
+  await ticks(node, 4);
+  node.finish('a'.repeat(64));
+  selectRobot('9'.repeat(64));
+  await ticks(node, 8);
+  assert.deepEqual(begins, [{ node: node.node, stage: 0 }], 'the next stage belongs to the robot the plan names');
+  assert.deepEqual(motion, [{ node: node.node, stage: 0 }]);
+  selectRobot(unit);
+  await ticks(node, 8);
+  assert.deepEqual(begins, [{ node: node.node, stage: 0 }, { node: node.node, stage: 1 }]);
+  assert.deepEqual(motion, [{ node: node.node, stage: 0 }, { node: node.node, stage: 1 }]);
+});
+
+test('a successor does not restore the map while another robot is selected', async t => {
+  const { makeNode, motion, expire, cleanups, selectRobot } = await scenario(t, { canRestore: true });
+  const a = await makeNode('executor');
+  const b = await makeNode('executor');
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 4);
+  a.finishWithoutRestore('b'.repeat(64));
+  await ticks(a, 2);
+  await a.close();
+  expire();
+  selectRobot('9'.repeat(64));
+  await ticks(b, 8);
+  assert.deepEqual(cleanups, []);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
+  selectRobot(unit);
+  expire();
+  await ticks(b, 8);
+  assert.equal(cleanups.length, 1);
+  assert.equal(cleanups[0].node, b.node);
 });
 
 test('a successor confirms the exact shared witness after a crash and never repeats the stage', async t => {

@@ -28,6 +28,7 @@ import { useDreameSession } from './useDreameSession';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
 import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from './cleaningZones';
+import { viewOnlyPage } from '../../../../../shared/ui/react/device-client.ts';
 import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt, runtimePath } from './api';
 import { CommandJournal } from './CommandJournal';
 import { ManualDrive } from './ManualDrive';
@@ -236,8 +237,10 @@ export function App() {
   const shortcutCanPause = exclusionBusy && sharedRun?.state !== 'cancel_review' &&
     (durableControl || snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
       sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
-  const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
-  const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
+  const readOnlyAccount = !demo && viewOnlyPage();
+  const liveData = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
+  const canControl = !readOnlyAccount && liveData;
+  const canStop = !readOnlyAccount && !authBusy && (demo || (available && Boolean(csrf && deviceId)))
     && (Boolean(sharedRun) || snapshot.connection === 'online' || snapshot.connection === 'stale');
   const phase = snapshot.phase;
   const active = snapshot.workActive ?? ['cleaning', 'paused', 'returning', 'stationBusy'].includes(phase);
@@ -635,7 +638,7 @@ export function App() {
   const drivePositionTime = driveLive?.robot ? snapshot.freshness?.progressAt : undefined;
   const drivePositionFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
   const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
-  const driveControl = !demo && deviceId && csrf && <ManualDrive key={view} device={deviceId} csrf={csrf} path={scopedPath('/drive')}
+  const driveControl = !demo && !readOnlyAccount && deviceId && csrf && <ManualDrive key={view} device={deviceId} csrf={csrf} path={scopedPath('/drive')}
     online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} host={driveHost}
     targetMap={driveTarget}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
@@ -719,6 +722,7 @@ export function App() {
     <main>
       <header className="mobile-brand">{brand}{themeButton}</header>
       <div className="content" data-page={page} ref={workspaceRef}>
+        {readOnlyAccount && <div className="map-warning" data-note="true" role="status">{t('viewOnlyAccount')}</div>}
         {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && mapHold && <div className="map-warning" data-note="true">
           <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
@@ -810,7 +814,7 @@ export function App() {
                   </div>}
                   {!scopeLocked && !independent && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
                     <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
-                      map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale}
+                      map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale || readOnlyAccount}
                       load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
                   {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card" aria-label={t('planTitle')}>
                     <h3>{t('planTitle')}</h3>
@@ -819,11 +823,11 @@ export function App() {
                   {!demo && deviceId && onActiveMap && map && csrf &&
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
-                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
+                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
                       canCoordinate={coordinationFresh && snapshot.coordinatedPlansReady === true}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
-                  {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId} csrf={csrf}
+                  {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId} csrf={readOnlyAccount ? undefined : csrf}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
                     canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping && !mapHold} run={data => command(data)} t={t}/>}
                   <div className="control-group">
@@ -929,7 +933,7 @@ export function App() {
               save={(change, revision) => command({ kind: 'schedule', revision, change })}/>
           </LazySection>}
           {page === 'photos' && <LazySection key={`photos:${view}`} t={t}>
-            <ObstaclePhotos online={demo || canControl} scopedPath={scopedPath}
+            <ObstaclePhotos online={demo || liveData} scopedPath={scopedPath}
               load={demo ? noDemoPhotos : loadPhotos} t={t}/>
           </LazySection>}
           {page === 'settings' && <div className="settings-page">
@@ -964,7 +968,7 @@ export function App() {
               {!demo && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
               {devices.length > 1 && <label className="device-picker">
                 <span>{t('switchRobot')}</span>
-                <select value={demo ? '' : realState.device?.id ?? ''} disabled={authBusy || !available || !csrf}
+                <select value={demo ? '' : realState.device?.id ?? ''} disabled={readOnlyAccount || authBusy || !available || !csrf}
                   onChange={event => void chooseDevice(event.target.value, true)}>
                   {(demo || !realState.device) && <option value="" disabled>{t('selectDevice')}</option>}
                   {devices.map(device => <option key={device.id} value={device.id} dir="auto">{device.name}</option>)}
@@ -987,7 +991,7 @@ export function App() {
               {(realState.device || devices.length > 0) && <button className="secondary-button" onClick={() => void disconnect()}>{t('logout')}</button>}
               <button className="secondary-button" onClick={() => changeMode(!demo)}>{t(demo ? 'liveMode' : 'demoEnter')}</button>
               {!demo && available && <a className="secondary-button" href={prefix + scopedPath('/diagnostics')} download="dreame-diagnostics.json">{t('diagnostics')}</a>}
-              {!demo && deviceId && canControl && <LazySection key={`camera-diagnostics:${view}`} t={t}>
+              {!demo && deviceId && liveData && <LazySection key={`camera-diagnostics:${view}`} t={t}>
                 <CameraDiagnostics path={scopedPath('/diagnostics/camera')} t={t}/>
               </LazySection>}
               {!demo && snapshot.device && <LazySection key={`hardware:${view}:${snapshot.device.firmware}`} t={t}>
@@ -995,7 +999,7 @@ export function App() {
               </LazySection>}
             </div></section>
             {!demo && deviceId && available && csrf && <CommandJournal key={view} address={snapshot} scopedPath={scopedPath}
-              busy={pending || stopping} csrf={csrf} dateFormat={dateFormat} t={t}/>}
+              busy={pending || stopping} readOnly={readOnlyAccount} csrf={csrf} dateFormat={dateFormat} t={t}/>}
             <section className="panel detail"><h2>{t('language')}</h2><div className="segments">
               <button aria-pressed={lang === 'he'} onClick={() => setLang('he')}>{t('hebrew')}</button>
               <button aria-pressed={lang === 'en'} onClick={() => setLang('en')}>{t('english')}</button>

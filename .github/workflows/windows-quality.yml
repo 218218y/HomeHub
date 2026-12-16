@@ -412,7 +412,7 @@ jobs:
           persist-credentials: false
       - name: Install the tested Rust toolchain
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-msvc
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup default 1.100.1
       - name: Cache Dreame Cargo dependencies
@@ -422,6 +422,13 @@ jobs:
           # Invalidate native outputs when the runner's MSVC or Windows SDK image changes.
           env-vars: ImageVersion
           cache-bin: false
+      - name: Dreame Rust formatting and lints
+        working-directory: apps/dreame
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Dreame Rust regression
         run: |
           rustc --version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame-rust.log"

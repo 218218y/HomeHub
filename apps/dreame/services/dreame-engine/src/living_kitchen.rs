@@ -66,17 +66,30 @@ pub(crate) struct PlanSettings {
 }
 impl PlanSettings {
     pub(crate) fn valid(&self) -> bool {
-        self.suction.as_deref().is_none_or(|v| matches!(v, "quiet" | "standard" | "strong" | "turbo" | "max"))
-            && self.route.as_deref().is_none_or(|v| matches!(v, "quick" | "standard" | "intensive" | "slow"))
-            && self.sweep_route.as_deref().is_none_or(|v| matches!(v, "standard" | "quick"))
-            && self.water.as_deref().is_none_or(|v| matches!(v, "low" | "medium" | "high"))
+        self.suction
+            .as_deref()
+            .is_none_or(|v| matches!(v, "quiet" | "standard" | "strong" | "turbo" | "max"))
+            && self
+                .route
+                .as_deref()
+                .is_none_or(|v| matches!(v, "quick" | "standard" | "intensive" | "slow"))
+            && self
+                .sweep_route
+                .as_deref()
+                .is_none_or(|v| matches!(v, "standard" | "quick"))
+            && self
+                .water
+                .as_deref()
+                .is_none_or(|v| matches!(v, "low" | "medium" | "high"))
             && self.wetness.is_none_or(|n| (1..=32).contains(&n))
             && !(self.water.is_some() && self.wetness.is_some())
     }
     pub(crate) fn valid_for(&self, mode: PlanMode, sweep: Option<u8>) -> bool {
         self.valid() && (self.sweep_route.is_none() || mode == PlanMode::Sweep || sweep.is_some())
     }
-    pub(crate) fn route(&self) -> &str { self.route.as_deref().unwrap_or("slow") }
+    pub(crate) fn route(&self) -> &str {
+        self.route.as_deref().unwrap_or("slow")
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -122,7 +135,11 @@ pub(super) enum Change {
         #[serde(default)]
         expected: Option<Saved>,
     },
-    Rename { id: Uuid, expected: Saved, name: String },
+    Rename {
+        id: Uuid,
+        expected: Saved,
+        name: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -204,7 +221,10 @@ pub(super) struct ReplicaChange {
     saved: Vec<Saved>,
 }
 
-pub(super) async fn replica_get(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>) -> Api<Vec<Saved>> {
+pub(super) async fn replica_get(
+    State(app): State<App>,
+    Path((device, floor)): Path<(Uuid, i64)>,
+) -> Api<Vec<Saved>> {
     let _maps = app.map_views.lock().unwrap();
     saved(&app, device, floor).map(Json)
 }
@@ -216,17 +236,27 @@ pub(super) async fn replica_replace(
 ) -> Result<StatusCode, StatusCode> {
     let _maps = app.map_views.lock().unwrap();
     let current = saved(&app, device, floor)?;
-    if current != change.expected { return Err(StatusCode::CONFLICT); }
-    if let Some(owner) = crate::exclusion_run::held_definition(&app.data_dir, device, floor)? {
-        if current.iter().find(|entry| entry.id == owner) != change.saved.iter().find(|entry| entry.id == owner) {
-            return Err(StatusCode::CONFLICT);
-        }
+    if current != change.expected {
+        return Err(StatusCode::CONFLICT);
+    }
+    if let Some(owner) = crate::exclusion_run::held_definition(&app.data_dir, device, floor)?
+        && current.iter().find(|entry| entry.id == owner)
+            != change.saved.iter().find(|entry| entry.id == owner)
+    {
+        return Err(StatusCode::CONFLICT);
     }
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
-    if change.saved.len() > MAX_PLANS || change.saved.iter().any(|item|
-        !ids.insert(item.id) || !names.insert(&item.name) || (!current.contains(item) && !valid_replica_plan(item))) ||
-        current.iter().any(|item| item.format != FORMAT && !change.saved.contains(item)) {
+    if change.saved.len() > MAX_PLANS
+        || change.saved.iter().any(|item| {
+            !ids.insert(item.id)
+                || !names.insert(&item.name)
+                || (!current.contains(item) && !valid_replica_plan(item))
+        })
+        || current
+            .iter()
+            .any(|item| item.format != FORMAT && !change.saved.contains(item))
+    {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
     persist(&app, device, floor, &change.saved)?;
@@ -236,14 +266,28 @@ pub(super) async fn replica_replace(
 pub(super) fn valid_replica_plan(item: &Saved) -> bool {
     let plan = &item.calibration;
     let [left, bottom, right, top] = plan.table_exclusion;
-    item.format == FORMAT && item.base_signature.as_ref().is_some_and(|s| Uuid::parse_str(s).is_ok()) &&
-        !item.name.is_empty() && item.name == item.name.trim() && item.name.chars().count() <= 40 &&
-        !item.name.chars().any(char::is_control) && item.settings.valid_for(item.mode, item.sweep_passes) &&
-        item.sweep_passes.is_none_or(|n| item.mode == PlanMode::Mop && matches!(n, 1 | 2)) &&
-        !plan.revision.is_empty() && plan.revision.len() <= 80 &&
-        (1..=63).contains(&plan.room_ids.len()) && plan.room_ids.iter().all(|id| (1..=63).contains(id)) &&
-        plan.room_ids.iter().collect::<HashSet<_>>().len() == plan.room_ids.len() &&
-        matches!(plan.mop_passes, 1 | 2) && plan.table_exclusion.iter().all(|n| n.is_finite()) && left < right && bottom < top
+    item.format == FORMAT
+        && item
+            .base_signature
+            .as_ref()
+            .is_some_and(|s| Uuid::parse_str(s).is_ok())
+        && !item.name.is_empty()
+        && item.name == item.name.trim()
+        && item.name.chars().count() <= 40
+        && !item.name.chars().any(char::is_control)
+        && item.settings.valid_for(item.mode, item.sweep_passes)
+        && item
+            .sweep_passes
+            .is_none_or(|n| item.mode == PlanMode::Mop && matches!(n, 1 | 2))
+        && !plan.revision.is_empty()
+        && plan.revision.len() <= 80
+        && (1..=63).contains(&plan.room_ids.len())
+        && plan.room_ids.iter().all(|id| (1..=63).contains(id))
+        && plan.room_ids.iter().collect::<HashSet<_>>().len() == plan.room_ids.len()
+        && matches!(plan.mop_passes, 1 | 2)
+        && plan.table_exclusion.iter().all(|n| n.is_finite())
+        && left < right
+        && bottom < top
 }
 
 pub(super) fn active(
@@ -284,14 +328,27 @@ pub(super) async fn change(
         let name = checked_name(name)?;
         let _gate = app.map_views.lock().unwrap();
         let live = app.live.read().unwrap();
-        if live.selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+        if live.selected_device() != Some(device) {
+            return Err(StatusCode::CONFLICT);
+        }
         let mut entries = saved(&app, device, floor)?;
         check_edit(&app, device, floor, &entries, *id, Some(expected))?;
-        if entries.iter().any(|entry| entry.id != *id && entry.name == name) { return Err(StatusCode::CONFLICT); }
-        let entry = entries.iter_mut().find(|entry| entry.id == *id).ok_or(StatusCode::CONFLICT)?;
+        if entries
+            .iter()
+            .any(|entry| entry.id != *id && entry.name == name)
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        let entry = entries
+            .iter_mut()
+            .find(|entry| entry.id == *id)
+            .ok_or(StatusCode::CONFLICT)?;
         entry.name = name;
         persist(&app, device, floor, &entries)?;
-        return Ok(Json(ResultView { preview: None, saved: entries }));
+        return Ok(Json(ResultView {
+            preview: None,
+            saved: entries,
+        }));
     }
     if let Change::Remove { id, expected } = &change {
         let _gate = app.map_views.lock().unwrap();
@@ -351,8 +408,12 @@ pub(super) async fn change(
         settings,
     } = change
     {
-        if !settings.valid_for(mode, sweep_passes) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
-        if sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+        if !settings.valid_for(mode, sweep_passes) {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        if sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || mode != PlanMode::Mop) {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
         let name = checked_name(&name)?;
         if let Some(previous) = previous {
             check_edit(&app, device, floor, &entries, previous, expected.as_ref())?;
@@ -369,7 +430,9 @@ pub(super) async fn change(
             PlanMode::Sweep => &report.sweep,
             PlanMode::Mop => &report.mop,
         };
-        if !stage.all_rooms || sweep_passes.is_some() && !report.sweep.all_rooms { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+        if !stage.all_rooms || sweep_passes.is_some() && !report.sweep.all_rooms {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
         let strategy = if stage.all_rooms && stage.zones.is_some() {
             Some(PlanStrategy::Zones)
         } else if stage.all_rooms && report.native_rooms {
@@ -386,7 +449,10 @@ pub(super) async fn change(
                 mode,
                 sweep_passes,
                 settings,
-                base_signature: Some(crate::exclusion_run::signature(&map).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?),
+                base_signature: Some(
+                    crate::exclusion_run::signature(&map)
+                        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?,
+                ),
                 strategy,
                 calibration,
             },
@@ -407,10 +473,22 @@ fn checked_name(input: &str) -> Result<String, StatusCode> {
     Ok(name.to_owned())
 }
 
-fn check_edit(app: &App, device: Uuid, floor: i64, entries: &[Saved], id: Uuid, expected: Option<&Saved>) -> Result<(), StatusCode> {
-    if crate::exclusion_run::held_definition(&app.data_dir, device, floor)? == Some(id) ||
-        expected.is_some_and(|entry| entries.iter().find(|current| current.id == id) != Some(entry)) ||
-        (expected.is_none() && entries.iter().any(|entry| entry.id == id && entry.settings.sweep_route.is_some())) {
+fn check_edit(
+    app: &App,
+    device: Uuid,
+    floor: i64,
+    entries: &[Saved],
+    id: Uuid,
+    expected: Option<&Saved>,
+) -> Result<(), StatusCode> {
+    if crate::exclusion_run::held_definition(&app.data_dir, device, floor)? == Some(id)
+        || expected
+            .is_some_and(|entry| entries.iter().find(|current| current.id == id) != Some(entry))
+        || (expected.is_none()
+            && entries
+                .iter()
+                .any(|entry| entry.id == id && entry.settings.sweep_route.is_some()))
+    {
         return Err(StatusCode::CONFLICT);
     }
     Ok(())

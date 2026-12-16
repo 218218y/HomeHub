@@ -14,14 +14,14 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, time::Duration};
 use uuid::Uuid;
 
-mod room_task;
 pub(super) mod editor;
+mod room_task;
 use room_task::{Task, tasks};
 
 #[cfg(test)]
-mod rename_qualification;
-#[cfg(test)]
 mod content_qualification;
+#[cfg(test)]
+mod rename_qualification;
 
 const SHORTCUTS: PropId = PropId::new(4, 48);
 const MAX_PAYLOAD: usize = 64 * 1024;
@@ -49,9 +49,11 @@ async fn catalog(robot: &Robot) -> anyhow::Result<Option<Value>> {
         .get_properties(&cloud.device, &[SHORTCUTS])
         .await?;
     let mut properties = replies.into_iter().filter(|reply| reply.id == SHORTCUTS);
-    let property = properties.next().ok_or_else(|| anyhow::anyhow!("shortcut property missing from reply"))?;
+    let property = properties
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("shortcut property missing from reply"))?;
     anyhow::ensure!(properties.next().is_none(), "duplicate shortcut property");
-    catalogue_payload(property.code.into(), property.value.map(|value| value.to_json()))
+    catalogue_payload(property.code, property.value.map(|value| value.to_json()))
 }
 
 fn catalogue_payload(code: i64, value: Option<Value>) -> anyhow::Result<Option<Value>> {
@@ -59,7 +61,8 @@ fn catalogue_payload(code: i64, value: Option<Value>) -> anyhow::Result<Option<V
         return Ok(None);
     }
     anyhow::ensure!(code == 0, "shortcut property rejected ({code})");
-    let raw = payload(value.ok_or_else(|| anyhow::anyhow!("successful shortcut reply has no value"))?)?;
+    let raw =
+        payload(value.ok_or_else(|| anyhow::anyhow!("successful shortcut reply has no value"))?)?;
     anyhow::ensure!(raw.is_array(), "invalid shortcut catalogue");
     Ok(Some(raw))
 }
@@ -80,20 +83,34 @@ async fn shortcut_action(robot: &Robot, cmd: &str, params: Value) -> anyhow::Res
     let cloud = robot.cloud_link();
     Ok(cloud
         .client
-        .action(&cloud.device, ActionId::new(4, 8), shortcut_input(cmd, params))
+        .action(
+            &cloud.device,
+            ActionId::new(4, 8),
+            shortcut_input(cmd, params),
+        )
         .await?)
 }
 
 fn query_payload(response: &Value) -> anyhow::Result<Value> {
-    anyhow::ensure!(response["code"].as_i64() == Some(0), "shortcut read rejected");
+    anyhow::ensure!(
+        response["code"].as_i64() == Some(0),
+        "shortcut read rejected"
+    );
     // Only the single-output response is established by the current protocol
     // evidence. Do not select an arbitrary output when the envelope changes.
-    let [entry] = response["out"].as_array().map(Vec::as_slice)
-        .ok_or_else(|| anyhow::anyhow!("shortcut output missing"))? else {
+    let [entry] = response["out"]
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| anyhow::anyhow!("shortcut output missing"))?
+    else {
         anyhow::bail!("ambiguous shortcut output");
     };
-    let raw = payload(entry.get("value").cloned()
-        .ok_or_else(|| anyhow::anyhow!("shortcut data missing"))?)?;
+    let raw = payload(
+        entry
+            .get("value")
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("shortcut data missing"))?,
+    )?;
     anyhow::ensure!(raw.is_array(), "invalid shortcut query data");
     Ok(raw)
 }
@@ -109,21 +126,39 @@ struct ShortcutObservation {
 
 impl ShortcutObservation {
     fn ensure_unchanged(&self, next: &Self) -> anyhow::Result<()> {
-        anyhow::ensure!(self.catalogue == next.catalogue && self.binding == next.binding
-            && self.detail == next.detail, "shortcut changed during read");
+        anyhow::ensure!(
+            self.catalogue == next.catalogue
+                && self.binding == next.binding
+                && self.detail == next.detail,
+            "shortcut changed during read"
+        );
         Ok(())
     }
 }
 
 async fn required_catalogue(robot: &Robot) -> anyhow::Result<Value> {
-    catalog(robot).await?.ok_or_else(|| anyhow::anyhow!("shortcut catalogue unavailable"))
+    catalog(robot)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("shortcut catalogue unavailable"))
 }
 
-async fn stable_observation(robot: &Robot, initial: Value, id: u32) -> anyhow::Result<ShortcutObservation> {
+async fn stable_observation(
+    robot: &Robot,
+    initial: Value,
+    id: u32,
+) -> anyhow::Result<ShortcutObservation> {
     let (binding, detail) = tokio::try_join!(query(robot, None), query(robot, Some(id)))?;
-    let first = ShortcutObservation { catalogue: initial, binding, detail };
+    let first = ShortcutObservation {
+        catalogue: initial,
+        binding,
+        detail,
+    };
     let (binding, detail) = tokio::try_join!(query(robot, None), query(robot, Some(id)))?;
-    let second = ShortcutObservation { catalogue: required_catalogue(robot).await?, binding, detail };
+    let second = ShortcutObservation {
+        catalogue: required_catalogue(robot).await?,
+        binding,
+        detail,
+    };
     first.ensure_unchanged(&second)?;
     Ok(second)
 }
@@ -222,12 +257,7 @@ pub(super) struct Detail {
     trial_start: bool,
 }
 
-fn detail_view(
-    qualified_model: bool,
-    shortcut: Shortcut,
-    binding: &Value,
-    raw: &Value,
-) -> Detail {
+fn detail_view(qualified_model: bool, shortcut: Shortcut, binding: &Value, raw: &Value) -> Detail {
     let id = shortcut.id;
     let map_id = floor_binding(binding, id).map(|id| id.to_string());
     let digest = Sha256::digest(
@@ -290,9 +320,13 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
             write_supported: known_model(&robot),
             write_pending: editor::pending(&app, device),
             catalogue_revision: Some(editor::catalogue_revision(&raw)),
-            start_blocked: editor::pending(&app, device) || app.journal.for_device(device)
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                .iter().any(|(_, entry)| entry.blocks_native_shortcut()),
+            start_blocked: editor::pending(&app, device)
+                || app
+                    .journal
+                    .for_device(device)
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                    .iter()
+                    .any(|(_, entry)| entry.blocks_native_shortcut()),
         })),
     }
 }
@@ -309,14 +343,22 @@ pub(super) async fn detail(
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     // One overall deadline (also below the browser's 12-second GET budget).
     let (entry, observation) = tokio::time::timeout(Duration::from_secs(8), async {
-        let raw = catalog(&robot).await.map_err(|_| StatusCode::BAD_GATEWAY)?
+        let raw = catalog(&robot)
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?
             .ok_or(StatusCode::NOT_FOUND)?;
-        let entry = summaries(&raw).map_err(|_| StatusCode::BAD_GATEWAY)?
-            .into_iter().find(|entry| entry.id == id).ok_or(StatusCode::NOT_FOUND)?;
-        let observation = stable_observation(&robot, raw, id).await
+        let entry = summaries(&raw)
+            .map_err(|_| StatusCode::BAD_GATEWAY)?
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let observation = stable_observation(&robot, raw, id)
+            .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
         Ok::<_, StatusCode>((entry, observation))
-    }).await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
+    })
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
     check_device(&app.live.read().unwrap(), device, epoch)?;
     Ok(Json(detail_view(
         known_model(&robot),
@@ -329,7 +371,9 @@ pub(super) async fn detail(
 // This is evidence of a reported start only, never of run completion. Missing
 // catalogue/identity or an unrecognised state is not a negative observation.
 fn start_observed(raw: &Value, id: u32) -> anyhow::Result<bool> {
-    let entry = summaries(raw)?.into_iter().find(|entry| entry.id == id)
+    let entry = summaries(raw)?
+        .into_iter()
+        .find(|entry| entry.id == id)
         .ok_or_else(|| anyhow::anyhow!("shortcut absent from observation"))?;
     match entry.activity {
         Activity::Running => Ok(true),
@@ -340,15 +384,33 @@ fn start_observed(raw: &Value, id: u32) -> anyhow::Result<bool> {
 
 // Release only starts issued before the explicit Stop. The local Stop path
 // already holds the command gate and confirmed fresh physical rest.
-pub(super) async fn resolve_stopped_starts(app: &App, robot: &Robot, device: Uuid, epoch: u64, stop_issued_at: u64) -> anyhow::Result<()> {
-    let blocked = app.journal.for_device(device)?.into_iter()
+pub(super) async fn resolve_stopped_starts(
+    app: &App,
+    robot: &Robot,
+    device: Uuid,
+    epoch: u64,
+    stop_issued_at: u64,
+) -> anyhow::Result<()> {
+    let blocked = app
+        .journal
+        .for_device(device)?
+        .into_iter()
         .filter(|(_, entry)| entry.issued_at < stop_issued_at && entry.blocks_native_shortcut())
         .collect::<Vec<_>>();
-    if blocked.is_empty() { return Ok(()); }
+    if blocked.is_empty() {
+        return Ok(());
+    }
     let catalogue = required_catalogue(robot).await?;
-    anyhow::ensure!(summaries(&catalogue)?.iter().all(|row| row.activity == Activity::Idle),
-        "native shortcut still active");
-    anyhow::ensure!(check_device(&app.live.read().unwrap(), device, epoch).is_ok(), "device changed");
+    anyhow::ensure!(
+        summaries(&catalogue)?
+            .iter()
+            .all(|row| row.activity == Activity::Idle),
+        "native shortcut still active"
+    );
+    anyhow::ensure!(
+        check_device(&app.live.read().unwrap(), device, epoch).is_ok(),
+        "device changed"
+    );
     for (id, mut entry) in blocked {
         entry.native_resolved_by_stop = true;
         app.journal.finish(id, &entry)?;
@@ -356,14 +418,32 @@ pub(super) async fn resolve_stopped_starts(app: &App, robot: &Robot, device: Uui
     Ok(())
 }
 
-pub(super) async fn resolve_coordinated_stop(app: &App, device: Uuid, epoch: u64, stop_issued_at: u64) -> anyhow::Result<()> {
+pub(super) async fn resolve_coordinated_stop(
+    app: &App,
+    device: Uuid,
+    epoch: u64,
+    stop_issued_at: u64,
+) -> anyhow::Result<()> {
     let _gate = app.commands.try_lock()?;
-    let (robot, current_epoch) = robot_context(app).map_err(|_| anyhow::anyhow!("robot unavailable"))?;
-    anyhow::ensure!(current_epoch == epoch && check_device(&app.live.read().unwrap(), device, epoch).is_ok(), "device changed");
-    if !known_model(&robot) || !app.journal.for_device(device)?.iter().any(|(_, entry)| entry.blocks_native_shortcut()) {
+    let (robot, current_epoch) =
+        robot_context(app).map_err(|_| anyhow::anyhow!("robot unavailable"))?;
+    anyhow::ensure!(
+        current_epoch == epoch && check_device(&app.live.read().unwrap(), device, epoch).is_ok(),
+        "device changed"
+    );
+    if !known_model(&robot)
+        || !app
+            .journal
+            .for_device(device)?
+            .iter()
+            .any(|(_, entry)| entry.blocks_native_shortcut())
+    {
         return Ok(());
     }
-    anyhow::ensure!(crate::commands::shortcut_qualification_ready(&robot).await?, "robot not confirmed idle");
+    anyhow::ensure!(
+        crate::commands::shortcut_qualification_ready(&robot).await?,
+        "robot not confirmed idle"
+    );
     resolve_stopped_starts(app, &robot, device, epoch, stop_issued_at).await
 }
 
@@ -398,7 +478,12 @@ pub(crate) async fn prepare_start(
         .into_iter()
         .find(|item| item.id == id)
         .ok_or_else(|| anyhow::anyhow!("shortcut was removed"))?;
-    let detail = detail_view(known_model(robot), entry, &observation.binding, &observation.detail);
+    let detail = detail_view(
+        known_model(robot),
+        entry,
+        &observation.binding,
+        &observation.detail,
+    );
     anyhow::ensure!(
         detail.revision == revision && floor_binding(&observation.binding, id) == Some(floor),
         "shortcut changed"
@@ -432,24 +517,45 @@ mod tests {
 
     #[test]
     fn production_admission_accepts_known_modes_and_requires_the_model_and_map() {
-        let raw = json!([[[1,0,3,1,0,33],[6,1,16,2,1,1]], [[1,2,22,3,2,1]], [[6,3,32,1,3,1]]]);
+        let raw = json!([
+            [[1, 0, 3, 1, 0, 33], [6, 1, 16, 2, 1, 1]],
+            [[1, 2, 22, 3, 2, 1]],
+            [[6, 3, 32, 1, 3, 1]]
+        ]);
         let binding = json!([{"id":32,"mapId":5}]);
         let view = |supported, id, binding: &Value, raw: &Value| {
-            detail_view(supported, Shortcut { id, name: "Rooms".into(), activity: Activity::Idle }, binding, raw)
+            detail_view(
+                supported,
+                Shortcut {
+                    id,
+                    name: "Rooms".into(),
+                    activity: Activity::Idle,
+                },
+                binding,
+                raw,
+            )
         };
         let detail = view(true, 32, &binding, &raw);
         assert!(detail.start_supported);
         assert_eq!(detail.tasks.unwrap().len(), 3);
         assert!(!view(false, 32, &binding, &raw).start_supported);
         assert!(!view(true, 32, &json!([]), &raw).start_supported);
-        assert!(!view(true, 32, &binding, &json!([[[1,1,3,1,9,33]]])).start_supported);
+        assert!(!view(true, 32, &binding, &json!([[[1, 1, 3, 1, 9, 33]]])).start_supported);
     }
 
     #[test]
     fn only_explicit_unsupported_is_not_a_read_error() {
         assert!(catalogue_payload(-4004, None).unwrap().is_none());
-        assert_eq!(catalogue_payload(0, Some(json!("[]"))).unwrap(), Some(json!([])));
-        for value in [None, Some(Value::Null), Some(json!({})), Some(json!("invalid"))] {
+        assert_eq!(
+            catalogue_payload(0, Some(json!("[]"))).unwrap(),
+            Some(json!([]))
+        );
+        for value in [
+            None,
+            Some(Value::Null),
+            Some(json!({})),
+            Some(json!("invalid")),
+        ] {
             assert!(catalogue_payload(0, value).is_err());
         }
         assert!(catalogue_payload(-1, Some(json!([]))).is_err());
@@ -457,33 +563,47 @@ mod tests {
 
     #[test]
     fn query_requires_an_unambiguous_array_payload() {
-        assert_eq!(query_payload(&json!({"code": 0, "out": [{"value": "[]"}]})).unwrap(), json!([]));
-        for response in [json!({"code": 1, "out": [{"value": []}]}),
-            json!({"code": 0, "out": []}), json!({"code": 0, "out": [{}]}),
+        assert_eq!(
+            query_payload(&json!({"code": 0, "out": [{"value": "[]"}]})).unwrap(),
+            json!([])
+        );
+        for response in [
+            json!({"code": 1, "out": [{"value": []}]}),
+            json!({"code": 0, "out": []}),
+            json!({"code": 0, "out": [{}]}),
             json!({"code": 0, "out": [{"value": null}]}),
-            json!({"code": 0, "out": [{"value": []}, {"value": []}]})] {
+            json!({"code": 0, "out": [{"value": []}, {"value": []}]}),
+        ] {
             assert!(query_payload(&response).is_err());
         }
     }
 
     #[test]
     fn observation_fence_includes_raw_fields_and_activity() {
-        let snapshot = || ShortcutObservation { catalogue: json!([{"id": 32, "name": "VFJZ"}]),
-            binding: json!([{"id": 32, "mapId": 1}]), detail: json!([[[1, 1, 3, 1, 0, 33]]]) };
+        let snapshot = || ShortcutObservation {
+            catalogue: json!([{"id": 32, "name": "VFJZ"}]),
+            binding: json!([{"id": 32, "mapId": 1}]),
+            detail: json!([[[1, 1, 3, 1, 0, 33]]]),
+        };
         let first = snapshot();
         assert!(first.ensure_unchanged(&snapshot()).is_ok());
-        let mut next = snapshot(); next.catalogue[0]["state"] = json!("1");
+        let mut next = snapshot();
+        next.catalogue[0]["state"] = json!("1");
         assert!(first.ensure_unchanged(&next).is_err());
-        let mut next = snapshot(); next.binding[0]["mapId"] = json!(2);
+        let mut next = snapshot();
+        next.binding[0]["mapId"] = json!(2);
         assert!(first.ensure_unchanged(&next).is_err());
-        let mut next = snapshot(); next.detail[0][0][5] = json!(34);
+        let mut next = snapshot();
+        next.detail[0][0][5] = json!(34);
         assert!(first.ensure_unchanged(&next).is_err());
     }
 
     #[test]
     fn start_observation_does_not_confuse_missing_and_unknown_with_inactivity() {
         assert!(start_observed(&json!([]), 32).is_err());
-        assert!(start_observed(&json!([{"id": 32, "name": "VFJZ", "state": "future"}]), 32).is_err());
+        assert!(
+            start_observed(&json!([{"id": 32, "name": "VFJZ", "state": "future"}]), 32).is_err()
+        );
         assert!(!start_observed(&json!([{"id": 32, "name": "VFJZ"}]), 32).unwrap());
         assert!(start_observed(&json!([{"id": 32, "name": "VFJZ", "state": "1"}]), 32).unwrap());
     }
@@ -548,29 +668,44 @@ mod tests {
         let output = std::env::var_os("DREAME_SHORTCUT_RESEARCH_OUTPUT")
             .ok_or_else(|| anyhow::anyhow!("a private output path is required"))?;
         let output = std::path::Path::new(&output);
-        anyhow::ensure!(output.is_absolute() && !output.exists(), "use a new absolute output path");
+        anyhow::ensure!(
+            output.is_absolute() && !output.exists(),
+            "use a new absolute output path"
+        );
         let model = std::env::var("DREAME_SHORTCUT_RESEARCH_MODEL")?;
         anyhow::ensure!(!model.is_empty(), "the exact selected model is required");
-        let (device_id, robot) = crate::account::qualification_robot(std::path::Path::new(&directory), &model)
-            .await.map_err(|_| anyhow::anyhow!("the selected research device is unavailable"))?;
-        let (catalogue, binding, detail, target_id) = tokio::time::timeout(Duration::from_secs(20), async {
-            let catalogue = required_catalogue(&robot).await?;
-            let entries = summaries(&catalogue)?;
-            let mut targets = entries.iter().filter(|entry| entry.name == "HH-RESEARCH");
-            let target_id = targets.next().map(|entry| entry.id);
-            anyhow::ensure!(targets.next().is_none(), "ambiguous research shortcut name");
-            if let Some(id) = target_id {
-                let observation = stable_observation(&robot, catalogue, id).await?;
-                Ok::<_, anyhow::Error>((observation.catalogue, observation.binding, Some(observation.detail), Some(id)))
-            } else {
-                let binding = query(&robot, None).await?;
-                let binding_again = query(&robot, None).await?;
-                let catalogue_again = required_catalogue(&robot).await?;
-                anyhow::ensure!(catalogue == catalogue_again && binding == binding_again,
-                    "catalogue changed during baseline capture");
-                Ok((catalogue, binding, None, None))
-            }
-        }).await.map_err(|_| anyhow::anyhow!("research read timed out"))??;
+        let (device_id, robot) =
+            crate::account::qualification_robot(std::path::Path::new(&directory), &model)
+                .await
+                .map_err(|_| anyhow::anyhow!("the selected research device is unavailable"))?;
+        let (catalogue, binding, detail, target_id) =
+            tokio::time::timeout(Duration::from_secs(20), async {
+                let catalogue = required_catalogue(&robot).await?;
+                let entries = summaries(&catalogue)?;
+                let mut targets = entries.iter().filter(|entry| entry.name == "HH-RESEARCH");
+                let target_id = targets.next().map(|entry| entry.id);
+                anyhow::ensure!(targets.next().is_none(), "ambiguous research shortcut name");
+                if let Some(id) = target_id {
+                    let observation = stable_observation(&robot, catalogue, id).await?;
+                    Ok::<_, anyhow::Error>((
+                        observation.catalogue,
+                        observation.binding,
+                        Some(observation.detail),
+                        Some(id),
+                    ))
+                } else {
+                    let binding = query(&robot, None).await?;
+                    let binding_again = query(&robot, None).await?;
+                    let catalogue_again = required_catalogue(&robot).await?;
+                    anyhow::ensure!(
+                        catalogue == catalogue_again && binding == binding_again,
+                        "catalogue changed during baseline capture"
+                    );
+                    Ok((catalogue, binding, None, None))
+                }
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("research read timed out"))??;
         let attached = &robot.cloud_link().device;
         let capture = json!({
             "schemaVersion": 1,
@@ -583,10 +718,16 @@ mod tests {
         // No credentials, cloud session or complete transport envelopes are
         // exported. Vendor payloads and names are private nonetheless.
         let bytes = serde_json::to_vec_pretty(&capture)?;
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        println!("Private research capture saved (read-only, target present: {}).", target_id.is_some());
+        println!(
+            "Private research capture saved (read-only, target present: {}).",
+            target_id.is_some()
+        );
         Ok(())
     }
 

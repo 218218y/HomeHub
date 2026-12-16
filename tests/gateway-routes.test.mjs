@@ -159,10 +159,10 @@ async function sourceFiles(directory, extension) {
   for (const entry of await readdir(join(root, directory), { withFileTypes: true })) {
     const path = directory + '/' + entry.name;
     if (entry.isDirectory()) {
-      if (!/^(?:tests|node_modules|\.venv|venv|__pycache__|\.web|web|dist|target)$/.test(entry.name)) {
+      if (!/^(?:tests|node_modules|\.venv.*|venv|__pycache__|\.web|web|dist|target)$/.test(entry.name)) {
         found.push(...await sourceFiles(path, extension));
       }
-    } else if (entry.name.endsWith(extension) && !entry.name.startsWith('test_')) found.push(path);
+    } else if (entry.name.endsWith(extension) && !entry.name.startsWith('test_') && entry.name !== 'tests.rs') found.push(path);
   }
   return found;
 }
@@ -217,7 +217,9 @@ function rustRoutes(text, file) {
   // voice.rs opens a short-lived listener on a private address so the robot can
   // download one uploaded file. It is a separate socket, not part of the service.
   if (file.endsWith('/voice.rs')) {
-    assert.deepEqual(code.match(/\bRouter::new\(\)\.route\([^,]+/g), ['Router::new().route(&path']);
+    // Compare without whitespace: rustfmt decides where the call wraps.
+    assert.deepEqual(code.match(/\bRouter::new\(\)\s*\.route\(\s*[^,\s]+/g)?.map(call => call.replace(/\s+/g, '')),
+      ['Router::new().route(&path']);
     assert.equal(code.match(/\bRouter::new\b/g).length, 1);
     return [];
   }
@@ -259,7 +261,7 @@ test('the Dreame engine declares only routes with a remote decision', async () =
 // known here, so adding an action or a path fails until it gets a decision.
 test('the camera service matches only paths with a remote decision', async () => {
   const paths = new Set(declared('camera').map(entry => entry.split(' ')[1]));
-  const service = await source('apps/camera/device-service.mjs');
+  const service = await source('apps/camera/device-service.mjs') + await source('apps/camera/device-recording-routes.mjs');
   const actions = /devices\\\/\(\[a-f0-9\]\{24\}\)\\\/\(([a-z|-]+)\)/.exec(service);
   const recording = /live-recordings\\\/\(\?:download\\\/\(\[a-f0-9-\]\{36\}\)\|\(\[a-f0-9\]\{24\}\)\\\/\(([a-z|-]+)\)\)/.exec(service);
   assert.ok(actions && recording, 'camera device matchers changed shape');

@@ -28,6 +28,14 @@ export function applicationSocket(path: string) {
   return new WebSocket(url);
 }
 
+// The gateway marks every mounted page with the signed-in account's role. This
+// is a presentation hint only: the gateway still refuses each write from a
+// view-only account. A page opened at home, or served through an older platform
+// that did not mark it, has no mark and keeps its controls.
+export const viewOnlyPage = () => typeof document !== 'undefined' &&
+  document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content') === 'view';
+export const viewOnlyNotice = 'החשבון מוגדר לצפייה בלבד. השליטה במכשירים אינה זמינה.';
+
 // The HomeHub gateway names why it refused a request made through the site.
 export function gatewayRefusal(status: number, value: unknown) {
   if (status !== 403 || !object(value)) return undefined;

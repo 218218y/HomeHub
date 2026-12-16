@@ -2,7 +2,8 @@ import { HomeShortcutSettings, ShortcutCard, ShortcutSurface } from '../../../sh
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useRef, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
-import { downloadJson, jsonObject, num, object } from '../../../shared/ui/react/device-client.ts';
+import { downloadJson, jsonObject, num, object, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
+import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
 import { DeviceDialog, freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { api, connect, dateTime, history, labels, mount, result, results, setting, snapshot } from './contracts.ts';
@@ -129,6 +130,7 @@ export function App() {
   const [panel, setPanel] = useState<Panel>();
   const { theme, setTheme } = useTheme();
   const readonly = Boolean(mount);
+  const viewOnly = viewOnlyPage();
   const summaryAt = useRef(0);
   function openPanel(next?: Panel) {
     setPanel(next);
@@ -171,7 +173,7 @@ export function App() {
       <div className="reading"><span className="state">{!online ? 'לא זמין' : device.busy ? 'פעולה בתהליך' : device.auth_required ? 'נדרש מפתח Switcher' : showState(device.state)}</span>
         {online && typeof device.watts === 'number' && <span className="reading-value" dir="ltr">{device.watts} W</span>}
         {online && device.state === 'on' && device.remaining && device.remaining !== '00:00:00' && <span>נותרו {device.remaining}</span>}</div>
-      {device.power && <div className="actions"><button className="primary" disabled={disabled || (device.state !== 'on' && device.state !== 'off')} aria-pressed={device.state === 'on'} onClick={() => void power(device, device.state !== 'on')}>{device.state === 'on' ? '⏻ כיבוי' : '⏻ הפעלה'}</button></div>}
+      {device.power && <div className="actions"><button className="primary" disabled={viewOnly || disabled || (device.state !== 'on' && device.state !== 'off')} aria-pressed={device.state === 'on'} onClick={() => void power(device, device.state !== 'on')}>{device.state === 'on' ? '⏻ כיבוי' : '⏻ הפעלה'}</button></div>}
       {(operation.busy || operation.notice) && <p className="shortcut-card-notice" role="status">{operation.busy ? 'מבצע…' : operation.notice}</p>}
     </article></ShortcutSurface>;
   }
@@ -186,6 +188,7 @@ export function App() {
       </div>
     </AppHeader>
     <main className="frame">
+      <ViewOnlyNote />
       <div className="device-summary">
         <dl className="metrics">
           <div><dt>מכשירים</dt><dd>{connected ? devices.length : '—'}</dd></div>
@@ -222,10 +225,10 @@ export function App() {
               {alerts.some(event => event.device_id === device.id) && <span className="device-alert">פעולה ממתינה לבדיקה</span>}
             </div>
             <div className="actions">
-              {device.power && <><button className="primary" disabled={disabled || !['on', 'off'].includes(device.state ?? '')}
+              {device.power && <><button className="primary" disabled={viewOnly || disabled || !['on', 'off'].includes(device.state ?? '')}
                 onClick={() => void power(device, device.state !== 'on')}>{device.state === 'on' ? '⏻ כיבוי' : '⏻ הפעלה'}</button>
                 <button disabled={disabled} onClick={() => refresh(device.id)}>בדוק מצב</button></>}
-              {device.timer && <button disabled={disabled} onClick={() => openPanel({ kind: 'timer', id: device.id })}>טיימר</button>}
+              {device.timer && <button disabled={viewOnly || disabled} onClick={() => openPanel({ kind: 'timer', id: device.id })}>טיימר</button>}
               {device.schedules && <button disabled={disabled} onClick={() => openPanel({ kind: 'schedule', id: device.id })}>תזמונים</button>}
               <button disabled={!connected || readonly} onClick={() => openPanel({ kind: 'settings', id: device.id })}>הגדרות</button>
             </div>
@@ -249,7 +252,7 @@ export function App() {
       {panel.kind === 'timer' && selected && <form className="fields" onSubmit={e => {
         e.preventDefault(); void power(selected, true, Number(new FormData(e.currentTarget).get('minutes')));
       }}><label>משך ההפעלה בדקות<input type="number" name="minutes" min="1" max="180" required defaultValue={30} /></label>
-        <button disabled={!connected || !selected.online || selected.busy || operation.busy}>הפעלה עם טיימר</button></form>}
+        <button disabled={viewOnly || !connected || !selected.online || selected.busy || operation.busy}>הפעלה עם טיימר</button></form>}
       {panel.kind === 'auto' && selected && <AutoShutdown key={selected.id} device={selected} connected={connected && selected.online} writable={!readonly} operation={operation} />}
       {panel.kind === 'schedule' && selected && <Schedules key={selected.id} device={selected} connected={connected} writable={!readonly} operation={operation} />}
       {panel.kind === 'calendar' && <Calendar devices={devices} connected={connected} open={id => openPanel({ kind: 'schedule', id })} />}

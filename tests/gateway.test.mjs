@@ -132,7 +132,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     }
     if (req.url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['tadiran_climate_session=abc_123; Path=/', 'alien=token'] });
-      return res.end('<a href="/assets/app.js">Go</a>');
+      return res.end('<html><head></head><body><a href="/assets/app.js">Go</a></body></html>');
     }
     if (req.url === '/assets/dreame.css') {
       const body = '@font-face{src:url(/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2)}';
@@ -285,11 +285,18 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.deepEqual(await refused(app, 'POST', session), { error: 'Forbidden', reason: 'viewOnly' });
   assert.deepEqual(await refused('/apps/switcher/api/backup', 'GET', control), { error: 'Forbidden', reason: 'homeOnly' });
   assert.deepEqual(await refused('/apps/climate/api/backup', 'GET', control), { error: 'Forbidden' });
-  // Camera parity must not turn a view-only account into a controller.
-  for (const [cookie, role] of [[session, 'view'], [control, 'control']]) {
-    const cameraPage = await send('/apps/camera/cameras/', { headers: withSession(cookie) });
-    assert.equal(cameraPage.status, 200);
-    assert.match(cameraPage.body, new RegExp('name="homehub-gateway-role" content="' + role + '"'));
+  // Every mounted page learns whether to offer its controls. The hint never
+  // grants anything: the refusals above and below come from the allowlist.
+  for (const [cookie, role, pages] of [
+    [session, 'view', ['/apps/camera/cameras/', '/apps/climate/', '/apps/switcher/']],
+    [control, 'control', ['/apps/camera/cameras/', '/apps/dreame/', '/apps/switcher/']],
+  ]) {
+    for (const path of pages) {
+      const page = await send(path, { headers: withSession(cookie) });
+      assert.equal(page.status, 200, path);
+      assert.deepEqual(page.body.match(/<meta name="homehub-gateway-role" content="[^"]*">/g),
+        ['<meta name="homehub-gateway-role" content="' + role + '">'], path);
+    }
   }
   const cameraMount = '/apps/camera';
   const cameraApi = '/api/devices/' + 'a'.repeat(24);

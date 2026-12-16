@@ -16,9 +16,9 @@ type RunState = ReturnType<typeof decodeExclusionRun>;
 type RunPhase = RunState['phase'];
 const runLabels: Record<RunPhase, TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
-export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, canStart, canStop, canCoordinate, canHold, run, cancel, engineVersion }: {
+export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canCoordinate, canHold, run, cancel, engineVersion }: {
   device: string; map: MapData; csrf: string; t: (key: TextKey) => string;
-  open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; snapshot: Snapshot; canStart: boolean; canStop: boolean; cancel: () => Promise<unknown>;
+  open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; readOnly?: boolean; snapshot: Snapshot; canStart: boolean; canStop: boolean; cancel: () => Promise<unknown>;
   engineVersion?: string;
   canCoordinate: boolean; canHold: boolean; run: (command: Command) => Promise<Receipt | undefined>;
 }) {
@@ -77,7 +77,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   // Do not send the new settings to an older bridge which cannot manage them.
   const compatible = runState?.restriction !== undefined;
   const coordinated = snapshot.coordinationArmed === true;
-  const locked = busy || !mapReady || saved === undefined;
+  const locked = busy || readOnly || !mapReady || saved === undefined;
   const unavailable = locked || !compatible || active;
   const editLocked = locked || !coordinated && held && runState?.plan === editing;
   const resizeLimits: Bounds | undefined = bounds && Number.isInteger(Number(margin)) && Number(margin) >= 0

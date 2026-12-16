@@ -46,8 +46,10 @@ pub(super) async fn run_worker(
     app.update(epoch, |live| {
         live.robot = Some(robot.clone());
         live.snapshot["device"] = device(id, &robot.cloud_link().device);
-        live.snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
-        live.snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
+        live.snapshot["exclusionBusy"] =
+            json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+        live.snapshot["coordinationArmed"] =
+            json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
         if live.snapshot["connection"] == "connecting" {
             live.snapshot["connection"] = json!("stale");
         }
@@ -93,10 +95,15 @@ pub(super) async fn run_worker(
             if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
                 break;
             }
-            (live.snapshot["cleaningJob"].as_bool().unwrap_or(false),
-                live.snapshot["cleaningScope"].as_str().map(str::to_owned))
+            (
+                live.snapshot["cleaningJob"].as_bool().unwrap_or(false),
+                live.snapshot["cleaningScope"].as_str().map(str::to_owned),
+            )
         };
-        let changed_scope = current_scope.as_ref().zip(job_scope.as_ref()).is_some_and(|(a, b)| a != b);
+        let changed_scope = current_scope
+            .as_ref()
+            .zip(job_scope.as_ref())
+            .is_some_and(|(a, b)| a != b);
         if current_job && (!cleaning_job || changed_scope) {
             job_generation += 1;
             tracker = maps::LiveMap::new(version);
@@ -113,7 +120,9 @@ pub(super) async fn run_worker(
             });
             progress_tick.reset_immediately();
         }
-        if !current_job || current_scope.is_some() { job_scope = current_scope; }
+        if !current_job || current_scope.is_some() {
+            job_scope = current_scope;
+        }
         cleaning_job = current_job;
         tokio::select! {
             _ = freshness_tick.tick() => {
@@ -397,20 +406,35 @@ pub(super) fn update_freshness(live: &mut Live) {
     if let Some(settings) = live.snapshot.get_mut("deviceSettings") {
         let telemetry = &live.telemetry;
         device_settings::retain_fresh_dnd(settings, |id| telemetry.is_stale(id));
-        device_settings::retain_fresh_station(settings, &telemetry.status, |id| telemetry.is_stale(id));
+        device_settings::retain_fresh_station(settings, &telemetry.status, |id| {
+            telemetry.is_stale(id)
+        });
     }
-    live.snapshot["dryingProgress"] = if stale || live.telemetry.is_stale(commands::DRYING_PROGRESS) || live.telemetry.is_stale(PropId::new(4, 25)) {
+    live.snapshot["dryingProgress"] = if stale
+        || live.telemetry.is_stale(commands::DRYING_PROGRESS)
+        || live.telemetry.is_stale(PropId::new(4, 25))
+    {
         Value::Null
-    } else { json!(commands::drying_progress(&live.telemetry.status)) };
-    if stale || live.telemetry.is_stale(commands::ROUTE) || live.telemetry.is_stale(commands::MODE) {
+    } else {
+        json!(commands::drying_progress(&live.telemetry.status))
+    };
+    if stale || live.telemetry.is_stale(commands::ROUTE) || live.telemetry.is_stale(commands::MODE)
+    {
         live.snapshot["vacuumRoutes"] = json!([]);
     }
     if live.telemetry.is_stale(commands::ROUTE) {
         live.snapshot["maximumSuctionActive"] = Value::Null;
         live.snapshot["maximumSuctionAvailable"] = json!(false);
     }
-    if [commands::MODE, commands::SUCTION, commands::CUSTOMIZED_CLEANING].iter()
-        .any(|id| live.telemetry.is_stale(*id)) || stale {
+    if [
+        commands::MODE,
+        commands::SUCTION,
+        commands::CUSTOMIZED_CLEANING,
+    ]
+    .iter()
+    .any(|id| live.telemetry.is_stale(*id))
+        || stale
+    {
         live.snapshot["maximumSuctionAvailable"] = json!(false);
     }
     let now = timestamp();

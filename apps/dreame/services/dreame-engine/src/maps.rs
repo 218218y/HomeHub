@@ -104,10 +104,17 @@ pub async fn refresh_live_frame(robot: &Robot) -> anyhow::Result<Frame> {
 // The raw saved catalog matters: a second undecodable floor must not turn
 // a multi-floor home into a single-floor home. Explicit IDs take precedence,
 // including unknown IDs (never silently replace them with a saved floor).
-fn navigation_floor_id(reported: Option<i64>, saved_current: Option<i64>,
-    saved_ids: &[i64], live_available: bool, temporary: bool) -> Option<i64> {
-    if temporary || (!live_available && saved_ids.len() != 1) { return None; }
-    let candidate = reported.or(saved_current).or_else(|| match saved_ids {
+fn navigation_floor_id(
+    reported: Option<i64>,
+    saved_current: Option<i64>,
+    saved_ids: &[i64],
+    live_available: bool,
+    temporary: bool,
+) -> Option<i64> {
+    if temporary || (!live_available && saved_ids.len() != 1) {
+        return None;
+    }
+    let candidate = reported.or(saved_current).or(match saved_ids {
         [only] => Some(*only),
         _ => None,
     })?;
@@ -122,12 +129,19 @@ pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
     let (saved, live) = tokio::join!(robot.saved_maps(), live_frame(robot));
     let saved = saved?;
     let live = live.ok();
-    let reported = live.as_ref().and_then(|f| f.trailer.curid.as_ref().map(|id| id.value));
+    let reported = live
+        .as_ref()
+        .and_then(|f| f.trailer.curid.as_ref().map(|id| id.value));
     let saved_current = saved.current_map().map(|map| map.map_id);
     let raw_ids: Vec<_> = saved.maps.iter().map(|map| map.map_id).collect();
     let mut active = reported.or(saved_current);
-    let mut navigation = navigation_floor_id(reported, saved_current, &raw_ids, live.is_some(),
-        live.as_ref().is_some_and(temporary_map));
+    let mut navigation = navigation_floor_id(
+        reported,
+        saved_current,
+        &raw_ids,
+        live.is_some(),
+        live.as_ref().is_some_and(temporary_map),
+    );
     let version = map_version(robot);
     let entries: Vec<_> = saved
         .maps
@@ -167,10 +181,18 @@ pub async fn read_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Resu
 /// Read saved geometry, room profiles and live restriction evidence together.
 /// The freshly fetched saved map is the restriction source (as for map-edit
 /// verification). An explicitly contradictory live group always blocks native cleaning.
-pub(crate) async fn read_exclusion_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(Map, bool)> {
+pub(crate) async fn read_exclusion_target(
+    robot: &Robot,
+    id: i64,
+    revision: &str,
+) -> anyhow::Result<(Map, bool)> {
     let (mut map, live) = read_active(robot, id, revision).await?;
-    let restrictions_verified = map.stored_vw.is_some() && live.trailer.vw.as_ref()
-        .is_none_or(|walls| map.stored_vw.as_ref() == Some(walls));
+    let restrictions_verified = map.stored_vw.is_some()
+        && live
+            .trailer
+            .vw
+            .as_ref()
+            .is_none_or(|walls| map.stored_vw.as_ref() == Some(walls));
     attach_profiles(&mut map, &live);
     Ok((map, restrictions_verified))
 }
@@ -180,16 +202,27 @@ pub(crate) async fn read_exclusion_target(robot: &Robot, id: i64, revision: &str
 /// if the UI already has the map. An unavailable live frame is not a reason
 /// to reject a uniquely identified saved map; contradictory IDs still reject.
 pub async fn read_navigation_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<Map> {
-    let (saved, live) = tokio::join!(robot.saved_maps(),
-        tokio::time::timeout(std::time::Duration::from_secs(5), live_frame(robot)));
+    let (saved, live) = tokio::join!(
+        robot.saved_maps(),
+        tokio::time::timeout(std::time::Duration::from_secs(5), live_frame(robot))
+    );
     let saved = saved?;
     let live = live.ok().and_then(Result::ok);
     let raw_ids: Vec<_> = saved.maps.iter().map(|map| map.map_id).collect();
-    let reported = live.as_ref().and_then(|frame| frame.trailer.curid.as_ref().map(|v| v.value));
-    let active = navigation_floor_id(reported, saved.current_map().map(|map| map.map_id),
-        &raw_ids, live.is_some(), live.as_ref().is_some_and(temporary_map));
+    let reported = live
+        .as_ref()
+        .and_then(|frame| frame.trailer.curid.as_ref().map(|v| v.value));
+    let active = navigation_floor_id(
+        reported,
+        saved.current_map().map(|map| map.map_id),
+        &raw_ids,
+        live.is_some(),
+        live.as_ref().is_some_and(temporary_map),
+    );
     anyhow::ensure!(active == Some(id), "navigation map is not identified");
-    let entry = saved.by_id(id).ok_or_else(|| anyhow::anyhow!("map missing"))?;
+    let entry = saved
+        .by_id(id)
+        .ok_or_else(|| anyhow::anyhow!("map missing"))?;
     let frame = Frame::decode(&entry.envelope, None, None)?;
     let mut map = Map::from_frame(&frame, map_version(robot), true)?;
     map.rotation = entry.angle;
@@ -217,7 +250,11 @@ pub(crate) async fn read_active_current(robot: &Robot, id: i64) -> anyhow::Resul
     read_active_current_impl(robot, id, true).await
 }
 
-async fn read_active_current_impl(robot: &Robot, id: i64, strict: bool) -> anyhow::Result<(Map, Frame)> {
+async fn read_active_current_impl(
+    robot: &Robot,
+    id: i64,
+    strict: bool,
+) -> anyhow::Result<(Map, Frame)> {
     let (saved, live) = tokio::try_join!(robot.saved_maps(), live_frame(robot))?;
     let active = live
         .trailer
@@ -235,7 +272,19 @@ async fn read_active_current_impl(robot: &Robot, id: i64, strict: bool) -> anyho
         .ok_or_else(|| anyhow::anyhow!("map missing"))?;
     let frame = Frame::decode(&entry.envelope, None, None)?;
     if strict {
-        anyhow::ensure!(!frame.trailer.unparsed.iter().any(|key| key == "vw" || key == "vws") && !live.trailer.unparsed.iter().any(|key| key == "vw" || key == "vws"), "unreadable map restrictions");
+        anyhow::ensure!(
+            !frame
+                .trailer
+                .unparsed
+                .iter()
+                .any(|key| key == "vw" || key == "vws")
+                && !live
+                    .trailer
+                    .unparsed
+                    .iter()
+                    .any(|key| key == "vw" || key == "vws"),
+            "unreadable map restrictions"
+        );
     }
     let mut map = Map::from_frame(&frame, map_version(robot), true)?;
     map.rotation = entry.angle;
@@ -297,18 +346,30 @@ pub(crate) fn map_revision(map: &Map) -> String {
 mod tests {
     use super::*;
 
-#[test]
+    #[test]
     fn point_navigation_resolves_only_an_unambiguous_raw_catalog() {
         assert_eq!(navigation_floor_id(None, None, &[5], true, false), Some(5));
         assert_eq!(navigation_floor_id(None, None, &[5], false, false), Some(5));
-        assert_eq!(navigation_floor_id(None, Some(5), &[5, 6], false, false), None);
+        assert_eq!(
+            navigation_floor_id(None, Some(5), &[5, 6], false, false),
+            None
+        );
         assert_eq!(navigation_floor_id(None, None, &[5, 6], true, false), None);
         assert_eq!(navigation_floor_id(None, None, &[], true, false), None);
         assert_eq!(navigation_floor_id(Some(6), None, &[5], true, false), None);
         assert_eq!(navigation_floor_id(None, Some(6), &[5], true, false), None);
-        assert_eq!(navigation_floor_id(Some(6), Some(5), &[5, 6], true, false), Some(6));
-        assert_eq!(navigation_floor_id(None, Some(5), &[5, 6], true, false), Some(5));
+        assert_eq!(
+            navigation_floor_id(Some(6), Some(5), &[5, 6], true, false),
+            Some(6)
+        );
+        assert_eq!(
+            navigation_floor_id(None, Some(5), &[5, 6], true, false),
+            Some(5)
+        );
         assert_eq!(navigation_floor_id(None, None, &[5], true, true), None);
-        assert_eq!(navigation_floor_id(Some(5), Some(5), &[5], true, true), None);
+        assert_eq!(
+            navigation_floor_id(Some(5), Some(5), &[5], true, true),
+            None
+        );
     }
 }

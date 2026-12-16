@@ -583,11 +583,14 @@ pub async fn verify_edit(robot: &Robot, id: i64, edit: &VerifyEdit) -> anyhow::R
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::map_revision;
-    use dreame_map::{Trailer, header::{FrameType, Header, Pose}};
+    use super::*;
+    use dreame_map::{
+        Trailer,
+        header::{FrameType, Header, Pose},
+    };
 
-#[test]
+    #[test]
     fn restrictions_preserve_existing_vendor_fields_and_change_the_revision() {
         let map = Map::from_frame(
             &Frame {
