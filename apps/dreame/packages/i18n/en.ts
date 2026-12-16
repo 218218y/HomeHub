@@ -239,6 +239,8 @@ export const en: Record<keyof typeof he, string> = {
   engineVersionMismatchTitle: 'Dreame versions do not match',
   engineVersionMismatchHint: 'The interface and robot bridge are from different releases. If settings are missing, update the Dreame package on the computer running the bridge and the computer serving the interface, then restart. Do not reset the robot.',
   requestForbidden: 'Page authorization changed. Refresh before sending another command.',
+  viewOnlyAccount: 'This account can only view.',
+  homeOnlyAction: 'This action is available only on the home computer.',
   requestExpired: 'The request expired. Check the robot state and try again.', rateLimited: 'Wait briefly before sending another request.',
   cameraDiagnostics: 'Camera diagnostics', cameraChecking: 'Reading camera details…',
   cameraCheckFailed: 'Camera details cannot be read right now.', cameraProvider: 'Video provider',

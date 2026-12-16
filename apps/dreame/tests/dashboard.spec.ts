@@ -1469,3 +1469,19 @@ test('a controller can request pause during review and another session sees the 
   await expect(page.getByText('טרם זוהה ניקוי ששייך לשלב הזה. אפשר עדיין לבקש עצירה.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'עצירה וביטול', exact: true }).first()).toBeEnabled();
 });
+
+test('a refusal from the HomeHub gateway says why the action is unavailable', async ({ page }) => {
+  const device = { id: 'refused-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: [device], snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked' },
+  } }));
+  await page.route('**/api/v1/commands', route => route.request().method() === 'POST' ?
+    route.fulfill({ status: 403, json: { error: 'Forbidden', reason: 'viewOnly' } }) : route.fulfill({ json: [] }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'התחל ניקיון' }).click();
+  await expect(page.locator('.dreame-notices .operation-toast')).toContainText('החשבון מוגדר לצפייה בלבד.');
+});

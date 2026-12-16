@@ -237,6 +237,8 @@ export const he = {
   engineVersionMismatchTitle: 'גרסאות Dreame אינן תואמות',
   engineVersionMismatchHint: 'הממשק ומנוע השואב אינם מאותה גרסה. אם הגדרות חסרות, עדכנו את חבילת Dreame במחשב שמפעיל את השירות ובמחשב שמגיש את הממשק, והפעילו מחדש. אין צורך לאפס את השואב.',
   requestForbidden: 'ההרשאה לעמוד השתנתה. רעננו אותו לפני פעולה נוספת.',
+  viewOnlyAccount: 'החשבון מוגדר לצפייה בלבד.',
+  homeOnlyAction: 'הפעולה זמינה רק במחשב שבבית.',
   requestExpired: 'תוקף הבקשה פג. בדקו את מצב השואב ונסו שוב.', rateLimited: 'המתינו רגע לפני שליחת בקשה נוספת.',
   cameraDiagnostics: 'אבחון מצלמה', cameraChecking: 'קורא את פרטי המצלמה…',
   cameraCheckFailed: 'לא ניתן לקרוא כעת את פרטי המצלמה.', cameraProvider: 'ספק וידאו',

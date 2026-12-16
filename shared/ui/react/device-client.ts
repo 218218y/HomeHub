@@ -28,6 +28,13 @@ export function applicationSocket(path: string) {
   return new WebSocket(url);
 }
 
+// The HomeHub gateway names why it refused a request made through the site.
+export function gatewayRefusal(status: number, value: unknown) {
+  if (status !== 403 || !object(value)) return undefined;
+  return value.reason === 'viewOnly' ? 'החשבון מוגדר לצפייה בלבד.' :
+    value.reason === 'homeOnly' ? 'הפעולה זמינה רק במחשב שבבית.' : undefined;
+}
+
 export function deviceClient(base: string, headers: Record<string, string>, options: {
   error?: (code: string) => string;
   renew?: () => Promise<void>;
@@ -48,6 +55,8 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
     }
     const value: unknown = await response.json().catch(() => null);
     if (!response.ok) {
+      const refusal = gatewayRefusal(response.status, value);
+      if (refusal) throw new Error(refusal);
       const detail = object(value) ? value.detail : null;
       const issue = Array.isArray(detail) && object(detail[0]) ? detail[0].msg : detail;
       throw new Error(str(issue) ? options.error?.(issue) ?? issue.replace(/^Value error, /, '') : 'לא ניתן להשלים את הפעולה.');

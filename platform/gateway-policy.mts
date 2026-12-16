@@ -88,6 +88,14 @@ export function requireGatewayPolicies(apps: Registry['apps']) {
   }
 }
 
+// Why a signed-in account was refused a request to an application it holds, so
+// the page can say so. It only describes the decision; it never changes it.
+export function refusalReason(path: string, method: string | undefined, account: Account): 'viewOnly' | 'homeOnly' | null {
+  const id = /^\/apps\/([a-z][a-z0-9-]{0,31})\//.exec(path)?.[1];
+  if (!isLanApp(id) || !account.apps.includes(id)) return null;
+  return appPolicy(path, method, { apps: account.apps, role: 'control' }) ? 'viewOnly' : 'homeOnly';
+}
+
 export function appPolicy(path: string, method: string | undefined, account: Account, upgrade = false) {
   const match = /^\/apps\/([a-z][a-z0-9-]{0,31})(\/.*)$/.exec(path);
   const id = match?.[1];

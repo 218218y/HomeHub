@@ -29,12 +29,14 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
-    const detail: { reason?: string } | undefined = [409, 503].includes(response.status) ? await response.json().catch(() => undefined) : undefined;
-    const reason = detail?.reason;
+    const detail: { reason?: string } | undefined = [403, 409, 503].includes(response.status) ? await response.json().catch(() => undefined) : undefined;
+    const reason = response.status === 403 ? undefined : detail?.reason;
+    // The HomeHub gateway names why it refused a request made through the site.
+    const refused = detail?.reason === 'viewOnly' ? 'viewOnlyAccount' : detail?.reason === 'homeOnly' ? 'homeOnlyAction' : 'requestForbidden';
     const message = reason === 'deviceMismatch' || reason === 'staleGeneration' || reason === 'coordinationUnknown' ||
       reason === 'activeRunConflict' || reason === 'admissionBusy' || reason === 'mapHoldConflict' || reason === 'mapRestorePending' ? reason :
       response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
-      response.status === 403 ? 'requestForbidden' : response.status === 408 ? 'requestExpired' :
+      response.status === 403 ? refused : response.status === 408 ? 'requestExpired' :
         response.status === 429 ? 'rateLimited' : response.status >= 500 ? 'unavailable' : 'commandError';
     throw new ApiError(response.status, message);
   }

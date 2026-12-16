@@ -7,7 +7,7 @@ import type { Account, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
 import { gatewayBinding } from './gateway-network.mts';
 import type { GatewayScope } from './gateway-network.mts';
-import { appPolicy, canonicalAppPage } from './gateway-policy.mts';
+import { appPolicy, canonicalAppPage, refusalReason } from './gateway-policy.mts';
 import { portalPage, style, script } from './gateway-page.mjs';
 import { gatewayDashboardApi } from './web-ui-release.mjs';
 import { cloudFramePolicy } from './cloud-origin.mjs';
@@ -206,7 +206,10 @@ export async function listenGateway(settings: Settings, directory: string, acces
       const canonical = safe(req.method) ? canonicalAppPage(url.pathname, session.account) : null;
       if (canonical) return send(res, 302, 'text/plain', '', { Location: canonical + url.search });
       const match = appPolicy(url.pathname, req.method, session.account);
-      if (!match) return fail(403);
+      if (!match) {
+        const reason = refusalReason(url.pathname, req.method, session.account);
+        return reason ? send(res, 403, 'application/json', JSON.stringify({ error: errors[403], reason })) : fail(403);
+      }
       const length = Number(req.headers['content-length'] || 0);
       if (req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 0 || length > 512 * 1024 ||
           (safe(req.method) && length)) return fail(413);
