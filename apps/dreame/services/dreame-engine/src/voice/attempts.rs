@@ -381,7 +381,11 @@ mod tests {
         let device = Uuid::new_v4();
         fs::create_dir_all(directory(&folder.0)).unwrap();
         let mark = directory(&folder.0).join(HISTORY_UNKNOWN);
-        for stored in [String::new(), "null".into(), format!("{{\"since\":{}}}", T + 1)] {
+        for stored in [
+            String::new(),
+            "null".into(),
+            format!("{{\"since\":{}}}", T + 1),
+        ] {
             fs::write(&mark, &stored).unwrap();
             assert_eq!(folder.hold(device, "EN", T), Hold::Unresolved, "{stored}");
             assert_eq!(
