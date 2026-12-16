@@ -1,4 +1,4 @@
-import type { NativeShortcutStage, NativeShortcutTask } from '../../../packages/api-contracts/index.ts';
+import type { MapData, NativeShortcutDetail, NativeShortcutList, NativeShortcutStage, NativeShortcutTask } from '../../../packages/api-contracts/index.ts';
 
 export const nativeModes = ['sweep', 'mop', 'both', 'sweepThenMop'] as const;
 export const nativePowers = ['quiet', 'standard', 'strong', 'turbo'] as const;
@@ -72,4 +72,11 @@ export function nativeStagesValid(stages: NativeShortcutStage[], originals: Nati
       stage.rooms.every(room => roomIds.includes(room.roomId) && (nativeRoomEncodable(room) ||
         original?.rooms.some(old => sameNativeRoom(room, old))));
   });
+}
+
+export type NativeDraft = { kind: 'create' | 'content' | 'rename'; name: string; mapId: string; mapRevision: string; catalogueRevision?: string; detail?: NativeShortcutDetail; stages: NativeShortcutStage[] };
+
+export function shortcutDraft(kind: NativeDraft['kind'], map: MapData, catalogue: NativeShortcutList, detail?: NativeShortcutDetail): NativeDraft {
+  return { kind, name: kind === 'create' ? '' : detail?.shortcut.name ?? '', mapId: map.id, mapRevision: map.revision ?? '',
+    catalogueRevision: catalogue.catalogueRevision, detail, stages: kind === 'create' ? [{ rooms: [] }] : (detail?.tasks ?? []).map((rooms, source) => ({ source, rooms: rooms.map(room => ({ ...room })) })) };
 }

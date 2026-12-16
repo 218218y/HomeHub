@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { robotSettingGroups, matchesSettingGroup } from '../apps/web/src/robotSettingsGroups.ts';
-import { translations } from '../packages/i18n/index.ts';
+import { he } from '../packages/i18n/he.ts';
+import { en } from '../packages/i18n/en.ts';
+
+const translations = { he, en };
 
 test('settings groups have stable unique IDs and translated titles and descriptions', () => {
   assert.deepEqual(robotSettingGroups.map(group => group.id), ['general', 'cleaning', 'carpet', 'edges', 'smart', 'washing', 'drying', 'quiet']);

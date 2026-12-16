@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import type { Bounds, Command, History, HistoryMap, MapEdit, PassPreset, Receipt,
   StationAction } from '../../../packages/api-contracts';
-import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
 import { localizedRoom, MapView } from './MapView';
@@ -20,15 +19,10 @@ import { NativeShortcuts } from './NativeShortcuts';
 import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
-import { RobotSettings } from './RobotSettings';
 import releaseManifest from '../../../package.json' with { type: 'json' };
-import { VoiceSettings } from './VoiceSettings';
-import { CleaningHistory } from './CleaningHistory';
 import { Maintenance } from './Maintenance';
 import { FaultAlerts } from './FaultAlerts';
 import { CleaningLevels } from './CleaningLevels';
-import { Schedules } from './Schedules';
-import { ObstaclePhotos } from './ObstaclePhotos';
 import { useLiveMap } from './useLiveMap';
 import { useDreameSession } from './useDreameSession';
 import { MapRepository } from './map-repository';
@@ -36,9 +30,7 @@ import { selectMaps, driveTargetMap } from './mapSelection';
 import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from './cleaningZones';
 import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt, runtimePath } from './api';
 import { CommandJournal } from './CommandJournal';
-import { CameraDiagnostics } from './CameraDiagnostics';
 import { ManualDrive } from './ManualDrive';
-import { HardwareValidation } from './HardwareValidation';
 import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
 import { RoomShortcuts } from './RoomShortcuts';
@@ -48,6 +40,17 @@ import { directIndependentCommand } from './cleaningPassPlan';
 import type { PassCount } from './cleaningPassPlan';
 import { resolvedTheme, subscribePresentation } from '../../../../../shared/ui/react/presentation';
 import { FloatingNotice, NoticeStack } from '../../../../../shared/ui/react/FloatingNotice';
+import { LazySection, lazyComponent } from './LazySection';
+import { documentLanguage, useTranslations } from './useTranslations';
+
+// Not part of the control dashboard: each loads when its screen is opened.
+const CleaningHistory = lazyComponent(async () => (await import('./CleaningHistory')).CleaningHistory);
+const Schedules = lazyComponent(async () => (await import('./Schedules')).Schedules);
+const ObstaclePhotos = lazyComponent(async () => (await import('./ObstaclePhotos')).ObstaclePhotos);
+const RobotSettings = lazyComponent(async () => (await import('./RobotSettings')).RobotSettings);
+const VoiceSettings = lazyComponent(async () => (await import('./VoiceSettings')).VoiceSettings);
+const CameraDiagnostics = lazyComponent(async () => (await import('./CameraDiagnostics')).CameraDiagnostics);
+const HardwareValidation = lazyComponent(async () => (await import('./HardwareValidation')).HardwareValidation);
 
 type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
 type Translator = (key: TextKey) => string;
@@ -69,7 +72,6 @@ function readPreference(key: string) {
 function savePreference(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* Keep the current choice for this page. */ }
 }
-const language = (): Language => document.documentElement.lang === 'en' ? 'en' : 'he';
 const savedMode = readPreference('dreame.mode');
 const initialDemo = savedMode !== undefined && savedMode !== 'live';
 const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'coordinatedQueued', 'editSaved', 'editAccepted']);
@@ -89,10 +91,11 @@ function focusCommandJournal(workspace: HTMLElement | null) {
 
 export function App() {
   const shortcut = shortcutMode();
-  const lang = useSyncExternalStore(subscribePresentation, language);
+  const lang = useSyncExternalStore(subscribePresentation, documentLanguage);
+  const texts = useTranslations(lang);
   const theme = useSyncExternalStore(subscribePresentation, resolvedTheme);
   const setLang = (value: Language) => window.homeHubPresentation?.set(value);
-  const t: Translator = useCallback((key: TextKey) => translations[lang][key] ?? key, [lang]);
+  const t: Translator = useCallback((key: TextKey) => texts[key] ?? key, [texts]);
   const [demo, setDemo] = useState(() => shortcut ? false : initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
@@ -913,16 +916,22 @@ export function App() {
             <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={settingsDisabled} idle={inactive}
               reset={id => command({ kind: 'resetConsumable', id })} t={t}/>
           </div>}
-          {page === 'history' && <CleaningHistory key={snapshot.device?.id ?? 'none'} records={recorded}
-            demo={demo} waiting={!recorded && Boolean(snapshot.device)} dateFormat={dateFormat}
-            failed={!demo && history?.deviceId === deviceId && history?.failed === true} retry={() => retryHistory(value => value + 1)}
-            load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>}
-          {page === 'schedules' && <Schedules key={view} snapshot={snapshot} demo={demo} t={t}
-            load={loadSchedules} mapRepository={mapRepository}
-            openJournal={openJournal}
-            save={(change, revision) => command({ kind: 'schedule', revision, change })}/>}
-          {page === 'photos' && <ObstaclePhotos key={view} online={demo || canControl} scopedPath={scopedPath}
-            load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
+          {page === 'history' && <LazySection key={`history:${snapshot.device?.id ?? 'none'}`} t={t}>
+            <CleaningHistory records={recorded}
+              demo={demo} waiting={!recorded && Boolean(snapshot.device)} dateFormat={dateFormat}
+              failed={!demo && history?.deviceId === deviceId && history?.failed === true} retry={() => retryHistory(value => value + 1)}
+              load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>
+          </LazySection>}
+          {page === 'schedules' && <LazySection key={`schedules:${view}`} t={t}>
+            <Schedules snapshot={snapshot} demo={demo} t={t}
+              load={loadSchedules} mapRepository={mapRepository}
+              openJournal={openJournal}
+              save={(change, revision) => command({ kind: 'schedule', revision, change })}/>
+          </LazySection>}
+          {page === 'photos' && <LazySection key={`photos:${view}`} t={t}>
+            <ObstaclePhotos online={demo || canControl} scopedPath={scopedPath}
+              load={demo ? noDemoPhotos : loadPhotos} t={t}/>
+          </LazySection>}
           {page === 'settings' && <div className="settings-page">
             <div className="voice-settings-column">
             {!demo && available && engineVersion && engineVersion !== releaseManifest.version &&
@@ -934,16 +943,20 @@ export function App() {
               </section>}
             {/* Sibling panels need distinct identities, even for the same robot.
                 Reuse the runtime view so a new session cannot inherit an old draft. */}
-            <RobotSettings key={`robot-settings:${view}`} settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive}
-              savedMapReady={snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)} t={t}
-              save={setting => command({ kind: 'setting', setting })}/>
+            <LazySection key={`robot-settings:${view}`} t={t}>
+              <RobotSettings settings={snapshot.deviceSettings} disabled={settingsDisabled} idle={inactive}
+                savedMapReady={snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)} t={t}
+                save={setting => command({ kind: 'setting', setting })}/>
+            </LazySection>
             {!demo && snapshot.deviceSettings?.volume != null && <section className="panel detail">
               <h2>{t('locateRobot')}</h2><p className="info-copy">{t('locateRobotHint')}</p>
               <button type="button" className="secondary-button" disabled={settingsDisabled || !inactive}
                 onClick={() => void command({ kind: 'locate' })}>{t('locateRobot')}</button>
             </section>}
-            {!demo && snapshot.device && csrf && <VoiceSettings key={`voice-settings:${view}`} device={snapshot.device.id}
-              model={snapshot.device.model} csrf={csrf} disabled={settingsDisabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>}
+            {!demo && snapshot.device && csrf && <LazySection key={`voice-settings:${view}`} t={t}>
+              <VoiceSettings device={snapshot.device.id} model={snapshot.device.model} csrf={csrf}
+                disabled={settingsDisabled} docked={inactive && phase === 'docked'} hebrew={lang === 'he'}/>
+            </LazySection>}
             </div>
             <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2>
@@ -974,9 +987,12 @@ export function App() {
               {(realState.device || devices.length > 0) && <button className="secondary-button" onClick={() => void disconnect()}>{t('logout')}</button>}
               <button className="secondary-button" onClick={() => changeMode(!demo)}>{t(demo ? 'liveMode' : 'demoEnter')}</button>
               {!demo && available && <a className="secondary-button" href={prefix + scopedPath('/diagnostics')} download="dreame-diagnostics.json">{t('diagnostics')}</a>}
-              {!demo && deviceId && canControl && <CameraDiagnostics key={view} path={scopedPath('/diagnostics/camera')} t={t}/>}
-              {!demo && snapshot.device && <HardwareValidation key={view + ':' + snapshot.device.firmware}
-                device={snapshot.device} path={scopedPath('/diagnostics/hardware')} enabled={!disabled} t={t}/>}
+              {!demo && deviceId && canControl && <LazySection key={`camera-diagnostics:${view}`} t={t}>
+                <CameraDiagnostics path={scopedPath('/diagnostics/camera')} t={t}/>
+              </LazySection>}
+              {!demo && snapshot.device && <LazySection key={`hardware:${view}:${snapshot.device.firmware}`} t={t}>
+                <HardwareValidation device={snapshot.device} path={scopedPath('/diagnostics/hardware')} enabled={!disabled} t={t}/>
+              </LazySection>}
             </div></section>
             {!demo && deviceId && available && csrf && <CommandJournal key={view} address={snapshot} scopedPath={scopedPath}
               busy={pending || stopping} csrf={csrf} dateFormat={dateFormat} t={t}/>}

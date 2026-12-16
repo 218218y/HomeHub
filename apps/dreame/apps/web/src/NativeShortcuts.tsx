@@ -6,9 +6,12 @@ import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
 import { localizedRoom } from './MapView';
 import { Modal } from './Modal';
-import { NativeShortcutEditor, shortcutDraft, type NativeDraft } from './NativeShortcutEditor';
+import { LazySection, lazyComponent } from './LazySection';
+import { shortcutDraft, type NativeDraft } from './nativeShortcutDraft';
 import { nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
 import { RouteIcon, SuctionIcon } from './CleaningChoiceIcons';
+
+const NativeShortcutEditor = lazyComponent(async () => (await import('./NativeShortcutEditor')).NativeShortcutEditor);
 
 export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
   device: string; map?: MapData; csrf?: string; canStart: boolean;
@@ -197,7 +200,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
           </button>
         </li>)}
       </ul>}
-      {draft && map && <NativeShortcutEditor initial={draft} map={map} disabled={!canWrite} writing={writing} stale={draftStale} save={edit => void save(edit)} cancel={() => setDraft(undefined)} t={t}/>}
+      {draft && map && <LazySection t={t}><NativeShortcutEditor initial={draft} map={map} disabled={!canWrite} writing={writing} stale={draftStale} save={edit => void save(edit)} cancel={() => setDraft(undefined)} t={t}/></LazySection>}
       {draft && !map && <div><p role="alert">{t('nativeDraftStale')}</p><button type="button" className="secondary-button" disabled={writing} onClick={() => setDraft(undefined)}>{t('nativeCancelEdit')}</button></div>}
       {details && !draft && <section className="native-shortcut-detail" aria-label={details.shortcut.name} aria-busy={loading}>
         <div className="native-detail-header">
