@@ -510,6 +510,9 @@ test('native shortcut editor capability and save receipts are decoded fail close
   assert.deepEqual(d.decodeNativeShortcutWrite({ status: 'verified', id: 32 }), { status: 'verified', id: 32 });
   assert.deepEqual(d.decodeNativeShortcutWrite({ status: 'pending', id: 32 }), { status: 'pending', id: 32 });
   rejects(d.decodeNativeShortcutWrite, [{ status: 'accepted', id: 32 }, { status: 'verified', id: 0 }, { status: 'verified', id: 129 }]);
-  assert.deepEqual(d.decodeNativeTrialConsent({ enabled: false }), { enabled: false });
-  rejects(d.decodeNativeTrialConsent, [{ enabled: 'yes' }, {}]);
+  const detail = { shortcut: { id: 32, name: 'Kitchen', activity: 'idle' }, mapId: '1',
+    revision: 'c'.repeat(64), tasks: [[{ roomId: 1, mode: 'both', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }]] };
+  assert.equal(d.decodeNativeShortcut({ ...detail, startSupported: true }).startSupported, true);
+  assert.equal(nativeShortcutReady({ ...raw, shortcuts: [detail.shortcut] }, { ...detail, startSupported: false, trialStart: true }, 32), false);
+  rejects(d.decodeNativeShortcut, [detail, { ...detail, startSupported: 'yes' }]);
 });

@@ -250,8 +250,14 @@ const nativeTask = (roomId,mode,passes) => ({roomId,mode,passes,suction:'standar
 const nativePlan = { shortcut:{id:26,name:'two passes',activity:'idle'}, mapId:'5',revision:'shortcut-rev',trialStart:true,
   tasks:[[nativeTask(1,'sweep',1),nativeTask(5,'sweep',1)],[nativeTask(1,'mop',2),nativeTask(5,'mop',2)]] };
 const passTarget = {scope:'rooms',mapId:'5',mapRevision:'map-rev',rooms:[1,5],stages:independentStages('sweepThenMop',1,2)};
-test('native independent start requires exact ordered rooms, mode, passes, revision and trial permission', () => {
+test('native independent start requires exact ordered rooms, mode, passes, revision and start support', () => {
   assert.deepEqual(matchingNativePassCommand(nativePlan,passTarget),{kind:'startNativeShortcut',shortcutId:26,revision:'shortcut-rev',mapId:'5',mapRevision:'map-rev'});
+  const combined = { ...nativePlan, startSupported: true, trialStart: false, tasks: [
+    [1, 5].map(room => ({ ...nativeTask(room, 'both', 1), wetness: 20, route: 'standard' })),
+    [1, 5].map(room => nativeTask(room, 'mop', 1)),
+  ] };
+  const combinedTarget = { ...passTarget, stages: independentStages('both', 1, 2) };
+  assert.equal(matchingNativePassCommand(combined, combinedTarget)?.shortcutId, 26);
   for (const target of [{scope:'all'},{scope:'zone'},{rooms:[5,1]},{rooms:[1,1]},{rooms:[1]},{mapId:'6'},{mapRevision:''},
     {stages:independentStages('both',1,2)},{stages:independentStages('sweepThenMop',2,2)}]) {
     assert.equal(matchingNativePassCommand(nativePlan,{...passTarget,...target}),undefined);

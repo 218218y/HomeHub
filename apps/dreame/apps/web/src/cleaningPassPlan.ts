@@ -1,3 +1,4 @@
+import { nativeShortcutCanStart } from './nativeShortcutObservation.ts';
 import type { Bounds, Command, Mode, NativeShortcutDetail } from '../../../packages/api-contracts/index.ts';
 
 import { cleaningZoneCommand } from './cleaningZones.ts';
@@ -28,13 +29,13 @@ export function matchingNativePassCommand(detail: NativeShortcutDetail, target: 
   scope: PassScope; mapId: string; mapRevision: string; rooms: readonly number[]; stages: readonly PassStage[];
 }): Extract<Command, { kind: 'startNativeShortcut' }> | undefined {
   if (target.scope !== 'rooms' || !target.mapId || !target.mapRevision || !detail.revision ||
-      !detail.trialStart || detail.shortcut.activity !== 'idle' || detail.mapId !== target.mapId ||
+      !nativeShortcutCanStart(detail) || detail.shortcut.activity !== 'idle' || detail.mapId !== target.mapId ||
       !target.rooms.length || new Set(target.rooms).size !== target.rooms.length ||
       target.rooms.some(id => !Number.isInteger(id) || id <= 0) || !target.stages.length ||
       detail.tasks?.length !== target.stages.length) return;
   if (!target.stages.every((stage, i) => {
     const tasks = detail.tasks![i];
-    return stage.mode !== 'both' && passCount(stage.passes) && tasks.length === target.rooms.length &&
+    return passCount(stage.passes) && tasks.length === target.rooms.length &&
       tasks.every((task, j) => task.roomId === target.rooms[j] && task.mode === stage.mode && task.passes === stage.passes);
   })) return;
   // Rust reads the shortcut contents and map again and checks their revisions

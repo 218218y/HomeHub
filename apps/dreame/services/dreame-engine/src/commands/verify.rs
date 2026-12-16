@@ -175,7 +175,21 @@ pub(super) enum Verification {
 pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verification> {
     let verified = match verify {
         Verify::Ack => false,
-        Verify::NativeShortcut(id) => crate::native_shortcuts::start_activity_observed(robot, id).await?,
+        Verify::NativeShortcut(id) => {
+            // Starting from the dock may take several seconds to appear in
+            // the catalogue. Poll read-only within execute's overall deadline.
+            let mut observed = false;
+            for attempt in 0..3 {
+                if crate::native_shortcuts::start_activity_observed(robot, id).await.is_ok_and(|value| value) {
+                    observed = true;
+                    break;
+                }
+                if attempt < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                }
+            }
+            observed
+        },
         Verify::Property(id, value) => fresh(robot, &[id])
             .await?
             .raw

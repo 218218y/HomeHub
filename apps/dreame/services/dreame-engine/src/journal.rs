@@ -29,6 +29,8 @@ pub struct Entry {
     pub schedule_removed_id: Option<i64>,
     #[serde(default)]
     pub schedule_resolved: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_resolved_by_stop: bool,
     #[serde(default)]
     pub reviewed: bool,
     #[serde(default)]
@@ -39,6 +41,7 @@ impl Entry {
     pub fn blocks_native_shortcut(&self) -> bool {
         self.kind.as_deref() == Some("startNativeShortcut")
             && self.dispatched == Some(true) && !self.rejected
+            && !self.native_resolved_by_stop
             && !matches!(self.outcome, Some(Outcome::Verified))
     }
 
@@ -106,7 +109,8 @@ impl Journal {
         let previous = self.read_entry(id)?.ok_or_else(|| io::Error::other("missing command receipt"))?;
         if previous.device_id != entry.device_id || previous.issued_at != entry.issued_at
             || previous.kind != entry.kind || previous.payload_proof != entry.payload_proof || previous.control_run != entry.control_run
-            || (previous.dispatched == Some(true) && entry.dispatched != Some(true)) {
+            || (previous.dispatched == Some(true) && entry.dispatched != Some(true))
+            || (previous.native_resolved_by_stop && !entry.native_resolved_by_stop) {
             return Err(io::Error::other("command receipt identity or dispatch stage changed"));
         }
         let draft = self.0.join(format!("{}.pending", Uuid::new_v4()));
@@ -205,6 +209,11 @@ mod tests {
         entry.reviewed = true;
         journal.finish(id, &entry).unwrap();
         assert!(Journal::new(&dir).get(id).unwrap().unwrap().blocks_native_shortcut());
+        entry.native_resolved_by_stop = true;
+        journal.finish(id, &entry).unwrap();
+        let recovered = Journal::new(&dir).get(id).unwrap().unwrap();
+        assert!(!recovered.blocks_native_shortcut());
+        assert!(matches!(recovered.outcome, Some(Outcome::Unknown)));
         fs::remove_dir_all(dir).unwrap();
     }
 

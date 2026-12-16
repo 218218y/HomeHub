@@ -195,59 +195,9 @@ fn floor_binding(raw: &Value, shortcut_id: u32) -> Option<i64> {
     entry["mapId"].as_i64().filter(|&id| id > 0)
 }
 
-fn known_model(robot: &Robot) -> bool {
+pub(super) fn known_model(robot: &Robot) -> bool {
     let device = &robot.cloud_link().device;
     device.model == MODEL && device.firmware == FIRMWARE
-}
-
-fn trial_marker(data: &std::path::Path, device: Uuid) -> std::path::PathBuf {
-    data.join(format!("native-shortcut-trial-{device}.consent"))
-}
-
-fn trial_marker_contents(enabled: bool) -> String {
-    format!("{MODEL}\n{FIRMWARE}\n{}\n", if enabled { "enabled" } else { "disabled" })
-}
-
-pub(crate) fn trial_enabled(robot: &Robot, device: Uuid, data: &std::path::Path) -> bool {
-    if !known_model(robot) {
-        return false;
-    }
-    if std::env::var("DREAME_NATIVE_SHORTCUT_TRIAL")
-        .ok().and_then(|value| value.parse::<Uuid>().ok()) == Some(device)
-    {
-        return true;
-    }
-    let path = trial_marker(data, device);
-    match std::fs::read_to_string(path) {
-        Ok(value) if value == trial_marker_contents(false) => false,
-        Ok(value) if value == trial_marker_contents(true) || value == format!("{MODEL}\n{FIRMWARE}\n") => true,
-        Ok(_) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-        Err(_) => true,
-    }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct TrialConsent { enabled: bool }
-
-// This is local consent for the existing supervised-start capability, not a
-// vendor write and not new qualification for other firmware or task modes.
-pub(super) async fn set_trial(State(app): State<App>, Path(device): Path<Uuid>, Json(input): Json<TrialConsent>) -> Api<Value> {
-    use std::io::Write;
-    let (robot, epoch) = robot_context(&app)?;
-    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    check_device(&app.live.read().unwrap(), device, epoch)?;
-    if !known_model(&robot) { return Err(StatusCode::FORBIDDEN); }
-    let path = trial_marker(&app.data_dir, device);
-    let contents = trial_marker_contents(input.enabled);
-    match std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&path) {
-        Ok(mut file) => {
-            file.write_all(contents.as_bytes()).and_then(|_| file.sync_all()).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        }
-        Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
-    }
-    Ok(Json(json!({"enabled": trial_enabled(&robot, device, &app.data_dir)})))
 }
 
 #[derive(Serialize)]
@@ -257,7 +207,6 @@ pub(super) struct Catalogue {
     shortcuts: Vec<Shortcut>,
     start_blocked: bool,
     write_supported: bool,
-    trial_enabled: bool,
     write_pending: bool,
     catalogue_revision: Option<String>,
 }
@@ -269,12 +218,12 @@ pub(super) struct Detail {
     map_id: Option<String>,
     revision: String,
     tasks: Option<Vec<Vec<Task>>>,
+    start_supported: bool,
     trial_start: bool,
 }
 
 fn detail_view(
-    robot: &Robot,
-    trial_allowed: bool,
+    qualified_model: bool,
     shortcut: Shortcut,
     binding: &Value,
     raw: &Value,
@@ -286,15 +235,15 @@ fn detail_view(
             .to_string()
             .as_bytes(),
     );
-    let tasks = known_model(robot).then(|| tasks(raw)).flatten();
-    let trial_start = (26..=128).contains(&id) && map_id.is_some() && trial_allowed
-        && tasks.as_ref().is_some_and(|stages| stages.iter().flatten().all(|task| task.trial_supported));
+    let tasks = qualified_model.then(|| tasks(raw)).flatten();
+    let start_supported = (26..=128).contains(&id) && map_id.is_some() && tasks.is_some();
     Detail {
         shortcut,
         map_id,
         revision: format!("{digest:x}"),
         tasks,
-        trial_start,
+        start_supported,
+        trial_start: start_supported,
     }
 }
 
@@ -332,7 +281,6 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
             shortcuts: Vec::new(),
             start_blocked: false,
             write_supported: false,
-            trial_enabled: false,
             write_pending: editor::pending(&app, device),
             catalogue_revision: None,
         })),
@@ -340,12 +288,11 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
             status: "online",
             shortcuts: summaries(&raw).map_err(|_| StatusCode::BAD_GATEWAY)?,
             write_supported: known_model(&robot),
-            trial_enabled: trial_enabled(&robot, device, &app.data_dir),
             write_pending: editor::pending(&app, device),
             catalogue_revision: Some(editor::catalogue_revision(&raw)),
-            start_blocked: editor::pending(&app, device) || (trial_enabled(&robot, device, &app.data_dir)
-                && app.journal.for_device(device).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                    .iter().any(|(_, entry)| entry.blocks_native_shortcut())),
+            start_blocked: editor::pending(&app, device) || app.journal.for_device(device)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .iter().any(|(_, entry)| entry.blocks_native_shortcut()),
         })),
     }
 }
@@ -372,8 +319,7 @@ pub(super) async fn detail(
     }).await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
     check_device(&app.live.read().unwrap(), device, epoch)?;
     Ok(Json(detail_view(
-        &robot,
-        trial_enabled(&robot, device, &app.data_dir),
+        known_model(&robot),
         entry,
         &observation.binding,
         &observation.detail,
@@ -392,6 +338,35 @@ fn start_observed(raw: &Value, id: u32) -> anyhow::Result<bool> {
     }
 }
 
+// Release only starts issued before the explicit Stop. The local Stop path
+// already holds the command gate and confirmed fresh physical rest.
+pub(super) async fn resolve_stopped_starts(app: &App, robot: &Robot, device: Uuid, epoch: u64, stop_issued_at: u64) -> anyhow::Result<()> {
+    let blocked = app.journal.for_device(device)?.into_iter()
+        .filter(|(_, entry)| entry.issued_at < stop_issued_at && entry.blocks_native_shortcut())
+        .collect::<Vec<_>>();
+    if blocked.is_empty() { return Ok(()); }
+    let catalogue = required_catalogue(robot).await?;
+    anyhow::ensure!(summaries(&catalogue)?.iter().all(|row| row.activity == Activity::Idle),
+        "native shortcut still active");
+    anyhow::ensure!(check_device(&app.live.read().unwrap(), device, epoch).is_ok(), "device changed");
+    for (id, mut entry) in blocked {
+        entry.native_resolved_by_stop = true;
+        app.journal.finish(id, &entry)?;
+    }
+    Ok(())
+}
+
+pub(super) async fn resolve_coordinated_stop(app: &App, device: Uuid, epoch: u64, stop_issued_at: u64) -> anyhow::Result<()> {
+    let _gate = app.commands.try_lock()?;
+    let (robot, current_epoch) = robot_context(app).map_err(|_| anyhow::anyhow!("robot unavailable"))?;
+    anyhow::ensure!(current_epoch == epoch && check_device(&app.live.read().unwrap(), device, epoch).is_ok(), "device changed");
+    if !known_model(&robot) || !app.journal.for_device(device)?.iter().any(|(_, entry)| entry.blocks_native_shortcut()) {
+        return Ok(());
+    }
+    anyhow::ensure!(crate::commands::shortcut_qualification_ready(&robot).await?, "robot not confirmed idle");
+    resolve_stopped_starts(app, &robot, device, epoch, stop_issued_at).await
+}
+
 pub(crate) async fn start_activity_observed(robot: &Robot, id: u32) -> anyhow::Result<bool> {
     start_observed(&required_catalogue(robot).await?, id)
 }
@@ -405,7 +380,7 @@ pub(crate) async fn prepare_start(
 ) -> anyhow::Result<Command> {
     anyhow::ensure!(
         known_model(robot) && (26..=128).contains(&id),
-        "shortcut start is not qualified"
+        "shortcut start is unavailable for this device or ID"
     );
     let (observation, map) = tokio::try_join!(
         async {
@@ -423,7 +398,7 @@ pub(crate) async fn prepare_start(
         .into_iter()
         .find(|item| item.id == id)
         .ok_or_else(|| anyhow::anyhow!("shortcut was removed"))?;
-    let detail = detail_view(robot, false, entry, &observation.binding, &observation.detail);
+    let detail = detail_view(known_model(robot), entry, &observation.binding, &observation.detail);
     anyhow::ensure!(
         detail.revision == revision && floor_binding(&observation.binding, id) == Some(floor),
         "shortcut changed"
@@ -431,10 +406,6 @@ pub(crate) async fn prepare_start(
     let steps = detail
         .tasks
         .ok_or_else(|| anyhow::anyhow!("unsupported shortcut tasks"))?;
-    anyhow::ensure!(
-        steps.iter().flatten().all(|task| task.trial_supported),
-        "shortcut tasks are not qualified for trial start"
-    );
     anyhow::ensure!(
         steps.iter().flatten().all(|task| map
             .rooms
@@ -458,6 +429,21 @@ fn start_command(id: u32) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_admission_accepts_known_modes_and_requires_the_model_and_map() {
+        let raw = json!([[[1,0,3,1,0,33],[6,1,16,2,1,1]], [[1,2,22,3,2,1]], [[6,3,32,1,3,1]]]);
+        let binding = json!([{"id":32,"mapId":5}]);
+        let view = |supported, id, binding: &Value, raw: &Value| {
+            detail_view(supported, Shortcut { id, name: "Rooms".into(), activity: Activity::Idle }, binding, raw)
+        };
+        let detail = view(true, 32, &binding, &raw);
+        assert!(detail.start_supported);
+        assert_eq!(detail.tasks.unwrap().len(), 3);
+        assert!(!view(false, 32, &binding, &raw).start_supported);
+        assert!(!view(true, 32, &json!([]), &raw).start_supported);
+        assert!(!view(true, 32, &binding, &json!([[[1,1,3,1,9,33]]])).start_supported);
+    }
 
     #[test]
     fn only_explicit_unsupported_is_not_a_read_error() {

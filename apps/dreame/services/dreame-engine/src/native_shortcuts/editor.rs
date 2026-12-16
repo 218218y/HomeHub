@@ -151,8 +151,8 @@ async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent
         let entry = entries.into_iter().find(|row| row.id == id).context("shortcut missing")?;
         let original_name = entry.name.clone();
         let observation = stable_observation(robot, initial, id).await?;
-        let detail = detail_view(robot, false, entry, &observation.binding, &observation.detail);
-        ensure!(detail.revision == revision && floor_binding(&observation.binding, id) == Some(floor) && detail.tasks.is_some(), "shortcut changed or unsupported");
+        let detail = detail_view(true, entry, &observation.binding, &observation.detail);
+        ensure!(detail.revision == revision && floor_binding(&observation.binding, id) == Some(floor), "shortcut changed");
         (observation, original_name)
     };
     let name = name.unwrap_or(original_name);
@@ -202,7 +202,8 @@ pub(crate) async fn save(State(app): State<App>, Path(device): Path<Uuid>, Json(
 
 async fn save_inner(app: &App, robot: &Robot, device: Uuid, epoch: u64, edit: Edit,
     mut stop: tokio::sync::watch::Receiver<u64>, permit: Option<&manual_control::Permit>) -> Api<ResultView> {
-    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let _gate = tokio::time::timeout(Duration::from_secs(2), app.commands.lock())
+        .await.map_err(|_| StatusCode::CONFLICT)?;
     check_device(&app.live.read().unwrap(), device, epoch)?;
     let path = path(app, device);
     let intent = if matches!(edit, Edit::Reconcile) {

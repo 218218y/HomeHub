@@ -7,7 +7,7 @@ import { independentStages, matchingNativePassCommand, passCount } from './clean
 import type { PassCount, PassScope, PassStage } from './cleaningPassPlan';
 import { localizedRoom } from './MapView';
 import { read } from './api';
-import { nativeShortcutObservationMatches, nativeShortcutReady } from './nativeShortcutObservation';
+import { nativeShortcutCanStart, nativeShortcutObservationMatches, nativeShortcutReady } from './nativeShortcutObservation';
 
 type Translator = (key: TextKey) => string;
 type Run = (command: Command) => Promise<Receipt | undefined>;
@@ -22,6 +22,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
   const [failed, setFailed] = useState(false);
   const [receipt, setReceipt] = useState<TextKey>();
   const dispatched = useRef(false);
+  const [starting, setStarting] = useState(false);
   const activeRead = useRef<AbortController | undefined>(undefined);
   const endpoint = `/devices/${encodeURIComponent(device)}/native-shortcuts`;
 
@@ -59,7 +60,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
       if (document.hidden) {
         activeRead.current?.abort(); activeRead.current = undefined;
         setLoading(true); setDetail(undefined);
-      } else { void refresh(selected); }
+      } else if (!dispatched.current) { void refresh(selected); }
     };
     document.addEventListener('visibilitychange', visibility);
     return () => document.removeEventListener('visibilitychange', visibility);
@@ -69,16 +70,22 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
     scope: 'rooms', mapId: map.id, mapRevision: map.revision ?? '', rooms, stages,
   });
   const permitted = Boolean(command && canStart && nativeShortcutReady(catalogue, detail, selected) &&
-    !loading && !failed && !dispatched.current);
+    !loading && !failed && !starting);
 
   async function start() {
     if (!permitted || !command || dispatched.current || document.hidden || activeRead.current || !window.confirm(t('independentNativeConfirm'))) return;
     dispatched.current = true;
+    setStarting(true);
     setReceipt('nativeSending');
     try {
       const result = await run(command);
       setReceipt(result?.status === 'verified' ? 'nativeStartObserved' : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain');
     } catch { setReceipt('nativeUncertain'); }
+    finally {
+      if (!document.hidden) await refresh(selected);
+      dispatched.current = false;
+      setStarting(false);
+    }
   }
 
   return <div className="independent-native">
@@ -86,7 +93,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
     <p className="info-copy">{t('independentNativeHelp')}</p>
     <div className="independent-native-picker">
       <label>{t('nativeTitle')}
-        <select value={selected ?? ''} disabled={loading || !!receipt} onChange={event => {
+        <select value={selected ?? ''} disabled={loading || starting} onChange={event => {
           const id = event.target.value ? Number(event.target.value) : undefined;
           setSelected(id);
           void refresh(id);
@@ -95,7 +102,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
           {catalogue?.shortcuts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
-      <button type="button" className="icon-button" disabled={loading || !!receipt} title={t('nativeRefresh')}
+      <button type="button" className="icon-button" disabled={loading || starting} title={t('nativeRefresh')}
         aria-label={t('nativeRefresh')} onClick={() => void refresh(selected)}><RefreshCw size={16}/></button>
     </div>
     {loading && <p className="info-copy" role="status">{t('loading')}</p>}
@@ -104,7 +111,7 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
     {!loading && catalogue?.status === 'unsupported' && <p className="info-copy">{t('nativeUnavailable')}</p>}
     {!loading && catalogue?.status === 'online' && !catalogue.shortcuts.length && <p className="info-copy">{t('nativeEmpty')}</p>}
     {!loading && !failed && selected !== undefined && !detail && <p className="info-copy">{t('independentMismatch')}</p>}
-    {!loading && detail && !command && <p className="info-copy" role="status">{t(detail.trialStart ? 'independentMismatch' : 'nativeAwaitTrial')}</p>}
+    {!loading && detail && !command && <p className="info-copy" role="status">{t(nativeShortcutCanStart(detail) ? 'independentMismatch' : 'nativeStartUnsupported')}</p>}
     {!loading && command && detail?.tasks && <>
       <p className="independent-match" role="status">{t('independentMatch')}</p>
       <ol className="native-shortcut-stages">
@@ -113,12 +120,15 @@ function NativePassMatch({ device, map, rooms, stages, canStart, run, t }: {
           <ul>{stage.map(task => {
             const room = map.rooms.find(item => item.id === task.roomId);
             return <li key={task.roomId}><strong dir="auto">{room ? localizedRoom(room, false, t) : `#${task.roomId}`}</strong>
-              <span>{task.mode === 'sweep' ? `${t('suction')}: ${t(task.suction)}` :
-                [task.wetness != null && `${t('wetness')}: ${task.wetness}`, task.route && t(task.route)].filter(Boolean).join(' · ')}</span></li>;
+              <span>{[
+                task.mode !== 'mop' && `${t('suction')}: ${t(task.suction)}`,
+                task.wetness != null && `${t('wetness')}: ${task.wetness}`,
+                task.route && t(task.route),
+              ].filter(Boolean).join(' · ')}</span></li>;
           })}</ul>
         </li>)}
       </ol>
-      <button type="button" className="primary-button" disabled={!permitted} onClick={() => void start()}><Play size={16}/>{t('nativeStartTrial')}</button>
+      <button type="button" className="primary-button" disabled={!permitted} onClick={() => void start()}><Play size={16}/>{t('nativeStart')}</button>
     </>}
     {receipt && <p role="status" className="info-copy">{t(receipt)}</p>}
   </div>;

@@ -311,6 +311,8 @@ pub async fn execute(
     );
     let verify_seconds = if matches!(verify, Verify::MapEdit(..)) {
         6
+    } else if native_start {
+        7
     } else {
         3
     };

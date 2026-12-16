@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Type } from 'lucide-react';
 import type { Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt } from '../../../packages/api-contracts';
-import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeNativeTrialConsent } from '../../../packages/api-contracts/decode';
+import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
 import { localizedRoom } from './MapView';
 import { Modal } from './Modal';
 import { LazySection, lazyComponent } from './LazySection';
 import { shortcutDraft, type NativeDraft } from './nativeShortcutDraft';
-import { nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
+import { nativeShortcutCanStart, nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
 import { RouteIcon, SuctionIcon } from './CleaningChoiceIcons';
 
 const NativeShortcutEditor = lazyComponent(async () => (await import('./NativeShortcutEditor')).NativeShortcutEditor);
 
-export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
-  device: string; map?: MapData; csrf?: string; canStart: boolean;
+export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }: {
+  device: string; map?: MapData; csrf?: string; canStart: boolean; canStop: boolean;
   run: (command: Command) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
 }) {
   const [open, setOpen] = useState(false);
@@ -24,7 +24,8 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState<TextKey>();
   const [receipt, setReceipt] = useState<TextKey>();
-  const dispatched = useRef(false);
+  const activeStart = useRef(false);
+  const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState<NativeDraft>();
   const [writing, setWriting] = useState(false);
   const [writeNotice, setWriteNotice] = useState<TextKey>();
@@ -73,7 +74,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
         activeRead.current = undefined;
         setLoading(true);
       } else if (!activeRead.current) {
-        if (!activeWrite.current) void refresh(selection);
+        if (!activeWrite.current && !activeStart.current) void refresh(selection);
       }
     };
     document.addEventListener('visibilitychange', visibility);
@@ -83,24 +84,25 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
   const details = selected?.shortcut.id === selection ? selected : undefined;
   const mapMatches = Boolean(map?.revision && map.id === details?.mapId);
   const command = nativeShortcutStartCommand(catalogue, details, selection, map);
-  const permitted = !!command && !loading && !problem && !receipt && canStart && !writing && !draft;
+  const permitted = !!command && !loading && !problem && canStart && !starting && !writing && !draft;
   const canWrite = !!csrf && !!map?.revision && catalogue?.writeSupported === true && !catalogue.writePending
     && catalogue.status === 'online' && !catalogue.startBlocked && catalogue.shortcuts.every(item => item.activity === 'idle')
-    && !loading && !problem && !receipt && canStart && !writing;
-  const canEdit = canWrite && mapMatches && !!details?.tasks && details.shortcut.id >= 26 && details.shortcut.id <= 128;
+    && !loading && !problem && canStart && !starting && !writing;
+  const canRename = canWrite && mapMatches && !!details && details.shortcut.id >= 26 && details.shortcut.id <= 128;
+  const canEdit = canRename && !!details?.tasks && details.tasks.length <= 6;
   const canCreate = canWrite && !!catalogue?.catalogueRevision && catalogue.shortcuts.length < 10;
   const draftStale = !!draft && !loading && !problem && (draft.kind === 'create'
     ? draft.catalogueRevision !== catalogue?.catalogueRevision
     : draft.detail?.revision !== details?.revision || draft.detail?.shortcut.id !== details?.shortcut.id);
 
   function beginDraft(kind: NativeDraft['kind']) {
-    if (!map || !catalogue || (kind === 'create' ? !canCreate : !canEdit)) return;
+    if (!map || !catalogue || !(kind === 'create' ? canCreate : kind === 'rename' ? canRename : canEdit)) return;
     setWriteNotice(undefined);
     setDraft(shortcutDraft(kind, map, catalogue, details));
   }
 
   async function save(edit: NativeShortcutEdit) {
-    if (!csrf || activeWrite.current || activeRead.current || document.hidden || (edit.operation !== 'reconcile' && (!canWrite || draftStale))) return;
+    if (!csrf || activeWrite.current || activeStart.current || activeRead.current || document.hidden || (edit.operation !== 'reconcile' && (!canWrite || draftStale))) return;
     activeWrite.current = true;
     setWriting(true);
     setWriteNotice(undefined);
@@ -117,9 +119,13 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
         setDraft(undefined);
         setWriteNotice('nativeWritePending');
       }
-    } catch {
-      setDraft(undefined);
-      setWriteNotice('nativeSaveUncertain');
+    } catch (error) {
+      if (error instanceof ApiError && [400, 401, 403, 409, 413, 422, 429].includes(error.status)) {
+        setWriteNotice(error.status === 403 ? error.message as TextKey : 'nativeSaveRejected');
+      } else {
+        setDraft(undefined);
+        setWriteNotice('nativeSaveUncertain');
+      }
     } finally {
       activeWrite.current = false;
       setWriting(false);
@@ -127,39 +133,36 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
     }
   }
 
-  async function configureTrial(enabled: boolean) {
-    if (!csrf || activeWrite.current || activeRead.current || document.hidden || !canWrite) return;
-    if (enabled && !window.confirm(t('nativeEnableTrialConfirm'))) return;
-    activeWrite.current = true;
-    setWriting(true);
-    setWriteNotice(undefined);
+  async function runShortcut(action: 'start' | 'stop') {
+    if (document.hidden || activeRead.current || activeStart.current || activeWrite.current) return;
+    const request = action === 'start' ? permitted && command
+      : canStop && catalogue?.startBlocked && !catalogue.writePending && { kind: 'stop' as const };
+    if (!request || !window.confirm(t(action === 'start' ? 'nativeStartConfirm' : 'nativeStopConfirm'))) return;
+    activeStart.current = true;
+    setStarting(true);
+    setReceipt(action === 'start' ? 'nativeSending' : 'stopRequested');
     try {
-      const result = await read(`${endpoint}/trial`, decodeNativeTrialConsent, 'POST', { enabled }, csrf);
-      setWriteNotice(result.enabled === enabled ? (enabled ? 'nativeTrialEnabled' : 'nativeTrialDisabled') : 'nativeTrialEnv');
-    } catch { setWriteNotice('nativeSaveUncertain'); }
-    finally { activeWrite.current = false; setWriting(false); await refresh(selection); }
-  }
-
-  async function start() {
-    if (!permitted || !command || document.hidden || activeRead.current || dispatched.current || !window.confirm(t('nativeStartConfirm'))) return;
-    dispatched.current = true;
-    setReceipt('nativeSending');
-    try {
-      const result = await run(command);
-      setReceipt(result?.status === 'verified' ? 'nativeStartObserved'
+      const result = await run(request);
+      if (action === 'stop') setReceipt(result?.status === 'verified' ? 'verified' : 'stopUnconfirmed');
+      else setReceipt(result?.status === 'verified' ? 'nativeStartObserved'
         : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain');
-    } catch { setReceipt('nativeUncertain'); }
+    } catch { setReceipt(action === 'start' ? 'nativeUncertain' : 'stopUnconfirmed'); }
+    finally {
+      if (!document.hidden) await refresh(selection);
+      activeStart.current = false;
+      setStarting(false);
+    }
   }
 
   function select(id: number) {
-    if (selection === id || activeRead.current || activeWrite.current || draft) return;
+    if (selection === id || activeRead.current || activeWrite.current || activeStart.current || draft) return;
     setSelected(undefined);
     setSelection(id);
     void refresh(id);
   }
 
   function close() {
-    if (activeWrite.current) return;
+    if (activeWrite.current || activeStart.current) return;
     setDraft(undefined);
     activeRead.current?.abort();
     activeRead.current = undefined;
@@ -173,28 +176,31 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
     </button>
     {open && <Modal title={t('nativeTitle')} closeLabel={t('close')} close={close} className="native-shortcuts-modal">
       {!draft && <><div className="native-shortcuts-toolbar">
-        <p className="info-copy">{t(catalogue?.writeSupported ? 'nativeManageIntro' : 'nativeEditInApp')}</p>
+        {catalogue?.status === 'online' && <p className="info-copy">{t(catalogue.writeSupported ? 'nativeManageIntro' : 'nativeEditInApp')}</p>}
         {catalogue?.writeSupported && <button type="button" className="primary-button" disabled={!canCreate || !!draft} onClick={() => beginDraft('create')}><Plus size={16}/>{t('nativeCreate')}</button>}
-        <button type="button" className="secondary-button" disabled={loading || writing || !!draft} onClick={() => void refresh(selection)}>
+        <button type="button" className="secondary-button" disabled={loading || writing || starting || !!draft} onClick={() => void refresh(selection)}>
           <RefreshCw size={15} aria-hidden="true"/>{t('nativeRefresh')}
         </button>
       </div>
-      {catalogue?.writeSupported && catalogue.trialEnabled !== undefined && <div className="native-trial-settings">
-        <span>{t(catalogue.trialEnabled ? 'nativeTrialEnabled' : 'nativeTrialOff')}</span>
-        <button type="button" className="secondary-button" disabled={!canWrite || !!draft} onClick={() => void configureTrial(!catalogue.trialEnabled)}>{t(catalogue.trialEnabled ? 'nativeDisableTrial' : 'nativeEnableTrial')}</button>
-      </div>}
       {catalogue?.writeSupported && <p className="native-count">{catalogue.shortcuts.length} / 10 · {t('nativeTitle')}</p>}</>}
       {writing && <p role="status">{t('nativeSaving')}</p>}
       {writeNotice && <p role="status" className="native-save-confirm">{t(writeNotice)}</p>}
       {catalogue?.writePending && <div className="native-save-confirm"><p>{t('nativeWritePending')}</p><button type="button" className="secondary-button" disabled={writing || loading || !csrf} onClick={() => void save({ operation: 'reconcile' })}>{t('nativeReconcile')}</button></div>}
       {loading && <p role="status">{t('loading')}</p>}
       {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
-      {!loading && !problem && catalogue?.startBlocked && !catalogue.writePending && <p role="status">{t('nativeStartBlocked')}</p>}
+      {!loading && !problem && catalogue?.startBlocked && !catalogue.writePending && <div className="native-save-confirm">
+        <p role="status">{t('nativeStartBlocked')}</p>
+        <button type="button" className="secondary-button" disabled={!canStop || writing || starting} onClick={() => void runShortcut('stop')}>{t('nativeStopAndCheck')}</button>
+      </div>}
+      {!loading && !problem && !draft && catalogue?.writeSupported && !catalogue.startBlocked &&
+        (!map?.revision || !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle') || catalogue.shortcuts.length >= 10) &&
+        <p role="status">{t(!map?.revision ? 'nativeMapNeeded' : !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle')
+          ? 'nativeRobotBusy' : 'nativeCatalogueFull')}</p>}
       {catalogue?.status === 'unsupported' && <p role="status">{t('nativeUnavailable')}</p>}
       {!draft && catalogue?.status === 'online' && catalogue.shortcuts.length === 0 && <p role="status">{t('nativeEmpty')}</p>}
       {!draft && !!catalogue?.shortcuts.length && <ul className="native-shortcut-list">
         {catalogue.shortcuts.map(item => <li key={item.id}>
-          <button type="button" className="secondary-button" aria-pressed={selection === item.id} disabled={loading || writing || !!draft} onClick={() => select(item.id)}>
+          <button type="button" className="secondary-button" aria-pressed={selection === item.id} disabled={loading || writing || starting || !!draft} onClick={() => select(item.id)}>
             <ListOrdered size={19} aria-hidden="true"/><span className="native-card-copy"><strong dir="auto">{item.name}</strong>
             {item.activity !== 'idle' && <small>{t(item.activity === 'running' ? 'nativeRunning' : 'nativeUnknownActivity')}</small>}</span>
           </button>
@@ -211,15 +217,18 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
           {details.tasks && <span className="native-stage-count"><bdi dir="ltr">{details.tasks.length}</bdi> {t('nativeStages')}</span>}
         </div>
         <div className="native-detail-actions">
-          {details.trialStart && <button type="button" className="primary-button" disabled={!permitted} onClick={() => void start()}>
-            <Play size={16} aria-hidden="true"/>{t('nativeStartTrial')}
+          {nativeShortcutCanStart(details) && <button type="button" className="primary-button" disabled={!permitted} onClick={() => void runShortcut('start')}>
+            <Play size={16} aria-hidden="true"/>{t('nativeStart')}
           </button>}
           {catalogue?.writeSupported && <>
-            <button type="button" className="secondary-button" disabled={!canEdit || (details.tasks?.length ?? 0) > 6} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
-            <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
+            <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
+            <button type="button" className="secondary-button" disabled={!canRename} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
           </>}
         </div>
-        {details.trialStart ? (!mapMatches && <p role="status">{t('nativeActiveMap')}</p>) : <p role="status" className="info-copy">{t(catalogue?.trialEnabled ? 'nativeTrialModeUnsupported' : 'nativeAwaitTrial')}</p>}
+        {!mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
+        {!nativeShortcutCanStart(details) && <p role="status" className="info-copy">{t(
+          details.startSupported === undefined && catalogue?.trialEnabled === false && catalogue.writeSupported ? 'nativeUpdateBridge' : 'nativeStartUnsupported'
+        )}</p>}
         {details.tasks ? <div className="native-plan-stage-grid">
           {details.tasks.map((stage, index) => <StageCard key={index} stage={stage} stageIndex={index} map={mapMatches ? map : undefined} t={t}/>)}
         </div> : <p role="status">{t('nativeUnknownTasks')}</p>}

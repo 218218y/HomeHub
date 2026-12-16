@@ -1007,7 +1007,6 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .native-editor-footer { position: sticky; bottom: 0; z-index: 1; background: var(--surface); padding: 12px 0; margin: 0; border-top: 1px solid var(--line); justify-content: flex-end; }
 .native-editor-footer .info-copy { flex: 1 1 210px; margin: 0; }
 .native-save-confirm { padding: 10px 12px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 10px; }
-.native-trial-settings { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: .85rem; }
 @media (max-width: 500px) {
   .native-editor-stage { padding: 10px; }
   .native-editor-stage > header { flex-wrap: wrap; }

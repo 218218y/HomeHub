@@ -38,8 +38,6 @@ pub(super) struct Task {
     suction: Suction,
     wetness: Option<u8>,
     route: Option<Route>,
-    #[serde(skip)]
-    pub(super) trial_supported: bool,
 }
 
 fn read_room(row: &Value, unique: &mut HashSet<u32>) -> Option<Task> {
@@ -67,13 +65,6 @@ fn read_room(row: &Value, unique: &mut HashSet<u32>) -> Option<Task> {
         let (wetness, route) = read_mop_settings(water, packed.as_u64()?)?;
         (Some(wetness), Some(route))
     };
-    // Reading more modes or legacy wetness presets must not expand the
-    // previously qualified supervised-start path.
-    let trial_supported = mode == Mode::Sweep
-        || (mode == Mode::Mop
-            && packed
-                .as_u64()
-                .is_some_and(|value| (1..=4).contains(&value)));
     Some(Task {
         room_id,
         mode,
@@ -81,7 +72,6 @@ fn read_room(row: &Value, unique: &mut HashSet<u32>) -> Option<Task> {
         suction,
         wetness,
         route,
-        trial_supported,
     })
 }
 
@@ -193,7 +183,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn reads_water_presets_and_preserves_the_trial_qualification_boundary() {
+    fn reads_water_presets_and_all_four_room_modes() {
         let raw = json!([[
             [1, 1, 3, 1, 1, 33],
             [2, 1, 1, 1, 1, 50],
@@ -206,18 +196,18 @@ mod tests {
         let decoded = tasks(&raw).unwrap();
         let settings: Vec<_> = decoded[0]
             .iter()
-            .map(|task| (task.mode, task.wetness, task.route, task.trial_supported))
+            .map(|task| (task.mode, task.wetness, task.route))
             .collect();
         assert_eq!(
             settings,
             [
-                (Mode::Mop, Some(16), Some(Route::Standard), false),
-                (Mode::Mop, Some(27), Some(Route::Intensive), false),
-                (Mode::Mop, Some(27), Some(Route::Slow), false),
-                (Mode::Both, Some(22), Some(Route::Standard), false),
-                (Mode::SweepThenMop, Some(17), Some(Route::Standard), false),
-                (Mode::Mop, Some(32), Some(Route::Quick), true),
-                (Mode::Sweep, None, None, true)
+                (Mode::Mop, Some(16), Some(Route::Standard)),
+                (Mode::Mop, Some(27), Some(Route::Intensive)),
+                (Mode::Mop, Some(27), Some(Route::Slow)),
+                (Mode::Both, Some(22), Some(Route::Standard)),
+                (Mode::SweepThenMop, Some(17), Some(Route::Standard)),
+                (Mode::Mop, Some(32), Some(Route::Quick)),
+                (Mode::Sweep, None, None)
             ]
         );
         assert!(tasks(&json!([[[1, 1, 33, 1, 1, 1]]])).is_none());

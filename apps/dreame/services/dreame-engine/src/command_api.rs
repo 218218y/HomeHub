@@ -177,7 +177,14 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             }))?;
         match decision {
             crate::manual_control::DecisionResult::Manual(permit) => Some(permit),
-            crate::manual_control::DecisionResult::Controlled(status) => return Ok(Json(Receipt { id: input.id, status })),
+            crate::manual_control::DecisionResult::Controlled(status) => {
+                if action == Some("stop") && matches!(status, commands::Outcome::Verified) {
+                    let _ = tokio::time::timeout(Duration::from_secs(3),
+                        crate::native_shortcuts::resolve_coordinated_stop(&app, input.device_id, request_epoch, input.issued_at),
+                    ).await;
+                }
+                return Ok(Json(Receipt { id: input.id, status }));
+            }
             crate::manual_control::DecisionResult::Denied(reason) => {
                 use crate::manual_control::Denial::*;
                 let (status, reason) = match reason.unwrap_or(ActiveRunConflict) {
@@ -516,7 +523,7 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         if crate::native_shortcuts::editor::pending(app, input.device_id) {
             return Err(StatusCode::CONFLICT);
         }
-        if !crate::native_shortcuts::trial_enabled(&robot, input.device_id, &app.data_dir) {
+        if !crate::native_shortcuts::known_model(&robot) {
             return Err(StatusCode::FORBIDDEN);
         }
         if app.journal.for_device(input.device_id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -641,6 +648,15 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         if crate::drive::NavigationRecord::for_recovery(&app.data_dir, input.device_id).and_then(crate::drive::MotionRecord::clear).is_err() {
             receipt = Ok(Receipt { id: input.id, status: commands::Outcome::StopUnconfirmed });
         }
+    }
+    if stop && crate::native_shortcuts::known_model(&robot)
+        && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified)) {
+        // Preserve the Stop receipt even when catalogue reconciliation is
+        // unavailable. It can be attempted again with another explicit Stop.
+        let _ = tokio::time::timeout_at(
+            deadline.min(tokio::time::Instant::now() + Duration::from_secs(2)),
+            crate::native_shortcuts::resolve_stopped_starts(app, &robot, input.device_id, epoch, input.issued_at),
+        ).await;
     }
     // Stop verification and map restoration are separate facts. Preserve
     // the Stop receipt while immediately scheduling safe shortcut cleanup.

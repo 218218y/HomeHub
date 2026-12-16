@@ -46,7 +46,7 @@ export type NativeShortcutEdit =
 export type NativeShortcutWriteResult = { status: 'verified' | 'pending'; id: number };
 export type NativeShortcutDetail = {
   shortcut: NativeShortcut; mapId: string | null; revision: string;
-  tasks: NativeShortcutTask[][] | null; trialStart: boolean;
+  tasks: NativeShortcutTask[][] | null; startSupported?: boolean; trialStart?: boolean;
 };
 export type LivingKitchenCalibration = {
   revision: string;

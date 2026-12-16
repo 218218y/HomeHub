@@ -350,7 +350,7 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
   assert.equal(appPolicy(native, 'POST', view), null);
   assert.ok(appPolicy(native, 'POST', { ...view, role: 'control' }));
   assert.equal(appPolicy(native + '/trial', 'POST', view), null);
-  assert.ok(appPolicy(native + '/trial', 'POST', { ...view, role: 'control' }));
+  assert.equal(appPolicy(native + '/trial', 'POST', { ...view, role: 'control' }), null);
   assert.equal(appPolicy(native + '/4294967296', 'GET', view), null);
 });
 

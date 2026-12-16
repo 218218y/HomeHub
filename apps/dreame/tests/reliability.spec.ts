@@ -84,16 +84,16 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(firstStage.locator('[data-native-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
   await expect(secondStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
   await expect(secondStage.locator('[data-native-room-shape="2"]')).toHaveAttribute('data-selected', 'true');
-  await expect(dialog.getByRole('button', { name: 'Start supervised trial' })).toHaveCount(0);
-  detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' }, trialStart: true,
-    tasks: [[{ ...detail.tasks![0][0], roomId: 3 }]], revision: 'b'.repeat(64) };
+  await expect(dialog.getByRole('button', { name: 'Start shortcut' })).toHaveCount(0);
+  detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' }, startSupported: true,
+    tasks: [[{ roomId: 3, mode: 'sweepThenMop', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }]], revision: 'b'.repeat(64) };
   await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
   await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
   await expect(secondStage).toHaveCount(0);
   await expect(firstStage.locator('.native-plan-room-card').getByText('Dining room', { exact: true })).toBeVisible();
   await expect(firstStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
   await expect(firstStage.locator('[data-native-room-shape="3"]')).toHaveAttribute('data-selected', 'true');
-  const start = dialog.getByRole('button', { name: 'Start supervised trial' });
+  const start = dialog.getByRole('button', { name: 'Start shortcut' });
   await expect(start).toBeEnabled();
   conflictingDetail = true;
   await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
@@ -108,7 +108,7 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(start).toBeEnabled();
   startBlocked = true;
   await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
-  await expect(dialog.getByText('Another trial start is blocked', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('The previous start is still unresolved', { exact: false })).toBeVisible();
   await expect(start).toBeDisabled();
   startBlocked = false;
   detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited while away' }, revision: 'c'.repeat(64) };
@@ -125,6 +125,45 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(dialog.getByRole('heading', { name: 'Edited while away' })).toBeVisible();
   await expect(start).toBeDisabled();
   expect(writes).toEqual([]);
+});
+
+test('native shortcut starts a combined room program without a trial toggle and can start again after refresh', async ({ page }) => {
+  const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+  await mockBridge(page, { activeMap: floor.id, maps: [floor] });
+  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }));
+  const detail: NativeShortcutDetail = {
+    shortcut: { id: 32, name: 'Kitchen', activity: 'idle' }, mapId: floor.id, revision: 'a'.repeat(64), startSupported: true,
+    tasks: [[{ roomId: 2, mode: 'both', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }]],
+  };
+  const sent: unknown[] = [];
+  let blocked = false;
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
+    status: 'online', shortcuts: [detail.shortcut], startBlocked: blocked, writeSupported: true, catalogueRevision: 'b'.repeat(64),
+  } }));
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
+  await page.route('**/api/v1/commands', route => {
+    const { id, command } = route.request().postDataJSON();
+    sent.push(command);
+    if (command.kind === 'stop') blocked = false;
+    else blocked = true;
+    return route.fulfill({ json: { id, status: command.kind === 'stop' ? 'verified' : 'accepted' } });
+  });
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  const start = dialog.getByRole('button', { name: 'Start shortcut', exact: true });
+  await start.click();
+  await expect(start).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Stop and check', exact: true }).click();
+  await expect(start).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Create shortcut' })).toBeEnabled();
+  const requested = { kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision };
+  expect(sent).toEqual([requested, { kind: 'stop' }]);
+  await start.click();
+  await expect(dialog.getByRole('button', { name: 'Stop and check', exact: true })).toBeVisible();
+  expect(sent).toEqual([requested, { kind: 'stop' }, requested]);
 });
 
 test('native shortcut studio creates and edits ordered room stages only after explicit save', async ({ page }) => {

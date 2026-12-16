@@ -9,10 +9,14 @@ export function nativeShortcutObservationMatches(catalogue: NativeShortcutList |
   return !!entry && entry.name === detail.shortcut.name && entry.activity === detail.shortcut.activity;
 }
 
+export function nativeShortcutCanStart(detail: NativeShortcutDetail): boolean {
+  return (detail.startSupported ?? detail.trialStart) === true;
+}
+
 export function nativeShortcutReady(catalogue: NativeShortcutList | undefined,
   detail: NativeShortcutDetail | undefined, selected: number | undefined): boolean {
   return !!catalogue && !catalogue.startBlocked && !!detail && nativeShortcutObservationMatches(catalogue, detail, selected) &&
-    catalogue.shortcuts.every(item => item.activity === 'idle') && detail.trialStart && !!detail.tasks?.length;
+    catalogue.shortcuts.every(item => item.activity === 'idle') && nativeShortcutCanStart(detail) && !!detail.tasks?.length;
 }
 
 export function nativeShortcutStartCommand(catalogue: NativeShortcutList | undefined,

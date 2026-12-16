@@ -62,7 +62,6 @@ export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape(
   writeSupported: optional(boolean), trialEnabled: optional(boolean), writePending: optional(boolean),
   catalogueRevision: optional(checked(string, value => /^[a-f0-9]{64}$/.test(value))),
 }), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
-export const decodeNativeTrialConsent = shape({ enabled: boolean });
 export const decodeNativeShortcutWrite = shape({ status: choice('verified', 'pending'), id: checked(positiveInteger, id => id <= 128) });
 const nativeTask = shape({
   roomId: checked(positiveInteger, id => id <= 63),
@@ -71,14 +70,14 @@ const nativeTask = shape({
   wetness: nullable(checked(positiveInteger, n => n <= 32)),
   route: nullable(choice('standard', 'intensive', 'slow', 'quick')),
 });
-export const decodeNativeShortcut: Decoder<NativeShortcutDetail> = shape({
+export const decodeNativeShortcut: Decoder<NativeShortcutDetail> = checked(shape({
   shortcut: nativeShortcut,
   mapId: nullable(checked(string, value => /^[1-9]\d{0,18}$/.test(value))),
   revision: checked(string, value => /^[a-f0-9]{64}$/.test(value)),
   tasks: nullable(checked(list(checked(unique(list(nativeTask), task => task.roomId), rooms => rooms.length > 0 && rooms.length <= 63)),
     stages => stages.length > 0 && stages.length <= 16)),
-  trialStart: boolean,
-});
+  startSupported: optional(boolean), trialStart: optional(boolean),
+}), detail => detail.startSupported !== undefined || detail.trialStart !== undefined);
 const calibratedRooms = checked(unique(list(positiveInteger), id => id), ids => ids.length > 0 && ids.length <= 63 && ids.every(id => id <= 63));
 const passTarget: Decoder<PassTarget> = input => {
   const target = record(input);

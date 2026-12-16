@@ -825,7 +825,7 @@ export function App() {
                       run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId} csrf={csrf}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
-                    canStart={inactive && !disabled && !mapHold} run={data => command(data)} t={t}/>}
+                    canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping && !mapHold} run={data => command(data)} t={t}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">
