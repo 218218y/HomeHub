@@ -60,6 +60,25 @@ fn proof(observation: &ShortcutObservation) -> String {
     format!("{:x}", hash.finalize())
 }
 
+fn matches_intent(mut observation: ShortcutObservation, intent: &Intent) -> bool {
+    let Some(binding) = observation.binding.as_array_mut().and_then(|rows| {
+        rows.iter_mut()
+            .find(|row| row["id"].as_u64() == Some(u64::from(intent.shortcut)))
+    }) else {
+        return false;
+    };
+    // The device mirrors the Base64 name in GET_COMMANDS. Check that copy,
+    // then project it back to the source name used in the persisted proof.
+    if let Some(name) = binding.get_mut("name") {
+        let (source, target) = intent.direction.names();
+        if name.as_str() != Some(STANDARD.encode(target).as_str()) {
+            return false;
+        }
+        *name = json!(STANDARD.encode(source));
+    }
+    proof(&observation) == intent.expected_readback
+}
+
 fn plan(
     before: ShortcutObservation,
     device: Uuid,
@@ -216,7 +235,7 @@ async fn hardware_research_rename() -> anyhow::Result<()> {
     };
     let verified = observe(&robot, intent.shortcut)
         .await
-        .is_ok_and(|after| proof(&after) == intent.expected_readback);
+        .is_ok_and(|after| matches_intent(after, &intent));
     println!(
         "{}",
         json!({ "model": MODEL, "firmware": FIRMWARE,
@@ -262,7 +281,7 @@ fn rename_requires_the_disposable_identity_and_preserves_raw_payloads() {
     let before = || ShortcutObservation {
         catalogue: json!([{"id":32,"name":STANDARD.encode(ORIGINAL),"vendor":true},
             {"id":33,"name":STANDARD.encode("TRY")}]),
-        binding: json!([{"id":32,"mapId":1}]),
+        binding: json!([{"id":32,"mapId":1,"name":STANDARD.encode(ORIGINAL)}]),
         detail: json!([[[2, 1, 3, 1, 0, 33]]]),
     };
     let device = Uuid::new_v4();
@@ -274,23 +293,24 @@ fn rename_requires_the_disposable_identity_and_preserves_raw_payloads() {
     busy.catalogue[1]["state"] = json!("1");
     assert!(plan(busy, device, 32, Direction::Rename).is_err());
     let intent = plan(before(), device, 32, Direction::Rename).unwrap();
-    let mut after = before();
-    after.catalogue[0]["name"] = json!(STANDARD.encode(PROBE));
-    assert_eq!(proof(&after), intent.expected_readback);
-    let restore = plan(
-        ShortcutObservation {
-            catalogue: after.catalogue.clone(),
-            binding: after.binding.clone(),
-            detail: after.detail.clone(),
-        },
-        device,
-        32,
-        Direction::Restore,
-    )
-    .unwrap();
-    assert_eq!(proof(&before()), restore.expected_readback);
+    let after = || {
+        let mut after = before();
+        after.catalogue[0]["name"] = json!(STANDARD.encode(PROBE));
+        after.binding[0]["name"] = json!(STANDARD.encode(PROBE));
+        after
+    };
+    assert!(matches_intent(after(), &intent));
+    let restore = plan(after(), device, 32, Direction::Restore).unwrap();
+    assert!(matches_intent(before(), &restore));
+    let mut stale_binding = after();
+    stale_binding.binding[0]["name"] = json!(STANDARD.encode(ORIGINAL));
+    assert!(!matches_intent(stale_binding, &intent));
+    let mut changed_floor = after();
+    changed_floor.binding[0]["mapId"] = json!(2);
+    assert!(!matches_intent(changed_floor, &intent));
+    let mut after = after();
     after.detail[0][0][5] = json!(0);
-    assert_ne!(proof(&after), intent.expected_readback);
+    assert!(!matches_intent(after, &intent));
 
     let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
     fs::create_dir(&directory).unwrap();
