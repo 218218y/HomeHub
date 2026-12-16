@@ -46,7 +46,17 @@ jobs:
             npm --version
           } | tee "$report"
           cd "$PROJECT"
-          npm sbom --package-lock-only --sbom-format cyclonedx > "$RUNNER_TEMP/audit/npm$name.cdx.json"
+          # npm cannot name a root package that has no version, and the private ones have none.
+          inventory="$RUNNER_TEMP/sbom$name"
+          mkdir -p "$inventory"
+          cp package.json package-lock.json "$inventory/"
+          node -e '
+            const fs = require("node:fs");
+            const file = process.argv[1] + "/package.json";
+            const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+            fs.writeFileSync(file, JSON.stringify({ version: "0.0.0", ...manifest }));
+          ' "$inventory"
+          (cd "$inventory" && npm sbom --package-lock-only --sbom-format cyclonedx) > "$RUNNER_TEMP/audit/npm$name.cdx.json"
           npm audit --package-lock-only 2>&1 | tee -a "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
