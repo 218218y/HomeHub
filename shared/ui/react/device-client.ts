@@ -67,16 +67,51 @@ export function gatewayRefusal(status: number, value: unknown) {
     value.reason === 'homeOnly' ? 'הפעולה זמינה רק במחשב שבבית.' : undefined;
 }
 
-// An answer from the service that refused or failed a request. A request that
-// ended without a usable answer (timeout, dropped connection, malformed reply)
-// throws something else, and a write in that state may still have been applied.
+// An error answer to a request. A request that ended without any answer (timeout,
+// dropped connection, malformed reply) throws something else. Either way a write
+// may have been applied, unless `notSent` says the answer proves otherwise.
 export class RequestError extends Error {
   // Declared explicitly: Node runs this file in strip-only mode, which has no parameter properties.
   readonly status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  readonly notSent: boolean;
+  constructor(message: string, status: number, notSent: boolean) {
+    super(message);
+    this.status = status;
+    this.notSent = notSent;
+  }
 }
-export const refusedRequest = (error: unknown) =>
-  error instanceof RequestError && error.status >= 400 && error.status < 500;
+export const refusedRequest = (error: unknown) => error instanceof RequestError && error.notSent;
+
+// The statuses HomeHub services and the gateway use for a request they turn away
+// before acting on it. The status alone proves nothing: a content filter or a proxy
+// can answer 4xx after the request reached the house, so the body must also be one
+// of ours, a service's `detail` or the gateway's `error`.
+const refusalStatuses = new Set([400, 401, 403, 404, 405, 409, 413, 415, 422, 429]);
+function provesRefusal(status: number, value: unknown) {
+  return refusalStatuses.has(status) && object(value) &&
+    (str(value.detail) || Array.isArray(value.detail) || str(value.error));
+}
+
+const replyLimit = 16 * 1024 * 1024;
+
+// `null` for a body that is absent or not JSON; a body over the limit is abandoned.
+export async function boundedJson(response: Response, limit = replyLimit): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder();
+  let text = '', size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => {});
+      throw new Error('תשובת השירות גדולה מהצפוי.');
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  try { return JSON.parse(text + decoder.decode()) as unknown; } catch { return null; }
+}
 
 export function deviceClient(base: string, headers: Record<string, string>, options: {
   error?: (code: string) => string;
@@ -97,14 +132,15 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
       limit.throwIfAborted();
       response = await send();
     }
-    const value: unknown = await response.json().catch(() => null);
+    const value = await boundedJson(response);
     if (!response.ok) {
+      const notSent = provesRefusal(response.status, value);
       const refusal = gatewayRefusal(response.status, value);
-      if (refusal) throw new RequestError(refusal, response.status);
+      if (refusal) throw new RequestError(refusal, response.status, notSent);
       const detail = object(value) ? value.detail : null;
       const issue = Array.isArray(detail) && object(detail[0]) ? detail[0].msg : detail;
       throw new RequestError(str(issue) ? options.error?.(issue) ?? issue.replace(/^Value error, /, '')
-        : options.fallback?.(response.status) ?? 'לא ניתן להשלים את הפעולה.', response.status);
+        : options.fallback?.(response.status) ?? 'לא ניתן להשלים את הפעולה.', response.status, notSent);
     }
     return parse(value);
   };
