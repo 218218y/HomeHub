@@ -204,13 +204,27 @@ fn trial_marker(data: &std::path::Path, device: Uuid) -> std::path::PathBuf {
     data.join(format!("native-shortcut-trial-{device}.consent"))
 }
 
-fn trial_marker_contents() -> String { format!("{MODEL}\n{FIRMWARE}\n") }
+fn trial_marker_contents(enabled: bool) -> String {
+    format!("{MODEL}\n{FIRMWARE}\n{}\n", if enabled { "enabled" } else { "disabled" })
+}
 
 pub(crate) fn trial_enabled(robot: &Robot, device: Uuid, data: &std::path::Path) -> bool {
-    known_model(robot) && (std::env::var("DREAME_NATIVE_SHORTCUT_TRIAL")
+    if !known_model(robot) {
+        return false;
+    }
+    if std::env::var("DREAME_NATIVE_SHORTCUT_TRIAL")
         .ok().and_then(|value| value.parse::<Uuid>().ok()) == Some(device)
-        || std::fs::symlink_metadata(trial_marker(data, device)).is_ok_and(|meta| meta.is_file() && meta.len() <= 128)
-            && std::fs::read_to_string(trial_marker(data, device)).is_ok_and(|value| value == trial_marker_contents()))
+    {
+        return true;
+    }
+    let path = trial_marker(data, device);
+    match std::fs::read_to_string(path) {
+        Ok(value) if value == trial_marker_contents(false) => false,
+        Ok(value) if value == trial_marker_contents(true) || value == format!("{MODEL}\n{FIRMWARE}\n") => true,
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => true,
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -226,21 +240,12 @@ pub(super) async fn set_trial(State(app): State<App>, Path(device): Path<Uuid>, 
     check_device(&app.live.read().unwrap(), device, epoch)?;
     if !known_model(&robot) { return Err(StatusCode::FORBIDDEN); }
     let path = trial_marker(&app.data_dir, device);
-    if input.enabled {
-        match std::fs::OpenOptions::new().create_new(true).write(true).open(&path) {
-            Ok(mut file) => { file.write_all(trial_marker_contents().as_bytes()).and_then(|_| file.sync_all()).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?; }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= 128)
-                    || !std::fs::read_to_string(&path).is_ok_and(|value| value == trial_marker_contents()) { return Err(StatusCode::CONFLICT); }
-            }
-            Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    let contents = trial_marker_contents(input.enabled);
+    match std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&path) {
+        Ok(mut file) => {
+            file.write_all(contents.as_bytes()).and_then(|_| file.sync_all()).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         }
-    } else {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {},
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-            Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
-        }
+        Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
     }
     Ok(Json(json!({"enabled": trial_enabled(&robot, device, &app.data_dir)})))
 }

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ListOrdered, Play, RefreshCw, Plus, Pencil, Type } from 'lucide-react';
-import type { Command, MapData, NativeShortcutEdit, NativeShortcutDetail, NativeShortcutList, Receipt } from '../../../packages/api-contracts';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Type } from 'lucide-react';
+import type { Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt } from '../../../packages/api-contracts';
 import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeNativeTrialConsent } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
@@ -8,6 +8,7 @@ import { localizedRoom } from './MapView';
 import { Modal } from './Modal';
 import { NativeShortcutEditor, shortcutDraft, type NativeDraft } from './NativeShortcutEditor';
 import { nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
+import { RouteIcon, SuctionIcon } from './CleaningChoiceIcons';
 
 export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
   device: string; map?: MapData; csrf?: string; canStart: boolean;
@@ -30,9 +31,6 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
 
   useEffect(() => () => { activeRead.current?.abort(); }, [endpoint]);
 
-  // Invalidate admission in the event handler, before a React effect or a
-  // previous response can publish a stale detail. Only the current read can
-  // commit; closing the dialog also cancels its reads.
   const refresh = useCallback(async (id: number | undefined) => {
     activeRead.current?.abort();
     const controller = new AbortController();
@@ -64,8 +62,6 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
     }
   }, [endpoint]);
 
-  // Returning from another browser tab must not leave a previously reviewed
-  // shortcut actionable on an old observation. No periodic polling or writes.
   useEffect(() => {
     if (!open) return;
     const visibility = () => {
@@ -90,8 +86,6 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
     && !loading && !problem && !receipt && canStart && !writing;
   const canEdit = canWrite && mapMatches && !!details?.tasks && details.shortcut.id >= 26 && details.shortcut.id <= 128;
   const canCreate = canWrite && !!catalogue?.catalogueRevision && catalogue.shortcuts.length < 10;
-  // A visibility refresh may discover an external edit while a draft is open.
-  // Keep the draft visible but prevent dispatch against the stale revision.
   const draftStale = !!draft && !loading && !problem && (draft.kind === 'create'
     ? draft.catalogueRevision !== catalogue?.catalogueRevision
     : draft.detail?.revision !== details?.revision || draft.detail?.shortcut.id !== details?.shortcut.id);
@@ -121,8 +115,6 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
         setWriteNotice('nativeWritePending');
       }
     } catch {
-      // Never retry an ambiguous write. Refresh the durable server status;
-      // a new edit requires a fresh revision and explicit user confirmation.
       setDraft(undefined);
       setWriteNotice('nativeSaveUncertain');
     } finally {
@@ -208,37 +200,91 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
       {draft && map && <NativeShortcutEditor initial={draft} map={map} disabled={!canWrite} writing={writing} stale={draftStale} save={edit => void save(edit)} cancel={() => setDraft(undefined)} t={t}/>}
       {draft && !map && <div><p role="alert">{t('nativeDraftStale')}</p><button type="button" className="secondary-button" disabled={writing} onClick={() => setDraft(undefined)}>{t('nativeCancelEdit')}</button></div>}
       {details && !draft && <section className="native-shortcut-detail" aria-label={details.shortcut.name} aria-busy={loading}>
-        <h3 dir="auto">{details.shortcut.name}</h3>
-        <p className="info-copy">{details.mapId ? `${t('map')} · ${mapMatches ? map?.name : details.mapId}` : t('nativeMapUnknown')}</p>
-        <div className="native-detail-actions">
-        {details.trialStart && <button type="button" className="primary-button" disabled={!permitted} onClick={() => void start()}>
-          <Play size={16} aria-hidden="true"/>{t('nativeStartTrial')}
-        </button>}
-        {catalogue?.writeSupported && <>
-          <button type="button" className="secondary-button" disabled={!canEdit || (details.tasks?.length ?? 0) > 6} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
-          <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
-        </>}
+        <div className="native-detail-header">
+          <div>
+            <h3 dir="auto">{details.shortcut.name}</h3>
+            <p className="info-copy">{details.mapId ? `${t('map')} · ${mapMatches ? map?.name : details.mapId}` : t('nativeMapUnknown')}</p>
+          </div>
+          {details.tasks && <span className="native-stage-count"><bdi dir="ltr">{details.tasks.length}</bdi> {t('nativeStages')}</span>}
         </div>
-        {details.trialStart ? <>
-          {!mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
-        </> : <p role="status" className="info-copy">{t(catalogue?.trialEnabled ? 'nativeTrialModeUnsupported' : 'nativeAwaitTrial')}</p>}
-        {details.tasks ? <ol className="native-shortcut-stages">
-          {details.tasks.map((stage, index) => <li key={index}>
-            <h4>{t('nativeStage')} {index + 1}</h4>
-            <ul>{stage.map(task => {
-              const room = mapMatches ? map?.rooms.find(room => room.id === task.roomId) : undefined;
-              const options = [t(task.mode), `×${task.passes}`,
-                task.mode !== 'mop' && `${t('suction')} · ${t(task.suction)}`,
-                task.wetness != null && `${t('wetness')} · ${task.wetness}`, task.route && t(task.route)].filter(Boolean);
-              return <li key={task.roomId}>
-                <strong dir="auto">{room ? localizedRoom(room, false, t) : `#${task.roomId}`}</strong>
-                <span>{options.join(' · ')}</span>
-              </li>;
-            })}</ul>
-          </li>)}
-        </ol> : <p role="status">{t('nativeUnknownTasks')}</p>}
+        <div className="native-detail-actions">
+          {details.trialStart && <button type="button" className="primary-button" disabled={!permitted} onClick={() => void start()}>
+            <Play size={16} aria-hidden="true"/>{t('nativeStartTrial')}
+          </button>}
+          {catalogue?.writeSupported && <>
+            <button type="button" className="secondary-button" disabled={!canEdit || (details.tasks?.length ?? 0) > 6} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
+            <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
+          </>}
+        </div>
+        {details.trialStart ? (!mapMatches && <p role="status">{t('nativeActiveMap')}</p>) : <p role="status" className="info-copy">{t(catalogue?.trialEnabled ? 'nativeTrialModeUnsupported' : 'nativeAwaitTrial')}</p>}
+        {details.tasks ? <div className="native-plan-stage-grid">
+          {details.tasks.map((stage, index) => <StageCard key={index} stage={stage} stageIndex={index} map={mapMatches ? map : undefined} t={t}/>)}
+        </div> : <p role="status">{t('nativeUnknownTasks')}</p>}
       </section>}
       {receipt && <p role="status">{t(receipt)}</p>}
     </Modal>}
   </section>;
+}
+
+function StageCard({ stage, stageIndex, map, t }: {
+  stage: NativeShortcutTask[]; stageIndex: number; map?: MapData; t: (key: TextKey) => string;
+}) {
+  const roomIds = stage.map(task => task.roomId);
+  const stageModes = [...new Set(stage.map(task => task.mode))].map(mode => t(mode));
+  return <article className="native-plan-stage-card">
+    <div className="native-plan-stage-card-header">
+      <div>
+        <h4>{t('nativeStage')} {stageIndex + 1}</h4>
+        <small>{stage.length} · {t('nativeSelectedRooms')}{stageModes.length ? ` · ${stageModes.join(' / ')}` : ''}</small>
+      </div>
+      <span className="native-stage-number">{stageIndex + 1}</span>
+    </div>
+    <div className="native-plan-stage-card-body">
+      <StageMiniMap map={map} roomIds={roomIds} t={t}/>
+      <div className="native-plan-room-list">
+        {stage.map((task, roomIndex) => <RoomPlanCard key={task.roomId} task={task} map={map} order={roomIndex + 1} t={t}/>)}
+      </div>
+    </div>
+  </article>;
+}
+
+function StageMiniMap({ map, roomIds, t }: { map?: MapData; roomIds: number[]; t: (key: TextKey) => string }) {
+  const picked = useMemo(() => new Set(roomIds), [roomIds]);
+  if (!map) return <div className="native-plan-mini-map native-plan-mini-map-empty"><span>{t('nativeMapUnknown')}</span></div>;
+  const [x0, y0, x1, y1] = map.bounds;
+  return <div className="native-plan-mini-map" aria-hidden="true">
+    <svg viewBox={`${x0} ${y0} ${x1 - x0} ${y1 - y0}`} preserveAspectRatio="xMidYMid meet">
+      <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="native-plan-map-floor" rx="18" ry="18"/>
+      {map.shapes.map(shape => {
+        const selected = shape.id > 0 && picked.has(shape.id);
+        return <path key={shape.id || `shape-${shape.d}`} d={shape.d} className={selected ? 'native-plan-map-room selected' : 'native-plan-map-room'} />;
+      })}
+      {map.rooms.filter(room => picked.has(room.id)).map(room => <g key={room.id} transform={`translate(${room.center[0]} ${room.center[1]})`}>
+        <circle r="16" className="native-plan-map-badge"/>
+        <text textAnchor="middle" dominantBaseline="central" className="native-plan-map-badge-text">{roomIds.indexOf(room.id) + 1}</text>
+      </g>)}
+    </svg>
+  </div>;
+}
+
+function RoomPlanCard({ task, map, order, t }: { task: NativeShortcutTask; map?: MapData; order: number; t: (key: TextKey) => string }) {
+  const room = map?.rooms.find(item => item.id === task.roomId);
+  const roomName = room ? localizedRoom(room, false, t) : `#${task.roomId}`;
+  return <div className="native-plan-room-card">
+    <div className="native-plan-room-heading">
+      <strong dir="auto">{roomName}</strong>
+      <span className="native-plan-order">{order}</span>
+    </div>
+    <div className="native-plan-pills">
+      <PlanPill>{t(task.mode)}</PlanPill>
+      <PlanPill>×{task.passes}</PlanPill>
+      {task.mode !== 'mop' && <PlanPill><SuctionIcon value={task.suction} size={14}/>{t(task.suction)}</PlanPill>}
+      {task.wetness != null && <PlanPill><Droplets size={14} aria-hidden="true"/>{t('wetness')} {task.wetness}</PlanPill>}
+      {task.route && <PlanPill><RouteIcon value={task.route} size={18}/>{t(task.route)}</PlanPill>}
+    </div>
+  </div>;
+}
+
+function PlanPill({ children }: { children: ReactNode }) {
+  return <span className="native-plan-pill">{children}</span>;
 }

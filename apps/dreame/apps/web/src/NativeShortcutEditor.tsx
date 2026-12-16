@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Copy, Plus, Save, Trash2 } from 'lucide-react';
 import type { MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutStage, NativeShortcutTask } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
@@ -19,15 +19,19 @@ function moved<T>(items: T[], index: number, delta: number): T[] {
   return next;
 }
 
-// All controls have explicit, stable names (independent of option text or
-// the current value). The same fields serve a stage or an individual room.
 function SettingSelect({ label, scope, value, options, disabled, mixed, onChange, t }: {
   label: string; scope?: string; value: string | number; options: readonly { value: string | number; label: string }[];
   disabled: boolean; mixed?: boolean; onChange: (value: string) => void; t: Translate;
 }) {
-  return <label className="native-field"><span>{label}</span><select aria-label={scope ? `${label} · ${scope}` : label} value={value} disabled={disabled} onChange={event => {
-    if (event.target.value !== '') onChange(event.target.value);
-  }}>{mixed && <option value="" disabled>{t('nativeMixed')}</option>}{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>;
+  const id = useId();
+  const labelId = `${id}-label`;
+  const fieldLabel = scope ? `${label} · ${scope}` : label;
+  return <div className="native-field">
+    <label id={labelId} htmlFor={id}>{label}</label>
+    <select id={id} aria-labelledby={labelId} aria-label={fieldLabel} value={value} disabled={disabled} onChange={event => {
+      if (event.target.value !== '') onChange(event.target.value);
+    }}>{mixed && <option value="" disabled>{t('nativeMixed')}</option>}{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+  </div>;
 }
 
 function TaskFields({ rooms, disabled, update, t, scope }: {
