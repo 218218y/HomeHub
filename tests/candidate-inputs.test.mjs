@@ -1,0 +1,89 @@
+// The Windows candidate workflow is the only run that builds and verifies the
+// installer. A source file that falls outside its path filter can ship unbuilt.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const workflow = readFileSync(new URL('../.github/workflows/windows-candidate.yml', import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+
+function pathsFor(event) {
+  const block = workflow.match(new RegExp(`\\n  ${event}:\\n(?:    .*\\n|      .*\\n)*?    paths:\\n((?:      .*\\n)+)`));
+  assert.ok(block, event + ' has a path filter');
+  return [...block[1].matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
+}
+
+function expression(glob) {
+  const source = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*\/|\*\*|\*/g, token => token === '**/' ? '(?:.*/)?' : token === '**' ? '.*' : '[^/]*');
+  return new RegExp(`^${source}$`);
+}
+
+// GitHub applies the patterns in order and the last one that matches decides.
+function triggers(patterns, path) {
+  let selected = false;
+  for (const pattern of patterns) {
+    const negated = pattern.startsWith('!');
+    if (expression(negated ? pattern.slice(1) : pattern).test(path)) selected = !negated;
+  }
+  return selected;
+}
+
+const patterns = pathsFor('pull_request');
+
+test('main and pull requests qualify the same inputs', () => {
+  assert.deepEqual(pathsFor('push'), patterns);
+});
+
+test('a change to any shipped component builds the installer', () => {
+  for (const path of [
+    'apps/dreame/services/dreame-engine/src/voice.rs',
+    'apps/climate/backend/controller.py',
+    'apps/aircare/devices.py',
+    'apps/switcher/control.py',
+    'apps/camera/public/live-session.js',
+    'apps/camera/device-service.mjs',
+    'shared/node/atomic-json.mjs',
+    'shared/python/local_home/local_home/scheduler.py',
+    'platform/safety-state.mts',
+    'hub/server.mjs',
+    'config/apps.json',
+    'windows/Build.ps1',
+    'scripts/Build.ps1',
+    'Install.cmd',
+    'package-lock.json',
+  ]) assert.ok(triggers(patterns, path), path);
+});
+
+test('documentation, research and separately tested sources do not', () => {
+  for (const path of [
+    'README.md',
+    'docs/refactor-status.md',
+    'apps/dreame/docs/coordinated-run-states.md',
+    'apps/dreame/research/camera/probe-media.mjs',
+    'apps/dreame/contract-tests/api.test.mjs',
+    'apps/camera/tests/live-session.test.mjs',
+    'tests/gateway.test.mjs',
+    'supabase/migrations/20261216003800_cluster_dst_range_end.sql',
+    'cloud-web/index.html',
+    'Dev.cmd',
+  ]) assert.ok(!triggers(patterns, path), path);
+});
+
+test('every tracked top-level entry has been classified', t => {
+  let files;
+  try { files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+  catch { return t.skip('not a Git checkout'); }
+  const shipped = new Set(['.gitattributes', 'package.json', 'package-lock.json', 'tsconfig.platform.json',
+    'apps', 'config', 'hub', 'platform', 'scripts', 'shared', 'windows',
+    'Install.cmd', 'Manage.cmd', 'Start.cmd', 'Update.cmd', 'Build-HomeHub.cmd', 'Start-AirCare.cmd']);
+  const separate = new Set(['.github', '.gitignore', 'README.md', 'docs', 'supabase', 'tests', 'cloud-web', 'Dev.cmd',
+    'Build-CloudWeb.bat', 'Deploy-CloudWeb.bat', 'Configure-CloudLan.bat', 'Configure-Tailnet.bat',
+    'Prepare-CloudCertificate.bat', 'Setup-CloudLocal.bat', 'Test-CloudLocal.bat']);
+  const unknown = [...new Set(files.split('\0').filter(Boolean).map(path => path.split('/')[0]))]
+    .filter(entry => !shipped.has(entry) && !separate.has(entry));
+  assert.deepEqual(unknown, [], 'Decide whether these entries change the installer and update windows-candidate.yml');
+});
