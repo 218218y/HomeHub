@@ -157,9 +157,11 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       return res.end('clip');
     }
     if (req.url.includes('/archive/12?')) {
+      const speed = new URL(req.url, 'http://localhost').searchParams.get('speed');
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': 'video/mp4',
-        'X-Camera-Media-Speed': new URL(req.url, 'http://localhost').searchParams.get('speed'),
+        // The service reports either a compressed read or a player-side rate.
+        ...(speed === '1' ? { 'X-Camera-Rate-Mode': 'client' } : { 'X-Camera-Media-Speed': speed }),
         'X-Camera-Run-End': '120', 'X-Camera-Start-Offset': '182', 'Server-Timing': 'archive;dur=8',
       });
       return res.end('framed-data');
@@ -286,6 +288,11 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal(archiveSession.statusCode, 200, 'the archive review can read the lease acknowledgement before any media bytes');
   archiveSession.destroy();
   await archiveSessionReleased.promise;
+  const thumbnail = cameraMount + cameraApi + '/event-image?ref=' + 'c'.repeat(64);
+  assert.equal((await send(thumbnail, { headers: withSession(session) })).status, 200, 'event thumbnails follow the event list');
+  assert.equal(calls.at(-1).url, thumbnail.slice(cameraMount.length));
+  assert.equal((await send(thumbnail)).status, 401);
+  assert.equal((await send(thumbnail, { method: 'POST', headers: withSession(control), body: '{}' })).status, 403);
   const recordingApi = '/api/live-recordings/' + 'a'.repeat(24);
   const downloadPath = '/api/live-recordings/download/12345678-1234-1234-1234-123456789abc';
   for (const [path, method, action] of [
@@ -416,6 +423,8 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     assert.equal(recording.headers['server-timing'], 'archive;dur=8');
     assert.equal(recording.body, 'framed-data');
   }
+  const playerRate = await send(`${media}?speed=1`, { headers: withSession(session) });
+  assert.equal(playerRate.headers['x-camera-rate-mode'], 'client', 'the remote player can change speed without reloading');
   const stream = await send('/apps/switcher/api/events', { streaming: true, headers: withSession(session) });
   const [chunk] = await once(stream, 'data');
   assert.match(chunk.toString(), /data: update/);
