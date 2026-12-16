@@ -1,3 +1,4 @@
+// @ts-check
 import { isBackupManifest } from './backup-contract.mts';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt } from 'node:crypto';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
@@ -13,23 +14,34 @@ import { convertTransferCredentials } from './transfer-data.mjs';
 const magic = Buffer.from('HOMEHUB\x01');
 const headerLength = magic.length + 16 + 12;
 const tagLength = 16;
-const derive = promisify(scrypt);
+/** @typedef {(passphrase: Buffer, salt: Buffer, length: number, options: import('node:crypto').ScryptOptions) => Promise<Buffer>} KeyDerivation */
+const derive = /** @type {KeyDerivation} */ (promisify(scrypt));
 const options = { authTagLength: tagLength };
 
+/** @typedef {import('./backup-index.mts').BackupIndex} BackupIndex */
+/** @typedef {import('./backup-index.mts').BackupIndexEntry} BackupIndexEntry */
+/** @typedef {{ id: string, hashes: Record<string, string> }} ExpectedArchive */
+/** @typedef {import('./backup-contract.mts').BackupManifest & { files: Record<string, string> }} SealedManifest */
+/** @typedef {import('./transfer-data.mjs').CredentialTransform} CredentialTransform */
+
+/** @param {string} directory @param {string} id @returns {Promise<SealedManifest>} */
 export function backupManifest(directory, id) {
   return verify(directory, 'backup.json', record => isBackupManifest(record, id));
 }
 
+/** @param {string} path @param {string} parent */
 function within(path, parent) {
   const tail = relative(parent, path);
   return !tail || (!isAbsolute(tail) && tail !== '..' && !tail.startsWith('..' + sep));
 }
 
+/** @param {unknown} path @returns {path is string} */
 function physicalPath(path) {
   return typeof path === 'string' && isAbsolute(path) &&
     (process.platform !== 'win32' || /^(?:[a-z]:[\\/]|\\\\[^?.\\/][^\\/]*[\\/][^\\/]+)/i.test(path));
 }
 
+/** @param {Buffer} passphrase @param {Buffer} header */
 async function key(passphrase, header) {
   if (!Buffer.isBuffer(passphrase) || passphrase.length < 16 || passphrase.length > 1024) {
     throw new Error('The backup passphrase must contain at least 16 UTF-8 bytes');
@@ -37,6 +49,12 @@ async function key(passphrase, header) {
   return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 160 * 1024 ** 2 });
 }
 
+/**
+ * @param {string} root
+ * @param {string} [prefix]
+ * @param {BackupIndexEntry[]} [entries]
+ * @returns {Promise<BackupIndexEntry[]>}
+ */
 async function indexFiles(root, prefix = '', entries = []) {
   for (const entry of await fs.readdir(join(root, prefix), { withFileTypes: true })) {
     const name = prefix ? prefix + '/' + entry.name : entry.name;
@@ -52,13 +70,15 @@ async function indexFiles(root, prefix = '', entries = []) {
   return entries;
 }
 
+/** @param {string} root @param {BackupIndex} index @param {Buffer} metadata */
 async function* pack(root, index, metadata) {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(metadata.length);
   yield length;
   yield metadata;
-  for (const { name, bytes, kind } of index.entries) {
-    if (kind !== 'file') continue;
+  for (const entry of index.entries) {
+    if (entry.kind !== 'file') continue;
+    const { name, bytes } = entry;
     let actual = 0;
     for await (const chunk of createReadStream(join(root, ...components(name)))) {
       actual += chunk.length;
@@ -69,9 +89,17 @@ async function* pack(root, index, metadata) {
   }
 }
 
+/**
+ * Either extracts into `stage`, or with `expected` only compares hashes.
+ * @param {AsyncIterable<Buffer>} stream
+ * @param {string | null} stage
+ * @param {ExpectedArchive} [expected]
+ */
 async function unpack(stream, stage, expected) {
   const chunks = stream[Symbol.asyncIterator]();
+  /** @type {Buffer} */
   let pending = Buffer.alloc(0);
+  /** @param {number} length @param {(chunk: Buffer) => unknown} accept */
   async function consume(length, accept) {
     while (length > 0) {
       if (!pending.length) {
@@ -86,6 +114,7 @@ async function unpack(stream, stage, expected) {
       length -= count;
     }
   }
+  /** @param {number} length */
   async function read(length) {
     const buffer = Buffer.alloc(length);
     let offset = 0;
@@ -94,22 +123,24 @@ async function unpack(stream, stage, expected) {
   }
   const length = (await read(4)).readUInt32BE();
   if (!length || length > indexLimit) throw new Error('Invalid backup index length');
-  const index = validateBackupIndex(JSON.parse(await read(length)));
+  const index = validateBackupIndex(JSON.parse((await read(length)).toString('utf8')));
   if (expected && index.id !== expected.id) throw new Error('Exported backup ID differs');
   const missing = new Set(expected && Object.keys(expected.hashes));
-  for (const { name, kind, bytes } of index.entries) {
+  for (const entry of index.entries) {
+    const { name } = entry;
     if (expected) {
-      if (kind === 'directory') continue;
+      if (entry.kind === 'directory') continue;
       const hash = createHash('sha256');
-      await consume(bytes, chunk => { hash.update(chunk); });
+      await consume(entry.bytes, chunk => { hash.update(chunk); });
       if (!missing.delete(name) || hash.digest('hex') !== expected.hashes[name]) throw new Error('Backup changed during export');
       continue;
     }
+    if (stage === null) throw new Error('A backup cannot be extracted without a destination');
     const destination = join(stage, ...components(name));
-    if (kind === 'directory') await fs.mkdir(destination);
+    if (entry.kind === 'directory') await fs.mkdir(destination);
     else {
       const file = await fs.open(destination, 'wx', 0o600);
-      try { await consume(bytes, chunk => file.writeFile(chunk)); }
+      try { await consume(entry.bytes, chunk => file.writeFile(chunk)); }
       finally { await file.close(); }
     }
   }
@@ -118,6 +149,7 @@ async function unpack(stream, stage, expected) {
   return index.id;
 }
 
+/** @param {string} archive @param {Buffer} passphrase @param {string | null} stage @param {ExpectedArchive} [expected] */
 async function decrypt(archive, passphrase, stage, expected) {
   const info = await fs.lstat(archive);
   if (!info.isFile() || info.size <= headerLength + tagLength || info.size > archiveLimit + indexLimit + 128) {
@@ -139,11 +171,20 @@ async function decrypt(archive, passphrase, stage, expected) {
   } finally { secret?.fill(0); await file.close(); }
 }
 
+/** @param {string} path */
 async function requireMissing(path) {
   const info = await fs.lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
   if (info) throw new Error('A backup already exists at the destination');
 }
 
+/**
+ * @param {string} sourceRoot
+ * @param {string} id
+ * @param {string} directory
+ * @param {readonly string[]} protectedPaths
+ * @param {Buffer} passphrase
+ * @param {CredentialTransform} [transform]
+ */
 export async function exportBackup(sourceRoot, id, directory, protectedPaths, passphrase, transform = undefined) {
   // Prepare a separate, sealed copy only for a device transfer. Normal backups are unchanged.
   if (!safeId(id)) throw new Error('Invalid backup ID');
@@ -160,6 +201,14 @@ export async function exportBackup(sourceRoot, id, directory, protectedPaths, pa
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }
 
+/**
+ * @param {string} sourceRoot
+ * @param {string} id
+ * @param {string} directory
+ * @param {readonly string[]} protectedPaths
+ * @param {Buffer} passphrase
+ * @param {SealedManifest} [verified]
+ */
 async function exportArchive(sourceRoot, id, directory, protectedPaths, passphrase, verified = undefined) {
   if (!safeId(id) || !physicalPath(directory)) throw new Error('Use backup-export ID with an existing absolute destination directory');
   if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Invalid backup destination directory');
@@ -200,6 +249,13 @@ async function exportArchive(sourceRoot, id, directory, protectedPaths, passphra
   } finally { secret?.fill(0); await fs.rm(lock, { recursive: true, force: true }); }
 }
 
+/**
+ * @param {string} archive
+ * @param {string} destination
+ * @param {Buffer} passphrase
+ * @param {CredentialTransform} [transform]
+ * @param {boolean} [requireTransfer]
+ */
 export async function importBackup(archive, destination, passphrase, transform = undefined, requireTransfer = false) {
   if (!physicalPath(archive) || !archive.toLowerCase().endsWith('.hhbackup')) throw new Error('Choose an absolute .hhbackup path');
   await fs.mkdir(destination, { recursive: true });

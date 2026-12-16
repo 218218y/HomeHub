@@ -1,3 +1,4 @@
+// @ts-check
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { codeDir, exists } from './paths.mjs';
@@ -5,20 +6,23 @@ import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { recoverDirectory, replaceDirectory } from './directory-replacement.mjs';
 import { rejected } from './operation-coordinator.mts';
 
+/** @type {(left: unknown, right: unknown) => boolean} */
 const sameRelease = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
+/** @param {string} id @param {string} source @param {string} failure */
 async function sourceRelease(id, source, failure) {
   try { return await verifyRelease(source, id); }
   catch (error) {
-    if (error.expose) throw error;
+    if (error instanceof Error && 'expose' in error && error.expose) throw error;
     throw rejected(failure);
   }
 }
 
+/** @param {string} id @param {string} source */
 export async function copyRelease(id, source) {
   const record = await sourceRelease(id, source, 'Package integrity verification failed');
   const destination = codeDir(id, record.buildId);
-  const matches = async path => sameRelease(await verifyRelease(path, id), record);
+  const matches = async (/** @type {string} */ path) => sameRelease(await verifyRelease(path, id), record);
   await recoverDirectory(destination, matches);
   if (!await exists(destination)) {
     const stage = destination + '.stage-' + crypto.randomUUID().replaceAll('-', '');
@@ -34,11 +38,12 @@ export async function copyRelease(id, source) {
   return installed;
 }
 
+/** @param {string} id @param {string} buildId @param {string} source @param {() => Promise<unknown>} stopComponent */
 export async function repairRelease(id, buildId, source, stopComponent) {
   const record = await sourceRelease(id, source, 'Repair package integrity verification failed');
   if (buildId !== record.buildId) throw rejected('Repair requires the package for the active build ID');
   const destination = codeDir(id, buildId);
-  const matches = async path => sameRelease(await verifyRelease(path, id), record);
+  const matches = async (/** @type {string} */ path) => sameRelease(await verifyRelease(path, id), record);
   await recoverDirectory(destination, matches);
   const installed = await verifyRelease(destination, id).catch(() => null);
   if (installed) {

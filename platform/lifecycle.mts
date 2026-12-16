@@ -36,7 +36,7 @@ interface Services {
   registry: Registry;
   runMaintenance<T>(ids: ComponentId[], action: string, task: () => Promise<T>): Promise<T>;
   start(id: ComponentId, pointer: VersionPointer, record?: ReleaseIdentity, config?: Registry, options?: StartOptions): Promise<void>;
-  stop(id: ComponentId): Promise<void>;
+  stop(id: ComponentId): Promise<unknown>;
   isRunning(id: ComponentId): boolean;
   transactions: TransactionManager;
   healthState: HealthMonitor;

@@ -29,7 +29,7 @@ const plain = value => Boolean(value) && typeof value === 'object' && !Array.isA
 
 /**
  * @typedef {'view' | 'control'} Role
- * @typedef {{ name: string, role: Role, apps: string[], digest: string }} AccountRecord
+ * @typedef {{ name: string, role: Role, apps: import('./gateway-policy.mts').LanApp[], digest: string }} AccountRecord
  * @typedef {{ id: string, name: string, peer: string, binding: string, expires: number, remember: boolean }} SessionRecord
  * @typedef {SessionRecord & { connections: Set<() => void>, timer: NodeJS.Timeout | undefined }} Session
  */
@@ -295,12 +295,12 @@ export async function gatewayAccess(directory) {
         const apps = resources === 'all' ? lanApps : (resources || '').split(',');
         if (!validAccount({ name, role, apps }) || (!accounts.has(name) && accounts.size >= 32)) throw new Error('Invalid LAN role, app list or account limit');
         key = secret();
-        next.set(name, { name, role: /** @type {Role} */ (role), apps: [...apps], digest: digest(key) });
+        next.set(name, { name, role: /** @type {Role} */ (role), apps: /** @type {AccountRecord['apps']} */ ([...apps]), digest: digest(key) });
       } else if (action === 'grant') {
         const account = next.get(name);
         if (!account) throw new Error('LAN account not found');
         if (role === undefined || !/** @type {readonly string[]} */ (lanApps).includes(role) || resources !== undefined) throw new Error('Invalid LAN role or app list');
-        next.set(name, { ...account, apps: [...new Set([...account.apps, role])] });
+        next.set(name, { ...account, apps: [...new Set([...account.apps, /** @type {AccountRecord['apps'][number]} */ (role)])] });
       } else if (!next.delete(name)) throw new Error('LAN account not found');
       const records = [...sessions.values()].filter(session => action === 'grant' || session.name !== name);
       await persist(next, records);
@@ -312,8 +312,8 @@ export async function gatewayAccess(directory) {
     });
   }
   /**
-   * @param {string} name
-   * @param {string} key
+   * @param {string | undefined} name
+   * @param {string | undefined} key
    * @param {string | undefined} peer
    * @param {string} binding
    * @param {boolean} [remember]
@@ -321,13 +321,13 @@ export async function gatewayAccess(directory) {
    */
   function login(name, key, peer, binding, remember = false, replace) {
     return serialized(async () => {
-      const account = accounts.get(name);
-      if (!keyPattern.test(key || '') || !timingSafeEqual(Buffer.from(digest(key), 'hex'),
+      const account = name === undefined ? undefined : accounts.get(name);
+      if (!key || !keyPattern.test(key) || !timingSafeEqual(Buffer.from(digest(key), 'hex'),
         Buffer.from(account?.digest || '0'.repeat(64), 'hex')) || !account || !peer || !isIPv4(peer)) return null;
       for (const [id, session] of sessions) if (session.expires <= Date.now()) forget(id);
       if (sessions.size - Number(replace !== undefined && sessions.has(replace)) >= 128) return null;
       const token = secret();
-      const record = { id: digest(token), name, peer, binding: digest(binding),
+      const record = { id: digest(token), name: account.name, peer, binding: digest(binding),
         expires: Date.now() + (remember ? rememberedLifetime : lifetime), remember };
       if (remember || (replace !== undefined && sessions.get(replace)?.remember)) {
         await persist(accounts, [...[...sessions.values()].filter(session => session.id !== replace), record]);
@@ -350,9 +350,10 @@ export async function gatewayAccess(directory) {
     const account = accounts.get(session.name);
     return account ? { id, account, epoch } : null;
   }
-  /** @param {string} id */
+  /** @param {string | undefined} id */
   function end(id) {
     return serialized(async () => {
+      if (id === undefined) return;
       if (sessions.get(id)?.remember) await persist(accounts, [...sessions.values()].filter(session => session.id !== id));
       forget(id);
     });
