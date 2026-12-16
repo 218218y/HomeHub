@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 #[cfg(test)]
 mod rename_qualification;
+#[cfg(test)]
+mod content_qualification;
 
 const SHORTCUTS: PropId = PropId::new(4, 48);
 const MAX_PAYLOAD: usize = 64 * 1024;

@@ -41,7 +41,7 @@ fn rename_params(id: u32, name: &str) -> Value {
     json!({ "id": id, "type": 3, "name": STANDARD.encode(name) })
 }
 
-fn acknowledged(reply: &Value) -> bool {
+pub(super) fn acknowledged(reply: &Value) -> bool {
     reply["code"].as_i64() == Some(0)
         && matches!(reply["out"].as_array().map(Vec::as_slice),
             Some([entry]) if entry["value"].as_str() == Some("0"))
@@ -149,13 +149,28 @@ fn read_intent(path: &Path, device: Uuid, shortcut: u32) -> anyhow::Result<Inten
     Ok(intent)
 }
 
-async fn observe(robot: &Robot, id: u32) -> anyhow::Result<ShortcutObservation> {
+pub(super) async fn observe(robot: &Robot, id: u32) -> anyhow::Result<ShortcutObservation> {
     tokio::time::timeout(TIMEOUT, async {
         let catalogue = required_catalogue(robot).await?;
         stable_observation(robot, catalogue, id).await
     })
     .await?
     .map_err(|_| anyhow::anyhow!("stable shortcut readback unavailable"))
+}
+
+pub(super) fn check_write_interlocks(data: &Path, device: Uuid) -> anyhow::Result<()> {
+    ensure!(
+        !exclusion_run::coordination_armed(data, device)
+            && !exclusion_run::blocked(data, device)
+            && !drive::MotionRecord::blocked(data, device)
+            && !drive::NavigationRecord::blocked(data, device)
+            && !journal::Journal::new(data)
+                .for_device(device)?
+                .iter()
+                .any(|(_, entry)| entry.blocks_native_shortcut()),
+        "the device has coordinated ownership or an unresolved operation"
+    );
+    Ok(())
 }
 
 // The regular build and HTTP API do not contain this experiment. Each
@@ -196,16 +211,12 @@ async fn hardware_research_rename() -> anyhow::Result<()> {
     );
     let path = directory.join(format!("native-shortcut-rename-{device}.intent"));
     let (intent, ack) = if let Some(direction) = direction {
+        check_write_interlocks(&directory, device)?;
         ensure!(
-            !exclusion_run::coordination_armed(&directory, device)
-                && !exclusion_run::blocked(&directory, device)
-                && !drive::MotionRecord::blocked(&directory, device)
-                && !drive::NavigationRecord::blocked(&directory, device)
-                && !journal::Journal::new(&directory)
-                    .for_device(device)?
-                    .iter()
-                    .any(|(_, entry)| entry.blocks_native_shortcut()),
-            "the device has coordinated ownership or an unresolved operation"
+            !directory
+                .join(format!("native-shortcut-content-{device}.intent"))
+                .exists(),
+            "a shortcut content write requires reconciliation"
         );
         ensure!(
             matches!(fs::symlink_metadata(&path), Err(error) if error.kind() == std::io::ErrorKind::NotFound),
