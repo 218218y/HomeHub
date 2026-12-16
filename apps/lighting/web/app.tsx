@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
+import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
@@ -162,6 +163,7 @@ export function App() {
   const current = feed.freshness === 'current';
   const readonly = Boolean(mount);
   const editDisabled = !current || operation.busy || readonly;
+  usePageRole();
   const viewOnly = viewOnlyPage();
   const liveUnavailable = !current || !data?.online || !data.device || operation.busy || data.pending;
   const liveDisabled = viewOnly || liveUnavailable;
