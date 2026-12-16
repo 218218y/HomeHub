@@ -61,6 +61,15 @@
             "type": "integer",
             "minimum": 0
           },
+          "appTraffic": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["rxBytes", "txBytes"],
+            "properties": {
+              "rxBytes": { "type": "integer", "minimum": 0 },
+              "txBytes": { "type": "integer", "minimum": 0 }
+            }
+          },
           "events": {
             "type": "object",
             "propertyNames": {
@@ -79,7 +88,10 @@
                 "monitorEnd",
                 "channelError",
                 "alibabaSdkTracker",
-                "alibabaVideoCallback"
+                "alibabaVideoCallback",
+                "linkVisualLOCAL",
+                "linkVisualSRFLX",
+                "linkVisualRELAY"
               ]
             },
             "additionalProperties": {
