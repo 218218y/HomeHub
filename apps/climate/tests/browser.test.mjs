@@ -370,6 +370,56 @@ test('Climate cards show live operating states and step the reported setpoint', 
   assert.deepEqual(errors, []);
 });
 
+test('Climate stops offering scenes when its socket goes silent and resumes on the next snapshot', { timeout: 60_000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+
+  const overview = { devices: [], schedules: [], discovery: null, health: null, history: [],
+    display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+    groups: [{ id: 'evening', name: 'ערב', actions: { '000000000001': { power: 1 } }, revision: 'shown' }] };
+  const writes = [];
+  let online = true;
+  await page.route('http://climate.test/**', async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET') { writes.push(url.pathname); return route.fulfill({ json: [] }); }
+    if (url.pathname === '/api/overview') return route.fulfill({ json: overview });
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
+    return route.fulfill({ path: join(web, url.pathname === '/' ? 'index.html' : url.pathname) });
+  });
+  const sockets = [];
+  await page.routeWebSocket('ws://climate.test/api/events', socket => {
+    sockets.push(socket);
+    if (online) socket.send(JSON.stringify(overview));
+  });
+  await page.goto('http://climate.test/#groups');
+  const run = page.getByRole('button', { name: 'הפעלת תרחיש' });
+  await run.and(page.locator(':enabled')).waitFor();
+
+  // Snapshots at the service's own cadence keep the page connected.
+  for (let beat = 0; beat < 3; beat++) {
+    await page.clock.fastForward(20_000);
+    sockets.at(-1).send(JSON.stringify(overview));
+    await run.and(page.locator(':enabled')).waitFor();
+  }
+  assert.equal(sockets.length, 1);
+
+  // The socket stays open and says nothing.
+  online = false;
+  await page.clock.fastForward(46_000);
+  await run.and(page.locator(':disabled')).waitFor();
+  await page.getByText('החיבור נותק · מוצגים הנתונים האחרונים').waitFor();
+
+  online = true;
+  for (let attempt = 0; attempt < 10 && !await run.isEnabled(); attempt++) await page.clock.fastForward(12_000);
+  await run.and(page.locator(':enabled')).waitFor();
+  assert.ok(sockets.length > 1, 'recovery uses a new socket');
+  assert.deepEqual(writes, [], 'losing and regaining the connection sends nothing');
+});
+
 test('Climate never offers to resend a command whose result is unknown', { timeout: 60_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });

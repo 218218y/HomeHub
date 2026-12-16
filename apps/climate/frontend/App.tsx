@@ -5,6 +5,7 @@ import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus
 import { api, clock, decodeDiagnostic, decodeOverview, decodeResult, decodeResults, decodeScan, mount, status, unreported, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { applicationSocket, jsonObject, refusedRequest, viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
+import { usePageRole } from '../../../shared/ui/react/usePageRole';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
 import { bindPointerReorder } from '../../../shared/ui/pointer-reorder.js';
@@ -20,6 +21,9 @@ const pages = { devices: 'מזגנים', schedules: 'תזמונים', groups: '�
 const filters = { all: 'הכול', on: 'פועלים', off: 'כבויים', favorite: 'מועדפים' } as const;
 const filterKey = 'homehub-climate-device-filter';
 const unknownCommand = 'לא התקבלה תשובה תקינה, ולכן לא ידוע אם הפקודה הגיעה למזגן. בדקו את מצבו לפני שליחה נוספת.';
+// The service sends a snapshot at least every 20 seconds. Silence for two of those
+// periods means the socket is dead, whether or not the browser has noticed.
+const socketSilence = 45_000;
 type Filter = keyof typeof filters;
 type Page = keyof typeof pages;
 
@@ -50,6 +54,7 @@ function initialPage(): Page {
 
 export function App() {
   const shortcut = shortcutMode();
+  usePageRole();
   const [snapshot, setSnapshot] = useState<Overview>();
   const [pendingDisplay, setPendingDisplay] = useState<Partial<Display>>();
   const latest = useRef<Overview>(empty);
@@ -99,23 +104,17 @@ export function App() {
     let socket: WebSocket;
     let delay = 800;
     let timer = 0;
+    let watchdog = 0;
     const connect = () => {
       if (closed) return;
-      socket = applicationSocket(mount + '/api/events');
-      socket.onmessage = e => {
-        if (closed) return;
-        try {
-          accept(decodeOverview(JSON.parse(e.data)));
-          setConnected(true);
-          delay = 800;
-        } catch {
-          setConnected(false);
-          setConnectionFailed(true);
-          socket.close();
-        }
-      };
-      socket.onclose = () => {
-        if (closed) return;
+      const current = socket = applicationSocket(mount + '/api/events');
+      // A dead socket may not report its own close for minutes, so the retry
+      // does not wait for that event.
+      const lost = () => {
+        if (closed || socket !== current || !current.onclose) return;
+        current.onmessage = current.onclose = null;
+        current.close();
+        clearTimeout(watchdog);
         setConnected(false);
         setConnectionFailed(true);
         timer = window.setTimeout(async () => {
@@ -124,6 +123,19 @@ export function App() {
         }, delay);
         delay = Math.min(10_000, delay * 2);
       };
+      clearTimeout(watchdog);
+      watchdog = window.setTimeout(lost, socketSilence);
+      current.onmessage = e => {
+        if (closed) return;
+        try {
+          accept(decodeOverview(JSON.parse(e.data)));
+          setConnected(true);
+          delay = 800;
+          clearTimeout(watchdog);
+          watchdog = window.setTimeout(lost, socketSilence);
+        } catch { lost(); }
+      };
+      current.onclose = lost;
     };
     void refresh().then(() => { if (!closed) setConnected(true); }).catch(() => { if (!closed) setConnectionFailed(true); });
     connect();
@@ -139,6 +151,7 @@ export function App() {
       closed = true;
       socket?.close();
       clearTimeout(timer);
+      clearTimeout(watchdog);
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('pageshow', restore);
     };
@@ -219,6 +232,8 @@ export function App() {
   }
   async function execute(actions: Record<string, Action>, group?: Group, only?: string[]) {
     const requested = only || Object.keys(actions);
+    // A confirmation or a report can stay open while the connection drops.
+    if (!connected) { setFailure('אין כרגע חיבור לשירות, ולכן הפעולה לא נשלחה.'); return; }
     if (!requested.length || requested.some(id => pendingIds.current.has(id))) return;
     requested.forEach(id => pendingIds.current.add(id));
     setPending([...pendingIds.current]);
@@ -374,7 +389,7 @@ export function App() {
         {!data.groups.length && <div className="empty"><Zap size={30} /><strong>{snapshot ? 'אין עדיין תרחישים שמורים' :
           connectionFailed ? 'לא ניתן לקרוא את התרחישים' : 'טוען תרחישים…'}</strong></div>}
         <div className="device-grid">{data.groups.map(group => <article className="plain-card" key={group.id}><h2>{group.name}</h2><p>{Object.keys(group.actions).length} מזגנים</p>
-          <div className="row-actions"><button className="primary" disabled={viewOnlyPage() || Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group)}>הפעלת תרחיש</button>
+          <div className="row-actions"><button className="primary" disabled={viewOnlyPage() || !connected || Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group)}>הפעלת תרחיש</button>
             {!mount && <><button className="secondary" onClick={() => setGroupEditor(group)}>עריכה</button>
             <button className="secondary" onClick={() => setConfirm({ text: `למחוק את ״${group.name}״?`, run: () => { void mutate(`/groups/${group.id}`, 'DELETE').catch(() => undefined); } })}>מחיקה</button></>}</div></article>)}</div>
       </section>}
@@ -405,7 +420,7 @@ export function App() {
       {report.rows.some(row => row.status !== 'verified' && row.outcome?.state !== 'rejected') &&
         <p className="report-note" role="note">כשהתוצאה לא אומתה, ייתכן שהפקודה כבר הגיעה למזגן. בדקו את מצבו לפני שליחת פקודה נוספת.</p>}
       {/* Only a failure the service proved happened before dispatch may be sent again. */}
-      {report.rows.some(row => row.outcome?.retryable) && <button className="secondary" disabled={viewOnlyPage() || report.rows.some(row => pending.includes(row.device))}
+      {report.rows.some(row => row.outcome?.retryable) && <button className="secondary" disabled={viewOnlyPage() || !connected || report.rows.some(row => pending.includes(row.device))}
         onClick={() => void execute(report.actions, report.group, report.rows.filter(row => row.outcome?.retryable).map(row => row.device))}>ניסיון חוזר למזגנים שלא היו זמינים</button>}
     </Modal>}
     <NoticeStack dialog={Boolean(selected || editor || groupEditor || confirm || report)}>

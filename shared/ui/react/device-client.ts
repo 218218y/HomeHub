@@ -36,8 +36,36 @@ export function applicationSocket(path: string) {
 export type PageRole = 'control' | 'view' | 'unknown';
 const accountRole = (value: unknown): value is 'control' | 'view' => value === 'control' || value === 'view';
 let reportedRole: 'control' | 'view' | undefined;
+// Set when the account lost control while the page was open. It only ever takes
+// controls away; getting them back takes a fresh page from the gateway.
+let withdrawn: 'view' | 'unknown' | undefined;
+const roleListeners = new Set<() => void>();
+
+function withdrawControl(role: 'view' | 'unknown') {
+  if (withdrawn === role || withdrawn === 'view') return;
+  withdrawn = role;
+  for (const listener of roleListeners) listener();
+}
+
+export function subscribePageRole(listener: () => void) {
+  roleListeners.add(listener);
+  return () => { roleListeners.delete(listener); };
+}
+
+// Asks the gateway whether a page that shows controls may keep showing them. A
+// read that fails says nothing about the account and changes nothing.
+export async function recheckPageRole() {
+  if (!location.pathname.startsWith('/apps/') || pageRole() !== 'control') return;
+  try {
+    const response = await fetch('/api/v1/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+    const value = await boundedJson(response, 64 * 1024);
+    if (response.status === 401 && object(value) && str(value.error)) withdrawControl('unknown');
+    else if (response.ok && object(value) && value.role === 'view') withdrawControl('view');
+  } catch { /* The next check, or the gateway's refusal of a write, decides. */ }
+}
 
 export function pageRole(): PageRole {
+  if (withdrawn) return withdrawn;
   if (typeof document === 'undefined') return 'control';
   const marked = document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content');
   if (accountRole(marked)) return marked;
@@ -136,6 +164,7 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
     if (!response.ok) {
       const notSent = provesRefusal(response.status, value);
       const refusal = gatewayRefusal(response.status, value);
+      if (refusal && object(value) && value.reason === 'viewOnly') withdrawControl('view');
       if (refusal) throw new RequestError(refusal, response.status, notSent);
       const detail = object(value) ? value.detail : null;
       const issue = Array.isArray(detail) && object(detail[0]) ? detail[0].msg : detail;

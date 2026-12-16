@@ -3,6 +3,7 @@ import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { appMount, array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
+import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
@@ -23,8 +24,6 @@ const messages: Record<string, string> = { invalidInput: 'בדקו את הכתו
 const modeNames = ['אוטומטי', 'שינה', 'מועדף', 'דרגות'];
 const selectionKey = 'aircare.lastDevice';
 const mount = appMount('aircare');
-const mountedRole = document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content');
-const mountedControl = !mount || mountedRole === 'control';
 const api = deviceClient(mount + '/api', { 'X-AirCare-Client': 'web' }, { error: code => messages[code] ?? 'הפעולה לא הושלמה.',
   timeout: 35000, renew: async () => { await fetch(mount + '/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
 type Device = { id: string; name: string; room: string; model: string; ip: string; availability: keyof typeof availability;
@@ -106,6 +105,8 @@ function Enrollment({ existing, close, saved }: { existing?: Device; close: () =
 }
 
 export function App() {
+  const mountedRole = usePageRole();
+  const mountedControl = !mount || mountedRole === 'control';
   const shortcut = shortcutMode();
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);

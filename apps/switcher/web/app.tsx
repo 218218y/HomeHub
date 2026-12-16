@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject, num, object, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
+import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import { DeviceDialog, freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { api, connect, dateTime, history, labels, mount, result, results, setting, snapshot } from './contracts.ts';
@@ -130,6 +131,7 @@ export function App() {
   const [panel, setPanel] = useState<Panel>();
   const { theme, setTheme } = useTheme();
   const readonly = Boolean(mount);
+  usePageRole();
   const viewOnly = viewOnlyPage();
   const summaryAt = useRef(0);
   function openPanel(next?: Panel) {

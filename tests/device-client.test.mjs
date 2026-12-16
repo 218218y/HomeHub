@@ -3,6 +3,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boundedJson, deviceClient, jsonObject, refusedRequest } from '../shared/ui/react/device-client.ts';
 
+// Role state belongs to the page, so each scenario loads its own copy of the module.
+let pages = 0;
+async function mountedPage(t) {
+  const originals = { document: globalThis.document, location: globalThis.location };
+  globalThis.location = { pathname: '/apps/climate/' };
+  globalThis.document = { querySelector: () => ({ getAttribute: () => 'control' }) };
+  t.after(() => Object.assign(globalThis, originals));
+  return import('../shared/ui/react/device-client.ts?page=' + ++pages);
+}
+
 function answering(t, ...replies) {
   const original = globalThis.fetch;
   const requests = [];
@@ -78,4 +88,45 @@ test('multi-byte text split across chunks is decoded intact', async () => {
     },
   });
   assert.deepEqual(await boundedJson(new Response(stream), 1024), { name: 'סלון' });
+});
+
+test('controls are withdrawn when the gateway says the account became view-only', async t => {
+  const page = await mountedPage(t);
+  let notified = 0;
+  page.subscribePageRole(() => notified++);
+  assert.equal(page.viewOnlyPage(), false);
+  const requests = answering(t, json(403, { error: 'Forbidden', reason: 'viewOnly' }));
+  await assert.rejects(page.deviceClient('http://home.invalid', {})('/command', page.jsonObject, 'POST', {}));
+  assert.deepEqual(requests, ['POST'], 'the write is not sent again');
+  assert.equal(page.pageRole(), 'view');
+  assert.equal(notified, 1);
+});
+
+test('a local-only refusal does not change what the account may do elsewhere', async t => {
+  const page = await mountedPage(t);
+  answering(t, json(403, { error: 'Forbidden', reason: 'homeOnly' }));
+  await assert.rejects(page.deviceClient('http://home.invalid', {})('/backup', page.jsonObject, 'POST', {}));
+  assert.equal(page.pageRole(), 'control');
+});
+
+for (const [name, reply, expected] of [
+  ['the account became view-only', json(200, { role: 'view' }), 'view'],
+  ['the session ended', json(401, { error: 'Unauthorized' }), 'unknown'],
+  ['the account still has control', json(200, { role: 'control' }), 'control'],
+  ['the home is unreachable', new TypeError('fetch failed'), 'control'],
+  ['a filter answered instead', { status: 401, body: '<html>blocked</html>' }, 'control'],
+  ['the gateway failed', json(502, { error: 'Bad Gateway' }), 'control'],
+]) test(`re-checking an open page when ${name} shows ${expected}`, async t => {
+  const page = await mountedPage(t);
+  answering(t, reply);
+  await page.recheckPageRole();
+  assert.equal(page.pageRole(), expected);
+});
+
+test('a withdrawn page does not regain controls without a fresh page', async t => {
+  const page = await mountedPage(t);
+  answering(t, json(200, { role: 'view' }), json(200, { role: 'control' }));
+  await page.recheckPageRole();
+  await page.recheckPageRole();
+  assert.equal(page.pageRole(), 'view');
 });
