@@ -34,6 +34,38 @@ export function catalogNotice(data) {
   return '';
 }
 
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const invalidReply = () => new Error('התקבלה תשובה לא תקינה מהמציג. נסו שוב.');
+
+// Replies that decide what the page offers or sends next are checked before use.
+// A missing field must not read as "the camera is off" or "the address changed".
+
+/** @param {unknown} value */
+export function decodePowerState(value) {
+  if (!record(value) || typeof value.on !== 'boolean') throw invalidReply();
+  return { on: value.on };
+}
+
+/** @param {unknown} value */
+export function decodeControlTicket(value) {
+  if (!record(value) || typeof value.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(value.ticket)) throw invalidReply();
+  return value.ticket;
+}
+
+/** @param {unknown} value */
+export function decodeLocateResult(value) {
+  if (!record(value) || typeof value.changed !== 'boolean' || typeof value.addressChanged !== 'boolean') throw invalidReply();
+  return { changed: value.changed, addressChanged: value.addressChanged,
+    retryInMs: value.status === 'deferred' && typeof value.retryInMs === 'number' && Number.isFinite(value.retryInMs) ? value.retryInMs : undefined };
+}
+
+/** @param {unknown} value */
+export function decodePresentation(value) {
+  if (!record(value) || typeof value.alias !== 'string' || typeof value.room !== 'string') throw invalidReply();
+  return { alias: value.alias, room: value.room };
+}
+
 /** @param {Response | Promise<Response>} response */
 export async function checked(response) {
   response = await response;

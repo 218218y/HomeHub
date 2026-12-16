@@ -72,6 +72,32 @@ class TimeRules(unittest.TestCase):
         self.assertEqual(run[0], at.timestamp())
 
 
+class CommandResultTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_failure_after_dispatch_is_reported_as_unknown_and_not_as_a_refusal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "store.db")
+            try:
+                controller = Controller(store)
+                with patch.object(Controller, "command", new=AsyncMock(side_effect=ValueError("after the write"))), \
+                        self.assertLogs("backend.controller", "ERROR"):
+                    result = await controller.manual(DEVICE, {"power": 1})
+                self.assertEqual(result["status"], "unknown")
+                self.assertEqual(result["outcome"], {"state": "uncertain", "code": "unknown", "retryable": False})
+                self.assertEqual([receipt["status"] for receipt in store.receipts()], ["unknown"])
+            finally:
+                store.db.close()
+
+    async def test_an_invalid_command_is_refused_before_it_is_recorded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder) / "store.db")
+            try:
+                with self.assertRaises(ValueError):
+                    await Controller(store).manual(DEVICE, {"power": 7})
+                self.assertEqual(store.receipts(), [])
+            finally:
+                store.db.close()
+
+
 class AddressChangeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -267,6 +293,31 @@ class ApiTests(unittest.TestCase):
 
                 exported = client.get("/api/backup", headers=headers).json()
                 self.assertEqual(exported["groups"], [{"name": "Night", "actions": {device_id: {"power": 0}}}])
+
+    def test_a_scene_with_one_invalid_action_commands_no_device(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'index.html').write_text('<h1>Climate</h1>')
+            app = create_app(root / 'test.sqlite', root, 38733)
+            valid, invalid = "001122334455", "66778899aabb"
+            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                  patch.object(Controller, "device", return_value={"capabilities": ["power", "temperature"]}),
+                  patch.object(Controller, "devices", return_value=[]),
+                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": valid, "status": "verified"})) as manual,
+                  TestClient(app, base_url=ORIGIN) as client):
+                client.get("/")
+                saved = client.post("/api/groups", headers=HEADERS,
+                                    json={"name": "Evening", "actions": {valid: {"power": 1}, invalid: {"power": 0}}})
+                self.assertEqual(saved.status_code, 200, saved.text)
+
+                def reject_one(action):
+                    if action == {"power": 0}:
+                        raise ValueError("saved action is no longer supported")
+
+                with patch("backend.group_service.validate_action", side_effect=reject_one):
+                    refused = client.post(f"/api/groups/{saved.json()['id']}/execute", headers=HEADERS)
+                self.assertEqual(refused.status_code, 422, refused.text)
+                manual.assert_not_awaited()
 
     def test_local_auth_and_schedule_backup_roundtrip(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -61,14 +61,19 @@ class Groups:
         saved = self._saved(id)
         if revision is not None and revision != group_revision(saved):
             raise Conflict("התרחיש השתנה מאז שהוצג. בדקו את הפעולות שלו והפעילו אותו מחדש.")
+        selected = {device: action for device, action in saved["actions"].items()
+                    if retry is None or device in retry}
+        # The devices are commanded concurrently. One invalid saved action must refuse
+        # the whole scene before any of them is sent, not while the others are running.
+        for action in selected.values():
+            validate_action(action)
 
         async def run(device, action):
             if self.controller.device(device):
                 return await self.controller.manual(device, action)
             return {"device": device, "status": "unsupported", "outcome": command_outcome("unsupported")}
 
-        return await asyncio.gather(*(run(device, action) for device, action in saved["actions"].items()
-                                      if retry is None or device in retry))
+        return await asyncio.gather(*(run(device, action) for device, action in selected.items()))
 
     async def apply(self, model):
         actions = self._checked(model)["actions"]

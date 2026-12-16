@@ -211,12 +211,19 @@ class Controller:
             return attempt.finish()
 
     async def manual(self, id, action):
+        # A refusal from here on would claim that nothing was sent, so validate first.
+        validate_action(action)
         receipt_id = str(uuid4())
         receipt = {"id": receipt_id, "device": id, "time": time(), "action": action,
                    "name": "שליטה ידנית", "status": "sending"}
         with self.store.transaction():
             self.store.record(receipt_id, receipt)
-        result = await self.command(id, action)
+        try:
+            result = await self.command(id, action)
+        except Exception:
+            # The write may already have left. An error response would read as a refusal.
+            LOG.exception("A device command ended without a result")
+            result = "unknown"
         with self.store.transaction():
             self.store.record(receipt_id, {**receipt, "status": result})
         self.changed()

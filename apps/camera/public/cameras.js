@@ -7,7 +7,7 @@ import { createLiveQualityPreference, liveQualityKey } from './live-quality-pref
 import { cameraMovement, createArchive } from './camera-tools.js';
 import { bindCardReview } from './camera-card-review.js';
 import { bindFullscreen } from './archive-presentation.js';
-import { checked } from './camera-http.js';
+import { checked, decodeControlTicket, decodeLocateResult, decodePowerState, decodePresentation } from './camera-http.js';
 import { cameraLayoutId, createInventoryReader, decodeInventoryPreview, inventoryChanges, orderCameraInventory } from './camera-inventory.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { shortcutMode, observeShortcutSize } from './home-shortcuts.js';
@@ -472,10 +472,10 @@ async function toggleCameraPower(camera) {
   const paint = () => { for (const item of peers()) updateTile(item); };
   const state = cameraPower.get(group) ?? {};
   const endpoint = mount + '/api/devices/' + camera.id + '/power';
-  const read = async () => (await checked(fetch(endpoint, { signal: AbortSignal.timeout(22000) }))).json();
-  const ask = async (on, expected) => (await checked(fetch(endpoint, { method: 'POST',
+  const read = async () => decodePowerState(await (await checked(fetch(endpoint, { signal: AbortSignal.timeout(22000) }))).json());
+  const ask = async (on, expected) => decodePowerState(await (await checked(fetch(endpoint, { method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'power' }, body: JSON.stringify({ on, expected }),
-    signal: AbortSignal.timeout(26000) }))).json();
+    signal: AbortSignal.timeout(26000) }))).json());
   state.busy = true;
   cameraPower.set(group, state);
   paint();
@@ -688,9 +688,9 @@ async function locateCamera(camera, checkNetwork, authRejected = false) {
       method: 'POST', headers: { 'X-Camera-Action': 'locate' },
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
     }));
-    const result = await response.json();
+    const result = decodeLocateResult(await response.json());
     ({ changed, addressChanged } = result);
-    if (result.status === 'deferred' && Number.isFinite(result.retryInMs)) {
+    if (result.retryInMs !== undefined) {
       reserveAddressLookup(camera, [...devices.values()], Date.now() + result.retryInMs);
     }
   } catch (failure) {
@@ -749,7 +749,9 @@ async function controlTicket(camera, signal, release) {
     body: JSON.stringify({ tab: liveTab, owner: camera.owner, ...(release && { release }) }),
     signal, keepalive: Boolean(release),
   }));
-  return (await response.json()).ticket;
+  // A release only needs to have been accepted; there is no new ticket to use.
+  if (release) return void await response.body?.cancel();
+  return decodeControlTicket(await response.json());
 }
 
 async function releaseControl(camera, ticket = camera?.controlTicket, confirm = false) {
@@ -1176,7 +1178,7 @@ async function savePresentation(id, fields) {
       body: JSON.stringify(fields),
       signal: AbortSignal.timeout(5000),
     }));
-    const presentation = await response.json();
+    const presentation = decodePresentation(await response.json());
     if (devices.get(id) === camera) {
       setPresentation(camera, presentation);
       updateTile(camera);
