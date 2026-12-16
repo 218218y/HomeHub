@@ -1,0 +1,85 @@
+"""Saved schedules: validation against their peers, preview of the next run, and edits."""
+
+from time import time
+from uuid import uuid4
+
+from . import scheduler
+from .errors import Conflict, Invalid, NotFound
+from .models import Schedule
+
+PRIVATE = {"cursor", "revision", "skip"}
+
+
+class Schedules:
+    def __init__(self, store, controller):
+        self.store = store
+        self.controller = controller
+
+    def describe(self, id, item):
+        upcoming = scheduler.next_run(item, max(time(), item["cursor"]))
+        if upcoming and upcoming[0] == item.get("skip"):
+            upcoming = scheduler.next_run(item, upcoming[0])
+        clean = {k: v for k, v in item.items() if k not in PRIVATE}
+        return {"id": id, "source": "local", **clean,
+                "next": upcoming[0] if upcoming else None, "next_action": upcoming[1] if upcoming else None,
+                "skipping": bool(item.get("skip"))}
+
+    def list(self):
+        return [self.describe(id, item) for id, item in self.store.all("schedules").items()]
+
+    def prepare(self, model, id=None, existing=None):
+        item = scheduler.normalize(model)
+        if existing is None and (item["enabled"] or id is None):
+            if not all(self.controller.device(d) for d in item["devices"]):
+                raise NotFound("אחד המזגנים בתזמון אינו זמין ברשימת ההתקנים")
+        peers = self.store.all("schedules") if existing is None else existing
+        for other_id, other in peers.items():
+            if other_id != id and scheduler.conflicting(item, other) and scheduler.next_run(other, time()):
+                raise Conflict(f'התזמון מתנגש עם ״{other["name"]}״')
+        return {**item, "cursor": time(), "revision": str(uuid4()), "skip": None}
+
+    def _save(self, id, item):
+        with self.store.transaction():
+            self.store.put("schedules", id, item)
+        self.controller.changed()
+
+    def _saved(self, id):
+        item = self.store.get("schedules", id)
+        if not item:
+            raise NotFound("התזמון לא נמצא")
+        return item
+
+    def create(self, model):
+        id = str(uuid4())
+        item = self.prepare(model, id)
+        if model.kind == "once" and not scheduler.next_run({**item, "enabled": True, "paused_until": None}, time()):
+            raise Invalid("בחרו מועד עתידי")
+        self._save(id, item)
+        return self.describe(id, item)
+
+    def update(self, id, model):
+        self._saved(id)
+        item = self.prepare(model, id)
+        self._save(id, item)
+        return self.describe(id, item)
+
+    def toggle_skip(self, id):
+        item = self._saved(id)
+        run = scheduler.next_run(item, max(item["cursor"], time()))
+        if not run:
+            raise Conflict("אין ביצוע עתידי לדילוג")
+        self._save(id, {**item, "skip": None if item.get("skip") == run[0] else run[0]})
+
+    def delete(self, id):
+        self._saved(id)
+        with self.store.transaction():
+            self.store.remove("schedules", id)
+        self.controller.changed()
+
+    def set_all_enabled(self, enabled):
+        replacement = {id: {**{k: v for k, v in item.items() if k not in PRIVATE}, "enabled": enabled}
+                       for id, item in self.store.all("schedules").items()}
+        with self.store.transaction():
+            for id, item in replacement.items():
+                self.store.put("schedules", id, self.prepare(Schedule(**item), id, replacement))
+        self.controller.changed()

@@ -8,23 +8,18 @@ from uuid import uuid4
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from local_home.command_state import CommandState, command_outcome
-from local_home.scheduler import Scheduler, next_run, overlapping
+from local_home.scheduler import Scheduler
 from local_home.supervision import Worker, service_health, stop_workers
 from pydantic import Field
 
 import lan
-from control import Action, Controller, Model, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal, is_shutdown, schedule_record
+from control import Action, Controller, Model, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal, is_shutdown
+from errors import Conflict, Invalid, NotFound
+from library import Backup, Library
 
 
 class ProfileName(Model):
     name: TITLES
-
-
-class Backup(Model):
-    version: int
-    name: TITLES
-    profiles: dict[str, Profile] = Field(max_length=120)
-    schedules: dict[str, Schedule] = Field(max_length=150)
 
 
 class NativeTimer(Model):
@@ -73,34 +68,27 @@ def add_controls(app, api, origin, cookie, session):
     def require_device(identity=None):
         device = selected().device
         if not device or (identity is not None and device["id"] != identity):
-            raise HTTPException(404, "המנורה טרם זוהתה")
+            raise NotFound("המנורה טרם זוהתה")
         return device
 
-    def named(table, identity):
-        item = store().get(table, identity)
-        if item is None:
-            raise HTTPException(404, "הפריט לא נמצא")
-        return item
+    library = Library(store, selected, require_device)
 
-    def schedule_view(identity, item):
-        upcoming = next_run(item, max(time(), item["cursor"]))
-        skipping = bool(upcoming and upcoming[0] == item.get("skip"))
-        if skipping:
-            upcoming = next_run(item, upcoming[0])
-        return {"id": identity, **item["form"], "next": upcoming[0] if upcoming else None,
-                "skipping": skipping, "source": "local"}
+    def refusal(status):
+        async def respond(_request, error):
+            return JSONResponse({"detail": str(error)}, status)
+        return respond
+
+    for kind, status in ((Invalid, 422), (NotFound, 404), (Conflict, 409)):
+        app.add_exception_handler(kind, refusal(status))
 
     def overview():
         ctl = selected()
-        profiles = [{"id": identity, **item} for identity, item in store().all("profiles").items()]
-        profiles.sort(key=lambda item: not item["favorite"])
+        profiles = library.profiles()
         active = next((p["id"] for p in profiles if equal(p["action"], ctl.state)), None) if ctl.online else None
-        schedules = [schedule_view(identity, item) for identity, item in store().all("schedules").items()]
-        schedules.sort(key=lambda item: item["next"] or float("inf"))
         return {
-            "device": ctl.device, "name": store().get("settings", "name") or "המנורה שלי",
+            "device": ctl.device, "name": library.name(),
             "state": ctl.state, "online": ctl.online, "seen": ctl.seen, "pending": ctl.pending,
-            "active_profile": active, "profiles": profiles, "schedules": schedules,
+            "active_profile": active, "profiles": profiles, "schedules": library.schedules(),
             "health": service_health(store(), app.state.workers),
             "history": sorted(store().all("history").values(), key=lambda item: item["time"], reverse=True)[:35],
         }
@@ -208,26 +196,6 @@ def add_controls(app, api, origin, cookie, session):
     async def end_preview(token: str):
         return await restore_preview(token)
 
-    def replace(table, identity, item):
-        with store().transaction():
-            store().put(table, identity, item)
-        selected().changed()
-
-    def erase(table, identity):
-        with store().transaction():
-            store().remove(table, identity)
-        selected().changed()
-
-    def prepare_schedule(form, identity, others, profiles):
-        if form.profile and form.profile not in profiles:
-            raise HTTPException(422, "פרופיל התאורה אינו קיים")
-        device = require_device()
-        item = schedule_record(form, device["id"])
-        for key, existing in others.items():
-            if key != identity and overlapping(item, existing, actions_conflict):
-                raise HTTPException(409, f"המועד מתנגש עם התזמון {existing['name']}")
-        return item
-
     @app.get(api + "/overview")
     async def view():
         return overview()
@@ -270,7 +238,7 @@ def add_controls(app, api, origin, cookie, session):
     @app.patch(api + "/devices/{id}/name")
     async def rename(id: str, body: ProfileName):
         require_device(id)
-        replace("settings", "name", body.name)
+        library.rename_device(body.name)
         return body
 
     async def native(id, writer=None, parameters=()):
@@ -334,16 +302,11 @@ def add_controls(app, api, origin, cookie, session):
 
     @app.get(api + "/profiles")
     async def profiles():
-        return overview()["profiles"]
+        return library.profiles()
 
     @app.post(api + "/profiles", status_code=201)
     async def create_profile(body: Profile):
-        if len(store().all("profiles")) >= 120:
-            raise HTTPException(409, "הגעתם למכסת הפרופילים")
-        identity = str(uuid4())
-        item = {**body.model_dump(exclude_none=True), "updated": time()}
-        replace("profiles", identity, item)
-        return {"id": identity, **item}
+        return library.create_profile(body)
 
     @app.post(api + "/profiles/capture", status_code=201)
     async def capture_profile(body: ProfileName):
@@ -356,88 +319,50 @@ def add_controls(app, api, origin, cookie, session):
                 action = capture(state)
             except (RateLimit, *lan.ERRORS) as error:
                 raise HTTPException(409, "לא ניתן לאמת את מצב המנורה כרגע") from error
-        return await create_profile(Profile(name=body.name, action=Action(**action)))
+        return library.create_profile(Profile(name=body.name, action=Action(**action)))
 
     @app.patch(api + "/profiles/{id}")
     async def update_profile(id: str, body: Profile):
-        named("profiles", id)
-        item = {**body.model_dump(exclude_none=True), "updated": time()}
-        replace("profiles", id, item)
-        return {"id": id, **item}
+        return library.update_profile(id, body)
 
     @app.delete(api + "/profiles/{id}")
     async def delete_profile(id: str):
-        named("profiles", id)
-        if any(item["form"].get("profile") == id for item in store().all("schedules").values()):
-            raise HTTPException(409, "יש להעביר או למחוק את התזמונים שמשתמשים בפרופיל")
-        erase("profiles", id)
+        library.delete_profile(id)
         return {"ok": True}
 
     @app.post(api + "/profiles/{id}/apply")
     async def apply_profile(id: str):
-        return await manual(named("profiles", id)["action"])
+        return await manual(library.named("profiles", id)["action"])
 
     @app.get(api + "/schedules")
     async def schedules():
-        return overview()["schedules"]
+        return library.schedules()
 
     @app.post(api + "/schedules", status_code=201)
     async def create_schedule(body: Schedule):
-        current = store().all("schedules")
-        if len(current) >= 150:
-            raise HTTPException(409, "הגעתם למכסת התזמונים")
-        identity = str(uuid4())
-        item = prepare_schedule(body, identity, current, store().all("profiles"))
-        replace("schedules", identity, item)
-        return schedule_view(identity, item)
+        return library.create_schedule(body)
 
     @app.patch(api + "/schedules/{id}")
     async def update_schedule(id: str, body: Schedule):
-        named("schedules", id)
-        item = prepare_schedule(body, id, store().all("schedules"), store().all("profiles"))
-        replace("schedules", id, item)
-        return schedule_view(id, item)
+        return library.update_schedule(id, body)
 
     @app.post(api + "/schedules/{id}/skip")
     async def skip_schedule(id: str):
-        item = named("schedules", id)
-        upcoming = next_run(item, max(item["cursor"], time()))
-        if not upcoming:
-            raise HTTPException(409, "אין ביצוע קרוב לדילוג")
-        item["skip"] = None if item.get("skip") == upcoming[0] else upcoming[0]
-        item["revision"] = str(uuid4())
-        replace("schedules", id, item)
-        return schedule_view(id, item)
+        return library.toggle_skip(id)
 
     @app.delete(api + "/schedules/{id}")
     async def delete_schedule(id: str):
-        named("schedules", id)
-        erase("schedules", id)
+        library.delete_schedule(id)
         return {"ok": True}
 
     @app.get(api + "/backup")
     async def export():
-        data = {"version": 1, "name": overview()["name"],
-                "profiles": {id: {k: v for k, v in p.items() if k != "updated"} for id, p in store().all("profiles").items()},
-                "schedules": {id: s["form"] for id, s in store().all("schedules").items()}}
-        return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="lighting-backup.json"'})
+        return JSONResponse(library.export_backup(),
+                            headers={"Content-Disposition": 'attachment; filename="lighting-backup.json"'})
 
     @app.post(api + "/backup")
     async def restore(body: Backup):
-        if body.version != 1:
-            raise HTTPException(422, "גרסת הגיבוי אינה נתמכת")
-        profiles = {id: {**item.model_dump(exclude_none=True), "updated": time()} for id, item in body.profiles.items()}
-        schedules = {}
-        for id, item in body.schedules.items():
-            schedules[id] = prepare_schedule(item, id, schedules, profiles)
-        with store().transaction():
-            for table, items in (("profiles", profiles), ("schedules", schedules)):
-                for id in store().all(table):
-                    store().remove(table, id)
-                for id, item in items.items():
-                    store().put(table, id, item)
-            store().put("settings", "name", body.name)
-        selected().changed()
+        library.restore_backup(body)
         return {"ok": True}
 
     @app.websocket("/api/events")
