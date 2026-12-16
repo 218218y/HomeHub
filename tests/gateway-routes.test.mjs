@@ -162,7 +162,7 @@ async function sourceFiles(directory, extension) {
       if (!/^(?:tests|node_modules|\.venv.*|venv|__pycache__|\.web|web|dist|target)$/.test(entry.name)) {
         found.push(...await sourceFiles(path, extension));
       }
-    } else if (entry.name.endsWith(extension) && !entry.name.startsWith('test_')) found.push(path);
+    } else if (entry.name.endsWith(extension) && !entry.name.startsWith('test_') && entry.name !== 'tests.rs') found.push(path);
   }
   return found;
 }
