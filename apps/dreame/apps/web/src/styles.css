@@ -531,11 +531,11 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .choose-devices .secondary-button > span:last-child { margin-inline-start: auto; }
 .modal .dialog-error { color: var(--danger-text); }
 .plan-card { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); }
-.native-shortcuts-modal { width: min(640px, calc(100vw - 24px)); }
+.native-shortcuts-modal { width: min(860px, calc(100vw - 24px)); }
 .native-shortcuts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .native-shortcuts-toolbar .info-copy { flex: 1 1 15em; }
 .native-shortcut-list, .native-shortcut-stages, .native-shortcut-stages ul { list-style: none; padding: 0; margin: 8px 0; }
-.native-shortcut-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.native-shortcut-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 8px; }
 .native-shortcut-list [aria-pressed="true"] { border-color: var(--text); background: var(--surface-raised); }
 .native-shortcut-detail { padding-top: 8px; border-top: 1px solid var(--line); }
 .native-shortcut-stages { display: grid; gap: 8px; }
@@ -934,3 +934,27 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
   .robot-settings-group-toggle { min-height: 60px; }
   .robot-settings-actions .secondary-button { min-height: 40px; }
 }
+
+/* Native shortcut studio — follows the dashboard theme and logical RTL layout. */
+.native-count { color: var(--muted); font-size: .85rem; margin: 4px 0; }
+.native-shortcut-list button { width: 100%; min-height: 62px; text-align: start; justify-content: space-between; border-radius: 12px; overflow-wrap: anywhere; }
+.native-detail-actions, .native-editor-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px; }
+.native-editor { display: grid; gap: 12px; padding-block: 12px; border-top: 1px solid var(--line); }
+.native-editor-header h3 { margin: 0 0 4px; }
+.native-editor-header small { color: var(--muted); }
+.native-editor-stage { display: grid; gap: 10px; padding: 12px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 14px; }
+.native-editor-stage > header, .native-room-editor > header { display: flex; align-items: center; gap: 8px; }
+.native-stage-number { display: grid; place-items: center; min-width: 29px; height: 29px; border: 1px solid var(--control-line); background: var(--surface); border-radius: 9px; font-weight: 700; }
+.native-stage-actions { margin-inline-start: auto; display: inline-flex; gap: 4px; }
+.native-room-picks { display: flex; gap: 6px; flex-wrap: wrap; }
+.native-room-picks button[aria-pressed="true"] { border-color: var(--text); background: var(--surface); box-shadow: inset 0 -2px 0 var(--text); }
+.native-room-editor { border: 1px solid var(--line); padding: 10px; border-radius: 10px; background: var(--surface); display: grid; gap: 8px; }
+.native-room-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 10px; }
+.native-field { display: grid; gap: 4px; min-width: 0; font-size: .85rem; color: var(--muted); }
+.native-field input:not([type="range"]), .native-field select { width: 100%; min-width: 0; box-sizing: border-box; min-height: 38px; padding: 6px 8px; border: 1px solid var(--control-line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+.native-field input[type="range"] { width: 100%; min-width: 0; }
+.native-editor-footer { justify-content: flex-end; }
+.native-save-confirm { padding: 10px 12px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 10px; }
+@media (max-width: 500px) { .native-editor-stage { padding: 8px; } .native-room-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .native-editor-footer > button { flex: 1; } }
+
+.native-trial-settings { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: .85rem; }

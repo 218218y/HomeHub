@@ -70,7 +70,6 @@ pub(crate) use status::{
     drive_qualification_status, drive_recovery_ready, drive_status_safe, robot_supports_wetness,
     wetness_level, vacuum_routes,
 };
-#[cfg(test)]
 pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
     let fresh = fresh(robot, &status::motion_readiness_properties()).await?;
     Ok(status::navigation_status_safe(&fresh, &robot.cloud_link().device.model))

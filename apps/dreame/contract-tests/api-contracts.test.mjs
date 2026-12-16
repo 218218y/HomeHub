@@ -502,3 +502,14 @@ test('individual schedule creation preserves task settings by room and validates
   assert.equal(d.decodeSchedules({ ...response, roomCreationSettings: false }).roomCreationSettings, false);
   rejects(d.decodeSchedules, [{ ...response, roomCreationSettings: 'true' }]);
 });
+
+test('native shortcut editor capability and save receipts are decoded fail closed', () => {
+  const raw = { status: 'online', shortcuts: [], writeSupported: true, writePending: false, trialEnabled: true, catalogueRevision: 'b'.repeat(64) };
+  assert.deepEqual(d.decodeNativeShortcuts(raw), raw);
+  rejects(d.decodeNativeShortcuts, [{ ...raw, catalogueRevision: 'stale' }, { ...raw, writeSupported: 'true' }, { ...raw, trialEnabled: 1 }]);
+  assert.deepEqual(d.decodeNativeShortcutWrite({ status: 'verified', id: 32 }), { status: 'verified', id: 32 });
+  assert.deepEqual(d.decodeNativeShortcutWrite({ status: 'pending', id: 32 }), { status: 'pending', id: 32 });
+  rejects(d.decodeNativeShortcutWrite, [{ status: 'accepted', id: 32 }, { status: 'verified', id: 0 }, { status: 'verified', id: 129 }]);
+  assert.deepEqual(d.decodeNativeTrialConsent({ enabled: false }), { enabled: false });
+  rejects(d.decodeNativeTrialConsent, [{ enabled: 'yes' }, {}]);
+});

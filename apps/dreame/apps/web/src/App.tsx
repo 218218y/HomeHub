@@ -820,7 +820,7 @@ export function App() {
                       canCoordinate={coordinationFresh && snapshot.coordinatedPlansReady === true}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
-                  {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId}
+                  {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId} csrf={csrf}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
                     canStart={inactive && !disabled && !mapHold} run={data => command(data)} t={t}/>}
                   <div className="control-group">

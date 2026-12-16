@@ -29,7 +29,7 @@ pub(super) enum Route {
     Quick = 4,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Task {
     pub(super) room_id: u32,
@@ -131,7 +131,6 @@ pub(super) fn tasks(raw: &Value) -> Option<Vec<Vec<Task>>> {
 
 // Canonical rows for the L20 manual room editor. Existing vendor rows may
 // carry presets or extra fields and should be preserved when left unedited.
-#[cfg(test)]
 pub(super) fn encode_room_stages(stages: &[Vec<Task>]) -> anyhow::Result<Value> {
     use anyhow::{Context, ensure};
 

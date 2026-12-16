@@ -513,7 +513,10 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         }
     }
     if matches!(input.command, commands::Request::StartNativeShortcut { .. }) {
-        if !crate::native_shortcuts::trial_enabled(&robot, input.device_id) {
+        if crate::native_shortcuts::editor::pending(app, input.device_id) {
+            return Err(StatusCode::CONFLICT);
+        }
+        if !crate::native_shortcuts::trial_enabled(&robot, input.device_id, &app.data_dir) {
             return Err(StatusCode::FORBIDDEN);
         }
         if app.journal.for_device(input.device_id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?

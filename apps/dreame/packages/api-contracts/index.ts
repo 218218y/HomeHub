@@ -31,12 +31,19 @@ export type MapData = {
 };
 export type Coverage = { sweep: string; mop: string };
 export type NativeShortcut = { id: number; name: string; activity: 'idle' | 'running' | 'unknown' };
-export type NativeShortcutList = { status: 'online' | 'unsupported'; shortcuts: NativeShortcut[]; startBlocked?: boolean };
+export type NativeShortcutList = { status: 'online' | 'unsupported'; shortcuts: NativeShortcut[]; startBlocked?: boolean; writeSupported?: boolean; trialEnabled?: boolean; writePending?: boolean; catalogueRevision?: string };
 export type NativeShortcutTask = {
   roomId: number; mode: Mode; passes: number;
   suction: 'quiet' | 'standard' | 'strong' | 'turbo';
   wetness: number | null; route: 'standard' | 'intensive' | 'slow' | 'quick' | null;
 };
+export type NativeShortcutStage = { source?: number; rooms: NativeShortcutTask[] };
+export type NativeShortcutEdit =
+  | { operation: 'create'; name: string; catalogueRevision: string; mapId: string; mapRevision: string; stages: NativeShortcutStage[] }
+  | { operation: 'content'; id: number; revision: string; mapId: string; mapRevision: string; stages: NativeShortcutStage[] }
+  | { operation: 'rename'; id: number; revision: string; mapId: string; mapRevision: string; name: string }
+  | { operation: 'reconcile' };
+export type NativeShortcutWriteResult = { status: 'verified' | 'pending'; id: number };
 export type NativeShortcutDetail = {
   shortcut: NativeShortcut; mapId: string | null; revision: string;
   tasks: NativeShortcutTask[][] | null; trialStart: boolean;

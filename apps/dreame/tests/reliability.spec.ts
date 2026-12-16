@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import releaseManifest from '../package.json' with { type: 'json' };
 import type { Page } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
-import type { LivingKitchenCalibration, NativeShortcutDetail, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
+import type { LivingKitchenCalibration, NativeShortcutDetail, NativeShortcutEdit, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
 import { demoMaps } from '../apps/web/src/demo';
 import { selectMaps, driveTargetMap } from '../apps/web/src/mapSelection';
 
@@ -104,6 +104,53 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(dialog.getByRole('heading', { name: 'Edited while away' })).toBeVisible();
   await expect(start).toBeDisabled();
   expect(writes).toEqual([]);
+});
+
+test('native shortcut studio creates and edits ordered room stages only after explicit save', async ({ page }) => {
+  const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+  await mockBridge(page, { activeMap: floor.id, maps: [floor] });
+  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }));
+  let detail: NativeShortcutDetail | undefined;
+  const writes: NativeShortcutEdit[] = [];
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', async route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as Extract<NativeShortcutEdit, { operation: 'create' | 'content' }>; writes.push(body);
+      detail = { shortcut: { id: 32, name: body.operation === 'create' ? body.name : detail?.shortcut.name ?? '', activity: 'idle' }, mapId: '7',
+        revision: (writes.length === 1 ? 'c' : 'd').repeat(64), trialStart: false,
+        tasks: body.stages.map(stage => stage.rooms) };
+      return route.fulfill({ json: { status: 'verified', id: 32 } });
+    }
+    return route.fulfill({ json: { status: 'online', shortcuts: detail ? [detail.shortcut] : [], startBlocked: false,
+      writeSupported: true, trialEnabled: false, writePending: false, catalogueRevision: 'b'.repeat(64) } });
+  });
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  await dialog.getByRole('button', { name: 'Create shortcut' }).click();
+  await dialog.getByLabel('Shortcut name').fill('Kitchen plan');
+  const first = dialog.locator('.native-editor-stage').nth(0);
+  await first.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add stage' }).click();
+  const second = dialog.locator('.native-editor-stage').nth(1);
+  await second.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await second.getByLabel('Cleaning mode', { exact: true }).selectOption('mop');
+  await second.getByLabel('Passes', { exact: true }).selectOption('2');
+  await second.getByLabel('Mop route').selectOption('slow');
+  await dialog.getByRole('button', { name: 'Save to robot' }).click();
+  expect(writes).toEqual([]);
+  await dialog.getByRole('button', { name: 'Confirm save on robot' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Kitchen plan' })).toBeVisible();
+  expect(writes).toEqual([{ operation: 'create', name: 'Kitchen plan', catalogueRevision: 'b'.repeat(64), mapId: '7', mapRevision: 'native-map', stages: [
+    { rooms: [{ roomId: 2, mode: 'sweep', suction: 'standard', passes: 1, wetness: null, route: null }] },
+    { rooms: [{ roomId: 2, mode: 'mop', suction: 'standard', passes: 2, wetness: 16, route: 'slow' }] },
+  ] }]);
+  await dialog.getByRole('button', { name: 'Edit stages' }).click();
+  await dialog.locator('.native-editor-stage').nth(1).getByRole('button', { name: 'Move up Stage 2' }).click();
+  await dialog.getByRole('button', { name: 'Save to robot' }).click();
+  await dialog.getByRole('button', { name: 'Confirm save on robot' }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toMatchObject({ operation: 'content', id: 32, revision: 'c'.repeat(64), stages: [{ source: 1 }, { source: 0 }] });
 });
 
 test('a bound private shortcut uses the shared ledger and keeps its map and levels', async ({ page }) => {

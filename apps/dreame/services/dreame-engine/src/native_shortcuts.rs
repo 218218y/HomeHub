@@ -15,6 +15,7 @@ use std::{collections::HashSet, time::Duration};
 use uuid::Uuid;
 
 mod room_task;
+pub(super) mod editor;
 use room_task::{Task, tasks};
 
 #[cfg(test)]
@@ -199,12 +200,49 @@ fn known_model(robot: &Robot) -> bool {
     device.model == MODEL && device.firmware == FIRMWARE
 }
 
-pub(crate) fn trial_enabled(robot: &Robot, device: Uuid) -> bool {
-    known_model(robot)
-        && std::env::var("DREAME_NATIVE_SHORTCUT_TRIAL")
-            .ok()
-            .and_then(|value| value.parse::<Uuid>().ok())
-            == Some(device)
+fn trial_marker(data: &std::path::Path, device: Uuid) -> std::path::PathBuf {
+    data.join(format!("native-shortcut-trial-{device}.consent"))
+}
+
+fn trial_marker_contents() -> String { format!("{MODEL}\n{FIRMWARE}\n") }
+
+pub(crate) fn trial_enabled(robot: &Robot, device: Uuid, data: &std::path::Path) -> bool {
+    known_model(robot) && (std::env::var("DREAME_NATIVE_SHORTCUT_TRIAL")
+        .ok().and_then(|value| value.parse::<Uuid>().ok()) == Some(device)
+        || std::fs::symlink_metadata(trial_marker(data, device)).is_ok_and(|meta| meta.is_file() && meta.len() <= 128)
+            && std::fs::read_to_string(trial_marker(data, device)).is_ok_and(|value| value == trial_marker_contents()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TrialConsent { enabled: bool }
+
+// This is local consent for the existing supervised-start capability, not a
+// vendor write and not new qualification for other firmware or task modes.
+pub(super) async fn set_trial(State(app): State<App>, Path(device): Path<Uuid>, Json(input): Json<TrialConsent>) -> Api<Value> {
+    use std::io::Write;
+    let (robot, epoch) = robot_context(&app)?;
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    check_device(&app.live.read().unwrap(), device, epoch)?;
+    if !known_model(&robot) { return Err(StatusCode::FORBIDDEN); }
+    let path = trial_marker(&app.data_dir, device);
+    if input.enabled {
+        match std::fs::OpenOptions::new().create_new(true).write(true).open(&path) {
+            Ok(mut file) => { file.write_all(trial_marker_contents().as_bytes()).and_then(|_| file.sync_all()).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?; }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= 128)
+                    || !std::fs::read_to_string(&path).is_ok_and(|value| value == trial_marker_contents()) { return Err(StatusCode::CONFLICT); }
+            }
+            Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
+    } else {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
+    }
+    Ok(Json(json!({"enabled": trial_enabled(&robot, device, &app.data_dir)})))
 }
 
 #[derive(Serialize)]
@@ -213,6 +251,10 @@ pub(super) struct Catalogue {
     status: &'static str,
     shortcuts: Vec<Shortcut>,
     start_blocked: bool,
+    write_supported: bool,
+    trial_enabled: bool,
+    write_pending: bool,
+    catalogue_revision: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -284,13 +326,21 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
             status: "unsupported",
             shortcuts: Vec::new(),
             start_blocked: false,
+            write_supported: false,
+            trial_enabled: false,
+            write_pending: editor::pending(&app, device),
+            catalogue_revision: None,
         })),
         Some(raw) => Ok(Json(Catalogue {
             status: "online",
             shortcuts: summaries(&raw).map_err(|_| StatusCode::BAD_GATEWAY)?,
-            start_blocked: trial_enabled(&robot, device)
+            write_supported: known_model(&robot),
+            trial_enabled: trial_enabled(&robot, device, &app.data_dir),
+            write_pending: editor::pending(&app, device),
+            catalogue_revision: Some(editor::catalogue_revision(&raw)),
+            start_blocked: editor::pending(&app, device) || (trial_enabled(&robot, device, &app.data_dir)
                 && app.journal.for_device(device).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                    .iter().any(|(_, entry)| entry.blocks_native_shortcut()),
+                    .iter().any(|(_, entry)| entry.blocks_native_shortcut())),
         })),
     }
 }
@@ -318,7 +368,7 @@ pub(super) async fn detail(
     check_device(&app.live.read().unwrap(), device, epoch)?;
     Ok(Json(detail_view(
         &robot,
-        trial_enabled(&robot, device),
+        trial_enabled(&robot, device, &app.data_dir),
         entry,
         &observation.binding,
         &observation.detail,

@@ -59,7 +59,11 @@ export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape(
   status: choice('online', 'unsupported'),
   shortcuts: checked(unique(list(nativeShortcut), item => item.id), entries => entries.length <= 128),
   startBlocked: optional(boolean),
+  writeSupported: optional(boolean), trialEnabled: optional(boolean), writePending: optional(boolean),
+  catalogueRevision: optional(checked(string, value => /^[a-f0-9]{64}$/.test(value))),
 }), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
+export const decodeNativeTrialConsent = shape({ enabled: boolean });
+export const decodeNativeShortcutWrite = shape({ status: choice('verified', 'pending'), id: checked(positiveInteger, id => id <= 128) });
 const nativeTask = shape({
   roomId: checked(positiveInteger, id => id <= 63),
   mode: choice('sweep', 'mop', 'both', 'sweepThenMop'), passes: checked(positiveInteger, n => n <= 3),
