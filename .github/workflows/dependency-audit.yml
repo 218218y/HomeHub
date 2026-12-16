@@ -1,0 +1,173 @@
+name: Dependency audit
+
+# Known-vulnerability scans of what HomeHub ships. A scanner that could not run
+# fails its job like a finding does: a network error is never reported as clean.
+# Findings are reviewed by a person; nothing here updates a dependency.
+
+on:
+  schedule:
+    - cron: '23 3 * * 0'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/dependency-audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ['.', 'apps/camera', 'apps/climate', 'apps/dreame']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.22.3
+      - name: Audit the locked dependency tree
+        shell: bash
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          name=$(printf '%s' "$PROJECT" | tr './' '-_')
+          mkdir -p "$RUNNER_TEMP/audit"
+          report="$RUNNER_TEMP/audit/npm$name.txt"
+          {
+            date -u +%FT%TZ
+            echo "commit $GITHUB_SHA"
+            sha256sum "$PROJECT/package-lock.json"
+            npm --version
+          } | tee "$report"
+          cd "$PROJECT"
+          npm sbom --package-lock-only --sbom-format cyclonedx > "$RUNNER_TEMP/audit/npm$name.cdx.json"
+          npm audit --package-lock-only 2>&1 | tee -a "$report"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: audit-npm-${{ strategy.job-index }}-${{ github.sha }}
+          path: ${{ runner.temp }}/audit
+
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [aircare, climate, lighting, switcher]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14.10'
+      - name: Audit the build lock
+        shell: bash
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/audit"
+          report="$RUNNER_TEMP/audit/python-$APP.txt"
+          lock="apps/$APP/python-build.lock"
+          {
+            date -u +%FT%TZ
+            echo "commit $GITHUB_SHA"
+            sha256sum "$lock"
+          } | tee "$report"
+          python -m pip install --quiet pip-audit==2.10.1
+          # The locks pin every Windows wheel with its hash, so nothing is resolved or installed.
+          pip-audit --disable-pip --require-hashes --requirement "$lock" \
+            --format cyclonedx-json --output "$RUNNER_TEMP/audit/python-$APP.cdx.json" 2>&1 | tee -a "$report"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: audit-python-${{ matrix.app }}-${{ github.sha }}
+          path: ${{ runner.temp }}/audit
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Audit the Dreame engine lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/audit"
+          report="$RUNNER_TEMP/audit/rust.txt"
+          {
+            date -u +%FT%TZ
+            echo "commit $GITHUB_SHA"
+            sha256sum apps/dreame/Cargo.lock
+          } | tee "$report"
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit --file apps/dreame/Cargo.lock 2>&1 | tee -a "$report"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: audit-rust-${{ github.sha }}
+          path: ${{ runner.temp }}/audit
+
+  go-binaries:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        binary: [go2rtc, camera-device]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The Camera bridge is reconstructed from a pinned revision in history.
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.22.3
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: 1.26.11
+          cache: false
+      - name: Scan the binary that ships
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $audit = New-Item -ItemType Directory "$env:RUNNER_TEMP/audit"
+          $work = New-Item -ItemType Directory "$env:RUNNER_TEMP/binary"
+          if ($env:BINARY -eq 'go2rtc') {
+            . ./scripts/Common.ps1
+            $engine = (ReadHomeHubRegistry).go2rtc
+            $archive = Join-Path $work go2rtc_win64.zip
+            $path = Join-Path $work go2rtc.exe
+            Invoke-WebRequest "https://github.com/AlexxIT/go2rtc/releases/download/v$($engine.version)/go2rtc_win64.zip" -OutFile $archive -TimeoutSec 120
+            ExpandPinnedGo2RtcArchive $archive $path $engine
+          } else {
+            ./apps/camera/Build-DeviceTool.ps1 -BuildOnly -RuntimeDirectory $work.FullName
+            $path = Join-Path $work camera-device.exe
+          }
+          $report = Join-Path $audit "$env:BINARY.txt"
+          @((Get-Date).ToUniversalTime().ToString('o'), "commit $env:GITHUB_SHA",
+            "sha256 $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant())") | Tee-Object -FilePath $report
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          if ($LASTEXITCODE) { throw 'govulncheck could not be installed.' }
+          & (Join-Path (go env GOPATH) 'bin/govulncheck.exe') -mode=binary $path 2>&1 | Tee-Object -FilePath $report -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: audit-${{ matrix.binary }}-${{ github.sha }}
+          path: ${{ runner.temp }}/audit
