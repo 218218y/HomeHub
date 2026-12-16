@@ -15,6 +15,7 @@ import { layoutState } from './browser-state.js';
 import { layoutKey as storageKey, layoutLimit, readCameraPreferences, encodeCameraPreferences } from './layout-preference.js';
 import { mount } from './runtime.js';
 import { createServiceCheck } from './camera-service-check.js';
+import { watchControl } from './camera-role.js';
 import { addPlaybackTotals, finishFreeze, finishWatching, playbackMetrics } from './playback-metrics.js';
 import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-talk.js';
 import { bindLiveRecording } from './live-recording.js';
@@ -25,7 +26,19 @@ import { mountLivePlayback, mountLiveQuality, mountCameraSettings, mountCameraEd
 const byId = id => document.getElementById(id);
 // A mount is a transport, not a permission. Fail closed for a mounted page
 // without a role (including an older gateway). Local access is unchanged.
-const canControl = !mount || document.querySelector('meta[name="homehub-gateway-role"]')?.content === 'control';
+let canControl = !mount || document.querySelector('meta[name="homehub-gateway-role"]')?.content === 'control';
+if (mount && canControl) watchControl(() => {
+  canControl = false;
+  const confirmation = byId('camera-power-confirm');
+  if (confirmation.open) confirmation.close('cancel');
+  byId('edit-camera-guide').hidden = true;
+  settings.update({ canControl: false });
+  for (const camera of devices.values()) {
+    camera.talk?.stop();
+    camera.cancelMove?.();
+    updateTile(camera);
+  }
+});
 const grid = byId('camera-grid');
 const template = byId('camera-template');
 const devices = new Map();
@@ -486,7 +499,7 @@ async function toggleCameraPower(camera) {
     const on = !observed.on;
     const name = camera.name;
     const prompt = on ? 'להפעיל את ' + name + '?' : 'לכבות את ' + name + '? הכיבוי יפסיק את השידור מהמצלמה.';
-    if (!await confirmCameraPower(prompt) || !pageActive || devices.get(camera.id) !== camera ||
+    if (!await confirmCameraPower(prompt) || !canControl || !pageActive || devices.get(camera.id) !== camera ||
         !canUseNativeActions(camera)) return;
     changing = true;
     if (!on) {

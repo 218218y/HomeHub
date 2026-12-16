@@ -65,6 +65,38 @@ test('the unknown-history entry accepts no other meaning', async t => {
   }
 });
 
+test('a wall clock set back neither keeps an old power reading nor postpones the next check', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'homehub-power-clock-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const journal = cameraPowerState(pathToFileURL(directory + '/'));
+  let elapsed = 0, reads = 0, on = true;
+  const power = createCameraPower({ journal, now: () => elapsed, runTool: async () => {
+    reads++;
+    return JSON.stringify({ on });
+  } });
+  await power.load();
+  const target = { did: 'clock-camera', group: 'clock', xiaomiAccount: 'fixture', model: 'isa.camera.hlc7', power: true };
+  const signal = new AbortController().signal;
+  assert.equal((await power.readPower(target, signal)).on, true);
+  const wall = Date.now();
+  t.mock.method(Date, 'now', () => wall - 3_600_000);
+  elapsed = 4000;
+  assert.equal((await power.readPower(target, signal)).on, true);
+  assert.equal(reads, 1, 'a reading is reused for a few seconds');
+  elapsed = 6000;
+  on = false;
+  assert.equal((await power.readPower(target, signal)).on, false);
+  assert.equal(reads, 2);
+
+  power.observeBlocked([target]);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  elapsed = 40_000;
+  on = true;
+  power.observeBlocked([target]);
+  for (let attempt = 0; attempt < 40 && journal.get(cameraPowerKey(target)); attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(journal.get(cameraPowerKey(target)), undefined, 'the due check ran although the wall clock is an hour behind');
+});
+
 const camera = { did: 'fixture-camera', group: 'physical', xiaomiAccount: 'fixture-account', model: 'isa.camera.hlc7', power: true };
 const lens = { ...camera, lens: '1' };
 

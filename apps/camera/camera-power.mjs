@@ -8,7 +8,9 @@ export const canSwitchPower = target => target?.power && !target.missing && qual
 const liveQualityModels = new Set([...qualifiedPowerModels, 'isa.camera.hlc9a']);
 export const hasLiveQuality = target => liveQualityModels.has(target.model) && !target.missing;
 
-export function createCameraPower({ journal, runTool }) {
+// `now` measures elapsed time. The wall clock can be corrected backwards, which
+// would keep an old reading fresh and postpone the next check.
+export function createCameraPower({ journal, runTool, now = () => performance.now() }) {
   const observations = new Map();
   const reads = new Map();
   const writes = new Set();
@@ -34,7 +36,7 @@ export function createCameraPower({ journal, runTool }) {
     await journal.set(key, state.on ? undefined : 'off').catch(() => {
       throw new DeviceError('powerUnverified', 503);
     });
-    observations.set(key, state);
+    observations.set(key, { state, at: now() });
     return state;
   }
 
@@ -43,7 +45,7 @@ export function createCameraPower({ journal, runTool }) {
     const key = cameraPowerKey(target);
     if (writes.has(target.group) || reads.has(target.group)) throw new DeviceError('cameraBusy', 409);
     const saved = observations.get(key);
-    if (saved && Date.now() - Date.parse(saved.verifiedAt) < 5000) return saved;
+    if (saved && now() - saved.at < 5000) return saved.state;
     if (reads.size >= 2) throw new DeviceError('cameraBusy', 429);
     const operation = getPower(target, signal).then(state => rememberPower(key, state));
     reads.set(target.group, operation);
@@ -84,10 +86,10 @@ export function createCameraPower({ journal, runTool }) {
       if (journal.get(key) && !writes.has(target.group) && !reads.has(target.group)) blocked.set(key, target);
     }
     const availableReads = Math.max(0, 2 - reads.size);
-    const due = [...blocked].filter(([key]) => (retryAt.get(key) ?? 0) <= Date.now())
+    const due = [...blocked].filter(([key]) => (retryAt.get(key) ?? -Infinity) <= now())
       .sort(([left], [right]) => (retryAt.get(left) ?? 0) - (retryAt.get(right) ?? 0)).slice(0, availableReads);
     for (const [key, target] of due) {
-      retryAt.set(key, Date.now() + 30000);
+      retryAt.set(key, now() + 30000);
       if (retryAt.size > 128) retryAt.delete(retryAt.keys().next().value);
       void readPower(target, AbortSignal.timeout(10000)).catch(() => {});
     }
@@ -97,7 +99,7 @@ export function createCameraPower({ journal, runTool }) {
     if (!canSwitchPower(target)) return {};
     const key = cameraPowerKey(target);
     const saved = journal.get(key);
-    const observed = observations.get(key);
+    const observed = observations.get(key)?.state;
     return {
       power: true,
       powerPending: saved === 'verify',

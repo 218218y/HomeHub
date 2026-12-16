@@ -3,7 +3,7 @@ import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
 import { api, clock, decodeDiagnostic, decodeOverview, decodeResult, decodeResults, decodeScan, mount, status, unreported, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
-import { applicationSocket, jsonObject, refusedRequest, viewOnlyPage } from '../../../shared/ui/react/device-client';
+import { applicationSocket, jsonObject, refusedRequest, viewOnlyNotice, viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
 import { usePageRole } from '../../../shared/ui/react/usePageRole';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
@@ -67,6 +67,10 @@ export function App() {
   const data: Overview = { ...(snapshot ?? empty), display: { ...display, ...pendingDisplay, theme: preference } };
   const [connected, setConnected] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
+  // For work that starts later than the render that offered it, such as a confirmation.
+  const connectedNow = useRef(false);
+  connectedNow.current = connected;
+  const losses = useRef(0);
   const [page, setPage] = useState<Page>(initialPage);
   const [filter, setFilter] = useState<Filter>(initialFilter);
   const [proposedOrder, setProposedOrder] = useState<string[]>();
@@ -96,7 +100,14 @@ export function App() {
   async function refresh() {
     const started = revision.current;
     const next = await api('/overview', decodeOverview);
-    if (started === revision.current) accept(next);
+    if (started !== revision.current) return false;
+    accept(next);
+    return true;
+  }
+  // Only a snapshot that was shown, on a link that has not dropped since, means connected.
+  async function reconnected() {
+    const before = losses.current;
+    return await refresh() && before === losses.current;
   }
 
   useEffect(() => {
@@ -115,6 +126,7 @@ export function App() {
         current.onmessage = current.onclose = null;
         current.close();
         clearTimeout(watchdog);
+        losses.current++;
         setConnected(false);
         setConnectionFailed(true);
         timer = window.setTimeout(async () => {
@@ -137,11 +149,11 @@ export function App() {
       };
       current.onclose = lost;
     };
-    void refresh().then(() => { if (!closed) setConnected(true); }).catch(() => { if (!closed) setConnectionFailed(true); });
+    void reconnected().then(live => { if (live && !closed) setConnected(true); }).catch(() => { if (!closed) setConnectionFailed(true); });
     connect();
     const restore = (event: PageTransitionEvent) => {
       if (!event.persisted || closed) return;
-      void refresh().then(() => { if (!closed) setConnected(true); })
+      void reconnected().then(live => { if (live && !closed) setConnected(true); })
         .catch(() => { if (!closed) { setConnected(false); setConnectionFailed(true); } });
     };
     const navigate = () => setPage(initialPage());
@@ -233,7 +245,8 @@ export function App() {
   async function execute(actions: Record<string, Action>, group?: Group, only?: string[]) {
     const requested = only || Object.keys(actions);
     // A confirmation or a report can stay open while the connection drops.
-    if (!connected) { setFailure('אין כרגע חיבור לשירות, ולכן הפעולה לא נשלחה.'); return; }
+    if (!connectedNow.current) { setFailure('אין כרגע חיבור לשירות, ולכן הפעולה לא נשלחה.'); return; }
+    if (viewOnlyPage()) { setFailure(viewOnlyNotice()); return; }
     if (!requested.length || requested.some(id => pendingIds.current.has(id))) return;
     requested.forEach(id => pendingIds.current.add(id));
     setPending([...pendingIds.current]);
