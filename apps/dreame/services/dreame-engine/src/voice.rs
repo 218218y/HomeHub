@@ -1,6 +1,9 @@
 //! Voice prompts, not the voice assistant. Vendor wire mapping: Tasshack
 //! dreame-vacuum/dreame/{types,device}.py: VOICE_PACKET_ID / VOICE_CHANGE_STATUS / VOICE_CHANGE.
-use crate::{Api, App, commands, robot_context};
+use crate::{Api, App, commands, robot_context, timestamp};
+
+mod attempts;
+use attempts::{Delivery, Hold};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -15,12 +18,7 @@ use md5::{Digest, Md5};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use std::{
-    collections::HashSet,
-    io::Read,
-    net::Ipv4Addr,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, io::Read, net::Ipv4Addr, time::Duration};
 use uuid::Uuid;
 
 pub const MAX_UPLOAD: usize = 16 * 1024 * 1024;
@@ -210,10 +208,9 @@ fn scoped(
         profile_for(&robot.cloud_link().device.model).ok_or(StatusCode::NOT_IMPLEMENTED)?;
     Ok((robot, epoch, profile))
 }
-fn recent_attempt(app: &App, device: Uuid) -> bool {
-    let mut attempts = app.voice_attempt.lock().unwrap();
-    attempts.retain(|_, at| at.elapsed() < Duration::from_secs(90));
-    attempts.contains_key(&device)
+fn hold(app: &App, device: Uuid, current: &Value) -> Result<Hold, StatusCode> {
+    attempts::hold(&app.data_dir, device, current.as_str(), timestamp())
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 pub async fn status(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     let (robot, epoch, profile) = scoped(&app, device)?;
@@ -222,9 +219,10 @@ pub async fn status(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Val
         return Err(StatusCode::CONFLICT);
     }
     let current = property(&status, PACK);
-    let busy = recent_attempt(&app, device);
+    let held = hold(&app, device, &current)?;
     Ok(Json(
-        json!({"current": current, "progress": progress(&status), "available": current.is_string() && status.raw.contains_key(&PROGRESS), "cooldown": busy,
+        json!({"current": current, "progress": progress(&status), "available": current.is_string() && status.raw.contains_key(&PROGRESS),
+        "cooldown": held != Hold::Clear, "unresolved": held == Hold::Unresolved,
         "model": profile.model, "catalog": catalog(profile).iter().map(|p| json!({"id":p.id,"name":p.name})).collect::<Vec<_>>() }),
     ))
 }
@@ -264,8 +262,7 @@ async fn dispatch(
     if epoch != expected_epoch || profile != expected_profile {
         return Err(StatusCode::CONFLICT);
     }
-    if recent_attempt(app, device)
-        || crate::exclusion_run::controls_locked(&app.data_dir, device)
+    if crate::exclusion_run::controls_locked(&app.data_dir, device)
         || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
     {
@@ -280,8 +277,15 @@ async fn dispatch(
         return Err(StatusCode::CONFLICT);
     }
     let status = observe(&robot).await?;
-    if !property(&status, PACK).is_string() || !status.raw.contains_key(&PROGRESS) {
+    let current = property(&status, PACK);
+    let Some(before) = current
+        .as_str()
+        .filter(|_| status.raw.contains_key(&PROGRESS))
+    else {
         return Err(StatusCode::NOT_IMPLEMENTED);
+    };
+    if hold(app, device, &current)? != Hold::Clear {
+        return Err(StatusCode::CONFLICT);
     }
     let p = progress(&status);
     if matches!(
@@ -294,21 +298,32 @@ async fn dispatch(
         return Err(StatusCode::CONFLICT);
     }
     let payload = json!({"id":id,"url":url,"md5":md5,"size":size}).to_string();
-    app.voice_attempt
-        .lock()
-        .unwrap()
-        .insert(device, Instant::now());
+    // Recorded before dispatch: without the record there is no send.
+    let request = attempts::begin(
+        &app.data_dir,
+        device,
+        profile.model,
+        id,
+        md5,
+        before,
+        timestamp(),
+    )
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     // Never retry an uncertain delivery. Acceptance is not installation success.
-    let outcome = match tokio::time::timeout(
+    let (delivery, outcome) = match tokio::time::timeout(
         Duration::from_secs(12),
         commands::send_once(&robot, &Command::write(INSTALL, RawValue::Str(payload))),
     )
     .await
     {
-        Ok(Ok(Some(0))) => "accepted",
-        Ok(Ok(Some(_))) => "rejected",
-        _ => "unknown",
+        Ok(Ok(Some(0))) => (Delivery::Accepted, "accepted"),
+        Ok(Ok(Some(_))) => (Delivery::Rejected, "rejected"),
+        _ => (Delivery::Unknown, "unknown"),
     };
+    if let Err(error) = attempts::settle(&app.data_dir, device, request, delivery) {
+        // The record stays "sending", which holds like an unknown reply.
+        eprintln!("Could not record the voice install reply: {error}");
+    }
     Ok(Json(json!({"outcome":outcome,"id":id})))
 }
 pub async fn official(
@@ -396,29 +411,6 @@ pub async fn custom(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn recent_voice_attempt_is_device_scoped_and_expires() {
-        let data = std::env::temp_dir().join(format!("dreame-voice-cooldown-{}", Uuid::new_v4()));
-        let app = crate::Bridge::new("127.0.0.1:38731".into(), Default::default(), data);
-        let first = Uuid::new_v4();
-        let second = Uuid::new_v4();
-        assert!(!recent_attempt(&app, first));
-        app.voice_attempt
-            .lock()
-            .unwrap()
-            .insert(first, Instant::now());
-        assert!(recent_attempt(&app, first));
-        assert!(!recent_attempt(&app, second));
-        let expired = Instant::now().checked_sub(Duration::from_secs(91)).unwrap();
-        app.voice_attempt.lock().unwrap().insert(first, expired);
-        app.voice_attempt
-            .lock()
-            .unwrap()
-            .insert(second, Instant::now());
-        assert!(!recent_attempt(&app, first));
-        assert!(recent_attempt(&app, second));
-        assert!(!app.voice_attempt.lock().unwrap().contains_key(&first));
-    }
     #[test]
     fn profiles_are_exact_and_separate() {
         assert_eq!(profile_for(L20.model), Some(L20));

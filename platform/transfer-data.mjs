@@ -137,7 +137,7 @@ export async function prepareTransferData(id, directory) {
     return;
   }
   if (id === 'dreame') {
-    for (const name of ['command-receipts', 'session.dpapi', 'session.dpapi.revoked']) await fs.rm(join(directory, name), { recursive: true, force: true });
+    for (const name of ['command-receipts', 'voice-attempts', 'session.dpapi', 'session.dpapi.revoked']) await fs.rm(join(directory, name), { recursive: true, force: true });
     return;
   }
   if (!['climate', 'lighting', 'switcher', 'aircare'].includes(id)) throw new Error('Unsupported transfer component');
