@@ -1,3 +1,5 @@
+import { boundedJson } from '../../shared/ui/react/device-client.ts';
+
 export const labels: Readonly<Record<string, string>> = {
   ready: 'פעיל', degraded: 'תקינות חלקית', starting: 'בהפעלה', retrying: 'ממתין לניסיון חוזר',
   conflict: 'הפורט תפוס', stopped: 'עצור', maintenance: 'בתחזוקה', missing: 'טרם הותקן',
@@ -16,8 +18,12 @@ type Decoder<T> = (value: unknown) => T;
 
 async function api<T>(route: string, decode: Decoder<T>, options?: RequestInit): Promise<T> {
   const response = await fetch('/api/v1/system/' + route, { cache: 'no-store', ...options });
-  if (response.ok) return decode(await response.json());
-  throw new SystemRequestError(response.status, await response.json().catch(() => null));
+  if (response.ok) {
+    const value = await boundedJson(response);
+    if (value === null) throw new Error('Invalid system reply');
+    return decode(value);
+  }
+  throw new SystemRequestError(response.status, await boundedJson(response, 64 * 1024).catch(() => null));
 }
 
 export function operationFailure(issue: unknown) {

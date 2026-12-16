@@ -7,6 +7,8 @@ from time import monotonic, time
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
@@ -18,12 +20,15 @@ from .backup_service import Backup, export_backup, restore_backup
 from .controller import Controller
 from .errors import Conflict, Invalid, NotFound
 from .group_service import Groups
-from .models import Action, DeviceDetails, Display, Group, Mac, Schedule, validate_action
+from .models import Action, DeviceDetails, Display, Group, InvalidAction, Mac, Schedule, validate_action
 from .schedule_service import Schedules
 from .store import Store
 
 VERSION = "0.1.1"
 COOKIE = "tadiran_climate_session"
+# Goes only on a refusal made before any command could have left for a device. A page
+# tells the user "not sent" on the strength of this header and of nothing else.
+NOT_DISPATCHED = {"X-HomeHub-Dispatch": "none"}
 
 
 def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None, *, preflight=False):
@@ -66,34 +71,36 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     def equal(candidate, expected):
         return bool(candidate and expected and hmac.compare_digest(candidate.encode(), expected.encode()))
 
+    def script(headers):
+        return equal(headers.get("authorization"), f"Bearer {api_key}" if api_key else None)
+
     def authorized(headers, cookies):
         return equal(cookies.get(COOKIE), session) or equal(headers.get("authorization"), f"Bearer {api_key}" if api_key else None)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
         if request.headers.get("host") != host:
-            return Response(status_code=403)
+            return Response(status_code=403, headers=NOT_DISPATCHED)
         if preflight and (request.method != "GET" or request.url.path != "/health/homehub"):
-            return Response(status_code=403)
+            return Response(status_code=403, headers=NOT_DISPATCHED)
         if request.url.path.startswith("/api/") or request.url.path == "/openapi.json":
             if not authorized(request.headers, request.cookies):
-                return JSONResponse({"detail": "יש לפתוח מחדש את דף האפליקציה"}, 401)
+                return JSONResponse({"detail": "יש לפתוח מחדש את דף האפליקציה"}, 401, NOT_DISPATCHED)
             if request.method not in ("GET", "HEAD"):
                 supplied_origin = request.headers.get("origin")
-                trusted_script = equal(request.headers.get("authorization"), f"Bearer {api_key}" if api_key else None)
                 if (supplied_origin and supplied_origin != origin) or (
-                    not trusted_script and (supplied_origin != origin or request.headers.get("x-climate-client") != "web")
+                    not script(request.headers) and (supplied_origin != origin or request.headers.get("x-climate-client") != "web")
                 ):
-                    return JSONResponse({"detail": "מקור הבקשה אינו מורשה"}, 403)
+                    return JSONResponse({"detail": "מקור הבקשה אינו מורשה"}, 403, NOT_DISPATCHED)
                 length = request.headers.get("content-length", "0")
                 if not length.isdecimal() or int(length) > 512 * 1024 or request.headers.get("transfer-encoding"):
-                    return Response(status_code=413)
+                    return Response(status_code=413, headers=NOT_DISPATCHED)
                 now = monotonic()
                 key = "discovery" if request.url.path == "/api/discovery" else "control"
                 span, cap = (15, 3) if key == "discovery" else (10, 40)
                 recent = [stamp for stamp in limits.get(key, []) if now - stamp < span]
                 if len(recent) >= cap:
-                    return JSONResponse({"detail": "יותר מדי בקשות. נסו בעוד מספר שניות."}, 429)
+                    return JSONResponse({"detail": "יותר מדי בקשות. נסו בעוד מספר שניות."}, 429, NOT_DISPATCHED)
                 limits[key] = [*recent, now]
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -109,18 +116,26 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         )
         return response
 
-    def refusal(status):
+    def refusal(status, headers):
         async def respond(_request, error):
-            return JSONResponse({"detail": str(error)}, status)
+            return JSONResponse({"detail": str(error)}, status, headers)
         return respond
 
-    for kind, status in ((ValueError, 422), (Invalid, 422), (NotFound, 404), (Conflict, 409)):
-        app.add_exception_handler(kind, refusal(status))
+    for kind, status in ((InvalidAction, 422), (Invalid, 422), (NotFound, 404), (Conflict, 409)):
+        app.add_exception_handler(kind, refusal(status, NOT_DISPATCHED))
+    # Any other ValueError may come from code that had already started a command.
+    app.add_exception_handler(ValueError, refusal(422, None))
+
+    @app.exception_handler(RequestValidationError)
+    async def unreadable_request(request: Request, error: RequestValidationError):
+        response = await request_validation_exception_handler(request, error)
+        response.headers.update(NOT_DISPATCHED)
+        return response
 
     def device(id):
         entry = controller.device(id)
         if not entry:
-            raise HTTPException(404, "המזגן לא נמצא")
+            raise HTTPException(404, "המזגן לא נמצא", NOT_DISPATCHED)
         return entry
 
     def checked_action(action):
@@ -194,7 +209,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     @app.post("/api/discovery")
     async def discover(body: dict[str, str]):
         if controller.scan_lock.locked():
-            raise HTTPException(409, "כבר מתבצע חיפוש ברשת")
+            raise HTTPException(409, "כבר מתבצע חיפוש ברשת", NOT_DISPATCHED)
         try:
             return await controller.scan(body.get("ip"))
         except lan.ERRORS:
@@ -249,7 +264,10 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         return {"ok": True}
 
     @app.post("/api/groups/{id}/execute")
-    async def execute_group(id: str, retry: list[Mac] | None = None, revision: str | None = None):
+    async def execute_group(id: str, request: Request, retry: list[Mac] | None = None, revision: str | None = None):
+        # A page always knows which version of the scene it displayed.
+        if revision is None and not script(request.headers) and store.get("groups", id):
+            raise Conflict("הדף אינו מעודכן. רעננו אותו והפעילו את התרחיש שוב.")
         return await group_service.execute(id, retry, revision)
 
     @app.post("/api/power")

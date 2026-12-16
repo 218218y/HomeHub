@@ -294,6 +294,68 @@ class ApiTests(unittest.TestCase):
                 exported = client.get("/api/backup", headers=headers).json()
                 self.assertEqual(exported["groups"], [{"name": "Night", "actions": {device_id: {"power": 0}}}])
 
+    def test_only_a_refusal_made_before_any_command_says_nothing_was_sent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'index.html').write_text('<h1>Climate</h1>')
+            app = create_app(root / 'test.sqlite', root, 38733, api_key="fixture-key")
+            device_id = "001122334455"
+            known = {"capabilities": ["power", "temperature"]}
+            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                  patch.object(Controller, "device", side_effect=lambda id: known if id == device_id else None),
+                  patch.object(Controller, "devices", return_value=[]),
+                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})) as manual,
+                  TestClient(app, base_url=ORIGIN, raise_server_exceptions=False) as client):
+                state = f"/api/devices/{device_id}/state"
+
+                def marked(response, status):
+                    self.assertEqual(response.status_code, status, response.text)
+                    self.assertEqual(response.headers.get("x-homehub-dispatch"), "none")
+
+                marked(client.patch(state, json={"power": 1}), 401)
+                client.get("/")
+                marked(client.patch(state, json={"power": 1}, headers={**HEADERS, "Origin": "https://example.org"}), 403)
+                marked(client.patch(state, content=b" " * (512 * 1024 + 1), headers=HEADERS), 413)
+                marked(client.patch(state, json={"power": 7}, headers=HEADERS), 422)
+                marked(client.patch(state, json={"power": 0, "temperature": 24}, headers=HEADERS), 422)
+                marked(client.patch("/api/devices/66778899aabb/state", json={"power": 1}, headers=HEADERS), 404)
+                marked(client.post("/api/groups/missing/execute", headers=HEADERS), 404)
+                manual.assert_not_awaited()
+
+                done = client.patch(state, json={"power": 1}, headers=HEADERS)
+                self.assertEqual(done.status_code, 200, done.text)
+                self.assertNotIn("x-homehub-dispatch", done.headers)
+                # A ValueError from anywhere else says nothing about what was already sent.
+                manual.side_effect = ValueError("raised while a command was running")
+                late = client.patch(state, json={"power": 1}, headers=HEADERS)
+                self.assertEqual(late.status_code, 422, late.text)
+                self.assertNotIn("x-homehub-dispatch", late.headers)
+
+    def test_a_page_runs_only_the_scene_it_displayed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'index.html').write_text('<h1>Climate</h1>')
+            app = create_app(root / 'test.sqlite', root, 38733, api_key="fixture-key")
+            device_id = "001122334455"
+            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                  patch.object(Controller, "device", return_value={"capabilities": ["power"]}),
+                  patch.object(Controller, "devices", return_value=[]),
+                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})) as manual,
+                  TestClient(app, base_url=ORIGIN) as client):
+                client.get("/")
+                saved = client.post("/api/groups", headers=HEADERS, json={"name": "Evening", "actions": {device_id: {"power": 1}}})
+                path = f"/api/groups/{saved.json()['id']}/execute"
+
+                unnamed = client.post(path, headers=HEADERS)
+                self.assertEqual(unnamed.status_code, 409, unnamed.text)
+                self.assertEqual(unnamed.headers.get("x-homehub-dispatch"), "none")
+                manual.assert_not_awaited()
+
+                # A local script has no displayed copy to be stale.
+                script = client.post(path, headers={"Authorization": "Bearer fixture-key"})
+                self.assertEqual(script.status_code, 200, script.text)
+                manual.assert_awaited_once_with(device_id, {"power": 1})
+
     def test_a_scene_with_one_invalid_action_commands_no_device(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -315,7 +377,8 @@ class ApiTests(unittest.TestCase):
                         raise ValueError("saved action is no longer supported")
 
                 with patch("backend.group_service.validate_action", side_effect=reject_one):
-                    refused = client.post(f"/api/groups/{saved.json()['id']}/execute", headers=HEADERS)
+                    shown = client.get("/api/groups", headers=HEADERS).json()[0]["revision"]
+                    refused = client.post(f"/api/groups/{saved.json()['id']}/execute", params={"revision": shown}, headers=HEADERS)
                 self.assertEqual(refused.status_code, 422, refused.text)
                 manual.assert_not_awaited()
 

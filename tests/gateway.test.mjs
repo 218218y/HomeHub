@@ -166,6 +166,9 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       });
       return res.end('framed-data');
     }
+    const dispatch = new URL(req.url, 'http://localhost').searchParams.get('dispatch');
+    if (dispatch) return res.writeHead(409, { 'Content-Type': 'application/json',
+      ...(dispatch !== 'unmarked' && { 'X-HomeHub-Dispatch': dispatch }) }).end('{"detail":"busy"}');
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
   });
   let badHandshake = false;
@@ -280,11 +283,20 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const refused = async (path, method, cookie) => {
     const response = await send(path, { method, headers: withSession(cookie), ...(method !== 'GET' && { body: '{}' }) });
     assert.equal(response.status, 403, path);
+    assert.equal(response.headers['x-homehub-dispatch'], 'none', 'the gateway refused this before any application saw it');
     return JSON.parse(response.body);
   };
   assert.deepEqual(await refused(app, 'POST', session), { error: 'Forbidden', reason: 'viewOnly' });
   assert.deepEqual(await refused('/apps/switcher/api/backup', 'GET', control), { error: 'Forbidden', reason: 'homeOnly' });
   assert.deepEqual(await refused('/apps/climate/api/backup', 'GET', control), { error: 'Forbidden' });
+  // "Nothing was sent" is said by whoever refused. The gateway repeats it for an
+  // application and never says it about an answer that came back from one.
+  for (const [dispatch, expected] of [['none', 'none'], ['unmarked', undefined], ['sent', undefined]]) {
+    const before = calls.length;
+    const response = await send(app + '?dispatch=' + dispatch, { method: 'POST', headers: withSession(control), body: '{}' });
+    assert.deepEqual([response.status, response.headers['x-homehub-dispatch'], calls.length - before], [409, expected, 1], dispatch);
+  }
+  assert.equal((await send('/api/v1/status')).headers['x-homehub-dispatch'], 'none');
   // Every mounted page learns whether to offer its controls. The hint never
   // grants anything: the refusals above and below come from the allowlist.
   for (const [cookie, role, pages] of [
