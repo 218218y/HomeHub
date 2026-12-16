@@ -926,3 +926,27 @@ fn recovery_never_overwrites_other_map_edits() {
         .push(json!([20, 20, 30, 30]));
     assert_eq!(classify(&changed, &original, added), Position::Conflict);
 }
+
+#[test]
+fn a_closed_stage_receipt_is_read_back_only_for_its_own_floor() {
+    let folder = std::env::temp_dir().join(format!("dreame-closed-receipt-{}", Uuid::new_v4()));
+    let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), folder.clone());
+    let device = Uuid::new_v4();
+    let link = StageLink {
+        run: Uuid::new_v4(),
+        epoch: 1,
+        stage: 0,
+        permit: Uuid::new_v4(),
+    };
+    // Floors are persisted as decimal strings because map IDs exceed JavaScript integers.
+    let receipt = json!({"phase": "cancelled", "floor": "7", "link": link});
+    fs::create_dir_all(dir(&folder)).unwrap();
+    fs::write(
+        dir(&folder).join(format!("{device}.last.json")),
+        receipt.to_string(),
+    )
+    .unwrap();
+    assert_eq!(coordinated_receipt(&app, device, 7).unwrap(), receipt);
+    assert_eq!(coordinated_receipt(&app, device, 8).unwrap(), Value::Null);
+    fs::remove_dir_all(folder).unwrap();
+}

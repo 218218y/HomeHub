@@ -162,7 +162,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         {
             let live = app.live.read().unwrap();
             if live.selected_device() != Some(input.device_id)
-                || live.snapshot["activeMap"] != floor
+                || live.snapshot["activeMap"].as_str() != Some(floor.to_string().as_str())
                 || live.snapshot["connection"] != "online"
                 || live.snapshot["workActive"] != false
             {

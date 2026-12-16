@@ -182,7 +182,9 @@ pub(super) fn coordinated_receipt(app: &Bridge, device: Uuid, floor: i64) -> any
     };
     let receipt: Value = serde_json::from_slice(&bytes)?;
     Ok(
-        if receipt["floor"] == floor && receipt.get("link").is_some() {
+        if receipt["floor"].as_str() == Some(floor.to_string().as_str())
+            && receipt.get("link").is_some()
+        {
             receipt
         } else {
             Value::Null
@@ -379,7 +381,7 @@ pub(super) fn recovered_map_for_stage(
     floor: i64,
     next: &StageLink,
 ) -> Option<String> {
-    if prior["phase"] != "restored" || prior["floor"] != floor {
+    if prior["phase"] != "restored" || prior["floor"].as_str() != Some(floor.to_string().as_str()) {
         return None;
     }
     let restored: StageLink = serde_json::from_value(prior.get("link")?.clone()).ok()?;
