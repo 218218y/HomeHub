@@ -384,7 +384,7 @@ class ImportApiTests(unittest.TestCase):
         self.cloud = FakeCloud()
         self.offline = self.transport.states.pop("192.168.1.21")
         self.app = create_app(38738, self.folder / "aircare.sqlite3", self.folder / "vault", web=web,
-            device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect),
+            device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect, locator=self.transport.locate),
             import_factory=lambda ctl: XiaomiImport(ctl, cloud=self.cloud, probe=lambda ip: self.transport.states.get(ip, {}).get("id"),
                                                    poll_delay=0.02, cooldown=0))
         self.client = self.enterContext(TestClient(self.app, base_url=HOST))
@@ -627,7 +627,7 @@ class ImportApiTests(unittest.TestCase):
         restored.close()
         self.assertNotIn(SECRET, target.read_bytes())
         app = create_app(38738, target, target.parent / "credentials", web=self.folder / "web",
-                         device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect))
+                         device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect, locator=self.transport.locate))
         with TestClient(app, base_url=HOST) as client:
             client.get("/")
             result = client.post(f"/api/devices/{ID}/refresh", headers=HEADERS).json()

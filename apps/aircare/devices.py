@@ -10,7 +10,7 @@ from local_home.command_state import CommandAttempt, command_outcome, verify_rea
 from local_home.storage import SQLiteStore
 from local_home.task_lifecycle import cancel_tasks, drain_tasks
 
-from miot import ConnectionFailure, FIELDS, IdentityMismatch, MODELS, Session
+from miot import ConnectionFailure, FIELDS, IdentityMismatch, MODELS, Session, locate
 
 
 ACTIVE_INTERVAL = 5
@@ -18,6 +18,8 @@ BACKGROUND_INTERVAL = 25
 VIEW_LEASE = 15
 STALE_AFTER = 45
 ACTIVE_STALE_AFTER = 20
+# How often an unreachable purifier is searched for at a new address.
+SEARCH_INTERVAL = 600
 
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, model TEXT NOT NULL, ip TEXT UNIQUE NOT NULL, "
@@ -108,11 +110,13 @@ def snapshot(session):
 
 
 class Devices:
-    def __init__(self, data, vault, *, connection=Session):
+    def __init__(self, data, vault, *, connection=Session, locator=locate):
         self.store = SQLiteStore(data, SCHEMA, wal=True, rows=True)
         self.db = self.store.db
         self.vault = vault
         self.connection = connection
+        self.locator = locator
+        self.searched = {}
         self.readings = {}
         self.locks = {}
         self.registration = asyncio.Lock()
@@ -284,6 +288,55 @@ class Devices:
             self.readings.pop(identity, None)
             self.last_poll.pop(identity, None)
             self.viewing.pop(identity, None)
+            self.searched.pop(identity, None)
+
+    def search_due(self, identity):
+        return monotonic() - self.searched.get(identity, -SEARCH_INTERVAL) >= SEARCH_INTERVAL
+
+    async def candidates(self, identity, last_ip):
+        """Other addresses that claim this device, at most once per interval."""
+        if self.stopping or not self.search_due(identity):
+            return []
+        self.searched[identity] = monotonic()
+        return [ip for ip in await asyncio.to_thread(self.locator, last_ip, identity) if ip != last_ip]
+
+    async def relocate(self, row, token):
+        """Follow a purifier to a new address once its own token answers there."""
+        identity = row["id"]
+        for ip in await self.candidates(identity, row["ip"]):
+            def inspect(address=ip):
+                with self.connection(address, token, identity) as session:
+                    if session.identify() != (identity, row["model"]):
+                        raise IdentityMismatch()
+                    return snapshot(session)
+            try:
+                values = await asyncio.to_thread(inspect)
+            except ConnectionFailure:
+                continue
+            async with self.lock(identity):
+                current = self.active(identity)
+                if self.stopping or current is None or (current["ip"], current["credential"]) != (row["ip"], row["credential"]):
+                    return False
+                self.move(identity, row["ip"], ip)
+                self.record(identity, values)
+            return True
+        return False
+
+    def move(self, identity, old, new):
+        # An entry still holding the new address is out of date, because this
+        # device has just answered there. Give it the vacated address; its own
+        # token check decides on the next read whether it is really there.
+        tables = ("devices", "pending_imports")
+        holders = [row["id"] for table in tables
+                   for row in self.db.execute(f"SELECT id FROM {table} WHERE ip=? AND id<>?", (new, identity))]
+        with self.store.transaction():
+            self.db.execute("UPDATE devices SET ip='' WHERE id=?", (identity,))
+            for table in tables:
+                self.db.execute(f"UPDATE {table} SET ip=? WHERE ip=? AND id<>?", (old, new, identity))
+            self.db.execute("UPDATE devices SET ip=? WHERE id=?", (new, identity))
+        for holder in holders:
+            self.readings.pop(holder, None)
+            self.last_poll.pop(holder, None)
 
     async def refresh(self, identity):
         if self.stopping:
@@ -329,6 +382,7 @@ class Devices:
             row = self.entry(identity)
             self.last_poll[identity] = monotonic()
             token = self.vault.get(row["credential"])
+            lost = False
             if token is None:
                 self.unavailable(identity, "needsAuthorization")
             else:
@@ -339,9 +393,15 @@ class Devices:
                     self.record(identity, await asyncio.to_thread(inspect))
                 except IdentityMismatch:
                     self.unavailable(identity, "identityMismatch")
+                    lost = True
                 except ConnectionFailure:
                     self.unavailable(identity, "offline")
-            return self.view(row)
+                    lost = True
+            view = self.view(row)
+        # The search runs outside the device lock so commands are not held up.
+        if lost and await self.relocate(row, token):
+            return self.view(self.entry(identity))
+        return view
 
     async def _refresh_pending(self, identity):
         row = self.pending(identity)
@@ -351,13 +411,26 @@ class Devices:
         if token is None:
             self.unavailable(identity, "needsAuthorization")
             return self.pending_view(row)
-        try:
-            return await self.add(row["ip"], token, row["name"], row["room"], identity,
+        async def verify(ip):
+            return await self.add(ip, token, row["name"], row["room"], identity,
                                   cloud_model=row["model"], pending_reference=row["credential"])
+        try:
+            return await verify(row["ip"])
         except IdentityMismatch:
             self.unavailable(identity, "identityMismatch")
-        except (ConnectionFailure, DeviceError):
+        except ConnectionFailure:
             pass
+        except DeviceError:
+            return await self._pending_state(identity)
+        # The cloud may still report an address the router has since replaced.
+        for ip in await self.candidates(identity, row["ip"]):
+            try:
+                return await verify(ip)
+            except (ConnectionFailure, DeviceError):
+                pass
+        return await self._pending_state(identity)
+
+    async def _pending_state(self, identity):
         current = self.active(identity)
         if current is not None:
             return self.view(current)
@@ -374,7 +447,10 @@ class Devices:
 
         async def pending_pass():
             for row in self.pending():
-                if self.readings.get(row["id"], {}).get("availability") not in {"identityMismatch", "needsAuthorization"}:
+                state = self.readings.get(row["id"], {}).get("availability")
+                # A mismatch may mean the address now belongs to another device,
+                # so it is worth another look whenever a new search is allowed.
+                if state != "needsAuthorization" and (state != "identityMismatch" or self.search_due(row["id"])):
                     try:
                         await self.refresh(row["id"])
                     except DeviceError:

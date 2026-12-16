@@ -82,7 +82,7 @@ def external_changes():
         time.sleep(.1)
 threading.Thread(target=external_changes, daemon=True).start()
 app = create_app(port, root / 'aircare.sqlite3', root / 'credentials',
-                 device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect),
+                 device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect, locator=transport.locate),
                  import_factory=lambda ctl: XiaomiImport(ctl, cloud=BrowserCloud(),
                      probe=lambda ip: transport.states.get(ip, {}).get('id'), cooldown=0))
 uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=False)

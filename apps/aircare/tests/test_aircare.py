@@ -48,8 +48,14 @@ class Transport:
                                         "favoriteLevel": 4, "favoriteSpeed": 800, "fanLevel": 1, "manualLevel": 2, "sound": True},
                        "192.168.1.21": {"id": "786af400", "model": "zhimi.airp.mb5a", "power": False, "pm25": 22}}
         self.writes = []
+        self.searches = []
         self.apply = True
         self.drop_ack = False
+
+    def locate(self, last_ip, identity):
+        # Every purifier answers an unauthenticated hello with its own ID.
+        self.searches.append((last_ip, identity))
+        return [ip for ip, state in self.states.items() if state["id"] == identity]
 
     def connect(self, ip, token, expected):
         fake = self
@@ -109,7 +115,7 @@ class LocalApiTests(unittest.TestCase):
         (self.web / "index.html").write_text("AirCare", encoding="utf8")
         self.transport = Transport()
         self.app = create_app(38738, self.folder / "store" / "aircare.sqlite3", self.folder / "vault",
-                              web=self.web, device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect))
+                              web=self.web, device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect, locator=self.transport.locate))
         self.client = self.enterContext(TestClient(self.app, base_url=HOST))
 
     def enroll(self, ip="192.168.1.20", token=SECRET.hex()):
