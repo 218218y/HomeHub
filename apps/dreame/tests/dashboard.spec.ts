@@ -416,6 +416,8 @@ for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed 
     created = true;
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
+  // An unmarked mounted page asks the gateway which role the account has.
+  if (mount) await page.route(url => url.pathname === '/api/v1/status', route => route.fulfill({ json: { role: 'control' } }));
   await page.route('**/api/v1/obstacles', route => route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }));
   await page.route('**/api/v1/obstacles/server-selected-id/photo', route => {
     expect(new URL(route.request().url()).pathname).toBe(mount + '/api/v1/obstacles/server-selected-id/photo');
@@ -438,6 +440,27 @@ for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed 
   const photo = page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' });
   await expect(photo).toBeVisible();
   await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+});
+
+for (const [name, reply] of [
+  ['the gateway cannot be asked', { status: 503, json: {} }],
+  ['the gateway reports a view-only account', { json: { role: 'view' } }],
+  ['the gateway reply names no known role', { json: { role: 'owner' } }],
+] as const) test('a mounted page stays read-only when ' + name, async ({ page }) => {
+  const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  const writes: string[] = [];
+  page.on('request', request => { if (!['GET', 'HEAD'].includes(request.method())) writes.push(request.url()); });
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route(url => url.pathname === '/api/v1/status', route => route.fulfill(reply));
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device },
+  } }));
+  await page.goto('/apps/dreame/');
+  await expect(page.locator('.map-warning[data-note="true"]')).toBeVisible();
+  expect(writes).toEqual([]);
 });
 
 test('desktop dashboard panels share their top and bottom edges', async ({ page }) => {

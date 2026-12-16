@@ -421,7 +421,10 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
       const asset = path === '/' ? 'index.html' : path.slice(1);
       if (!/^(?:index\.html|assets\/[\w.-]+|lamp\.svg|lighting\.webmanifest)$/.test(asset)) return res.writeHead(404).end();
       const type = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', webmanifest: 'application/manifest+json' }[asset.split('.').at(-1)];
-      void readFile(join(workspace, app, asset)).then(bytes => res.writeHead(200, { 'Content-Type': type }).end(bytes),
+      // The gateway marks every page it mounts with the signed-in account's role.
+      const mark = asset === 'index.html' && url.pathname.startsWith('/apps/');
+      void readFile(join(workspace, app, asset)).then(bytes => res.writeHead(200, { 'Content-Type': type }).end(mark
+        ? bytes.toString('utf8').replace('</head>', '<meta name="homehub-gateway-role" content="control"></head>') : bytes),
         () => res.writeHead(404).end());
     }
     const local = createServer(handle);
