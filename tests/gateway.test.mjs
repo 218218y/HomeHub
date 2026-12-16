@@ -473,6 +473,33 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   await access.update('revoke', 'viewer');
   await closed;
   assert.equal((await send('/api/v1/status', { headers: withSession(session) })).status, 401);
+  // Lowering a role ends what the account already has open, and logging out does the same.
+  {
+    const open = async cookie => {
+      const events = await send('/apps/switcher/api/events', { streaming: true, headers: withSession(cookie) });
+      events.on('error', () => {});
+      await once(events, 'data');
+      // Wrapped, so that awaiting `open` waits for the stream to open and not to close.
+      return { closed: new Promise(resolve => events.once('close', resolve)) };
+    };
+    const commanding = await login(await access.update('set', 'changing', 'control', 'switcher'));
+    assert.equal((await send(app, { method: 'POST', headers: withSession(commanding), body: '{}' })).status, 200);
+    const loweredStream = await open(commanding);
+    const lowered = await access.update('set', 'changing', 'view', 'switcher');
+    await loweredStream.closed;
+    const forwarded = calls.length;
+    assert.equal((await send(app, { method: 'POST', headers: withSession(commanding), body: '{}' })).status, 401);
+    const viewing = await login(lowered);
+    assert.deepEqual(JSON.parse((await send('/api/v1/status', { headers: withSession(viewing) })).body).role, 'view');
+    const refusedWrite = await send(app, { method: 'POST', headers: withSession(viewing), body: '{}' });
+    assert.deepEqual([refusedWrite.status, JSON.parse(refusedWrite.body)], [403, { error: 'Forbidden', reason: 'viewOnly' }]);
+    assert.equal(calls.length, forwarded, 'neither the old session nor the lowered one reached the application');
+    const signedOutStream = await open(viewing);
+    assert.equal((await send('/logout', { method: 'POST', headers: { ...withSession(viewing), 'X-HomeHub-LAN': 'portal' }, body: '{}' })).status, 200);
+    await signedOutStream.closed;
+    assert.equal((await send('/api/v1/status', { headers: withSession(viewing) })).status, 401);
+    await access.update('revoke', 'changing');
+  }
   const database = await fs.readFile(join(directory, 'lan-accounts.json'), 'utf8');
   assert.equal(database.includes(operator.accessKey), false);
 });

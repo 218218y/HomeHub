@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash, randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 import { promises as fs } from 'node:fs';
@@ -14,14 +15,31 @@ const hexPattern = /^[a-f0-9]{64}$/;
 const lifetime = 8 * 60 * 60 * 1000;
 export const rememberedDays = 30;
 const rememberedLifetime = rememberedDays * 24 * 60 * 60 * 1000;
+/** @param {boolean} remember */
 export const sessionAge = remember => (remember ? rememberedLifetime : lifetime) / 1000;
 const cookieName = '__Host-homehub-lan';
+/** @param {string} text */
 const digest = text => createHash('sha256').update(text).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
-const plain = value => value && typeof value === 'object' && !Array.isArray(value);
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const plain = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * @typedef {'view' | 'control'} Role
+ * @typedef {{ name: string, role: Role, apps: string[], digest: string }} AccountRecord
+ * @typedef {{ id: string, name: string, peer: string, binding: string, expires: number, remember: boolean }} SessionRecord
+ * @typedef {SessionRecord & { connections: Set<() => void>, timer: NodeJS.Timeout | undefined }} Session
+ */
 
 // win-acme owns this directory, outside the user-writable application data and
 // outside backups/public website assets. Never execute renewal hooks from source.
+/**
+ * @param {string} hostname
+ * @param {string | undefined} [programFiles]
+ */
 export function acmePemDirectory(hostname, programFiles = process.env.ProgramW6432 || process.env.ProgramFiles) {
   if (!programFiles || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(hostname) || hostname.length > 253) {
     throw new Error('Invalid managed ACME certificate directory');
@@ -29,30 +47,41 @@ export function acmePemDirectory(hostname, programFiles = process.env.ProgramW64
   return join(programFiles, 'HomeHub-ACME', 'certificates', hostname);
 }
 
+/** @type {X509Certificate[] | undefined} */
 let publicRoots;
 // Validate the entire export, not just the first certificate. During a renewal
 // win-acme writes separate PEM files; incomplete/untrusted exports must not
 // replace the current TLS context. Browser validation remains authoritative.
+/**
+ * @param {Buffer | string} pem
+ * @param {X509Certificate[]} [roots]
+ * @param {number} [now]
+ */
 export function validateAcmeChain(pem, roots, now = Date.now()) {
-  const text = pem.toString('utf8');
+  const text = typeof pem === 'string' ? pem : pem.toString('utf8');
   const pattern = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
   const blocks = text.match(pattern) || [];
   if (blocks.length < 2 || blocks.length > 8 || text.replace(pattern, '').trim()) throw new Error('Incomplete managed ACME certificate chain');
   const chain = blocks.map(block => new X509Certificate(block));
+  /** @param {X509Certificate} cert */
   const valid = cert => now >= +cert.validFromDate && now < +cert.validToDate;
-  if (chain[0].ca || chain.some(cert => !valid(cert))) throw new Error('Invalid managed ACME certificate validity');
+  if (chain[0]?.ca || chain.some(cert => !valid(cert))) throw new Error('Invalid managed ACME certificate validity');
   for (let i = 1; i < chain.length; i++) {
     const child = chain[i - 1], parent = chain[i];
-    if (!parent.ca || !child.checkIssued(parent) || !child.verify(parent.publicKey)) throw new Error('Invalid managed ACME certificate chain');
+    if (!child || !parent || !parent.ca || !child.checkIssued(parent) || !child.verify(parent.publicKey)) throw new Error('Invalid managed ACME certificate chain');
   }
   const last = chain.at(-1);
   const anchors = roots ?? (publicRoots ??= rootCertificates.map(pem => new X509Certificate(pem)));
-  if (!anchors.some(root => valid(root) && root.ca && (last.fingerprint256 === root.fingerprint256 ||
+  if (!last || !anchors.some(root => valid(root) && root.ca && (last.fingerprint256 === root.fingerprint256 ||
     (last.checkIssued(root) && last.verify(root.publicKey))))) throw new Error('Managed ACME chain is not anchored in a public root');
   return Math.min(...chain.map(cert => +cert.validToDate));
 }
 
 const maxPemBytes = 256 * 1024;
+/**
+ * @param {string} path
+ * @param {number} [maxBytes]
+ */
 async function readCertificateFile(path, maxBytes = maxPemBytes) {
   const info = await fs.lstat(path);
   if (!info.isFile() || info.size > maxBytes) throw new Error('Invalid LAN certificate file');
@@ -61,11 +90,20 @@ async function readCertificateFile(path, maxBytes = maxPemBytes) {
   return file;
 }
 
+/**
+ * @param {string} directory
+ * @param {string} hostname
+ */
 function tailnetCertificatePath(directory, hostname) {
   if (!isTailnetHostname(hostname)) throw new Error('Invalid Tailnet certificate hostname');
   return join(directory, 'tailnet-tls-' + hostname + '.json');
 }
 
+/**
+ * @param {string} directory
+ * @param {string} hostname
+ * @returns {Promise<[Buffer, Buffer] | null>}
+ */
 async function readTailnetCertificate(directory, hostname) {
   const file = await readCertificateFile(tailnetCertificatePath(directory, hostname), 4 * maxPemBytes + 512).catch(error => {
     if (error.code !== 'ENOENT') throw error;
@@ -82,6 +120,13 @@ async function readTailnetCertificate(directory, hostname) {
   return [Buffer.from(pair.certificate), Buffer.from(pair.privateKey)];
 }
 
+/**
+ * @param {string} hostname
+ * @param {Buffer} cert
+ * @param {Buffer} key
+ * @param {boolean} publicChain
+ * @param {X509Certificate[]} [anchors]
+ */
 function certificateContext(hostname, cert, key, publicChain, anchors) {
   const leaf = new X509Certificate(cert);
   const now = Date.now();
@@ -133,42 +178,60 @@ export async function gatewayTls(directory, hostname, tlsSource) {
   return certificateContext(hostname, cert, key, managed || tailnet);
 }
 
+/** @param {unknown} entry */
 function validAccount(entry) {
-  return plain(entry) && typeof entry.name === 'string' && namePattern.test(entry.name) && ['view', 'control'].includes(entry.role) &&
+  return plain(entry) && typeof entry.name === 'string' && namePattern.test(entry.name) && (entry.role === 'view' || entry.role === 'control') &&
     Array.isArray(entry.apps) && entry.apps.length > 0 && new Set(entry.apps).size === entry.apps.length &&
-    entry.apps.every(id => lanApps.includes(id));
+    entry.apps.every(id => /** @type {readonly unknown[]} */ (lanApps).includes(id));
 }
+/**
+ * @param {{ cookie?: string | undefined }} headers
+ * @param {string} name
+ */
 export function cookieValue(headers, name) {
   const values = (headers.cookie || '').split(';').map(part => part.trim())
     .filter(part => part.startsWith(name + '='));
-  return values.length === 1 ? values[0].slice(name.length + 1) : null;
+  const [value, ...others] = values;
+  return value !== undefined && others.length === 0 ? value.slice(name.length + 1) : null;
 }
+/** @type {(value: string, age?: number) => string} */
 export const sessionCookie = (value, age = lifetime / 1000) =>
   cookieName + '=' + value + '; Path=/; Max-Age=' + age + '; Secure; HttpOnly; SameSite=Strict';
 
+/** @param {string} directory */
 export async function gatewayAccess(directory) {
   const file = join(directory, 'lan-accounts.json');
   const saved = await optional(file, { format: 1, accounts: [] });
   if (saved?.format !== 1 || !Array.isArray(saved.accounts) || saved.accounts.length > 32 ||
-      saved.accounts.some(record => !validAccount(record) || typeof record.digest !== 'string' || !hexPattern.test(record.digest)) ||
-      new Set(saved.accounts.map(record => record.name)).size !== saved.accounts.length) {
+      saved.accounts.some((/** @type {Record<string, unknown>} */ record) => !validAccount(record) || typeof record.digest !== 'string' || !hexPattern.test(record.digest)) ||
+      new Set(saved.accounts.map((/** @type {AccountRecord} */ record) => record.name)).size !== saved.accounts.length) {
     throw new Error('Invalid LAN account store');
   }
-  let accounts = new Map(saved.accounts.map(record => [record.name, record]));
+  /** @type {Map<string, AccountRecord>} */
+  let accounts = new Map(saved.accounts.map((/** @type {AccountRecord} */ record) => [record.name, record]));
   // Only token digests are written to disk, together with the account store so
   // revocation and key rotation cannot leave a usable remembered session behind.
+  /** @type {Map<string, Session>} */
   const sessions = new Map();
   let epoch = 0;
+  /** @type {Promise<unknown>} */
   let pending = Promise.resolve();
+  /**
+   * @template T
+   * @param {() => Promise<T>} work
+   * @returns {Promise<T>}
+   */
   function serialized(work) {
     const operation = pending.then(work);
     pending = operation.catch(() => {});
     return operation;
   }
+  /** @param {Session} session */
   function closeConnections(session) {
     for (const close of session.connections) close();
     session.connections.clear();
   }
+  /** @param {string} id */
   function forget(id) {
     const session = sessions.get(id);
     if (!session) return;
@@ -176,7 +239,9 @@ export async function gatewayAccess(directory) {
     clearTimeout(session.timer);
     closeConnections(session);
   }
+  /** @param {SessionRecord} record */
   function add(record) {
+    /** @type {Session} */
     const session = { ...record, connections: new Set(), timer: undefined };
     sessions.set(record.id, session);
     function armExpiry() {
@@ -189,11 +254,15 @@ export async function gatewayAccess(directory) {
     }
     armExpiry();
   }
+  /**
+   * @param {unknown} record
+   * @returns {record is SessionRecord}
+   */
   const validRecord = record => plain(record) && typeof record.id === 'string' && hexPattern.test(record.id) &&
     typeof record.name === 'string' && accounts.has(record.name) &&
     typeof record.peer === 'string' && isIPv4(record.peer) &&
     typeof record.binding === 'string' && hexPattern.test(record.binding) &&
-    Number.isSafeInteger(record.expires) && record.expires > Date.now() && record.expires <= Date.now() + rememberedLifetime &&
+    typeof record.expires === 'number' && Number.isSafeInteger(record.expires) && record.expires > Date.now() && record.expires <= Date.now() + rememberedLifetime &&
     record.remember === true;
   if (Array.isArray(saved.sessions) && saved.sessions.length <= 128) {
     for (const record of saved.sessions) if (validRecord(record) && !sessions.has(record.id)) {
@@ -201,11 +270,21 @@ export async function gatewayAccess(directory) {
       add({ id, name, peer, binding, expires, remember: true });
     }
   }
+  /**
+   * @param {Map<string, AccountRecord>} nextAccounts
+   * @param {SessionRecord[]} records
+   */
   function persist(nextAccounts, records) {
     return write(file, { format: 1, accounts: [...nextAccounts.values()], sessions: [...records]
       .filter(record => record.remember && record.expires > Date.now())
       .map(({ id, name, peer, binding, expires }) => ({ id, name, peer, binding, expires, remember: true })) });
   }
+  /**
+   * @param {string} action
+   * @param {string} [name]
+   * @param {string} [role] the account role for `set`, the granted application for `grant`
+   * @param {string} [resources]
+   */
   function update(action, name, role, resources) {
     if (action === 'list' && !name) return [...accounts.values()].map(({ digest: _, ...record }) => record);
     if (!['set', 'revoke', 'grant'].includes(action) || typeof name !== 'string' || !namePattern.test(name)) throw new Error('Use lan-account list, set NAME ROLE APPS, grant NAME APP, or revoke NAME');
@@ -216,54 +295,73 @@ export async function gatewayAccess(directory) {
         const apps = resources === 'all' ? lanApps : (resources || '').split(',');
         if (!validAccount({ name, role, apps }) || (!accounts.has(name) && accounts.size >= 32)) throw new Error('Invalid LAN role, app list or account limit');
         key = secret();
-        next.set(name, { name, role, apps, digest: digest(key) });
+        next.set(name, { name, role: /** @type {Role} */ (role), apps: [...apps], digest: digest(key) });
       } else if (action === 'grant') {
         const account = next.get(name);
         if (!account) throw new Error('LAN account not found');
-        if (!lanApps.includes(role) || resources !== undefined) throw new Error('Invalid LAN role or app list');
+        if (role === undefined || !/** @type {readonly string[]} */ (lanApps).includes(role) || resources !== undefined) throw new Error('Invalid LAN role or app list');
         next.set(name, { ...account, apps: [...new Set([...account.apps, role])] });
       } else if (!next.delete(name)) throw new Error('LAN account not found');
       const records = [...sessions.values()].filter(session => action === 'grant' || session.name !== name);
       await persist(next, records);
       accounts = next;
       if (action !== 'grant') for (const [id, session] of sessions) if (session.name === name) forget(id);
-      if (action === 'grant') return { name, role: next.get(name).role, apps: next.get(name).apps };
-      return key ? { name, role, apps: next.get(name).apps, accessKey: key } : { revoked: name };
+      const changed = next.get(name);
+      if (changed && action === 'grant') return { name, role: changed.role, apps: changed.apps };
+      return changed && key ? { name, role, apps: changed.apps, accessKey: key } : { revoked: name };
     });
   }
+  /**
+   * @param {string} name
+   * @param {string} key
+   * @param {string | undefined} peer
+   * @param {string} binding
+   * @param {boolean} [remember]
+   * @param {string} [replace] id of the session this login supersedes
+   */
   function login(name, key, peer, binding, remember = false, replace) {
     return serialized(async () => {
       const account = accounts.get(name);
       if (!keyPattern.test(key || '') || !timingSafeEqual(Buffer.from(digest(key), 'hex'),
-        Buffer.from(account?.digest || '0'.repeat(64), 'hex')) || !account || !isIPv4(peer)) return null;
+        Buffer.from(account?.digest || '0'.repeat(64), 'hex')) || !account || !peer || !isIPv4(peer)) return null;
       for (const [id, session] of sessions) if (session.expires <= Date.now()) forget(id);
-      if (sessions.size - Number(sessions.has(replace)) >= 128) return null;
+      if (sessions.size - Number(replace !== undefined && sessions.has(replace)) >= 128) return null;
       const token = secret();
       const record = { id: digest(token), name, peer, binding: digest(binding),
         expires: Date.now() + (remember ? rememberedLifetime : lifetime), remember };
-      if (remember || sessions.get(replace)?.remember) {
-        await persist(accounts, [...sessions.values()].filter(session => session.id !== replace).concat(record));
+      if (remember || (replace !== undefined && sessions.get(replace)?.remember)) {
+        await persist(accounts, [...[...sessions.values()].filter(session => session.id !== replace), record]);
       }
-      forget(replace);
+      if (replace !== undefined) forget(replace);
       add(record);
       return token;
     });
   }
+  /**
+   * @param {{ headers: { cookie?: string | undefined }, socket: { remoteAddress?: string | undefined } }} req
+   * @param {string} binding
+   */
   function current(req, binding) {
     const token = cookieValue(req.headers, cookieName);
-    if (!keyPattern.test(token || '')) return null;
+    if (!token || !keyPattern.test(token)) return null;
     const id = digest(token);
     const session = sessions.get(id);
     if (!session || session.expires <= Date.now() || session.peer !== req.socket.remoteAddress || session.binding !== digest(binding)) return null;
     const account = accounts.get(session.name);
     return account ? { id, account, epoch } : null;
   }
+  /** @param {string} id */
   function end(id) {
     return serialized(async () => {
       if (sessions.get(id)?.remember) await persist(accounts, [...sessions.values()].filter(session => session.id !== id));
       forget(id);
     });
   }
+  /**
+   * @param {{ id: string, epoch: number }} session
+   * @param {{ destroyed: boolean, once(event: 'close', listener: () => void): unknown }} stream
+   * @param {() => void} close
+   */
   function track(session, stream, close) {
     const active = sessions.get(session.id);
     if (!active || session.epoch !== epoch || active.expires <= Date.now() || stream.destroyed || active.connections.size >= 24) return false;

@@ -12,5 +12,5 @@
     "noUncheckedIndexedAccess": true,
     "types": ["node"]
   },
-  "include": ["platform/**/*.mts", "platform/portal-session.mjs", "apps/camera/*.mts"]
+  "include": ["platform/**/*.mts", "platform/portal-session.mjs", "platform/gateway-access.mjs", "platform/gateway-host.mjs", "platform/gateway-proxy.mjs", "platform/upstream-websocket.mjs", "platform/release-trust.mjs", "apps/camera/*.mts"]
 }

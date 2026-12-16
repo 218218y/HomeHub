@@ -8,7 +8,7 @@ from itertools import combinations
 from math import isfinite
 from uuid import UUID
 
-from .scheduler import RETRY_WINDOW, START_GRACE, next_occurrence
+from .scheduler import RETRY_WINDOW, START_GRACE, next_event
 
 
 def _uuid(value):
@@ -91,6 +91,21 @@ def _group_occurrences(events, actions_conflict):
     return conflicts, eligible, operations
 
 
+def _without_superseded_deferrals(events, deferred, actions_conflict):
+    """Drop a shutdown moved out of a clock gap when a placed rule claims that minute."""
+    def moved(event):
+        return (event["scheduleId"], event["deviceId"], event["occurrenceUtc"]) in deferred
+
+    def superseded(event):
+        return moved(event) and any(
+            not moved(other) and not other["skipped"] and other["deviceId"] == event["deviceId"]
+            and other["occurrenceUtc"][:16] == event["occurrenceUtc"][:16]
+            and actions_conflict(event["action"], other["action"])
+            for other in events)
+
+    return [event for event in events if not superseded(event)]
+
+
 def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, parse_profile=None):
     definitions = request["definitions"]
     if definitions["adapter"] != adapter:
@@ -118,13 +133,16 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
             raise ValueError("Plan exceeded the lab schedule limit")
 
     occurrences = []
+    deferred = set()
     for schedule_id, row, rule, skip in rules:
-        event = next_occurrence(rule, after)
-        while event is not None and event[0] <= through:
-            stamp, raw_action, edge = event
+        event = next_event(rule, after)
+        while event is not None and event.stamp <= through:
+            stamp, raw_action, edge, moved = event
             profile_id = raw_action.get("profile")
             action, profile_revision = profiles[profile_id] if profile_id is not None else (raw_action, None)
             for device_id in sorted(row["value"]["devices"]):
+                if moved:
+                    deferred.add((schedule_id, device_id, _iso(stamp)))
                 occurrences.append({
                     "scheduleId": schedule_id, "deviceId": device_id, "occurrenceUtc": _iso(stamp), "edge": edge,
                     "definitionRevision": row["revision"], "profileId": profile_id, "profileRevision": profile_revision, "skipped": stamp == skip,
@@ -133,7 +151,8 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
                 })
                 if len(occurrences) > 10000:
                     raise ValueError("Plan exceeded the lab occurrence limit")
-            event = next_occurrence(rule, stamp)
+            event = next_event(rule, stamp)
+    occurrences = _without_superseded_deferrals(occurrences, deferred, actions_conflict)
     occurrences.sort(key=lambda item: (item["occurrenceUtc"], item["deviceId"], item["scheduleId"], item["edge"]))
     conflicts, eligible, operations = _group_occurrences(occurrences, actions_conflict)
     return {"adapter": adapter, "definitionCursor": definitions["cursor"], "catalogCursor": request["catalog"]["cursor"],

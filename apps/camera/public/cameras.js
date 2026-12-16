@@ -5,8 +5,7 @@ import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity } from './playback-controls.js';
 import { createLiveQualityPreference, liveQualityKey } from './live-quality-preference.js';
 import { cameraMovement, createArchive } from './camera-tools.js';
-import { localParts } from './archive-timeline.js';
-import { archiveController } from './archive-controller.js';
+import { bindCardReview } from './camera-card-review.js';
 import { bindFullscreen } from './archive-presentation.js';
 import { checked } from './camera-http.js';
 import { cameraLayoutId, createInventoryReader, decodeInventoryPreview, inventoryChanges, orderCameraInventory } from './camera-inventory.js';
@@ -15,6 +14,8 @@ import { shortcutMode, observeShortcutSize } from './home-shortcuts.js';
 import { layoutState } from './browser-state.js';
 import { layoutKey as storageKey, layoutLimit, readCameraPreferences, encodeCameraPreferences } from './layout-preference.js';
 import { mount } from './runtime.js';
+import { createServiceCheck } from './camera-service-check.js';
+import { addPlaybackTotals, finishFreeze, finishWatching, playbackMetrics } from './playback-metrics.js';
 import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-talk.js';
 import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
@@ -522,45 +523,6 @@ function updatePlaybackTimer(camera) {
   if (camera.live || camera.archivePaused || camera.autoplayBlocked || !isDisplayed(camera)) session.setDeadline();
   else if (camera.stalled) session.setDeadline(stalledTimeout, 'playbackStalled');
   else session.setDeadline(camera.native ? directStreamTimeout : streamTimeout, 'initialFrameTimeout');
-}
-
-function playbackMetrics(camera) {
-  const { attempt, player } = camera;
-  if (!attempt) return null;
-  const video = player?.video;
-  const ranges = video?.buffered;
-  const edge = ranges?.length ? ranges.end(ranges.length - 1) : null;
-  const quality = video?.getVideoPlaybackQuality?.();
-  const now = performance.now();
-  const elapsed = since => since === null ? 0 : Math.round(Math.max(0, now - since));
-  const { path, queueMs, firstFrameMs, freezeCount, freezeMs, watchMs, reason, attempts } = attempt;
-  return { path, queueMs, firstFrameMs, freezeCount, freezeMs: freezeMs + elapsed(attempt.stalledSince), reason, attempts,
-    watchMs: watchMs + elapsed(attempt.playingSince), stalledMedia: attempt.stalledMedia,
-    ...player?.metrics, bufferedWindowMs: edge === null ? null : Math.round((edge - ranges.start(0)) * 1000),
-    bufferLagMs: edge === null ? null : Math.max(0, Math.round((edge - video.currentTime) * 1000)),
-    decodedDimensions: video?.videoWidth && video.videoHeight ? { width: video.videoWidth, height: video.videoHeight } : null,
-    droppedFrames: quality?.droppedVideoFrames ?? null };
-}
-
-function finishWatching(attempt, now) {
-  if (!attempt || attempt.playingSince === null) return;
-  attempt.watchMs += Math.round(Math.max(0, (now ?? performance.now()) - attempt.playingSince));
-  attempt.playingSince = null;
-}
-
-function finishFreeze(attempt, now) {
-  if (!attempt || attempt.stalledSince === null) return;
-  attempt.freezeMs += Math.round((now ?? performance.now()) - attempt.stalledSince);
-  attempt.stalledSince = null;
-}
-
-function addPlaybackTotals(totals, attempt) {
-  if (!attempt) return;
-  totals.watchMs += attempt.watchMs;
-  totals.freezeMs += attempt.freezeMs;
-  totals.freezeCount += attempt.freezeCount;
-  totals.peakPendingBytes = Math.max(totals.peakPendingBytes, attempt.peakPendingBytes ?? 0);
-  if (attempt.reason) totals.failures[attempt.reason] = (totals.failures[attempt.reason] ?? 0) + 1;
 }
 
 function clearPlayback(camera, preservePreview = false) {
@@ -1132,7 +1094,7 @@ function openCardReview(camera, fullscreen, { passive = false } = {}) {
   if (cardReview?.camera !== camera) {
     if (passive && cardReview?.engaged) return;
     closeCardReview();
-    cardReview = camera.review ??= bindCardReview(camera);
+    cardReview = camera.review ??= bindCardReview(camera, cardReviewHost);
     cardReview.open(fullscreen);
   } else cardReview.setFullscreen(fullscreen);
   return cardReview;
@@ -1144,236 +1106,32 @@ function syncCardReviewFullscreen() {
   else cardReview?.setFullscreen(false);
 }
 
-function bindCardReview(camera) {
-  const fragment = byId('camera-archive-template').content.cloneNode(true);
-  const surface = fragment.querySelector('.archive-screen');
-  const dock = fragment.querySelector('.archive-overlay');
-  const current = dock.querySelector('.camera-archive-mode');
-  const browse = dock.querySelector('.camera-archive-browse');
-  const load = dock.querySelector('.camera-archive-load');
-  const live = dock.querySelector('.camera-archive-return');
-  const catalogInfo = dock.querySelector('.camera-archive-catalog-info');
-  const calendar = dock.querySelector('.camera-archive-calendar');
-  const day = calendar.querySelector('input');
-  const liveClock = dock.querySelector('.camera-archive-live-clock');
-  const information = dock.querySelector('.camera-archive-information');
-  camera.layer.parentElement.append(surface, fragment.querySelector('.archive-time-preview'));
-  camera.card.append(dock);
-  dock.hidden = true;
-  const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
-  let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation;
-  let today;
-  const controller = archiveController(camera.card, {
-    active: false,
-    externalFullscreen: true,
-    zoomMode: () => camera.id === fullscreenId ? 'fullscreen' : !fullscreenId && camera.id === focusId ? 'focus' : 'page',
-    async beforeRead(signal, purpose) {
-      setPhase(purpose === 'catalog' ? 'catalog' : 'opening');
-      if (ownerGroup !== undefined) return;
-      const group = camera.features?.group;
-      if (!group) throw new Error('פרטי החיבור למצלמה אינם זמינים.');
-      camera.quality.close();
-      camera.card.classList.add('archive-handoff');
-      const siblings = [...devices.values()].filter(item => samePhysical(camera, item));
-      const stopped = await Promise.all(siblings.map(item => item.talk.stopAndConfirm()));
-      signal.throwIfAborted();
-      if (!stopped.every(Boolean)) throw new Error('לא התקבל אישור לסיום הדיבור. נסו שוב.');
-      focusRequest?.abort();
-      await Promise.all(siblings.map(item => {
-        item.cancelMove();
-        item.controlOpening?.abort();
-        return releaseControl(item, item.controlTicket, true);
-      }));
-      signal.throwIfAborted();
-      if (camera.features?.group !== group) throw new Error('החיבור למצלמה השתנה. נסו שוב.');
-      controller.sound = { enabled: camera.soundEnabled, volume: camera.archiveVolume ?? preferences.volume / 100 };
-      ownerGroup = group;
-      archiveGroup = ownerGroup;
-      claimArchive(ownerGroup);
-      camera.card.classList.add('archive-selected');
-      syncCameraSessions();
-    },
-    onCatalog(data) {
-      catalog = data;
-      day.value = data.date ?? '';
-      updateControls();
-    },
-    onFrame() {
-      surface.hidden = false;
-      setPhase('archive');
-    },
-    onReadOutcome(outcome) {
-      if (outcome === 'catalog' || outcome === 'catalog-error' || ownerGroup === undefined) {
-        controller.release();
-        restoreLive();
-        return;
-      }
-      surface.hidden = false;
-      setPhase('archive');
-      controller.presentation.revealTimeline();
-    },
-  });
-
-  function updateControls() {
-    const working = catalogueWarmup?.camera === camera || catalog?.refreshing;
-    const ready = Boolean(catalog && catalog.catalogStatus !== 'miss');
-    dock.toggleAttribute('data-catalog-ready', ready);
-    dock.toggleAttribute('data-catalog-working', Boolean(working || phase === 'catalog'));
-    live.hidden = phase === 'live';
-    calendar.hidden = phase !== 'live';
-    if (calendar.hidden) calendar.open = false;
-    load.hidden = phase !== 'catalog' && phase !== 'live';
-    load.disabled = phase === 'catalog' || Boolean(working);
-    const loadLabel = load.disabled ? 'טוען הקלטות…' : ready ? 'רענן הקלטות' : 'טען הקלטות';
-    load.querySelector('span').textContent = loadLabel;
-    load.title = loadLabel;
-    load.setAttribute('aria-label', loadLabel);
-    browse.hidden = phase !== 'live' || controller.presentation.fullscreen;
-    const stamp = catalog?.checkedAt && new Date(catalog.checkedAt);
-    const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
-    const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית' }[catalog?.catalogStatus];
-    const activity = working ? 'טוען רשימת הקלטות ברקע…' : catalog?.lastRefresh === 'partial' && label !== 'רשימה חלקית'
-      ? 'העדכון האחרון היה חלקי' : '';
-    catalogInfo.textContent = [activity, label, age].filter(Boolean).join(' · ');
-  }
-
-  function setPhase(value) {
-    phase = value;
-    updateControls();
-    updateLive();
-    updateToolbar();
-  }
-
-  async function cache(date, quiet = false) {
-    clearTimeout(cacheTimer);
-    if (!opened || phase !== 'live' || (quiet && document.hidden)) return;
-    const request = cacheOperation = controller.readCached({ date, quiet });
-    const result = await request;
-    if (cacheOperation !== request) return;
-    cacheOperation = undefined;
-    if (opened && phase === 'live') {
-      scheduleCache(result?.refreshing ? 3000 : result?.catalogStatus === 'complete' ? 60000 : 120000);
-      if (controller.presentation.timelineVisible && result?.catalogStatus === 'miss') scheduleCatalogueRefresh(350);
-    }
-  }
-
-  function scheduleCache(delay = 60000) {
-    clearTimeout(cacheTimer);
-    if (opened && phase === 'live') cacheTimer = setTimeout(() => void cache(selectedDay, true), delay);
-  }
-
-  function restoreLive() {
-    surface.hidden = true;
-    camera.card.classList.remove('archive-selected', 'archive-handoff');
-    const releasedGroup = ownerGroup;
-    ownerGroup = undefined;
-    if (releasedGroup !== undefined && archiveGroup === releasedGroup) {
-      const sound = controller.sound;
-      camera.archiveVolume = sound.volume;
-      camera.soundEnabled = sound.enabled;
-      camera.audioBlocked = false;
-      archiveGroup = undefined;
-      claimArchive(undefined);
-      if (pageActive) syncCameraSessions();
-    }
-    setPhase('live');
-    scheduleCache();
-  }
-
-  function returnLive(prefetch) {
-    controller.stop({ keepCatalog: prefetch });
-    restoreLive();
-    if (prefetch && (!catalog || catalog.catalogStatus !== 'complete')) void cache(selectedDay, true);
-  }
-
-  function updateClock() {
-    liveClock.hidden = phase !== 'live' || !camera.live;
-    if (phase !== 'live' || !opened) return;
-    const instant = Math.floor(Date.now() / 1000);
-    controller.setLiveEventTime(instant);
-    if (liveClock.hidden) return;
-    const now = localParts(instant);
-    liveClock.textContent = now.time;
-    if (today && today !== now.date && !selectedDay && catalog?.date === today) void cache(now.date, true);
-    today = now.date;
-  }
-
-  function updateLive() {
-    updateClock();
-    const text = phase === 'archive' ? 'הקלטות'
-      : phase === 'catalog' ? 'טוען הקלטות מהכרטיס…'
-        : phase === 'opening' ? 'פותח הקלטה…'
-          : camera.live ? 'חי' : camera.wanted ? 'מתחבר לשידור חי…' : 'השידור מושהה';
-    if (current.textContent !== text) current.textContent = text;
-    current.title = text;
-  }
-
-  function loadRecordings() {
-    if (!opened || phase !== 'live') return;
-    clearTimeout(cacheTimer);
-    void controller.load({ refresh: true, date: catalog?.catalogStatus === 'miss' && !selectedDay ? undefined : catalog?.date ?? selectedDay });
-  }
-  day.addEventListener('change', () => {
-    selectedDay = day.value || undefined;
-    const summary = information.querySelector('summary');
-    summary.focus({ preventScroll: true });
-    calendar.open = false;
-    information.open = false;
-    void cache(selectedDay);
-  });
-  load.addEventListener('click', loadRecordings);
-  live.addEventListener('click', () => returnLive(true));
-  browse.addEventListener('click', () => {
+const cardReviewHost = {
+  get template() { return byId('camera-archive-template'); },
+  zoomMode: camera => camera.id === fullscreenId ? 'fullscreen' : !fullscreenId && camera.id === focusId ? 'focus' : 'page',
+  siblings: camera => [...devices.values()].filter(item => samePhysical(camera, item)),
+  cancelFocusRequest: () => focusRequest?.abort(),
+  releaseControl: camera => releaseControl(camera, camera.controlTicket, true),
+  defaultVolume: () => preferences.volume / 100,
+  warmingUp: camera => catalogueWarmup?.camera === camera,
+  phaseChanged: updateToolbar,
+  scheduleCatalogueRefresh,
+  claim(group) {
+    archiveGroup = group;
+    claimArchive(group);
+    syncCameraSessions();
+  },
+  holds: group => archiveGroup === group,
+  release() {
+    archiveGroup = undefined;
+    claimArchive(undefined);
+    if (pageActive) syncCameraSessions();
+  },
+  browse(camera) {
     closeCardReview();
     void archive.open(camera, () => canUseNativeActions(camera) && devices.get(camera.id) === camera);
-  });
-
-  function setFullscreen(full) {
-    controller.presentation.setFullscreen(full);
-    updateControls();
-  }
-
-  return {
-    camera, get claimed() { return ownerGroup !== undefined; }, get engaged() { return phase !== 'live'; }, updateLive, setFullscreen,
-    setZoomMode: controller.setZoomMode,
-    setDefaultAudio(enabled) { controller.sound = { ...controller.sound, enabled }; },
-    get timelineVisible() { return controller.presentation.timelineVisible; },
-    revealTimeline: controller.presentation.revealTimeline,
-    toggleTimeline: controller.presentation.toggleTimeline,
-    backgroundChanged(readCache = false) {
-      if (!opened || phase !== 'live') return;
-      updateControls();
-      if (readCache) void cache(selectedDay, true);
-    },
-    checkCache() {
-      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(selectedDay, true);
-    },
-    open(full) {
-      opened = true;
-      dock.hidden = false;
-      controller.setCamera(camera);
-      setFullscreen(full);
-      controller.presentation.open();
-      setPhase('live');
-      clockTimer = setInterval(updateClock, 1000);
-      void cache();
-    },
-    dispose() {
-      // The reusable close path has already stopped active review before removal.
-      controller.destroy();
-    },
-    close() {
-      opened = false;
-      cacheOperation = selectedDay = catalog = today = undefined;
-      clearTimeout(cacheTimer);
-      clearInterval(clockTimer);
-      returnLive(false);
-      controller.presentation.close();
-      calendar.open = false;
-      dock.hidden = true;
-    },
-  };
-}
+  },
+};
 
 function toggleFullscreen(camera) {
   reorder.cancel();
@@ -2051,7 +1809,7 @@ const settings = mountCameraSettings(byId('camera-settings-controls'), byId('cam
     savePreferences();
     byId('layout-announcement').textContent = 'הפריסה השמורה נמחקה';
   },
-  checkService,
+  checkService: () => void serviceCheck.run(),
   playbackReport: savePlaybackReport,
   openAccount: () => account?.open(),
   talkProbe: mode => { talkProbeMode = mode; settings.update({ talkProbe: mode }); },
@@ -2076,49 +1834,7 @@ window.addEventListener('storage', event => {
   } catch { /* Keep the current view usable. */ }
 });
 
-let serviceRequest;
-async function checkService() {
-  if (serviceRequest || !pageActive) return;
-  const request = serviceRequest = new AbortController();
-  settings.update({ serviceStatus: 'בודק שירותים…', serviceBusy: true, serviceReport: false });
-  try {
-    const result = await fetch(mount + '/health', { signal: AbortSignal.any([request.signal, AbortSignal.timeout(4500)]) });
-    if (!result.ok) throw new Error('Camera Hub health is unavailable');
-    const health = await result.json();
-    const engine = !health.go2rtc.available ? 'go2rtc אינו זמין' : !health.go2rtc.streamsReadable
-      ? 'go2rtc פועל, רשימת הערוצים אינה זמינה' : 'go2rtc ' + health.go2rtc.version;
-    const issues = {
-      missingExecutable: 'מנוע ההקלטות חסר',
-      missingConfiguration: 'הגדרות המצלמות חסרות',
-      invalidConfiguration: 'מנוע ההקלטות לא הצליח לקרוא את ההגדרות',
-      inventoryUnavailable: 'מנוע ההקלטות לא השיב לבדיקת הקטלוג',
-      unverifiedBuild: 'גרסת מנוע ההקלטות אינה תואמת למניפסט',
-      addressSettingsInvalid: 'קובץ כתובות פגום. הקובץ המקורי נשמר',
-      addressSettingsUnreadable: 'קובץ כתובות אינו נגיש',
-    };
-    const device = issues[health.device.issue] ?? 'מנוע ההקלטות זמין';
-    const build = health.device.manifestVerified ? health.build : null;
-    const bridge = build && /^\d+\.\d+\.\d+$/.test(build.baseVersion ?? '') ? 'Xiaomi מותאם · בסיס ' + build.baseVersion +
-      (/^\d+\.\d+\.\d+$/.test(build.backportVersion ?? '') ? ' · תיקונים מ־' + build.backportVersion : '') +
-      (/^[a-f0-9]{64}$/.test(build.sha256 ?? '') ? ' · בנייה ' + build.sha256.slice(0, 8) : '') +
-      (/^\d+\.\d+\.\d+$/.test(build.go2rtcLibrary ?? '') ? ' · go2rtc פנימי ' + build.go2rtcLibrary : '') +
-      ' · גיבוב תואם' : '';
-    const serviceStatus = [engine, bridge, device].filter(Boolean).join(' · ') + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
-      health.device.processes + ' תהליכי מצלמות' + (issues[health.device.addressSettingsIssue] ? ' · ' + issues[health.device.addressSettingsIssue] : '') +
-      (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '') +
-      (health.device.addressRecoveryOrphans ? ' · ' + health.device.addressRecoveryOrphans +
-        ' עסקאות מתייחסות לערוצים ששונו או הוסרו. אפשר לחדש את השחזור בהחזרת הגדרת הערוצים.' : '') +
-      (health.device.addressRecoveryIssue ? ' · יומן שחזור הכתובות אינו נגיש או פגום' : '');
-    if (!request.signal.aborted) settings.update({ serviceStatus, serviceReport: true });
-  } catch {
-    if (!request.signal.aborted) settings.update({ serviceStatus: 'לא התקבל מענה מהשירות המקומי' });
-  } finally {
-    if (serviceRequest === request) {
-      serviceRequest = undefined;
-      settings.update({ serviceBusy: false });
-    }
-  }
-}
+const serviceCheck = createServiceCheck({ mount, update: state => settings.update(state), active: () => pageActive });
 function saveTalkProbe() {
   if (!talkProbe) return;
   const url = URL.createObjectURL(new Blob([JSON.stringify(talkProbe)], { type: 'application/json' }));
@@ -2238,10 +1954,9 @@ window.addEventListener('pagehide', () => {
   pageActive = false;
   editor?.close();
   settings.close();
-  if (serviceRequest) settings.update({ serviceStatus: '', serviceBusy: false });
-  serviceRequest?.abort();
+  serviceCheck.cancel();
   playbackRequest?.abort();
-  serviceRequest = playbackRequest = undefined;
+  playbackRequest = undefined;
   settings.update({ playbackBusy: false });
   discardTalkProbe();
   inventoryReader.cancel();

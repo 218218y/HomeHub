@@ -1,3 +1,4 @@
+// @ts-check
 import { cloudFramePolicy } from './cloud-origin.mjs';
 import { request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
@@ -11,11 +12,24 @@ const outbound = ['content-type', 'content-length', 'content-range', 'accept-ran
   'x-camera-media-speed', 'x-camera-rate-mode', 'x-camera-run-end', 'server-timing', 'content-security-policy', 'x-frame-options'];
 const sessionValue = /^[A-Za-z0-9_-]{1,128}$/;
 
+/**
+ * @typedef {import('./gateway-policy.mts').LanApp} LanApp
+ * @typedef {NonNullable<ReturnType<typeof import('./gateway-policy.mts').appPolicy>> & { origin: string, search: string }} Target
+ * @typedef {{ origin: string, homeOrigin: string, cloudOrigin?: string | undefined }} ProxySettings
+ * @typedef {(status: 400 | 502) => void} Fail
+ */
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {Target} target
+ */
 function upstreamHeaders(req, target) {
+  /** @type {Record<string, string>} */
   const headers = { host: new URL(target.origin).host, 'sec-fetch-site': 'same-origin' };
   if (req.headers.origin || req.headers.upgrade) headers.origin = target.origin;
   for (const name of [...inbound, ...target.spec.headers]) {
-    if (typeof req.headers[name] === 'string') headers[name] = req.headers[name];
+    const value = req.headers[name];
+    if (typeof value === 'string') headers[name] = value;
   }
   if (target.spec.cookie) {
     const value = cookieValue(req.headers, '__Secure-hh-' + target.spec.cookie);
@@ -24,9 +38,18 @@ function upstreamHeaders(req, target) {
   return headers;
 }
 
+/**
+ * @param {import('node:http').IncomingHttpHeaders} source
+ * @param {Target} target
+ * @param {ProxySettings} settings
+ */
 function responseHeaders(source, target, settings) {
+  /** @type {Record<string, string>} */
   const headers = {};
-  for (const name of outbound) if (typeof source[name] === 'string') headers[name] = source[name];
+  for (const name of outbound) {
+    const value = source[name];
+    if (typeof value === 'string') headers[name] = value;
+  }
   if (source.location) {
     const destination = new URL(source.location, target.origin);
     if (destination.origin === settings.homeOrigin) headers.location = '/';
@@ -37,7 +60,7 @@ function responseHeaders(source, target, settings) {
   for (const item of source['set-cookie'] || []) {
     const equal = item.indexOf('=');
     const name = item.slice(0, equal);
-    const value = item.slice(equal + 1).split(';')[0];
+    const value = item.slice(equal + 1).split(';')[0] ?? '';
     if (name === target.spec.cookie && sessionValue.test(value)) {
       headers['set-cookie'] = '__Secure-hh-' + name + '=' + value +
         '; Path=' + lanPath(target.id) + '/; Secure; HttpOnly; SameSite=Strict';
@@ -54,6 +77,11 @@ function responseHeaders(source, target, settings) {
   return headers;
 }
 
+/**
+ * @param {string} html
+ * @param {LanApp} id
+ * @param {string} homeOrigin
+ */
 export function mountedHtml(html, id, homeOrigin) {
   // The containing HomeHub portal owns the install manifest. A nested app's
   // manifest fetch omits session cookies by default and its start_url is local.
@@ -61,7 +89,7 @@ export function mountedHtml(html, id, homeOrigin) {
   // Marked shells resolve their assets from either canonical entry.
   // Older independently installed packages still need the legacy transform.
   if (page.includes('<meta name="homehub-asset-paths" content="relative-v1">')) return page;
-  return page.replace(/\b(href|src)=(["'])([^"']*)\2/gi, (original, attribute, quote, value) => {
+  return page.replace(/\b(href|src)=(["'])([^"']*)\2/gi, (/** @type {string} */ original, /** @type {string} */ attribute, /** @type {string} */ quote, /** @type {string} */ value) => {
     if (attribute.toLowerCase() === 'href' && (value === '/home' || value === homeOrigin + '/' || value === 'http://127.0.0.1:38732/')) {
       return attribute + '=' + quote + '/' + quote;
     }
@@ -72,11 +100,19 @@ export function mountedHtml(html, id, homeOrigin) {
 
 // Vite-generated styles can retain root-relative asset URLs. Resolve those
 // against the application's mount, never grant an unscoped root asset route.
+/**
+ * @param {string} css
+ * @param {LanApp} id
+ */
 export function mountedCss(css, id) {
   return css.replace(/(\burl\(\s*)(["']?)(\/assets\/[A-Za-z0-9_.-]+(?:[?#][A-Za-z0-9_.%=&-]+)?)(\2\s*\))/gi,
-    (_match, opening, quote, path, closing) => opening + quote + lanPath(id) + path + closing);
+    (/** @type {string} */ _match, /** @type {string} */ opening, /** @type {string} */ quote, /** @type {string} */ path, /** @type {string} */ closing) => opening + quote + lanPath(id) + path + closing);
 }
 
+/**
+ * @param {import('node:http').IncomingMessage} response
+ * @param {number} limit
+ */
 async function readText(response, limit) {
   const chunks = [];
   let size = 0;
@@ -89,6 +125,14 @@ async function readText(response, limit) {
 }
 
 // The gateway owns and tracks the downstream connection before resolving the target.
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {Target} target
+ * @param {ProxySettings} settings
+ * @param {{ account: { role: string } }} session
+ * @param {Fail} fail
+ */
 export function forwardHttp(req, res, target, settings, session, fail) {
   const upstream = request(target.origin + target.upstream + target.search, {
     method: req.method, headers: upstreamHeaders(req, target),
@@ -122,12 +166,12 @@ export function forwardHttp(req, res, target, settings, session, fail) {
         // allowlist remains the security boundary for every request.
         body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
           (session.account.role === 'control' ? 'control' : 'view') + '"></head>');
-        res.writeHead(response.statusCode, headers).end(body);
+        res.writeHead(response.statusCode ?? 502, headers).end(body);
       } else if (css && req.method !== 'HEAD') {
         const body = mountedCss(await readText(response, 2 * 1024 * 1024), target.id);
-        res.writeHead(response.statusCode, headers).end(body);
+        res.writeHead(response.statusCode ?? 502, headers).end(body);
       } else {
-        res.writeHead(response.statusCode, headers);
+        res.writeHead(response.statusCode ?? 502, headers);
         // Archive sessions can acknowledge control ownership before sending
         // any body bytes. Send that acknowledgement without waiting for media.
         res.flushHeaders();
@@ -139,6 +183,13 @@ export function forwardHttp(req, res, target, settings, session, fail) {
   req.pipe(upstream);
 }
 
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:stream').Duplex} socket
+ * @param {Buffer} head
+ * @param {Target} target
+ * @param {Fail} fail
+ */
 export function forwardSocket(req, socket, head, target, fail) {
   return relayWebSocket(req, socket, head, target.origin + target.upstream + target.search, upstreamHeaders(req, target), fail);
 }

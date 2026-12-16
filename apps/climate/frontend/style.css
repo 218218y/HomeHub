@@ -269,6 +269,7 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .history-list > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding: 10px 2px; }
 .history-list strong { color: var(--warn); }
 .history-list strong[data-status="verified"] { color: var(--accent); }
+.report-note { margin: 12px 0 0; color: var(--warn); }
 .batch { margin-top: 13px; }
 dialog { padding: 21px; border: 1px solid var(--line); border-radius: 20px; width: min(calc(100% - 26px), 590px); max-height: 88dvh; overflow-y: auto; background: var(--panel); color: var(--text); box-shadow: 0 20px 70px #071b1a55; }
 dialog::backdrop { background: #071b1bb0; }

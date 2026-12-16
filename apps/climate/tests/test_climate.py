@@ -233,6 +233,41 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(redirect.status_code, 302)
                 self.assertEqual(redirect.headers["Location"], "http://127.0.0.1:38888/")
 
+    def test_a_group_that_changed_after_it_was_shown_is_not_executed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'index.html').write_text('<h1>Climate</h1>')
+            app = create_app(root / 'test.sqlite', root, 38733)
+            device_id = "001122334455"
+            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                  patch.object(Controller, "device", return_value={"capabilities": ["power", "temperature"]}),
+                  patch.object(Controller, "devices", return_value=[]),
+                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})) as manual,
+                  TestClient(app, base_url=ORIGIN) as client):
+                client.get("/")
+                headers = {**HEADERS}
+                saved = client.post("/api/groups", json={"name": "Evening", "actions": {device_id: {"power": 1}}},
+                                    headers=headers)
+                self.assertEqual(saved.status_code, 200, saved.text)
+                path = f"/api/groups/{saved.json()['id']}"
+                shown = client.get("/api/groups", headers=headers).json()[0]["revision"]
+                run = client.post(path + "/execute", params={"revision": shown}, headers=headers)
+                self.assertEqual(run.status_code, 200, run.text)
+                manual.assert_awaited_once_with(device_id, {"power": 1})
+
+                renamed = client.patch(path, json={"name": "Night", "actions": {device_id: {"power": 1}}}, headers=headers)
+                self.assertEqual(renamed.status_code, 200)
+                self.assertEqual(client.get("/api/groups", headers=headers).json()[0]["revision"], shown)
+
+                client.patch(path, json={"name": "Night", "actions": {device_id: {"power": 0}}}, headers=headers)
+                manual.reset_mock()
+                stale = client.post(path + "/execute", params={"revision": shown}, json=[device_id], headers=headers)
+                self.assertEqual(stale.status_code, 409)
+                manual.assert_not_awaited()
+
+                exported = client.get("/api/backup", headers=headers).json()
+                self.assertEqual(exported["groups"], [{"name": "Night", "actions": {device_id: {"power": 0}}}])
+
     def test_local_auth_and_schedule_backup_roundtrip(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
