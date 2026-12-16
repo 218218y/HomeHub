@@ -1,3 +1,4 @@
+// @ts-check
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { codeDir, data, generation, safeId } from './paths.mjs';
@@ -22,6 +23,11 @@ async function shortcutSources() {
     active: source.id === current })))).filter(source => source.files.length);
 }
 
+/**
+ * @param {string | undefined} sourceId
+ * @param {<T>(ids: readonly ['dreame'], action: 'shortcuts', task: () => Promise<T>) => Promise<T>} runMaintenance
+ * @param {ReturnType<typeof import('./lifecycle.mts').createLifecycle>['transition']} transition
+ */
 export async function dreameShortcuts(sourceId, runMaintenance, transition) {
   return runMaintenance(['dreame'], 'shortcuts', async () => {
     const sources = await shortcutSources();
