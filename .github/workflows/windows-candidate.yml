@@ -81,10 +81,10 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.22.3
           cache: npm
@@ -92,7 +92,7 @@ jobs:
             package-lock.json
             apps/climate/package-lock.json
             apps/dreame/package-lock.json
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: 1.26.11
           cache: true
@@ -136,14 +136,14 @@ jobs:
           if ($verified.source.commit -cne $env:GITHUB_SHA -or $verified.source.dirty -ne $false) {
             throw 'Setup evidence does not match the committed candidate source.'
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-candidate-verification-${{ github.sha }}
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/homehub-candidate/*/setup-verification.json
             ${{ runner.temp }}/homehub-candidate/*/setup-results.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: packaged-display-${{ github.sha }}
