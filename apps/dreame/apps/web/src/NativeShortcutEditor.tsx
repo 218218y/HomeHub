@@ -1,16 +1,10 @@
 import { useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Copy, Plus, Save, Trash2 } from 'lucide-react';
-import type { MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutStage, NativeShortcutTask } from '../../../packages/api-contracts';
+import type { MapData, NativeShortcutEdit, NativeShortcutStage, NativeShortcutTask } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { localizedRoom } from './MapView';
-import { appendNativeRooms, changeNativeMode, commonNativeValue, duplicateNativeStage, nativeModes, nativePowers, nativeRoomEncodable, nativeRoutes, nativeStagesValid, sameNativeStages } from './nativeShortcutDraft';
+import { appendNativeRooms, changeNativeMode, commonNativeValue, duplicateNativeStage, nativeModes, nativePowers, nativeRoomEncodable, nativeRoutes, nativeStagesValid, sameNativeStages, type NativeDraft } from './nativeShortcutDraft';
 
-type Draft = { kind: 'create' | 'content' | 'rename'; name: string; mapId: string; mapRevision: string; catalogueRevision?: string; detail?: NativeShortcutDetail; stages: NativeShortcutStage[] };
-export function shortcutDraft(kind: Draft['kind'], map: MapData, catalogue: NativeShortcutList, detail?: NativeShortcutDetail): Draft {
-  return { kind, name: kind === 'create' ? '' : detail?.shortcut.name ?? '', mapId: map.id, mapRevision: map.revision ?? '',
-    catalogueRevision: catalogue.catalogueRevision, detail, stages: kind === 'create' ? [{ rooms: [] }] : (detail?.tasks ?? []).map((rooms, source) => ({ source, rooms: rooms.map(room => ({ ...room })) })) };
-}
-export type NativeDraft = Draft;
 type EditorStage = NativeShortcutStage & { editorKey: number };
 type Translate = (key: TextKey) => string;
 function moved<T>(items: T[], index: number, delta: number): T[] {
@@ -67,7 +61,7 @@ function roomSummary(room: NativeShortcutTask, t: Translate) {
 }
 
 export function NativeShortcutEditor({ initial, map, disabled, writing, stale, save, cancel, t }: {
-  initial: Draft; map: MapData; disabled: boolean; writing: boolean; stale: boolean; save: (edit: NativeShortcutEdit) => void; cancel: () => void; t: Translate;
+  initial: NativeDraft; map: MapData; disabled: boolean; writing: boolean; stale: boolean; save: (edit: NativeShortcutEdit) => void; cancel: () => void; t: Translate;
 }) {
   const [name, setName] = useState(initial.name);
   const [stages, setStages] = useState<EditorStage[]>(() => initial.stages.map((stage, editorKey) => ({ ...stage, editorKey })));
