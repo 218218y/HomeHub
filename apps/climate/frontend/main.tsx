@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { establishPageRole } from '../../../shared/ui/react/device-client';
 
-createRoot(document.getElementById('root')!).render(<App />);
+void establishPageRole().then(() => createRoot(document.getElementById('root')!).render(<App />));

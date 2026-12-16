@@ -28,13 +28,37 @@ export function applicationSocket(path: string) {
   return new WebSocket(url);
 }
 
-// The gateway marks every mounted page with the signed-in account's role. This
-// is a presentation hint only: the gateway still refuses each write from a
-// view-only account. A page opened at home, or served through an older platform
-// that did not mark it, has no mark and keeps its controls.
-export const viewOnlyPage = () => typeof document !== 'undefined' &&
-  document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content') === 'view';
-export const viewOnlyNotice = 'החשבון מוגדר לצפייה בלבד. השליטה במכשירים אינה זמינה.';
+// A page opened at home controls its devices. A page served through the gateway
+// offers controls only once the account is known to have them: from the mark the
+// gateway puts on the page, or, behind a platform too old to mark it, from the
+// gateway's own status reply. This is presentation only; the gateway refuses
+// every write from a view-only account whatever the page shows.
+export type PageRole = 'control' | 'view' | 'unknown';
+const accountRole = (value: unknown): value is 'control' | 'view' => value === 'control' || value === 'view';
+let reportedRole: 'control' | 'view' | undefined;
+
+export function pageRole(): PageRole {
+  if (typeof document === 'undefined') return 'control';
+  const marked = document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content');
+  if (accountRole(marked)) return marked;
+  if (!location.pathname.startsWith('/apps/')) return 'control';
+  return reportedRole ?? 'unknown';
+}
+
+// Called once before the first render. It asks the gateway only when the page is unmarked.
+export async function establishPageRole() {
+  if (pageRole() !== 'unknown') return;
+  try {
+    const response = await fetch('/api/v1/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+    const value: unknown = await response.json();
+    if (response.ok && object(value) && accountRole(value.role)) reportedRole = value.role;
+  } catch { /* The role stays unknown and the page stays read-only. */ }
+}
+
+export const viewOnlyPage = () => pageRole() !== 'control';
+export const viewOnlyNotice = () => pageRole() === 'unknown'
+  ? 'לא ניתן לברר כרגע את הרשאות החשבון, ולכן השליטה במכשירים מושבתת. רעננו את הדף.'
+  : 'החשבון מוגדר לצפייה בלבד. השליטה במכשירים אינה זמינה.';
 
 // The HomeHub gateway names why it refused a request made through the site.
 export function gatewayRefusal(status: number, value: unknown) {
