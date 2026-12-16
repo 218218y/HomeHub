@@ -73,6 +73,27 @@ test('documentation, research and separately tested sources do not', () => {
   ]) assert.ok(!triggers(patterns, path), path);
 });
 
+test('every tracked file that does not build the installer is excluded for a known reason', t => {
+  let files;
+  try { files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+  catch { return t.skip('not a Git checkout'); }
+  // Kept apart from the workflow on purpose: a new negation there that drops a
+  // shipped file has to be justified here as well.
+  const reasons = [
+    /^(?:\.github|docs|supabase|tests|cloud-web)\//,
+    /^(?:\.gitignore|Dev\.cmd)$/,
+    /^(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Prepare-CloudCertificate|Setup-CloudLocal|Test-CloudLocal)\.bat$/,
+    /\.md$/,
+    /^apps\/[^/]+\/(?:tests|docs)\//,
+    /^apps\/dreame\/(?:contract-tests|research)\//,
+    /^shared\/python\/local_home\/tests\//,
+    /^scripts\/dev\//,
+  ];
+  const unexplained = files.split('\0').filter(Boolean)
+    .filter(path => !triggers(patterns, path) && !reasons.some(reason => reason.test(path)));
+  assert.deepEqual(unexplained, [], 'These files would ship without an installer build');
+});
+
 test('every tracked top-level entry has been classified', t => {
   let files;
   try { files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }

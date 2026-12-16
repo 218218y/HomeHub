@@ -71,6 +71,12 @@ for (const [name, reply] of [
   assert.equal(refusedRequest(await failure(t, reply)), false);
 });
 
+test('only the refuser\'s own mark proves that a command was not sent', async t => {
+  const body = { detail: 'refused', error: 'Forbidden' };
+  assert.equal(refusedRequest(await failure(t, json(409, body))), false);
+  assert.equal(refusedRequest(await failure(t, refused(409, body))), true);
+});
+
 test('a success reply that is not JSON is not a result', async t => {
   answering(t, { status: 200, body: '<html>' });
   await assert.rejects(write(), error => !refusedRequest(error));

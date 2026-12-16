@@ -103,6 +103,51 @@ test('required release test identities match literal declarations in every suite
   assert.deepEqual(problems, [], problems.join('\n'));
 });
 
+// Tests of what protects a device from a wrong or repeated command. A release must
+// prove that each of them ran, so a test added to one of these files has to be
+// listed in scripts/test-suites.json before this passes.
+const safetyTests = {
+  platform: ['tests/safety-state.test.mjs', 'tests/device-client.test.mjs', 'tests/candidate-inputs.test.mjs'],
+  camera: ['apps/camera/tests/camera-power-state.test.mjs', 'apps/camera/tests/camera-replies.test.mjs', 'apps/camera/tests/camera-role.test.mjs'],
+};
+
+test('every named test in a safety test file is mandatory release evidence', async () => {
+  const { default: ts } = await import('typescript');
+  const suites = JSON.parse(await readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8'));
+  const unlisted = [];
+  for (const [suite, files] of Object.entries(safetyTests)) {
+    for (const file of files) {
+      const required = new Set(suites[suite][file] ?? []);
+      const source = ts.createSourceFile(file, await readFile(new URL('../' + file, import.meta.url), 'utf8'),
+        ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+      const visit = node => {
+        if (ts.isCallExpression(node)) {
+          const callee = node.expression, name = node.arguments[0];
+          const isTest = (ts.isIdentifier(callee) && callee.text === 'test') ||
+            (ts.isPropertyAccessExpression(callee) && callee.name.text === 'test');
+          if (isTest && name && ts.isStringLiteralLike(name) && !required.has(name.text)) unlisted.push(`${suite}: ${file}: ${JSON.stringify(name.text)}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+  }
+  assert.deepEqual(unlisted, [], unlisted.join('\n'));
+});
+
+test('a release is refused when a safety test did not run, although everything that ran passed', async () => {
+  const suites = JSON.parse(await readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8'));
+  for (const [suite, files] of Object.entries(safetyTests)) {
+    const complete = Object.entries(suites[suite]).flatMap(([file, names]) => names.map(name => [file, name]));
+    const report = passed => ({ ...setupReport(), passed, counts: { ...setupReport().counts, tests: passed.length, passed: passed.length } });
+    validateTestReport(report(complete), suite);
+    for (const file of files) {
+      assert.throws(() => validateTestReport(report(complete.filter(entry => entry[0] !== file)), suite),
+        error => error.message.includes(`Required ${suite} test missing from ${file}:`), file);
+    }
+  }
+});
+
 test('release test evidence reports every missing mandatory identity', async () => {
   const report = await cameraReport();
   const removed = report.passed.filter(([file]) => file.endsWith('/quality-decode.test.mjs') || file.endsWith('/engine-isolation.test.mjs'));
