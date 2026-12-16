@@ -40,6 +40,8 @@
 
 הדיווח ב־go2rtc מציג מסלול ממסר על L40 Ultra AE `r2579a`. בדיון הפתוח לא פורסם קוד שמדגים את הרשאת הספק עבור L20. מסלול ה־WebRTC שתואר ב־Tasshack תלוי באימות ואיתות של Alibaba. [go2rtc #2632](https://github.com/AlexxIT/go2rtc/issues/2632) · [Tasshack #1933](https://github.com/Tasshack/dreame-vacuum/issues/1933)
 
+[בקשת הרשאה ל־Dreame ול־Alibaba](linkvisual-authorization-request.md) מפרטת את שיוך המוצר, התחברות החשבון וה־PC SDK שנדרשים לניסוי.
+
 החלטה ל־P1: להמשיך לניסוי פריים עצמאי כשיזוהה ממשק מדיה מורשה ששומר על PIN, הרשאת החשבון וחיווי הפרטיות. הניסוי הזה דורש פתיחה, פריים טרי וסגירה מחוץ ל־Dreamehome לפני שילוב נגן ב־HomeHub.
 
 ## תצפית ADB מקומית
