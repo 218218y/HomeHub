@@ -531,12 +531,12 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .choose-devices .secondary-button > span:last-child { margin-inline-start: auto; }
 .modal .dialog-error { color: var(--danger-text); }
 .plan-card { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); }
-.native-shortcuts-modal { width: min(860px, calc(100vw - 24px)); }
+.native-shortcuts-modal { width: min(920px, calc(100vw - 24px)); box-sizing: border-box; }
 .native-shortcuts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .native-shortcuts-toolbar .info-copy { flex: 1 1 15em; }
 .native-shortcut-list, .native-shortcut-stages, .native-shortcut-stages ul { list-style: none; padding: 0; margin: 8px 0; }
 .native-shortcut-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 8px; }
-.native-shortcut-list [aria-pressed="true"] { border-color: var(--text); background: var(--surface-raised); }
+.native-shortcut-list [aria-pressed="true"] { border-color: var(--selected-line); background: var(--green-tint); }
 .native-shortcut-detail { padding-top: 8px; border-top: 1px solid var(--line); }
 .native-shortcut-stages { display: grid; gap: 8px; }
 .native-shortcut-stages > li { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
@@ -937,24 +937,58 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 
 /* Native shortcut studio — follows the dashboard theme and logical RTL layout. */
 .native-count { color: var(--muted); font-size: .85rem; margin: 4px 0; }
-.native-shortcut-list button { width: 100%; min-height: 62px; text-align: start; justify-content: space-between; border-radius: 12px; overflow-wrap: anywhere; }
+/* Native shortcut studio */
+.native-shortcut-list button { width: 100%; min-height: 68px; text-align: start; justify-content: flex-start; gap: 10px; border-radius: 12px; overflow-wrap: anywhere; }
+.native-card-copy { display: grid; gap: 3px; min-width: 0; }
+.native-card-copy small { font-size: .75rem; color: var(--muted); }
 .native-detail-actions, .native-editor-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px; }
-.native-editor { display: grid; gap: 12px; padding-block: 12px; border-top: 1px solid var(--line); }
+.native-detail-actions .primary-button { min-height: 42px; }
+.native-editor { display: grid; gap: 14px; padding-block: 4px 0; }
+.native-editor-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.native-editor-header > div { min-width: 0; overflow-wrap: anywhere; }
 .native-editor-header h3 { margin: 0 0 4px; }
 .native-editor-header small { color: var(--muted); }
-.native-editor-stage { display: grid; gap: 10px; padding: 12px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 14px; }
+.native-stage-count { flex: none; color: var(--green-dark); background: var(--green-tint); padding: 5px 10px; border-radius: 999px; font-size: .85rem; font-weight: 600; }
+.native-name-field { max-width: 540px; }
+.native-editor-stage { display: grid; gap: 12px; padding: 14px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 14px; }
 .native-editor-stage > header, .native-room-editor > header { display: flex; align-items: center; gap: 8px; }
-.native-stage-number { display: grid; place-items: center; min-width: 29px; height: 29px; border: 1px solid var(--control-line); background: var(--surface); border-radius: 9px; font-weight: 700; }
-.native-stage-actions { margin-inline-start: auto; display: inline-flex; gap: 4px; }
+.native-stage-number { display: grid; place-items: center; min-width: 29px; height: 29px; border: 1px solid var(--selected-line); background: var(--green-tint); color: var(--green-dark); border-radius: 9px; font-weight: 700; }
+.native-stage-heading { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.native-stage-heading small, .native-room-heading, .native-stage-settings-heading small { font-size: .82rem; color: var(--muted); }
+.native-stage-actions { margin-inline-start: auto; display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.native-stage-actions .native-duplicate-stage { font-size: .8rem; min-height: 34px; padding: 4px 8px; }
+.native-room-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; }
+.native-room-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.native-room-quick button { font-size: .8rem; min-height: 32px; padding: 4px 8px; }
 .native-room-picks { display: flex; gap: 6px; flex-wrap: wrap; }
-.native-room-picks button[aria-pressed="true"] { border-color: var(--text); background: var(--surface); box-shadow: inset 0 -2px 0 var(--text); }
+.native-room-picks button { min-height: 40px; gap: 6px; border-radius: 10px; max-width: 100%; overflow-wrap: anywhere; }
+.native-room-picks button[aria-pressed="true"] { background: var(--green-tint); border-color: var(--selected-line); color: var(--green-dark); box-shadow: none; }
+.native-room-mark { display: grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--surface); color: var(--muted); font-size: .77rem; }
+.native-room-picks button[aria-pressed="true"] .native-room-mark { background: var(--primary); color: var(--primary-text); font-weight: 700; }
+.native-stage-settings { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; }
+.native-stage-settings-heading { display: grid; gap: 2px; }
 .native-room-editor { border: 1px solid var(--line); padding: 10px; border-radius: 10px; background: var(--surface); display: grid; gap: 8px; }
 .native-room-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 10px; }
-.native-field { display: grid; gap: 4px; min-width: 0; font-size: .85rem; color: var(--muted); }
-.native-field input:not([type="range"]), .native-field select { width: 100%; min-width: 0; box-sizing: border-box; min-height: 38px; padding: 6px 8px; border: 1px solid var(--control-line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
-.native-field input[type="range"] { width: 100%; min-width: 0; }
-.native-editor-footer { justify-content: flex-end; }
+.native-field, .native-fixed-field { display: grid; gap: 4px; min-width: 0; font-size: .85rem; color: var(--muted); }
+.native-field input, .native-field select { width: 100%; min-width: 0; box-sizing: border-box; min-height: 38px; padding: 6px 8px; border: 1px solid var(--control-line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+.native-fixed-field { align-content: start; }
+.native-fixed-field strong { font-weight: 500; color: var(--text); }
+.native-room-customize { border-top: 1px solid var(--line); padding-top: 10px; }
+.native-room-customize summary { cursor: pointer; font-size: .88rem; font-weight: 600; color: var(--green-dark); padding: 3px 0; }
+.native-room-customize summary span { margin-inline-start: 5px; font-weight: 400; color: var(--muted); }
+.native-room-customize .native-room-editor { margin-top: 8px; }
+.native-add-stage { width: 100%; min-height: 44px; border-style: dashed; }
+.native-editor-footer { position: sticky; bottom: 0; z-index: 1; background: var(--surface); padding: 12px 0; margin: 0; border-top: 1px solid var(--line); justify-content: flex-end; }
+.native-editor-footer .info-copy { flex: 1 1 210px; margin: 0; }
 .native-save-confirm { padding: 10px 12px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 10px; }
-@media (max-width: 500px) { .native-editor-stage { padding: 8px; } .native-room-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .native-editor-footer > button { flex: 1; } }
-
 .native-trial-settings { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: .85rem; }
+@media (max-width: 500px) {
+  .native-editor-stage { padding: 10px; }
+  .native-editor-stage > header { flex-wrap: wrap; }
+  .native-editor-stage > header > .native-stage-actions { flex-basis: 100%; justify-content: flex-end; }
+  .native-stage-actions { gap: 4px; }
+  .native-stage-settings { padding: 9px; }
+  .native-editor-footer .info-copy { flex-basis: 100%; }
+  .native-editor-footer > button { flex: 1; }
+  .native-room-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

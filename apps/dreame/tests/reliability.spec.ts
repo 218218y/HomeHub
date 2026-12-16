@@ -130,25 +130,34 @@ test('native shortcut studio creates and edits ordered room stages only after ex
   await dialog.getByRole('button', { name: 'Create shortcut' }).click();
   await dialog.getByLabel('Shortcut name').fill('Kitchen plan');
   const first = dialog.locator('.native-editor-stage').nth(0);
+  await first.getByRole('button', { name: 'Select all', exact: true }).click();
+  await expect(first.locator('.native-room-picks [aria-pressed="true"]')).toHaveCount(demoMaps.main.rooms.length);
+  await first.getByRole('button', { name: 'Clear selection', exact: true }).click();
+  await expect(first.locator('.native-room-picks [aria-pressed="true"]')).toHaveCount(0);
   await first.getByRole('button', { name: 'Kitchen', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Add stage' }).click();
+  await expect(first.getByLabel('Cleaning mode', { exact: true })).toHaveCount(1);
+  await first.getByRole('button', { name: 'Living room', exact: true }).click();
+  await first.getByLabel('Suction power', { exact: true }).selectOption('strong');
+  await first.getByRole('button', { name: 'Duplicate stage 1' }).click();
   const second = dialog.locator('.native-editor-stage').nth(1);
-  await second.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await expect(second.getByRole('button', { name: 'Kitchen', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await second.getByLabel('Cleaning mode', { exact: true }).selectOption('mop');
   await second.getByLabel('Passes', { exact: true }).selectOption('2');
-  await second.getByLabel('Mop route').selectOption('slow');
-  await dialog.getByRole('button', { name: 'Save to robot' }).click();
+  await second.getByLabel('Mop route', { exact: true }).selectOption('slow');
+  await second.getByText('Individual room settings & order', { exact: false }).click();
+  await second.getByLabel('Passes · Living room', { exact: true }).selectOption('3');
+  await expect(second.getByLabel('Passes', { exact: true })).toHaveValue('');
   expect(writes).toEqual([]);
-  await dialog.getByRole('button', { name: 'Confirm save on robot' }).click();
+  await dialog.getByRole('button', { name: 'Save to robot' }).click();
   await expect(dialog.getByRole('heading', { name: 'Kitchen plan' })).toBeVisible();
   expect(writes).toEqual([{ operation: 'create', name: 'Kitchen plan', catalogueRevision: 'b'.repeat(64), mapId: '7', mapRevision: 'native-map', stages: [
-    { rooms: [{ roomId: 2, mode: 'sweep', suction: 'standard', passes: 1, wetness: null, route: null }] },
-    { rooms: [{ roomId: 2, mode: 'mop', suction: 'standard', passes: 2, wetness: 16, route: 'slow' }] },
+    { rooms: [{ roomId: 2, mode: 'sweep', suction: 'strong', passes: 1, wetness: null, route: null }, { roomId: 1, mode: 'sweep', suction: 'strong', passes: 1, wetness: null, route: null }] },
+    { rooms: [{ roomId: 2, mode: 'mop', suction: 'strong', passes: 2, wetness: 16, route: 'slow' }, { roomId: 1, mode: 'mop', suction: 'strong', passes: 3, wetness: 16, route: 'slow' }] },
   ] }]);
   await dialog.getByRole('button', { name: 'Edit stages' }).click();
+  await expect(dialog.getByRole('button', { name: 'Save to robot' })).toBeDisabled();
   await dialog.locator('.native-editor-stage').nth(1).getByRole('button', { name: 'Move up Stage 2' }).click();
   await dialog.getByRole('button', { name: 'Save to robot' }).click();
-  await dialog.getByRole('button', { name: 'Confirm save on robot' }).click();
   await expect.poll(() => writes.length).toBe(2);
   expect(writes[1]).toMatchObject({ operation: 'content', id: 32, revision: 'c'.repeat(64), stages: [{ source: 1 }, { source: 0 }] });
 });

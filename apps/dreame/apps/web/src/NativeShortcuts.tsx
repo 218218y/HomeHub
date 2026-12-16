@@ -90,6 +90,11 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
     && !loading && !problem && !receipt && canStart && !writing;
   const canEdit = canWrite && mapMatches && !!details?.tasks && details.shortcut.id >= 26 && details.shortcut.id <= 128;
   const canCreate = canWrite && !!catalogue?.catalogueRevision && catalogue.shortcuts.length < 10;
+  // A visibility refresh may discover an external edit while a draft is open.
+  // Keep the draft visible but prevent dispatch against the stale revision.
+  const draftStale = !!draft && !loading && !problem && (draft.kind === 'create'
+    ? draft.catalogueRevision !== catalogue?.catalogueRevision
+    : draft.detail?.revision !== details?.revision || draft.detail?.shortcut.id !== details?.shortcut.id);
 
   function beginDraft(kind: NativeDraft['kind']) {
     if (!map || !catalogue || (kind === 'create' ? !canCreate : !canEdit)) return;
@@ -98,7 +103,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
   }
 
   async function save(edit: NativeShortcutEdit) {
-    if (!csrf || activeWrite.current || activeRead.current || document.hidden || (edit.operation !== 'reconcile' && !canWrite)) return;
+    if (!csrf || activeWrite.current || activeRead.current || document.hidden || (edit.operation !== 'reconcile' && (!canWrite || draftStale))) return;
     activeWrite.current = true;
     setWriting(true);
     setWriteNotice(undefined);
@@ -172,7 +177,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
       <ListOrdered size={16} aria-hidden="true"/>{t('nativeTitle')}
     </button>
     {open && <Modal title={t('nativeTitle')} closeLabel={t('close')} close={close} className="native-shortcuts-modal">
-      <div className="native-shortcuts-toolbar">
+      {!draft && <><div className="native-shortcuts-toolbar">
         <p className="info-copy">{t(catalogue?.writeSupported ? 'nativeManageIntro' : 'nativeEditInApp')}</p>
         {catalogue?.writeSupported && <button type="button" className="primary-button" disabled={!canCreate || !!draft} onClick={() => beginDraft('create')}><Plus size={16}/>{t('nativeCreate')}</button>}
         <button type="button" className="secondary-button" disabled={loading || writing || !!draft} onClick={() => void refresh(selection)}>
@@ -183,7 +188,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
         <span>{t(catalogue.trialEnabled ? 'nativeTrialEnabled' : 'nativeTrialOff')}</span>
         <button type="button" className="secondary-button" disabled={!canWrite || !!draft} onClick={() => void configureTrial(!catalogue.trialEnabled)}>{t(catalogue.trialEnabled ? 'nativeDisableTrial' : 'nativeEnableTrial')}</button>
       </div>}
-      {catalogue?.writeSupported && <p className="native-count">{catalogue.shortcuts.length} / 10 · {t('nativeTitle')}</p>}
+      {catalogue?.writeSupported && <p className="native-count">{catalogue.shortcuts.length} / 10 · {t('nativeTitle')}</p>}</>}
       {writing && <p role="status">{t('nativeSaving')}</p>}
       {writeNotice && <p role="status" className="native-save-confirm">{t(writeNotice)}</p>}
       {catalogue?.writePending && <div className="native-save-confirm"><p>{t('nativeWritePending')}</p><button type="button" className="secondary-button" disabled={writing || loading || !csrf} onClick={() => void save({ operation: 'reconcile' })}>{t('nativeReconcile')}</button></div>}
@@ -191,20 +196,32 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
       {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
       {!loading && !problem && catalogue?.startBlocked && !catalogue.writePending && <p role="status">{t('nativeStartBlocked')}</p>}
       {catalogue?.status === 'unsupported' && <p role="status">{t('nativeUnavailable')}</p>}
-      {catalogue?.status === 'online' && catalogue.shortcuts.length === 0 && <p role="status">{t('nativeEmpty')}</p>}
-      {!!catalogue?.shortcuts.length && <ul className="native-shortcut-list">
+      {!draft && catalogue?.status === 'online' && catalogue.shortcuts.length === 0 && <p role="status">{t('nativeEmpty')}</p>}
+      {!draft && !!catalogue?.shortcuts.length && <ul className="native-shortcut-list">
         {catalogue.shortcuts.map(item => <li key={item.id}>
           <button type="button" className="secondary-button" aria-pressed={selection === item.id} disabled={loading || writing || !!draft} onClick={() => select(item.id)}>
-            <strong dir="auto">{item.name}</strong>
-            {item.activity === 'running' && <small>{t('nativeRunning')}</small>}
+            <ListOrdered size={19} aria-hidden="true"/><span className="native-card-copy"><strong dir="auto">{item.name}</strong>
+            {item.activity !== 'idle' && <small>{t(item.activity === 'running' ? 'nativeRunning' : 'nativeUnknownActivity')}</small>}</span>
           </button>
         </li>)}
       </ul>}
-      {draft && map && <NativeShortcutEditor initial={draft} map={map} disabled={!canWrite} save={edit => void save(edit)} cancel={() => setDraft(undefined)} t={t}/>}
-      {draft && !map && <div><p role="alert">{t('nativeDraftStale')}</p><button onClick={() => setDraft(undefined)}>{t('close')}</button></div>}
+      {draft && map && <NativeShortcutEditor initial={draft} map={map} disabled={!canWrite} writing={writing} stale={draftStale} save={edit => void save(edit)} cancel={() => setDraft(undefined)} t={t}/>}
+      {draft && !map && <div><p role="alert">{t('nativeDraftStale')}</p><button type="button" className="secondary-button" disabled={writing} onClick={() => setDraft(undefined)}>{t('nativeCancelEdit')}</button></div>}
       {details && !draft && <section className="native-shortcut-detail" aria-label={details.shortcut.name} aria-busy={loading}>
         <h3 dir="auto">{details.shortcut.name}</h3>
         <p className="info-copy">{details.mapId ? `${t('map')} · ${mapMatches ? map?.name : details.mapId}` : t('nativeMapUnknown')}</p>
+        <div className="native-detail-actions">
+        {details.trialStart && <button type="button" className="primary-button" disabled={!permitted} onClick={() => void start()}>
+          <Play size={16} aria-hidden="true"/>{t('nativeStartTrial')}
+        </button>}
+        {catalogue?.writeSupported && <>
+          <button type="button" className="secondary-button" disabled={!canEdit || (details.tasks?.length ?? 0) > 6} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
+          <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
+        </>}
+        </div>
+        {details.trialStart ? <>
+          {!mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
+        </> : <p role="status" className="info-copy">{t(catalogue?.trialEnabled ? 'nativeTrialModeUnsupported' : 'nativeAwaitTrial')}</p>}
         {details.tasks ? <ol className="native-shortcut-stages">
           {details.tasks.map((stage, index) => <li key={index}>
             <h4>{t('nativeStage')} {index + 1}</h4>
@@ -220,16 +237,6 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
             })}</ul>
           </li>)}
         </ol> : <p role="status">{t('nativeUnknownTasks')}</p>}
-        {catalogue?.writeSupported && <div className="native-detail-actions">
-          <button type="button" className="secondary-button" disabled={!canEdit || (details.tasks?.length ?? 0) > 6} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
-          <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
-        </div>}
-        {details.trialStart ? <>
-          {!mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
-          <button type="button" className="primary-button" disabled={!permitted} onClick={() => void start()}>
-            <Play size={16} aria-hidden="true"/>{t('nativeStartTrial')}
-          </button>
-        </> : <p role="status" className="info-copy">{t(catalogue?.trialEnabled ? 'nativeTrialModeUnsupported' : 'nativeAwaitTrial')}</p>}
       </section>}
       {receipt && <p role="status">{t(receipt)}</p>}
     </Modal>}
