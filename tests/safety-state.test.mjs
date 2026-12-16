@@ -56,7 +56,8 @@ test('safety state across Platform data transitions', async t => {
     transactions: { begin: async () => {}, finish: async () => {} },
     healthState: { clearFailure() {}, fail() {} },
   });
-  const release = { offlinePreflight: 1, dataSchema: 2, buildId: id() };
+  const release = { offlinePreflight: 1, dataSchema: 2, buildId: id(), voiceHold: 1 };
+  const olderEngine = { voiceHold: undefined };
   const layout = dataLayout(registry.apps.dreame, 2);
   const pointer = () => ({ buildId: release.buildId, generation: id() });
   async function generationWith(files) {
@@ -67,10 +68,10 @@ test('safety state across Platform data transitions', async t => {
     await prepareGeneration(directory, 2, 2);
     return { pointer: current, directory };
   }
-  async function transition(old, source, options = {}) {
+  async function transition(old, source, options = {}, engine = {}) {
     const candidate = pointer();
     await lifecycle.transition('dreame', old && { active: old.pointer, previous: null, desired: 'stopped' },
-      candidate, release, source, { desired: 'stopped', ...options });
+      candidate, { ...release, ...engine }, source, { desired: 'stopped', ...options });
     return generation('dreame', candidate.generation);
   }
 
@@ -164,6 +165,87 @@ test('safety state across Platform data transitions', async t => {
     assert.ok(Number.isSafeInteger(JSON.parse(await text(result, mark)).since));
   });
 
+  const exclusionRun = robotId => `command-receipts/exclusion-runs/${robotId}.json`;
+  const unreconciled = robotId => `command-receipts/unreconciled-exclusion-runs/${robotId}.json`;
+  const run = (phase, extra = {}) => JSON.stringify({ phase, updated: 1, ...extra });
+
+  await t.test('an unfinished exclusion from a backup is not left for automatic map recovery', async () => {
+    const backup = join(workspace, 'backup-' + id());
+    await put(backup, { [exclusionRun(robot)]: run('cleaning'), [exclusionRun(otherRobot)]: run('held'),
+      [interlock]: 'held' });
+    const target = await transition(null, backup, { systemRestore: true, snapshotSchema: 2 });
+    assert.equal(await text(target, exclusionRun(robot)), null);
+    assert.equal(await text(target, unreconciled(robot)), run('cleaning'), 'the record is kept for review');
+    assert.equal(await text(target, exclusionRun(otherRobot)), run('held'), 'a held zone waits for the user already');
+    assert.equal(await text(target, interlock), 'held', 'a historical motion hold still holds');
+  });
+
+  await t.test('a coordinated or unreadable exclusion record is left for the engine to refuse', async () => {
+    const backup = join(workspace, 'backup-' + id());
+    const coordinated = run('cleaning', { coordinated: { run: robot, stage: 0 } });
+    await put(backup, { [exclusionRun(robot)]: coordinated, [exclusionRun(otherRobot)]: '{' });
+    const target = await transition(null, backup, { systemRestore: true, snapshotSchema: 2 });
+    assert.equal(await text(target, exclusionRun(robot)), coordinated);
+    assert.equal(await text(target, exclusionRun(otherRobot)), '{');
+  });
+
+  await t.test('an unfinished exclusion that this computer still knows about is carried unchanged', async () => {
+    const active = await generationWith({ [exclusionRun(robot)]: run('cleaning') });
+    const backup = join(workspace, 'backup-' + id());
+    await fs.mkdir(backup, { recursive: true });
+    const target = await transition(active, backup, { systemRestore: true, snapshotSchema: 2 });
+    assert.equal(await text(target, exclusionRun(robot)), run('cleaning'));
+    assert.equal(await text(target, unreconciled(robot)), null);
+  });
+
+  const request = (delivery, age) => JSON.stringify({ device: robot, request: robot, model: 'fixture', pack: 'HE',
+    md5: '0123', before: 'EN', issued: Date.now() - age, delivery });
+  for (const delivery of ['sending', 'accepted', 'unknown']) {
+    await t.test(`a rollback to an engine without voice holds waits for a recent ${delivery} install`, async () => {
+      const active = await generationWith({ [attempt]: request(delivery, 60_000) });
+      await assert.rejects(transition(active, active.directory, {}, olderEngine), /voice pack/);
+      await transition(active, active.directory);
+    });
+  }
+  for (const [name, content] of [['verified', request('verified', 60_000)], ['rejected', request('rejected', 60_000)],
+    ['old', request('unknown', 11 * 60_000)]]) {
+    await t.test(`a rollback to an engine without voice holds is allowed after a ${name} install`, async () => {
+      const active = await generationWith({ [attempt]: content });
+      await transition(active, active.directory, {}, olderEngine);
+    });
+  }
+  await t.test('an unreadable install record keeps the older engine out', async () => {
+    const active = await generationWith({ [attempt]: '{' });
+    await assert.rejects(transition(active, active.directory, {}, olderEngine), /voice pack/);
+  });
+  await t.test('a recent restore without history keeps the older engine out of a rollback', async () => {
+    const active = await generationWith({ [mark]: JSON.stringify({ since: Date.now() - 1000 }) });
+    await assert.rejects(transition(active, active.directory, {}, olderEngine), /voice pack/);
+  });
+  await t.test('restoring an older build onto a new computer is not blocked by its own marker', async () => {
+    const backup = join(workspace, 'backup-' + id());
+    await fs.mkdir(backup, { recursive: true });
+    const target = await transition(null, backup, { systemRestore: true, snapshotSchema: 2 }, olderEngine);
+    assert.ok(await text(target, mark));
+  });
+
+  const power = 'camera-power-state.json';
+  for (const [name, seed, source] of [
+    ['a new installation', { [power]: JSON.stringify({ ['a'.repeat(64)]: 'off' }) }, () => ({ active: null })],
+    ['a backup with no journal', {}, () => ({ active: null })],
+    ['an unreadable active generation', {}, () => ({ active: join(workspace, 'missing-' + id()), mayBeUnreadable: true })],
+  ]) {
+    await t.test(`Camera power history is unknown after a restore from ${name}`, async () => {
+      const { carrySafetyState } = await import('../platform/safety-state.mts');
+      const target = join(workspace, 'camera-' + id());
+      await fs.mkdir(target, { recursive: true });
+      await put(target, seed);
+      await carrySafetyState('camera', target, source());
+      assert.deepEqual(JSON.parse(await text(target, power)), {}, 'a historical OFF is not evidence either');
+      assert.deepEqual(JSON.parse(await text(target, 'camera-power-unverified.json')), { observed: [] });
+    });
+  }
+
   await t.test('the Camera power journal is part of updates and backups', async () => {
     const source = join(workspace, 'camera-' + id());
     const target = join(workspace, 'camera-copy-' + id());
@@ -189,7 +271,7 @@ test('every data entry a component names is classified against the storage contr
     },
     camera: {
       persistent: ['camera-addresses.json', 'camera-address-recovery.json', 'camera-presentation.json',
-        'camera-power-state.json', 'camera-xiaomi.dpapi'],
+        'camera-power-state.json', 'camera-power-unverified.json', 'camera-xiaomi.dpapi'],
       // Rebuilt from the cameras, or (recordings) placed by Platform outside the generation.
       runtime: ['camera-catalog-cache.json', 'recording-catalog-cache.json', 'archive-cache/', 'live-recordings/'],
       sources: await files(join(root, 'apps/camera'), /\.m[jt]s$/, false),
