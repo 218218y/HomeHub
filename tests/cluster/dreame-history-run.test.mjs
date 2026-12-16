@@ -371,6 +371,8 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     return {
       worker, context, node, file, tick: () => worker.tick(context),
       close: async () => { ready.delete(node); await worker.close(); },
+      // The cloud forgets a sleeping computer's presence while its process keeps its local state.
+      sleep: () => { ready.delete(node); },
       finish(event) { history.add(event); local = { ...local, phase: 'completed', evidence: event }; },
       finishWithoutRestore(event) { history.add(event); local = { ...local, phase: 'recovery', observedEnd: event }; },
       finishSweep(event) { history.add(event); local = { ...local, stationCleaningEnd: event, stationVerified: false }; },
@@ -683,6 +685,89 @@ test('a held stage boundary survives takeover and yields to the stable preferred
   boundary(false);
   await ticks(preferred, 3);
   assert.deepEqual(motion, [{ node: backup.node, stage: 0 }, { node: preferred.node, stage: 1 }]);
+});
+
+test('the preferred computer returning in the middle of a stage does not take it over', async t => {
+  const { makeNode, motion, begins } = await scenario(t);
+  const controller = await makeNode('controller');
+  const backup = await makeNode('executor');
+  const preferred = await makeNode('executor');
+  await controller.worker.command(controller.context, 'start', plan.id, preferred.node);
+  await ticks(backup, 4);
+  assert.deepEqual(motion, [{ node: backup.node, stage: 0 }]);
+  await ticks(preferred, 8);
+  assert.equal(preferred.worker.status().run.owner, backup.node);
+  assert.equal(preferred.worker.status().run.state, 'dispatching');
+  assert.deepEqual(begins, [{ node: backup.node, stage: 0 }]);
+  assert.deepEqual(motion, [{ node: backup.node, stage: 0 }]);
+  backup.finish('a'.repeat(64));
+  await ticks(backup, 3);
+  assert.equal(backup.worker.status().run.stage, 1);
+});
+
+test('an executor that wakes up after a successor claimed its stage sends nothing', async t => {
+  const { makeNode, motion, begins, expire } = await scenario(t);
+  const a = await makeNode('executor');
+  const b = await makeNode('executor');
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 4);
+  // `a` is asleep rather than gone, so it still holds its local view of the stage.
+  a.sleep();
+  expire();
+  for (let i = 0; i < 4 && b.worker.status().run?.owner !== b.node; i++) { expire(); await b.tick(); }
+  assert.equal(b.worker.status().run.owner, b.node);
+  assert.equal(b.worker.status().run.state, 'review');
+  const grants = [];
+  const grant = a.context.bridge.grant;
+  a.context.bridge.grant = async (link, ...rest) => { if (link) grants.push(link); return grant(link, ...rest); };
+  await ticks(a, 8);
+  assert.deepEqual(grants, []);
+  assert.deepEqual(begins, [{ node: a.node, stage: 0 }]);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
+  assert.equal(a.worker.status().run.owner, b.node);
+});
+
+test('a map edited outside HomeHub during recovery holds the run for review', async t => {
+  const { makeNode, motion, begins, expire, cleanups } = await scenario(t, {
+    canRestore: true, cleanupReplies: Array(32).fill('conflict'),
+  });
+  const a = await makeNode('executor');
+  const b = await makeNode('executor');
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 4);
+  a.finishWithoutRestore('b'.repeat(64));
+  await ticks(a, 2);
+  await a.close();
+  expire();
+  await ticks(b, 10);
+  assert.ok(cleanups.length > 0);
+  assert.equal(b.worker.status().state, 'reviewMapConflict');
+  assert.equal(b.worker.status().run.stage, 0);
+  assert.deepEqual(begins, [{ node: a.node, stage: 0 }]);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
+});
+
+test('Stop during a pending map recovery finishes the recovery and starts nothing', async t => {
+  const { makeNode, motion, begins, expire, cleanups } = await scenario(t, {
+    canRestore: true, cleanupReplies: ['mapReadPending'],
+  });
+  const controller = await makeNode('controller');
+  const a = await makeNode('executor');
+  const b = await makeNode('executor');
+  const queued = await controller.worker.command(controller.context, 'start', plan.id, a.node);
+  await ticks(a, 4);
+  a.finishWithoutRestore('b'.repeat(64));
+  await ticks(a, 2);
+  await a.close();
+  expire();
+  for (let i = 0; i < 6 && cleanups.length === 0; i++) await b.tick();
+  assert.equal(b.worker.status().state, 'cleanupMapReadPending');
+  await controller.worker.command(controller.context, 'cancel', queued.run.id);
+  for (let i = 0; i < 12 && b.worker.status().run?.state !== 'cancelled'; i++) await b.tick();
+  assert.equal(b.worker.status().run.state, 'cancelled');
+  assert.ok(cleanups.length >= 2);
+  assert.deepEqual(begins, [{ node: a.node, stage: 0 }]);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
 });
 
 test('a sleeping controller is unnecessary after enqueue and the executor follows verified history', async t => {
