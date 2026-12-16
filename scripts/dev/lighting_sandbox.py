@@ -4,7 +4,6 @@ import hmac
 from importlib.machinery import FileFinder, SOURCE_SUFFIXES, SourceFileLoader
 import os
 from pathlib import Path
-import socket
 import sys
 from contextlib import nullcontext
 from threading import Thread

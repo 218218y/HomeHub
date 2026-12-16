@@ -467,6 +467,16 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             apps/climate/package-lock.json
+      - name: Python static checks
+        env:
+          HOMEHUB_TEST_COMPONENT: ${{ matrix.component }}
+        run: |
+          python -m pip install --disable-pip-version-check --quiet ruff==0.14.8
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $paths = @("apps/$env:HOMEHUB_TEST_COMPONENT")
+          if ($env:HOMEHUB_TEST_COMPONENT -eq 'switcher') { $paths += 'shared/python' }
+          python -m ruff check --no-cache --config .github/ruff.toml @paths
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Shared Python storage, dispatch and task lifecycle
         if: matrix.component == 'switcher'
         env:
