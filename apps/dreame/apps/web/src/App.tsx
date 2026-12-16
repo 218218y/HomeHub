@@ -29,6 +29,7 @@ import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
 import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from './cleaningZones';
 import { viewOnlyPage } from '../../../../../shared/ui/react/device-client.ts';
+import { usePageRole } from '../../../../../shared/ui/react/usePageRole.ts';
 import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt, runtimePath } from './api';
 import { CommandJournal } from './CommandJournal';
 import { ManualDrive } from './ManualDrive';
@@ -237,6 +238,7 @@ export function App() {
   const shortcutCanPause = exclusionBusy && sharedRun?.state !== 'cancel_review' &&
     (durableControl || snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
       sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
+  usePageRole();
   const readOnlyAccount = !demo && viewOnlyPage();
   const liveData = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const canControl = !readOnlyAccount && liveData;

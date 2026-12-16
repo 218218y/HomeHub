@@ -420,6 +420,45 @@ test('Climate stops offering scenes when its socket goes silent and resumes on t
   assert.deepEqual(writes, [], 'losing and regaining the connection sends nothing');
 });
 
+test('Climate sends nothing from a confirmation that was left open while the connection dropped', { timeout: 60_000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.clock.install();
+
+  const overview = { devices: [{ id: '000000000001', name: 'סלון', area: '', favorite: false, online: true,
+    ip: '192.168.1.1', version: 1, firmware: 'fixture', last_seen: 1700000000, capabilities: ['power'], state: { power: 1 } }],
+    schedules: [], groups: [], discovery: null, health: null, history: [],
+    display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null } };
+  const writes = [];
+  let online = true;
+  await page.route('http://climate.test/**', async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET') { writes.push(url.pathname); return route.fulfill({ json: [] }); }
+    if (url.pathname === '/api/overview') return online ? route.fulfill({ json: overview }) : route.abort();
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
+    return route.fulfill({ path: join(web, url.pathname === '/' ? 'index.html' : url.pathname) });
+  });
+  await page.routeWebSocket('ws://climate.test/api/events', socket => {
+    if (online) socket.send(JSON.stringify(overview));
+  });
+  await page.goto('http://climate.test/');
+  const off = page.getByRole('button', { name: 'כיבוי הכול' });
+  await off.and(page.locator(':enabled')).waitFor();
+  await off.click();
+  const dialog = page.getByRole('dialog', { name: 'לכבות את כל המזגנים הרשומים?' });
+  await dialog.waitFor();
+
+  online = false;
+  await page.clock.fastForward(46_000);
+  await off.and(page.locator(':disabled')).waitFor({ state: 'attached' });
+  await dialog.locator('button.primary').filter({ hasText: 'אישור' }).click();
+  await page.getByText('אין כרגע חיבור לשירות, ולכן הפעולה לא נשלחה.').waitFor();
+  assert.deepEqual(writes, []);
+});
+
 test('Climate never offers to resend a command whose result is unknown', { timeout: 60_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
@@ -491,7 +530,7 @@ test('Climate never offers to resend a command whose result is unknown', { timeo
   await close();
 
   // A scene edited elsewhere is refused outright and produces no results.
-  replies.push({ status: 409, json: { detail: 'התרחיש השתנה מאז שהוצג.' } });
+  replies.push({ status: 409, headers: { 'X-HomeHub-Dispatch': 'none' }, json: { detail: 'התרחיש השתנה מאז שהוצג.' } });
   await run.click();
   await page.getByText('התרחיש השתנה מאז שהוצג.').waitFor();
   assert.equal(await report.count(), 0);
