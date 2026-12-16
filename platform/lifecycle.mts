@@ -9,6 +9,7 @@ import { manageBackups } from './backup-store.mts';
 import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mts';
 import * as schemaHooks from './data-migrations.mts';
 import { keepActiveDreameAccount, withoutDreameToken } from './dreame-data.mts';
+import { carrySafetyState } from './safety-state.mts';
 import { event } from './events.mjs';
 import { metadata, save, state } from './state.mts';
 import { rejected } from './operation-coordinator.mts';
@@ -25,6 +26,8 @@ export type TransitionOptions = {
   desired?: ComponentState['desired'];
   snapshotSchema?: number;
   systemRestore?: boolean;
+  // Disaster recovery may replace a generation that can no longer be read.
+  activeMayBeUnreadable?: boolean;
   forceStopped?: boolean;
   sourceLayout?: (spec: SnapshotSpec) => SnapshotSpec;
   prepare?: (target: string) => Promise<void>;
@@ -128,6 +131,12 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
         await snapshotData(options.sourceLayout?.(sourceLayout) ?? sourceLayout, snapshot, target);
       } else await fs.mkdir(target, { recursive: true });
       if (options.prepare) await options.prepare(target);
+      // Decided here, after the engine stopped and after any caller preparation, so
+      // no rollback, restore or transfer path can publish historical safety state.
+      const active = old && generation(id, old.active.generation);
+      if (snapshot && active && resolve(snapshot) !== resolve(active)) {
+        await carrySafetyState(id, target, { active, mayBeUnreadable: options.activeMayBeUnreadable === true });
+      } else if (snapshot && !old && options.systemRestore) await carrySafetyState(id, target, { active: null });
       const validate = schemaHooks.validatorFor(id, targetSchema);
       await prepareGeneration(target, sourceSchema, targetSchema, migrations,
         snapshot ? directory => validateSnapshot(targetLayout, directory, validate) : id === 'camera' ? undefined : validate);

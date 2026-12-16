@@ -79,6 +79,7 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
     for (const { name, current, verified, candidate, snapshotSchema } of plan) {
       await lifecycle.transition(name, current, candidate, verified, join(directory, name), {
         desired: 'stopped', systemRestore: true, snapshotSchema, forceStopped: transfer,
+        ...(disaster && { activeMayBeUnreadable: true }),
         ...(name === 'dreame' && { sourceLayout: withoutDreameToken }),
         ...(transfer ? { prepare: async (target: string) => {
           // Reapply the safety policy to imported data before it can be activated.
