@@ -30,7 +30,8 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.transport = Transport()
-        self.ctl = Devices(Path(self.folder.name) / 'db.sqlite3', MemoryVault(), connection=self.transport.connect)
+        self.ctl = Devices(Path(self.folder.name) / 'db.sqlite3', MemoryVault(), connection=self.transport.connect,
+                           locator=self.transport.locate)
         self.first = (await self.ctl.add('192.168.1.20', SECRET, 'A', ''))['id']
         self.second = (await self.ctl.add('192.168.1.21', SECRET, 'B', ''))['id']
 

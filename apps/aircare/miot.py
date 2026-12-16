@@ -61,6 +61,37 @@ def hello(packet):
     return (identity, stamp) if magic == 0x2131 and size == 32 and 0 < identity < 0xffffffff else None
 
 
+def locate(last_ip, identity, *, port=54321, timeout=1.5):
+    """Addresses in the last known /24 whose hello reports this device ID.
+
+    A hello reply is not authenticated. Verify the device token at an address
+    before trusting it.
+    """
+    network = ipaddress.ip_network(local_address(last_ip) + "/24", strict=False)
+    found = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            for host in network.hosts():
+                try:
+                    sock.sendto(HELLO, (str(host), port))
+                except OSError:
+                    pass
+            expires = monotonic() + timeout
+            while (remaining := expires - monotonic()) > 0:
+                sock.settimeout(remaining)
+                try:
+                    packet, (address, source) = sock.recvfrom(4097)
+                except ConnectionResetError:
+                    continue  # Windows reports an earlier unreachable probe here.
+                reply = hello(packet)
+                if (reply and f"{reply[0]:08x}" == identity and source == port and address not in found
+                        and ipaddress.IPv4Address(address) in network):
+                    found.append(address)
+    except OSError:
+        pass  # Includes the receive timeout.
+    return found
+
+
 def probe_identity(ip):
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
