@@ -40,7 +40,8 @@ pub struct Entry {
 impl Entry {
     pub fn blocks_native_shortcut(&self) -> bool {
         self.kind.as_deref() == Some("startNativeShortcut")
-            && self.dispatched == Some(true) && !self.rejected
+            && self.dispatched == Some(true)
+            && !self.rejected
             && !self.native_resolved_by_stop
             && !matches!(self.outcome, Some(Outcome::Verified))
     }
@@ -67,7 +68,9 @@ impl Journal {
     }
 
     fn lock(&self) -> io::Result<MutexGuard<'_, ()>> {
-        self.1.lock().map_err(|_| io::Error::other("command journal unavailable"))
+        self.1
+            .lock()
+            .map_err(|_| io::Error::other("command journal unavailable"))
     }
 
     fn path(&self, id: Uuid) -> PathBuf {
@@ -86,11 +89,14 @@ impl Journal {
         }
         let mut bytes = Vec::new();
         let file = fs::File::open(path)?;
-        file.take((MAX_RECEIPT_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+        file.take((MAX_RECEIPT_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?;
         if bytes.len() > MAX_RECEIPT_BYTES {
             return Err(io::Error::other("invalid command receipt"));
         }
-        serde_json::from_slice(&bytes).map(Some).map_err(io::Error::other)
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(io::Error::other)
     }
 
     pub fn get(&self, id: Uuid) -> io::Result<Option<Entry>> {
@@ -106,12 +112,20 @@ impl Journal {
 
     pub fn finish(&self, id: Uuid, entry: &Entry) -> io::Result<()> {
         let _guard = self.lock()?;
-        let previous = self.read_entry(id)?.ok_or_else(|| io::Error::other("missing command receipt"))?;
-        if previous.device_id != entry.device_id || previous.issued_at != entry.issued_at
-            || previous.kind != entry.kind || previous.payload_proof != entry.payload_proof || previous.control_run != entry.control_run
+        let previous = self
+            .read_entry(id)?
+            .ok_or_else(|| io::Error::other("missing command receipt"))?;
+        if previous.device_id != entry.device_id
+            || previous.issued_at != entry.issued_at
+            || previous.kind != entry.kind
+            || previous.payload_proof != entry.payload_proof
+            || previous.control_run != entry.control_run
             || (previous.dispatched == Some(true) && entry.dispatched != Some(true))
-            || (previous.native_resolved_by_stop && !entry.native_resolved_by_stop) {
-            return Err(io::Error::other("command receipt identity or dispatch stage changed"));
+            || (previous.native_resolved_by_stop && !entry.native_resolved_by_stop)
+        {
+            return Err(io::Error::other(
+                "command receipt identity or dispatch stage changed",
+            ));
         }
         let draft = self.0.join(format!("{}.pending", Uuid::new_v4()));
         let result = write_new(&draft, entry).and_then(|()| fs::rename(&draft, self.path(id)));
@@ -122,21 +136,41 @@ impl Journal {
     }
 
     pub fn prune(&self) {
-        let Ok(_guard) = self.lock() else { return; };
-        let Ok(files) = fs::read_dir(&self.0) else { return; };
+        let Ok(_guard) = self.lock() else {
+            return;
+        };
+        let Ok(files) = fs::read_dir(&self.0) else {
+            return;
+        };
         for file in files.flatten() {
             let path = file.path();
-            let Some(ext) = path.extension().and_then(|value| value.to_str()) else { continue; };
-            if !matches!(ext, "json" | "pending") || !file.file_type().is_ok_and(|kind| kind.is_file()) {
+            let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if !matches!(ext, "json" | "pending")
+                || !file.file_type().is_ok_and(|kind| kind.is_file())
+            {
                 continue;
             }
-            let Ok(id) = receipt_id(&path) else { continue; };
-            if !file.metadata().and_then(|meta| meta.modified()).is_ok_and(|modified| {
-                modified.elapsed().is_ok_and(|age| age >= RETENTION)
-            }) { continue; }
+            let Ok(id) = receipt_id(&path) else {
+                continue;
+            };
+            if !file
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|modified| modified.elapsed().is_ok_and(|age| age >= RETENTION))
+            {
+                continue;
+            }
             // An unreadable receipt may be an unresolved schedule dispatch.
             // Never delete it automatically, nor unrelated files.
-            if ext == "pending" || self.read_entry(id).is_ok_and(|entry| entry.is_some_and(|entry| !entry.blocks_schedule() && !entry.blocks_native_shortcut())) {
+            if ext == "pending"
+                || self.read_entry(id).is_ok_and(|entry| {
+                    entry.is_some_and(|entry| {
+                        !entry.blocks_schedule() && !entry.blocks_native_shortcut()
+                    })
+                })
+            {
                 let _ = fs::remove_file(path);
             }
         }
@@ -152,7 +186,11 @@ impl Journal {
         let mut entries = Vec::new();
         for file in files {
             let path = file?.path();
-            if !path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+            if !path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
                 continue;
             }
             let id = receipt_id(&path)?;
@@ -161,7 +199,9 @@ impl Journal {
             }
             // A corrupt receipt cannot be attributed to a particular device.
             // Fail the entire scan rather than silently lifting its interlock.
-            let entry = self.read_entry(id)?.ok_or_else(|| io::Error::other("missing command receipt"))?;
+            let entry = self
+                .read_entry(id)?
+                .ok_or_else(|| io::Error::other("missing command receipt"))?;
             if entry.device_id == device_id {
                 entries.push((id, entry));
             }
@@ -172,7 +212,9 @@ impl Journal {
 }
 
 fn receipt_id(path: &Path) -> io::Result<Uuid> {
-    let stem = path.file_stem().and_then(|value| value.to_str())
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
         .ok_or_else(|| io::Error::other("invalid command receipt filename"))?;
     let id = Uuid::parse_str(stem).map_err(io::Error::other)?;
     if stem != id.to_string() {
@@ -200,15 +242,25 @@ mod tests {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let journal = Journal::new(&dir);
         let id = Uuid::new_v4();
-        let mut entry = Entry { device_id: Uuid::new_v4(), kind: Some("startNativeShortcut".into()),
-            dispatched: Some(false), ..Entry::default() };
+        let mut entry = Entry {
+            device_id: Uuid::new_v4(),
+            kind: Some("startNativeShortcut".into()),
+            dispatched: Some(false),
+            ..Entry::default()
+        };
         journal.reserve(id, &entry).unwrap();
         assert!(!entry.blocks_native_shortcut());
         entry.dispatched = Some(true);
         entry.outcome = Some(Outcome::Unknown);
         entry.reviewed = true;
         journal.finish(id, &entry).unwrap();
-        assert!(Journal::new(&dir).get(id).unwrap().unwrap().blocks_native_shortcut());
+        assert!(
+            Journal::new(&dir)
+                .get(id)
+                .unwrap()
+                .unwrap()
+                .blocks_native_shortcut()
+        );
         entry.native_resolved_by_stop = true;
         journal.finish(id, &entry).unwrap();
         let recovered = Journal::new(&dir).get(id).unwrap().unwrap();
@@ -222,10 +274,18 @@ mod tests {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let journal = Journal::new(&dir);
         let id = Uuid::new_v4();
-        let entry = Entry { device_id: Uuid::new_v4(), dispatched: Some(true),
-            schedule_revision: Some(Uuid::new_v4()), ..Entry::default() };
+        let entry = Entry {
+            device_id: Uuid::new_v4(),
+            dispatched: Some(true),
+            schedule_revision: Some(Uuid::new_v4()),
+            ..Entry::default()
+        };
         journal.reserve(id, &entry).unwrap();
-        assert!(journal.for_device(entry.device_id).unwrap()[0].1.blocks_schedule());
+        assert!(
+            journal.for_device(entry.device_id).unwrap()[0]
+                .1
+                .blocks_schedule()
+        );
         fs::write(journal.path(id), b"{truncated").unwrap();
         assert!(journal.for_device(entry.device_id).is_err());
         assert!(journal.for_device(Uuid::new_v4()).is_err());
@@ -239,7 +299,11 @@ mod tests {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let journal = Journal::new(&dir);
         let id = Uuid::new_v4();
-        let mut entry = Entry { device_id: Uuid::new_v4(), kind: Some("x".repeat(MAX_RECEIPT_BYTES)), ..Entry::default() };
+        let mut entry = Entry {
+            device_id: Uuid::new_v4(),
+            kind: Some("x".repeat(MAX_RECEIPT_BYTES)),
+            ..Entry::default()
+        };
         assert!(journal.reserve(id, &entry).is_err());
         assert!(journal.get(id).unwrap().is_none());
         entry.kind = Some("start".into());
@@ -254,21 +318,50 @@ mod tests {
     fn compact_setting_proofs_survive_real_journal_publication_and_reload() {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let journal = Journal::new(&dir);
-        for check in [Check::RouteFull { digest: "a".repeat(64), fields: [Some(0x020a00), Some(2), Some(16)] },
-            Check::MaximumSuctionProof { digest: "f".repeat(64), fields: [Some(0x020a02), Some(2), Some(16)] },
-            Check::GuardedStation { guard: crate::device_settings::StationGuard::DryingTime, expected: 4, digest: "9".repeat(64) },
-            Check::DndTaskProof { digest: "b".repeat(64) }, Check::OffPeakProof { digest: "c".repeat(64) },
-            Check::CompositeFull { digest: Some("e".repeat(64)), fields: [Some(0x020a00), Some(2), Some(16), Some(3)] }] {
+        for check in [
+            Check::RouteFull {
+                digest: "a".repeat(64),
+                fields: [Some(0x020a00), Some(2), Some(16)],
+            },
+            Check::MaximumSuctionProof {
+                digest: "f".repeat(64),
+                fields: [Some(0x020a02), Some(2), Some(16)],
+            },
+            Check::GuardedStation {
+                guard: crate::device_settings::StationGuard::DryingTime,
+                expected: 4,
+                digest: "9".repeat(64),
+            },
+            Check::DndTaskProof {
+                digest: "b".repeat(64),
+            },
+            Check::OffPeakProof {
+                digest: "c".repeat(64),
+            },
+            Check::CompositeFull {
+                digest: Some("e".repeat(64)),
+                fields: [Some(0x020a00), Some(2), Some(16), Some(3)],
+            },
+        ] {
             let id = Uuid::new_v4();
-            let mut entry = Entry { device_id: Uuid::new_v4(), kind: Some("setting".into()),
-                payload_proof: Some("d".repeat(64)), dispatched: Some(false), issued_at: 123, ..Entry::default() };
+            let mut entry = Entry {
+                device_id: Uuid::new_v4(),
+                kind: Some("setting".into()),
+                payload_proof: Some("d".repeat(64)),
+                dispatched: Some(false),
+                issued_at: 123,
+                ..Entry::default()
+            };
             journal.reserve(id, &entry).unwrap();
             let expected = serde_json::to_value(&check).unwrap();
             entry.check = Some(check);
             entry.dispatched = Some(true);
             journal.finish(id, &entry).unwrap();
             let reopened = Journal::new(&dir).get(id).unwrap().unwrap();
-            assert_eq!(serde_json::to_value(reopened.check.unwrap()).unwrap(), expected);
+            assert_eq!(
+                serde_json::to_value(reopened.check.unwrap()).unwrap(),
+                expected
+            );
             assert!(fs::metadata(journal.path(id)).unwrap().len() <= MAX_RECEIPT_BYTES as u64);
         }
         fs::remove_dir_all(dir).unwrap();
@@ -280,7 +373,13 @@ mod tests {
         let journal = Journal::new(&dir);
         let id = Uuid::new_v4();
         let device_id = Uuid::new_v4();
-        let mut entry = Entry { device_id, kind: Some("start".into()), issued_at: 12, dispatched: Some(false), ..Entry::default() };
+        let mut entry = Entry {
+            device_id,
+            kind: Some("start".into()),
+            issued_at: 12,
+            dispatched: Some(false),
+            ..Entry::default()
+        };
         assert!(journal.finish(id, &entry).is_err());
         journal.reserve(id, &entry).unwrap();
         entry.dispatched = Some(true);
@@ -305,10 +404,17 @@ mod tests {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let journal = Journal::new(&dir);
         let id = Uuid::new_v4();
-        let entry = Entry { device_id: Uuid::new_v4(), ..Entry::default() };
+        let entry = Entry {
+            device_id: Uuid::new_v4(),
+            ..Entry::default()
+        };
         journal.reserve(id, &entry).unwrap();
         fs::create_dir(journal.0.join("navigation-interlocks")).unwrap();
-        fs::write(journal.0.join(format!("{}.pending", Uuid::new_v4())), b"incomplete").unwrap();
+        fs::write(
+            journal.0.join(format!("{}.pending", Uuid::new_v4())),
+            b"incomplete",
+        )
+        .unwrap();
         assert_eq!(journal.for_device(entry.device_id).unwrap().len(), 1);
         fs::write(journal.0.join("not-a-command.json"), b"{}").unwrap();
         assert!(journal.for_device(entry.device_id).is_err());

@@ -1,6 +1,9 @@
 mod prepare;
 pub(crate) use prepare::MAX_CLEANING_ZONES;
-pub(crate) fn check_cleaning_zones(map: &dreame_map::Map, areas: &[[f64; 4]]) -> anyhow::Result<()> {
+pub(crate) fn check_cleaning_zones(
+    map: &dreame_map::Map,
+    areas: &[[f64; 4]],
+) -> anyhow::Result<()> {
     prepare::build_zone_command(map, areas, Default::default()).map(|_| ())
 }
 mod request;
@@ -36,43 +39,63 @@ pub(crate) struct SequenceObservation {
     pub dust: Option<dreame_model::enums::AutoEmptyStatus>,
 }
 
-pub(crate) async fn sequence_observation(robot: &Robot, observe_dust: bool) -> anyhow::Result<SequenceObservation> {
+pub(crate) async fn sequence_observation(
+    robot: &Robot,
+    observe_dust: bool,
+) -> anyhow::Result<SequenceObservation> {
     let mut properties = ACTIVITY.to_vec();
-    if observe_dust { properties.push(AUTO_EMPTY_STATUS); }
+    if observe_dust {
+        properties.push(AUTO_EMPTY_STATUS);
+    }
     let s = fresh(robot, &properties).await?;
-    Ok(SequenceObservation { idle: free_for_work(&s), scope: status::cleaning_scope(&s), phase: status::phase(&s),
-        dust: s.station.auto_empty.and_then(|value| value.known()) })
+    Ok(SequenceObservation {
+        idle: free_for_work(&s),
+        scope: status::cleaning_scope(&s),
+        phase: status::phase(&s),
+        dust: s.station.auto_empty.and_then(|value| value.known()),
+    })
 }
 // A fresh idle observation is also valid away from the charging dock.
 pub(crate) async fn idle_observation(robot: &Robot) -> anyhow::Result<Status> {
     let status = fresh(robot, ACTIVITY).await?;
     let cached = robot.status();
-    anyhow::ensure!(free_for_work(&status)
-        && (cached.task_status.is_none() || status.task_status.is_some())
-        && (cached.station.self_wash_base.is_none() || station_state(&status) == Some(SelfWashBaseStatus::Idle)),
-        "robot not confirmed idle");
+    anyhow::ensure!(
+        free_for_work(&status)
+            && (cached.task_status.is_none() || status.task_status.is_some())
+            && (cached.station.self_wash_base.is_none()
+                || station_state(&status) == Some(SelfWashBaseStatus::Idle)),
+        "robot not confirmed idle"
+    );
     Ok(status)
 }
 
 pub(crate) async fn recovered_map_observation(robot: &Robot) -> anyhow::Result<Status> {
     let status = fresh(robot, ACTIVITY).await?;
     let cached = robot.status();
-    anyhow::ensure!(status::docked_only_drying(&status) || (free_for_work(&status)
-        && (cached.task_status.is_none() || status.task_status.is_some())
-        && (cached.station.self_wash_base.is_none() || station_state(&status) == Some(SelfWashBaseStatus::Idle))),
-        "robot not confirmed idle for map recovery");
+    anyhow::ensure!(
+        status::docked_only_drying(&status)
+            || (free_for_work(&status)
+                && (cached.task_status.is_none() || status.task_status.is_some())
+                && (cached.station.self_wash_base.is_none()
+                    || station_state(&status) == Some(SelfWashBaseStatus::Idle))),
+        "robot not confirmed idle for map recovery"
+    );
     Ok(status)
 }
 use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
-pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) use status::{
-    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DUST_COLLECTION, DRYING_PROGRESS, GENIUS_MODE, MODE, ROUTE, SUCTION, WATER_TANK, WETNESS, cleaning_scope, drying_progress,
-    drive_qualification_status, drive_recovery_ready, drive_status_safe, robot_supports_wetness,
-    wetness_level, vacuum_routes,
+    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRYING_PROGRESS, DUST_COLLECTION, GENIUS_MODE, MODE,
+    ROUTE, SUCTION, WATER_TANK, WETNESS, cleaning_scope, drive_qualification_status,
+    drive_recovery_ready, drive_status_safe, drying_progress, robot_supports_wetness,
+    vacuum_routes, wetness_level,
 };
+pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
     let fresh = fresh(robot, &status::motion_readiness_properties()).await?;
-    Ok(status::navigation_status_safe(&fresh, &robot.cloud_link().device.model))
+    Ok(status::navigation_status_safe(
+        &fresh,
+        &robot.cloud_link().device.model,
+    ))
 }
 pub use verify::Check;
 use verify::{Verification, Verify, verify_after};
@@ -151,7 +174,11 @@ impl Dispatch<'_> {
         self.check(Some(stop))
     }
 
-    fn record_check(&mut self, verify: &Verify, stop: &tokio::sync::watch::Receiver<u64>) -> anyhow::Result<()> {
+    fn record_check(
+        &mut self,
+        verify: &Verify,
+        stop: &tokio::sync::watch::Receiver<u64>,
+    ) -> anyhow::Result<()> {
         self.persist_check(verify, stop)?;
         self.before_send(Some(stop))
     }
@@ -186,8 +213,13 @@ pub async fn execute(
         }
     }
     if explicit_stop || interrupt {
-        let Some(stopped) =
-            cancel_work(robot, (!explicit_stop).then_some(&mut stop), force_navigation_stop, dispatch).await?
+        let Some(stopped) = cancel_work(
+            robot,
+            (!explicit_stop).then_some(&mut stop),
+            force_navigation_stop,
+            dispatch,
+        )
+        .await?
         else {
             return Ok(Outcome::StopUnconfirmed);
         };
@@ -212,7 +244,11 @@ pub async fn execute(
         Err(error) => return Err(error),
     };
     let prerequisite = match &verify {
-        Verify::Composite { control, switch: Some(1 | 2), .. } => Some(*control),
+        Verify::Composite {
+            control,
+            switch: Some(1 | 2),
+            ..
+        } => Some(*control),
         _ => None,
     };
     if let Some(control) = prerequisite {
@@ -227,17 +263,20 @@ pub async fn execute(
             };
         }
         let off_result = tokio::time::timeout_at(
-            dispatch.deadline.min(tokio::time::Instant::now() + Duration::from_secs(8)),
+            dispatch
+                .deadline
+                .min(tokio::time::Instant::now() + Duration::from_secs(8)),
             send_once(robot, &control.disable()),
-        ).await;
-        if let Ok(Ok(Some(code))) = off_result {
-            if code != 0 {
-                return if partial {
-                    Ok(Outcome::Partial)
-                } else {
-                    Err(Failure(StatusCode::UNPROCESSABLE_ENTITY).into())
-                };
-            }
+        )
+        .await;
+        if let Ok(Ok(Some(code))) = off_result
+            && code != 0
+        {
+            return if partial {
+                Ok(Outcome::Partial)
+            } else {
+                Err(Failure(StatusCode::UNPROCESSABLE_ENTITY).into())
+            };
         }
         // Re-read the switch and rebuild the manual write from the latest packed value.
         let next = tokio::select! {
@@ -247,7 +286,9 @@ pub async fn execute(
         };
         let Ok(Ok((
             new_command,
-            new_verify @ Verify::Composite { switch: Some(0), .. },
+            new_verify @ Verify::Composite {
+                switch: Some(0), ..
+            },
         ))) = next
         else {
             return Ok(if partial {
@@ -257,14 +298,27 @@ pub async fn execute(
             });
         };
         partial = true;
-        let (Verify::Composite { before, .. }, Verify::Composite { control: next_control, before: observed, expected, .. }) = (&verify, &new_verify) else {
+        let (
+            Verify::Composite { before, .. },
+            Verify::Composite {
+                control: next_control,
+                before: observed,
+                expected,
+                ..
+            },
+        ) = (&verify, &new_verify)
+        else {
             return Ok(Outcome::Partial);
         };
-        if control != *next_control || !verify::composite_switch_preserved(control, before, observed) {
+        if control != *next_control
+            || !verify::composite_switch_preserved(control, before, observed)
+        {
             return Ok(Outcome::Partial);
         }
         // A no-op second step still needs a durable full-result proof.
-        if verify::composite_verification(control, expected, Some(0), observed, observed) == Verification::Passed {
+        if verify::composite_verification(control, expected, Some(0), observed, observed)
+            == Verification::Passed
+        {
             if dispatch.persist_check(&new_verify, &stop).is_err() {
                 return Ok(Outcome::Partial);
             }
@@ -285,15 +339,18 @@ pub async fn execute(
     let native_start = matches!(request, Request::StartNativeShortcut { .. });
     let send_deadline = if prerequisite.is_some() || native_start {
         send_deadline.min(dispatch.deadline)
-    } else { send_deadline };
+    } else {
+        send_deadline
+    };
     let (code, uncertain) =
         match tokio::time::timeout_at(send_deadline, send_once(robot, &command)).await {
             Ok(Ok(value)) => (value, false),
             Ok(Err(error))
-                if !native_start && matches!(
-                    error.downcast_ref::<dreame_cloud::Error>(),
-                    Some(dreame_cloud::Error::Api { .. })
-                ) =>
+                if !native_start
+                    && matches!(
+                        error.downcast_ref::<dreame_cloud::Error>(),
+                        Some(dreame_cloud::Error::Api { .. })
+                    ) =>
             {
                 if partial {
                     return Ok(Outcome::Partial);
@@ -317,7 +374,11 @@ pub async fn execute(
         3
     };
     let verify_deadline = tokio::time::Instant::now() + Duration::from_secs(verify_seconds);
-    let verify_deadline = if prerequisite.is_some() { verify_deadline.min(dispatch.deadline) } else { verify_deadline };
+    let verify_deadline = if prerequisite.is_some() {
+        verify_deadline.min(dispatch.deadline)
+    } else {
+        verify_deadline
+    };
     let verification = tokio::select! {
         biased;
         _ = stop.changed() => None,
@@ -397,12 +458,17 @@ async fn cancel_work(
             return Ok(None);
         }
         let step = if let Some(status) = current {
-            let navigation_idle = !force_navigation_stop || (
-                status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
-                && status.charging.and_then(|v| v.known()).is_some()
-                && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
-                && station_state(&status) == Some(SelfWashBaseStatus::Idle));
-            if navigation_stop_ack && navigation_idle && free_for_work(&status)
+            let navigation_idle = !force_navigation_stop
+                || (status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
+                    && status.charging.and_then(|v| v.known()).is_some()
+                    && matches!(
+                        status.raw.get(&CLEANING_PAUSED),
+                        Some(RawValue::Bool(false) | RawValue::Int(0))
+                    )
+                    && station_state(&status) == Some(SelfWashBaseStatus::Idle));
+            if navigation_stop_ack
+                && navigation_idle
+                && free_for_work(&status)
                 && (!observes_task || status.task_status.is_some())
                 && (!observes_station || station_state(&status) == Some(SelfWashBaseStatus::Idle))
             {
@@ -413,7 +479,10 @@ async fn cancel_work(
             } else {
                 idle_reads = 0;
             }
-            cancel_action(&status).or_else(|| (!navigation_stop_ack && !sent.contains(&CancelAction::Job)).then_some(CancelAction::Job))
+            cancel_action(&status).or_else(|| {
+                (!navigation_stop_ack && !sent.contains(&CancelAction::Job))
+                    .then_some(CancelAction::Job)
+            })
         } else {
             idle_reads = 0;
             std::mem::take(&mut fallback)
@@ -434,7 +503,9 @@ async fn cancel_work(
             let result =
                 tokio::time::timeout(Duration::from_secs(8), send_once(robot, &command)).await;
             if force_navigation_stop && step == CancelAction::Job {
-                if !matches!(result, Ok(Ok(Some(0)))) { return Ok(None); }
+                if !matches!(result, Ok(Ok(Some(0)))) {
+                    return Ok(None);
+                }
                 navigation_stop_ack = true;
             }
             if matches!(result, Ok(Ok(Some(code))) if code != 0) && sent.is_empty() {
@@ -516,12 +587,16 @@ pub(crate) async fn send_once(robot: &Robot, command: &Command) -> anyhow::Resul
 
 pub(crate) async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Status> {
     let mut result = Status::new(robot.status().ctx);
-    let (dnd, ordinary): (Vec<_>, Vec<_>) = ids.iter().copied()
+    let (dnd, ordinary): (Vec<_>, Vec<_>) = ids
+        .iter()
+        .copied()
         .partition(|id| crate::device_settings::DND_SETTINGS.contains(id));
     if !ordinary.is_empty() {
         for property in robot.link().read(&ordinary).await? {
-            if let (0, Some(value)) = (property.code, property.value) {
-                if !crate::device_settings::DND_SETTINGS.contains(&property.id) { result.update(property.id, &value); }
+            if let (0, Some(value)) = (property.code, property.value)
+                && !crate::device_settings::DND_SETTINGS.contains(&property.id)
+            {
+                result.update(property.id, &value);
             }
         }
     }
@@ -536,11 +611,15 @@ pub(crate) async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Statu
         // The upstream reader reports positional assumptions. An ambiguous
         // successful value is not evidence for a property, even if its array
         // position happens to match. Fail closed rather than choosing legacy.
-        anyhow::ensure!(!reader.issues().iter().any(|issue| issue.code == Some(0)),
-            "ambiguous DND property response");
+        anyhow::ensure!(
+            !reader.issues().iter().any(|issue| issue.code == Some(0)),
+            "ambiguous DND property response"
+        );
         for property in properties {
-            if let (0, Some(value)) = (property.code, property.value) {
-                if dnd.contains(&property.id) { result.update(property.id, &value); }
+            if let (0, Some(value)) = (property.code, property.value)
+                && dnd.contains(&property.id)
+            {
+                result.update(property.id, &value);
             }
         }
     }
@@ -555,12 +634,21 @@ mod tests {
     #[tokio::test]
     async fn dnd_reads_keep_explicit_values_and_select_protocol_from_fresh_decoded_observations() {
         use dreame_cloud::http::BoxFuture;
-        use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region};
-        use dreame_model::codec::dnd::{DND_ENABLED, DND_START, DND_END, DND_TASK};
+        use dreame_cloud::{
+            CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region,
+        };
+        use dreame_model::codec::dnd::{DND_ENABLED, DND_END, DND_START, DND_TASK};
         use std::sync::Arc;
         #[derive(Clone, Copy)]
-        enum TaskReply { UnaddressedError, UnaddressedSuccess, Invalid, Valid }
-        struct DndTransport { task: TaskReply }
+        enum TaskReply {
+            UnaddressedError,
+            UnaddressedSuccess,
+            Invalid,
+            Valid,
+        }
+        struct DndTransport {
+            task: TaskReply,
+        }
         impl HttpTransport for DndTransport {
             fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
                 Box::pin(async move {
@@ -573,7 +661,9 @@ mod tests {
                             TaskReply::UnaddressedError => json!({"siid":5,"code":-1,"value":""}),
                             TaskReply::UnaddressedSuccess => json!({"siid":5,"code":0,"value":""}),
                             TaskReply::Invalid => json!({"siid":5,"piid":4,"code":0,"value":"{}"}),
-                            TaskReply::Valid => json!({"siid":5,"piid":4,"code":0,"value":r#"[{"id":1,"en":true,"st":"23:00","et":"07:00","wk":31}]"#}),
+                            TaskReply::Valid => {
+                                json!({"siid":5,"piid":4,"code":0,"value":r#"[{"id":1,"en":true,"st":"23:00","et":"07:00","wk":31}]"#})
+                            }
                         };
                         let result = json!([
                             {"siid":5,"piid":1,"code":0,"value":true},
@@ -583,16 +673,37 @@ mod tests {
                         ]);
                         json!({"code":0,"success":true,"data":{"result":result}})
                     };
-                    Ok(HttpResponse { status: 200, body: serde_json::to_vec(&reply).unwrap() })
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&reply).unwrap(),
+                    })
                 })
             }
         }
-        for (model, firmware) in [("dreame.vacuum.r2253w", "4.3.6_1639"), ("dreame.vacuum.r2416c", "4.3.9_1771")] {
-            for task in [TaskReply::UnaddressedError, TaskReply::UnaddressedSuccess, TaskReply::Invalid, TaskReply::Valid] {
+        for (model, firmware) in [
+            ("dreame.vacuum.r2253w", "4.3.6_1639"),
+            ("dreame.vacuum.r2416c", "4.3.9_1771"),
+        ] {
+            for task in [
+                TaskReply::UnaddressedError,
+                TaskReply::UnaddressedSuccess,
+                TaskReply::Invalid,
+                TaskReply::Valid,
+            ] {
                 let config = CloudConfig::default().with_transport(Arc::new(DndTransport { task }));
-                let client = CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test").await.unwrap();
-                let robot = Robot::cloud(Arc::new(client), DeviceInfo { did: "test".into(),
-                    model: model.into(), firmware: firmware.into(), ..Default::default() });
+                let client =
+                    CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test")
+                        .await
+                        .unwrap();
+                let robot = Robot::cloud(
+                    Arc::new(client),
+                    DeviceInfo {
+                        did: "test".into(),
+                        model: model.into(),
+                        firmware: firmware.into(),
+                        ..Default::default()
+                    },
+                );
                 let setting = crate::device_settings::DeviceSetting::DndEnabled { value: false };
                 let result = fresh(&robot, &setting.read_properties()).await;
                 if matches!(task, TaskReply::UnaddressedSuccess) {
@@ -601,15 +712,24 @@ mod tests {
                 }
                 let report = result.unwrap();
                 assert_eq!(report.raw.get(&DND_ENABLED), Some(&RawValue::Bool(true)));
-                assert_eq!(report.raw.get(&DND_START), Some(&RawValue::Str("22:00".into())));
-                assert_eq!(report.raw.get(&DND_END), Some(&RawValue::Str("08:00".into())));
+                assert_eq!(
+                    report.raw.get(&DND_START),
+                    Some(&RawValue::Str("22:00".into()))
+                );
+                assert_eq!(
+                    report.raw.get(&DND_END),
+                    Some(&RawValue::Str("08:00".into()))
+                );
                 match task {
                     TaskReply::UnaddressedError => assert!(!report.raw.contains_key(&DND_TASK)),
                     TaskReply::Invalid => {
                         assert_eq!(report.raw.get(&DND_TASK), Some(&RawValue::Str("{}".into())));
                         setting.validate_robot(&robot).unwrap();
                         setting.validate_observation(&robot, &report).unwrap();
-                        assert_eq!(setting.command(&report).unwrap(), Command::write(DND_ENABLED, RawValue::Bool(false)));
+                        assert_eq!(
+                            setting.command(&report).unwrap(),
+                            Command::write(DND_ENABLED, RawValue::Bool(false))
+                        );
                         let settings = crate::device_settings::values_for_robot(&robot, &report);
                         assert_eq!(settings["dndSchedule"]["source"], "legacy");
                         assert!(settings["dndTaskList"].is_null());
@@ -661,9 +781,14 @@ mod tests {
             },
         )
         .await;
-        if entry.dispatched == Some(true) && matches!(request, Request::Mode { .. } | Request::Suction { .. }) {
+        if entry.dispatched == Some(true)
+            && matches!(request, Request::Mode { .. } | Request::Suction { .. })
+        {
             let persisted = Journal::new(&dir).get(id).unwrap().unwrap();
-            assert!(matches!(&persisted.check, Some(Check::CompositeFull { .. })));
+            assert!(matches!(
+                &persisted.check,
+                Some(Check::CompositeFull { .. })
+            ));
             if matches!(&result, Ok(Outcome::Verified)) {
                 let check = persisted.check.unwrap();
                 assert_eq!(check.observe(robot).await.unwrap(), Some(true));
@@ -675,7 +800,7 @@ mod tests {
         result
     }
 
-#[tokio::test]
+    #[tokio::test]
     async fn composite_controls_confirm_shutdown_preserve_neighbors_and_persist_final_proof() {
         use dreame_cloud::http::BoxFuture;
         use dreame_cloud::{
@@ -711,11 +836,28 @@ mod tests {
                                     .last()
                                     .filter(|(id, _)| *id == 23 && !self.ignore_primary)
                                     .and_then(|(_, value)| value.as_i64())
-                                    .unwrap_or(if off && !self.suction_case { 0x020b00 } else { 0x020a00 });
-                                let suction = writes.last().filter(|(id, _)| *id == 4 && !self.ignore_primary)
-                                    .and_then(|(_, value)| value.as_i64()).unwrap_or(1);
-                                let key = if self.suction_case { "SuctionMax" } else { "SmartHost" };
-                                let switch = if off { 0 } else if self.suction_case { 1 } else { 2 };
+                                    .unwrap_or(if off && !self.suction_case {
+                                        0x020b00
+                                    } else {
+                                        0x020a00
+                                    });
+                                let suction = writes
+                                    .last()
+                                    .filter(|(id, _)| *id == 4 && !self.ignore_primary)
+                                    .and_then(|(_, value)| value.as_i64())
+                                    .unwrap_or(1);
+                                let key = if self.suction_case {
+                                    "SuctionMax"
+                                } else {
+                                    "SmartHost"
+                                };
+                                let switch = if off {
+                                    0
+                                } else if self.suction_case {
+                                    1
+                                } else {
+                                    2
+                                };
                                 json!([
                                     {"siid":2,"piid":1,"code":0,"value":State::Charging.code()},
                                     {"siid":4,"piid":7,"code":0,"value":TaskStatus::Completed.code()},
@@ -749,24 +891,113 @@ mod tests {
         }
         // Both controls exercise the same executor: no replay after a lost
         // write, no second step on conflicting observations, no ACK-only success.
-        for (suction_case, applies_off, value, primary_writes, reject_primary, slow_read, change_neighbor, ignore_primary, expected) in [
-            (false, false, "sweepThenMop", 0, false, false, false, false, "unknown"),
-            (false, true, "both", 0, false, false, false, false, "verified"),
-            (false, true, "sweepThenMop", 1, false, false, false, false, "verified"),
-            (false, true, "sweepThenMop", 1, true, false, false, false, "partial"),
-            (false, true, "sweepThenMop", 0, false, true, false, false, "timeout"),
-            (false, true, "sweepThenMop", 0, false, false, true, false, "partial"),
-            (false, true, "sweepThenMop", 1, false, false, false, true, "partial"),
-            (true, false, "strong", 0, false, false, false, false, "unknown"),
-            (true, true, "standard", 0, false, false, false, false, "verified"),
-            (true, true, "strong", 1, false, false, false, false, "verified"),
-            (true, true, "strong", 0, false, false, true, false, "partial"),
-            (true, true, "strong", 1, false, false, false, true, "partial"),
-            (true, true, "strong", 1, true, false, false, false, "partial"),
+        for (
+            suction_case,
+            applies_off,
+            value,
+            primary_writes,
+            reject_primary,
+            slow_read,
+            change_neighbor,
+            ignore_primary,
+            expected,
+        ) in [
+            (
+                false,
+                false,
+                "sweepThenMop",
+                0,
+                false,
+                false,
+                false,
+                false,
+                "unknown",
+            ),
+            (
+                false, true, "both", 0, false, false, false, false, "verified",
+            ),
+            (
+                false,
+                true,
+                "sweepThenMop",
+                1,
+                false,
+                false,
+                false,
+                false,
+                "verified",
+            ),
+            (
+                false,
+                true,
+                "sweepThenMop",
+                1,
+                true,
+                false,
+                false,
+                false,
+                "partial",
+            ),
+            (
+                false,
+                true,
+                "sweepThenMop",
+                0,
+                false,
+                true,
+                false,
+                false,
+                "timeout",
+            ),
+            (
+                false,
+                true,
+                "sweepThenMop",
+                0,
+                false,
+                false,
+                true,
+                false,
+                "partial",
+            ),
+            (
+                false,
+                true,
+                "sweepThenMop",
+                1,
+                false,
+                false,
+                false,
+                true,
+                "partial",
+            ),
+            (
+                true, false, "strong", 0, false, false, false, false, "unknown",
+            ),
+            (
+                true, true, "standard", 0, false, false, false, false, "verified",
+            ),
+            (
+                true, true, "strong", 1, false, false, false, false, "verified",
+            ),
+            (
+                true, true, "strong", 0, false, false, true, false, "partial",
+            ),
+            (
+                true, true, "strong", 1, false, false, false, true, "partial",
+            ),
+            (
+                true, true, "strong", 1, true, false, false, false, "partial",
+            ),
         ] {
             let transport = Arc::new(ModeTransport {
-                writes: Default::default(), applies_off, reject_primary, slow_read,
-                suction_case, change_neighbor, ignore_primary,
+                writes: Default::default(),
+                applies_off,
+                reject_primary,
+                slow_read,
+                suction_case,
+                change_neighbor,
+                ignore_primary,
             });
             let config = CloudConfig::default().with_transport(transport.clone());
             let client =
@@ -783,8 +1014,15 @@ mod tests {
                 },
             );
             let (_signal, stop) = tokio::sync::watch::channel(0);
-            let request = if suction_case { Request::Suction { value: value.into() } }
-                else { Request::Mode { value: value.into() } };
+            let request = if suction_case {
+                Request::Suction {
+                    value: value.into(),
+                }
+            } else {
+                Request::Mode {
+                    value: value.into(),
+                }
+            };
             let receipt = execute_with_journal(
                 &robot,
                 &request,
@@ -810,14 +1048,25 @@ mod tests {
             let writes = transport.writes.lock().unwrap();
             assert_eq!(writes.len(), 1 + primary_writes);
             assert_eq!(writes[0].0, 50);
-            assert!(writes[0].1.as_str().unwrap().contains(if suction_case { "SuctionMax" } else { "SmartHost" }));
+            assert!(writes[0].1.as_str().unwrap().contains(if suction_case {
+                "SuctionMax"
+            } else {
+                "SmartHost"
+            }));
             if primary_writes == 1 {
-                assert_eq!(writes[1], if suction_case { (4, json!(2)) } else { (23, json!(0x020b03)) });
+                assert_eq!(
+                    writes[1],
+                    if suction_case {
+                        (4, json!(2))
+                    } else {
+                        (23, json!(0x020b03))
+                    }
+                );
             }
         }
     }
 
-#[tokio::test]
+    #[tokio::test]
     async fn replacement_waits_for_washing_and_drying_to_end() {
         use dreame_cloud::http::BoxFuture;
         use dreame_cloud::{

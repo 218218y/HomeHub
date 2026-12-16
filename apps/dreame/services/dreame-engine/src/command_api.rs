@@ -39,11 +39,14 @@ pub(super) struct CommandRequest {
     pub(super) command: commands::Request,
 }
 
-pub(super) async fn issue(
-    State(app): State<App>,
-    Json(input): Json<CommandRequest>,
-) -> Response {
-    if app.live.read().unwrap().selected_device().is_some_and(|selected| selected != input.device_id) {
+pub(super) async fn issue(State(app): State<App>, Json(input): Json<CommandRequest>) -> Response {
+    if app
+        .live
+        .read()
+        .unwrap()
+        .selected_device()
+        .is_some_and(|selected| selected != input.device_id)
+    {
         return crate::runtime_router::RouteRejection::DeviceMismatch.into_response();
     }
     issue_for_device(app, input).await.into_response()
@@ -52,7 +55,9 @@ pub(super) async fn issue(
 struct IssueError(StatusCode, Option<&'static str>);
 
 impl From<StatusCode> for IssueError {
-    fn from(status: StatusCode) -> Self { Self(status, None) }
+    fn from(status: StatusCode) -> Self {
+        Self(status, None)
+    }
 }
 
 impl IntoResponse for IssueError {
@@ -71,7 +76,10 @@ fn needs_dispatch_permit(armed: bool, request: &CommandRequest) -> bool {
 }
 
 async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receipt>, IssueError> {
-    let pause_or_resume = matches!(input.command, commands::Request::Pause | commands::Request::Resume);
+    let pause_or_resume = matches!(
+        input.command,
+        commands::Request::Pause | commands::Request::Resume
+    );
     let in_shortcut = app.shortcut_control.lock().unwrap().is_some();
     let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
     let (request_epoch, request_stop_generation) = {
@@ -81,15 +89,29 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     if matches!(input.command, commands::Request::StartAllStage { .. }) {
         return Err(StatusCode::FORBIDDEN.into());
     }
-    if let commands::Request::CoordinatedPause { run } | commands::Request::CoordinatedResume { run } |
-        commands::Request::CoordinatedStop { run } | commands::Request::RemoveMapHold { run } = &input.command {
-        if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id) || input.interrupt || run.is_nil() ||
-            app.live.read().unwrap().selected_device() != Some(input.device_id) {
+    if let commands::Request::CoordinatedPause { run }
+    | commands::Request::CoordinatedResume { run }
+    | commands::Request::CoordinatedStop { run }
+    | commands::Request::RemoveMapHold { run } = &input.command
+    {
+        if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id)
+            || input.interrupt
+            || run.is_nil()
+            || app.live.read().unwrap().selected_device() != Some(input.device_id)
+        {
             return Err(StatusCode::CONFLICT.into());
         }
         let (id, device, run) = (input.id, input.device_id, *run);
         let action = input.command.kind();
-        let status = crate::manual_control::submit_run_control(&app, device, id, run, action, input.issued_at).await?;
+        let status = crate::manual_control::submit_run_control(
+            &app,
+            device,
+            id,
+            run,
+            action,
+            input.issued_at,
+        )
+        .await?;
         return Ok(Json(Receipt { id, status }));
     }
     if let Some((floor, document)) = match &input.command {
@@ -99,11 +121,19 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             }
             Some((floor.0, json!({"floor": floor.0.to_string(), "plan": plan})))
         }
-        commands::Request::CoordinatedShortcut { floor, revision, shortcut, overrides, map_only } => {
+        commands::Request::CoordinatedShortcut {
+            floor,
+            revision,
+            shortcut,
+            overrides,
+            map_only,
+        } => {
             let mut document = json!({"floor": floor.0.to_string(), "revision": revision, "shortcut": shortcut, "overrides": overrides});
-            if *map_only { document["mapOnly"] = json!(true); }
+            if *map_only {
+                document["mapOnly"] = json!(true);
+            }
             Some((floor.0, document))
-        },
+        }
         _ => None,
     } {
         if input.interrupt {
@@ -112,31 +142,71 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         let payload_proof = format!("{:x}", Sha256::digest(document.to_string().as_bytes()));
         {
             let live = app.live.read().unwrap();
-            if live.selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT.into()); }
+            if live.selected_device() != Some(input.device_id) {
+                return Err(StatusCode::CONFLICT.into());
+            }
         }
-        if let Some(entry) = app.journal.get(input.id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)? {
-            return prior_submission(input.device_id, input.id, &payload_proof, entry).map_err(Into::into);
+        if let Some(entry) = app
+            .journal
+            .get(input.id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        {
+            return prior_submission(input.device_id, input.id, &payload_proof, entry)
+                .map_err(Into::into);
         }
-        if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id) || timestamp().abs_diff(input.issued_at) > 15_000 {
+        if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id)
+            || timestamp().abs_diff(input.issued_at) > 15_000
+        {
             return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
         }
         {
             let live = app.live.read().unwrap();
-            if live.selected_device() != Some(input.device_id) || live.snapshot["activeMap"] != floor.to_string()
-                || live.snapshot["connection"] != "online" || live.snapshot["workActive"] != false {
+            if live.selected_device() != Some(input.device_id)
+                || live.snapshot["activeMap"] != floor
+                || live.snapshot["connection"] != "online"
+                || live.snapshot["workActive"] != false
+            {
                 return Err(StatusCode::CONFLICT.into());
             }
         }
         let payload = match &input.command {
-            commands::Request::CoordinatedShortcut { revision, shortcut, overrides, map_only, .. } => {
-                let plan = crate::exclusion_run::coordinated_shortcut(&app, input.device_id, floor, revision, shortcut, overrides)?;
-                let plan = if *map_only { json!({"format":4,"shortcut":plan}) } else { json!(plan) };
+            commands::Request::CoordinatedShortcut {
+                revision,
+                shortcut,
+                overrides,
+                map_only,
+                ..
+            } => {
+                let plan = crate::exclusion_run::coordinated_shortcut(
+                    &app,
+                    input.device_id,
+                    floor,
+                    revision,
+                    shortcut,
+                    overrides,
+                )?;
+                let plan = if *map_only {
+                    json!({"format":4,"shortcut":plan})
+                } else {
+                    json!(plan)
+                };
                 json!({"floor": floor.to_string(), "plan": plan})
             }
             _ => document,
         };
-        let task = tokio::spawn(submit_coordinated(app.clone(), input.device_id, input.id, input.issued_at, payload, payload_proof, request_epoch));
-        return task.await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?.map_err(Into::into);
+        let task = tokio::spawn(submit_coordinated(
+            app.clone(),
+            input.device_id,
+            input.id,
+            input.issued_at,
+            payload,
+            payload_proof,
+            request_epoch,
+        ));
+        return task
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(Into::into);
     }
     if pause_or_resume && in_shortcut && !coordinated {
         let id = input.id;
@@ -152,7 +222,11 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             {
                 return Err(StatusCode::CONFLICT.into());
             }
-            return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json).map_err(Into::into);
+            return entry
+                .receipt
+                .unwrap_or(Err(StatusCode::CONFLICT))
+                .map(Json)
+                .map_err(Into::into);
         }
     }
     if app
@@ -164,26 +238,65 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         return Err(StatusCode::CONFLICT.into());
     }
     let permit = if needs_dispatch_permit(coordinated, &input) {
-        if app.live.read().unwrap().selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT.into()); }
-        let action = (!input.interrupt).then_some(input.command.kind())
+        if app.live.read().unwrap().selected_device() != Some(input.device_id) {
+            return Err(StatusCode::CONFLICT.into());
+        }
+        let action = (!input.interrupt)
+            .then_some(input.command.kind())
             .filter(|kind| matches!(*kind, "pause" | "resume" | "stop"));
-        let budget = command_budget(&input)?.min(Duration::from_secs(if action == Some("stop") { 8 } else { 5 }));
-        let command = if input.interrupt { "interrupt" } else { input.command.kind() };
-        let decision = app.manual_control.request(&app, request_epoch, input.device_id, input.id, action, command, budget)
-            .await.map_err(|status| IssueError(status, match status {
-                StatusCode::SERVICE_UNAVAILABLE => Some("coordinationUnknown"),
-                StatusCode::CONFLICT => Some("admissionBusy"),
-                _ => None,
-            }))?;
+        let budget = command_budget(&input)?.min(Duration::from_secs(if action == Some("stop") {
+            8
+        } else {
+            5
+        }));
+        let command = if input.interrupt {
+            "interrupt"
+        } else {
+            input.command.kind()
+        };
+        let decision = app
+            .manual_control
+            .request(
+                &app,
+                crate::manual_control::Admission {
+                    epoch: request_epoch,
+                    device: input.device_id,
+                    request: input.id,
+                    action,
+                },
+                command,
+                budget,
+            )
+            .await
+            .map_err(|status| {
+                IssueError(
+                    status,
+                    match status {
+                        StatusCode::SERVICE_UNAVAILABLE => Some("coordinationUnknown"),
+                        StatusCode::CONFLICT => Some("admissionBusy"),
+                        _ => None,
+                    },
+                )
+            })?;
         match decision {
-            crate::manual_control::DecisionResult::Manual(permit) => Some(permit),
+            crate::manual_control::DecisionResult::Manual(permit) => Some(*permit),
             crate::manual_control::DecisionResult::Controlled(status) => {
                 if action == Some("stop") && matches!(status, commands::Outcome::Verified) {
-                    let _ = tokio::time::timeout(Duration::from_secs(3),
-                        crate::native_shortcuts::resolve_coordinated_stop(&app, input.device_id, request_epoch, input.issued_at),
-                    ).await;
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(3),
+                        crate::native_shortcuts::resolve_coordinated_stop(
+                            &app,
+                            input.device_id,
+                            request_epoch,
+                            input.issued_at,
+                        ),
+                    )
+                    .await;
                 }
-                return Ok(Json(Receipt { id: input.id, status }));
+                return Ok(Json(Receipt {
+                    id: input.id,
+                    status,
+                }));
             }
             crate::manual_control::DecisionResult::Denied(reason) => {
                 use crate::manual_control::Denial::*;
@@ -198,50 +311,113 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                 return Err(IssueError(status, Some(reason)));
             }
         }
-    } else { None };
+    } else {
+        None
+    };
     let guard = Arc::clone(&app);
     // Keep processing even if the initiating tab closed after the request was dispatched.
     let (device, request) = (input.device_id, input.id);
     tokio::spawn(async move {
-        let result = execute_with_permit(&guard, input, permit.as_ref(), Some((request_epoch, request_stop_generation))).await;
-        if let Some(permit) = permit.as_ref() { guard.manual_control.finish(device, request, permit); }
+        let result = execute_with_permit(
+            &guard,
+            input,
+            permit.as_ref(),
+            Some((request_epoch, request_stop_generation)),
+        )
+        .await;
+        if let Some(permit) = permit.as_ref() {
+            guard.manual_control.finish(device, request, permit);
+        }
         result
     })
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map_err(|status| if status == StatusCode::PRECONDITION_FAILED {
-        IssueError(StatusCode::CONFLICT, Some("mapHoldConflict"))
-    } else { status.into() })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|status| {
+        if status == StatusCode::PRECONDITION_FAILED {
+            IssueError(StatusCode::CONFLICT, Some("mapHoldConflict"))
+        } else {
+            status.into()
+        }
+    })
 }
 
-fn prior_submission(device: Uuid, id: Uuid, payload_proof: &str, entry: journal::Entry) -> Api<Receipt> {
-    if entry.device_id != device || entry.kind.as_deref() != Some("coordinatedClean")
-        || entry.payload_proof.as_deref() != Some(payload_proof) || entry.rejected {
+fn prior_submission(
+    device: Uuid,
+    id: Uuid,
+    payload_proof: &str,
+    entry: journal::Entry,
+) -> Api<Receipt> {
+    if entry.device_id != device
+        || entry.kind.as_deref() != Some("coordinatedClean")
+        || entry.payload_proof.as_deref() != Some(payload_proof)
+        || entry.rejected
+    {
         return Err(StatusCode::CONFLICT);
     }
-    Ok(Json(Receipt { id, status: entry.outcome.unwrap_or(commands::Outcome::Unknown) }))
+    Ok(Json(Receipt {
+        id,
+        status: entry.outcome.unwrap_or(commands::Outcome::Unknown),
+    }))
 }
 
-async fn submit_coordinated(app: App, device: Uuid, id: Uuid, issued_at: u64, payload: Value, payload_proof: String, request_epoch: u64) -> Api<Receipt> {
-    let mut entry = journal::Entry { device_id: device, kind: Some("coordinatedClean".into()), issued_at,
-        dispatched: Some(true), payload_proof: Some(payload_proof.clone()), ..Default::default() };
+async fn submit_coordinated(
+    app: App,
+    device: Uuid,
+    id: Uuid,
+    issued_at: u64,
+    payload: Value,
+    payload_proof: String,
+    request_epoch: u64,
+) -> Api<Receipt> {
+    let mut entry = journal::Entry {
+        device_id: device,
+        kind: Some("coordinatedClean".into()),
+        issued_at,
+        dispatched: Some(true),
+        payload_proof: Some(payload_proof.clone()),
+        ..Default::default()
+    };
     match app.journal.reserve(id, &entry) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let existing = app.journal.get(id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?.ok_or(StatusCode::CONFLICT)?;
+            let existing = app
+                .journal
+                .get(id)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .ok_or(StatusCode::CONFLICT)?;
             return prior_submission(device, id, &payload_proof, existing);
         }
         Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
     }
-    let outcome = match app.manual_control.request_with_payload(&app, request_epoch, device, id, Some("submit"), Some(payload)).await {
-        Ok(crate::manual_control::DecisionResult::Controlled(status @ (commands::Outcome::Submitted | commands::Outcome::Unknown))) => Ok(status),
+    let outcome = match app
+        .manual_control
+        .request_with_payload(
+            &app,
+            crate::manual_control::Admission {
+                epoch: request_epoch,
+                device,
+                request: id,
+                action: Some("submit"),
+            },
+            Some(payload),
+        )
+        .await
+    {
+        Ok(crate::manual_control::DecisionResult::Controlled(
+            status @ (commands::Outcome::Submitted | commands::Outcome::Unknown),
+        )) => Ok(status),
         Err(StatusCode::SERVICE_UNAVAILABLE) => Ok(commands::Outcome::Unknown),
         _ => Err(StatusCode::CONFLICT),
     };
     entry.outcome = outcome.as_ref().ok().copied();
     entry.rejected = outcome.is_err();
-    app.journal.finish(id, &entry).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(Json(Receipt { id, status: outcome? }))
+    app.journal
+        .finish(id, &entry)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(Receipt {
+        id,
+        status: outcome?,
+    }))
 }
 
 pub(super) async fn command_receipt(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Value> {
@@ -264,9 +440,11 @@ pub(super) async fn command_receipt(State(app): State<App>, Path(id): Path<Uuid>
                 // evidence into the current journal entry, not the old copy.
                 if let Ok(_gate) = app.commands.try_lock() {
                     let current = selected_receipt(&app, id)?;
-                    if current.schedule_revision == entry.schedule_revision &&
-                        current.schedule_removed_id == entry.schedule_removed_id && current.blocks_schedule()
-                        && !pending_receipt(&app, id) {
+                    if current.schedule_revision == entry.schedule_revision
+                        && current.schedule_removed_id == entry.schedule_removed_id
+                        && current.blocks_schedule()
+                        && !pending_receipt(&app, id)
+                    {
                         entry = current;
                         entry.schedule_resolved = true;
                         save_receipt(&app, id, &entry)?;
@@ -375,7 +553,10 @@ fn pending_receipt(app: &Bridge, id: Uuid) -> bool {
 fn receipt_value(app: &Bridge, id: Uuid, entry: &journal::Entry) -> Value {
     let status = if let Some(outcome) = entry.outcome {
         json!(outcome)
-    } else if !entry.rejected && (pending_receipt(app, id) || crate::manual_control::queued_run_control(entry, timestamp())) {
+    } else if !entry.rejected
+        && (pending_receipt(app, id)
+            || crate::manual_control::queued_run_control(entry, timestamp()))
+    {
         json!(if entry.dispatched == Some(true) {
             "pending"
         } else {
@@ -434,19 +615,35 @@ fn command_budget(input: &CommandRequest) -> Result<Duration, StatusCode> {
     Ok(ttl - age)
 }
 
-async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&crate::manual_control::Permit>, public_fence: Option<(u64, u64)>) -> Api<Receipt> {
+async fn execute_with_permit(
+    app: &App,
+    input: CommandRequest,
+    permit: Option<&crate::manual_control::Permit>,
+    public_fence: Option<(u64, u64)>,
+) -> Api<Receipt> {
     let mut deadline = tokio::time::Instant::now() + command_budget(&input)?;
-    if let Some(permit) = permit { deadline = deadline.min(permit.deadline().into()); }
+    if let Some(permit) = permit {
+        deadline = deadline.min(permit.deadline().into());
+    }
     let stop = matches!(input.command, commands::Request::Stop);
     let stop_signal = app.stop.subscribe();
     let _gate = if stop {
         {
             let live = app.live.read().unwrap();
-            if live.selected_device() != Some(input.device_id) || public_fence.is_some_and(|(epoch, _)| live.epoch != epoch) {
+            if live.selected_device() != Some(input.device_id)
+                || public_fence.is_some_and(|(epoch, _)| live.epoch != epoch)
+            {
                 return Err(StatusCode::CONFLICT);
             }
-            if public_fence.is_some() && ((permit.is_none() && crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id)) ||
-                (permit.is_some() && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id))) {
+            if public_fence.is_some()
+                && ((permit.is_none()
+                    && crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id))
+                    || (permit.is_some()
+                        && !crate::exclusion_run::coordination_bound(
+                            &app.data_dir,
+                            input.device_id,
+                        )))
+            {
                 return Err(StatusCode::CONFLICT);
             }
             app.stop.send_modify(|count| *count += 1);
@@ -458,10 +655,15 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         // Brief telemetry/receipt contention is not a competing cleaning job.
         // Wait only within this request's original budget; never replay a write.
         let admission = deadline.min(tokio::time::Instant::now() + Duration::from_secs(2));
-        tokio::time::timeout_at(admission, app.commands.lock()).await
-            .map_err(|_| if tokio::time::Instant::now() >= deadline {
-                StatusCode::REQUEST_TIMEOUT
-            } else { StatusCode::CONFLICT })?
+        tokio::time::timeout_at(admission, app.commands.lock())
+            .await
+            .map_err(|_| {
+                if tokio::time::Instant::now() >= deadline {
+                    StatusCode::REQUEST_TIMEOUT
+                } else {
+                    StatusCode::CONFLICT
+                }
+            })?
     };
     if tokio::time::Instant::now() >= deadline {
         return Err(StatusCode::REQUEST_TIMEOUT);
@@ -470,18 +672,26 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     // armed this robot while the browser command was waiting for admission.
     if let Some((epoch, stop_generation)) = public_fence {
         let armed = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
-        if app.live.read().unwrap().epoch != epoch ||
-            (!stop && *app.stop.borrow() != stop_generation) ||
-            (needs_dispatch_permit(armed, &input) && permit.is_none()) ||
-            (permit.is_some() && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id)) {
+        if app.live.read().unwrap().epoch != epoch
+            || (!stop && *app.stop.borrow() != stop_generation)
+            || (needs_dispatch_permit(armed, &input) && permit.is_none())
+            || (permit.is_some()
+                && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id))
+        {
             return Err(StatusCode::CONFLICT);
         }
     }
     // Stop takes precedence even when an ordinary request was queued first.
-    if !stop && stop_signal.has_changed().unwrap_or(true) { return Err(StatusCode::CONFLICT); }
-    let navigation_pending = crate::drive::NavigationRecord::blocked(&app.data_dir, input.device_id);
+    if !stop && stop_signal.has_changed().unwrap_or(true) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let navigation_pending =
+        crate::drive::NavigationRecord::blocked(&app.data_dir, input.device_id);
     let navigation = matches!(&input.command, commands::Request::GoTo { .. });
-    if input.command.can_initiate_motion() && (navigation_pending || crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id)) {
+    if input.command.can_initiate_motion()
+        && (navigation_pending
+            || crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id))
+    {
         return Err(StatusCode::CONFLICT);
     }
     let (robot, epoch) = {
@@ -500,18 +710,43 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         )
     };
     if let Some(hold) = permit.and_then(|permit| permit.hold.as_ref()) {
-        tokio::time::timeout_at(deadline,
-            crate::exclusion_run::authorize_held_native(&app.data_dir, input.device_id, &robot, &input.command, input.interrupt, hold))
-            .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PRECONDITION_FAILED)?;
+        tokio::time::timeout_at(
+            deadline,
+            crate::exclusion_run::authorize_held_native(
+                &app.data_dir,
+                input.device_id,
+                &robot,
+                &input.command,
+                input.interrupt,
+                hold,
+            ),
+        )
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PRECONDITION_FAILED)?;
     } else if !stop {
-        tokio::time::timeout_at(deadline, crate::exclusion_run::authorize_command(&app.data_dir, input.device_id, &robot, &input.command))
-            .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::CONFLICT)?;
+        tokio::time::timeout_at(
+            deadline,
+            crate::exclusion_run::authorize_command(
+                &app.data_dir,
+                input.device_id,
+                &robot,
+                &input.command,
+            ),
+        )
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::CONFLICT)?;
     }
     if !stop {
         // Map readback can take time. Do not dispatch a now-expired command
         // or a command overtaken by Stop/device selection during verification.
-        if tokio::time::Instant::now() >= deadline { return Err(StatusCode::REQUEST_TIMEOUT); }
-        if stop_signal.has_changed().unwrap_or(true) || app.live.read().unwrap().epoch != epoch { return Err(StatusCode::CONFLICT); }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(StatusCode::REQUEST_TIMEOUT);
+        }
+        if stop_signal.has_changed().unwrap_or(true) || app.live.read().unwrap().epoch != epoch {
+            return Err(StatusCode::CONFLICT);
+        }
     }
     if navigation {
         let attached = &robot.cloud_link().device;
@@ -526,8 +761,12 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         if !crate::native_shortcuts::known_model(&robot) {
             return Err(StatusCode::FORBIDDEN);
         }
-        if app.journal.for_device(input.device_id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .iter().any(|(id, entry)| *id != input.id && entry.blocks_native_shortcut())
+        if app
+            .journal
+            .for_device(input.device_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .iter()
+            .any(|(id, entry)| *id != input.id && entry.blocks_native_shortcut())
         {
             return Err(StatusCode::CONFLICT);
         }
@@ -562,7 +801,9 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
         if receipts
-            .iter().rev().find(|item| item.device_id == input.device_id)
+            .iter()
+            .rev()
+            .find(|item| item.device_id == input.device_id)
             .is_some_and(|item| item.time.elapsed() < Duration::from_millis(400))
             && !stop
         {
@@ -570,21 +811,23 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
         }
         // Pause and Resume are each checked against fresh device state. A valid
         // pause → resume → pause should not hit the duplicate-motion window.
-        if !matches!(input.command, commands::Request::Stop | commands::Request::Pause | commands::Request::Resume)
-            && receipts
-                .iter()
-                .rev()
-                .take_while(|item| item.time.elapsed() < Duration::from_secs(7))
-                .any(|item| {
-                    item.device_id == input.device_id
-                        && item.command == input.command
-                        && item.interrupt == input.interrupt
-                        && item.receipt.is_some_and(|result| {
-                            result.is_ok_and(|receipt| {
-                                !matches!(receipt.status, commands::Outcome::StopUnconfirmed)
-                            })
+        if !matches!(
+            input.command,
+            commands::Request::Stop | commands::Request::Pause | commands::Request::Resume
+        ) && receipts
+            .iter()
+            .rev()
+            .take_while(|item| item.time.elapsed() < Duration::from_secs(7))
+            .any(|item| {
+                item.device_id == input.device_id
+                    && item.command == input.command
+                    && item.interrupt == input.interrupt
+                    && item.receipt.is_some_and(|result| {
+                        result.is_ok_and(|receipt| {
+                            !matches!(receipt.status, commands::Outcome::StopUnconfirmed)
                         })
-                })
+                    })
+            })
         {
             return Err(StatusCode::CONFLICT);
         }
@@ -614,64 +857,98 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     };
     let navigation_record = if navigation {
         crate::drive::NavigationRecord::begin(&app.data_dir, input.device_id).map(Some)
-    } else { Ok(None) };
-    if let Some(permit) = permit { permit.track_transport(); }
+    } else {
+        Ok(None)
+    };
+    if let Some(permit) = permit {
+        permit.track_transport();
+    }
     let (mut receipt, record) = match navigation_record {
-        Ok(record) => (commands::execute(
-        &robot,
-        &input.command,
-        input.interrupt,
-        stop && navigation_pending,
-        stop_signal,
-        &mut dispatch,
-    )
-    .await
-    .map(|status| Receipt {
-        id: input.id,
-        status,
-    })
-    .map_err(|error| {
-        error
-            .downcast_ref::<commands::Failure>()
-            .map_or(StatusCode::UNPROCESSABLE_ENTITY, |error| error.0)
-    }), record),
+        Ok(record) => (
+            commands::execute(
+                &robot,
+                &input.command,
+                input.interrupt,
+                stop && navigation_pending,
+                stop_signal,
+                &mut dispatch,
+            )
+            .await
+            .map(|status| Receipt {
+                id: input.id,
+                status,
+            })
+            .map_err(|error| {
+                error
+                    .downcast_ref::<commands::Failure>()
+                    .map_or(StatusCode::UNPROCESSABLE_ENTITY, |error| error.0)
+            }),
+            record,
+        ),
         Err(_) => (Err(StatusCode::SERVICE_UNAVAILABLE), None),
     };
     // A rejected preparation never sent motion. A dispatched/unknown command
     // must leave the record in place, including across process restarts.
-    if entry.dispatched == Some(false) {
-        if let Some(record) = record {
-            if record.clear().is_err() { receipt = Err(StatusCode::SERVICE_UNAVAILABLE); }
-        }
+    if entry.dispatched == Some(false)
+        && let Some(record) = record
+        && record.clear().is_err()
+    {
+        receipt = Err(StatusCode::SERVICE_UNAVAILABLE);
     }
-    if stop && navigation_pending && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified)) {
-        if crate::drive::NavigationRecord::for_recovery(&app.data_dir, input.device_id).and_then(crate::drive::MotionRecord::clear).is_err() {
-            receipt = Ok(Receipt { id: input.id, status: commands::Outcome::StopUnconfirmed });
-        }
+    if stop
+        && navigation_pending
+        && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
+        && crate::drive::NavigationRecord::for_recovery(&app.data_dir, input.device_id)
+            .and_then(crate::drive::MotionRecord::clear)
+            .is_err()
+    {
+        receipt = Ok(Receipt {
+            id: input.id,
+            status: commands::Outcome::StopUnconfirmed,
+        });
     }
-    if stop && crate::native_shortcuts::known_model(&robot)
-        && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified)) {
+    if stop
+        && crate::native_shortcuts::known_model(&robot)
+        && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
+    {
         // Preserve the Stop receipt even when catalogue reconciliation is
         // unavailable. It can be attempted again with another explicit Stop.
         let _ = tokio::time::timeout_at(
             deadline.min(tokio::time::Instant::now() + Duration::from_secs(2)),
-            crate::native_shortcuts::resolve_stopped_starts(app, &robot, input.device_id, epoch, input.issued_at),
-        ).await;
+            crate::native_shortcuts::resolve_stopped_starts(
+                app,
+                &robot,
+                input.device_id,
+                epoch,
+                input.issued_at,
+            ),
+        )
+        .await;
     }
     // Stop verification and map restoration are separate facts. Preserve
     // the Stop receipt while immediately scheduling safe shortcut cleanup.
-    let expedite = stop && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
-        && crate::exclusion_run::expedite_verified_stop(app, input.device_id).unwrap_or_else(|error| {
-            eprintln!("Could not expedite exclusion recovery: {error}");
-            false
-        });
+    let expedite = stop
+        && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
+        && crate::exclusion_run::expedite_verified_stop(app, input.device_id).unwrap_or_else(
+            |error| {
+                eprintln!("Could not expedite exclusion recovery: {error}");
+                false
+            },
+        );
     entry.outcome = receipt.ok().map(|receipt| receipt.status);
     entry.rejected = receipt.is_err();
     if let Some(permit) = permit {
         // A positive device reply completes the transport exchange. The next
         // command still validates fresh physical state before it can write.
-        if entry.dispatched == Some(false) || matches!(entry.outcome,
-            Some(commands::Outcome::Accepted | commands::Outcome::Verified | commands::Outcome::SettingsChanged))
+        if entry.dispatched == Some(false)
+            || matches!(
+                entry.outcome,
+                Some(
+                    commands::Outcome::Accepted
+                        | commands::Outcome::Verified
+                        | commands::Outcome::SettingsChanged
+                )
+            )
         {
             permit.mark_settled();
         }
@@ -699,7 +976,12 @@ async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&c
     }
     let updated_properties = match &input.command {
         commands::Request::Wetness { .. } => vec![commands::WETNESS],
-        commands::Request::Suction { .. } => vec![commands::SUCTION, commands::ROUTE, commands::MODE, commands::CUSTOMIZED_CLEANING],
+        commands::Request::Suction { .. } => vec![
+            commands::SUCTION,
+            commands::ROUTE,
+            commands::MODE,
+            commands::CUSTOMIZED_CLEANING,
+        ],
         commands::Request::Mode { .. } | commands::Request::CleanGenius { .. } => {
             vec![commands::MODE, commands::ROUTE]
         }
@@ -748,24 +1030,43 @@ mod admission_tests {
     #[tokio::test]
     async fn queued_public_command_rechecks_stop_selection_and_binding_before_dispatch() {
         let folder = std::env::temp_dir().join(format!("dreame-admission-{}", Uuid::new_v4()));
-        let app = Bridge::new("127.0.0.1:38731".into(), std::path::PathBuf::new(), folder.clone());
+        let app = Bridge::new(
+            "127.0.0.1:38731".into(),
+            std::path::PathBuf::new(),
+            folder.clone(),
+        );
         let device = Uuid::new_v4();
         let epoch = app.reset(json!({"device":{"id":device}, "connection":"online"}));
-        let input = || CommandRequest { id: Uuid::new_v4(), device_id: device,
-            issued_at: timestamp(), interrupt: false, command: commands::Request::Start };
+        let input = || CommandRequest {
+            id: Uuid::new_v4(),
+            device_id: device,
+            issued_at: timestamp(),
+            interrupt: false,
+            command: commands::Request::Start,
+        };
         // No robot transport exists: a valid unbound request would reach the
         // unavailable check. A stale request must fail earlier at admission.
-        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch, 0))).await,
-            Err(StatusCode::SERVICE_UNAVAILABLE)));
+        assert!(matches!(
+            execute_with_permit(&app, input(), None, Some((epoch, 0))).await,
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        ));
         app.stop.send_modify(|generation| *generation += 1);
-        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch, 0))).await,
-            Err(StatusCode::CONFLICT)));
-        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch - 1, 1))).await,
-            Err(StatusCode::CONFLICT)));
-        let armed = crate::exclusion_run::arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+        assert!(matches!(
+            execute_with_permit(&app, input(), None, Some((epoch, 0))).await,
+            Err(StatusCode::CONFLICT)
+        ));
+        assert!(matches!(
+            execute_with_permit(&app, input(), None, Some((epoch - 1, 1))).await,
+            Err(StatusCode::CONFLICT)
+        ));
+        let armed = crate::exclusion_run::arm_coordinated(State(app.clone()), Path(device))
+            .await
+            .unwrap();
         assert_eq!(armed.0, json!({"armed": true}));
-        assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch, 1))).await,
-            Err(StatusCode::CONFLICT)));
+        assert!(matches!(
+            execute_with_permit(&app, input(), None, Some((epoch, 1))).await,
+            Err(StatusCode::CONFLICT)
+        ));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

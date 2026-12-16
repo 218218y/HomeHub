@@ -1,11 +1,14 @@
 use super::status::{
-    ACTIVITY, CUSTOMIZED_CLEANING, GENIUS_MODE, MODE, ROUTE, STATION_READINESS, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS,
-    maximum_suction_available,
-    active_work, free_for_work, genius, genius_mode, mode, mode_key, modes, motion_readiness_properties,
+    ACTIVITY, CUSTOMIZED_CLEANING, GENIUS_MODE, MODE, ROUTE, STATION_READINESS, SUCTION,
+    SUCTION_MAX_KEY, WATER, WETNESS, active_work, free_for_work, genius, genius_mode,
+    maximum_suction_available, mode, mode_key, modes, motion_readiness_properties,
     navigation_status_safe, phase, route_options, station_options, washing_paused, water_level,
     water_write, wetness_level,
 };
-use super::{Request, fresh, verify::{CompositeControl, COMPOSITE_PROPERTIES, Verify}};
+use super::{
+    Request, fresh,
+    verify::{COMPOSITE_PROPERTIES, CompositeControl, Verify},
+};
 use crate::maps;
 use dreame::Robot;
 use dreame::control::{self, CleanOptions};
@@ -23,7 +26,9 @@ fn setting_preflight_properties(setting: &crate::device_settings::DeviceSetting)
     let mut ids = setting.read_properties();
     if setting.property() == ROUTE {
         for id in [MODE, ROUTE, WATER, WETNESS] {
-            if !ids.contains(&id) { ids.push(id); }
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
         }
     }
     ids
@@ -34,7 +39,10 @@ const LOCATE_VOLUME: PropId = PropId::new(7, 1);
 fn locate_command(status: &Status) -> anyhow::Result<(Command, Verify)> {
     // A fresh response from the speaker service is a conservative prerequisite,
     // not proof the sound was played. There is no observable playback state.
-    anyhow::ensure!(status.volume.is_some_and(|n| (0..=100).contains(&n)), "speaker unavailable");
+    anyhow::ensure!(
+        status.volume.is_some_and(|n| (0..=100).contains(&n)),
+        "speaker unavailable"
+    );
     Ok((wire::locate(), Verify::Ack))
 }
 
@@ -49,16 +57,36 @@ fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
 // A guarded independent-pass command is eligible only when the freshly
 // observed robot mode still agrees with the preview. The old unguarded
 // request remains compatible with existing clients and saved room shortcuts.
-fn independent_mode_guard(status: &Status, expected: Option<&str>, passes: Option<u32>, rooms: bool) -> anyhow::Result<()> {
-    let Some(expected) = expected else { return Ok(()); };
-    anyhow::ensure!(matches!(expected, "both" | "sweepThenMop" | "sweep" | "mop") &&
-        passes.is_some_and(|n| (1..=3).contains(&n) && (expected != "sweepThenMop" || n == 1)),
-        "invalid independent native cleaning plan");
-    anyhow::ensure!(free_for_work(status) && genius(status).is_none_or(|code| code == 0) &&
-        mode(status).map(mode_key) == Some(expected), "cleaning mode changed or robot busy");
+fn independent_mode_guard(
+    status: &Status,
+    expected: Option<&str>,
+    passes: Option<u32>,
+    rooms: bool,
+) -> anyhow::Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        matches!(expected, "both" | "sweepThenMop" | "sweep" | "mop")
+            && passes
+                .is_some_and(|n| (1..=3).contains(&n) && (expected != "sweepThenMop" || n == 1)),
+        "invalid independent native cleaning plan"
+    );
+    anyhow::ensure!(
+        free_for_work(status)
+            && genius(status).is_none_or(|code| code == 0)
+            && mode(status).map(mode_key) == Some(expected),
+        "cleaning mode changed or robot busy"
+    );
     if rooms {
-        anyhow::ensure!(status.raw.get(&PropId::new(4, 26)).and_then(RawValue::as_i64) == Some(0),
-            "disable customized cleaning for independent passes");
+        anyhow::ensure!(
+            status
+                .raw
+                .get(&PropId::new(4, 26))
+                .and_then(RawValue::as_i64)
+                == Some(0),
+            "disable customized cleaning for independent passes"
+        );
     }
     Ok(())
 }
@@ -69,32 +97,66 @@ pub(super) async fn prepare(
     after_cancel: bool,
 ) -> anyhow::Result<(Command, Verify)> {
     use Request::*;
-    if let StartAllStage { map_id, revision, expected_mode } = request {
+    if let StartAllStage {
+        map_id,
+        revision,
+        expected_mode,
+    } = request
+    {
         anyhow::ensure!(!after_cancel, "coordinated plan cannot replace work");
         maps::read_target(robot, map_id.0, revision).await?;
         let status = fresh(robot, &[ACTIVITY, &[MODE, ROUTE]].concat()).await?;
         independent_mode_guard(&status, Some(expected_mode), Some(1), false)?;
         return Ok((wire::start(), Verify::State("cleaning")));
     }
-    if let StartNativeShortcut { shortcut_id, revision, map_id, map_revision } = request {
+    if let StartNativeShortcut {
+        shortcut_id,
+        revision,
+        map_id,
+        map_revision,
+    } = request
+    {
         anyhow::ensure!(!after_cancel, "native shortcut cannot replace work");
-        let command = crate::native_shortcuts::prepare_start(robot, *shortcut_id, map_id.0, map_revision, revision).await?;
+        let command = crate::native_shortcuts::prepare_start(
+            robot,
+            *shortcut_id,
+            map_id.0,
+            map_revision,
+            revision,
+        )
+        .await?;
         let status = fresh(robot, &motion_readiness_properties()).await?;
-        anyhow::ensure!(navigation_status_safe(&status, &robot.cloud_link().device.model), "robot is not ready");
+        anyhow::ensure!(
+            navigation_status_safe(&status, &robot.cloud_link().device.model),
+            "robot is not ready"
+        );
         return Ok((command, Verify::NativeShortcut(*shortcut_id)));
     }
     // Native point navigation is distinct from cleaning a zone. Validate the
     // current active map and fresh robot readiness before constructing it.
-    if let GoTo { map_id, revision, point } = request {
-        anyhow::ensure!(!after_cancel && point.iter().all(|n| n.is_finite() && n.abs() < 100_000.), "invalid destination");
+    if let GoTo {
+        map_id,
+        revision,
+        point,
+    } = request
+    {
+        anyhow::ensure!(
+            !after_cancel && point.iter().all(|n| n.is_finite() && n.abs() < 100_000.),
+            "invalid destination"
+        );
         let map = maps::read_navigation_target(robot, map_id.0, revision).await?;
         let p = Point::new(point[0].round(), point[1].round());
-        anyhow::ensure!(!map.restrictions.no_go.iter().any(|rect| rect.contains(p)), "restricted destination");
+        anyhow::ensure!(
+            !map.restrictions.no_go.iter().any(|rect| rect.contains(p)),
+            "restricted destination"
+        );
         let command = control::go_to(&map, p)?;
         // Navigation can depart a quiet charging dock. Manual drive still cannot.
         let status = fresh(robot, &motion_readiness_properties()).await?;
-        anyhow::ensure!(navigation_status_safe(&status, &robot.cloud_link().device.model),
-            "robot is not ready for navigation");
+        anyhow::ensure!(
+            navigation_status_safe(&status, &robot.cloud_link().device.model),
+            "robot is not ready for navigation"
+        );
         return Ok((command, Verify::Ack));
     }
     let setting_properties = match request {
@@ -102,7 +164,9 @@ pub(super) async fn prepare(
         _ => Vec::new(),
     };
     let extras: &[PropId] = match request {
-        Suction { value } if value == "maximum" => &[MODE, WATER, WETNESS, SUCTION, ROUTE, CUSTOMIZED_CLEANING],
+        Suction { value } if value == "maximum" => {
+            &[MODE, WATER, WETNESS, SUCTION, ROUTE, CUSTOMIZED_CLEANING]
+        }
         Mode { .. } | Suction { .. } => COMPOSITE_PROPERTIES,
         Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Zone { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE],
@@ -143,7 +207,10 @@ pub(super) async fn prepare(
         setting.validate_robot(robot)?;
         if setting.requires_saved_map() {
             let floors = maps::read_floors(robot).await?;
-            anyhow::ensure!(floors.current.is_some() && floors.navigation.is_some(), "saved map unavailable");
+            anyhow::ensure!(
+                floors.current.is_some() && floors.navigation.is_some(),
+                "saved map unavailable"
+            );
         }
     }
     let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
@@ -165,9 +232,13 @@ pub(super) async fn prepare(
     );
     let action = match request {
         Start | Resume => (wire::start(), Verify::State("cleaning")),
-        StartAllStage { .. } | CoordinatedClean { .. } | CoordinatedShortcut { .. } |
-        CoordinatedPause { .. } | CoordinatedResume { .. } | CoordinatedStop { .. } | RemoveMapHold { .. } =>
-            anyhow::bail!("not a manual cleaning command"),
+        StartAllStage { .. }
+        | CoordinatedClean { .. }
+        | CoordinatedShortcut { .. }
+        | CoordinatedPause { .. }
+        | CoordinatedResume { .. }
+        | CoordinatedStop { .. }
+        | RemoveMapHold { .. } => anyhow::bail!("not a manual cleaning command"),
         Pause => (wire::pause(), Verify::State("paused")),
         Dock => (wire::dock(), Verify::State("returning")),
         Locate { .. } => locate_command(&status)?,
@@ -177,27 +248,61 @@ pub(super) async fn prepare(
             if let Some((key, code)) = setting.auto_switch_write(&status)? {
                 (command, Verify::Route(key, code, status))
             } else if let Some(guard) = setting.station_guard() {
-                let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected station property write") };
-                let expected = value.as_i64().ok_or_else(|| anyhow::anyhow!("invalid station property value"))?;
-                let digest = super::verify::station_proof(guard, &status).ok_or_else(|| anyhow::anyhow!("station dependencies unavailable"))?;
-                (command, Verify::GuardedStation { guard, expected, digest })
+                let Command::SetProperty { value, .. } = &command else {
+                    anyhow::bail!("expected station property write")
+                };
+                let expected = value
+                    .as_i64()
+                    .ok_or_else(|| anyhow::anyhow!("invalid station property value"))?;
+                let digest = super::verify::station_proof(guard, &status)
+                    .ok_or_else(|| anyhow::anyhow!("station dependencies unavailable"))?;
+                (
+                    command,
+                    Verify::GuardedStation {
+                        guard,
+                        expected,
+                        digest,
+                    },
+                )
             } else if setting.property() == crate::device_settings::OFF_PEAK_CHARGING {
-                let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected charging window write") };
+                let Command::SetProperty { value, .. } = &command else {
+                    anyhow::bail!("expected charging window write")
+                };
                 let expected = dreame_model::codec::off_peak::OffPeakCharging::decode(value)?;
                 (command, Verify::OffPeak(expected))
             } else if setting.property() == dreame_model::codec::dnd::DND_TASK {
-                let Command::SetProperty { value, .. } = &command else { anyhow::bail!("expected DND task write") };
-                let expected = crate::device_settings::dnd_task_json(value).ok_or_else(|| anyhow::anyhow!("invalid DND task write"))?;
+                let Command::SetProperty { value, .. } = &command else {
+                    anyhow::bail!("expected DND task write")
+                };
+                let expected = crate::device_settings::dnd_task_json(value)
+                    .ok_or_else(|| anyhow::anyhow!("invalid DND task write"))?;
                 let task_id = match setting {
-                    crate::device_settings::DeviceSetting::DndTaskEdit { value } => i64::from(value.id),
-                    crate::device_settings::DeviceSetting::DndTaskDelete { value } => i64::from(value.id),
-                    crate::device_settings::DeviceSetting::DndTaskAdd { .. } => expected.as_array().and_then(|tasks| tasks.last()).and_then(|task| task.get("id")).and_then(serde_json::Value::as_i64)
+                    crate::device_settings::DeviceSetting::DndTaskEdit { value } => {
+                        i64::from(value.id)
+                    }
+                    crate::device_settings::DeviceSetting::DndTaskDelete { value } => {
+                        i64::from(value.id)
+                    }
+                    crate::device_settings::DeviceSetting::DndTaskAdd { .. } => expected
+                        .as_array()
+                        .and_then(|tasks| tasks.last())
+                        .and_then(|task| task.get("id"))
+                        .and_then(serde_json::Value::as_i64)
                         .ok_or_else(|| anyhow::anyhow!("missing new DND task identity"))?,
-                    _ => expected[0]["id"].as_i64().ok_or_else(|| anyhow::anyhow!("missing DND task identity"))?,
+                    _ => expected[0]["id"]
+                        .as_i64()
+                        .ok_or_else(|| anyhow::anyhow!("missing DND task identity"))?,
                 };
                 (command, Verify::DndTask(expected, task_id))
-            } else if [dreame_model::codec::dnd::DND_START, dreame_model::codec::dnd::DND_END].contains(&setting.property()) {
-                let Command::SetProperty { id, value } = &command else { anyhow::bail!("expected DND clock write") };
+            } else if [
+                dreame_model::codec::dnd::DND_START,
+                dreame_model::codec::dnd::DND_END,
+            ]
+            .contains(&setting.property())
+            {
+                let Command::SetProperty { id, value } = &command else {
+                    anyhow::bail!("expected DND clock write")
+                };
                 let verify = Verify::Clock(*id, dreame_model::codec::HhMm::decode(value)?);
                 (command, verify)
             } else {
@@ -263,7 +368,11 @@ pub(super) async fn prepare(
             let map = maps::read_target(robot, map_id.0, revision).await?;
             if expected_mode.is_some() {
                 anyhow::ensure!(!after_cancel, "independent plan cannot replace work");
-                let observed = fresh(robot, &[ACTIVITY, &[MODE, ROUTE, PropId::new(4, 26)]].concat()).await?;
+                let observed = fresh(
+                    robot,
+                    &[ACTIVITY, &[MODE, ROUTE, PropId::new(4, 26)]].concat(),
+                )
+                .await?;
                 independent_mode_guard(&observed, expected_mode.as_deref(), *passes, true)?;
             }
             anyhow::ensure!(
@@ -286,51 +395,130 @@ pub(super) async fn prepare(
                 Verify::State("cleaning"),
             )
         }
-        ExclusionClean { map_id, calibration, mode: desired, native_only, settings } => {
+        ExclusionClean {
+            map_id,
+            calibration,
+            mode: desired,
+            native_only,
+            settings,
+        } => {
             use crate::living_kitchen::{PlanMode, preview};
             anyhow::ensure!(!after_cancel, "exclusion plan cannot replace work");
-            let (map, restrictions_verified) = maps::read_exclusion_target(robot, map_id.0, &calibration.revision).await?;
-            let report = preview(&map, calibration).ok_or_else(|| anyhow::anyhow!("invalid exclusion plan"))?;
-            let stage = match desired { PlanMode::Sweep => &report.sweep, PlanMode::Mop => &report.mop };
-            anyhow::ensure!(stage.all_rooms, "a selected room has no cleanable floor in this mode");
+            let (map, restrictions_verified) =
+                maps::read_exclusion_target(robot, map_id.0, &calibration.revision).await?;
+            let report = preview(&map, calibration)
+                .ok_or_else(|| anyhow::anyhow!("invalid exclusion plan"))?;
+            let stage = match desired {
+                PlanMode::Sweep => &report.sweep,
+                PlanMode::Mop => &report.mop,
+            };
+            anyhow::ensure!(
+                stage.all_rooms,
+                "a selected room has no cleanable floor in this mode"
+            );
             // Map reads may be slow. Re-read settings and readiness just before building
             // the motion command, not from the UI or from the initial preflight.
             let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
-            anyhow::ensure!(free_for_work(&status) && genius(&status).is_none_or(|code| code == 0),
-                "robot busy or CleanGenius enabled");
+            anyhow::ensure!(
+                free_for_work(&status) && genius(&status).is_none_or(|code| code == 0),
+                "robot busy or CleanGenius enabled"
+            );
             anyhow::ensure!(settings.valid(), "invalid shortcut settings");
-            let expected = match desired { PlanMode::Sweep => CleaningMode::Sweeping, PlanMode::Mop => CleaningMode::Mopping };
-            anyhow::ensure!(mode(&status) == Some(expected), "select the plan cleaning mode first");
+            let expected = match desired {
+                PlanMode::Sweep => CleaningMode::Sweeping,
+                PlanMode::Mop => CleaningMode::Mopping,
+            };
+            anyhow::ensure!(
+                mode(&status) == Some(expected),
+                "select the plan cleaning mode first"
+            );
             if matches!(desired, PlanMode::Mop) {
-                anyhow::ensure!(route_options(&status).is_some_and(|r| r.options.iter().any(|(key, code)| *key == settings.route() && *code == r.current)), "requested mopping route not verified");
+                anyhow::ensure!(
+                    route_options(&status).is_some_and(|r| r
+                        .options
+                        .iter()
+                        .any(|(key, code)| *key == settings.route() && *code == r.current)),
+                    "requested mopping route not verified"
+                );
             }
             if expected == CleaningMode::Sweeping {
                 if let Some(value) = settings.sweep_route.as_deref() {
-                    anyhow::ensure!(route_options(&status).is_some_and(|r| r.property_key == keys::CLEAN_ROUTE && r.options.iter().any(|(key, code)| *key == value && *code == r.current)), "requested vacuum route not verified");
+                    anyhow::ensure!(
+                        route_options(&status).is_some_and(|r| r.property_key == keys::CLEAN_ROUTE
+                            && r.options
+                                .iter()
+                                .any(|(key, code)| *key == value && *code == r.current)),
+                        "requested vacuum route not verified"
+                    );
                 }
                 if let Some(value) = settings.suction.as_deref() {
-                    let max = CompositeControl::Suction.observed_switch(&status, &robot.status())?;
-                    anyhow::ensure!(max.is_none_or(|code| code == 0)
-                        && status.suction.and_then(|level| level.label()) == Some(value), "requested suction not verified");
+                    let max =
+                        CompositeControl::Suction.observed_switch(&status, &robot.status())?;
+                    anyhow::ensure!(
+                        max.is_none_or(|code| code == 0)
+                            && status.suction.and_then(|level| level.label()) == Some(value),
+                        "requested suction not verified"
+                    );
                 }
             } else {
-                anyhow::ensure!(settings.water.as_deref().is_none_or(|v| water_level(&status).is_some_and(|level| level.label() == v)), "requested water level not verified");
-                anyhow::ensure!(settings.wetness.is_none_or(|v| wetness_level(robot, &status) == Some(v)), "requested wetness not verified");
+                anyhow::ensure!(
+                    settings.water.as_deref().is_none_or(
+                        |v| water_level(&status).is_some_and(|level| level.label() == v)
+                    ),
+                    "requested water level not verified"
+                );
+                anyhow::ensure!(
+                    settings
+                        .wetness
+                        .is_none_or(|v| wetness_level(robot, &status) == Some(v)),
+                    "requested wetness not verified"
+                );
             }
             let passes = Some(u32::from(calibration.mop_passes));
             let suction = status.suction.map(|value| value.code());
-            let water = zone_water(&status, wetness_level(robot, &status)).map(|value| value.code());
-            anyhow::ensure!((expected == CleaningMode::Mopping || suction.is_some()) &&
-                (expected == CleaningMode::Sweeping || water.is_some()), "cleaning settings unavailable");
-            let options = CleanOptions { passes, suction, water };
+            let water =
+                zone_water(&status, wetness_level(robot, &status)).map(|value| value.code());
+            anyhow::ensure!(
+                (expected == CleaningMode::Mopping || suction.is_some())
+                    && (expected == CleaningMode::Sweeping || water.is_some()),
+                "cleaning settings unavailable"
+            );
+            let options = CleanOptions {
+                passes,
+                suction,
+                water,
+            };
             if let Some(areas) = stage.zones.as_ref().filter(|_| !*native_only) {
-                (build_zone_command(&map, areas, options)?, Verify::State("cleaning"))
+                (
+                    build_zone_command(&map, areas, options)?,
+                    Verify::State("cleaning"),
+                )
             } else {
-                anyhow::ensure!(restrictions_verified && report.native_rooms && stage.minimum_zones > 0, "no verified exclusion coverage");
+                anyhow::ensure!(
+                    restrictions_verified && report.native_rooms && stage.minimum_zones > 0,
+                    "no verified exclusion coverage"
+                );
                 // A customized room mode can override the requested global mode/route.
-                anyhow::ensure!(status.raw.get(&PropId::new(4, 26)).and_then(RawValue::as_i64) == Some(0), "disable customized cleaning first");
-                anyhow::ensure!(calibration.room_ids.iter().all(|id| map.rooms.get(id).and_then(|r| r.settings.as_ref()).is_some_and(|s| s.len() >= 3)), "missing room settings");
-                (control::clean_rooms(&map, &calibration.room_ids, options)?, Verify::State("cleaning"))
+                anyhow::ensure!(
+                    status
+                        .raw
+                        .get(&PropId::new(4, 26))
+                        .and_then(RawValue::as_i64)
+                        == Some(0),
+                    "disable customized cleaning first"
+                );
+                anyhow::ensure!(
+                    calibration.room_ids.iter().all(|id| map
+                        .rooms
+                        .get(id)
+                        .and_then(|r| r.settings.as_ref())
+                        .is_some_and(|s| s.len() >= 3)),
+                    "missing room settings"
+                );
+                (
+                    control::clean_rooms(&map, &calibration.room_ids, options)?,
+                    Verify::State("cleaning"),
+                )
             }
         }
         Zone {
@@ -353,7 +541,9 @@ pub(super) async fn prepare(
                 let observed = fresh(robot, &[ACTIVITY, extras].concat()).await?;
                 independent_mode_guard(&observed, expected_mode.as_deref(), *passes, false)?;
                 observed
-            } else { status };
+            } else {
+                status
+            };
             let mode = mode(&status).ok_or_else(|| anyhow::anyhow!("cleaning mode unavailable"))?;
             let suction = status.suction.map(|value| value.code());
             let water =
@@ -364,7 +554,15 @@ pub(super) async fn prepare(
                 "zone settings are unsupported on this firmware"
             );
             (
-                build_zone_command(&map, areas, CleanOptions { passes: *passes, suction, water })?,
+                build_zone_command(
+                    &map,
+                    areas,
+                    CleanOptions {
+                        passes: *passes,
+                        suction,
+                        water,
+                    },
+                )?,
                 Verify::State("cleaning"),
             )
         }
@@ -380,16 +578,27 @@ pub(super) async fn prepare(
             let Command::SetProperty { value, .. } = &command else {
                 unreachable!()
             };
-            let verify = Verify::Composite { control, expected: value.clone(), switch, before: status };
+            let verify = Verify::Composite {
+                control,
+                expected: value.clone(),
+                switch,
+                before: status,
+            };
             (command, verify)
         }
-        Route { value, expected_mode } => {
+        Route {
+            value,
+            expected_mode,
+        } => {
             if let Some(expected) = expected_mode {
                 let required = match expected {
                     crate::living_kitchen::PlanMode::Sweep => CleaningMode::Sweeping,
                     crate::living_kitchen::PlanMode::Mop => CleaningMode::Mopping,
                 };
-                anyhow::ensure!(mode(&status) == Some(required), "cleaning mode changed before route write");
+                anyhow::ensure!(
+                    mode(&status) == Some(required),
+                    "cleaning mode changed before route write"
+                );
             }
             let route =
                 route_options(&status).ok_or_else(|| anyhow::anyhow!("route is unavailable"))?;
@@ -408,11 +617,19 @@ pub(super) async fn prepare(
             )
         }
         Suction { value } if value == "maximum" => {
-            anyhow::ensure!(maximum_suction_available(&status), "maximum suction unavailable in current settings");
+            anyhow::ensure!(
+                maximum_suction_available(&status),
+                "maximum suction unavailable in current settings"
+            );
             let control = CompositeControl::Suction;
-            anyhow::ensure!(control.observed_switch(&status, &robot.status())?.is_some(), "maximum suction observation unavailable");
-            (Command::write(ROUTE, AutoSwitchSettings::encode_single(SUCTION_MAX_KEY, 1)),
-                Verify::Route(SUCTION_MAX_KEY, 1, status))
+            anyhow::ensure!(
+                control.observed_switch(&status, &robot.status())?.is_some(),
+                "maximum suction observation unavailable"
+            );
+            (
+                Command::write(ROUTE, AutoSwitchSettings::encode_single(SUCTION_MAX_KEY, 1)),
+                Verify::Route(SUCTION_MAX_KEY, 1, status),
+            )
         }
         Suction { value } => {
             anyhow::ensure!(status.suction.is_some(), "suction unavailable");
@@ -422,8 +639,15 @@ pub(super) async fn prepare(
             if switch.is_none() {
                 property(command)
             } else {
-                let Command::SetProperty { value, .. } = &command else { unreachable!() };
-                let verify = Verify::Composite { control, expected: value.clone(), switch, before: status };
+                let Command::SetProperty { value, .. } = &command else {
+                    unreachable!()
+                };
+                let verify = Verify::Composite {
+                    control,
+                    expected: value.clone(),
+                    switch,
+                    before: status,
+                };
                 (command, verify)
             }
         }
@@ -440,9 +664,7 @@ pub(super) async fn prepare(
         }
         Wash | Dry | Empty | StopWash | StopDry => {
             let (name, setting) = match request {
-                Wash if !after_cancel
-                    && washing_paused(&status) =>
-                {
+                Wash if !after_cancel && washing_paused(&status) => {
                     ("wash", StationOp::ResumeWashing)
                 }
                 Wash => ("wash", StationOp::ReturnAndWash),
@@ -468,7 +690,11 @@ pub(super) async fn prepare(
             };
             (cmd, verify)
         }
-        Stop | ResetConsumable { .. } | Schedule { .. } | GoTo { .. } | StartNativeShortcut { .. } => unreachable!(),
+        Stop
+        | ResetConsumable { .. }
+        | Schedule { .. }
+        | GoTo { .. }
+        | StartNativeShortcut { .. } => unreachable!(),
     };
     Ok(action)
 }
@@ -476,36 +702,66 @@ pub(super) async fn prepare(
 // Application limit shared with maxCleaningZones in the web contract.
 pub(crate) const MAX_CLEANING_ZONES: usize = 4;
 
-fn requested_zones<'a>(legacy: Option<&'a [f64; 4]>, zones: Option<&'a [[f64; 4]]>) -> anyhow::Result<&'a [[f64; 4]]> {
+fn requested_zones<'a>(
+    legacy: Option<&'a [f64; 4]>,
+    zones: Option<&'a [[f64; 4]]>,
+) -> anyhow::Result<&'a [[f64; 4]]> {
     let areas = match (legacy, zones) {
         (Some(zone), None) => std::slice::from_ref(zone),
         (None, Some(zones)) => zones,
         _ => anyhow::bail!("provide either zone or zones"),
     };
-    anyhow::ensure!(!areas.is_empty() && areas.len() <= MAX_CLEANING_ZONES, "invalid zone count");
+    anyhow::ensure!(
+        !areas.is_empty() && areas.len() <= MAX_CLEANING_ZONES,
+        "invalid zone count"
+    );
     Ok(areas)
 }
 
-pub(super) fn build_zone_command(map: &dreame_map::Map, areas: &[[f64; 4]], options: CleanOptions) -> anyhow::Result<Command> {
+pub(super) fn build_zone_command(
+    map: &dreame_map::Map,
+    areas: &[[f64; 4]],
+    options: CleanOptions,
+) -> anyhow::Result<Command> {
     let minimum = 2.0 * map.grid.transform().grid_size;
     let (passes, suction, water) = control::ZONE_DEFAULTS;
     let mut targets = Vec::with_capacity(areas.len());
     let mut seen = HashSet::new();
     for &[x0, y0, x1, y1] in areas {
-        anyhow::ensure!([x0, y0, x1, y1].iter().all(|n| n.is_finite() && n.abs() < 100_000.)
-            && x1 - x0 >= 100. && y1 - y0 >= 100., "invalid area");
+        anyhow::ensure!(
+            [x0, y0, x1, y1]
+                .iter()
+                .all(|n| n.is_finite() && n.abs() < 100_000.)
+                && x1 - x0 >= 100.
+                && y1 - y0 >= 100.,
+            "invalid area"
+        );
         // Validate the actual integer wire coordinates as well as the draft.
         let rect = Rect::new(x0, y0, x1, y1);
         let quad = rect.to_quad();
         let [x0, y0, x1, y1] = quad;
         let rounded = Rect::new(x0 as f64, y0 as f64, x1 as f64, y1 as f64);
-        anyhow::ensure!(rect.width() > minimum && rect.height() > minimum
-            && rounded.width() > minimum && rounded.height() > minimum, "zone is too small");
-        anyhow::ensure!(zone_has_floor(map, rect) && zone_has_floor(map, rounded), "area has no floor");
+        anyhow::ensure!(
+            rect.width() > minimum
+                && rect.height() > minimum
+                && rounded.width() > minimum
+                && rounded.height() > minimum,
+            "zone is too small"
+        );
+        anyhow::ensure!(
+            zone_has_floor(map, rect) && zone_has_floor(map, rounded),
+            "area has no floor"
+        );
         anyhow::ensure!(seen.insert(quad), "duplicate area");
-        targets.push(ZoneClean { x0, y0, x1, y1,
+        targets.push(ZoneClean {
+            x0,
+            y0,
+            x1,
+            y1,
             repeats: options.passes.unwrap_or(passes),
-            suction: options.suction.unwrap_or(suction), water: options.water.unwrap_or(water) });
+            suction: options.suction.unwrap_or(suction),
+            water: options.water.unwrap_or(water),
+        });
     }
     // One atomic native action: never start only a subset of the requested zones.
     Ok(wire::clean_zones(&targets)?)
@@ -581,18 +837,38 @@ mod tests {
     #[test]
     fn setting_preflight_keeps_dependencies_and_route_verification_context() {
         use crate::device_settings::DeviceSetting;
-        for setting in [DeviceSetting::StainAvoidance { value: true }, DeviceSetting::HotWashing { value: false }, DeviceSetting::UltraCleanMode { value: true }, DeviceSetting::AutoDry { value: true }, DeviceSetting::IntensiveCarpet { value: true }, DeviceSetting::MopPadSwing { value: crate::device_settings::MopPadSwing::Weekly }] {
+        for setting in [
+            DeviceSetting::StainAvoidance { value: true },
+            DeviceSetting::HotWashing { value: false },
+            DeviceSetting::UltraCleanMode { value: true },
+            DeviceSetting::AutoDry { value: true },
+            DeviceSetting::IntensiveCarpet { value: true },
+            DeviceSetting::MopPadSwing {
+                value: crate::device_settings::MopPadSwing::Weekly,
+            },
+        ] {
             let ids = super::setting_preflight_properties(&setting);
-            for id in setting.read_properties().into_iter().chain([super::MODE, super::ROUTE, super::WATER, super::WETNESS]) {
+            for id in setting.read_properties().into_iter().chain([
+                super::MODE,
+                super::ROUTE,
+                super::WATER,
+                super::WETNESS,
+            ]) {
                 assert_eq!(ids.iter().filter(|candidate| **candidate == id).count(), 1);
             }
         }
         let volume = DeviceSetting::Volume { value: 30 };
-        assert_eq!(super::setting_preflight_properties(&volume), volume.read_properties());
+        assert_eq!(
+            super::setting_preflight_properties(&volume),
+            volume.read_properties()
+        );
     }
 
     use super::*;
-    use dreame_map::{Frame, Trailer, header::{FrameType, Header, Pose}};
+    use dreame_map::{
+        Frame, Trailer,
+        header::{FrameType, Header, Pose},
+    };
     use serde_json::json;
 
     #[test]
@@ -606,7 +882,9 @@ mod tests {
         assert!(locate_command(&status).is_err());
         status.update(LOCATE_VOLUME, &RawValue::Int(55));
         let (command, verify) = locate_command(&status).unwrap();
-        let Command::Action { id, input } = command else { panic!("not an action") };
+        let Command::Action { id, input } = command else {
+            panic!("not an action")
+        };
         assert_eq!((id.siid, id.aiid), (7, 1));
         assert!(input.is_empty());
         assert!(matches!(verify, Verify::Ack));
@@ -614,20 +892,45 @@ mod tests {
     }
 
     fn zone_test_map() -> dreame_map::Map {
-        dreame_map::Map::from_frame(&Frame {
-            header: Header { map_id: 1, frame_id: 0, frame_type: FrameType::I,
-                robot: Pose::new(0, 0, 0), charger: Pose::new(0, 0, 0),
-                grid_size: 50, width: 20, height: 20, left: 25, top: 25 },
-            pixels: vec![1; 400], aes: None, trailer: Trailer::from_value(json!({})).unwrap(),
-        }, 2, true).unwrap()
+        dreame_map::Map::from_frame(
+            &Frame {
+                header: Header {
+                    map_id: 1,
+                    frame_id: 0,
+                    frame_type: FrameType::I,
+                    robot: Pose::new(0, 0, 0),
+                    charger: Pose::new(0, 0, 0),
+                    grid_size: 50,
+                    width: 20,
+                    height: 20,
+                    left: 25,
+                    top: 25,
+                },
+                pixels: vec![1; 400],
+                aes: None,
+                trailer: Trailer::from_value(json!({})).unwrap(),
+            },
+            2,
+            true,
+        )
+        .unwrap()
     }
 
     #[test]
     fn independent_mode_guard_is_opt_in_for_room_and_zone_requests() {
         let room = json!({"kind":"rooms","mapId":"1","revision":"r","rooms":[1],"passes":2,"expectedMode":"both"});
-        let zone = json!({"kind":"zone","mapId":"1","revision":"r","zone":[0,0,100,100],"passes":2});
-        assert!(matches!(serde_json::from_value::<Request>(room).unwrap(), Request::Rooms { expected_mode: Some(mode), .. } if mode == "both"));
-        assert!(matches!(serde_json::from_value::<Request>(zone).unwrap(), Request::Zone { expected_mode: None, .. }));
+        let zone =
+            json!({"kind":"zone","mapId":"1","revision":"r","zone":[0,0,100,100],"passes":2});
+        assert!(
+            matches!(serde_json::from_value::<Request>(room).unwrap(), Request::Rooms { expected_mode: Some(mode), .. } if mode == "both")
+        );
+        assert!(matches!(
+            serde_json::from_value::<Request>(zone).unwrap(),
+            Request::Zone {
+                expected_mode: None,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -635,11 +938,24 @@ mod tests {
         let a = [100., 100., 300., 300.];
         let b = [400., 400., 650., 650.];
         for (payload, expected) in [
-            (json!({"kind":"zone","mapId":"1","revision":"r","zone":a}), vec![a]),
-            (json!({"kind":"zone","mapId":"1","revision":"r","zones":[a,b]}), vec![a,b]),
+            (
+                json!({"kind":"zone","mapId":"1","revision":"r","zone":a}),
+                vec![a],
+            ),
+            (
+                json!({"kind":"zone","mapId":"1","revision":"r","zones":[a,b]}),
+                vec![a, b],
+            ),
         ] {
-            let Request::Zone { zone, zones, .. } = serde_json::from_value::<Request>(payload).unwrap() else { panic!("not zone") };
-            assert_eq!(requested_zones(zone.as_ref(), zones.as_deref()).unwrap(), expected.as_slice());
+            let Request::Zone { zone, zones, .. } =
+                serde_json::from_value::<Request>(payload).unwrap()
+            else {
+                panic!("not zone")
+            };
+            assert_eq!(
+                requested_zones(zone.as_ref(), zones.as_deref()).unwrap(),
+                expected.as_slice()
+            );
         }
         assert!(requested_zones(None, None).is_err());
         assert!(requested_zones(Some(&a), Some(&[b])).is_err());
@@ -652,22 +968,40 @@ mod tests {
         let map = zone_test_map();
         let a = [100., 100., 300., 300.];
         let b = [400., 400., 650., 650.];
-        let options = CleanOptions { passes: Some(2), suction: Some(3), water: Some(2) };
+        let options = CleanOptions {
+            passes: Some(2),
+            suction: Some(3),
+            water: Some(2),
+        };
         let cmd = build_zone_command(&map, &[a, b], options).unwrap();
-        let Command::Action { id, input } = cmd else { panic!("not an action") };
+        let Command::Action { id, input } = cmd else {
+            panic!("not an action")
+        };
         assert_eq!((id.siid, id.aiid), (4, 1));
         assert_eq!(input[0], json!({"piid":1,"value":19}));
-        let payload: serde_json::Value = serde_json::from_str(input[1]["value"].as_str().unwrap()).unwrap();
-        assert_eq!(payload, json!({"areas":[[100,100,300,300,2,3,2],[400,400,650,650,2,3,2]]}));
+        let payload: serde_json::Value =
+            serde_json::from_str(input[1]["value"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            payload,
+            json!({"areas":[[100,100,300,300,2,3,2],[400,400,650,650,2,3,2]]})
+        );
         // Compare the single-zone wire result to the previously used library builder.
-        assert_eq!(build_zone_command(&map, &[a], options).unwrap(),
-            control::clean_zone(&map, Rect::new(100.,100.,300.,300.), options).unwrap());
-        for invalid in [[400.,400.,450.,450.], [-500.,0.,200.,200.], [650.,650.,400.,400.], [f64::NAN,0.,300.,300.], a] {
+        assert_eq!(
+            build_zone_command(&map, &[a], options).unwrap(),
+            control::clean_zone(&map, Rect::new(100., 100., 300., 300.), options).unwrap()
+        );
+        for invalid in [
+            [400., 400., 450., 450.],
+            [-500., 0., 200., 200.],
+            [650., 650., 400., 400.],
+            [f64::NAN, 0., 300., 300.],
+            a,
+        ] {
             assert!(build_zone_command(&map, &[a, invalid], options).is_err());
         }
     }
 
-#[test]
+    #[test]
     fn zone_uses_a_water_preset_for_numeric_wetness() {
         let mut status = Status::default();
         status.update(MODE, &RawValue::Int(2561));

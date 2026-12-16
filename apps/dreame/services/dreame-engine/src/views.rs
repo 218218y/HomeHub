@@ -155,7 +155,10 @@ mod tests {
         let view: View = serde_json::from_str(wire).unwrap();
         assert_eq!(view.zoom.to_bits(), 1.1051709180756477_f64.to_bits());
         assert_eq!(view.offset[0].to_bits(), 0.9215686321258545_f64.to_bits());
-        assert_eq!(view.offset[1].to_bits(), (-0.12345678901234567_f64).to_bits());
+        assert_eq!(
+            view.offset[1].to_bits(),
+            (-0.12345678901234567_f64).to_bits()
+        );
         let dir = std::env::temp_dir().join(format!("dreame-view-test-{}", Uuid::new_v4()));
         let device = Uuid::new_v4();
         save(&dir, device, 1, &view).unwrap();

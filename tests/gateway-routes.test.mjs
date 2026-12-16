@@ -159,7 +159,7 @@ async function sourceFiles(directory, extension) {
   for (const entry of await readdir(join(root, directory), { withFileTypes: true })) {
     const path = directory + '/' + entry.name;
     if (entry.isDirectory()) {
-      if (!/^(?:tests|node_modules|\.venv|venv|__pycache__|\.web|web|dist|target)$/.test(entry.name)) {
+      if (!/^(?:tests|node_modules|\.venv.*|venv|__pycache__|\.web|web|dist|target)$/.test(entry.name)) {
         found.push(...await sourceFiles(path, extension));
       }
     } else if (entry.name.endsWith(extension) && !entry.name.startsWith('test_')) found.push(path);
@@ -217,7 +217,9 @@ function rustRoutes(text, file) {
   // voice.rs opens a short-lived listener on a private address so the robot can
   // download one uploaded file. It is a separate socket, not part of the service.
   if (file.endsWith('/voice.rs')) {
-    assert.deepEqual(code.match(/\bRouter::new\(\)\.route\([^,]+/g), ['Router::new().route(&path']);
+    // Compare without whitespace: rustfmt decides where the call wraps.
+    assert.deepEqual(code.match(/\bRouter::new\(\)\s*\.route\(\s*[^,\s]+/g)?.map(call => call.replace(/\s+/g, '')),
+      ['Router::new().route(&path']);
     assert.equal(code.match(/\bRouter::new\b/g).length, 1);
     return [];
   }

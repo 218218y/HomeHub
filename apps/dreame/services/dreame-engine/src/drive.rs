@@ -1,4 +1,7 @@
-use crate::{Api, App, Bridge, commands, device_runtime::{Observation, publish_status}};
+use crate::{
+    Api, App, Bridge, commands,
+    device_runtime::{Observation, publish_status},
+};
 use axum::{Json, extract::State, http::StatusCode};
 use dreame::Robot;
 use dreame_model::commands::{REMOTE_REPEAT_MS, RemoteMove, remote_move};
@@ -34,10 +37,12 @@ impl Direction {
             Self::Left => RemoteMove::LEFT,
             Self::Right => RemoteMove::RIGHT,
             // Negative translation, no rotation. Qualified model/firmware only.
-            Self::Reverse => RemoteMove { forward: -200, turn: 0 },
+            Self::Reverse => RemoteMove {
+                forward: -200,
+                turn: 0,
+            },
         }
     }
-
 }
 
 #[derive(Deserialize)]
@@ -178,7 +183,9 @@ impl MotionRecord {
 pub(super) struct NavigationRecord;
 impl NavigationRecord {
     fn path(data: &Path, device: Uuid) -> PathBuf {
-        data.join("command-receipts").join("navigation-interlocks").join(device.to_string())
+        data.join("command-receipts")
+            .join("navigation-interlocks")
+            .join(device.to_string())
     }
     pub(super) fn blocked(data: &Path, device: Uuid) -> bool {
         MotionRecord::blocked_at(&Self::path(data, device))
@@ -194,12 +201,24 @@ impl NavigationRecord {
 impl Drive {
     // Map tracking is observational and scoped to the same robot/session.
     pub(super) fn tracking_pose(&self, device: Uuid, epoch: u64) -> bool {
-        if self.active.lock().unwrap().as_ref().is_some_and(|lease| lease.device == device && lease.epoch == epoch) {
+        if self
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|lease| lease.device == device && lease.epoch == epoch)
+        {
             return true;
         }
-        self.last_confirmed_stop.lock().unwrap().as_ref().is_some_and(|stop| {
-            stop.device == device && stop.epoch == epoch && stop.at.elapsed() < Duration::from_secs(6)
-        })
+        self.last_confirmed_stop
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|stop| {
+                stop.device == device
+                    && stop.epoch == epoch
+                    && stop.at.elapsed() < Duration::from_secs(6)
+            })
     }
 
     pub(super) fn revoke(&self) {
@@ -218,21 +237,33 @@ impl Drive {
 }
 
 fn supports_drive(device: Uuid, model: &str, firmware: &str, restriction: Option<&OsStr>) -> bool {
-    model == MODEL && firmware == FIRMWARE
-        && unit_allowed(device, restriction)
+    model == MODEL && firmware == FIRMWARE && unit_allowed(device, restriction)
 }
 
 // The qualified build defaults to enabled. Existing UUID restrictions and off remain fail-closed.
 fn unit_allowed(device: Uuid, restriction: Option<&OsStr>) -> bool {
-    restriction.is_none_or(|value| value.to_str().and_then(|value| value.parse::<Uuid>().ok()) == Some(device))
+    restriction.is_none_or(|value| {
+        value.to_str().and_then(|value| value.parse::<Uuid>().ok()) == Some(device)
+    })
 }
 
 pub(super) fn go_to_enabled(device: Uuid, model: &str, firmware: &str) -> bool {
-    supports_go_to(device, model, firmware, std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL").as_deref(),
-        std::env::var_os("DREAME_GO_TO_POINT_TRIAL").as_deref())
+    supports_go_to(
+        device,
+        model,
+        firmware,
+        std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL").as_deref(),
+        std::env::var_os("DREAME_GO_TO_POINT_TRIAL").as_deref(),
+    )
 }
 
-fn supports_go_to(device: Uuid, model: &str, firmware: &str, drive: Option<&OsStr>, navigation: Option<&OsStr>) -> bool {
+fn supports_go_to(
+    device: Uuid,
+    model: &str,
+    firmware: &str,
+    drive: Option<&OsStr>,
+    navigation: Option<&OsStr>,
+) -> bool {
     supports_drive(device, model, firmware, drive) && unit_allowed(device, navigation)
 }
 
@@ -241,30 +272,56 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
     let (selected, available, go_to_available) = {
         let live = app.live.read().unwrap();
         let selected = live.selected_device();
-        let available = selected.zip(live.robot.as_ref()).is_some_and(|(device, robot)| {
-            let attached = &robot.cloud_link().device;
-            supports_drive(device, &attached.model, &attached.firmware, restriction.as_deref())
-        });
-        let go_to_available = selected.zip(live.robot.as_ref()).is_some_and(|(device, robot)| {
-            let attached = &robot.cloud_link().device;
-            go_to_enabled(device, &attached.model, &attached.firmware)
-        });
+        let available = selected
+            .zip(live.robot.as_ref())
+            .is_some_and(|(device, robot)| {
+                let attached = &robot.cloud_link().device;
+                supports_drive(
+                    device,
+                    &attached.model,
+                    &attached.firmware,
+                    restriction.as_deref(),
+                )
+            });
+        let go_to_available = selected
+            .zip(live.robot.as_ref())
+            .is_some_and(|(device, robot)| {
+                let attached = &robot.cloud_link().device;
+                go_to_enabled(device, &attached.model, &attached.firmware)
+            });
         (selected, available, go_to_available)
     };
-    let stop_uncertain = selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
-    let active = app.drive.active.lock().unwrap().as_ref().is_some_and(|lease| Some(lease.device) == selected);
-    let reverse_available = available && selected.is_some_and(|device| {
-        unit_allowed(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref())
-    });
-    let navigation_pending = selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
-    Ok(Json(json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
-        "goToAvailable": go_to_available, "navigationPending": navigation_pending })))
+    let stop_uncertain =
+        selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
+    let active = app
+        .drive
+        .active
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|lease| Some(lease.device) == selected);
+    let reverse_available = available
+        && selected.is_some_and(|device| {
+            unit_allowed(
+                device,
+                std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref(),
+            )
+        });
+    let navigation_pending =
+        selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
+    Ok(Json(
+        json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
+        "goToAvailable": go_to_available, "navigationPending": navigation_pending }),
+    ))
 }
 
 pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
     match request {
         Request::Arm { device } => arm(app, device).await,
-        Request::Recover { device, docked_and_stopped } => recover(&app, device, docked_and_stopped).await,
+        Request::Recover {
+            device,
+            docked_and_stopped,
+        } => recover(&app, device, docked_and_stopped).await,
         Request::Hold {
             lease,
             sequence,
@@ -314,12 +371,19 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
     }
     let mut records = Vec::new();
     if MotionRecord::blocked(&app.data_dir, device) {
-        records.push(MotionRecord::for_recovery(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?);
+        records.push(
+            MotionRecord::for_recovery(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?,
+        );
     }
     if NavigationRecord::blocked(&app.data_dir, device) {
-        records.push(NavigationRecord::for_recovery(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?);
+        records.push(
+            NavigationRecord::for_recovery(&app.data_dir, device)
+                .map_err(|_| StatusCode::CONFLICT)?,
+        );
     }
-    if records.is_empty() { return Err(StatusCode::CONFLICT); }
+    if records.is_empty() {
+        return Err(StatusCode::CONFLICT);
+    }
     let ready = tokio::select! {
         biased;
         _ = stop.changed() => return Err(StatusCode::CONFLICT),
@@ -328,13 +392,23 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
         }
     };
     let live = app.live.read().unwrap();
-    if !ready || live.epoch != epoch || live.selected_device() != Some(device) || live.snapshot["connection"] != "online"
-        || !live.robot.as_ref().is_some_and(|attached| Arc::ptr_eq(attached, &robot))
+    if !ready
+        || live.epoch != epoch
+        || live.selected_device() != Some(device)
+        || live.snapshot["connection"] != "online"
+        || !live
+            .robot
+            .as_ref()
+            .is_some_and(|attached| Arc::ptr_eq(attached, &robot))
         || stop.has_changed().unwrap_or(true)
     {
         return Err(StatusCode::CONFLICT);
     }
-    for record in records { record.clear().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?; }
+    for record in records {
+        record
+            .clear()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    }
     Ok(Json(json!({ "state": "recovered" })))
 }
 
@@ -344,19 +418,34 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         .clone()
         .try_lock_owned()
         .map_err(|_| StatusCode::CONFLICT)?;
-    if crate::exclusion_run::coordination_armed(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
+    if crate::exclusion_run::coordination_armed(&app.data_dir, device) {
+        return Err(StatusCode::CONFLICT);
+    }
     let (robot, epoch) = crate::robot_context(&app)?;
     let attached = &robot.cloud_link().device;
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
     if app.live.read().unwrap().selected_device() != Some(device)
-        || !supports_drive(device, &attached.model, &attached.firmware, restriction.as_deref())
+        || !supports_drive(
+            device,
+            &attached.model,
+            &attached.firmware,
+            restriction.as_deref(),
+        )
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    if crate::exclusion_run::blocked(&app.data_dir, device) || MotionRecord::blocked(&app.data_dir, device) || NavigationRecord::blocked(&app.data_dir, device) {
+    if crate::exclusion_run::blocked(&app.data_dir, device)
+        || MotionRecord::blocked(&app.data_dir, device)
+        || NavigationRecord::blocked(&app.data_dir, device)
+    {
         return Err(StatusCode::CONFLICT);
     }
-    let may_resume = app.drive.last_confirmed_stop.lock().unwrap().as_ref()
+    let may_resume = app
+        .drive
+        .last_confirmed_stop
+        .lock()
+        .unwrap()
+        .as_ref()
         .is_some_and(|stop| stop.permits_resume(device, epoch, Instant::now()));
     let mut explicit_stop = app.stop.subscribe();
     let observed = std::time::Instant::now();
@@ -368,7 +457,14 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
     };
     let status = status.ok_or(StatusCode::CONFLICT)?;
     // Use the direct readiness check to refresh the safety data before the first movement.
-    publish_status(&app, epoch, &robot, &status, observed, Observation::Http(Vec::new()));
+    publish_status(
+        &app,
+        epoch,
+        &robot,
+        &status,
+        observed,
+        Observation::Http(Vec::new()),
+    );
     if !healthy(&app, &robot, epoch) {
         return Err(StatusCode::CONFLICT);
     }
@@ -377,7 +473,10 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         device,
         epoch,
         started: Instant::now(),
-        reverse_enabled: unit_allowed(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref()),
+        reverse_enabled: unit_allowed(
+            device,
+            std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref(),
+        ),
         intent: Mutex::new(None),
         cancel: watch::channel(false).0,
         outcome: watch::channel(None).0,
@@ -401,7 +500,10 @@ fn healthy(app: &Bridge, robot: &Robot, epoch: u64) -> bool {
     let live = app.live.read().unwrap();
     live.epoch == epoch
         && live.snapshot["connection"] == "online"
-        && live.telemetry.robot_at.is_some_and(|at| at.elapsed() < Duration::from_secs(20))
+        && live
+            .telemetry
+            .robot_at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(20))
         && commands::drive_status_safe(robot, &live.telemetry.status, true)
 }
 
@@ -494,8 +596,12 @@ async fn run(
         outcome = "uncertain";
     }
     if outcome != "noMovement" {
-        *app.drive.last_confirmed_stop.lock().unwrap() = (outcome == "stopAcknowledged")
-            .then(|| ConfirmedStop { device, epoch, at: Instant::now() });
+        *app.drive.last_confirmed_stop.lock().unwrap() =
+            (outcome == "stopAcknowledged").then(|| ConfirmedStop {
+                device,
+                epoch,
+                at: Instant::now(),
+            });
     }
     // Publish the terminal result only once the command gate is free. A late Stop
     // must not observe a completed lease while a new Arm would still get 409.
@@ -528,16 +634,30 @@ mod tests {
         let epoch = 7;
         assert!(!drive.tracking_pose(device, epoch));
         *drive.active.lock().unwrap() = Some(Arc::new(Lease {
-            id: Uuid::new_v4(), device, epoch, started: Instant::now(), reverse_enabled: false,
-            intent: Mutex::new(None), cancel: watch::channel(false).0, outcome: watch::channel(None).0,
+            id: Uuid::new_v4(),
+            device,
+            epoch,
+            started: Instant::now(),
+            reverse_enabled: false,
+            intent: Mutex::new(None),
+            cancel: watch::channel(false).0,
+            outcome: watch::channel(None).0,
         }));
         assert!(drive.tracking_pose(device, epoch));
         assert!(!drive.tracking_pose(device, epoch + 1));
         assert!(!drive.tracking_pose(Uuid::nil(), epoch));
         *drive.active.lock().unwrap() = None;
-        *drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop { device, epoch, at: Instant::now() });
+        *drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop {
+            device,
+            epoch,
+            at: Instant::now(),
+        });
         assert!(drive.tracking_pose(device, epoch));
-        *drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop { device, epoch, at: Instant::now() - Duration::from_secs(7) });
+        *drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop {
+            device,
+            epoch,
+            at: Instant::now() - Duration::from_secs(7),
+        });
         assert!(!drive.tracking_pose(device, epoch));
     }
 
@@ -545,7 +665,11 @@ mod tests {
     fn only_a_recent_stop_for_the_same_robot_session_allows_immediate_resume() {
         let now = Instant::now();
         let device = Uuid::new_v4();
-        let stop = ConfirmedStop { device, epoch: 1, at: now };
+        let stop = ConfirmedStop {
+            device,
+            epoch: 1,
+            at: now,
+        };
         assert!(stop.permits_resume(device, 1, now));
         assert!(!stop.permits_resume(device, 2, now));
         assert!(!stop.permits_resume(Uuid::nil(), 1, now));
@@ -559,10 +683,30 @@ mod tests {
         let different = Uuid::new_v4().to_string();
         assert!(supports_drive(device, MODEL, FIRMWARE, None));
         assert!(!supports_drive(device, MODEL, "4.3.6_1640", None));
-        assert!(!supports_drive(device, "dreame.vacuum.r2253", FIRMWARE, None));
-        assert!(supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new(&allowed))));
-        assert!(!supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new(&different))));
-        assert!(!supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new("off"))));
+        assert!(!supports_drive(
+            device,
+            "dreame.vacuum.r2253",
+            FIRMWARE,
+            None
+        ));
+        assert!(supports_drive(
+            device,
+            MODEL,
+            FIRMWARE,
+            Some(OsStr::new(&allowed))
+        ));
+        assert!(!supports_drive(
+            device,
+            MODEL,
+            FIRMWARE,
+            Some(OsStr::new(&different))
+        ));
+        assert!(!supports_drive(
+            device,
+            MODEL,
+            FIRMWARE,
+            Some(OsStr::new("off"))
+        ));
     }
 
     #[test]
@@ -571,14 +715,32 @@ mod tests {
         let unit = device.to_string();
         let trial = Some(OsStr::new(&unit));
         assert!(supports_go_to(device, MODEL, FIRMWARE, None, None));
-        assert!(!supports_go_to(device, MODEL, FIRMWARE, None, Some(OsStr::new("off"))));
+        assert!(!supports_go_to(
+            device,
+            MODEL,
+            FIRMWARE,
+            None,
+            Some(OsStr::new("off"))
+        ));
         assert!(!supports_go_to(device, MODEL, "other", None, None));
         assert!(!supports_go_to(device, "other", FIRMWARE, None, None));
-        assert!(!supports_go_to(device, MODEL, FIRMWARE, None, Some(OsStr::new("1"))));
+        assert!(!supports_go_to(
+            device,
+            MODEL,
+            FIRMWARE,
+            None,
+            Some(OsStr::new("1"))
+        ));
         assert!(!supports_go_to(Uuid::nil(), MODEL, FIRMWARE, None, trial));
         assert!(!supports_go_to(device, MODEL, "other", None, trial));
         assert!(!supports_go_to(device, "other", FIRMWARE, None, trial));
-        assert!(!supports_go_to(device, MODEL, FIRMWARE, Some(OsStr::new("off")), trial));
+        assert!(!supports_go_to(
+            device,
+            MODEL,
+            FIRMWARE,
+            Some(OsStr::new("off")),
+            trial
+        ));
         assert!(supports_go_to(device, MODEL, FIRMWARE, None, trial));
         let root = std::env::temp_dir().join(format!("dreame-navigation-{device}"));
         let _pending = NavigationRecord::begin(&root, device).unwrap();
@@ -586,7 +748,10 @@ mod tests {
         assert!(!MotionRecord::blocked(&root, device));
         assert!(!NavigationRecord::blocked(&root, Uuid::nil()));
         assert!(NavigationRecord::begin(&root, device).is_err());
-        NavigationRecord::for_recovery(&root, device).unwrap().clear().unwrap();
+        NavigationRecord::for_recovery(&root, device)
+            .unwrap()
+            .clear()
+            .unwrap();
         assert!(!NavigationRecord::blocked(&root, device));
         fs::remove_dir_all(root).unwrap();
     }
@@ -602,32 +767,58 @@ mod tests {
         assert!(unit_allowed(device, Some(OsStr::new(&unit))));
         let Request::Hold { direction, .. } = serde_json::from_value(json!({
             "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "reverse"
-        })).unwrap() else { panic!("expected hold") };
-        assert_eq!(direction.motion(), RemoteMove { forward: -200, turn: 0 });
-        let dreame_model::commands::Command::SetProperty { value, .. } = remote_move(direction.motion(), false, 1)
-            else { panic!("expected property") };
-        let dreame_cloud::RawValue::Str(payload) = value else { panic!("expected JSON string") };
+        }))
+        .unwrap() else {
+            panic!("expected hold")
+        };
+        assert_eq!(
+            direction.motion(),
+            RemoteMove {
+                forward: -200,
+                turn: 0
+            }
+        );
+        let dreame_model::commands::Command::SetProperty { value, .. } =
+            remote_move(direction.motion(), false, 1)
+        else {
+            panic!("expected property")
+        };
+        let dreame_cloud::RawValue::Str(payload) = value else {
+            panic!("expected JSON string")
+        };
         let payload: Value = serde_json::from_str(&payload).unwrap();
         assert_eq!(payload["spdv"], -200);
         assert_eq!(payload["spdw"], 0);
-        assert!(serde_json::from_value::<Request>(json!({
-            "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "turnAround"
-        })).is_err());
+        assert!(
+            serde_json::from_value::<Request>(json!({
+                "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "turnAround"
+            }))
+            .is_err()
+        );
     }
 
     #[test]
     fn lease_accepts_latest_direction_but_rejects_stale_or_cancelled_inputs() {
         let now = Instant::now();
         let mut lease = Lease {
-            id: Uuid::nil(), device: Uuid::nil(), epoch: 0, started: now, reverse_enabled: false,
-            intent: Mutex::new(None), cancel: watch::channel(false).0, outcome: watch::channel(None).0,
+            id: Uuid::nil(),
+            device: Uuid::nil(),
+            epoch: 0,
+            started: now,
+            reverse_enabled: false,
+            intent: Mutex::new(None),
+            cancel: watch::channel(false).0,
+            outcome: watch::channel(None).0,
         };
         assert!(lease.hold(1, Direction::Left, now));
         assert!(!lease.hold(1, Direction::Forward, now));
         assert!(lease.hold(2, Direction::Right, now));
         assert!(!lease.hold(1, Direction::Left, now));
         assert!(!lease.hold(3, Direction::Reverse, now));
-        assert_eq!(lease.intent.lock().unwrap().unwrap().direction, Direction::Right);
+        assert_eq!(
+            lease.intent.lock().unwrap().unwrap().direction,
+            Direction::Right
+        );
         lease.reverse_enabled = true;
         assert!(lease.hold(3, Direction::Reverse, now));
         assert!(!lease.hold(4, Direction::Left, now + HEARTBEAT));
@@ -645,7 +836,10 @@ mod tests {
             let _crashed_worker = MotionRecord::begin(&root, first).unwrap();
         }
         assert!(MotionRecord::blocked(&root, first));
-        assert_eq!(MotionRecord::begin(&root, first).err().unwrap().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            MotionRecord::begin(&root, first).err().unwrap().kind(),
+            io::ErrorKind::AlreadyExists
+        );
         assert!(!MotionRecord::blocked(&root, second));
         MotionRecord::begin(&root, second).unwrap().clear().unwrap();
         assert!(!MotionRecord::blocked(&root, second));
@@ -664,12 +858,29 @@ mod tests {
         let restarted = Bridge::new("127.0.0.1:0".into(), PathBuf::new(), root.clone());
         restarted.live.write().unwrap().snapshot["device"] = json!({ "id": selected });
         let input = |command| CommandRequest {
-            id: Uuid::new_v4(), device_id: selected, issued_at: timestamp(), interrupt: false, command,
+            id: Uuid::new_v4(),
+            device_id: selected,
+            issued_at: timestamp(),
+            interrupt: false,
+            command,
         };
-        assert_eq!(status(State(restarted.clone())).await.unwrap().0["stopUncertain"], true);
-        assert_eq!(execute(&restarted, input(commands::Request::Start)).await.err(), Some(StatusCode::CONFLICT));
+        assert_eq!(
+            status(State(restarted.clone())).await.unwrap().0["stopUncertain"],
+            true
+        );
+        assert_eq!(
+            execute(&restarted, input(commands::Request::Start))
+                .await
+                .err(),
+            Some(StatusCode::CONFLICT)
+        );
         // Without a fake robot the usual dispatcher gives 503, proving Stop reached it.
-        assert_eq!(execute(&restarted, input(commands::Request::Stop)).await.err(), Some(StatusCode::SERVICE_UNAVAILABLE));
+        assert_eq!(
+            execute(&restarted, input(commands::Request::Stop))
+                .await
+                .err(),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
         assert!(MotionRecord::blocked(&root, selected));
         fs::remove_dir_all(root).unwrap();
     }

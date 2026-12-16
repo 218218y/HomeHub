@@ -11,14 +11,35 @@ use std::time::Duration;
 )]
 pub enum Request {
     Start,
-    StartAllStage { map_id: i64_string::Id, revision: String, expected_mode: String },
-    CoordinatedClean { floor: i64_string::Id, plan: crate::pass_presets::Preset },
-    CoordinatedShortcut { floor: i64_string::Id, revision: String, shortcut: Box<crate::living_kitchen::Saved>,
-        overrides: crate::exclusion_run::ShortcutOverrides, #[serde(default)] map_only: bool },
-    CoordinatedPause { run: uuid::Uuid },
-    CoordinatedResume { run: uuid::Uuid },
-    CoordinatedStop { run: uuid::Uuid },
-    RemoveMapHold { run: uuid::Uuid },
+    StartAllStage {
+        map_id: i64_string::Id,
+        revision: String,
+        expected_mode: String,
+    },
+    CoordinatedClean {
+        floor: i64_string::Id,
+        plan: crate::pass_presets::Preset,
+    },
+    CoordinatedShortcut {
+        floor: i64_string::Id,
+        revision: String,
+        shortcut: Box<crate::living_kitchen::Saved>,
+        overrides: crate::exclusion_run::ShortcutOverrides,
+        #[serde(default)]
+        map_only: bool,
+    },
+    CoordinatedPause {
+        run: uuid::Uuid,
+    },
+    CoordinatedResume {
+        run: uuid::Uuid,
+    },
+    CoordinatedStop {
+        run: uuid::Uuid,
+    },
+    RemoveMapHold {
+        run: uuid::Uuid,
+    },
     Pause,
     Resume,
     Stop,
@@ -106,9 +127,22 @@ pub enum Request {
 
 impl Request {
     pub(crate) fn can_initiate_motion(&self) -> bool {
-        matches!(self, Self::Start | Self::StartAllStage { .. } | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
-            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::ExclusionClean { .. } | Self::GoTo { .. } | Self::Schedule { .. }
-                | Self::StartNativeShortcut { .. })
+        matches!(
+            self,
+            Self::Start
+                | Self::StartAllStage { .. }
+                | Self::Resume
+                | Self::Dock
+                | Self::Wash
+                | Self::Dry
+                | Self::Empty
+                | Self::Rooms { .. }
+                | Self::Zone { .. }
+                | Self::ExclusionClean { .. }
+                | Self::GoTo { .. }
+                | Self::Schedule { .. }
+                | Self::StartNativeShortcut { .. }
+        )
     }
 
     pub fn kind(&self) -> &'static str {

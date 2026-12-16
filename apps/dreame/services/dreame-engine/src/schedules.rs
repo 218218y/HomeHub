@@ -55,11 +55,25 @@ const PROPERTY: PropId = PropId::new(8, 2);
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Change {
-    Add { draft: Draft },
-    Toggle { id: i64, enabled: bool },
-    EditTiming { id: i64, time: String, days: [bool; 7] },
-    EditRooms { id: i64, tasks: Vec<RoomSettings> },
-    Delete { id: i64 },
+    Add {
+        draft: Draft,
+    },
+    Toggle {
+        id: i64,
+        enabled: bool,
+    },
+    EditTiming {
+        id: i64,
+        time: String,
+        days: [bool; 7],
+    },
+    EditRooms {
+        id: i64,
+        tasks: Vec<RoomSettings>,
+    },
+    Delete {
+        id: i64,
+    },
 }
 
 impl Change {
@@ -110,11 +124,20 @@ impl Draft {
         let time = HhMm::parse(&self.time)?;
         anyhow::ensure!(time.to_string() == self.time, "expected HH:MM");
         let tasks: Vec<_> = if let Some(tasks) = &self.room_tasks {
-            anyhow::ensure!(tasks.len() == self.rooms.len() && tasks.iter().zip(&self.rooms)
-                .all(|(task, room)| task.room == *room && task.valid()), "invalid room settings or order");
+            anyhow::ensure!(
+                tasks.len() == self.rooms.len()
+                    && tasks
+                        .iter()
+                        .zip(&self.rooms)
+                        .all(|(task, room)| task.room == *room && task.valid()),
+                "invalid room settings or order"
+            );
             tasks.iter().map(RoomSettings::new_task).collect()
         } else {
-            self.rooms.iter().map(|&id| RoomTask::new(id, self.passes, self.suction, self.mode, self.wetness)).collect()
+            self.rooms
+                .iter()
+                .map(|&id| RoomTask::new(id, self.passes, self.suction, self.mode, self.wetness))
+                .collect()
         };
         let mut slot =
             ScheduleSlot::new_rooms(id, time, &schedule::mask_from_days(&self.days), &tasks);
@@ -131,7 +154,9 @@ pub struct ScheduleList {
 }
 
 impl ScheduleList {
-    pub(crate) fn has_enabled(&self) -> bool { self.slots.iter().any(|slot| slot.enabled()) }
+    pub(crate) fn has_enabled(&self) -> bool {
+        self.slots.iter().any(|slot| slot.enabled())
+    }
     pub fn value(&self) -> Value {
         json!({"revision": self.revision(), "items": self.slots.iter().filter(|s| !s.invalid()).map(|s| json!({
             "id": s.id, "time": s.time.to_string(), "days": s.days(), "weekly": !s.once(),
@@ -206,34 +231,65 @@ impl ScheduleList {
     // disputed across firmware; never reconstruct them for a timing edit.
     fn timing_record(&self, id: i64) -> anyhow::Result<(usize, Vec<&str>)> {
         let slot = self.target(id)?;
-        let mut records = self.raw.split(';').enumerate().filter_map(|(index, record)| {
-            let fields: Vec<_> = record.splitn(6, '-').collect();
-            (fields.first().and_then(|key| key.parse::<i64>().ok()) == Some(id))
-                .then_some((index, fields))
-        });
+        let mut records = self
+            .raw
+            .split(';')
+            .enumerate()
+            .filter_map(|(index, record)| {
+                let fields: Vec<_> = record.splitn(6, '-').collect();
+                (fields.first().and_then(|key| key.parse::<i64>().ok()) == Some(id))
+                    .then_some((index, fields))
+            });
         let (index, fields) = records.next().ok_or(Failure(StatusCode::NOT_FOUND))?;
-        anyhow::ensure!(records.next().is_none() && fields.len() == 6, "ambiguous schedule record");
-        anyhow::ensure!(matches!(fields[1], "0" | "1" | "2") && matches!(fields[4], "0" | "1")
-            && fields[3].len() <= 7 && !fields[3].is_empty()
-            && fields[3].bytes().all(|byte| matches!(byte, b'0' | b'1'))
-            && fields[2] == slot.time.to_string(), "unsupported schedule timing format");
+        anyhow::ensure!(
+            records.next().is_none() && fields.len() == 6,
+            "ambiguous schedule record"
+        );
+        anyhow::ensure!(
+            matches!(fields[1], "0" | "1" | "2")
+                && matches!(fields[4], "0" | "1")
+                && fields[3].len() <= 7
+                && !fields[3].is_empty()
+                && fields[3].bytes().all(|byte| matches!(byte, b'0' | b'1'))
+                && fields[2] == slot.time.to_string(),
+            "unsupported schedule timing format"
+        );
         Ok((index, fields))
     }
 
-    fn edit_timing(&self, id: i64, time: &str, days: &[bool; 7]) -> anyhow::Result<Option<Command>> {
+    fn edit_timing(
+        &self,
+        id: i64,
+        time: &str,
+        days: &[bool; 7],
+    ) -> anyhow::Result<Option<Command>> {
         let slot = self.target(id)?;
         let (index, fields) = self.timing_record(id)?;
         let parsed = HhMm::parse(time)?;
         anyhow::ensure!(parsed.to_string() == time, "expected HH:MM");
         let changed_days = slot.days() != *days;
-        anyhow::ensure!(!changed_days || !slot.once() && days.iter().any(|day| *day),
-            "invalid weekdays for this schedule");
-        if !changed_days && slot.time == parsed { return Ok(None); }
-        let mask = if changed_days { schedule::mask_from_days(days) } else { fields[3].to_owned() };
-        let record = format!("{}-{}-{}-{}-{}-{}", fields[0], fields[1], time, mask, fields[4], fields[5]);
+        anyhow::ensure!(
+            !changed_days || !slot.once() && days.iter().any(|day| *day),
+            "invalid weekdays for this schedule"
+        );
+        if !changed_days && slot.time == parsed {
+            return Ok(None);
+        }
+        let mask = if changed_days {
+            schedule::mask_from_days(days)
+        } else {
+            fields[3].to_owned()
+        };
+        let record = format!(
+            "{}-{}-{}-{}-{}-{}",
+            fields[0], fields[1], time, mask, fields[4], fields[5]
+        );
         let mut records: Vec<_> = self.raw.split(';').collect();
         records[index] = &record;
-        Ok(Some(Command::write(PROPERTY, RawValue::Str(records.join(";")))))
+        Ok(Some(Command::write(
+            PROPERTY,
+            RawValue::Str(records.join(";")),
+        )))
     }
 
     // Only the observed 1-0-0 room scope is editable. Preserve all record fields
@@ -241,20 +297,50 @@ impl ScheduleList {
     fn editable_rooms(&self, id: i64) -> anyhow::Result<(usize, Vec<&str>, Vec<RoomTask>)> {
         let (index, fields) = self.timing_record(id)?;
         let tail: Vec<_> = fields[5].split('-').collect();
-        anyhow::ensure!(tail.len() == 4 && tail.starts_with(&["1", "0", "0"]), "unknown room schedule scope");
-        let tasks = self.target(id)?.room_tasks().ok_or_else(|| anyhow::anyhow!("unknown room tasks"))?;
+        anyhow::ensure!(
+            tail.len() == 4 && tail.starts_with(&["1", "0", "0"]),
+            "unknown room schedule scope"
+        );
+        let tasks = self
+            .target(id)?
+            .room_tasks()
+            .ok_or_else(|| anyhow::anyhow!("unknown room tasks"))?;
         let mut seen = HashSet::new();
-        anyhow::ensure!(!tasks.is_empty() && tasks.len() <= 63 && tasks.iter().all(|task|
-            RoomSettings::from_task(task).valid() && seen.insert(task.room)), "invalid room tasks");
-        anyhow::ensure!(tail[3] == tasks.iter().map(|task| task.raw.to_string()).collect::<Vec<_>>().join(","), "ambiguous room encoding");
+        anyhow::ensure!(
+            !tasks.is_empty()
+                && tasks.len() <= 63
+                && tasks
+                    .iter()
+                    .all(|task| RoomSettings::from_task(task).valid() && seen.insert(task.room)),
+            "invalid room tasks"
+        );
+        anyhow::ensure!(
+            tail[3]
+                == tasks
+                    .iter()
+                    .map(|task| task.raw.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            "ambiguous room encoding"
+        );
         Ok((index, fields, tasks))
     }
 
     fn edit_rooms(&self, id: i64, requested: &[RoomSettings]) -> anyhow::Result<Option<Command>> {
         let (index, fields, mut tasks) = self.editable_rooms(id)?;
-        anyhow::ensure!(requested.len() == tasks.len() && requested.iter().zip(&tasks).all(|(settings, task)|
-            settings.valid() && settings.room == task.room), "room selection or order changed");
-        if requested.iter().zip(&tasks).all(|(settings, task)| settings == &RoomSettings::from_task(task)) {
+        anyhow::ensure!(
+            requested.len() == tasks.len()
+                && requested
+                    .iter()
+                    .zip(&tasks)
+                    .all(|(settings, task)| settings.valid() && settings.room == task.room),
+            "room selection or order changed"
+        );
+        if requested
+            .iter()
+            .zip(&tasks)
+            .all(|(settings, task)| settings == &RoomSettings::from_task(task))
+        {
             return Ok(None);
         }
         for (task, settings) in tasks.iter_mut().zip(requested) {
@@ -263,11 +349,21 @@ impl ScheduleList {
             task.mode = settings.mode;
             task.wetness = settings.wetness;
         }
-        let encoded = tasks.iter().map(|task| task.encode().to_string()).collect::<Vec<_>>().join(",");
-        let record = format!("{}-{}-{}-{}-{}-1-0-0-{}", fields[0], fields[1], fields[2], fields[3], fields[4], encoded);
+        let encoded = tasks
+            .iter()
+            .map(|task| task.encode().to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let record = format!(
+            "{}-{}-{}-{}-{}-1-0-0-{}",
+            fields[0], fields[1], fields[2], fields[3], fields[4], encoded
+        );
         let mut records: Vec<_> = self.raw.split(';').collect();
         records[index] = &record;
-        Ok(Some(Command::write(PROPERTY, RawValue::Str(records.join(";")))))
+        Ok(Some(Command::write(
+            PROPERTY,
+            RawValue::Str(records.join(";")),
+        )))
     }
 
     fn target(&self, id: i64) -> anyhow::Result<&ScheduleSlot> {
@@ -295,14 +391,29 @@ pub struct RoomSettings {
 
 impl RoomSettings {
     fn valid(&self) -> bool {
-        (1..=63).contains(&self.room) && (1..=3).contains(&self.passes)
-            && self.suction <= 3 && self.mode <= 2 && (1..=32).contains(&self.wetness)
+        (1..=63).contains(&self.room)
+            && (1..=3).contains(&self.passes)
+            && self.suction <= 3
+            && self.mode <= 2
+            && (1..=32).contains(&self.wetness)
     }
     fn new_task(&self) -> RoomTask {
-        RoomTask::new(self.room, self.passes, self.suction, self.mode, self.wetness)
+        RoomTask::new(
+            self.room,
+            self.passes,
+            self.suction,
+            self.mode,
+            self.wetness,
+        )
     }
     fn from_task(task: &RoomTask) -> Self {
-        Self { room: task.room, passes: task.passes, suction: task.suction, mode: task.mode, wetness: task.wetness }
+        Self {
+            room: task.room,
+            passes: task.passes,
+            suction: task.suction,
+            mode: task.mode,
+            wetness: task.wetness,
+        }
     }
 }
 
@@ -424,7 +535,10 @@ async fn prepare(
     }
     if matches!(change, Change::EditRooms { .. }) {
         let status = crate::commands::fresh(robot, &[crate::commands::WETNESS]).await?;
-        anyhow::ensure!(crate::commands::wetness_level(robot, &status).is_some(), "room schedules unavailable");
+        anyhow::ensure!(
+            crate::commands::wetness_level(robot, &status).is_some(),
+            "room schedules unavailable"
+        );
     }
     // Read last, after the slower floor lookup, to shrink the window for a
     // concurrent change in the original app. The wire protocol has no CAS.
@@ -487,11 +601,15 @@ impl ScheduleList {
                 self.toggle(*id, *enabled)
             }
             Change::EditTiming { id, time, days } => {
-                let Some(command) = self.edit_timing(*id, time, days)? else { return Ok(None); };
+                let Some(command) = self.edit_timing(*id, time, days)? else {
+                    return Ok(None);
+                };
                 command
             }
             Change::EditRooms { id, tasks } => {
-                let Some(command) = self.edit_rooms(*id, tasks)? else { return Ok(None); };
+                let Some(command) = self.edit_rooms(*id, tasks)? else {
+                    return Ok(None);
+                };
                 command
             }
             Change::Delete { id } => {
@@ -530,6 +648,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<Option<ScheduleList>> {
     let slots = schedule::decode(&RawValue::Str(raw.clone()))?;
     Ok(Some(ScheduleList { raw, slots }))
 }
+use crate::commands::{Dispatch, Failure, Outcome, send_once};
 
 #[cfg(test)]
 mod tests {
@@ -581,25 +700,36 @@ mod tests {
         let draft: Draft = serde_json::from_value(input.clone()).unwrap();
         let before = list("6-0-18:00-0000011-0-1-1-3-0");
         let change = Change::Add { draft };
-        let (Command::SetProperty { value: RawValue::Str(updated), .. }, expected, removed) =
-            before.plan(before.revision(), &change).unwrap().unwrap() else { panic!() };
+        let (
+            Command::SetProperty {
+                value: RawValue::Str(updated),
+                ..
+            },
+            expected,
+            removed,
+        ) = before.plan(before.revision(), &change).unwrap().unwrap()
+        else {
+            panic!()
+        };
         assert!(updated.starts_with("6-0-18:00-0000011-0-1-1-3-0;"));
         assert!(removed.is_none());
         let after = list(&updated);
         assert!(after.verifies(expected, None));
         let value = after.value();
         let item = &value["items"][1];
-        assert_eq!(item["rooms"], json!([4,2]));
+        assert_eq!(item["rooms"], json!([4, 2]));
         assert_eq!(item["roomTasks"], input["roomTasks"]);
         assert!(after.plan(before.revision(), &change).is_err());
         assert!(after.plan(after.revision(), &change).is_err());
         assert!(!list(&updated.replace("18:00", "19:00")).verifies(expected, None));
 
-        for bad in [json!([]), json!([input["roomTasks"][0].clone()]),
+        for bad in [
+            json!([]),
+            json!([input["roomTasks"][0].clone()]),
             json!([input["roomTasks"][1].clone(), input["roomTasks"][0].clone()]),
             json!([input["roomTasks"][0].clone(), input["roomTasks"][0].clone()]),
             json!([input["roomTasks"][0].clone(), {"room":2,"passes":4,"suction":1,"mode":1,"wetness":24}]),
-            json!([input["roomTasks"][0].clone(), {"room":2,"passes":2,"suction":1,"mode":1,"wetness":0}])
+            json!([input["roomTasks"][0].clone(), {"room":2,"passes":2,"suction":1,"mode":1,"wetness":0}]),
         ] {
             let mut invalid = input.clone();
             invalid["roomTasks"] = bad;
@@ -610,16 +740,32 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("roomTasks");
         let draft: Draft = serde_json::from_value(legacy).unwrap();
         let tasks = draft.slot(1).unwrap().room_tasks().unwrap();
-        assert_eq!(tasks.iter().map(room_options).collect::<Vec<_>>(), vec![(4,1,1,2,16), (2,1,1,2,16)]);
+        assert_eq!(
+            tasks.iter().map(room_options).collect::<Vec<_>>(),
+            vec![(4, 1, 1, 2, 16), (2, 1, 1, 2, 16)]
+        );
     }
 
     #[test]
     fn timing_edit_preserves_state_scope_opaque_fields_and_other_records() {
         let original = ";4-2-09:00-1111100-1-0-2-2-opaque-with-dashes;6-0-18:00-0000011-0-1-1-3-0;";
         let before = list(original);
-        let change = Change::EditTiming { id: 4, time: "10:15".into(), days: [false,false,false,true,false,false,false] };
-        let (Command::SetProperty { value: RawValue::Str(updated), .. }, expected, removed) =
-            before.plan(before.revision(), &change).unwrap().unwrap() else { panic!() };
+        let change = Change::EditTiming {
+            id: 4,
+            time: "10:15".into(),
+            days: [false, false, false, true, false, false, false],
+        };
+        let (
+            Command::SetProperty {
+                value: RawValue::Str(updated),
+                ..
+            },
+            expected,
+            removed,
+        ) = before.plan(before.revision(), &change).unwrap().unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(updated, original.replace("09:00-1111100", "10:15-0000100"));
         assert!(removed.is_none());
         let after = list(&updated);
@@ -640,10 +786,25 @@ mod tests {
         assert_eq!(before.value()["items"][0]["roomTasks"], json!(tasks));
         tasks[0].passes = 3;
         tasks[1].suction = 3;
-        let change = Change::EditRooms { id: 1, tasks: tasks.clone() };
-        let (Command::SetProperty { value: RawValue::Str(updated), .. }, expected, removed) =
-            before.plan(before.revision(), &change).unwrap().unwrap() else { panic!() };
-        assert_eq!(updated, raw.replace("1126240522,1126240524", "1126241034,1126371596"));
+        let change = Change::EditRooms {
+            id: 1,
+            tasks: tasks.clone(),
+        };
+        let (
+            Command::SetProperty {
+                value: RawValue::Str(updated),
+                ..
+            },
+            expected,
+            removed,
+        ) = before.plan(before.revision(), &change).unwrap().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            updated,
+            raw.replace("1126240522,1126240524", "1126241034,1126371596")
+        );
         assert!(removed.is_none());
         let after = list(&updated);
         assert!(after.verifies(expected, None));
@@ -655,16 +816,27 @@ mod tests {
 
     #[test]
     fn room_edit_preserves_opaque_bits_and_rejects_invalid_or_changed_rooms() {
-        let raw = format!("1-2-22:00-1111111-1-1-0-0-{},1126240524", 1126240522u32 ^ (1 << 12));
+        let raw = format!(
+            "1-2-22:00-1111111-1-1-0-0-{},1126240524",
+            1126240522u32 ^ (1 << 12)
+        );
         let before = list(&raw);
         let (_, _, original) = before.editable_rooms(1).unwrap();
         let mut tasks: Vec<_> = original.iter().map(RoomSettings::from_task).collect();
         tasks[0].mode = 0;
-        let Command::SetProperty { value: RawValue::Str(updated), .. } =
-            before.edit_rooms(1, &tasks).unwrap().unwrap() else { panic!() };
+        let Command::SetProperty {
+            value: RawValue::Str(updated),
+            ..
+        } = before.edit_rooms(1, &tasks).unwrap().unwrap()
+        else {
+            panic!()
+        };
         let after = list(&updated);
         let (_, _, decoded) = after.editable_rooms(1).unwrap();
-        assert_eq!(decoded[0].raw & !(0xf << 20), original[0].raw & !(0xf << 20));
+        assert_eq!(
+            decoded[0].raw & !(0xf << 20),
+            original[0].raw & !(0xf << 20)
+        );
         assert_eq!(decoded[0].mode, 0);
         assert_eq!(decoded[1].raw, original[1].raw);
         assert_eq!(after.slots[0].state, 2);
@@ -674,9 +846,13 @@ mod tests {
         tasks.swap(0, 1);
         tasks[0].wetness = 0;
         assert!(before.edit_rooms(1, &tasks).is_err());
-        for raw in ["1-1-22:00-1111111-1-0-0-0-1126240522", "1-1-22:00-1111111-1-1-1-0-1126240522",
-            "1-1-22:00-1111111-1-1-0-0-1126240522,1126240522", "1-1-22:00-1111111-1-1-0-0-0",
-            "1-1-22:00-1111111-1-1-0-0-01126240522"] {
+        for raw in [
+            "1-1-22:00-1111111-1-0-0-0-1126240522",
+            "1-1-22:00-1111111-1-1-1-0-1126240522",
+            "1-1-22:00-1111111-1-1-0-0-1126240522,1126240522",
+            "1-1-22:00-1111111-1-1-0-0-0",
+            "1-1-22:00-1111111-1-1-0-0-01126240522",
+        ] {
             let before = list(raw);
             assert!(before.editable_rooms(1).is_err(), "{raw}");
             assert!(before.value()["items"][0]["roomTasks"].is_null());
@@ -687,12 +863,22 @@ mod tests {
     fn timing_edit_rejects_invalid_or_ambiguous_input_and_preserves_once_mask() {
         let before = list("4-0-09:00-1-0-0-2-2-opaque");
         let days = before.slots[0].days();
-        let Command::SetProperty { value: RawValue::Str(updated), .. } =
-            before.edit_timing(4, "10:15", &days).unwrap().unwrap() else { panic!() };
+        let Command::SetProperty {
+            value: RawValue::Str(updated),
+            ..
+        } = before.edit_timing(4, "10:15", &days).unwrap().unwrap()
+        else {
+            panic!()
+        };
         assert_eq!(updated, "4-0-10:15-1-0-0-2-2-opaque");
         assert!(before.edit_timing(4, "10:15", &[true; 7]).is_err());
         assert!(before.edit_timing(4, "9:15", &days).is_err());
-        for raw in ["4-3-09:00-1-1-0-2-2-opaque", "4-1-09:00-12-1-0-2-2-opaque", "4-1-09:00-1-2-0-2-2-opaque", "4-1-09:00-1-1-0-2-2-opaque;4-0-09:00-1-1-0-2-2-opaque"] {
+        for raw in [
+            "4-3-09:00-1-1-0-2-2-opaque",
+            "4-1-09:00-12-1-0-2-2-opaque",
+            "4-1-09:00-1-2-0-2-2-opaque",
+            "4-1-09:00-1-1-0-2-2-opaque;4-0-09:00-1-1-0-2-2-opaque",
+        ] {
             assert!(list(raw).edit_timing(4, "10:15", &days).is_err(), "{raw}");
         }
         let weekly = list("4-1-09:00-1111100-1-0-2-2-opaque");
@@ -904,4 +1090,3 @@ mod tests {
         assert_eq!(toggled, raw.replace(";6-0-", ";6-1-"));
     }
 }
-use crate::commands::{Dispatch, Failure, Outcome, send_once};

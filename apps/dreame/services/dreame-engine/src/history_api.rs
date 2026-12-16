@@ -115,30 +115,59 @@ pub(crate) async fn completion_proofs(
     let did = &cloud.device.did;
     let since = (crate::timestamp() / 1000) as i64 - 90 * 24 * 3600;
     let entries = tokio::time::timeout(
-        Duration::from_secs(10), cloud.client.event_history(did, 4, 1, since, 40)
-    ).await??;
+        Duration::from_secs(10),
+        cloud.client.event_history(did, 4, 1, since, 40),
+    )
+    .await??;
     let report = handoff_report(run, did, &entries, None);
-    Ok(report.records.into_iter().filter(|record| record.outcome == "completed")
-        .filter(|record| entries.iter().any(|entry| {
-            event_id(entry).is_some_and(|id| history_proof(b"end", run, did, id.as_bytes()) == record.event_proof)
-                && history::job_from_entry(entry).is_ok_and(|job| matches(&job))
-        }))
-        .map(|record| record.event_proof).collect())
+    Ok(report
+        .records
+        .into_iter()
+        .filter(|record| record.outcome == "completed")
+        .filter(|record| {
+            entries.iter().any(|entry| {
+                event_id(entry).is_some_and(|id| {
+                    history_proof(b"end", run, did, id.as_bytes()) == record.event_proof
+                }) && history::job_from_entry(entry).is_ok_and(|job| matches(&job))
+            })
+        })
+        .map(|record| record.event_proof)
+        .collect())
 }
 
 /// Read one complete history sample. An undecodable entry can hide a competing
 /// job, so it makes this sample unsuitable for recovery.
 pub(crate) async fn recovery_completion_proof(
-    robot: &dreame::Robot, run: Uuid, choose: impl FnOnce(&[history::Job]) -> Option<usize>,
+    robot: &dreame::Robot,
+    run: Uuid,
+    choose: impl FnOnce(&[history::Job]) -> Option<usize>,
 ) -> anyhow::Result<Option<String>> {
     let cloud = robot.cloud_link();
     let did = &cloud.device.did;
     let since = (crate::timestamp() / 1000) as i64 - 90 * 24 * 3600;
-    let entries = tokio::time::timeout(Duration::from_secs(10), cloud.client.event_history(did, 4, 1, since, 21)).await??;
-    let jobs = entries.iter().map(history::job_from_entry).collect::<Result<Vec<_>, _>>()?;
-    let Some(index) = choose(&jobs) else { return Ok(None); };
-    let Some(id) = entries.get(index).and_then(event_id) else { return Ok(None); };
-    if entries.iter().filter(|entry| event_id(entry).as_ref() == Some(&id)).count() != 1 { return Ok(None); }
+    let entries = tokio::time::timeout(
+        Duration::from_secs(10),
+        cloud.client.event_history(did, 4, 1, since, 21),
+    )
+    .await??;
+    let jobs = entries
+        .iter()
+        .map(history::job_from_entry)
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(index) = choose(&jobs) else {
+        return Ok(None);
+    };
+    let Some(id) = entries.get(index).and_then(event_id) else {
+        return Ok(None);
+    };
+    if entries
+        .iter()
+        .filter(|entry| event_id(entry).as_ref() == Some(&id))
+        .count()
+        != 1
+    {
+        return Ok(None);
+    }
     Ok(Some(history_proof(b"end", run, did, id.as_bytes())))
 }
 
@@ -305,7 +334,12 @@ mod tests {
         let encoded = serde_json::to_string(&pc1).unwrap();
         assert!(!encoded.contains(device));
         assert!(!encoded.contains("9207199254740993123"));
-        let other_device = handoff_report(challenge, "another-device", &[first.clone()], None);
+        let other_device = handoff_report(
+            challenge,
+            "another-device",
+            std::slice::from_ref(&first),
+            None,
+        );
         let other_challenge = handoff_report(Uuid::new_v4(), device, &[first, second], None);
         assert_ne!(pc1.device_proof, other_device.device_proof);
         assert_ne!(pc1.sample_proof, other_challenge.sample_proof);
