@@ -49,3 +49,15 @@ test('a synthetic local component uses registered identity, schema and ports wit
     build: { ...spec.build, script: '../Install.ps1' } } } }, {}), /manifest/);
   assert.throws(() => requireGatewayPolicies({ ...registry.apps, [id]: { ...spec, gateway: true } }), /permissions/);
 });
+
+test('every CI action is pinned to a commit and checkouts keep no credentials', async () => {
+  for (const file of ['.github/workflows/windows-quality.yml', '.github/workflows/windows-candidate.yml']) {
+    const workflow = await load(file);
+    const actions = [...workflow.matchAll(/^\s*(?:-\s+)?uses:\s*(\S+)/gm)].map(match => match[1]);
+    assert.ok(actions.length, file);
+    for (const action of actions) assert.match(action, /^[\w.-]+\/[\w./-]+@[a-f0-9]{40}$/, file);
+    // A moving tag or branch would let someone else's push run with this job's token.
+    assert.equal(workflow.match(/persist-credentials: false/g)?.length,
+      actions.filter(action => action.startsWith('actions/checkout@')).length, file);
+  }
+});
