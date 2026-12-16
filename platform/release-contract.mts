@@ -11,6 +11,8 @@ export interface ReleaseIdentity {
   dataSchema?: number;
   gracefulStop?: 1;
   offlinePreflight?: 1;
+  /** The Dreame engine keeps unresolved voice pack requests on disk and honours them. */
+  voiceHold?: 1;
   /** Read, not validated here: a release is routable only on the exact value 1. */
   gatewayPath?: unknown;
 }
@@ -26,5 +28,6 @@ export function isReleaseIdentity(value: unknown): value is ReleaseIdentity {
     (!('builtAt' in value) || typeof value.builtAt === 'string') &&
     (!('dataSchema' in value) || versionOk(value.dataSchema)) &&
     (!('gracefulStop' in value) || value.gracefulStop === 1) &&
-    (!('offlinePreflight' in value) || value.offlinePreflight === 1);
+    (!('offlinePreflight' in value) || value.offlinePreflight === 1) &&
+    (!('voiceHold' in value) || value.voiceHold === 1);
 }

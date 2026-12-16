@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,6 +27,42 @@ test('power intent survives a restart and both lenses share it within the same a
   await reopened.set(second, undefined);
   assert.equal(reopened.get(main), undefined);
   assert.equal(reopened.get(other), 'off');
+});
+
+test('after a restore without history every camera needs its own fresh observation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'homehub-power-unknown-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const root = pathToFileURL(directory + '/');
+  await writeFile(new URL('camera-power-unverified.json', root), JSON.stringify({ observed: [] }));
+  const first = 'a'.repeat(64), second = 'b'.repeat(64);
+  const journal = cameraPowerState(root);
+  await journal.load();
+  assert.equal(journal.get(first), 'verify');
+  assert.equal(journal.get(second), 'verify');
+  await journal.set(first, undefined);
+  assert.equal(journal.get(first), undefined, 'an observed ON settles that camera only');
+  assert.equal(journal.get(second), 'verify');
+  await journal.set(second, 'off');
+  const reopened = cameraPowerState(root);
+  await reopened.load();
+  assert.equal(reopened.get(first), undefined, 'the observation survives a restart');
+  assert.equal(reopened.get(second), 'off');
+  assert.equal(reopened.get('c'.repeat(64)), 'verify');
+});
+
+test('the unknown-history entry accepts no other meaning', async t => {
+  for (const [name, content] of [['camera-power-unverified.json', { observed: 'all' }],
+    ['camera-power-unverified.json', { observed: ['not-a-key'] }], ['camera-power-unverified.json', { verified: [] }],
+    ['camera-power-state.json', { ['a'.repeat(64)]: 'maybe' }]]) {
+    const directory = await mkdtemp(join(tmpdir(), 'homehub-power-invalid-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const root = pathToFileURL(directory + '/');
+    await writeFile(new URL(name, root), JSON.stringify(content));
+    const journal = cameraPowerState(root);
+    await journal.load();
+    assert.equal(journal.get('b'.repeat(64)), 'verify');
+    await assert.rejects(journal.set('b'.repeat(64), undefined), /unavailable/);
+  }
 });
 
 const camera = { did: 'fixture-camera', group: 'physical', xiaomiAccount: 'fixture-account', model: 'isa.camera.hlc7', power: true };

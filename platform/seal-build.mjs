@@ -29,5 +29,6 @@ await seal(target, {
   ...(id === 'lighting' && { clusterPowerPreflight: 1, clusterPowerWorker: 4 }),
   ...(id === 'camera' && { go2rtcVersion: registry.go2rtc.version }),
   ...(id !== 'platform' && { offlinePreflight: 1, gracefulStop: 1, dataSchema }),
+  ...(id === 'dreame' && { voiceHold: 1 }),
   ...(registry.apps[id]?.gateway === true && { gatewayPath: 1 }),
 });

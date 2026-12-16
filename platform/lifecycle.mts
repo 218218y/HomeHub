@@ -9,7 +9,7 @@ import { manageBackups } from './backup-store.mts';
 import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mts';
 import * as schemaHooks from './data-migrations.mts';
 import { keepActiveDreameAccount, withoutDreameToken } from './dreame-data.mts';
-import { carrySafetyState } from './safety-state.mts';
+import { carrySafetyState, voicePackRequestOpen } from './safety-state.mts';
 import { event } from './events.mjs';
 import { metadata, save, state } from './state.mts';
 import { rejected } from './operation-coordinator.mts';
@@ -134,9 +134,15 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       // Decided here, after the engine stopped and after any caller preparation, so
       // no rollback, restore or transfer path can publish historical safety state.
       const active = old && generation(id, old.active.generation);
+      let history: 'known' | 'unknown' = 'known';
       if (snapshot && active && resolve(snapshot) !== resolve(active)) {
-        await carrySafetyState(id, target, { active, mayBeUnreadable: options.activeMayBeUnreadable === true });
-      } else if (snapshot && !old && options.systemRestore) await carrySafetyState(id, target, { active: null });
+        history = await carrySafetyState(id, target, { active, mayBeUnreadable: options.activeMayBeUnreadable === true });
+      } else if (snapshot && !old && options.systemRestore) history = await carrySafetyState(id, target, { active: null });
+      // An engine that predates the voice journal would send a second install over a running one.
+      if (id === 'dreame' && snapshot && old && history === 'known' && verified.voiceHold !== 1 &&
+          await voicePackRequestOpen(target)) {
+        throw rejected('A voice pack requested in the last ten minutes may still be installing, and this older version cannot tell. Try again in ten minutes or choose a newer version.');
+      }
       const validate = schemaHooks.validatorFor(id, targetSchema);
       await prepareGeneration(target, sourceSchema, targetSchema, migrations,
         snapshot ? directory => validateSnapshot(targetLayout, directory, validate) : id === 'camera' ? undefined : validate);
