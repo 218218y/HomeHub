@@ -24,11 +24,13 @@ function SettingSelect({ label, scope, value, options, disabled, mixed, onChange
   disabled: boolean; mixed?: boolean; onChange: (value: string) => void; t: Translate;
 }) {
   const id = useId();
-  const labelId = `${id}-label`;
+  // A single native label is the accessible name. Scope individual room
+  // labels even while their details panel is collapsed; aria-labelledby would
+  // otherwise override the more specific aria-label.
   const fieldLabel = scope ? `${label} · ${scope}` : label;
   return <div className="native-field">
-    <label id={labelId} htmlFor={id}>{label}</label>
-    <select id={id} aria-labelledby={labelId} aria-label={fieldLabel} value={value} disabled={disabled} onChange={event => {
+    <label htmlFor={id}>{fieldLabel}</label>
+    <select id={id} value={value} disabled={disabled} onChange={event => {
       if (event.target.value !== '') onChange(event.target.value);
     }}>{mixed && <option value="" disabled>{t('nativeMixed')}</option>}{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
   </div>;

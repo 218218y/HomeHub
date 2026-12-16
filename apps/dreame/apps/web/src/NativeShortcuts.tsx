@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Type } from 'lucide-react';
 import type { Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt } from '../../../packages/api-contracts';
 import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeNativeTrialConsent } from '../../../packages/api-contracts/decode';
@@ -229,12 +229,13 @@ export function NativeShortcuts({ device, map, csrf, canStart, run, t }: {
 function StageCard({ stage, stageIndex, map, t }: {
   stage: NativeShortcutTask[]; stageIndex: number; map?: MapData; t: (key: TextKey) => string;
 }) {
+  const headingId = useId();
   const roomIds = stage.map(task => task.roomId);
   const stageModes = [...new Set(stage.map(task => task.mode))].map(mode => t(mode));
-  return <article className="native-plan-stage-card">
+  return <article className="native-plan-stage-card" aria-labelledby={headingId}>
     <div className="native-plan-stage-card-header">
       <div>
-        <h4>{t('nativeStage')} {stageIndex + 1}</h4>
+        <h4 id={headingId}>{t('nativeStage')} {stageIndex + 1}</h4>
         <small>{stage.length} · {t('nativeSelectedRooms')}{stageModes.length ? ` · ${stageModes.join(' / ')}` : ''}</small>
       </div>
       <span className="native-stage-number">{stageIndex + 1}</span>
@@ -257,7 +258,7 @@ function StageMiniMap({ map, roomIds, t }: { map?: MapData; roomIds: number[]; t
       <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="native-plan-map-floor" rx="18" ry="18"/>
       {map.shapes.map(shape => {
         const selected = shape.id > 0 && picked.has(shape.id);
-        return <path key={shape.id || `shape-${shape.d}`} d={shape.d} className={selected ? 'native-plan-map-room selected' : 'native-plan-map-room'} />;
+        return <path key={shape.id || `shape-${shape.d}`} d={shape.d} data-native-room-shape={shape.id} data-selected={selected || undefined} className={selected ? 'native-plan-map-room selected' : 'native-plan-map-room'} />;
       })}
       {map.rooms.filter(room => picked.has(room.id)).map(room => <g key={room.id} transform={`translate(${room.center[0]} ${room.center[1]})`}>
         <circle r="16" className="native-plan-map-badge"/>

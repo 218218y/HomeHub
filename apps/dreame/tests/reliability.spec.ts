@@ -64,14 +64,35 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
   const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
   await dialog.getByRole('button', { name: 'TRY' }).click();
-  await expect(dialog.locator('.native-shortcut-stages')).toContainText('Vacuum · ×1');
-  await expect(dialog.locator('.native-shortcut-stages')).toContainText('Mop · ×2');
+  // The redesigned preview uses stage articles, room cards and individual
+  // setting chips. Verify their association, not a concatenated text string.
+  const firstStage = dialog.getByRole('article', { name: 'Stage 1', exact: true });
+  const secondStage = dialog.getByRole('article', { name: 'Stage 2', exact: true });
+  await expect(dialog.getByRole('article')).toHaveCount(2);
+  const vacuumRoom = firstStage.locator('.native-plan-room-card');
+  const mopRoom = secondStage.locator('.native-plan-room-card');
+  await expect(vacuumRoom.getByText('Living room', { exact: true })).toBeVisible();
+  await expect(vacuumRoom.getByText('Vacuum', { exact: true })).toBeVisible();
+  await expect(vacuumRoom.getByText('×1', { exact: true })).toBeVisible();
+  await expect(vacuumRoom.getByText('Standard', { exact: true })).toBeVisible();
+  await expect(mopRoom.getByText('Kitchen', { exact: true })).toBeVisible();
+  await expect(mopRoom.getByText('Mop', { exact: true })).toBeVisible();
+  await expect(mopRoom.getByText('×2', { exact: true })).toBeVisible();
+  await expect(mopRoom.getByText('Mop wetness 32', { exact: true })).toBeVisible();
+  await expect(mopRoom.getByText('Intensive & slow', { exact: true })).toBeVisible();
+  await expect(firstStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
+  await expect(firstStage.locator('[data-native-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
+  await expect(secondStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
+  await expect(secondStage.locator('[data-native-room-shape="2"]')).toHaveAttribute('data-selected', 'true');
   await expect(dialog.getByRole('button', { name: 'Start supervised trial' })).toHaveCount(0);
   detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' }, trialStart: true,
     tasks: [[{ ...detail.tasks![0][0], roomId: 3 }]], revision: 'b'.repeat(64) };
   await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
   await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
-  await expect(dialog.locator('.native-shortcut-stages')).toContainText('Dining room');
+  await expect(secondStage).toHaveCount(0);
+  await expect(firstStage.locator('.native-plan-room-card').getByText('Dining room', { exact: true })).toBeVisible();
+  await expect(firstStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
+  await expect(firstStage.locator('[data-native-room-shape="3"]')).toHaveAttribute('data-selected', 'true');
   const start = dialog.getByRole('button', { name: 'Start supervised trial' });
   await expect(start).toBeEnabled();
   conflictingDetail = true;
@@ -137,7 +158,15 @@ test('native shortcut studio creates and edits ordered room stages only after ex
   await first.getByRole('button', { name: 'Kitchen', exact: true }).click();
   await expect(first.getByLabel('Cleaning mode', { exact: true })).toHaveCount(1);
   await first.getByRole('button', { name: 'Living room', exact: true }).click();
-  await first.getByLabel('Suction power', { exact: true }).selectOption('strong');
+  // Collapsed room fields are still in the DOM. Each field must have exactly
+  // one name, and bulk settings must not share the per-room accessible name.
+  for (const field of ['Cleaning mode', 'Passes', 'Suction power']) {
+    await expect(first.getByLabel(field, { exact: true })).toHaveCount(1);
+    for (const room of ['Kitchen', 'Living room']) {
+      await expect(first.getByLabel(`${field} · ${room}`, { exact: true })).toHaveCount(1);
+    }
+  }
+  await first.getByRole('combobox', { name: 'Suction power', exact: true }).selectOption('strong');
   await first.getByRole('button', { name: 'Duplicate stage 1' }).click();
   const second = dialog.locator('.native-editor-stage').nth(1);
   await expect(second.getByRole('button', { name: 'Kitchen', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -145,7 +174,13 @@ test('native shortcut studio creates and edits ordered room stages only after ex
   await second.getByLabel('Passes', { exact: true }).selectOption('2');
   await second.getByLabel('Mop route', { exact: true }).selectOption('slow');
   await second.getByText('Individual room settings & order', { exact: false }).click();
-  await second.getByLabel('Passes · Living room', { exact: true }).selectOption('3');
+  for (const field of ['Cleaning mode', 'Passes', 'Mop wetness', 'Mop route']) {
+    await expect(second.getByLabel(field, { exact: true })).toHaveCount(1);
+    for (const room of ['Kitchen', 'Living room']) {
+      await expect(second.getByRole('combobox', { name: `${field} · ${room}`, exact: true })).toHaveCount(1);
+    }
+  }
+  await second.getByRole('combobox', { name: 'Passes · Living room', exact: true }).selectOption('3');
   await expect(second.getByLabel('Passes', { exact: true })).toHaveValue('');
   expect(writes).toEqual([]);
   await dialog.getByRole('button', { name: 'Save to robot' }).click();
