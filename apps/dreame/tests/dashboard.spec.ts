@@ -1485,3 +1485,26 @@ test('a refusal from the HomeHub gateway says why the action is unavailable', as
   await page.getByRole('button', { name: 'התחל ניקיון' }).click();
   await expect(page.locator('.dreame-notices .operation-toast')).toContainText('החשבון מוגדר לצפייה בלבד.');
 });
+
+test('a view-only account sees the robot with its controls disabled and sends nothing', async ({ page }) => {
+  const device = { id: 'viewed-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  const writes: string[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.url()); });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: [device], snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked' },
+  } }));
+  // The gateway adds this mark to every mounted page.
+  await page.route(url => url.pathname === '/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('</head>', '<meta name="homehub-gateway-role" content="view"></head>');
+    await route.fulfill({ response, body });
+  });
+  await page.goto('/');
+  await expect(page.getByText('החשבון מוגדר לצפייה בלבד.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
+  expect(writes).toEqual([]);
+});
