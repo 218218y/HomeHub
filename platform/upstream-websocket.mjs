@@ -1,6 +1,15 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:stream').Duplex} socket
+ * @param {Buffer} head
+ * @param {string} destination
+ * @param {import('node:http').OutgoingHttpHeaders} headersForUpstream
+ * @param {(status: 400 | 502) => void} fail
+ */
 export function relayWebSocket(req, socket, head, destination, headersForUpstream, fail) {
   const key = req.headers['sec-websocket-key'];
   if (req.headers.upgrade?.toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' ||

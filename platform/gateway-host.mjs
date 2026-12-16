@@ -1,11 +1,30 @@
+// @ts-check
 import { gatewayTrustBoundary } from './gateway-network.mts';
 
+/**
+ * @typedef {NonNullable<Parameters<typeof gatewayTrustBoundary>[0]> & { tlsSource?: string | undefined, cloudOrigin?: string | null | undefined, port?: number }} HostSettings
+ * @typedef {{ options: import('node:tls').SecureContextOptions, expiresAt: string }} HostTls
+ */
+
+/**
+ * @template {HostSettings} Settings
+ * @param {(requested: (enabled: boolean) => void) => Promise<Settings | null>} loadSettings
+ * @param {(settings: Settings) => Promise<HostTls>} loadTls
+ * @param {(settings: Settings, options: HostTls['options']) => Promise<import('node:https').Server>} listen
+ * @param {() => void} revoke
+ * @param {(event: string) => void} report
+ */
 export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
+  /** @type {Settings | null | undefined} */
   let settings;
   let requested = false;
+  /** @type {import('node:https').Server | null | undefined} */
   let server;
+  /** @type {string | null} */
   let error = null;
+  /** @type {string | null} */
   let expires = null;
+  /** @type {string | null} */
   let certificateSource = null;
   let checking = false;
   let stopped = false;
@@ -37,11 +56,11 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
       settings = config;
       if (!config) { expires = null; certificateSource = null; }
       else {
-        const tls = await loadTls(settings);
+        const tls = await loadTls(config);
         if (stopped) return;
         if (server?.listening) server.setSecureContext(tls.options);
         else {
-          const opened = await listen(settings, tls.options);
+          const opened = await listen(config, tls.options);
           server = opened;
           if (stopped) { close(); return; }
           opened.on('error', () => {
@@ -54,7 +73,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
           report('ready');
         }
         expires = tls.expiresAt;
-        certificateSource = settings.tlsSource ?? 'local';
+        certificateSource = config.tlsSource ?? 'local';
       }
       error = null;
       failures = 0;
