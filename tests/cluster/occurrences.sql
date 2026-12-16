@@ -28,6 +28,17 @@ begin
     perform test.check(homehub_private.definition_once_instant('2026-12-07T01:30:00-03:30') = '2026-12-07T05:00:00Z'::timestamptz,
         'negative offset retains minute precision');
 
+    -- 26 March 2027: clocks move from 02:00 to 03:00.
+    perform test.check(homehub_private.israel_range_end('2027-03-26','01:30','02:30') = '2027-03-26T00:00:00Z'::timestamptz,
+        'an end inside the gap moves to the first minute after it');
+    perform test.check(homehub_private.israel_range_end('2027-03-25','23:00','02:15') = '2027-03-26T00:00:00Z'::timestamptz,
+        'an overnight end inside the gap moves to the first minute after it');
+    perform test.check(homehub_private.israel_range_end('2027-03-26','01:30','04:30') = '2027-03-26T01:30:00Z'::timestamptz,
+        'an end after the gap keeps its own time');
+    perform test.check(homehub_private.israel_range_end('2027-03-26','02:30','04:30') is null,
+        'a start inside the gap takes its end with it');
+    perform test.check(homehub_private.israel_range_end('2027-03-26','02:30','01:00') is null,
+        'a start inside the gap takes its overnight end with it');
     insert into auth.users(id) values (actor);
     insert into homehub_private.homes(id) values (h);
     insert into homehub_private.principals(home_id,user_id,role) values (h,actor,'owner');

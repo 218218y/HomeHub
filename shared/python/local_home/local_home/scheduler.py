@@ -1,4 +1,5 @@
 import asyncio
+from collections import namedtuple
 from copy import deepcopy
 from itertools import combinations
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,9 @@ START_GRACE = 12
 RETRY_WINDOW = 55
 HISTORY_WINDOW = 86400
 
+# `deferred` marks a range shutdown that was moved out of a clock-change gap.
+Event = namedtuple("Event", "stamp action edge deferred")
+
 
 def wall_time(value):
     if value.tzinfo is not None:
@@ -25,6 +29,29 @@ def wall_time(value):
 
 def event_time(value):
     return value.timestamp() if value.tzinfo is not None else wall_time(value)
+
+
+def edge_time(item, edge, local):
+    """Return the instant of a recurring edge and whether it left a clock-change gap.
+
+    A start that does not exist is skipped together with its end, which would
+    otherwise switch off something this range never switched on. An end that does
+    not exist moves to the first minute after the gap: a range that started must
+    never lose its shutdown.
+    """
+    if edge != "end":
+        return wall_time(local), False
+    opened = local.date() - timedelta(days=item["end"] < item["time"])
+    if wall_time(datetime.fromisoformat(f"{opened}T{item['time'][:5]}")) is None:
+        return None, False
+    stamp = wall_time(local)
+    if stamp is not None:
+        return stamp, False
+    for minutes in range(1, 24 * 60):
+        stamp = wall_time(local + timedelta(minutes=minutes))
+        if stamp is not None:
+            return stamp, True
+    return None, False
 
 
 def occurrence_pattern(item):
@@ -66,7 +93,7 @@ def overlapping(a, b, actions_conflict):
     return False
 
 
-def next_occurrence(item, after):
+def next_event(item, after):
     if not item["enabled"]:
         return None
     if item["paused_until"]:
@@ -80,12 +107,19 @@ def next_occurrence(item, after):
         for weeks in range(1 if exact else 3):
             local = datetime.fromisoformat(f"{candidate + timedelta(weeks=weeks)}T{clock}")
             if exact:
-                local = datetime.fromisoformat(item["at"])
-            stamp = event_time(local)
+                stamp, deferred = event_time(datetime.fromisoformat(item["at"])), False
+            else:
+                stamp, deferred = edge_time(item, edge, local)
             if stamp is not None and stamp > after:
-                choices.append((stamp, action, edge))
+                choices.append(Event(stamp, action, edge, deferred))
                 break
-    return min(choices, key=lambda choice: choice[0], default=None)
+    # A deferred end can land on the same rule's next start; the start wins.
+    return min(choices, key=lambda choice: (choice.stamp, choice.edge != "start"), default=None)
+
+
+def next_occurrence(item, after):
+    event = next_event(item, after)
+    return event[:3] if event else None
 
 
 def next_run(item, after):
@@ -123,17 +157,16 @@ class Scheduler:
             self.failure = error
 
     def occurrences(self, item, now):
-        cursor = item["cursor"]
-        run = next_run(item, cursor)
-        while run is not None and run[0] <= now:
-            yield run
-            cursor = run[0]
+        event = next_event(item, item["cursor"])
+        while event is not None and event.stamp <= now:
+            yield event
             # Retain the first missed occurrence, then process at most the
             # last day of recurring occurrences after a long outage.
-            run = next_run(item, max(cursor, now - HISTORY_WINDOW))
+            event = next_event(item, max(event.stamp, now - HISTORY_WINDOW))
 
     def tick(self, now):
         due = {}
+        deferred = set()
         changed = False
         latest = {}
         sampled_at = monotonic()
@@ -141,7 +174,7 @@ class Scheduler:
             for identity, item in self.store.all("schedules").items():
                 skip = item.get("skip")
                 cursor = item["cursor"]
-                for stamp, action in self.occurrences(item, now):
+                for stamp, action, _edge, moved in self.occurrences(item, now):
                     cursor = stamp
                     if skip == stamp:
                         status = "skipped"
@@ -161,6 +194,8 @@ class Scheduler:
                                    "device": device, "time": stamp, "status": status, "action": action}
                         self.store.record(receipt_id, receipt)
                         if status == "sending":
+                            if moved:
+                                deferred.add(receipt_id)
                             # Resolve and freeze the action at claim time, inside the
                             # same transaction as its receipt and schedule cursor.
                             # Profile edits apply to the next claimed occurrence.
@@ -176,13 +211,13 @@ class Scheduler:
             stamp = max(receipt["time"] for receipt, _, _ in commands)
             generation = self.controller.generations.get(device, 0)
             deadline = sampled_at + max(0.0, stamp + RETRY_WINDOW - now)
-            task = asyncio.create_task(self.execute(device, stamp, generation, commands, deadline))
+            task = asyncio.create_task(self.execute(device, stamp, generation, commands, deadline, deferred))
             self.active.add(task)
             task.add_done_callback(self.finished)
         if changed:
             self.controller.changed()
 
-    async def execute(self, device, stamp, generation, commands, deadline):
+    async def execute(self, device, stamp, generation, commands, deadline, deferred=frozenset()):
         def eligible(receipt, revision):
             current = self.store.get("schedules", receipt["schedule"])
             now = time()
@@ -194,13 +229,21 @@ class Scheduler:
             return (self.latest.get(device) != stamp or self.controller.generations.get(device, 0) != generation
                     or self.controller.last_override.get(device, 0) > stamp)
 
+        def yields(receipt, action):
+            # A shutdown moved out of a clock gap gives way to a rule that the
+            # user actually placed in that minute, for as long as that rule stands.
+            return receipt["id"] in deferred and action is not None and any(
+                other["id"] not in deferred and other["time"] // 60 == receipt["time"] // 60
+                and eligible(other, revision) and fields is not None and self.actions_conflict(action, fields)
+                for other, revision, fields in commands)
+
         def select():
             selected = []
             for receipt, revision, action in commands:
                 identity = receipt["id"]
                 if not eligible(receipt, revision):
                     results.setdefault(identity, "canceled")
-                elif superseded() or receipt["time"] < stamp:
+                elif superseded() or receipt["time"] < stamp or yields(receipt, action):
                     results[identity] = "superseded"
                 elif action is None:
                     results[identity] = "unsupported"
