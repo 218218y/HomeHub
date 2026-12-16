@@ -36,9 +36,9 @@ export function backgroundConnectionRecovery({ now = Date.now, capacity = 256 } 
 // Locate is advisory, not a foreground stream. A request inside the cooldown
 // reports a deferred outcome and never opens a worker. Reserve under the
 // physical camera lease so concurrent tabs/lenses cannot both pass the gate.
-export function addressLookupGate({ now = Date.now, interval = 60000, capacity = 256 } = {}) {
+export function addressLookupGate({ now = () => performance.now(), interval = 60000, capacity = 256 } = {}) {
   const attempts = new Map();
-  const remaining = group => Math.max(0, (attempts.get(group) ?? -Infinity) - now());
+  const remaining = group => Math.max(0, Math.ceil((attempts.get(group) ?? -Infinity) - now()));
   return {
     remaining,
     reserve(group) {

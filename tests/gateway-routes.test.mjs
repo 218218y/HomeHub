@@ -261,7 +261,7 @@ test('the Dreame engine declares only routes with a remote decision', async () =
 // known here, so adding an action or a path fails until it gets a decision.
 test('the camera service matches only paths with a remote decision', async () => {
   const paths = new Set(declared('camera').map(entry => entry.split(' ')[1]));
-  const service = await source('apps/camera/device-service.mjs');
+  const service = await source('apps/camera/device-service.mjs') + await source('apps/camera/device-recording-routes.mjs');
   const actions = /devices\\\/\(\[a-f0-9\]\{24\}\)\\\/\(([a-z|-]+)\)/.exec(service);
   const recording = /live-recordings\\\/\(\?:download\\\/\(\[a-f0-9-\]\{36\}\)\|\(\[a-f0-9\]\{24\}\)\\\/\(([a-z|-]+)\)\)/.exec(service);
   assert.ok(actions && recording, 'camera device matchers changed shape');
