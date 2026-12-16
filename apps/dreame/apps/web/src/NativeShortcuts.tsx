@@ -139,7 +139,7 @@ export function NativeShortcuts({ device, map, canStart, run, t }: {
             <ul>{stage.map(task => {
               const room = mapMatches ? map?.rooms.find(room => room.id === task.roomId) : undefined;
               const options = [t(task.mode), `×${task.passes}`,
-                task.mode === 'sweep' && `${t('suction')} · ${t(task.suction)}`,
+                task.mode !== 'mop' && `${t('suction')} · ${t(task.suction)}`,
                 task.wetness != null && `${t('wetness')} · ${task.wetness}`, task.route && t(task.route)].filter(Boolean);
               return <li key={task.roomId}>
                 <strong dir="auto">{room ? localizedRoom(room, false, t) : `#${task.roomId}`}</strong>

@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, time::Duration};
 use uuid::Uuid;
 
+mod room_task;
+use room_task::{Task, tasks};
+
 #[cfg(test)]
 mod rename_qualification;
 #[cfg(test)]
@@ -191,78 +194,6 @@ fn floor_binding(raw: &Value, shortcut_id: u32) -> Option<i64> {
     entry["mapId"].as_i64().filter(|&id| id > 0)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Task {
-    room_id: u32,
-    mode: &'static str,
-    passes: u8,
-    suction: &'static str,
-    wetness: Option<u8>,
-    route: Option<&'static str>,
-}
-
-fn tasks(raw: &Value) -> Option<Vec<Vec<Task>>> {
-    let stages = raw
-        .as_array()
-        .filter(|stages| (1..=16).contains(&stages.len()))?;
-    stages
-        .iter()
-        .map(|stage| {
-            let rooms = stage
-                .as_array()
-                .filter(|rooms| (1..=63).contains(&rooms.len()))?;
-            let mut unique = HashSet::new();
-            rooms
-                .iter()
-                .map(|row| {
-                    // Observed six-field room format on the qualified decoder model.
-                    // Special scopes, other tuple layouts and unknown settings stay read-only.
-                    let [room, suction, humidity, passes, mode, packed] =
-                        row.as_array()?.as_slice()
-                    else {
-                        return None;
-                    };
-                    let room_id = u32::try_from(room.as_i64()?)
-                        .ok()
-                        .filter(|id| (1..=63).contains(id) && unique.insert(*id))?;
-                    let suction = ["quiet", "standard", "strong", "turbo"]
-                        .get(usize::try_from(suction.as_i64()?).ok()?)?;
-                    let passes = u8::try_from(passes.as_i64()?)
-                        .ok()
-                        .filter(|passes| (1..=3).contains(passes))?;
-                    let (mode, wetness, route) = match mode.as_i64()? {
-                        0 => ("sweep", None, None),
-                        1 => {
-                            let pack = packed.as_i64()?;
-                            // A zero high byte selects the new layout. Numeric wetness
-                            // is carried separately when the middle nibble is zero.
-                            if !(1..=4).contains(&pack) {
-                                return None;
-                            }
-                            let route =
-                                ["standard", "intensive", "slow", "quick"][(pack - 1) as usize];
-                            let wetness = u8::try_from(humidity.as_i64()?)
-                                .ok()
-                                .filter(|wetness| (1..=32).contains(wetness))?;
-                            ("mop", Some(wetness), Some(route))
-                        }
-                        _ => return None,
-                    };
-                    Some(Task {
-                        room_id,
-                        mode,
-                        passes,
-                        suction,
-                        wetness,
-                        route,
-                    })
-                })
-                .collect()
-        })
-        .collect()
-}
-
 fn known_model(robot: &Robot) -> bool {
     let device = &robot.cloud_link().device;
     device.model == MODEL && device.firmware == FIRMWARE
@@ -309,8 +240,8 @@ fn detail_view(
             .as_bytes(),
     );
     let tasks = known_model(robot).then(|| tasks(raw)).flatten();
-    let trial_start =
-        (26..=128).contains(&id) && map_id.is_some() && tasks.is_some() && trial_allowed;
+    let trial_start = (26..=128).contains(&id) && map_id.is_some() && trial_allowed
+        && tasks.as_ref().is_some_and(|stages| stages.iter().flatten().all(|task| task.trial_supported));
     Detail {
         shortcut,
         map_id,
@@ -446,6 +377,10 @@ pub(crate) async fn prepare_start(
         .tasks
         .ok_or_else(|| anyhow::anyhow!("unsupported shortcut tasks"))?;
     anyhow::ensure!(
+        steps.iter().flatten().all(|task| task.trial_supported),
+        "shortcut tasks are not qualified for trial start"
+    );
+    anyhow::ensure!(
         steps.iter().flatten().all(|task| map
             .rooms
             .get(&task.room_id)
@@ -539,15 +474,13 @@ mod tests {
             decoded[0].iter().map(|row| row.room_id).collect::<Vec<_>>(),
             [3, 2]
         );
-        assert_eq!((decoded[0][0].mode, decoded[0][0].passes), ("sweep", 1));
         assert_eq!(
-            (
-                decoded[1][0].mode,
-                decoded[1][0].passes,
-                decoded[1][0].wetness,
-                decoded[1][0].route
-            ),
-            ("mop", 2, Some(32), Some("slow"))
+            serde_json::to_value(&decoded[0][0]).unwrap(),
+            json!({"roomId":3,"mode":"sweep","passes":1,"suction":"standard","wetness":null,"route":null})
+        );
+        assert_eq!(
+            serde_json::to_value(&decoded[1][0]).unwrap(),
+            json!({"roomId":4,"mode":"mop","passes":2,"suction":"standard","wetness":32,"route":"slow"})
         );
         assert!(tasks(&json!([[[-2, 1, 3, 1, 0, 33]]])).is_none());
         assert!(tasks(&json!([[[4, 1, 32, 2, 1, 32]]])).is_none());

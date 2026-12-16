@@ -62,7 +62,7 @@ export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape(
 }), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
 const nativeTask = shape({
   roomId: checked(positiveInteger, id => id <= 63),
-  mode: choice('sweep', 'mop'), passes: checked(positiveInteger, n => n <= 3),
+  mode: choice('sweep', 'mop', 'both', 'sweepThenMop'), passes: checked(positiveInteger, n => n <= 3),
   suction: choice('quiet', 'standard', 'strong', 'turbo'),
   wetness: nullable(checked(positiveInteger, n => n <= 32)),
   route: nullable(choice('standard', 'intensive', 'slow', 'quick')),

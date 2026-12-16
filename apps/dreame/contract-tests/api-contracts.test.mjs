@@ -448,6 +448,17 @@ test('native shortcut admission requires matching fresh catalogue and detail obs
   }
 });
 
+test('native shortcut detail preserves the two combined room modes and their settings', () => {
+  const tasks = [
+    [{ roomId: 6, mode: 'both', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }],
+    [{ roomId: 1, mode: 'sweepThenMop', passes: 1, suction: 'standard', wetness: 16, route: 'standard' }],
+  ];
+  const detail = { shortcut: { id: 34, name: 'Rooms', activity: 'idle' }, mapId: '5',
+    revision: 'a'.repeat(64), trialStart: false, tasks };
+  assert.deepEqual(d.decodeNativeShortcut(detail), detail);
+  assert.throws(() => d.decodeNativeShortcut({ ...detail, tasks: [[{ ...tasks[0][0], wetness: 33 }]] }));
+});
+
 
 test('schedule room settings are optional and must match the room IDs in order', () => {
   const first = { room: 2, passes: 1, suction: 1, mode: 2, wetness: 16 };

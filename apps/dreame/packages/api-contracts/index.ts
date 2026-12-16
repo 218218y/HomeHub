@@ -33,7 +33,7 @@ export type Coverage = { sweep: string; mop: string };
 export type NativeShortcut = { id: number; name: string; activity: 'idle' | 'running' | 'unknown' };
 export type NativeShortcutList = { status: 'online' | 'unsupported'; shortcuts: NativeShortcut[]; startBlocked?: boolean };
 export type NativeShortcutTask = {
-  roomId: number; mode: 'sweep' | 'mop'; passes: number;
+  roomId: number; mode: Mode; passes: number;
   suction: 'quiet' | 'standard' | 'strong' | 'turbo';
   wetness: number | null; route: 'standard' | 'intensive' | 'slow' | 'quick' | null;
 };

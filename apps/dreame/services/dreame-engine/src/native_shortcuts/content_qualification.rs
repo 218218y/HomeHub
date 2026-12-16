@@ -1,3 +1,4 @@
+use super::room_task::encode_room_stages;
 use super::*;
 use crate::{account, commands, lock_data_store};
 use anyhow::{Context, ensure};
@@ -14,6 +15,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 enum Change {
     Create,
     Edit,
+    ProbeRoomSettings,
+    RestoreRoomSettings,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -27,24 +30,41 @@ struct Intent {
     bindings: Value,
 }
 
-fn room_tasks(change: Change) -> Value {
-    // Both tuples were read from HH-RESEARCH after explicit app saves.
-    match change {
+fn room_tasks(change: Change) -> anyhow::Result<Value> {
+    Ok(match change {
         Change::Create => json!([[[6, 1, 3, 1, 0, 33]]]),
-        Change::Edit => json!([[[1, 1, 3, 1, 0, 33]], [[6, 1, 3, 1, 0, 33]]]),
-    }
+        Change::Edit | Change::RestoreRoomSettings => {
+            json!([[[1, 1, 3, 1, 0, 33]], [[6, 1, 3, 1, 0, 33]]])
+        }
+        Change::ProbeRoomSettings => {
+            let stages: Vec<Vec<Task>> = serde_json::from_value(json!([
+                [
+                    {"roomId":6,"mode":"sweep","passes":3,"suction":"quiet"},
+                    {"roomId":1,"mode":"sweep","passes":2,"suction":"strong"}
+                ],
+                [
+                    {"roomId":1,"mode":"mop","passes":2,"suction":"standard","wetness":1,"route":"intensive"},
+                    {"roomId":6,"mode":"mop","passes":1,"suction":"standard","wetness":32,"route":"slow"}
+                ],
+                [{"roomId":6,"mode":"both","passes":2,"suction":"turbo","wetness":22}],
+                [{"roomId":1,"mode":"sweepThenMop","passes":1,"suction":"standard","wetness":16}]
+            ]))?;
+            encode_room_stages(&stages)?
+        }
+    })
 }
 
 impl Intent {
-    fn params(&self) -> Value {
+    fn params(&self) -> anyhow::Result<Value> {
+        let creating = matches!(self.change, Change::Create);
         let mut params = json!({
-            "id": self.id, "mapId": self.map_id, "tasks": room_tasks(self.change),
-            "type": match self.change { Change::Create => 1, Change::Edit => 2 },
+            "id": self.id, "mapId": self.map_id, "tasks": room_tasks(self.change)?,
+            "type": if creating { 1 } else { 2 },
         });
-        if matches!(self.change, Change::Create) {
+        if creating {
             params["name"] = json!(STANDARD.encode(DISPOSABLE));
         }
-        params
+        Ok(params)
     }
 
     fn matches(&self, after: ShortcutObservation) -> anyhow::Result<bool> {
@@ -54,7 +74,7 @@ impl Intent {
                 row.id == self.id && row.name == DISPOSABLE && row.activity == Activity::Idle
             })
             || floor_binding(&after.binding, self.id) != Some(self.map_id)
-            || after.detail != room_tasks(self.change)
+            || after.detail != room_tasks(self.change)?
         {
             return Ok(false);
         }
@@ -64,7 +84,7 @@ impl Intent {
                 let bindings = without_row(after.binding, self.id)?;
                 (catalogue, bindings)
             }
-            Change::Edit => (after.catalogue, after.binding),
+            _ => (after.catalogue, after.binding),
         };
         Ok(catalogue == self.catalogue && bindings == self.bindings)
     }
@@ -105,7 +125,7 @@ async fn plan(
                 .iter()
                 .any(|row| row.id == 33 && row.name == TEMPLATE)
             && entries.iter().all(|row| row.activity == Activity::Idle)
-            && template.detail == room_tasks(Change::Create),
+            && template.detail == room_tasks(Change::Create)?,
         "the template is missing, changed or busy"
     );
     let map_id = floor_binding(&template.binding, 33).context("template has no map binding")?;
@@ -117,8 +137,14 @@ async fn plan(
         "a recorded test room is unavailable"
     );
     let mut disposable = entries.iter().filter(|row| row.name == DISPOSABLE);
-    let (id, current) = match change {
-        Change::Create => {
+    let predecessor = match change {
+        Change::Create => None,
+        Change::Edit => Some(Change::Create),
+        Change::ProbeRoomSettings => Some(Change::Edit),
+        Change::RestoreRoomSettings => Some(Change::ProbeRoomSettings),
+    };
+    let (id, current) = match predecessor {
+        None => {
             ensure!(
                 disposable.next().is_none(),
                 "the code test shortcut already exists"
@@ -135,7 +161,7 @@ async fn plan(
             );
             (id, template)
         }
-        Change::Edit => {
+        Some(predecessor) => {
             let id = disposable
                 .next()
                 .context("the code test shortcut does not exist")?
@@ -148,7 +174,7 @@ async fn plan(
             ensure!(
                 target.catalogue == template.catalogue
                     && target.binding == template.binding
-                    && target.detail == room_tasks(Change::Create)
+                    && target.detail == room_tasks(predecessor)?
                     && floor_binding(&target.binding, id) == Some(map_id),
                 "the code test shortcut changed"
             );
@@ -172,6 +198,8 @@ async fn hardware_research_content() -> anyhow::Result<()> {
     let change = match operation.as_str() {
         "create-disposable" => Some(Change::Create),
         "edit-disposable" => Some(Change::Edit),
+        "probe-room-settings" => Some(Change::ProbeRoomSettings),
+        "restore-room-settings" => Some(Change::RestoreRoomSettings),
         "reconcile-only" => None,
         _ => anyhow::bail!("select a disposable content experiment"),
     };
@@ -214,12 +242,10 @@ async fn hardware_research_content() -> anyhow::Result<()> {
                 .is_ok_and(|result| result.is_ok_and(|ready| ready)),
             "the device is not confirmed ready"
         );
+        let params = intent.params()?;
         persist(&path, &intent)?;
-        let reply = tokio::time::timeout(
-            TIMEOUT,
-            shortcut_action(&robot, "EDIT_COMMAND", intent.params()),
-        )
-        .await;
+        let reply =
+            tokio::time::timeout(TIMEOUT, shortcut_action(&robot, "EDIT_COMMAND", params)).await;
         let accepted = reply.is_ok_and(|result| {
             result.is_ok_and(|reply| rename_qualification::acknowledged(&reply))
         });
@@ -275,16 +301,35 @@ fn official_create_and_edit_payloads_and_id_selection() {
         bindings: empty(),
     };
     assert_eq!(
-        intent.params(),
+        intent.params().unwrap(),
         json!({"id":34,"mapId":5,"type":1,
         "name":STANDARD.encode(DISPOSABLE),"tasks":[[[6,1,3,1,0,33]]]})
     );
     intent.change = Change::Edit;
     assert_eq!(
-        intent.params(),
+        intent.params().unwrap(),
         json!({"id":34,"mapId":5,"type":2,
         "tasks":[[[1,1,3,1,0,33]],[[6,1,3,1,0,33]]]})
     );
     let catalogue = json!([{"id":34,"name":STANDARD.encode("other")},{"id":32,"name":STANDARD.encode(TEMPLATE)}]);
     assert_eq!(select_id(&summaries(&catalogue).unwrap()).unwrap(), 33);
+}
+
+#[test]
+fn room_settings_probe_matches_the_manual_editor_rows() {
+    let raw = room_tasks(Change::ProbeRoomSettings).unwrap();
+    assert_eq!(
+        raw,
+        json!([
+            [[6, 0, 3, 3, 0, 33], [1, 2, 3, 2, 0, 33]],
+            [[1, 1, 1, 2, 1, 2], [6, 1, 32, 1, 1, 3]],
+            [[6, 3, 22, 2, 2, 1]],
+            [[1, 1, 16, 1, 3, 1]]
+        ])
+    );
+    assert_eq!(encode_room_stages(&tasks(&raw).unwrap()).unwrap(), raw);
+    assert_eq!(
+        room_tasks(Change::RestoreRoomSettings).unwrap(),
+        room_tasks(Change::Edit).unwrap()
+    );
 }
