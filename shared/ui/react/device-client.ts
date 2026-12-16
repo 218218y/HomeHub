@@ -78,7 +78,7 @@ export async function establishPageRole() {
   if (pageRole() !== 'unknown') return;
   try {
     const response = await fetch('/api/v1/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-    const value: unknown = await response.json();
+    const value = await boundedJson(response, 64 * 1024);
     if (response.ok && object(value) && accountRole(value.role)) reportedRole = value.role;
   } catch { /* The role stays unknown and the page stays read-only. */ }
 }
@@ -110,24 +110,24 @@ export class RequestError extends Error {
 }
 export const refusedRequest = (error: unknown) => error instanceof RequestError && error.notSent;
 
-// The statuses HomeHub services and the gateway use for a request they turn away
-// before acting on it. The status alone proves nothing: a content filter or a proxy
-// can answer 4xx after the request reached the house, so the body must also be one
-// of ours, a service's `detail` or the gateway's `error`.
+// Neither a status nor the shape of a body proves that nothing was sent: a content
+// filter or a proxy can answer 4xx, in JSON, after the request reached the house. A
+// service or the gateway says so itself, on the refusals it makes before acting. A
+// gateway too old to mark them still names the two refusals it makes by policy.
 const refusalStatuses = new Set([400, 401, 403, 404, 405, 409, 413, 415, 422, 429]);
-function provesRefusal(status: number, value: unknown) {
-  return refusalStatuses.has(status) && object(value) &&
-    (str(value.detail) || Array.isArray(value.detail) || str(value.error));
+function provesRefusal(response: Response, value: unknown) {
+  if (!refusalStatuses.has(response.status)) return false;
+  return response.headers.get('x-homehub-dispatch') === 'none' || gatewayRefusal(response.status, value) !== undefined;
 }
 
 const replyLimit = 16 * 1024 * 1024;
 
-// `null` for a body that is absent or not JSON; a body over the limit is abandoned.
+// `null` for a body that is absent, not UTF-8 or not JSON; a body over the limit is abandoned.
 export async function boundedJson(response: Response, limit = replyLimit): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) return null;
-  const decoder = new TextDecoder();
-  let text = '', size = 0;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '', size = 0, valid = true;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -136,8 +136,10 @@ export async function boundedJson(response: Response, limit = replyLimit): Promi
       await reader.cancel().catch(() => {});
       throw new Error('תשובת השירות גדולה מהצפוי.');
     }
-    text += decoder.decode(value, { stream: true });
+    // An invalid body is still read to its end, within the same limit.
+    if (valid) try { text += decoder.decode(value, { stream: true }); } catch { valid = false; }
   }
+  if (!valid) return null;
   try { return JSON.parse(text + decoder.decode()) as unknown; } catch { return null; }
 }
 
@@ -162,7 +164,7 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
     }
     const value = await boundedJson(response);
     if (!response.ok) {
-      const notSent = provesRefusal(response.status, value);
+      const notSent = provesRefusal(response, value);
       const refusal = gatewayRefusal(response.status, value);
       if (refusal && object(value) && value.reason === 'viewOnly') withdrawControl('view');
       if (refusal) throw new RequestError(refusal, response.status, notSent);

@@ -50,6 +50,8 @@ function responseHeaders(source, target, settings) {
     const value = source[name];
     if (typeof value === 'string') headers[name] = value;
   }
+  // An application's statement that it refused a request before acting on it.
+  if (source['x-homehub-dispatch'] === 'none') headers['x-homehub-dispatch'] = 'none';
   if (source.location) {
     const destination = new URL(source.location, target.origin);
     if (destination.origin === settings.homeOrigin) headers.location = '/';

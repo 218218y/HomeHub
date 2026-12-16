@@ -3,6 +3,7 @@ import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { clientHeader, commandPlan, commandVerified, cookieNames, decodeCard, lightingChannels, readPath, validTarget,
   type Action, type Control, type Range, type Target } from './native-shortcut-contract.mts';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
+import { boundedJson } from '../../shared/ui/react/device-client.ts';
 import { ShortcutHeading, ShortcutReading } from './shortcut-presentation.tsx';
 
 async function request(target: Target, gateway: boolean, signal: AbortSignal, action?: Action) {
@@ -26,7 +27,8 @@ async function request(target: Target, gateway: boolean, signal: AbortSignal, ac
     reply = await send();
   }
   if (!reply.ok) { await reply.body?.cancel(); throw new Error('Service unavailable'); }
-  const value: unknown = await reply.json();
+  const value = await boundedJson(reply, 1024 * 1024);
+  if (value === null) throw new Error('Invalid service reply');
   signal.throwIfAborted();
   return value;
 }

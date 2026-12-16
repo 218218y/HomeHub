@@ -55,9 +55,13 @@ class Schedule(Model):
     paused_until: datetime | None = None
 
 
+class InvalidAction(ValueError):
+    """An action turned away by validation, which runs before anything is sent."""
+
+
 def validate_action(action):
     if not action or any(key not in FIELDS or type(value) is not int or value not in FIELDS[key][1]
                          for key, value in action.items()):
-        raise ValueError("פקודת מזגן או ערך אינם נתמכים")
+        raise InvalidAction("פקודת מזגן או ערך אינם נתמכים")
     if action.get("power") == 0 and len(action) > 1:
-        raise ValueError("כיבוי מתוזמן יכול לכלול פקודת כיבוי בלבד")
+        raise InvalidAction("כיבוי מתוזמן יכול לכלול פקודת כיבוי בלבד")

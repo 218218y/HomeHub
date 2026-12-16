@@ -129,7 +129,11 @@ export async function listenGateway(settings: Settings, directory: string, acces
   const attempts = new Map<string | undefined, { count: number; until: number }>();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
-    const fail = (code: FailureCode) => send(res, code);
+    // Until a request is handed to an application, every refusal here also says
+    // that nothing was sent to one. After that, only the application may say it.
+    let forwarding = false;
+    const refusal = () => (forwarding ? {} : { 'X-HomeHub-Dispatch': 'none' });
+    const fail = (code: FailureCode) => send(res, code, undefined, undefined, refusal());
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -208,7 +212,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       const match = appPolicy(url.pathname, req.method, session.account);
       if (!match) {
         const reason = refusalReason(url.pathname, req.method, session.account);
-        return reason ? send(res, 403, 'application/json', JSON.stringify({ error: errors[403], reason })) : fail(403);
+        return reason ? send(res, 403, 'application/json', JSON.stringify({ error: errors[403], reason }), refusal()) : fail(403);
       }
       const length = Number(req.headers['content-length'] || 0);
       if (req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 0 || length > 512 * 1024 ||
@@ -220,6 +224,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (res.destroyed) return;
       if (!stillCurrent(req, session)) return fail(401);
       if (!origin) return fail(503);
+      forwarding = true;
       forwardHttp(req, res, { ...match, origin, search: url.search }, settings, session, fail);
     } catch { fail(400); }
   });

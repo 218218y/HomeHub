@@ -35,14 +35,18 @@ async function failure(t, reply) {
   return error;
 }
 
+const refused = (status, value) => ({ ...json(status, value), headers: { 'X-HomeHub-Dispatch': 'none' } });
+
 for (const [name, reply] of [
-  ['an expired gateway session', json(401, { error: 'Unauthorized' })],
-  ['a view-only account', json(403, { error: 'Forbidden', reason: 'viewOnly' })],
-  ['a local-only action', json(403, { error: 'Forbidden', reason: 'homeOnly' })],
-  ['an unknown device', json(404, { detail: 'המזגן לא נמצא' })],
-  ['a scene that changed', json(409, { detail: 'התרחיש השתנה' })],
-  ['a field validation error', json(422, { detail: [{ msg: 'Value error, bad' }] })],
-  ['a rate limit', json(429, { detail: 'יותר מדי בקשות' })],
+  ['an expired gateway session', refused(401, { error: 'Unauthorized' })],
+  ['a view-only account', refused(403, { error: 'Forbidden', reason: 'viewOnly' })],
+  ['a view-only answer from a gateway too old to mark it', json(403, { error: 'Forbidden', reason: 'viewOnly' })],
+  ['a local-only answer from a gateway too old to mark it', json(403, { error: 'Forbidden', reason: 'homeOnly' })],
+  ['an unknown device', refused(404, { detail: 'המזגן לא נמצא' })],
+  ['a scene that changed', refused(409, { detail: 'התרחיש השתנה' })],
+  ['a field validation error', refused(422, { detail: [{ msg: 'Value error, bad' }] })],
+  ['a rate limit', refused(429, { detail: 'יותר מדי בקשות' })],
+  ['a marked refusal with no body', { status: 413, body: null, headers: { 'X-HomeHub-Dispatch': 'none' } }],
 ]) test(`${name} proves the command was not sent`, async t => {
   assert.equal(refusedRequest(await failure(t, reply)), true);
 });
@@ -50,6 +54,12 @@ for (const [name, reply] of [
 for (const [name, reply] of [
   ['a content filter page', { status: 403, body: '<html>blocked</html>' }],
   ['a filter answering with its own JSON', json(418, { blocked: true })],
+  ['a filter whose JSON has an error field', json(403, { error: 'Filter blocked response' })],
+  ['a proxy whose JSON has a detail field', json(409, { detail: 'Upstream failed after forwarding' })],
+  ['an empty validation list', json(422, { detail: [null] })],
+  ['an unmarked service error', json(404, { detail: 'המזגן לא נמצא' })],
+  ['another dispatch value', { ...json(409, { detail: 'busy' }), headers: { 'X-HomeHub-Dispatch': 'sent' } }],
+  ['a marked server failure', refused(500, { detail: 'failed' })],
   ['a bodyless 403', { status: 403, body: null }],
   ['a request timeout', json(408, { detail: 'timeout' })],
   ['an unrecognised 4xx', json(499, { error: 'closed' })],
@@ -88,6 +98,21 @@ test('multi-byte text split across chunks is decoded intact', async () => {
     },
   });
   assert.deepEqual(await boundedJson(new Response(stream), 1024), { name: 'סלון' });
+});
+
+test('a reply that is not valid UTF-8 is not read as JSON', async () => {
+  // Lossy decoding would turn the bad byte into U+FFFD and hand back a plausible object.
+  const bytes = Uint8Array.of(...new TextEncoder().encode('{"state":"'), 0xff, ...new TextEncoder().encode('"}'));
+  assert.equal(await boundedJson(new Response(bytes), 1024), null);
+  assert.equal(await boundedJson(new Response(bytes.slice(0, 11)), 1024), null);
+});
+
+test('an oversized role reply does not grant controls', async t => {
+  const page = await mountedPage(t);
+  globalThis.document = { querySelector: () => null };
+  answering(t, json(200, { role: 'control', padding: 'x'.repeat(70 * 1024) }));
+  await page.establishPageRole();
+  assert.equal(page.pageRole(), 'unknown');
 });
 
 test('controls are withdrawn when the gateway says the account became view-only', async t => {

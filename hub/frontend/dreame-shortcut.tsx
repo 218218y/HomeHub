@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
+import { boundedJson } from '../../shared/ui/react/device-client.ts';
 import { ShortcutHeading, ShortcutReading } from './shortcut-presentation.tsx';
 import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, dreameCsrf, dreameIdentity,
   dreameSessionPath, dreameShortcutActions, type DreameIntent, type DreameKind } from './dreame-shortcut-contract.mts';
@@ -32,7 +33,8 @@ async function exchange(url: string, signal: AbortSignal, intent?: { body: objec
     await response.body?.cancel();
     throw response.status < 500 ? new RejectedRequest('Dreame request rejected') : new Error('Dreame unavailable');
   }
-  const payload: unknown = await response.json();
+  const payload = await boundedJson(response, 1024 * 1024);
+  if (payload === null) throw new Error('Invalid Dreame reply');
   signal.throwIfAborted();
   return payload;
 }
