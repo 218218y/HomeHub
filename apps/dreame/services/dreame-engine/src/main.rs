@@ -941,7 +941,8 @@ mod tests {
             live.snapshot["connection"] = json!("online");
             live.snapshot["workActive"] = json!(false);
         });
-        let _ = exclusion_run::arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+        let armed = exclusion_run::arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+        assert_eq!(armed.0, json!({"armed": true}));
         let internal = |path: &str, body: Option<Value>| Request::builder()
             .method(if body.is_some() { Method::POST } else { Method::GET })
             .uri(format!("/internal/dreame/{path}/{device}")).header(header::HOST, address)
@@ -1322,7 +1323,8 @@ mod tests {
         let previous = first_runtime.live.read().unwrap().epoch;
         // Reproduce the original bug via the authenticated HTTP route, not
         // only the account helper which bypasses the middleware.
-        exclusion_run::arm_coordinated(State(first_runtime.clone()), Path(first)).await.unwrap();
+        let armed = exclusion_run::arm_coordinated(State(first_runtime.clone()), Path(first)).await.unwrap();
+        assert_eq!(armed.0, json!({"armed": true}));
         let marker = dir.join("command-receipts").join("coordinated.lock");
         let original = std::fs::read(&marker).unwrap();
         let service = routes(app.clone());

@@ -746,7 +746,8 @@ mod admission_tests {
             Err(StatusCode::CONFLICT)));
         assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch - 1, 1))).await,
             Err(StatusCode::CONFLICT)));
-        crate::exclusion_run::arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+        let armed = crate::exclusion_run::arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+        assert_eq!(armed.0, json!({"armed": true}));
         assert!(matches!(execute_with_permit(&app, input(), None, Some((epoch, 1))).await,
             Err(StatusCode::CONFLICT)));
         std::fs::remove_dir_all(folder).unwrap();

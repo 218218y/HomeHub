@@ -2305,6 +2305,30 @@ pub(crate) fn expedite_verified_stop(app: &Bridge, device: Uuid) -> anyhow::Resu
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn an_unreadable_binding_fails_closed_and_is_never_rewritten() {
+        let folder = std::env::temp_dir().join(format!("dreame-binding-{}", Uuid::new_v4()));
+        let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), folder.clone());
+        let device = Uuid::new_v4();
+        app.reset(json!({"device":{"id":device}, "connection":"online"}));
+        for _ in 0..2 {
+            // Arming the already bound robot again is an idempotent success.
+            let armed = arm_coordinated(State(app.clone()), Path(device)).await.unwrap();
+            assert_eq!(armed.0, json!({"armed": true}));
+        }
+        let oversized = vec![b' '; 4097];
+        let nil = br#"{"device":"00000000-0000-0000-0000-000000000000"}"#;
+        for broken in [&b"{"[..], &nil[..], &oversized[..]] {
+            fs::write(arm_file(&folder), broken).unwrap();
+            assert!(matches!(arm_coordinated(State(app.clone()), Path(device)).await, Err(StatusCode::CONFLICT)));
+            assert!(matches!(disarm_coordinated(State(app.clone()), Path(device)).await, Err(StatusCode::CONFLICT)));
+            assert!(coordination_armed(&folder, device));
+            assert!(!coordination_bound(&folder, device));
+            assert_eq!(fs::read(arm_file(&folder)).unwrap(), broken);
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn terminal_recovery_proof_must_cover_the_exact_local_attempt() {
         let link = StageLink { run: Uuid::new_v4(), epoch: 3, stage: 1, permit: Uuid::new_v4() };
