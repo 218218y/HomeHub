@@ -49,6 +49,33 @@ pub(super) enum Hold {
     Unresolved,
 }
 
+/// Written by HomeHub when data was restored without this computer's own records.
+/// A request may have been sent that no record here describes, so the absence of
+/// a record proves nothing until a full download window has passed.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryUnknown {
+    since: u64,
+}
+const HISTORY_UNKNOWN: &str = "history-unknown.json";
+
+fn history_unknown(data: &Path, now: u64) -> anyhow::Result<bool> {
+    let directory = directory(data);
+    let bytes = match fs::read(directory.join(HISTORY_UNKNOWN)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    match serde_json::from_slice::<HistoryUnknown>(&bytes) {
+        Ok(mark) if mark.since <= now => Ok(now - mark.since < UNRESOLVED_MS),
+        // An unreadable mark, or a clock that moved back, restarts the window.
+        _ => {
+            durable_json(&directory, HISTORY_UNKNOWN, &HistoryUnknown { since: now })?;
+            Ok(true)
+        }
+    }
+}
+
 fn directory(data: &Path) -> PathBuf {
     data.join("voice-attempts")
 }
@@ -77,6 +104,21 @@ fn load(data: &Path, device: Uuid) -> io::Result<Option<Attempt>> {
 /// Whether a new install may be sent to this robot. `current` is the pack the
 /// robot reports now; only that report can settle a request that got no reply.
 pub(super) fn hold(
+    data: &Path,
+    device: Uuid,
+    current: Option<&str>,
+    now: u64,
+) -> anyhow::Result<Hold> {
+    // Settle the robot's own record first: a readback is worth keeping either way.
+    let recorded = recorded_hold(data, device, current, now)?;
+    Ok(if history_unknown(data, now)? {
+        Hold::Unresolved
+    } else {
+        recorded
+    })
+}
+
+fn recorded_hold(
     data: &Path,
     device: Uuid,
     current: Option<&str>,
@@ -300,6 +342,54 @@ mod tests {
             folder.hold(device, "EN", earlier + UNRESOLVED_MS),
             Hold::Clear
         );
+    }
+
+    #[test]
+    fn restored_data_holds_every_robot_for_a_full_window() {
+        let folder = Folder::new();
+        let device = Uuid::new_v4();
+        fs::create_dir_all(directory(&folder.0)).unwrap();
+        let mark = directory(&folder.0).join(HISTORY_UNKNOWN);
+        // The shape HomeHub writes.
+        fs::write(&mark, format!("{{\n  \"since\": {T}\n}}\n")).unwrap();
+        assert_eq!(folder.hold(device, "EN", T), Hold::Unresolved);
+        assert_eq!(
+            folder.hold(Uuid::new_v4(), "EN", T + UNRESOLVED_MS - 1),
+            Hold::Unresolved
+        );
+        assert_eq!(folder.hold(device, "EN", T + UNRESOLVED_MS), Hold::Clear);
+    }
+
+    #[test]
+    fn a_settled_record_from_a_backup_does_not_end_the_restore_hold() {
+        let folder = Folder::new();
+        let device = Uuid::new_v4();
+        let request = folder.begin(device, "HE", "EN", T - UNRESOLVED_MS);
+        settle(&folder.0, device, request, Delivery::Accepted).unwrap();
+        assert_eq!(folder.hold(device, "EN", T), Hold::Clear);
+        fs::write(
+            directory(&folder.0).join(HISTORY_UNKNOWN),
+            format!("{{\"since\":{T}}}"),
+        )
+        .unwrap();
+        assert_eq!(folder.hold(device, "EN", T), Hold::Unresolved);
+    }
+
+    #[test]
+    fn an_unreadable_restore_mark_or_a_clock_moved_back_restarts_the_window() {
+        let folder = Folder::new();
+        let device = Uuid::new_v4();
+        fs::create_dir_all(directory(&folder.0)).unwrap();
+        let mark = directory(&folder.0).join(HISTORY_UNKNOWN);
+        for stored in [String::new(), "null".into(), format!("{{\"since\":{}}}", T + 1)] {
+            fs::write(&mark, &stored).unwrap();
+            assert_eq!(folder.hold(device, "EN", T), Hold::Unresolved, "{stored}");
+            assert_eq!(
+                folder.hold(device, "EN", T + UNRESOLVED_MS),
+                Hold::Clear,
+                "{stored}"
+            );
+        }
     }
 
     #[test]
