@@ -2,7 +2,6 @@ import asyncio
 import hmac
 import msvcrt
 from contextlib import asynccontextmanager, nullcontext, suppress
-from time import time
 from uuid import uuid4
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect

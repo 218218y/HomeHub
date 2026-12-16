@@ -1,0 +1,11 @@
+# Errors that are wrong whatever the style: syntax errors and pyflakes findings.
+# Widened one rule family at a time; this is not a formatter.
+target-version = "py314"
+extend-exclude = [".venv-build", "research", "fixtures"]
+
+[lint]
+select = ["E9", "F"]
+
+[lint.per-file-ignores]
+# create_app annotates its services before the lifespan assigns them, which pyflakes reads as undefined.
+"**/apps/climate/backend/app.py" = ["F821"]

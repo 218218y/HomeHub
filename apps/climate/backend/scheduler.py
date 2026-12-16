@@ -1,7 +1,8 @@
-from datetime import datetime
-
 from local_home.scheduler import Scheduler as SharedScheduler
-from local_home.scheduler import ZONE, event_time, next_run, overlapping, wall_time
+# ZONE and next_run are part of this module's interface.
+from local_home.scheduler import ZONE as ZONE
+from local_home.scheduler import event_time, overlapping, wall_time
+from local_home.scheduler import next_run as next_run
 
 from .models import validate_action
 
