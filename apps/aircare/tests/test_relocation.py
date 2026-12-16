@@ -104,7 +104,8 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
         self.transport.states[SECOND] = other
         self.assertEqual((await self.ctl.refresh(identity))["availability"], "identityMismatch")
         self.transport.states["192.168.1.77"] = moved
-        with patch("devices.monotonic", return_value=self.ctl.searched[identity] + SEARCH_INTERVAL):
+        # Past the interval, not on it: (start + interval) - start can round below the interval.
+        with patch("devices.monotonic", return_value=self.ctl.searched[identity] + SEARCH_INTERVAL + 1):
             await monitor_once(self.ctl)
         self.assertEqual(self.address(identity), "192.168.1.77")
         self.assertIsNone(self.ctl.pending(identity))
