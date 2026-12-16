@@ -275,6 +275,16 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/apps/switcher/api/devices/%252e%252e/state', { headers: withSession(session) })).status, 403);
   assert.equal((await send(app, { method: 'POST', headers: withSession(session), body: '{}' })).status, 403);
   const control = await login(operator);
+  // A refusal inside a granted application says whether another role or only the
+  // home computer could do it. Outside a granted application it stays generic.
+  const refused = async (path, method, cookie) => {
+    const response = await send(path, { method, headers: withSession(cookie), ...(method !== 'GET' && { body: '{}' }) });
+    assert.equal(response.status, 403, path);
+    return JSON.parse(response.body);
+  };
+  assert.deepEqual(await refused(app, 'POST', session), { error: 'Forbidden', reason: 'viewOnly' });
+  assert.deepEqual(await refused('/apps/switcher/api/backup', 'GET', control), { error: 'Forbidden', reason: 'homeOnly' });
+  assert.deepEqual(await refused('/apps/climate/api/backup', 'GET', control), { error: 'Forbidden' });
   // Camera parity must not turn a view-only account into a controller.
   for (const [cookie, role] of [[session, 'view'], [control, 'control']]) {
     const cameraPage = await send('/apps/camera/cameras/', { headers: withSession(cookie) });

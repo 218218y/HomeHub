@@ -11,7 +11,7 @@ import { operations } from '../platform/operations.mts';
 import { rpcServer } from '../platform/rpc.mts';
 import { allowedWebCommand, maintenanceRequest } from '../platform/supervisor-policy.mts';
 import { testWorkspace } from './workspace.mjs';
-import { deviceClient, jsonObject } from '../shared/ui/react/device-client.ts';
+import { deviceClient, gatewayRefusal, jsonObject } from '../shared/ui/react/device-client.ts';
 
 const id = 'a'.repeat(32);
 
@@ -172,4 +172,12 @@ test('Hub keeps ordinary maintenance compatible and will not send a hardened ret
   assert.match(operationFailure({ errorCode: 'diagnosticsUnavailable' }), /לפני ניסיון נוסף/);
   responseUnavailable = false;
   assert.equal((await fetch(origin + '/api/v1/system/status')).status, 200);
+});
+
+test('a gateway refusal is explained and other failures keep their own message', () => {
+  assert.equal(gatewayRefusal(403, { error: 'Forbidden', reason: 'viewOnly' }), 'החשבון מוגדר לצפייה בלבד.');
+  assert.equal(gatewayRefusal(403, { error: 'Forbidden', reason: 'homeOnly' }), 'הפעולה זמינה רק במחשב שבבית.');
+  assert.equal(gatewayRefusal(403, { error: 'Forbidden' }), undefined);
+  assert.equal(gatewayRefusal(409, { reason: 'viewOnly' }), undefined);
+  assert.equal(gatewayRefusal(403, null), undefined);
 });
