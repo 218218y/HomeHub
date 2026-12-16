@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { emptySnapshot, type Device, type Snapshot } from '../../../packages/api-contracts';
 import { decodeBootstrap, decodeSnapshot, type Bootstrap } from '../../../packages/api-contracts/decode';
+import { viewOnlyPage } from '../../../../../shared/ui/react/device-client.ts';
 import { prefix, read, runtimePath } from './api';
 
 const tabDevice = 'dreame.tab.device';
@@ -115,7 +116,9 @@ export function useDreameSession() {
         if (!current()) return;
         const preferred = scopedView.current?.device?.id ?? getTabDevice();
         let snapshot = body.snapshot;
-        if (body.deviceRouting && preferred && preferred !== snapshot.device?.id &&
+        // Opening another robot's view is a gateway write. A view-only account
+        // follows the robot the home selected instead of retrying a refusal.
+        if (body.deviceRouting && !viewOnlyPage() && preferred && preferred !== snapshot.device?.id &&
             body.devices.some(device => device.id === preferred)) {
           snapshot = await read('/device', decodeSnapshot, 'POST', { id: preferred, viewOnly: true }, body.csrf, controller.signal);
           if (snapshot.device?.id !== preferred || !snapshot.runtimeGeneration) throw new Error('invalid robot view');

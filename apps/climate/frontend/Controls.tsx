@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpLeft, CircleGauge, Clock3, Crosshair, Droplet, Fan, Headphones, Leaf, Lightbulb, Lock, Minus, Moon, MoveHorizontal, MoveVertical, Plus, Power, ScanLine, Snowflake, Star, Sun, Thermometer, Wind, X, Zap } from 'lucide-react';
 import { actionLabel, clock, fans, modes, type Action, type Device, type Schedule } from './api';
+import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 
 export function Modal({ title, children, close, className }: { title: string; children: ReactNode; close: () => void; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -81,7 +82,7 @@ export function DeviceCard({ device: d, list, connected, pending, control, show,
   const active = d.state.power === 1;
   const { tone } = cardStatus(d, connected);
   const next = scheduling.filter(s => s.next).sort((a, b) => Number(a.next) - Number(b.next))[0];
-  const disabled = !connected || !d.online || pending;
+  const disabled = viewOnlyPage() || !connected || !d.online || pending;
   return <article className={`device-card${list ? ' compact' : ''}${shortcut ? ' climate-shortcut-card' : ''}`} data-tone={tone} data-id={d.id} aria-busy={pending}
     tabIndex={move ? 0 : undefined} aria-label={d.name} aria-keyshortcuts={move ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
     onKeyDown={event => {
@@ -176,7 +177,7 @@ export function DeviceControl({ d, pending, control, save, close }: {
   save?: (details: Pick<Device, 'name' | 'area' | 'favorite'>) => Promise<unknown>; close: () => void;
 }) {
   const supports = (key: string) => d.capabilities.includes(key);
-  const disabled = pending || !d.online;
+  const disabled = viewOnlyPage() || pending || !d.online;
   const [name, setName] = useState(d.name);
   const [area, setArea] = useState(d.area);
   const { tone } = cardStatus(d, true);

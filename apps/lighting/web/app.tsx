@@ -2,7 +2,8 @@ import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/Hom
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
-import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
+import { downloadJson, jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
+import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
 import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
@@ -102,7 +103,7 @@ function Channels({ state, disabled, apply, favorites }: {
   </>;
 }
 
-function NativeTimer({ id, enabled, operation }: { id: string; enabled: boolean; operation: ReturnType<typeof useOperation> }) {
+function NativeTimer({ id, enabled, writable, operation }: { id: string; enabled: boolean; writable: boolean; operation: ReturnType<typeof useOperation> }) {
   const [deadline, setDeadline] = useState<number | null>();
   const [now, setNow] = useState(Date.now);
   const revision = useRef(0);
@@ -141,9 +142,9 @@ function NativeTimer({ id, enabled, operation }: { id: string; enabled: boolean;
     <p role="status">{!enabled ? 'הטיימר בהתקן אינו זמין' : deadline === undefined ? 'מצב הטיימר טרם נקרא' :
       deadline === null ? 'אין טיימר כיבוי בהתקן' : remaining > 0 ? 'כ־' + remaining + ' דקות לטיימר בהתקן' : 'מועד הכיבוי המשוער הגיע · נדרשת קריאה'}</p>
     <form className="inline" onSubmit={e => { e.preventDefault(); readOrSet(Number(new FormData(e.currentTarget).get('minutes'))); }}>
-      <fieldset disabled={!enabled || operation.busy} className="inline"><label>טיימר כיבוי פנימי בדקות <input type="number" name="minutes" min="1" max="60" defaultValue="30" required /></label>
-        <button>הפעל טיימר</button><button type="button" onClick={() => readOrSet()}>בדיקת טיימר</button>
-        <button type="button" onClick={() => readOrSet(null)}>בטל טיימר</button></fieldset>
+      <fieldset disabled={!enabled || operation.busy} className="inline"><label>טיימר כיבוי פנימי בדקות <input type="number" name="minutes" min="1" max="60" defaultValue="30" required disabled={!writable} /></label>
+        <button disabled={!writable}>הפעל טיימר</button><button type="button" onClick={() => readOrSet()}>בדיקת טיימר</button>
+        <button type="button" disabled={!writable} onClick={() => readOrSet(null)}>בטל טיימר</button></fieldset>
     </form>
   </>;
 }
@@ -161,7 +162,9 @@ export function App() {
   const current = feed.freshness === 'current';
   const readonly = Boolean(mount);
   const editDisabled = !current || operation.busy || readonly;
-  const liveDisabled = !current || !data?.online || !data.device || operation.busy || data.pending;
+  const viewOnly = viewOnlyPage();
+  const liveUnavailable = !current || !data?.online || !data.device || operation.busy || data.pending;
+  const liveDisabled = viewOnly || liveUnavailable;
   const state = data?.state ?? {};
   const latest = new Map<string, string>();
   for (const entry of data?.history ?? []) if (entry.schedule && !latest.has(entry.schedule)) latest.set(entry.schedule, entry.status);
@@ -239,7 +242,7 @@ export function App() {
   if (shortcut) {
     if (!data?.device || data.device.id !== shortcut) return <ShortcutCard name="תאורה" state={data ? 'המכשיר אינו זמין' : 'טוען…'} />;
     const apply = (action: Action) => void operation.perform(() => api('/devices/' + data.device!.id + '/state', result, 'PATCH', action), describe, reply => reply.status !== 'verified');
-    return <ShortcutCard name={data.name} className="lighting-shortcut" state={liveDisabled && !operation.busy ? 'לא זמין / ממתין' : operation.busy ? 'מבצע…' : state.main_power || state.ambient_power ? 'דולק' : state.main_power === false && state.ambient_power === false ? 'כבוי' : 'מחובר'} notice={operation.notice}
+    return <ShortcutCard name={data.name} className="lighting-shortcut" state={viewOnly ? 'צפייה בלבד' : liveUnavailable && !operation.busy ? 'לא זמין / ממתין' : operation.busy ? 'מבצע…' : state.main_power || state.ambient_power ? 'דולק' : state.main_power === false && state.ambient_power === false ? 'כבוי' : 'מחובר'} notice={operation.notice}
       icon={<span className="shortcut-lamp" data-on={state.main_power || state.ambient_power ? 'true' : 'false'} aria-hidden="true"/>}>
       <div className="shortcut-light-channels">
         {typeof state.main_power === 'boolean' && <section className="channel shortcut-light-channel"><div className="section-head"><h2>תאורה ראשית</h2><button disabled={liveDisabled} aria-pressed={state.main_power} onClick={() => apply({ main_power: !state.main_power })}>{state.main_power ? 'כיבוי' : 'הדלקה'}</button></div>
@@ -257,6 +260,7 @@ export function App() {
       </nav>
     </AppHeader>
     <main>
+      <ViewOnlyNote />
       {tab === 'light' && <Channels state={state} disabled={liveDisabled} favorites={favoriteActions} apply={action => data?.device && void operation.perform(
         () => api('/devices/' + data.device!.id + '/state', result, 'PATCH', action), describe, reply => reply.status !== 'verified')} />}
       {(customName || activeProfile || (tab !== 'light' && favoriteActions)) && <div className="lamp-summary">
@@ -345,7 +349,7 @@ export function App() {
           }} /></label>
         </div>
         <details><summary>טיימר בהתקן וברירת מחדל</summary>
-          {data?.device && <NativeTimer key={data.device.id} id={data.device.id} enabled={!liveDisabled && data.device.commands.includes('cron_get')}
+          {data?.device && <NativeTimer key={data.device.id} id={data.device.id} writable={!viewOnly} enabled={!liveUnavailable && data.device.commands.includes('cron_get')}
             operation={operation} />}
           <button disabled={liveDisabled || readonly || !data?.device?.commands.some(item => item === 'set_default' || item === 'bg_set_default')} onClick={() => {
             if (data?.device && confirm('לשמור בהתקן את מצב הערוצים הדולקים לאחר חזרת החשמל?')) void operation.perform(

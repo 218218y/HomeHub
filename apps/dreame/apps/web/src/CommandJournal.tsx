@@ -23,8 +23,8 @@ function statusLabel(status: ReceiptRecord['status']): TextKey {
   return status;
 }
 
-export function CommandJournal({ busy, csrf, dateFormat, address, scopedPath, t }: {
-  busy: boolean; csrf: string; dateFormat: Intl.DateTimeFormat; t: (key: TextKey) => string;
+export function CommandJournal({ busy, readOnly, csrf, dateFormat, address, scopedPath, t }: {
+  busy: boolean; readOnly?: boolean; csrf: string; dateFormat: Intl.DateTimeFormat; t: (key: TextKey) => string;
   address: RuntimeAddress; scopedPath: (path: string) => string;
 }) {
   const [records, setRecords] = useState<ReceiptRecord[]>();
@@ -78,10 +78,10 @@ export function CommandJournal({ busy, csrf, dateFormat, address, scopedPath, t 
           <button type="button" className="secondary-button" disabled={busy || Boolean(checking)}
             onClick={() => void check(record.id)}>{t('checkReceipt')}</button>
           {record.scheduleBlocked ? record.scheduleRevision &&
-            <button type="button" className="secondary-button" disabled={busy || Boolean(checking)}
+            <button type="button" className="secondary-button" disabled={busy || readOnly || Boolean(checking)}
               onClick={() => setConfirm(record)}>{t('reviewSchedule')}</button> :
             !record.reviewed && !['preparing', 'pending', 'verified'].includes(record.status) &&
-            <button type="button" className="secondary-button" disabled={busy || Boolean(checking)}
+            <button type="button" className="secondary-button" disabled={busy || readOnly || Boolean(checking)}
               onClick={() => void check(record.id, {})}>{t('reviewReceipt')}</button>}
         </div>
       </li>)}

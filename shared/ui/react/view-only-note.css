@@ -1,0 +1,4 @@
+.view-only-note {
+  margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--line, var(--edge, #637087)); border-radius: 12px;
+  color: var(--muted, inherit); font-size: .85rem; line-height: 1.5; text-align: center;
+}

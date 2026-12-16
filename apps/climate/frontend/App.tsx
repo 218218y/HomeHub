@@ -3,7 +3,8 @@ import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
 import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
-import { applicationSocket } from '../../../shared/ui/react/device-client';
+import { applicationSocket, viewOnlyPage } from '../../../shared/ui/react/device-client';
+import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
 import { bindPointerReorder } from '../../../shared/ui/pointer-reorder.js';
@@ -309,6 +310,7 @@ export function App() {
         {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
     <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
+      <ViewOnlyNote />
       {page === 'devices' && !snapshot && <section className="device-loading" aria-label="מזגנים" role="status">
         <Snowflake size={32} aria-hidden="true" /><strong>{connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'}</strong>
       </section>}
@@ -348,8 +350,8 @@ export function App() {
           <div className="bulk-actions">
             <div className="row-actions">
               {!mount && <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}><Radar size={18} />{scanning ? 'מחפש…' : 'גילוי מזגנים'}</button>}
-              <button className="secondary" onClick={() => powerAll(0)} disabled={!data.devices.length || !connected}><Power size={16} />כיבוי הכול</button>
-              <button className="primary" onClick={() => powerAll(1)} disabled={!data.devices.length || !connected}><CirclePower size={16} />הפעלת הכול</button>
+              <button className="secondary" onClick={() => powerAll(0)} disabled={viewOnlyPage() || !data.devices.length || !connected}><Power size={16} />כיבוי הכול</button>
+              <button className="primary" onClick={() => powerAll(1)} disabled={viewOnlyPage() || !data.devices.length || !connected}><CirclePower size={16} />הפעלת הכול</button>
             </div>
             {data.discovery && <small>גילוי אחרון · {clock(data.discovery.time, true)}</small>}
           </div>
@@ -362,7 +364,7 @@ export function App() {
         {!data.groups.length && <div className="empty"><Zap size={30} /><strong>{snapshot ? 'אין עדיין תרחישים שמורים' :
           connectionFailed ? 'לא ניתן לקרוא את התרחישים' : 'טוען תרחישים…'}</strong></div>}
         <div className="device-grid">{data.groups.map(group => <article className="plain-card" key={group.id}><h2>{group.name}</h2><p>{Object.keys(group.actions).length} מזגנים</p>
-          <div className="row-actions"><button className="primary" disabled={Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group.id)}>הפעלת תרחיש</button>
+          <div className="row-actions"><button className="primary" disabled={viewOnlyPage() || Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group.id)}>הפעלת תרחיש</button>
             {!mount && <><button className="secondary" onClick={() => setGroupEditor(group)}>עריכה</button>
             <button className="secondary" onClick={() => setConfirm({ text: `למחוק את ״${group.name}״?`, run: () => { void mutate(`/groups/${group.id}`, 'DELETE').catch(() => undefined); } })}>מחיקה</button></>}</div></article>)}</div>
       </section>}
@@ -390,7 +392,7 @@ export function App() {
     {report && <Modal title="תוצאות הפעולה" close={() => setReport(null)}>
       <div className="history-list">{report.rows.map(row => <div key={row.device}><span>{data.devices.find(d => d.id === row.device)?.name || row.device.slice(-4)}</span>
         <strong data-status={row.status}>{status[row.status] ?? row.status}</strong></div>)}</div>
-      {report.rows.map(row => row.status !== 'verified').some(Boolean) && <button className="secondary" disabled={report.rows.some(row => pending.includes(row.device))}
+      {report.rows.map(row => row.status !== 'verified').some(Boolean) && <button className="secondary" disabled={viewOnlyPage() || report.rows.some(row => pending.includes(row.device))}
         onClick={() => void execute(report.actions, report.group, report.rows.filter(row => row.status !== 'verified').map(row => row.device))}>ניסיון חוזר למזגנים שלא אומתו</button>}
     </Modal>}
     <NoticeStack dialog={Boolean(selected || editor || groupEditor || confirm || report)}>

@@ -120,7 +120,7 @@ export function forwardHttp(req, res, target, settings, session, fail) {
         let body = mountedHtml(await readText(response, 384 * 1024), target.id, settings.homeOrigin);
         // Mounted controls receive a non-secret role hint. The server-side
         // allowlist remains the security boundary for every request.
-        if (target.id === 'aircare' || target.id === 'camera') body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
+        body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
           (session.account.role === 'control' ? 'control' : 'view') + '"></head>');
         res.writeHead(response.statusCode, headers).end(body);
       } else if (css && req.method !== 'HEAD') {
