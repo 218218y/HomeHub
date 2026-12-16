@@ -73,7 +73,7 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
   const preserved = installed.length && disaster ? await backups.preserveForRecovery(backupId, installed) : null;
   for (const item of plan) if (item.importRelease) await copyRelease(item.name, item.packageDir);
   const entries = plan.map(({ name, current, candidate }) => ({ id: name, before: current, candidate,
-    ...(disaster && { holdOriginal: true }) }));
+    ...(disaster && { holdOriginal: true as const }) }));
   await beginRestore(entries);
   try {
     for (const { name, current, verified, candidate, snapshotSchema } of plan) {

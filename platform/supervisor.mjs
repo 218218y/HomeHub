@@ -1,3 +1,4 @@
+// @ts-check
 import { promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -6,7 +7,7 @@ import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { alive, assertFree, closePortReader, enablePortReader, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
 import { rpcServer } from './rpc.mts';
 import { maintenanceRequest } from './supervisor-policy.mts';
-import { createSupervisorDispatcher } from './supervisor-dispatch.mts';
+import { argument, createSupervisorDispatcher } from './supervisor-dispatch.mts';
 import { backupCommands, lifecycleCommands } from './supervisor-maintenance.mts';
 import { clusterCommands } from './cluster/supervisor-commands.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
@@ -39,6 +40,22 @@ import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.m
 import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
 import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
 
+import { componentPort, componentSpec } from './runtime-contract.mts';
+
+/** @typedef {import('./runtime-contract.mts').ComponentId} ComponentId */
+/** @typedef {import('./runtime-contract.mts').Registry} Registry */
+/** @typedef {import('./component-state.mts').VersionPointer} VersionPointer */
+/** @typedef {import('./release-contract.mts').ReleaseIdentity} ReleaseIdentity */
+/** @typedef {Awaited<ReturnType<typeof listeners>> | null} PortRows */
+/**
+ * @typedef {Awaited<ReturnType<typeof startGroup>> & {
+ *   active?: VersionPointer,
+ *   startedAt?: string,
+ *   stableSince?: number | null,
+ *   healthWindow?: ReturnType<typeof recoveryDecision>,
+ * }} ManagedGroup
+ */
+
 const registry = await loadRegistry();
 enablePortReader();
 const ids = Object.keys(registry.apps);
@@ -49,8 +66,10 @@ const dreameHistory = new DreameHistoryWorker(join(stateDir, 'dreame-history-run
 const lightingPilot = new LightingPilot(join(stateDir, 'cluster-lighting-pilot.json'), agent, lightingPilotRuntime);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
+/** @type {Map<ComponentId, 'checking' | 'verified' | 'failed'>} */
 const trialChecks = new Map();
 const webToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
+/** @type {Map<ComponentId, ManagedGroup>} */
 const groups = new Map();
 const healthState = new HealthMonitor();
 const lightingPreparationJournal = join(stateDir, 'lighting.dev-preparation.json');
@@ -82,7 +101,7 @@ const transactions = new TransactionManager({ read: readTransaction, write: begi
   active: async id => (await state(id))?.active ?? null, report: (id, outcome) => event(id, 'recovery', outcome) });
 const restoreState = new RestoreCoordinator(ids, {
   load: () => restoreRecord(ids),
-  recover: record => recoverRestore(record, stop),
+  recover: async record => { await recoverRestore(record, stop); },
   async recovered(id, restart) {
     healthState.clearFailure(id);
     await event(id, 'recovery', 'restoreReverted').catch(() => {});
@@ -100,9 +119,15 @@ function historyContext() {
   const group = groups.get('dreame');
   if (!access || !connection || connection.api.origin !== access.scope.origin || connection.api.home !== access.scope.home ||
       !alive(group?.app) || !group.dreameReplicaToken || !group.active) return null;
-  return { ...connection, access, bridge: dreameRunEndpoint(registry.ports.dreame, group.dreameReplicaToken,
+  return { ...connection, access, bridge: dreameRunEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken,
     group.active.generation, access.localDevice, access.scope.floor) };
 }
+/**
+ * @template T
+ * @param {readonly ComponentId[]} targets
+ * @param {string} action
+ * @param {() => T | Promise<T>} task
+ */
 function runMaintenance(targets, action, task) {
   return coordinator.run(targets, action, async () => {
     for (const id of targets) {
@@ -113,53 +138,68 @@ function runMaintenance(targets, action, task) {
 }
 const lifecycle = createLifecycle({ registry, runMaintenance, start, stop, transactions, healthState,
   isRunning: id => Boolean(alive(groups.get(id)?.app)) });
+/** @type {Awaited<ReturnType<typeof gatewayAccess>> | undefined} */
 let lanAccess;
+/** @type {Awaited<ReturnType<typeof operations>> | undefined} */
 let maintenance;
 let nextJournalRead = 0;
 let journalReported = false;
 let nextBackupCheck = 0;
+/** @type {{ status: string, nextAt?: string, lastBackupId?: string, removed?: number }} */
 let backupScheduler = { status: 'disabled' };
+/** @type {ReturnType<typeof backupPolicy> | undefined} */
 let automaticPolicy;
 let automaticRunning = false;
+/**
+ * @param {unknown} error
+ * @param {string} action
+ * @param {string | undefined} [component]
+ * @param {string} [id]
+ */
 async function reportFailure(error, action, component, id) {
   const record = fault(error, action, component, id);
+  /** @type {import('./rpc.mts').Failure} */
   const result = publicFault(error, record);
   try { await recordFault(record); }
   catch {
     await event('system', 'diagnostics', 'faultJournalUnavailable').catch(() => {});
-    result.error = (error?.expose === true ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
+    result.error = (error instanceof Error && 'expose' in error && error.expose === true ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
     result.errorCode = 'diagnosticsUnavailable';
     delete result.errorId;
   }
   return result;
 }
+/** @param {ComponentId} id */
 function validate(id) {
   if (!ids.includes(id)) throw rejected('Unknown component');
 }
+/** @param {ComponentId} id @param {ManagedGroup} group */
 async function heartbeat(id, group) {
   if (id === 'dreame') {
     await fs.writeFile(join(group.dataDir, 'supervisor-heartbeat'), group.app.pid + ' ' + Date.now() + '\n');
   }
 }
+/** @param {ComponentId} id @param {PortRows} rows */
 async function inspect(id, rows) {
   let invalid = false;
   const current = await state(id).catch(() => { invalid = true; return null; });
   const group = groups.get(id);
-  const processId = alive(group?.app) ? group.app.pid : null;
+  const processId = group && alive(group.app) ? group.app.pid ?? null : null;
   const desired = current?.desired ?? null;
   const inMaintenance = coordinator.inMaintenance(id);
   const health = healthState.describe(id, { desired, processId, invalid, inMaintenance: coordinator.blocksRouting(id),
-    portOwnership: portOwnership(rows, registry.ports[id], processId),
+    portOwnership: portOwnership(rows, componentPort(registry, id), processId),
     pointerMatches: Boolean(current && sameVersion(group?.active, current.active)),
     recoveryReason: restoreState.holds(id) ? 'restoreRecoveryRequired' : transactions.blocksRuntime(id) ? 'versionRecoveryRequired' : null });
   return { current, group, desired, processId, health: { ...health, inMaintenance },
-    target: !agent.shadow && health.routable && registry.apps[id].gateway !== false && group?.release.gatewayPath === 1 &&
-      !coordinator.closing ? local(registry.ports[id]) : null };
+    target: !agent.shadow && health.routable && componentSpec(registry, id).gateway !== false && group?.release.gatewayPath === 1 &&
+      !coordinator.closing ? local(componentPort(registry, id)) : null };
 }
 
+/** @param {ComponentId} id @param {PortRows} rows */
 async function describe(id, rows) {
-  const spec = registry.apps[id];
-  const port = registry.ports[id];
+  const spec = componentSpec(registry, id);
+  const port = componentPort(registry, id);
   const { current, group, desired, processId, target, health: { engineReady, ...health } } = await inspect(id, rows);
   const active = current && await metadata(codeDir(id, current.active.buildId)).catch(() => null);
   const previous = current?.previous && await metadata(codeDir(id, current.previous.buildId)).catch(() => null);
@@ -199,7 +239,8 @@ async function support() {
 }
 
 const webUi = gatewayWebUi(data);
-const lan = gatewayHost(async requested => {
+/** @type {(requested: (enabled: boolean) => void) => Promise<ReturnType<typeof gatewaySettings>>} */
+const loadLanSettings = async requested => {
   if (agent.shadow) { requested(false); return null; }
   const config = await optional(join(data, 'lan.json'), null);
   requested(config?.enabled === true);
@@ -207,31 +248,42 @@ const lan = gatewayHost(async requested => {
   const settings = gatewaySettings(config, Object.values(registry.ports));
   verifyGatewayInterface(settings);
   return settings;
-}, settings => gatewayTls(data, settings.hostname, settings.tlsSource), (settings, tls) =>
-  listenGateway({ ...settings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
+};
+const lan = gatewayHost(loadLanSettings, settings => gatewayTls(data, settings.hostname, settings.tlsSource), (settings, tls) => {
+  if (!lanAccess) throw new Error('LAN account storage is unavailable');
+  return listenGateway({ ...settings, homeOrigin: local(componentPort(registry, 'hub')) }, data, lanAccess, {
     webUi,
     target: async id => (await inspect(id, await listeners().catch(() => null))).target,
     status: async permitted => {
       const rows = await listeners().catch(() => null);
       return Promise.all(permitted.map(async id => {
         const { health, target } = await inspect(id, rows);
-        return { id, label: registry.apps[id].label, status: health.status, available: Boolean(target), url: lanPage(id) };
+        return { id, label: componentSpec(registry, id).label, status: health.status, available: Boolean(target), url: lanPage(id) };
       }));
     },
-  }, tls), () => lanAccess?.shutdown(), outcome => { void event('system', 'lan', outcome).catch(() => {}); });
+  }, tls);
+}, () => lanAccess?.shutdown(), outcome => { void event('system', 'lan', outcome).catch(() => {}); });
 
 async function platformIsTrial() {
   if (trial) trial = (await fs.readFile(join(install, 'platform.active'), 'utf8').catch(() => '')).trim() !== platformBuildId;
   return trial;
 }
+/** @param {ComponentId} id */
 async function stop(id) {
   const group = groups.get(id);
   const result = await stopGroup(id, group);
   groups.delete(id);
   healthState.forget(id);
-  if (result?.forced && group.release.gracefulStop === 1) void event(id, 'shutdown', 'forced');
+  if (result?.forced && group?.release.gracefulStop === 1) void event(id, 'shutdown', 'forced');
   return result;
 }
+/**
+ * @param {ComponentId} id
+ * @param {VersionPointer} active
+ * @param {ReleaseIdentity} [verified]
+ * @param {Registry} [config]
+ * @param {{ probe?: boolean, stable?: boolean }} [options]
+ */
 async function start(id, active, verified, config = registry, options = {}) {
   if (agent.shadow && id !== 'hub' && !options.probe) throw rejected('Hardware components are disabled in shadow mode.');
   if (id === 'lighting' && lightingPreparation.held) throw rejected('Lighting has an active DEV preparation.');
@@ -239,16 +291,17 @@ async function start(id, active, verified, config = registry, options = {}) {
     const selected = await state(id);
     const systemRestore = await restoreRecord(ids);
     if (await platformIsTrial() || selected?.desired !== 'running' || !sameVersion(selected.active, active) ||
-        (systemRestore && systemRestore.phase !== 'committed' &&
+        (systemRestore && !(systemRestore.format === 2 && systemRestore.phase === 'committed') &&
           systemRestore.entries.some(entry => entry.id === id))) throw new Error('activationNotCommitted');
   } else if (verified?.offlinePreflight !== 1) throw new Error('offlinePreflightRequired');
   const directory = codeDir(id, active.buildId);
   await recoverDirectory(directory, async path => (await verifyRelease(path, id)).buildId === active.buildId);
   const record = verified || await verifyRelease(directory, id);
   if (record.buildId !== active.buildId) throw new Error('Release metadata disagrees with active pointer');
-  requireDataSchema(registry.apps[id], record);
+  requireDataSchema(componentSpec(registry, id), record);
   const folder = generation(id, active.generation);
   await requireGeneration(folder, record);
+  /** @type {ManagedGroup} */
   const group = await startGroup(id, config, record, directory, folder, webToken, options.probe === true);
   if (!options.probe) {
     group.active = active;
@@ -272,13 +325,15 @@ async function start(id, active, verified, config = registry, options = {}) {
 }
 
 async function supervisorTick() {
+  /** @type {Promise<PortRows> | undefined} */
   let rows;
+  /** @type {Promise<void>[]} */
   const online = [];
   for (const id of ids) {
     if (agent.shadow && id !== 'hub') continue;
     if (coordinator.onlineMaintenance(id)) {
       const group = groups.get(id);
-      if (!alive(group?.app)) continue;
+      if (!group || !alive(group.app)) continue;
       online.push((async () => {
         const owners = await (rows ??= listeners().catch(() => null));
         if (!owners) return;
@@ -303,7 +358,7 @@ async function supervisorTick() {
         return;
       }
       if (current?.desired !== 'running') return;
-      if (alive(group?.app)) {
+      if (group && alive(group.app)) {
         const owners = await (rows ??= listeners().catch(() => null));
         if (!owners) {
           healthState.record(id, { live: null, ready: null, reason: 'networkOwnershipUnavailable' });
@@ -321,8 +376,9 @@ async function supervisorTick() {
         group.healthWindow = recoveryDecision(group.healthWindow, result, Date.now());
         if (group.healthWindow.restart) {
           await stop(id);
-          healthState.fail(id, result.reason);
-          await event(id, 'watchdog', result.reason);
+          const reason = result.reason ?? 'unhealthy';
+          healthState.fail(id, reason);
+          await event(id, 'watchdog', reason);
           return;
         }
         await heartbeat(id, group);
@@ -367,7 +423,7 @@ async function scheduleBackup() {
   try {
     const [{ date: latest } = {}] = await automaticBackups(backupRoot);
     const next = latest && latest + automaticPolicy.intervalHours * 3600000;
-    if (next > Date.now()) {
+    if (next !== undefined && next > Date.now()) {
       backupScheduler = { status: 'scheduled', nextAt: new Date(next).toISOString() };
       return;
     }
@@ -380,12 +436,13 @@ async function scheduleBackup() {
       nextBackupCheck = Date.now() + 5000;
       return;
     }
+    const policy = automaticPolicy;
     await runMaintenance(ids, 'backup-auto', () => manageBackups(async backups => {
       backupScheduler = { status: 'running' };
       const saved = await backups.create(registry, ids, false, true);
-      const removed = await backups.prune(automaticPolicy.keep);
+      const removed = await backups.prune(policy.keep);
       backupScheduler = { status: 'scheduled', lastBackupId: saved.id, removed: removed.length,
-        nextAt: new Date(Date.parse(saved.createdAt) + automaticPolicy.intervalHours * 3600000).toISOString() };
+        nextAt: new Date(Date.parse(saved.createdAt) + policy.intervalHours * 3600000).toISOString() };
     }));
   } catch {
     backupScheduler = { status: 'failed' };
@@ -393,16 +450,17 @@ async function scheduleBackup() {
   } finally { automaticRunning = false; }
 }
 
+/** @param {ComponentId} id @param {string} capability @param {number} [version] @param {string} [expectedBuildId] */
 async function clusterComponent(id, capability, version = 1, expectedBuildId) {
   const active = (await state(id))?.active;
   if (!active) throw rejected('The device component is not installed.');
   if (expectedBuildId && active.buildId !== expectedBuildId) throw rejected('The device component changed during the operation.');
   const folder = codeDir(id, active.buildId);
   const manifest = await verifyRelease(folder, id);
-  if (manifest.buildId !== active.buildId || manifest[capability] !== version) {
+  if (manifest.buildId !== active.buildId || Reflect.get(manifest, capability) !== version) {
     throw rejected('Update the device component to support this operation.');
   }
-  return join(folder, registry.apps[id].entry);
+  return join(folder, componentSpec(registry, id).entry);
 }
 
 function lightingRecoveryHeld() {
@@ -438,34 +496,40 @@ async function ensureEnrollmentReady() {
   }
 }
 
+/** @param {string[]} args */
 async function lanAccount(args) {
   if (!lanAccess) throw rejected('LAN account storage is unavailable');
-  try { return await lanAccess.update(...args); }
+  const [action = '', name, role, resources] = args;
+  try { return await lanAccess.update(action, name, role, resources); }
   catch (error) {
-    throw rejected(/^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message) ?
+    throw rejected(error instanceof Error && /^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message) ?
       error.message : 'LAN account operation failed');
   }
 }
 
+/** @param {string[]} args */
 function getOperations([id]) {
   if (!maintenance) throw rejected('Maintenance operations journal is unavailable');
   if (id && !safeId(id)) throw rejected('Invalid operation ID');
   return maintenance.get(id);
 }
 
+/** @param {string[]} args @param {boolean} keyed */
 function enqueueOperation(args, keyed) {
   if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
   const request = maintenanceRequest(args, keyed);
   if (agent.shadow && !['backup','stop'].includes(request.action)) throw rejected('The operation is unavailable in shadow mode.');
-  if (request.args[0] !== 'all') validate(request.args[0]);
-  if (lightingPreparation.held && ['all', 'lighting'].includes(request.args[0])) {
+  const target = argument(request.args, 0);
+  if (target !== 'all') validate(target);
+  if (lightingPreparation.held && ['all', 'lighting'].includes(target)) {
     throw rejected('Release the Lighting DEV preparation before maintenance.');
   }
   return maintenance.enqueue(request.action, request.args, request.requestId);
 }
 
+/** @param {'dev-lighting-prepare' | 'dev-lighting-release'} command @param {string[]} args */
 function changeLightingPreparation(command, [id, value]) {
-  if (id !== 'lighting' || !safeId(value)) throw rejected('Use a Lighting component and a valid preparation ID.');
+  if (id !== 'lighting' || value === undefined || !safeId(value)) throw rejected('Use a Lighting component and a valid preparation ID.');
   validate(id);
   return runMaintenance([id], command, async () => {
     if (command === 'dev-lighting-prepare') {
@@ -571,7 +635,7 @@ if (!trial) await initializeRecovery();
 const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
   server.once('error', reject);
-  server.listen(pipe, resolve);
+  server.listen(pipe, () => resolve(undefined));
 });
 const pilotTimer = setInterval(() => {
   if (restoreInitialized && !trial && lightingPilot.configured && coordinator.canReconcile('lighting')) {
@@ -592,11 +656,11 @@ while (true) {
       if (!coordinator.closing) void agent.tick()?.catch(() => {});
       if (!coordinator.closing) void dreamePilot.tick(() => agent.dreameCloudPilotContext())?.catch(() => {});
       if (!coordinator.closing) void dreameHistory.tick(historyContext())?.catch(() => {});
-      if (!coordinator.closing && coordinator.canReconcile('dreame')) void coordinator.run(['dreame'], 'reconcile', () =>
+      if (!coordinator.closing && coordinator.canReconcile('dreame')) void coordinator.run(['dreame'], 'reconcile', async () =>
         dreameReplica.tick(scope => agent.dreameApi(scope), (device, floor, collection) => {
           const group = groups.get('dreame');
           return alive(group?.app) && group.dreameReplicaToken && group.active
-            ? dreameReplicaEndpoint(registry.ports.dreame, group.dreameReplicaToken, group.active.generation, device, floor, collection)
+            ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
             : null;
         })).catch(() => {});
       if (!coordinator.closing && !agent.shadow && lan.status().listening) webUi.tick();

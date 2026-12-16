@@ -1,3 +1,4 @@
+// @ts-check
 // Data-only transfers are deliberately separate from disaster recovery and code rollback.
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scrypt } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -16,9 +17,13 @@ const portableName = 'camera-xiaomi.transfer';
 const maximum = 1024 * 1024;
 const magic = Buffer.from('HH-CAMERA-TRANSFER\x01');
 const headerSize = magic.length + 16 + 12;
-const derive = promisify(scrypt);
+/** @typedef {(passphrase: Buffer, salt: Buffer, length: number, options: import('node:crypto').ScryptOptions) => Promise<Buffer>} KeyDerivation */
+const derive = /** @type {KeyDerivation} */ (promisify(scrypt));
+/** @typedef {(operation: 'Protect' | 'Unprotect', bytes: Buffer) => Promise<Buffer>} CredentialTransform */
+/** @type {CredentialTransform} */
 const dpapi = (operation, bytes) => protect(operation, bytes, 2 * 1024 * 1024);
 
+/** @param {string} path @param {number} limit */
 async function credentialFile(path, limit) {
   const stat = await fs.lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
   if (!stat) return null;
@@ -30,9 +35,12 @@ async function credentialFile(path, limit) {
 
 // Match the version-one protected Camera inventory contract. Preserve the exact
 // original bytes, including optional freshness metadata, rather than reconstructing it.
+/** @param {Buffer} clear */
 function validateVault(clear) {
   const value = JSON.parse(clear.toString('utf8'));
+  /** @param {any} item */
   const record = item => item !== null && typeof item === 'object' && !Array.isArray(item);
+  /** @param {unknown} item */
   const nonempty = item => typeof item === 'string' && item.length > 0;
   if (!record(value) || value.version !== 1 || !Array.isArray(value.accounts) || !value.accounts.length || value.accounts.length > 16) throw new Error('Invalid Camera vault');
   const accounts = new Set(), channels = new Set();
@@ -52,6 +60,7 @@ function validateVault(clear) {
   }
 }
 
+/** @param {Buffer} passphrase @param {Buffer} header */
 async function key(passphrase, header) {
   if (!Buffer.isBuffer(passphrase) || passphrase.length < 16 || passphrase.length > 1024) throw new Error('Invalid transfer passphrase');
   return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32,
@@ -59,7 +68,9 @@ async function key(passphrase, header) {
 }
 
 // Bind the inner credential envelope to this specific authenticated backup and purpose.
+/** @type {(header: Buffer, id: string) => Buffer} */
 const aad = (header, id) => Buffer.concat([header, Buffer.from(id, 'ascii')]);
+/** @param {Buffer} clear @param {Buffer} passphrase @param {string} id */
 async function wrap(clear, passphrase, id) {
   if (!clear.length || clear.length > maximum - 4096) throw new Error('Invalid Camera vault size');
   const header = Buffer.concat([magic, randomBytes(16), randomBytes(12)]);
@@ -70,6 +81,7 @@ async function wrap(clear, passphrase, id) {
     return Buffer.concat([header, cipher.update(clear), cipher.final(), cipher.getAuthTag()]);
   } finally { secret.fill(0); }
 }
+/** @param {Buffer} envelope @param {Buffer} passphrase @param {string} id */
 async function unwrap(envelope, passphrase, id) {
   if (envelope.length <= headerSize + 16 || !magic.equals(envelope.subarray(0, magic.length))) throw new Error('Invalid Camera transfer envelope');
   const header = envelope.subarray(0, headerSize);
@@ -86,6 +98,13 @@ async function unwrap(envelope, passphrase, id) {
 }
 
 // Only called on an unpublished, verified copy. The clear vault never goes to disk.
+/**
+ * @param {string} root
+ * @param {import('./backup-contract.mts').BackupManifest & { files?: unknown }} manifest
+ * @param {'local' | 'portable'} to
+ * @param {Buffer} passphrase
+ * @param {CredentialTransform} [transform]
+ */
 export async function convertTransferCredentials(root, manifest, to, passphrase, transform = dpapi) {
   if (manifest.format !== 3 || !['local', 'portable'].includes(to) || manifest.credentialState === to) throw new Error('Invalid transfer state');
   if (manifest.apps.some(app => !transferComponents.includes(app.id))) throw new Error('Unsupported transfer component');
@@ -117,6 +136,7 @@ export async function convertTransferCredentials(root, manifest, to, passphrase,
 
 // Keep device definitions, preferences and schedules, but never import a second
 // active software scheduler or an in-flight device command. Only the staged DB is edited.
+/** @param {string} directory */
 export async function validateLocalCameraAuthorization(directory) {
   const input = await credentialFile(join(directory, localName), maximum);
   if (!input) return;
@@ -130,6 +150,7 @@ export async function validateLocalCameraAuthorization(directory) {
   } finally { input.fill(0); clear?.fill(0); }
 }
 
+/** @param {string} id @param {string} directory */
 export async function prepareTransferData(id, directory) {
   if (id === 'camera') {
     const journal = join(directory, 'camera-address-recovery.json');
@@ -150,6 +171,7 @@ export async function prepareTransferData(id, directory) {
         const rows = db.prepare(lighting ? "SELECT id,data AS body FROM records WHERE kind='schedules'" : 'SELECT id,body FROM schedules').all();
         const update = db.prepare(lighting ? "UPDATE records SET data=? WHERE kind='schedules' AND id=?" : 'UPDATE schedules SET body=? WHERE id=?');
         for (const row of rows) {
+          if (typeof row.body !== 'string' || row.id === undefined) throw new Error('Invalid schedule definition');
           const item = JSON.parse(row.body);
           if (!item || typeof item !== 'object' || typeof item.enabled !== 'boolean' || (lighting && (!item.form || typeof item.form.enabled !== 'boolean'))) throw new Error('Invalid schedule definition');
           item.enabled = false;
@@ -166,7 +188,10 @@ export async function prepareTransferData(id, directory) {
         // source references (even if importing on the source PC); reconnect explicitly.
         for (const table of ['devices', 'pending_imports']) {
           const update = db.prepare(`UPDATE ${table} SET credential=? WHERE id=?`);
-          for (const row of db.prepare(`SELECT id FROM ${table}`).all()) update.run(randomUUID().replaceAll('-', ''), row.id);
+          for (const row of db.prepare(`SELECT id FROM ${table}`).all()) {
+            if (row.id === undefined) throw new Error('Invalid device record');
+            update.run(randomUUID().replaceAll('-', ''), row.id);
+          }
         }
         db.exec('DELETE FROM samples');
       }

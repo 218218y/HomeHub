@@ -11,6 +11,8 @@ export interface ReleaseIdentity {
   dataSchema?: number;
   gracefulStop?: 1;
   offlinePreflight?: 1;
+  /** Read, not validated here: a release is routable only on the exact value 1. */
+  gatewayPath?: unknown;
 }
 
 export function isReleaseIdentity(value: unknown): value is ReleaseIdentity {

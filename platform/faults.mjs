@@ -1,3 +1,4 @@
+// @ts-check
 import { join } from 'node:path';
 import { data, optional, safeId, write } from './paths.mjs';
 import { isComponentId } from './runtime-contract.mts';
@@ -13,6 +14,7 @@ const codes = new Map([
   ['ENOENT', 'fileMissing'], ['EBUSY', 'resourceBusy'], ['ENOSPC', 'diskFull'],
   ['ERR_SQLITE_ERROR', 'databaseFailed'], ['EIO', 'ioFailed'],
 ]);
+/** @type {(value: unknown) => boolean} */
 const knownTarget = value => value === 'all' || isComponentId(value);
 const categories = new Set(['rejected', 'operationFailed', ...codes.values()]);
 const fileOperations = new Set(['open', 'stat', 'lstat', 'scandir', 'mkdir', 'copyfile', 'rename', 'unlink', 'rmdir']);
@@ -20,15 +22,29 @@ const horizon = 7 * 86400000;
 const limit = 200;
 let saving = Promise.resolve();
 
-export function fault(error, action, component, id = crypto.randomUUID().replaceAll('-', '')) {
-  return { id, recordedAt: new Date().toISOString(), action: isCommand(action) ? action : 'unknown',
-    component: knownTarget(component) ? component : null,
-    ...(fileOperations.has(error?.syscall) && { fileOperation: error.syscall }),
-    code: codes.get(error?.code) ?? (error?.expose === true ? 'rejected' : 'operationFailed') };
+/** @param {unknown} value @param {string} key @returns {unknown} */
+function field(value, key) {
+  return value !== null && (typeof value === 'object' || typeof value === 'function') ? Reflect.get(value, key) : undefined;
 }
 
+/**
+ * @param {unknown} error
+ * @param {unknown} action
+ * @param {unknown} component
+ */
+export function fault(error, action, component, id = crypto.randomUUID().replaceAll('-', '')) {
+  const syscall = field(error, 'syscall');
+  const code = field(error, 'code');
+  return { id, recordedAt: new Date().toISOString(), action: isCommand(action) ? action : 'unknown',
+    component: knownTarget(component) ? component : null,
+    ...(typeof syscall === 'string' && fileOperations.has(syscall) && { fileOperation: syscall }),
+    code: (typeof code === 'string' ? codes.get(code) : undefined) ?? (field(error, 'expose') === true ? 'rejected' : 'operationFailed') };
+}
+
+/** @param {unknown} error @param {{ code: string, id: string }} record */
 export function publicFault(error, record) {
-  return { error: error?.expose === true ? error.message : 'Operation failed. Consult Manage.cmd faults.',
+  const message = field(error, 'message');
+  return { error: field(error, 'expose') === true && typeof message === 'string' ? message : 'Operation failed. Consult Manage.cmd faults.',
     errorCode: record.code, errorId: record.id };
 }
 
@@ -43,6 +59,7 @@ export async function faults(location = file) {
   }));
 }
 
+/** @param {object} record */
 export function recordFault(record, location = file) {
   const pending = saving.then(async () => {
     const recent = await faults(location);
