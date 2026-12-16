@@ -71,7 +71,9 @@ export function gatewayRefusal(status: number, value: unknown) {
 // ended without a usable answer (timeout, dropped connection, malformed reply)
 // throws something else, and a write in that state may still have been applied.
 export class RequestError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  // Declared explicitly: Node runs this file in strip-only mode, which has no parameter properties.
+  readonly status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
 }
 export const refusedRequest = (error: unknown) =>
   error instanceof RequestError && error.status >= 400 && error.status < 500;
