@@ -1,4 +1,4 @@
-import { appMount, array, bool, decode, gatewayRefusal, nullable, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client';
+import { appMount, array, bool, decode, deviceClient, nullable, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client';
 import type { CommandOutcome, Decoder } from '../../../shared/ui/react/device-client';
 
 export type Action = Record<string, number>;
@@ -13,7 +13,7 @@ export type Rule = {
   enabled: boolean; paused_until: string | null;
 };
 export type Schedule = Rule & { id: string; next: number | null; next_action: Action | null; skipping: boolean };
-export type Group = { id: string; name: string; actions: Record<string, Action> };
+export type Group = { id: string; name: string; actions: Record<string, Action>; revision?: string };
 export type Display = {
   theme: 'system' | 'dark' | 'light'; layout: 'cards' | 'list'; size: 'normal' | 'small' | 'large';
   sort: 'manual' | 'area' | 'favorite'; order: string[]; network: string | null;
@@ -30,40 +30,59 @@ export type Diagnostic = {
 
 export const mount = appMount('climate');
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, parse?: Decoder<T>): Promise<T> {
-  const response = await fetch(mount + '/api' + path, {
-    method, headers: { 'X-Climate-Client': 'web', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(45_000),
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(gatewayRefusal(response.status, detail) ?? (typeof detail.detail === 'string' ? detail.detail : response.status === 403 && mount ? 'הפעולה אינה מורשית דרך האתר.' : response.status === 401 ? 'ההרשאה פגה. חזרו לדף הבית והתחברו מחדש.' : 'הפעולה לא הושלמה. בדקו את הנתונים ונסו שוב.'));
-  }
-  const value: unknown = await response.json();
-  return parse ? parse(value) : value as T;
-}
+// Every reply is read through a decoder; there is no untyped path.
+export const api = deviceClient(mount + '/api', { 'X-Climate-Client': 'web' }, {
+  timeout: 45_000,
+  fallback: status => status === 403 && mount ? 'הפעולה אינה מורשית דרך האתר.'
+    : status === 401 ? 'ההרשאה פגה. חזרו לדף הבית והתחברו מחדש.' : 'הפעולה לא הושלמה. בדקו את הנתונים ונסו שוב.',
+});
 
 const action = (x: unknown): x is Action => object(x) && Object.values(x).every(num);
+const reading = (x: unknown) => num(x) || str(x) || bool(x);
 const device = (x: unknown): x is Device => object(x) && str(x.id) && str(x.name) && str(x.area) &&
   bool(x.favorite) && bool(x.online) && str(x.ip) && num(x.version) && str(x.firmware) &&
-  nullable(x.last_seen, num) && array(x.capabilities, str) && object(x.state);
+  nullable(x.last_seen, num) && array(x.capabilities, str) && object(x.state) && Object.values(x.state).every(reading);
 const schedule = (x: unknown): x is Schedule => object(x) && str(x.id) && str(x.name) &&
   array(x.devices, str) && action(x.action) && ['weekly', 'once', 'range'].some(kind => kind === x.kind) &&
   nullable(x.time, str) && nullable(x.end, str) && nullable(x.at, str) && array(x.days, num) &&
   bool(x.enabled) && nullable(x.paused_until, str) && nullable(x.next, num) && nullable(x.next_action, action) && bool(x.skipping);
 const group = (x: unknown): x is Group => object(x) && str(x.id) && str(x.name) &&
-  object(x.actions) && Object.values(x.actions).every(action);
+  object(x.actions) && Object.values(x.actions).every(action) && (x.revision === undefined || str(x.revision));
 const receipt = (x: unknown): x is Receipt => object(x) && str(x.id) && str(x.device) &&
-  str(x.status) && str(x.name) && num(x.time) && action(x.action);
+  str(x.status) && str(x.name) && num(x.time) && action(x.action) && (x.schedule === undefined || str(x.schedule));
 const health = (x: unknown): x is Health => object(x) && bool(x.running) && object(x.components) &&
-  Object.values(x.components).every(item => object(item) && str(item.state));
+  Object.values(x.components).every(item => object(item) && str(item.state) &&
+    (item.last_progress === undefined || nullable(item.last_progress, num)) &&
+    (item.failures === undefined || num(item.failures)));
 const display = (x: unknown): x is Display => object(x) && ['system', 'dark', 'light'].some(theme => theme === x.theme) &&
   (x.layout === 'cards' || x.layout === 'list') && ['normal', 'small', 'large'].some(size => size === x.size) &&
   ['manual', 'area', 'favorite'].some(sort => sort === x.sort) && array(x.order, str) && nullable(x.network, str);
 export const decodeOverview = (x: unknown): Overview => decode(x, object(x) && array(x.devices, device) &&
   array(x.schedules, schedule) && array(x.groups, group) && display(x.display) && array(x.history, receipt) && nullable(x.health, health) &&
   (x.discovery === null || (object(x.discovery) && num(x.discovery.count) && num(x.discovery.time))));
-export const decodeResult = (x: unknown): Result => decode(x, object(x) && str(x.device) && str(x.status) && optionalOutcome(x.outcome));
+
+const commandStatuses = ['verified', 'unverified', 'unknown', 'clean_reverted', 'offline', 'busy', 'unsupported', 'canceled', 'superseded', 'failed'];
+const result = (x: unknown): x is Result => {
+  if (!object(x) || !str(x.device) || !str(x.status) || !commandStatuses.includes(x.status)) return false;
+  const outcome = x.outcome;
+  if (!optionalOutcome(outcome)) return false;
+  return outcome === undefined || (outcome.code === x.status && (outcome.state === 'verified') === (x.status === 'verified'));
+};
+export const unreported = (device: string): Result =>
+  ({ device, status: 'unknown', outcome: { state: 'uncertain', code: 'unknown', retryable: false } });
+export const decodeResult = (device: string): Decoder<Result> => x => decode(x, result(x) && x.device === device);
+// One row per requested device, in the order it was requested. A device the
+// reply does not mention has an unknown result, never an implied success.
+export const decodeResults = (requested: readonly string[]): Decoder<Result[]> => x => {
+  const rows = decode<Result[]>(x, array(x, result));
+  const reported = new Map(rows.map(row => [row.device, row]));
+  decode(x, reported.size === rows.length && rows.every(row => requested.includes(row.device)));
+  return requested.map(device => reported.get(device) ?? unreported(device));
+};
+export const decodeScan = (x: unknown): { count: number } => decode(x, object(x) && num(x.count));
+export const decodeDiagnostic = (x: unknown): Diagnostic => decode(x, object(x) && str(x.version) && str(x.timezone) &&
+  num(x.online) && array(x.networks, (n: unknown): n is Diagnostic['networks'][number] =>
+    object(n) && str(n.name) && str(n.ip) && str(n.broadcast)));
 
 export const modes = ['אוטומטי', 'קירור', 'ייבוש', 'אוורור', 'חימום'];
 export const fans = ['אוטומטי', '1', '2', '3', '4', '5'];
@@ -74,6 +93,7 @@ export const status: Record<string, string> = {
   clean_reverted: 'הבקר איפס את פקודת הניקוי העצמי. הפעלת המחזור לא אומתה.',
   unsupported: 'הפעולה אינה נתמכת', sending: 'שולח פקודה', missed: 'המועד הוחמץ', unknown: 'התוצאה לא ידועה',
   canceled: 'בוטל', conflict: 'בוטל עקב התנגשות', skipped: 'דולג', superseded: 'הוחלף בפקודה חדשה יותר',
+  busy: 'המזגן עסוק בפקודה אחרת', failed: 'המזגן דחה את הפקודה',
 };
 
 export function clock(stamp: number, date = false) {

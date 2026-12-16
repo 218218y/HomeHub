@@ -2,8 +2,8 @@ import { HomeShortcutSettings, ShortcutCard, ShortcutSurface } from '../../../sh
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
-import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
-import { applicationSocket, viewOnlyPage } from '../../../shared/ui/react/device-client';
+import { api, clock, decodeDiagnostic, decodeOverview, decodeResult, decodeResults, decodeScan, mount, status, unreported, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
+import { applicationSocket, jsonObject, refusedRequest, viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
@@ -19,6 +19,7 @@ const empty: Overview = { devices: [], schedules: [], groups: [], display: defau
 const pages = { devices: 'מזגנים', schedules: 'תזמונים', groups: 'תרחישים', settings: 'הגדרות' } as const;
 const filters = { all: 'הכול', on: 'פועלים', off: 'כבויים', favorite: 'מועדפים' } as const;
 const filterKey = 'homehub-climate-device-filter';
+const unknownCommand = 'לא התקבלה תשובה תקינה, ולכן לא ידוע אם הפקודה הגיעה למזגן. בדקו את מצבו לפני שליחה נוספת.';
 type Filter = keyof typeof filters;
 type Page = keyof typeof pages;
 
@@ -74,7 +75,7 @@ export function App() {
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState('');
   const [commandWarnings, setCommandWarnings] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [report, setReport] = useState<{ rows: Result[]; actions: Record<string, Action>; group?: string } | null>(null);
+  const [report, setReport] = useState<{ rows: Result[]; actions: Record<string, Action>; group?: Group } | null>(null);
   const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
   const deviceGrid = useRef<HTMLDivElement>(null);
   const saveOrder = useRef<(ids: string[]) => void>(() => {});
@@ -89,7 +90,7 @@ export function App() {
   }
   async function refresh() {
     const started = revision.current;
-    const next = await api('/overview', 'GET', undefined, decodeOverview);
+    const next = await api('/overview', decodeOverview);
     if (started === revision.current) accept(next);
   }
 
@@ -155,7 +156,7 @@ export function App() {
   }, [page]);
   function fail(error: unknown) { setFailure(error instanceof Error ? error.message : 'הפעולה לא הושלמה'); }
   async function mutate(path: string, method: string, body?: unknown) {
-    try { const result = await api(path, method, body); await refresh(); return result; }
+    try { const result = await api(path, jsonObject, method, body); await refresh(); return result; }
     catch (error) { fail(error); throw error; }
   }
   function changeDisplay({ theme, ...patch }: Partial<Display>) {
@@ -173,7 +174,7 @@ export function App() {
       try {
         const display = { ...latest.current.display, ...patch };
         const started = revision.current;
-        await api('/display', 'PUT', display);
+        await api('/display', jsonObject, 'PUT', display);
         if (started === revision.current) accept({ ...latest.current, display });
         await refresh().catch(fail);
       } catch (error) {
@@ -187,7 +188,7 @@ export function App() {
   async function scan(ip?: string) {
     setScanning(true);
     try {
-      const result = await api<{ count: number }>('/discovery', 'POST', ip ? { ip } : {});
+      const result = await api('/discovery', decodeScan, 'POST', ip ? { ip } : {});
       await refresh();
       setMessage(result.count ? `התקבלה תשובה מ־${result.count} מזגנים` : 'לא התקבלה תשובה בחיפוש הזה');
     } catch (error) { fail(error); }
@@ -201,7 +202,7 @@ export function App() {
     // Keep an unresolved command warning while a new command is in flight.
     // A verified result can resolve only the warning belonging to this device.
     try {
-      const result = await api(`/devices/${id}/state`, 'PATCH', action, decodeResult);
+      const result = await api(`/devices/${id}/state`, decodeResult(id), 'PATCH', action);
       if (result.status === 'verified') {
         setCommandWarnings(previous => updateCommandWarning(previous, id));
         setMessage(status.verified);
@@ -211,20 +212,29 @@ export function App() {
       // Another temperature step needs the setpoint from readback, even if the socket update is delayed.
       if (action.temperature !== undefined) await refresh().catch(fail);
     } catch (error) {
-      const warning = error instanceof Error ? error.message : 'הפעולה לא הושלמה';
+      const warning = refusedRequest(error) ? (error as Error).message : unknownCommand;
       setCommandWarnings(previous => updateCommandWarning(previous, id, warning));
+      if (!refusedRequest(error)) void refresh().catch(() => undefined);
     } finally { pendingIds.current.delete(id); setPending([...pendingIds.current]); }
   }
-  async function execute(actions: Record<string, Action>, group?: string, only?: string[]) {
+  async function execute(actions: Record<string, Action>, group?: Group, only?: string[]) {
     const requested = only || Object.keys(actions);
     if (!requested.length || requested.some(id => pendingIds.current.has(id))) return;
     requested.forEach(id => pendingIds.current.add(id));
     setPending([...pendingIds.current]);
     try {
-      const rows = group ? await api<Result[]>(`/groups/${group}/execute`, 'POST', only) :
-        await api<Result[]>('/power', 'POST', { name: 'פעולה קבוצתית', actions: Object.fromEntries(requested.map(id => [id, actions[id]])) });
+      let rows: Result[];
+      try {
+        rows = group
+          ? await api(`/groups/${group.id}/execute` + (group.revision ? `?revision=${encodeURIComponent(group.revision)}` : ''), decodeResults(requested), 'POST', only)
+          : await api('/power', decodeResults(requested), 'POST', { name: 'פעולה קבוצתית', actions: Object.fromEntries(requested.map(id => [id, actions[id]])) });
+      } catch (error) {
+        if (refusedRequest(error)) { fail(error); return; }
+        rows = requested.map(unreported);
+        void refresh().catch(() => undefined);
+      }
       setReport(previous => ({ rows: only && previous ? previous.rows.map(row => rows.find(r => r.device === row.device) || row) : rows, actions, group }));
-    } catch (error) { fail(error); }
+    }
     finally { requested.forEach(id => pendingIds.current.delete(id)); setPending([...pendingIds.current]); }
   }
   const order = [...new Set([...data.display.order, ...data.devices.map(d => d.id)])];
@@ -364,7 +374,7 @@ export function App() {
         {!data.groups.length && <div className="empty"><Zap size={30} /><strong>{snapshot ? 'אין עדיין תרחישים שמורים' :
           connectionFailed ? 'לא ניתן לקרוא את התרחישים' : 'טוען תרחישים…'}</strong></div>}
         <div className="device-grid">{data.groups.map(group => <article className="plain-card" key={group.id}><h2>{group.name}</h2><p>{Object.keys(group.actions).length} מזגנים</p>
-          <div className="row-actions"><button className="primary" disabled={viewOnlyPage() || Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group.id)}>הפעלת תרחיש</button>
+          <div className="row-actions"><button className="primary" disabled={viewOnlyPage() || Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group)}>הפעלת תרחיש</button>
             {!mount && <><button className="secondary" onClick={() => setGroupEditor(group)}>עריכה</button>
             <button className="secondary" onClick={() => setConfirm({ text: `למחוק את ״${group.name}״?`, run: () => { void mutate(`/groups/${group.id}`, 'DELETE').catch(() => undefined); } })}>מחיקה</button></>}</div></article>)}</div>
       </section>}
@@ -376,13 +386,13 @@ export function App() {
     {selected && <DeviceControl key={selected.id} d={connected ? selected : { ...selected, online: false }} pending={pending.includes(selected.id)} close={() => setActiveDevice(null)}
       control={action => void command(selected.id, action)} save={mount ? undefined : details => mutate(`/devices/${selected.id}`, 'PATCH', details).then(() => setMessage('פרטי המזגן נשמרו')).catch(() => undefined)} />}
     {editor && <ScheduleEditor devices={data.devices} initial={editor} preset={scheduleDevice} close={() => setEditor(null)} save={async rule => {
-      await api(editor.id ? `/schedules/${editor.id}` : '/schedules', editor.id ? 'PATCH' : 'POST', rule);
+      await api(editor.id ? `/schedules/${editor.id}` : '/schedules', jsonObject, editor.id ? 'PATCH' : 'POST', rule);
       await refresh();
       setEditor(null);
       setMessage('התזמון נשמר');
     }} />}
     {groupEditor && <GroupEditor initial={groupEditor} devices={data.devices} close={() => setGroupEditor(null)} save={async group => {
-      await api(groupEditor.id ? `/groups/${groupEditor.id}` : '/groups', groupEditor.id ? 'PATCH' : 'POST', group);
+      await api(groupEditor.id ? `/groups/${groupEditor.id}` : '/groups', jsonObject, groupEditor.id ? 'PATCH' : 'POST', group);
       await refresh(); setGroupEditor(null);
     }} />}
     {confirm && <Modal title={confirm.text} close={() => setConfirm(null)}>
@@ -392,8 +402,11 @@ export function App() {
     {report && <Modal title="תוצאות הפעולה" close={() => setReport(null)}>
       <div className="history-list">{report.rows.map(row => <div key={row.device}><span>{data.devices.find(d => d.id === row.device)?.name || row.device.slice(-4)}</span>
         <strong data-status={row.status}>{status[row.status] ?? row.status}</strong></div>)}</div>
-      {report.rows.map(row => row.status !== 'verified').some(Boolean) && <button className="secondary" disabled={viewOnlyPage() || report.rows.some(row => pending.includes(row.device))}
-        onClick={() => void execute(report.actions, report.group, report.rows.filter(row => row.status !== 'verified').map(row => row.device))}>ניסיון חוזר למזגנים שלא אומתו</button>}
+      {report.rows.some(row => row.status !== 'verified' && row.outcome?.state !== 'rejected') &&
+        <p className="report-note" role="note">כשהתוצאה לא אומתה, ייתכן שהפקודה כבר הגיעה למזגן. בדקו את מצבו לפני שליחת פקודה נוספת.</p>}
+      {/* Only a failure the service proved happened before dispatch may be sent again. */}
+      {report.rows.some(row => row.outcome?.retryable) && <button className="secondary" disabled={viewOnlyPage() || report.rows.some(row => pending.includes(row.device))}
+        onClick={() => void execute(report.actions, report.group, report.rows.filter(row => row.outcome?.retryable).map(row => row.device))}>ניסיון חוזר למזגנים שלא היו זמינים</button>}
     </Modal>}
     <NoticeStack dialog={Boolean(selected || editor || groupEditor || confirm || report)}>
       <FloatingNotice kind="warning" message={!connected && (snapshot || connectionFailed) ? snapshot
@@ -447,10 +460,10 @@ function Settings({ data, display, scan, scanning, edit, fail, restore, remove }
   const [details, setDetails] = useState<Diagnostic | null>(null);
   const [host, setHost] = useState('');
   useEffect(() => {
-    if (!mount) void api<Diagnostic>('/diagnostics').then(setDetails).catch(fail);
+    if (!mount) void api('/diagnostics', decodeDiagnostic).then(setDetails).catch(fail);
   }, []);
   function diagnostics() {
-    void api<Diagnostic>('/diagnostics').then(body => {
+    void api('/diagnostics', jsonObject).then(body => {
       const url = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' }));
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'climate-diagnostics.json'; anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);

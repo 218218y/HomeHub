@@ -43,8 +43,18 @@ export function gatewayRefusal(status: number, value: unknown) {
     value.reason === 'homeOnly' ? 'הפעולה זמינה רק במחשב שבבית.' : undefined;
 }
 
+// An answer from the service that refused or failed a request. A request that
+// ended without a usable answer (timeout, dropped connection, malformed reply)
+// throws something else, and a write in that state may still have been applied.
+export class RequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+export const refusedRequest = (error: unknown) =>
+  error instanceof RequestError && error.status >= 400 && error.status < 500;
+
 export function deviceClient(base: string, headers: Record<string, string>, options: {
   error?: (code: string) => string;
+  fallback?: (status: number) => string | undefined;
   renew?: () => Promise<void>;
   timeout?: number;
 } = {}) {
@@ -64,10 +74,11 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
     const value: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const refusal = gatewayRefusal(response.status, value);
-      if (refusal) throw new Error(refusal);
+      if (refusal) throw new RequestError(refusal, response.status);
       const detail = object(value) ? value.detail : null;
       const issue = Array.isArray(detail) && object(detail[0]) ? detail[0].msg : detail;
-      throw new Error(str(issue) ? options.error?.(issue) ?? issue.replace(/^Value error, /, '') : 'לא ניתן להשלים את הפעולה.');
+      throw new RequestError(str(issue) ? options.error?.(issue) ?? issue.replace(/^Value error, /, '')
+        : options.fallback?.(response.status) ?? 'לא ניתן להשלים את הפעולה.', response.status);
     }
     return parse(value);
   };

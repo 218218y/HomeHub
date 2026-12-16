@@ -369,3 +369,82 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await broadcastTheme('light');
   assert.deepEqual(errors, []);
 });
+
+test('Climate never offers to resend a command whose result is unknown', { timeout: 60_000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+
+  const id = index => String(index).padStart(12, '0');
+  const names = ['סלון', 'מטבח', 'משרד'];
+  const devices = names.map((name, index) => ({ id: id(index + 1), name, area: '', favorite: false, online: true,
+    ip: `192.168.1.${index + 1}`, version: 1, firmware: 'fixture', last_seen: 1700000000,
+    capabilities: ['power'], state: { power: 0 } }));
+  const actions = Object.fromEntries(devices.map(device => [device.id, { power: 1 }]));
+  const overview = { devices, schedules: [], discovery: null, health: null, history: [],
+    display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+    groups: [{ id: 'evening', name: 'ערב', actions, revision: 'shown' }] };
+  const row = (index, status, state, retryable) => ({ device: id(index), status, outcome: { state, code: status, retryable } });
+  const sent = [];
+  const replies = [];
+  await page.route('http://climate.test/**', async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/overview') return route.fulfill({ json: overview });
+    if (url.pathname === '/api/groups/evening/execute') {
+      sent.push({ revision: url.searchParams.get('revision'), only: route.request().postDataJSON() });
+      return route.fulfill(replies.shift());
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
+    return route.fulfill({ path: join(web, url.pathname === '/' ? 'index.html' : url.pathname) });
+  });
+  await page.routeWebSocket('ws://climate.test/api/events', socket => socket.send(JSON.stringify(overview)));
+  await page.goto('http://climate.test/#groups');
+  const run = page.getByRole('button', { name: 'הפעלת תרחיש' });
+  const report = page.getByRole('dialog', { name: 'תוצאות הפעולה' });
+  const retry = report.getByRole('button', { name: /ניסיון חוזר/ });
+  const close = async () => {
+    await page.keyboard.press('Escape');
+    await report.waitFor({ state: 'detached' });
+  };
+
+  // A malformed success, a proxy page and a row for a foreign device all leave every result unknown.
+  for (const reply of [
+    { json: null },
+    { status: 200, contentType: 'text/html', body: '<html>gateway</html>' },
+    { status: 502, contentType: 'text/html', body: 'Bad gateway' },
+    { json: [row(9, 'verified', 'verified', false)] },
+    { json: [row(1, 'verified', 'rejected', false)] },
+  ]) {
+    replies.push(reply);
+    await run.click();
+    await report.waitFor();
+    assert.equal(await report.getByText('התוצאה לא ידועה', { exact: true }).count(), 3);
+    assert.equal(await retry.count(), 0);
+    await close();
+  }
+
+  // A device the reply omits is unknown; only the proven pre-dispatch failure is retryable.
+  replies.push({ json: [row(1, 'unverified', 'uncertain', false), row(2, 'offline', 'rejected', true)] });
+  await run.click();
+  await report.waitFor();
+  await report.getByText('התוצאה לא ידועה', { exact: true }).waitFor();
+  replies.push({ json: [row(2, 'verified', 'verified', false)] });
+  await retry.click();
+  await report.getByText('בוצע ואומת', { exact: true }).waitFor();
+  assert.deepEqual(sent.at(-1), { revision: 'shown', only: [id(2)] });
+  await retry.waitFor({ state: 'detached' });
+  await report.getByRole('note').waitFor();
+  await close();
+
+  // A scene edited elsewhere is refused outright and produces no results.
+  replies.push({ status: 409, json: { detail: 'התרחיש השתנה מאז שהוצג.' } });
+  await run.click();
+  await page.getByText('התרחיש השתנה מאז שהוצג.').waitFor();
+  assert.equal(await report.count(), 0);
+  assert.equal(replies.length, 0);
+  assert.deepEqual(errors, []);
+});

@@ -1,5 +1,7 @@
 import asyncio
+import hashlib
 import hmac
+import json
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -22,6 +24,12 @@ from .store import Store
 
 VERSION = "0.1.1"
 COOKIE = "tadiran_climate_session"
+
+
+def group_revision(group):
+    """Identify the exact commands a group would send, so a client can refuse a changed one."""
+    canonical = json.dumps(group["actions"], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()[:32]
 
 
 class Backup(BaseModel):
@@ -138,7 +146,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
                 "skipping": bool(item.get("skip"))}
 
     def groups():
-        return [{"id": id, **item} for id, item in store.all("groups").items()]
+        return [{"id": id, **item, "revision": group_revision(item)} for id, item in store.all("groups").items()]
 
     def snapshot():
         return {"devices": controller.devices(), "schedules": schedules(), "groups": groups(),
@@ -321,8 +329,11 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         return {"ok": True}
 
     @app.post("/api/groups/{id}/execute")
-    async def execute_group(id: str, retry: list[Mac] | None = None):
-        actions = saved_group(id)["actions"]
+    async def execute_group(id: str, retry: list[Mac] | None = None, revision: str | None = None):
+        saved = saved_group(id)
+        if revision is not None and revision != group_revision(saved):
+            raise HTTPException(409, "התרחיש השתנה מאז שהוצג. בדקו את הפעולות שלו והפעילו אותו מחדש.")
+        actions = saved["actions"]
         async def run(d, action):
             if controller.device(d):
                 return await controller.manual(d, action)
@@ -353,7 +364,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         return JSONResponse({"version": 1, "display": snapshot()["display"], "devices": device_details,
                              "schedules": [{k: v for k, v in s.items() if k not in
                                             {"id", "source", "next", "next_action", "skipping"}} for s in schedules()],
-                             "groups": [{k: v for k, v in g.items() if k != "id"} for g in groups()]},
+                             "groups": [{k: v for k, v in g.items() if k not in {"id", "revision"}} for g in groups()]},
                             headers={"Content-Disposition": 'attachment; filename="climate-backup.json"'})
 
     @app.post("/api/backup")
