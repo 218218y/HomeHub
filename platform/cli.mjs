@@ -1,3 +1,4 @@
+// @ts-check
 import { constants, promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,6 +20,18 @@ const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);
 const expectedLegacyNames = 'Camera Hub|Dreame(?: Web Control)?|Tadiran|Home Lighting|Switcher';
 
+/**
+ * The parts of the supervisor's status reply that this command reads.
+ * @typedef {{ apps: { id: string, status?: string, url?: string, dependency?: { version?: string } }[],
+ *   cluster?: { mode: unknown, state: unknown, lastSync: unknown } }} StatusReply
+ */
+/**
+ * @param {unknown} error
+ * @returns {{ code?: unknown, message?: unknown, errorId?: unknown, hubState?: unknown }}
+ */
+const failureDetails = error => typeof error === 'object' && error !== null ? error : {};
+
+/** @param {number} minimum */
 async function operatorSecret(minimum, maximum = 1024) {
   if (process.stdin.isTTY) throw new Error('Use Manage.cmd to enter the credential securely');
   const chunks = [];
@@ -48,7 +61,7 @@ async function autostart() {
       windowsHide: true, timeout: 9000,
     });
     const output = JSON.parse(stdout.trim());
-    return { tasks: output.tasks.map(task => ({
+    return { tasks: output.tasks.map((/** @type {{ name: string, enabled: unknown }} */ task) => ({
       name: task.name.replace(/S-\d+(?:-\d+)+/g, '[Windows SID]'), enabled: task.enabled,
     })), services: output.services };
   } catch { return null; }
@@ -57,9 +70,10 @@ async function autostart() {
 async function doctor() {
   const { apps, ports, go2rtc } = await loadRegistry();
   const [rows, startup] = await Promise.all([listeners(), autostart()]);
-  const live = await token().then(value => rpc(pipe, value, 'status', [], 4500)).catch(() => null);
+  const live = /** @type {StatusReply | null} */ (await token().then(value => rpc(pipe, value, 'status', [], 4500)).catch(() => null));
   const diagnostics = await Promise.all(Object.keys(apps).map(async id => {
     const app = apps[id];
+    if (!app) throw new Error('Unknown component');
     const details = live?.apps.find(entry => entry.id === id);
     const current = await state(id).catch(() => undefined);
     const installed = current ? await release(codeDir(id, current.active.buildId), id).catch(() => null) : null;
@@ -124,9 +138,10 @@ try {
     const passphrase = await operatorSecret(16);
     try {
       output = await manageBackups(backups => command === 'backup-export'
-        ? backups.export(...args, passphrase) : backups.import(args[0], passphrase, command === 'transfer-import'));
+        ? backups.export(/** @type {string} */ (args[0]), /** @type {string} */ (args[1]), passphrase)
+        : backups.import(/** @type {string} */ (args[0]), passphrase, command === 'transfer-import'));
     } catch (error) {
-      if (error.code === 'ENOENT') throw new Error('The backup or destination path is unavailable');
+      if (failureDetails(error).code === 'ENOENT') throw new Error('The backup or destination path is unavailable');
       throw error;
     } finally { passphrase.fill(0); }
   } else if (command === 'cluster-pair') {
@@ -159,15 +174,15 @@ try {
           const result = await rpc(pipe, secret, command === 'wait-hub' ? 'status' : 'ping', [], 2500);
           if (command === 'wait') { output = result; break; }
           if (command === 'wait-hub') {
-            const hub = result.apps.find(item => item.id === 'hub');
+            const hub = /** @type {StatusReply} */ (result).apps.find(item => item.id === 'hub');
             if (hub?.status === 'ready') { output = hub.url; break; }
-            if (['missing', 'stopped', 'conflict'].includes(hub?.status)) {
+            if (hub?.status && ['missing', 'stopped', 'conflict'].includes(hub.status)) {
               throw Object.assign(new Error('Hub is ' + hub.status + '. Check Manage.cmd doctor.'), { hubState: true });
             }
           }
         } catch (error) {
-          if (error.hubState) throw error;
-          if (command === 'wait-exit' && ['ENOENT', 'ECONNREFUSED', 'ECONNRESET'].includes(error.code)) {
+          if (failureDetails(error).hubState) throw error;
+          if (command === 'wait-exit' && ['ENOENT', 'ECONNREFUSED', 'ECONNRESET'].includes(String(failureDetails(error).code))) {
             output = { supervisor: false }; break;
           }
           failure = error;
@@ -175,11 +190,12 @@ try {
         await delay(250);
       }
       if (!output) throw new Error('Timed out waiting for HomeHub: ' + command, { cause: failure });
-    } else output = await rpc(pipe, secret, command, args);
+    } else output = await rpc(pipe, secret, command ?? '', args);
   }
   console.log(typeof output === 'string' ? output : JSON.stringify(output, null, 2));
 } catch (error) {
-  const reference = /^[a-f0-9]{32}$/.test(error.errorId ?? '') ? ' Reference: ' + error.errorId : '';
-  console.error((error.code === 'ENOENT' ? 'The HomeHub supervisor is unavailable.' : error.message) + reference);
+  const { code, message, errorId } = failureDetails(error);
+  const reference = /^[a-f0-9]{32}$/.test(String(errorId ?? '')) ? ' Reference: ' + errorId : '';
+  console.error((code === 'ENOENT' ? 'The HomeHub supervisor is unavailable.' : message) + reference);
   process.exitCode = 1;
 }

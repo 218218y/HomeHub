@@ -1,3 +1,4 @@
+// @ts-check
 import { rememberedDays } from './gateway-access.mjs';
 
 const page = '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
@@ -10,6 +11,10 @@ const page = '<!doctype html><html lang="he" dir="rtl" data-presentation="portal
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
   '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במחשב זה ל־' + rememberedDays + ' ימים</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
 
+/**
+ * @param {string | undefined} cloudOrigin
+ * @param {string | undefined} releaseId
+ */
 export function portalPage(cloudOrigin, releaseId) {
   let body = page;
   if (/^[a-f0-9]{64}$/.test(releaseId ?? '')) {

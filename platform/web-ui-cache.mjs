@@ -1,13 +1,28 @@
+// @ts-check
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { retryFileAccess, writeAtomicJson } from './atomic-json.mjs';
 import { manifestName, readBounded, signatureName, WebUiReleaseError, verifyWebUi } from './web-ui-release.mjs';
 
+/**
+ * @typedef {{ active: string | null, previous: string | null, highest: number, retained?: string[] }} Selection
+ * @typedef {Awaited<ReturnType<typeof verifyWebUi>>} Snapshot
+ */
+
+/** @param {unknown} id @returns {id is string} */
 const validId = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
+/** @type {Readonly<Selection>} */
 const empty = Object.freeze({ active: null, previous: null, highest: 0 });
 // The cache has one owning process. In that process even distinct
 // handles for the same cache must serialize pointer changes.
+/** @type {Map<string, Promise<unknown>>} */
 const pending = new Map();
+/**
+ * @template T
+ * @param {string} directory
+ * @param {() => Promise<T>} operation
+ * @returns {Promise<T>}
+ */
 function serialize(directory, operation) {
   const next = (pending.get(directory) ?? Promise.resolve()).catch(() => {}).then(operation);
   pending.set(directory, next);
@@ -16,18 +31,27 @@ function serialize(directory, operation) {
   return next;
 }
 
+/** @param {string} path */
 async function directory(path, create = false) {
   if (create) await mkdir(path, { recursive: true, mode: 0o700 });
   if (!(await lstat(path)).isDirectory()) throw new WebUiReleaseError('Invalid Web UI cache directory');
   return realpath(path);
 }
 
+/**
+ * @param {string} path
+ * @param {Uint8Array} bytes
+ */
 async function persisted(path, bytes) {
   const file = await open(path, 'wx', 0o600);
   try { await file.writeFile(bytes); await file.sync(); }
   finally { await file.close(); }
 }
 
+/**
+ * @param {string} root
+ * @param {import('./web-ui-release.mjs').WebUiPolicy} policy
+ */
 export async function openWebUiCache(root, policy) {
   const workspace = await directory(root, true);
   const releases = await directory(join(workspace, 'releases'), true);
@@ -37,9 +61,15 @@ export async function openWebUiCache(root, policy) {
   // Preview retains its original two disk slots. Installed gateways retain
   // four additional releases for late login and delayed asset requests.
   const retainedLimit = policy.channel === 'gateway' ? 4 : 0;
+  /** @type {Map<string, Promise<Snapshot>>} */
   const inFlight = new Map();
-  const ids = selection => [selection.active, selection.previous, ...(selection.retained ?? [])].filter(Boolean);
+  const ids = (/** @type {Readonly<Selection>} */ selection) =>
+    /** @type {string[]} */ ([selection.active, selection.previous, ...(selection.retained ?? [])].filter(Boolean));
 
+  /**
+   * @param {string} name
+   * @param {number} limit
+   */
   async function optionalJson(name, limit) {
     const bytes = await readBounded(workspace, name, limit).catch(error => {
       if (error.code === 'ENOENT') return null;
@@ -58,6 +88,7 @@ export async function openWebUiCache(root, policy) {
     return row.highest;
   }
 
+  /** @returns {Promise<Selection | null>} */
   async function readSelection() {
     const row = await optionalJson('selection.json', 1024);
     if (row === undefined) return null;
@@ -66,12 +97,13 @@ export async function openWebUiCache(root, policy) {
         (row.previous !== null && (!validId(row.previous) || row.previous === row.active)) ||
         (row.active === null && row.previous !== null) || !Number.isSafeInteger(row.highest) || row.highest < 1 ||
         (row.retained !== undefined && (!Array.isArray(row.retained) || row.retained.length > retainedLimit ||
-          row.retained.some(id => !validId(id)) || row.active === null || new Set(ids(row)).size !== ids(row).length))) {
+          row.retained.some((/** @type {unknown} */ id) => !validId(id)) || row.active === null || new Set(ids(row)).size !== ids(row).length))) {
       throw new WebUiReleaseError('Invalid Web UI cache pointer');
     }
     return row;
   }
 
+  /** @returns {Promise<Readonly<Selection>>} */
   async function state() {
     const highest = await history();
     const row = await readSelection();
@@ -92,6 +124,10 @@ export async function openWebUiCache(root, policy) {
     if (row?.highest && !await history()) await writeAtomicJson(historyPath, { highest: row.highest });
   });
 
+  /**
+   * @param {string} id
+   * @param {number} highest
+   */
   async function verifySlot(id, highest) {
     // Share only in-flight verification. Completed bytes must not bypass
     // integrity checks or continue to serve an explicitly withdrawn release.
@@ -107,6 +143,7 @@ export async function openWebUiCache(root, policy) {
     return snapshot;
   }
 
+  /** @param {Snapshot} snapshot */
   async function stage(snapshot) {
     const target = join(releases, snapshot.id);
     const exists = await lstat(target).catch(error => {
@@ -115,14 +152,15 @@ export async function openWebUiCache(root, policy) {
     });
     if (exists && await verifySlot(snapshot.id, snapshot.release.sequence).catch(() => null)) return;
     const temporary = await mkdtemp(join(releases, '.stage-'));
+    /** @type {string | undefined} */
     let quarantine;
     try {
       for (const [name, bytes] of snapshot.files) await persisted(join(temporary, name), bytes);
       await persisted(join(temporary, manifestName), snapshot.manifest);
       await persisted(join(temporary, signatureName), snapshot.signature);
       if (exists) {
-        quarantine = await mkdtemp(join(releases, '.stage-'));
-        await retryFileAccess(() => rename(target, join(quarantine, 'invalid')));
+        const holding = quarantine = await mkdtemp(join(releases, '.stage-'));
+        await retryFileAccess(() => rename(target, join(holding, 'invalid')));
       }
       await retryFileAccess(() => rename(temporary, target));
       await verifySlot(snapshot.id, snapshot.release.sequence);
@@ -132,6 +170,7 @@ export async function openWebUiCache(root, policy) {
     }
   }
 
+  /** @param {Readonly<Selection>} selection */
   async function snapshot(selection) {
     for (const id of [selection.active, selection.previous]) {
       if (!id) continue;
@@ -141,6 +180,7 @@ export async function openWebUiCache(root, policy) {
     return null;
   }
 
+  /** @param {Selection} selection */
   async function commit(selection) {
     // Persist the independent high-water mark before changing the pointer.
     // If interrupted between these writes, serving fails closed; explicit
@@ -159,6 +199,7 @@ export async function openWebUiCache(root, policy) {
   }
 
   return {
+    /** @param {string} [id] */
     async snapshot(id) {
       const current = await serialize(workspace, state).catch(() => empty);
       const result = id === undefined ? await snapshot(current) : validId(id) && ids(current).includes(id)
@@ -172,10 +213,11 @@ export async function openWebUiCache(root, policy) {
     async status() {
       const current = await state();
       const active = await snapshot(current);
-      const previous = current.previous && await verifySlot(current.previous, current.highest).catch(() => null);
+      const previous = current.previous ? await verifySlot(current.previous, current.highest).catch(() => null) : null;
       return { current: active?.release ?? null, previous: previous?.id !== active?.id ? previous?.release ?? null : null,
         highest: current.highest, configuredRelease: current.active, serving: active?.id ?? null };
     },
+    /** @param {string | Map<string, Buffer>} source */
     activate(source, { recover = false } = {}) {
       return serialize(workspace, async () => {
         const current = await state().catch(async error => {

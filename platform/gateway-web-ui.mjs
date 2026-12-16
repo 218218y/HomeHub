@@ -1,3 +1,4 @@
+// @ts-check
 import { createPublicKey } from 'node:crypto';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { writeAtomicJson } from './atomic-json.mjs';
@@ -9,6 +10,14 @@ const channel = 'gateway';
 const maximumConfig = 8192;
 const minute = 60000;
 
+/**
+ * @typedef {{ version: 1, enabled: boolean, source: string, trustedPublicKey: string, minimumSequence: number, refreshMinutes: number }} Settings
+ * @typedef {{ value: Settings, source: string | null, trustedKey: import('node:crypto').KeyObject }} Config
+ * @typedef {{ descriptor: string, config: Config, policy: import('./web-ui-release.mjs').WebUiPolicy, ready: ReturnType<typeof openWebUiCache> }} Entry
+ * @typedef {(url: URL, init: RequestInit) => Promise<Response>} FeedRequest
+ */
+
+/** @param {unknown} value */
 function httpsSource(value) {
   if (value === 'local') return null;
   if (typeof value !== 'string' || value.length > 1024 || !/^https:\/\//.test(value)) throw new WebUiReleaseError('Use a fixed HTTPS Web UI source or local');
@@ -20,6 +29,7 @@ function httpsSource(value) {
   return url.href;
 }
 
+/** @param {unknown} value */
 function publicKey(value) {
   if (typeof value !== 'string' || !/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\s*$/.test(value)) {
     throw new WebUiReleaseError('Use an Ed25519 public key in PEM format');
@@ -31,7 +41,13 @@ function publicKey(value) {
   return key;
 }
 
-function parseSettings(value) {
+/**
+ * @param {unknown} input
+ * @returns {Config}
+ */
+function parseSettings(input) {
+  // Every field is checked before the value is returned as Settings.
+  const value = /** @type {Record<string, any>} */ (input);
   if (!value || value.version !== 1 || typeof value.enabled !== 'boolean' ||
       !Number.isSafeInteger(value.minimumSequence) || value.minimumSequence < 1 ||
       !Number.isSafeInteger(value.refreshMinutes) || value.refreshMinutes < 0 || value.refreshMinutes > 1440 ||
@@ -41,9 +57,15 @@ function parseSettings(value) {
   }
   const source = httpsSource(value.source);
   if (!source && value.refreshMinutes) throw new WebUiReleaseError('Automatic updates need an HTTPS source');
-  return { value, source, trustedKey: publicKey(value.trustedPublicKey) };
+  return { value: /** @type {Settings} */ (value), source, trustedKey: publicKey(value.trustedPublicKey) };
 }
 
+/**
+ * @param {FeedRequest} request
+ * @param {URL} url
+ * @param {number} limit
+ * @param {AbortSignal} signal
+ */
 async function readRemote(request, url, limit, signal) {
   const response = await request(url, { signal, redirect: 'error', credentials: 'omit', cache: 'no-store' });
   if (!response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
@@ -66,11 +88,27 @@ async function readRemote(request, url, limit, signal) {
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
+/**
+ * @param {string} directory
+ * @param {{ request?: FeedRequest }} [options]
+ */
 export function gatewayWebUi(directory, { request = fetch } = {}) {
-  let current, issue, operation, nextRefresh = 0;
+  /** @type {Entry | undefined} */
+  let current;
+  /** @type {string | undefined} */
+  let issue;
+  /** @type {Promise<void> | undefined} */
+  let operation;
+  let nextRefresh = 0;
+  /** @type {Promise<unknown>} */
   let managed = Promise.resolve();
   const shutdown = new AbortController();
 
+  /**
+   * @template T
+   * @param {() => T | Promise<T>} task
+   * @returns {Promise<T>}
+   */
   function serialize(task) {
     const result = managed.then(task);
     managed = result.catch(() => {});
@@ -85,6 +123,7 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
     return bytes && parseSettings(JSON.parse(bytes.toString('utf8')));
   }
 
+  /** @returns {Promise<Entry | undefined>} */
   async function openPolicy() {
     let config;
     try { config = await settings(); }
@@ -92,7 +131,7 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
     const descriptor = config?.value.enabled && JSON.stringify(config.value);
     if (descriptor && current?.descriptor === descriptor) return current;
     current = undefined;
-    if (!descriptor) return;
+    if (!descriptor || !config) return;
     const policy = { channel, connectorApi: gatewayDashboardApi, trustedKey: config.trustedKey, minimumSequence: config.value.minimumSequence };
     const entry = { descriptor, policy, config, ready: openWebUiCache(join(directory, 'web-ui-gateway'), policy) };
     current = entry;
@@ -104,6 +143,7 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
     return current === entry ? entry : undefined;
   }
 
+  /** @param {string} [id] */
   async function snapshot(id) {
     const entry = await openPolicy().catch(() => undefined);
     if (!entry || current !== entry || shutdown.signal.aborted) return null;
@@ -128,6 +168,7 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
     };
   }
 
+  /** @param {Entry} entry */
   async function refresh(entry) {
     if (!entry.config.source) throw new WebUiReleaseError('Configure an HTTPS Web UI feed before refreshing');
     const cache = await entry.ready;
@@ -146,18 +187,21 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
     const folder = new URL('releases/' + next.id + '/', entry.config.source);
     const files = new Map([[manifestName, manifest], [signatureName, signature]]);
     for (const name of webUiAssets) {
-      files.set(name, await readRemote(request, new URL(name, folder), next.release.files[name].size, signal));
+      const expected = next.release.files[name];
+      if (!expected) throw new WebUiReleaseError('Invalid Web UI release asset record');
+      files.set(name, await readRemote(request, new URL(name, folder), expected.size, signal));
     }
     signal.throwIfAborted();
     if ((await openPolicy()) !== entry) throw new WebUiReleaseError('Web UI policy changed while downloading');
     await cache.activate(files);
   }
 
+  /** @param {readonly (string | undefined)[]} args */
   async function operate(args) {
     const [action, source, keyFile, floor, interval] = args;
     if (action === 'status') return status();
     if (action === 'configure') {
-      if (!isAbsolute(keyFile ?? '')) throw new WebUiReleaseError('Provide the absolute path of the trusted public PEM');
+      if (!keyFile || !isAbsolute(keyFile)) throw new WebUiReleaseError('Provide the absolute path of the trusted public PEM');
       // Read the key from the operator's file. The HTTPS feed cannot choose it.
       const trustedPublicKey = (await readBounded(dirname(keyFile), basename(keyFile), maximumConfig).catch(error => {
         if (error.code === 'ENOENT') throw new WebUiReleaseError('Trusted public key file was not found');
@@ -179,7 +223,7 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
         try { await refresh(entry); }
         catch (error) { issue = 'refreshFailed'; throw error; }
       } else if (action === 'import') {
-        if (!isAbsolute(source ?? '')) throw new WebUiReleaseError('Provide the absolute directory of a signed Web UI release');
+        if (!source || !isAbsolute(source)) throw new WebUiReleaseError('Provide the absolute directory of a signed Web UI release');
         await cache.activate(source, { recover: true });
       } else if (action === 'rollback') await cache.rollback();
       else if (action === 'factory') await cache.rollback({ factory: true });
@@ -191,8 +235,12 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
 
   return {
     async selection() { return (await snapshot())?.id; },
+    /**
+     * @param {string} id
+     * @param {string} name
+     */
     async asset(id, name) { return (await snapshot(id))?.files.get(name); },
-    command: args => serialize(() => {
+    command: (/** @type {readonly (string | undefined)[]} */ args) => serialize(() => {
       if (shutdown.signal.aborted) throw new WebUiReleaseError('The gateway is shutting down');
       return operate(args);
     }),
