@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 // The one-line service summary shown in camera settings.
 export function describeCameraHealth(health) {
   const engine = !health.go2rtc.available ? 'go2rtc אינו זמין' : !health.go2rtc.streamsReadable
@@ -34,9 +35,10 @@ export function createServiceCheck({ mount, update, active }) {
       const request = current = new AbortController();
       update({ serviceStatus: 'בודק שירותים…', serviceBusy: true, serviceReport: false });
       try {
-        const result = await fetch(mount + '/health', { signal: AbortSignal.any([request.signal, AbortSignal.timeout(4500)]) });
+        const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4500)]);
+        const result = await fetch(mount + '/health', { signal });
         if (!result.ok) throw new Error('Camera Hub health is unavailable');
-        const serviceStatus = describeCameraHealth(await result.json());
+        const serviceStatus = describeCameraHealth(await readJson(result, signal, 256 * 1024));
         if (!request.signal.aborted) update({ serviceStatus, serviceReport: true });
       } catch {
         if (!request.signal.aborted) update({ serviceStatus: 'לא התקבל מענה מהשירות המקומי' });

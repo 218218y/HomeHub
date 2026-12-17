@@ -119,6 +119,10 @@ export async function listenGateway(settings: Settings, directory: string, acces
     if (error.code !== 'ENOENT') throw error;
     return readFile(new URL('../shared/ui/presentation.js', import.meta.url), 'utf8');
   });
+  const reader = await readFile(new URL('./bounded-json.js', import.meta.url), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return readFile(new URL('../shared/ui/bounded-json.js', import.meta.url), 'utf8');
+  });
   const portalSession = await readFile(new URL('./portal-session.mjs', import.meta.url), 'utf8');
   const binding = () => gatewayBinding(settings);
   // An asynchronous health/target lookup must never outlive its authorization.
@@ -149,6 +153,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       }
       const asset = assets.get(url.pathname);
       if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
+      if (safe(req.method) && url.pathname === '/portal-json.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : reader);
       if (safe(req.method) && url.pathname === '/portal-session.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : portalSession);
       if (safe(req.method) && url.pathname === '/portal-presentation.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
       if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);

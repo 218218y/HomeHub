@@ -302,8 +302,12 @@ async function dreameExchange(upstream, id, intent, receiptId, signal, mock) {
 }
 
 export async function handleShortcut(req, res, url, origin, ports, json, { mock = false } = {}) {
+  const refuse = (status, error) => {
+    res.setHeader('X-HomeHub-Dispatch', 'none');
+    return json(res, status, { error });
+  };
   const match = /^\/api\/v1\/shortcuts\/([a-z]+)\/([A-Za-z0-9_:-]{1,96})(?:\/receipts\/([a-f0-9-]{36})|\/(power|talk|recording)|\/recording\/download\/([a-f0-9-]{36})|\/archive\/(session|catalog|\d{1,10}))?$/.exec(url.pathname);
-  if (!match || (url.search && !match[6]) || !Object.hasOwn(ports, match[1])) return json(res, 404, { error: 'notFound' });
+  if (!match || (url.search && !match[6]) || !Object.hasOwn(ports, match[1])) return refuse(404, 'notFound');
   const [, app, id, receiptId, cameraAction, ticket, archive] = match;
   const dreame = app === 'dreame';
   const camera = app === 'camera';
@@ -311,10 +315,10 @@ export async function handleShortcut(req, res, url, origin, ports, json, { mock 
       (receiptId && (!dreame || !dreameIdentity(receiptId) || req.method !== 'GET')) ||
       (cameraAction && (!camera || req.method !== 'POST')) ||
       (ticket && (!camera || !uuid.test(ticket) || req.method !== 'GET')) ||
-      (archive && (!camera || req.method !== 'GET'))) return json(res, 404, { error: 'notFound' });
+      (archive && (!camera || req.method !== 'GET'))) return refuse(404, 'notFound');
   if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin) || !['GET','POST'].includes(req.method) ||
       (!ticket && req.headers['x-homehub-client'] !== 'shortcut') || (req.method === 'POST' && req.headers.origin !== origin) ||
-      ![undefined,'same-origin','none'].includes(req.headers['sec-fetch-site'])) return json(res, 403, { error: 'forbidden' });
+      ![undefined,'same-origin','none'].includes(req.headers['sec-fetch-site'])) return refuse(403, 'forbidden');
   const target = { app: match[1], id: match[2] };
   const port = ports[target.app];
   if (!validPort(port, origin)) return json(res, 503, { error: 'unavailable' });
@@ -331,7 +335,7 @@ export async function handleShortcut(req, res, url, origin, ports, json, { mock 
       if (req.method === 'POST') intent = readDreameIntent(await incoming(req));
     } else plan = req.method === 'GET' ? { path: readPath(target), method: 'GET' } : commandPlan(target, await incoming(req));
   }
-  catch { return json(res, 400, { error: 'invalidRequest' }); }
+  catch { return refuse(400, 'invalidRequest'); }
   if (res.destroyed || req.aborted) return;
   const upstream = 'http://127.0.0.1:' + port;
   const controller = new AbortController();
@@ -366,7 +370,12 @@ export async function handleShortcut(req, res, url, origin, ports, json, { mock 
     const response = await fetch(upstream + plan.path, { method: plan.method, redirect: 'error', signal,
       headers: { ...headers, ...(plan.body && { origin: upstream, 'content-type': 'application/json' }) },
       body: plan.body ? JSON.stringify(plan.body) : undefined });
-    if (!response.ok) { await response.body?.cancel(); return json(res, response.status >= 400 && response.status <= 599 ? response.status : 502, { error: 'upstreamRejected' }); }
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status >= 400 && response.status < 500 && response.headers.get('x-homehub-dispatch') === 'none')
+        return refuse(response.status, 'upstreamRejected');
+      return json(res, response.status >= 400 && response.status <= 599 ? response.status : 502, { error: 'upstreamRejected' });
+    }
     const value = await upstreamJson(response);
     signal.throwIfAborted();
     return json(res, 200, value);

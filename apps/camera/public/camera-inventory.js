@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 import { checked } from './camera-http.js';
 
 /** @typedef {'go2rtc'|'xiaomi'} Source */
@@ -147,7 +148,7 @@ export function createInventoryReader(mount, fetcher = fetch, shortcut) {
         await checked(response);
         signal.throwIfAborted();
         /** @type {unknown} */
-        const data = await response.json();
+        const data = await readJson(response, signal, 4 * 1024 * 1024);
         signal.throwIfAborted();
         const inventory = decodeInventory(data);
         publish(inventory);

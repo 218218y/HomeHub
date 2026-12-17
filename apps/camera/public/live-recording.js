@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 const working = new Set(['arming', 'recording', 'finalizing']);
 const warnings = {
   recordingBusy: 'כבר פועלת הקלטה או שמספר ההקלטות המרבי הגיע.',
@@ -42,11 +43,12 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
 
   async function call(action, request, keepalive = false) {
     const { camera, ...body } = request;
+    const signal = AbortSignal.timeout(4500);
     const response = await fetcher(mount + '/api/live-recordings/' + camera + '/' + action, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'live-recording' },
-      body: JSON.stringify(body), keepalive, signal: AbortSignal.timeout(4500),
+      body: JSON.stringify(body), keepalive, signal,
     });
-    const data = await response.json();
+    const data = await readJson(response, signal, 64 * 1024);
     if (!response.ok) throw new Error(data.error);
     if (action !== 'ticket' && (data?.id !== request.id || (!working.has(data.state) && !['ready', 'partial', 'failed'].includes(data.state)) ||
         (data.filename !== undefined && (!['ready', 'partial'].includes(data.state) || typeof data.filename !== 'string' ||

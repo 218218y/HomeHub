@@ -1,3 +1,4 @@
+import { readJson, lostRole } from '../bounded-json.js';
 export type Decoder<T> = (input: unknown) => T;
 export const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -57,10 +58,11 @@ export function subscribePageRole(listener: () => void) {
 export async function recheckPageRole() {
   if (!location.pathname.startsWith('/apps/') || pageRole() !== 'control') return;
   try {
-    const response = await fetch('/api/v1/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-    const value = await boundedJson(response, 64 * 1024);
-    if (response.status === 401 && object(value) && str(value.error)) withdrawControl('unknown');
-    else if (response.ok && object(value) && value.role === 'view') withdrawControl('view');
+    const signal = AbortSignal.timeout(4000);
+    const response = await fetch('/api/v1/status', { cache: 'no-store', signal });
+    const value = await boundedJson(response, 64 * 1024, signal);
+    const lost = lostRole(response.status, value);
+    if (lost) withdrawControl(lost);
   } catch { /* The next check, or the gateway's refusal of a write, decides. */ }
 }
 
@@ -77,8 +79,9 @@ export function pageRole(): PageRole {
 export async function establishPageRole() {
   if (pageRole() !== 'unknown') return;
   try {
-    const response = await fetch('/api/v1/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-    const value = await boundedJson(response, 64 * 1024);
+    const signal = AbortSignal.timeout(4000);
+    const response = await fetch('/api/v1/status', { cache: 'no-store', signal });
+    const value = await boundedJson(response, 64 * 1024, signal);
     if (response.ok && object(value) && accountRole(value.role)) reportedRole = value.role;
   } catch { /* The role stays unknown and the page stays read-only. */ }
 }
@@ -123,24 +126,16 @@ export function provesRefusal(response: Response, value: unknown) {
 const replyLimit = 16 * 1024 * 1024;
 
 // `null` for a body that is absent, not UTF-8 or not JSON; a body over the limit is abandoned.
-export async function boundedJson(response: Response, limit = replyLimit): Promise<unknown> {
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let text = '', size = 0, valid = true;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel().catch(() => {});
-      throw new Error('תשובת השירות גדולה מהצפוי.');
-    }
-    // An invalid body is still read to its end, within the same limit.
-    if (valid) try { text += decoder.decode(value, { stream: true }); } catch { valid = false; }
-  }
-  if (!valid) return null;
-  try { return JSON.parse(text + decoder.decode()) as unknown; } catch { return null; }
+export function boundedJson(response: Response, limit = replyLimit, signal = AbortSignal.timeout(22000)): Promise<unknown> {
+  return readJson(response, signal, limit, true);
+}
+
+// A policy refusal is authoritative across the open dashboard. Other
+// applications may still be controlled after a local-only refusal.
+export function policyError(response: Response, value: unknown) {
+  const refusal = gatewayRefusal(response.status, value);
+  if (refusal && object(value) && value.reason === 'viewOnly') withdrawControl('view');
+  if (refusal) return new RequestError(refusal, response.status, true);
 }
 
 export function deviceClient(base: string, headers: Record<string, string>, options: {
@@ -151,9 +146,10 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
 } = {}) {
   return async function request<T>(path: string, parse: Decoder<T>, method = 'GET', data?: unknown, signal?: AbortSignal) {
     const limit = AbortSignal.timeout(options.timeout ?? 22000);
+    const deadline = signal ? AbortSignal.any([signal, limit]) : limit;
     const send = () => fetch(base + path, { method, headers: { ...headers, ...(data !== undefined && { 'Content-Type': 'application/json' }) },
       body: data === undefined ? undefined : JSON.stringify(data), cache: 'no-store',
-      signal: signal ? AbortSignal.any([signal, limit]) : limit });
+      signal: deadline });
     let response = await send();
     if (response.status === 401 && options.renew && (method === 'GET' || method === 'HEAD')) {
       await response.body?.cancel().catch(() => {});
@@ -162,12 +158,11 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
       limit.throwIfAborted();
       response = await send();
     }
-    const value = await boundedJson(response);
+    const value = await boundedJson(response, replyLimit, deadline);
     if (!response.ok) {
       const notSent = provesRefusal(response, value);
-      const refusal = gatewayRefusal(response.status, value);
-      if (refusal && object(value) && value.reason === 'viewOnly') withdrawControl('view');
-      if (refusal) throw new RequestError(refusal, response.status, notSent);
+      const refusal = policyError(response, value);
+      if (refusal) throw refusal;
       const detail = object(value) ? value.detail : null;
       const issue = Array.isArray(detail) && object(detail[0]) ? detail[0].msg : detail;
       throw new RequestError(str(issue) ? options.error?.(issue) ?? issue.replace(/^Value error, /, '')

@@ -20,6 +20,7 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
   const [talk, capture] = await Promise.all(['live-talk.js', 'talk-capture.js'].map(name => readFile(join('apps/camera/public', name))));
   const commands = [];
   const server = createServer(async (req, res) => {
+    if (req.url === '/bounded-json.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile('shared/ui/bounded-json.js'));
     if (req.url === '/live-talk.js' || req.url === '/assets/talk-capture.js') {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(req.url === '/live-talk.js' ? talk : capture);
     }
@@ -842,7 +843,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const name = path === '/cameras/' ? 'cameras.html' : path === '/cameras/recordings/' ? 'recordings.html' : path.split('/').at(-1);
     if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
     const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name) ? workspace :
-      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
+      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js', 'bounded-json.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
     void readFile(join(dir, name), 'utf8').then(content => {
       const extension = name.split('.').at(-1);
       const body = extension === 'html' ? mountedHtml(content, 'camera', '') : content;

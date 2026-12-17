@@ -15,7 +15,7 @@ import { cameraLayoutId } from '../../apps/camera/public/camera-inventory.js';
 
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
-const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js','pointer-reorder.js','home-shortcuts.js','floating-notice.css'];
+const sharedAssets = ['bounded-json.js','base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js','pointer-reorder.js','home-shortcuts.js','floating-notice.css'];
 const hubInstallAssets = ['homehub.webmanifest','homehub-192.png','homehub-512.png'];
 const types = { webmanifest:'application/manifest+json', png:'image/png', css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
 function send(res, status, body, type = 'application/json') {

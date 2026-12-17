@@ -230,6 +230,9 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     assert.equal((await send(path)).status, 200);
   }
   assert.equal((await send('/assets/manage.js')).status, 401);
+  const reader = await send('/portal-json.js');
+  assert.equal(reader.status, 200);
+  assert.equal(typeof (await import('data:text/javascript,' + encodeURIComponent(reader.body))).readJson, 'function');
   const sessionModule = await send('/portal-session.js');
   assert.equal(sessionModule.status, 200);
   assert.match(sessionModule.headers['content-type'], /^text\/javascript/);
@@ -1178,6 +1181,7 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
 
 // The portal controller is the exact module served by the Gateway; these tests
 // do not depend on Chromium, real credentials, or a wall-clock race.
+const { readJson } = await import('../shared/ui/bounded-json.js');
 const { createPortalSession, decodePortalStatus } = await import('../platform/portal-session.mjs');
 const validPortalStatus = () => ({ apiVersion: 1, role: 'control', apps: [
   { id:'camera', label:'Camera', status:'ready', available:true, url:'/apps/camera/cameras/' },
@@ -1263,11 +1267,11 @@ test('portal page wiring does not publish a login completed after pagehide until
   const window={addEventListener:(name,fn)=>events.set(name,fn)};window.parent=window;
   const document={querySelector:id=>nodes.get(id),addEventListener:()=>{},hidden:false};
   const flush=()=>new Promise(resolve=>setImmediate(resolve));
-  const context={...portal,window,document,AbortSignal,FormData:class {get(){return 'value';}has(){return true;}},setInterval:()=>0,
+  const context={...portal,readJson,window,document,AbortSignal,FormData:class {get(){return 'value';}has(){return true;}},setInterval:()=>0,
     loadDashboard:async()=>({renderDashboard:rows=>renderings.push(rows)}),
-    fetch:async path=>path==='/session'?loginReply.promise:++reads===1?{status:401,ok:false}:{status:200,ok:true,json:async()=>validPortalStatus()},
+    fetch:async path=>path==='/session'?loginReply.promise:++reads===1?{status:401,ok:false}:Response.json(validPortalStatus()),
   };
-  runInNewContext(script.replace(/^import .*portal-session\.js';$/m,'').replace("import('/assets/gateway-home.js')",'loadDashboard()'),context);
+  runInNewContext(script.replace(/^import .*portal-(?:session|json)\.js';$/gm,'').replace("import('/assets/gateway-home.js')",'loadDashboard()'),context);
   await flush(); assert.equal(login.hidden,false);
   events.get('#login:submit')({preventDefault(){}}); events.get('pagehide')();
   loginReply.resolve({status:200,ok:true}); await flush();
@@ -1288,11 +1292,11 @@ test('portal reports a failed signed dashboard load without switching versions o
   const window = { addEventListener() {} }; window.parent = window;
   const attempted = [];
   const document = { querySelector: id => id === 'meta[name="homehub-dashboard"]' ? { content: base } : nodes.get(id), addEventListener() {}, hidden: false };
-  const context = { ...portal, window, document, AbortSignal, setInterval: () => 0,
+  const context = { ...portal, readJson, window, document, AbortSignal, setInterval: () => 0,
     loadDashboard: async path => { attempted.push(path); throw new Error('retired release'); },
-    fetch: async () => ({ status: 200, ok: true, json: async () => validPortalStatus() }),
+    fetch: async () => Response.json(validPortalStatus()),
   };
-  runInNewContext(script.replace(/^import .*portal-session\.js';$/m, '')
+  runInNewContext(script.replace(/^import .*portal-(?:session|json)\.js';$/gm, '')
     .replace("import(dashboardBase + 'gateway-home.js')", "loadDashboard(dashboardBase + 'gateway-home.js')")
     .replace("import('/assets/gateway-home.js')", "loadDashboard('/assets/gateway-home.js')"), context);
   await new Promise(resolve => setImmediate(resolve));

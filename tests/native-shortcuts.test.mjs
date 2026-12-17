@@ -10,12 +10,49 @@ import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, d
 import { cameraShortcutStreams, handleShortcut } from '../hub/shortcut-http.mjs';
 import { cameraStreamAllowed, decodeCameraShortcut, projectCameraShortcut } from '../hub/frontend/camera-shortcut-contract.mts';
 import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
+import { request as requestShortcut } from '../hub/frontend/shortcut-request.mts';
+import { refusedRequest, pageRole } from '../shared/ui/react/device-client.ts';
 import { appPolicy } from '../platform/gateway-policy.mts';
 
 const lamp = { app: 'lighting', id: 'demo-lamp' };
 const air = { app: 'aircare', id: '01234567' };
 const climate = { app: 'climate', id: 'demo-climate' };
 const sw = { app: 'switcher', id: 'switch_1' };
+
+test('shortcut writes respect gateway policy, distinguish uncertain replies and never renew a session', async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  async function write(reply, gateway = true) {
+    let sends = 0;
+    globalThis.fetch = async (path, options) => {
+      sends++;
+      assert.equal(options.method, 'POST');
+      assert.equal(path, gateway ? '/apps/aircare/api/devices/01234567/command' : '/api/v1/shortcuts/aircare/01234567');
+      if (reply instanceof Error) throw reply;
+      return reply;
+    };
+    const error = await requestShortcut(air, gateway, AbortSignal.timeout(3000), { field: 'power', value: false })
+      .then(() => assert.fail('unexpected command success'), reason => reason);
+    assert.equal(sends, 1);
+    assert.notEqual(error.name, 'AssertionError');
+    return error;
+  }
+  for (const reply of [Response.json({}, { status: 401 }), Response.json({ error: 'foreign' }, { status: 403 }),
+    new Response('{', { status: 403, headers: { 'Content-Type': 'application/json' } }),
+    new Response('<html/>'), new DOMException('timed out', 'TimeoutError')]) {
+    assert.equal(refusedRequest(await write(reply)), false);
+  }
+  assert.equal(refusedRequest(await write(Response.json({ reason: 'viewOnly' }, { status: 403 }), false)), false);
+  assert.equal(refusedRequest(await write(new Response(null, { status: 409, headers: { 'X-HomeHub-Dispatch': 'none' } }), false)), true);
+  const home = await write(Response.json({ reason: 'homeOnly' }, { status: 403 }));
+  assert.equal(refusedRequest(home), true);
+  assert.match(home.message, /במחשב שבבית/);
+  assert.equal(pageRole(), 'control');
+  const view = await write(Response.json({ reason: 'viewOnly' }, { status: 403 }));
+  assert.equal(refusedRequest(view), true);
+  assert.match(view.message, /לצפייה בלבד/);
+  assert.equal(pageRole(), 'view');
+});
 
 test('native shortcuts project exact enrolled identities and preserve control capabilities', () => {
   const data = { name: 'Lamp', device: { id: lamp.id }, online: true, pending: false,
@@ -429,6 +466,7 @@ test('local shortcut relay scopes cookies and commands, refuses redirects and ne
     assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream);
     const chunks = []; for await (const c of req) chunks.push(c);
     assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { field:'power', value:false });
+    if (mode === 'refused') return res.writeHead(409, { 'X-HomeHub-Dispatch': 'none' }).end();
     if (mode === 'lost') return req.socket.destroy();
     return json(res, 200, { outcome:{state:'verified',code:'ok',retryable:false} });
   });
@@ -444,12 +482,21 @@ test('local shortcut relay scopes cookies and commands, refuses redirects and ne
   const before = calls;
   assert.equal((await write({field:'power',value:false}, {Origin:'https://example.invalid'})).status, 403);
   assert.equal((await write({field:'power',value:false}, {'Sec-Fetch-Site':'cross-site'})).status, 403);
-  assert.equal((await write({field:'token',value:1})).status, 400);
+  const invalid = await write({field:'token',value:1});
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.headers.get('X-HomeHub-Dispatch'), 'none');
   assert.equal((await fetch(endpoint)).status, 403);
   assert.equal((await fetch(endpoint+'?path=/admin',{headers})).status, 404);
   assert.equal(calls, before);
   assert.equal((await write({field:'power',value:false})).status, 200);
-  mode = 'lost'; assert.equal((await write({field:'power',value:false})).status, 503); assert.equal(writes, 2);
+  mode = 'lost';
+  const lost = await write({field:'power',value:false});
+  assert.equal(lost.status, 503); assert.equal(writes, 2);
+  assert.equal(lost.headers.get('X-HomeHub-Dispatch'), null);
+  mode = 'refused';
+  const refused = await write({field:'power',value:false});
+  assert.equal(refused.status, 409); assert.equal(writes, 3);
+  assert.equal(refused.headers.get('X-HomeHub-Dispatch'), 'none');
   mode = 'redirect'; assert.equal((await read()).status, 503);
   mode = 'oversize'; assert.equal((await read()).status, 503);
 });
