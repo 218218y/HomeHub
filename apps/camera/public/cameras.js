@@ -1,6 +1,6 @@
 import { createMsePlayer } from './mse-player.js';
 import { startLiveSession } from './live-session.js';
-import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, suspendLive } from './live-policy.js';
+import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, repairedEnginePeers, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity } from './playback-controls.js';
 import { createLiveQualityPreference, liveQualityKey } from './live-quality-preference.js';
@@ -648,6 +648,7 @@ function recoverPlayback(camera, player, failure) {
   }
   if (failure === 'engineAuthorization') {
     clearPlayback(camera, true);
+    camera.engineAuthBlocked = true;
     camera.recoveryBlocked = true;
     camera.error = 'go2rtc דורש אימות חשבון Xiaomi. אפשר לבחור Xiaomi בהגדרות.';
     if (!mount && !camera.engineRepairAttempted && camera.features?.locate &&
@@ -733,8 +734,13 @@ async function locateCamera(camera, checkNetwork, authRejected = false, engineRe
         if (settingsError) camera.error = settingsError;
       } else if (engineRepair) {
         if (changed) {
-          camera.recoveryBlocked = false;
-          camera.error = undefined;
+          for (const item of repairedEnginePeers(camera, [...devices.values()])) {
+            item.engineAuthBlocked = false;
+            item.engineRepairAttempted = true;
+            item.recoveryBlocked = false;
+            item.error = undefined;
+            updateTile(item);
+          }
         } else if (settingsError) camera.error = settingsError;
       } else if (changed) {
         camera.retries = 0;
@@ -1031,6 +1037,7 @@ function setWanted(camera, wanted, retry = false) {
     camera.nativeRetries = 0;
     camera.nativeFailed = false;
     camera.authAddressBlocked = false;
+    camera.engineAuthBlocked = false;
     camera.engineRepairAttempted = false;
     camera.useWebRTC = false;
     camera.recoveryBlocked = false;
@@ -1097,6 +1104,7 @@ function syncPresentation() {
       camera.retryTimer = undefined;
       camera.recoveryBlocked = false;
       camera.authAddressBlocked = false;
+      camera.engineAuthBlocked = false;
       camera.engineRepairAttempted = false;
       camera.retries = 0;
       camera.nativeRetries = 0;
