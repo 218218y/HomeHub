@@ -1513,7 +1513,8 @@ const tailscaleOutput = {
   Self: { HostName: 'hub', DNSName: 'hub.tail1234.ts.net.', TailscaleIPs: ['100.80.1.20', 'fd7a:115c:a1e0::1'], Online: true },
   Peer: {
     'nodekey:a': { HostName: 'Pixel', DNSName: 'pixel.tail1234.ts.net.', OS: 'android', TailscaleIPs: ['100.80.1.21'], Online: true, CurAddr: '203.0.113.5:41641', Relay: 'fra' },
-    'nodekey:b': { HostName: 'laptop', DNSName: 'laptop.tail1234.ts.net.', OS: 'windows', TailscaleIPs: ['100.80.1.22'], Online: true, CurAddr: '', Relay: 'ams' },
+    'nodekey:b': { HostName: 'laptop', DNSName: 'laptop.tail1234.ts.net.', OS: 'windows', TailscaleIPs: ['100.80.1.22'], Online: true, Active: true, CurAddr: '', Relay: 'ams' },
+    'nodekey:d': { HostName: 'tablet', DNSName: 'tablet.tail1234.ts.net.', OS: 'android', TailscaleIPs: ['100.80.1.24'], Online: true, Active: false, CurAddr: '', Relay: 'fra' },
     'nodekey:c': { HostName: 'laptop', DNSName: 'laptop-2.tail1234.ts.net.', OS: 'linux', TailscaleIPs: ['100.80.1.23'], Online: false },
   },
 };
@@ -1553,12 +1554,15 @@ test('Tailnet setup plans only from live Tailscale facts and exact named clients
 test('Tailnet check reports what blocks remote use and never claims a relay or an expiring key is fine', async () => {
   const { readTailscaleStatus, tailnetFindings } = await import('../scripts/tailnet-setup.mjs');
   const now = Date.parse('2026-12-17T00:00:00Z');
-  const gateway = gatewaySettings({ ...tailnetConfig, address: '100.80.1.20', hostname: 'hub.tail1234.ts.net', subnets: ['100.80.1.21/32', '100.80.1.22/32', '100.80.1.99/32'] });
+  const gateway = gatewaySettings({ ...tailnetConfig, address: '100.80.1.20', hostname: 'hub.tail1234.ts.net', subnets: ['100.80.1.21/32', '100.80.1.22/32', '100.80.1.24/32', '100.80.1.99/32'] });
   const codes = findings => findings.map(item => item.level + ':' + item.code);
   const status = readTailscaleStatus({ ...tailscaleOutput, Self: { ...tailscaleOutput.Self, KeyExpiry: '2027-02-01T00:00:00Z' } });
   const found = tailnetFindings({ status, interfaces: tailscaleAdapters, gateway, firewall: 'missing', certificateExpiresAt: '2027-01-01T00:00:00Z', now });
   assert.deepEqual(codes(found).filter(code => !code.startsWith('info:')), [
     'ok:running', 'ok:interface', 'ok:https', 'warn:key-expiry', 'ok:gateway', 'ok:peer', 'warn:peer-relay', 'warn:peer-missing', 'warn:certificate', 'warn:firewall' ]);
+  // A relay region on an idle peer is not evidence of a relayed path.
+  assert.ok(codes(found).includes('info:peer-idle'));
+  assert.ok(!found.some(item => item.code === 'peer-relay' && /tablet/.test(item.message)));
   const broken = readTailscaleStatus({ ...tailscaleOutput, BackendState: 'Stopped', CertDomains: [] });
   assert.ok(codes(tailnetFindings({ status: broken, interfaces: {}, gateway: null, now })).includes('fail:not-running'));
   assert.ok(codes(tailnetFindings({ status: broken, interfaces: {}, gateway: null, now })).includes('fail:no-https'));
