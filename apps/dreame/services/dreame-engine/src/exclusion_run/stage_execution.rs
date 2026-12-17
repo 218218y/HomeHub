@@ -632,6 +632,9 @@ pub(super) fn stages(
 pub(crate) struct MapHoldPlan {
     format: u8,
     shortcut: living_kitchen::Saved,
+    // A hold made for a native shortcut ends with that cleaning.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) release: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -747,6 +750,7 @@ impl ExecutionPlan {
                     "temporary restriction is already covered"
                 );
                 record.map_only = true;
+                record.release_after_cleaning = plan.release;
                 Ok(record)
             }
             Self::Exclusion(plan) => prepare_record(robot, floor, plan, recovered_map).await,

@@ -121,7 +121,7 @@ export class ManualAdmission {
         await context.bridge.decideManual(request, null, null, { reason: 'requestExpired' });
         return true;
       }
-      let hold: { snapshot: Record<string, unknown>; deviceProof: string } | undefined;
+      let hold: { snapshot: Record<string, unknown>; deviceProof: string; release?: true } | undefined;
       if (row.hold != null) {
         const { run, recovery, checkpoint } = jsonObject(row.hold);
         if (!isUuid(run)) throw new Error('Invalid Dreame map hold');
@@ -129,7 +129,8 @@ export class ManualAdmission {
         const proof = context.access.openRecovery(run, 0, dreameEnvelope(recovery));
         if (plan.plan.format !== 4 || proof.snapshot.mapOnly !== true || proof.snapshot.plan !== plan.plan.shortcut.id)
           throw new Error('Dreame map hold proof changed');
-        hold = { snapshot: proof.snapshot, deviceProof: plan.deviceProof };
+        // Sent only when true, so an engine that predates it still understands the proof.
+        hold = { snapshot: proof.snapshot, deviceProof: plan.deviceProof, ...(plan.plan.release === true ? { release: true } : {}) };
       }
       // A lost engine reply is uncertain. Do not release the cloud permit
       // unless the engine explicitly rejected delivery.

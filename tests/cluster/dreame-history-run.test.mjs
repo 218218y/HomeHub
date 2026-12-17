@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DreameHistoryWorker, dreameRunAccess } from '../../platform/cluster/dreame-history-run.mts';
+import { mapHoldPlan } from '../../platform/cluster/dreame-run-protocol.mts';
 import { ControlPlane, productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
 import { testWorkspace } from '../workspace.mjs';
 
@@ -477,6 +478,19 @@ test('a backup verifies an applied map after the executor fails and honors remov
   assert.deepEqual(run.backupWrites, []);
 });
 
+test('a hold made for a native shortcut carries its release marker and nothing else may be added', async t => {
+  assert.equal(mapHoldPlan({ format: 4, shortcut: plan }).release, undefined);
+  assert.equal(mapHoldPlan({ format: 4, shortcut: plan, release: true }).release, true);
+  for (const bad of [false, 'true', 1, null]) assert.throws(() => mapHoldPlan({ format: 4, shortcut: plan, release: bad }));
+  assert.throws(() => mapHoldPlan({ format: 4, shortcut: plan, release: true, extra: true }));
+  const run = await scenario(t, { mapHold: true, canRestore: true });
+  const controller = await run.makeNode('controller');
+  const executor = await run.makeNode('executor');
+  run.setExtendedExecutor(executor.node);
+  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan, release: true }, randomUUID(), true), 'submitted');
+  assert.equal(run.prepares[0].operation, 'prepare_hold');
+});
+
 test('native admission unlocks an exact map proof on a controller and releases an undelivered grant', async t => {
   const { makeNode } = await scenario(t);
   const controller = await makeNode('controller');
@@ -508,6 +522,38 @@ test('native admission unlocks an exact map proof on a controller and releases a
   await ticks(controller, 2);
   assert.deepEqual(delivered, { hold: { snapshot, deviceProof: unit } });
   assert.deepEqual(finished, [device, request]);
+});
+
+test('a shortcut start under a hold forwards the marker of a hold that was made for it, and only then', async t => {
+  const { makeNode } = await scenario(t);
+  const controller = await makeNode('controller');
+  const { api, access, bridge } = controller.context;
+  const run = randomUUID();
+  const snapshot = { schema: 1, link: { run, stage: 0, epoch: 1, permit: randomUUID() },
+    floor: '5', plan: plan.id, planProof: unit, topology: 'fixture', originalProof: unit, added: [5, 10, 15, 20],
+    restoreCustomized: false, mapOnly: true };
+  const recovery = access.sealRecovery(run, 0, { snapshot, digest: unit });
+  for (const release of [true, false]) {
+    const request = randomUUID();
+    const sealed = { format: 4, shortcut: plan, ...(release ? { release: true } : {}) };
+    const hold = { run, checkpoint: access.seal(run, { plan: sealed, deviceProof: unit }), recovery };
+    let pending = { request, command: 'startNativeShortcut', action: 'startNativeShortcut' };
+    let delivered;
+    bridge.pendingManual = async () => pending;
+    api.dreameAdmitManual = async (target, id, command) => {
+      assert.deepEqual([target, id, command], [device, request, 'startNativeShortcut']);
+      return { request, hold, expiresAt: deadline(true), serverNow: new Date().toISOString() };
+    };
+    bridge.decideManual = async (id, expires, outcome, details) => {
+      assert.equal(id, request);
+      delivered = details;
+      pending = null;
+      return { delivered: true };
+    };
+    api.dreameFinishManualControl = async () => true;
+    await ticks(controller, 2);
+    assert.deepEqual(delivered, { hold: { snapshot, deviceProof: unit, ...(release ? { release: true } : {}) } });
+  }
 });
 
 test('the read-only check distinguishes a ready executor from one that can manage a map hold', async t => {

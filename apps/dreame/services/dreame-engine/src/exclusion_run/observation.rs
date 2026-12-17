@@ -434,6 +434,8 @@ pub(crate) async fn project_run(
         live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
         live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
         live.snapshot["mapHoldReady"] = json!(map_hold_ready);
+        // This build can make and release a hold for a native shortcut run.
+        live.snapshot["mapHoldRelease"] = json!(true);
         live.snapshot["coordinationUnknown"] = json!(false);
         live.snapshot["coordinationUpdatedAt"] = json!(updated_at);
     }) {

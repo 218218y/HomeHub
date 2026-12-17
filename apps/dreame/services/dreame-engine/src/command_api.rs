@@ -127,10 +127,17 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             shortcut,
             overrides,
             map_only,
+            release_after_cleaning,
         } => {
+            if *release_after_cleaning && !*map_only {
+                return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
+            }
             let mut document = json!({"floor": floor.0.to_string(), "revision": revision, "shortcut": shortcut, "overrides": overrides});
             if *map_only {
                 document["mapOnly"] = json!(true);
+            }
+            if *release_after_cleaning {
+                document["releaseAfterCleaning"] = json!(true);
             }
             Some((floor.0, document))
         }
@@ -175,6 +182,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                 shortcut,
                 overrides,
                 map_only,
+                release_after_cleaning,
                 ..
             } => {
                 let plan = crate::exclusion_run::coordinated_shortcut(
@@ -186,7 +194,11 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                     overrides,
                 )?;
                 let plan = if *map_only {
-                    json!({"format":4,"shortcut":plan})
+                    let mut hold = json!({"format":4,"shortcut":plan});
+                    if *release_after_cleaning {
+                        hold["release"] = json!(true);
+                    }
+                    hold
                 } else {
                     json!(plan)
                 };

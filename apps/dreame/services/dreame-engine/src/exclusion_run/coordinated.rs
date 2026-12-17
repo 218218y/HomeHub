@@ -74,6 +74,7 @@ pub(crate) async fn disarm_coordinated(
         live.snapshot["coordinatedPlansAvailable"] = Value::Null;
         live.snapshot["coordinatedPlansReady"] = Value::Null;
         live.snapshot["mapHoldReady"] = Value::Null;
+        live.snapshot["mapHoldRelease"] = Value::Null;
         live.snapshot["coordinationUnknown"] = Value::Null;
         live.snapshot["coordinationUpdatedAt"] = Value::Null;
     });
