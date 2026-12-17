@@ -77,7 +77,7 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
   const track = Object.assign(new EventTarget(), { stop: () => microphone.stopped++ });
   const globals = {
     window: Object.assign(new EventTarget(), { isSecureContext: true, AudioContext: {}, AudioWorkletNode: {}, AudioData: {}, AudioEncoder: {} }),
-    document: Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }),
+    document: Object.assign(new EventTarget(), { hidden: false, hasFocus: () => options.focused !== false }),
     navigator: { mediaDevices: { getUserMedia() {
       microphone.requests++;
       return capture ? capture.then(() => ({ getTracks: () => [track] })) : Promise.resolve({ getTracks: () => [track] });
@@ -267,6 +267,44 @@ test('leaving the document stops the microphone and requests speaker closure', a
   assert.equal(microphone.stopped, 1);
 });
 
+
+test('switching to another window or tab does not close an open conversation', async t => {
+  const { button, requests, listening, microphone, call } = fixture(t);
+  button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.equal(call.active(), true);
+  window.dispatchEvent(new Event('blur'));
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  assert.deepEqual(requests.map(request => request.action), ['start']);
+  assert.deepEqual(listening, [true]);
+  assert.equal(microphone.stopped, 0);
+  assert.equal(call.active(), true);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('focus'));
+  await settle();
+  assert.equal(microphone.stopped, 0);
+  // Closing the page or losing the network still ends it.
+  window.dispatchEvent(new Event('offline'));
+  await settle();
+  assert.deepEqual(requests.map(request => request.action), ['start', 'stop']);
+  assert.equal(microphone.stopped, 1);
+  assert.equal(call.active(), false);
+});
+
+test('a conversation opened after a permission prompt stays open although the page is not focused', async t => {
+  const { button, requests, listening, microphone } = fixture(t, undefined, undefined, { focused: false });
+  button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.deepEqual(requests.map(request => request.action), ['start']);
+  assert.deepEqual(listening, [true]);
+  assert.equal(microphone.stopped, 0);
+  button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.equal(microphone.stopped, 1);
+});
 
 test('a tab reserves the microphone before permission and releases on cancellation', async t => {
   const coordinator = createTalkCoordinator();
