@@ -862,28 +862,15 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .voice-status dd { margin: 0; overflow-wrap: anywhere; }
 .voice-settings h3 { font-size: 1rem; margin-block: 16px 4px; }
 
-/* Independent pass planning uses the existing theme and native shortcut controls. */
+/* Separate vacuum and mop counts cycle like the ordinary passes button. */
 .independent-panel { display: grid; gap: 8px; margin-top: 9px; }
 .independent-toggle { flex: 1; min-inline-size: 0; justify-content: center; text-wrap: balance; }
 .independent-toggle[aria-expanded="true"] { border-color: var(--track); color: var(--control-text); background: var(--info-bg); }
 .independent-passes { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); min-width: 0; }
 .independent-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.independent-counts label { display: grid; gap: 6px; min-width: 0; }
-.independent-counts label span, .independent-preview > strong { display: flex; align-items: center; gap: 5px; font-size: .84rem; }
-.independent-passes select { width: 100%; min-width: 0; padding: 7px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
-.independent-preview ol { display: grid; gap: 5px; list-style: none; padding: 0; margin: 7px 0 0; }
-.independent-preview li { display: flex; gap: 7px; align-items: center; padding: 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
-.independent-preview li b { margin-inline-start: auto; white-space: nowrap; }
-.independent-step { display: grid; place-items: center; min-width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; font-size: .76rem; color: var(--muted); }
-.independent-native { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 9px; min-width: 0; }
-.independent-native-picker { display: flex; align-items: end; gap: 6px; }
-.independent-native-picker label { flex: 1; display: grid; gap: 4px; min-width: 0; font-size: .84rem; }
-.pass-presets > label { display: grid; gap: 4px; font-size: .84rem; }
-.pass-presets input { min-width: 0; width: 100%; }
-.pass-presets > strong { display: flex; align-items: center; gap: 5px; }
-.independent-match, .independent-lan-note { font-size: .82rem; margin: 0; line-height: 1.5; }
-.independent-lan-note { border-top: 1px solid var(--line); padding-top: 8px; color: var(--muted); }
-.independent-passes .native-shortcut-stages { margin: 0; }
+.independent-count { justify-content: center; min-width: 0; }
+.independent-count span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.independent-passes > .info-copy { margin: 0; }
 
 /* Robot settings: group-level disclosure/search keeps dependent controls and
    unsaved schedule drafts together. All colors follow the shared theme. */
