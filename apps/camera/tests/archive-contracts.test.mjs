@@ -92,7 +92,8 @@ test('archive JSON deadline fences late body completion and cancels unread respo
   const controller = new AbortController();
   const body = Promise.withResolvers();
   let decoded = false;
-  const pending = readArchiveJson({json:()=>body.promise},controller.signal,value=>{decoded=true;return value;});
+  const pending = readArchiveJson(new Response(new ReadableStream({pull(){return body.promise;}}),
+    {headers:{'content-type':'application/json'}}),controller.signal,value=>{decoded=true;return value;});
   controller.abort(); body.resolve(data);
   await assert.rejects(pending,{name:'AbortError'}); assert.equal(decoded,false);
   let cancelled=false;

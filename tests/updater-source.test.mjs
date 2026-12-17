@@ -421,6 +421,8 @@ foreach ($scenario in $cases) {
     changed('shared/node/camera-persistence.mts', ['platform', 'hub', 'camera'], 'export {};'),
     changed('shared/ui/react/device-ui.tsx', ['platform', 'hub', 'camera', 'lighting', 'switcher', 'aircare'], 'export {};'),
     changed('shared/ui/react/device-client.ts', all, 'export {};'),
+    changed('shared/ui/bounded-json.js', all),
+    changed('platform/gateway-page.mjs', ['platform']),
     ...['react/HomeShortcuts.tsx', 'react/home-shortcuts.css', 'react/FloatingNotice.tsx', 'home-shortcuts.js',
       'home-shortcuts.d.ts', 'pointer-reorder.js', 'pointer-reorder.d.ts', 'floating-notice.css']
       .map(path => changed(`shared/ui/${path}`, all)),
@@ -501,7 +503,7 @@ writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
     ...['camera-inventory.js', 'camera-http.js', 'talk-capture.js'].map(name => 'apps/camera/public/' + name),
     ...['native-shortcut-contract.mts', 'dreame-shortcut-contract.mts', 'camera-shortcut-contract.mts', 'index.html'].map(name => 'hub/frontend/' + name),
     ...['homehub.webmanifest', 'homehub-192.png', 'homehub-512.png', 'base.css', 'theme.js', 'icons.svg', 'favicon.svg',
-      'presentation.css', 'presentation.js', 'floating-notice.css'].map(name => 'shared/ui/' + name),
+      'presentation.css', 'presentation.js', 'floating-notice.css', 'bounded-json.js'].map(name => 'shared/ui/' + name),
     'shared/node/managed-http.mjs', 'config/apps.json']) await write(file);
   await write('verify.ps1', `
 $ErrorActionPreference = 'Stop'

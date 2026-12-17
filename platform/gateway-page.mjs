@@ -35,6 +35,7 @@ export const style = '#login{width:min(100%,24rem);display:grid;gap:.65rem;paddi
   ':focus-visible{outline:2px solid var(--accent);outline-offset:3px}[hidden]{display:none!important}';
 
 export const script = `
+import { readJson } from '/portal-json.js';
 import { createPortalSession, decodePortalStatus, waitForPortalTask } from '/portal-session.js';
 const cloudOrigin = document.querySelector('meta[name="homehub-cloud-origin"]')?.content;
 const dashboardBase = document.querySelector('meta[name="homehub-dashboard"]')?.content;
@@ -61,9 +62,10 @@ const session = createPortalSession({
   async read(signal) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
     const response = await fetch('/api/v1/status', { cache: 'no-store', signal: deadline });
+    if (!response.ok) void response.body?.cancel().catch(() => {});
     if (response.status === 401) { dashboardLoadFailed = false; return null; }
     if (!response.ok) throw new Error('Status unavailable');
-    const state = decodePortalStatus(await response.json());
+    const state = decodePortalStatus(await readJson(response, deadline, 64 * 1024));
     deadline.throwIfAborted();
     // Import only after the server has authorized the session. The controller
     // also fences the result if logout or pagehide occurs during this import.

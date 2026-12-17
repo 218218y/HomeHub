@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 /** @type {Readonly<Record<string, string>>} */
 export const cameraErrors = Object.freeze({
   cameraOff: 'המצלמה כבויה. אפשר להפעיל אותה מהאריח.',
@@ -70,8 +71,9 @@ export function decodePresentation(value) {
 export async function checked(response) {
   response = await response;
   if (response.ok) return response;
-  /** @type {unknown} */
-  const payload = await response.json().catch(() => undefined);
+  // Older relays also send error envelopes as text/plain. This path can
+  // only explain a failed request, never establish command success.
+  const payload = await readJson(response, AbortSignal.timeout(4000), 64 * 1024, true).catch(() => undefined);
   const code = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
     ? payload.error : undefined;
   const message = code && Object.hasOwn(cameraErrors, code) ? cameraErrors[code] : undefined;

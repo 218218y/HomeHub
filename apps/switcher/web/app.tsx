@@ -133,23 +133,40 @@ export function App() {
   const readonly = Boolean(mount);
   usePageRole();
   const viewOnly = viewOnlyPage();
-  const summaryAt = useRef(0);
+  const summaryAt = useRef(-Infinity);
+  const fetchingSummary = useRef(false);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   function openPanel(next?: Panel) {
     setPanel(next);
   }
   useEffect(() => { if (!shortcut) try { localStorage.setItem('switcher-filter', filter); } catch {} }, [filter, shortcut]);
   useEffect(() => {
+    const missing = devices.some(device => device.online && !device.busy && ((device.auto_shutdown && device.auto_seconds === null) ||
+      (device.schedules && (!device.schedule_summary || device.schedule_summary.stale))));
+    if (!missing && connected) setSummaryFailed(false);
+    if (shortcut || !connected || !missing) return;
+    let next: number;
     function refresh() {
-      if (shortcut || !connected || document.hidden || Date.now() - summaryAt.current < 30000) return;
-      if (!devices.some(device => device.online && !device.busy && ((device.auto_shutdown && device.auto_seconds === null) ||
-          (device.schedules && (!device.schedule_summary || device.schedule_summary.stale))))) return;
-      summaryAt.current = Date.now();
-      void api('summary', result).catch(() => {});
+      window.clearTimeout(next);
+      if (document.hidden) return;
+      const remaining = 30000 - (performance.now() - summaryAt.current);
+      if (remaining > 0 || fetchingSummary.current) {
+        next = window.setTimeout(refresh, Math.max(1000, remaining));
+        return;
+      }
+      summaryAt.current = performance.now();
+      fetchingSummary.current = true;
+      void api('summary', result).then(reply => setSummaryFailed(reply.result !== 'ready'), () => setSummaryFailed(true))
+        .finally(() => { fetchingSummary.current = false; });
+      next = window.setTimeout(refresh, 30000);
     }
     refresh();
     document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
-  }, [connected, devices]);
+    return () => {
+      window.clearTimeout(next);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [connected, devices, shortcut]);
   const available = connected ? devices.filter(device => device.online) : [];
   const measured = available.filter(device => device.watts !== null);
   const term = query.trim().toLocaleLowerCase('he-IL');
@@ -202,6 +219,7 @@ export function App() {
           {(Object.keys(filters) as Filter[]).map(id => <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{filters[id]}</button>)}
         </div>
       </div>
+      {summaryFailed && <p role="status">רענון פרטי המכשירים נכשל. ייתכן שנתוני התזמונים והכיבוי האוטומטי ישנים.</p>}
       <section className="work" aria-label="מכשירים">
         <div className="grid">{shown.map(device => {
           const online = connected && device.online;

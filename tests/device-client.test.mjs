@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boundedJson, deviceClient, jsonObject, refusedRequest } from '../shared/ui/react/device-client.ts';
 
+import { readJson } from '../shared/ui/bounded-json.js';
+
+test('strict JSON cancels stalled and oversized bodies and rejects invalid media types', async () => {
+  const headers = { 'Content-Type': 'application/json' };
+  const stop = new AbortController();
+  await assert.rejects(readJson(new Response('{}'), stop.signal, 5), /type/);
+  await assert.rejects(readJson(new Response(null), stop.signal, 5), /Missing/);
+  await assert.rejects(readJson(new Response('{', { headers }), stop.signal, 5), SyntaxError);
+  let cancellations = 0;
+  const stream = () => new Response(new ReadableStream({
+    start(c) { c.enqueue(new Uint8Array(8)); }, cancel() { cancellations++; },
+  }), { headers });
+  await assert.rejects(readJson(stream(), stop.signal, 7), /size limit/);
+  const stalled = readJson(stream(), stop.signal, 8);
+  await Promise.resolve();
+  stop.abort();
+  await assert.rejects(stalled, { name: 'AbortError' });
+  assert.equal(cancellations, 2);
+});
+
 // Role state belongs to the page, so each scenario loads its own copy of the module.
 let pages = 0;
 async function mountedPage(t) {

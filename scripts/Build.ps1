@@ -100,7 +100,7 @@ foreach ($id in $components) {
                 CheckExit 'Packaged gateway imports'
                 & "$root/apps/camera/build/Build-ConfigTool.ps1" -OutputDirectory $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/ui/favicon.svg","$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png","$root/shared/ui/presentation.js","$root/windows/HomeHub.ico" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/ui/favicon.svg","$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png","$root/shared/ui/presentation.js","$root/shared/ui/bounded-json.js","$root/windows/HomeHub.ico" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {
                     foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe','HomeHub-Entry.exe','HomeHub-Job.exe','camera-config.exe') {
@@ -112,7 +112,7 @@ foreach ($id in $components) {
             'hub' {
                 Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/shortcut-http.mjs","$root/platform/rpc.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/platform/upstream-websocket.mjs" -Destination "$bundle/stream-relay.mjs"
-                Copy-Item -LiteralPath "$root/apps/camera/public/camera-inventory.js","$root/apps/camera/public/camera-http.js" -Destination $bundle
+                Copy-Item -LiteralPath "$root/apps/camera/public/camera-inventory.js","$root/apps/camera/public/camera-http.js","$root/shared/ui/bounded-json.js" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
                 Copy-Item -LiteralPath "$root/apps/camera/public/talk-capture.js" -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts","$root/hub/frontend/dreame-shortcut-contract.mts","$root/hub/frontend/camera-shortcut-contract.mts" -Destination $frontend.FullName
@@ -154,6 +154,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
+                Copy-Item -LiteralPath "$root/shared/ui/bounded-json.js" -Destination "$bundle/public/bounded-json.js" -Force
                 & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$bundle/public"
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/presentation.js","$root/shared/ui/pointer-reorder.js","$root/shared/ui/home-shortcuts.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/public"
                 Copy-Item -LiteralPath "$source/build/bridge-source.json" -Destination "$bundle/build"

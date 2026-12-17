@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 import { createMsePlayer } from './mse-player.js';
 import { startLiveSession } from './live-session.js';
 import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, repairedEnginePeers, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, suspendLive } from './live-policy.js';
@@ -309,10 +310,11 @@ async function applyLiveQuality(camera, retry = false) {
   attempt.qualityApplying = true;
   updateQuality(camera);
   try {
+    const signal = AbortSignal.timeout(12000);
     const response = await fetch(mount + '/api/devices/' + camera.id + '/quality', { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'quality' },
-      body: JSON.stringify({ view: camera.owner, tab: liveTab, quality: desired }), signal: AbortSignal.timeout(12000) });
-    if (!response.ok || (await response.json()).sent !== true) throw new Error('quality command rejected');
+      body: JSON.stringify({ view: camera.owner, tab: liveTab, quality: desired }), signal });
+    if (!response.ok || (await readJson(response, signal, 64 * 1024)).sent !== true) throw new Error('quality command rejected');
     if (camera.player === player && camera.attempt === attempt) {
       attempt.quality = desired;
       attempt.qualityUnknown = false;
@@ -486,10 +488,14 @@ async function toggleCameraPower(camera) {
   const paint = () => { for (const item of peers()) updateTile(item); };
   const state = cameraPower.get(group) ?? {};
   const endpoint = mount + '/api/devices/' + camera.id + '/power';
-  const read = async () => decodePowerState(await (await checked(fetch(endpoint, { signal: AbortSignal.timeout(22000) }))).json());
-  const ask = async (on, expected) => decodePowerState(await (await checked(fetch(endpoint, { method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'power' }, body: JSON.stringify({ on, expected }),
-    signal: AbortSignal.timeout(26000) }))).json());
+  const power = async (timeout, options = {}) => {
+    const signal = AbortSignal.timeout(timeout);
+    const response = await checked(fetch(endpoint, { ...options, signal }));
+    return decodePowerState(await readJson(response, signal, 64 * 1024));
+  };
+  const read = () => power(22000);
+  const ask = (on, expected) => power(26000, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'power' }, body: JSON.stringify({ on, expected }) });
   state.busy = true;
   cameraPower.set(group, state);
   paint();
@@ -691,9 +697,10 @@ async function locateCamera(camera, { checkNetwork, direct, authRejected, engine
   let addressChanged = false;
   try {
     if (checkNetwork) {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]);
       const issue = await fetch(mount + '/api/cameras/' + camera.id + '/live-network', {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]),
-      }).then(response => response.ok ? response.json() : null).then(report => report?.issue, () => undefined);
+        signal,
+      }).then(response => response.ok ? readJson(response, signal, 64 * 1024) : null).then(report => report?.issue, () => undefined);
       if (controller.signal.aborted) return;
       camera.networkWarning = issue === 'publicCameraNetwork' ? publicNetwork
         : issue === 'missingCameraFirewallRule' && !direct ? missingFirewallRule : undefined;
@@ -707,11 +714,12 @@ async function locateCamera(camera, { checkNetwork, direct, authRejected, engine
       updateTile(camera);
     }
     const path = mount + '/api/devices/' + camera.id + '/locate' + (engineRepair ? '?repair=engine' : '');
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]);
     const response = await checked(fetch(path, {
       method: 'POST', headers: { 'X-Camera-Action': 'locate' },
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
+      signal,
     }));
-    const result = decodeLocateResult(await response.json());
+    const result = decodeLocateResult(await readJson(response, signal, 64 * 1024));
     ({ changed, addressChanged } = result);
     if (result.retryInMs !== undefined) {
       reserveAddressLookup(camera, [...devices.values()], Date.now() + result.retryInMs);
@@ -784,7 +792,7 @@ async function controlTicket(camera, signal, release) {
   }));
   // A release only needs to have been accepted; there is no new ticket to use.
   if (release) return void await response.body?.cancel();
-  return decodeControlTicket(await response.json());
+  return decodeControlTicket(await readJson(response, signal, 64 * 1024));
 }
 
 async function releaseControl(camera, ticket = camera?.controlTicket, confirm = false) {
@@ -1211,13 +1219,14 @@ async function savePresentation(id, fields) {
   const camera = devices.get(id);
   if (!camera || camera.catalogPending) return 'לא ניתן לשמור עד לאימות המצלמה.';
   try {
+    const signal = AbortSignal.timeout(5000);
     const response = await checked(fetch(mount + '/api/cameras/' + id + '/presentation', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'presentation' },
       body: JSON.stringify(fields),
-      signal: AbortSignal.timeout(5000),
+      signal,
     }));
-    const presentation = decodePresentation(await response.json());
+    const presentation = decodePresentation(await readJson(response, signal, 64 * 1024));
     if (devices.get(id) === camera) {
       setPresentation(camera, presentation);
       updateTile(camera);
@@ -1699,9 +1708,10 @@ async function warmCatalogue() {
     const headers = { 'X-Camera-Action': action };
     const body = viaLive ? JSON.stringify({ view: camera.owner, tab: liveTab }) : undefined;
     if (body) headers['Content-Type'] = 'application/json';
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(58000)]);
     const response = await fetch('/api/devices/' + camera.id + '/' + action, { method: 'POST', headers, body,
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(58000)]) });
-    const result = await response.json();
+      signal });
+    const result = await readJson(response, signal, 1024 * 1024);
     if (response.ok && ['refreshed', 'fresh', 'deferred'].includes(result.status) && Number.isFinite(result.retryInMs)) {
       retry = Math.min(300000, Math.max(1000, result.retryInMs));
       cacheChanged = result.status !== 'deferred';
@@ -1901,8 +1911,9 @@ async function savePlaybackReport() {
   const request = playbackRequest = new AbortController();
   settings.update({ playbackBusy: true });
   try {
-    const go2rtcVersion = await fetch(mount + '/health', { signal: AbortSignal.any([request.signal, AbortSignal.timeout(4500)]) })
-      .then(response => response.ok ? response.json() : null)
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4500)]);
+    const go2rtcVersion = await fetch(mount + '/health', { signal })
+      .then(response => response.ok ? readJson(response, signal, 256 * 1024) : null)
       .then(health => /^v?\d+(?:\.\d+){1,3}$/.test(health?.go2rtc?.version ?? '') ? health.go2rtc.version : null)
       .catch(() => null);
     if (request.signal.aborted) return;

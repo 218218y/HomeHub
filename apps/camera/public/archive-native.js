@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
   const panel = root.querySelector('.archive-native-option');
   const broker = endpoint?.broker;
@@ -17,15 +18,16 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
   let session, timer, opening = false, revision = 0;
 
   async function command(path, key, body, keepalive = false) {
+    const signal = AbortSignal.timeout(7000);
     const response = await fetch(broker + path, {
       method: body === undefined ? 'GET' : 'POST', credentials: 'omit', redirect: 'error', keepalive,
-      signal: AbortSignal.timeout(7000),
+      signal,
       headers: { 'X-HomeHub-Archive-Pair': key, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new Error(response.status === 403 ? 'קוד הצימוד לא התקבל.' :
       response.status === 409 ? 'כבר פתוח נגן VLC מקומי.' : 'לא ניתן לפתוח את ההקלטה ב־VLC.');
-    return response.json();
+    return readJson(response, signal, 64 * 1024);
   }
 
   async function poll(current) {

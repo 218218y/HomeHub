@@ -4,35 +4,7 @@
 // anything back: that takes a fresh page. The gateway refuses every write from a
 // view-only account whatever the page shows.
 
-// The status answer is a few bytes. A body past this limit is abandoned unread and says nothing.
-const statusLimit = 64 * 1024;
-
-/**
- * @param {Response} response
- * @returns {Promise<unknown>} the parsed body, or `undefined` when it is absent, not JSON or too large
- */
-async function boundedStatus(response) {
-  const reader = response.body?.getReader();
-  if (!reader) return undefined;
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let text = '';
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > statusLimit) {
-        await reader.cancel().catch(() => {});
-        return undefined;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    return JSON.parse(text + decoder.decode());
-  } catch {
-    return undefined;
-  }
-}
+import { lostRole, readJson } from './bounded-json.js';
 
 /**
  * @param {() => void} onLost
@@ -43,19 +15,22 @@ export function watchControl(onLost, environment = {}) {
   const page = environment.document ?? globalThis.document;
   const view = environment.window ?? globalThis.window;
   let done = false;
+  const lifetime = new AbortController();
+  let busy = false;
 
   async function check() {
-    if (done || page.visibilityState !== 'visible') return;
+    if (done || busy || page.visibilityState !== 'visible') return;
+    busy = true;
     try {
-      const response = await request('/api/v1/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-      const value = await boundedStatus(response);
-      if (done || typeof value !== 'object' || value === null) return;
-      const ended = response.status === 401 && 'error' in value && typeof value.error === 'string';
-      if (ended || (response.ok && 'role' in value && value.role === 'view')) {
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(4000)]);
+      const response = await request('/api/v1/status', { cache: 'no-store', signal });
+      const value = await readJson(response, signal, 64 * 1024, true);
+      if (!done && lostRole(response.status, value)) {
         stop();
         onLost();
       }
     } catch { /* A read that fails says nothing about the account. */ }
+    finally { busy = false; }
   }
 
   const listener = () => { void check(); };
@@ -64,6 +39,7 @@ export function watchControl(onLost, environment = {}) {
   view.addEventListener('pageshow', listener);
   function stop() {
     done = true;
+    lifetime.abort();
     clearInterval(timer);
     page.removeEventListener('visibilitychange', listener);
     view.removeEventListener('pageshow', listener);

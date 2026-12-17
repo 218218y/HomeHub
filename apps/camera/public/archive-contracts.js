@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 import { cameraErrors } from './camera-http.js';
 import { dayBounds, localParts } from './archive-timeline-model.js';
 
@@ -44,7 +45,7 @@ export async function readArchiveJson(response, signal, decode) {
     signal.throwIfAborted();
   }
   /** @type {unknown} */
-  const value = await response.json();
+  const value = await readJson(response, signal, 16 * 1024 * 1024);
   signal.throwIfAborted();
   return decode(value);
 }

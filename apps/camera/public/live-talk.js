@@ -1,3 +1,4 @@
+import { readJson } from './bounded-json.js';
 /** @param {{talkPCMA?: boolean}} [features] */
 export const supportsLiveTalk = features => Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia &&
   window.AudioContext && window.AudioWorkletNode && (features?.talkPCMA || window.AudioData && window.AudioEncoder));
@@ -106,28 +107,31 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     status.textContent = text;
     status.hidden = !text;
   };
-  const command = (turn, action, packets) => request(address, {
-    method: 'POST',
-    keepalive: action === 'stop',
-    signal: action === 'stop' ? AbortSignal.timeout(3200) : AbortSignal.any([turn.cancel.signal, AbortSignal.timeout(4500)]),
-    headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'talk' },
-    body: JSON.stringify({ view: turn.view, lease: turn.lease, generation: turn.generation, action, packets,
-      ...(action === 'start' && turn.pcma && { codec: 'pcma' }),
-      ...(action === 'start' && turn.probe && { probe: true, frameMs: turn.probe }) }),
-  }).then(async response => {
-    if (response.ok) {
-      const receipt = await response.json().catch(() => undefined);
-      // HTTP success alone does not prove that the native worker accepted a command.
-      if (receipt?.accepted === true) return receipt;
-      throw new Error('invalid talk receipt');
-    }
-    if (!response.ok && action === 'stop') {
-      const error = await response.json().catch(() => ({}));
-      throw Object.assign(new Error('speaker stop unconfirmed'), { reconnect: response.status === 410 || error.error === 'cameraUnavailable' });
-    }
-    await response.body?.cancel();
-    if (!response.ok) throw new Error('speaker unavailable');
-  });
+  const command = (turn, action, packets) => {
+    const signal = action === 'stop' ? AbortSignal.timeout(3200) : AbortSignal.any([turn.cancel.signal, AbortSignal.timeout(4500)]);
+    return request(address, {
+      method: 'POST',
+      keepalive: action === 'stop',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'talk' },
+      body: JSON.stringify({ view: turn.view, lease: turn.lease, generation: turn.generation, action, packets,
+        ...(action === 'start' && turn.pcma && { codec: 'pcma' }),
+        ...(action === 'start' && turn.probe && { probe: true, frameMs: turn.probe }) }),
+    }).then(async response => {
+      if (response.ok) {
+        const receipt = await readJson(response, signal, 64 * 1024).catch(() => undefined);
+        // HTTP success alone does not prove that the native worker accepted a command.
+        if (receipt?.accepted === true) return receipt;
+        throw new Error('invalid talk receipt');
+      }
+      if (!response.ok && action === 'stop') {
+        const error = await readJson(response, signal, 64 * 1024).catch(() => ({}));
+        throw Object.assign(new Error('speaker stop unconfirmed'), { reconnect: response.status === 410 || error.error === 'cameraUnavailable' });
+      }
+      await response.body?.cancel();
+      if (!response.ok) throw new Error('speaker unavailable');
+    });
+  };
 
   function showAction(label, recovery = false) {
     button.title = label;

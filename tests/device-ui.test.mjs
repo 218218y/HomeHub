@@ -20,6 +20,7 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
   const [talk, capture] = await Promise.all(['live-talk.js', 'talk-capture.js'].map(name => readFile(join('apps/camera/public', name))));
   const commands = [];
   const server = createServer(async (req, res) => {
+    if (req.url === '/bounded-json.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile('shared/ui/bounded-json.js'));
     if (req.url === '/live-talk.js' || req.url === '/assets/talk-capture.js') {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(req.url === '/live-talk.js' ? talk : capture);
     }
@@ -267,6 +268,17 @@ async function exerciseLighting(page, actions) {
 
   await button('הגדרות').click();
   await page.getByText('טיימר בהתקן וברירת מחדל').click();
+  let reads = 0;
+  await page.route('**/devices/*/timer', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { verified: true, timers: [{ delay: ++reads === 1 ? 17 : 12 }] } }) : route.continue());
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await page.getByText('כ־17 דקות לטיימר בהתקן').waitFor();
+  await page.evaluate(() => {
+    const wall = Date.now;
+    Date.now = () => wall() - 3600000;
+  });
+  await page.getByText('כ־12 דקות לטיימר בהתקן').waitFor();
+  assert.equal(reads, 2);
   await button('הפעל טיימר').click();
   await page.locator('#notice').getByText('מצב הטיימר נקרא מההתקן').waitFor();
   assert.deepEqual(actions.at(-1).body, { minutes: 30 });
@@ -285,6 +297,22 @@ async function exerciseSwitcher(page, clients, actions) {
   for (const client of clients) client.destroy();
   await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
   await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
+  let summaries = 0;
+  await page.route('**/api/summary', route => ++summaries === 1 ? route.fulfill({ status: 503 }) :
+    route.fulfill({ json: { result: 'ready' } }));
+  const missing = { ...snapshot, devices: [{ ...plug, schedule_summary: null }] };
+  await page.evaluate(value => window.capturedStreams.at(-1).message({ data: JSON.stringify(value) }), missing);
+  const warning = page.getByText(/רענון פרטי המכשירים נכשל/);
+  await warning.waitFor();
+  await page.evaluate(value => {
+    const wall = Date.now, elapsed = performance.now.bind(performance);
+    Date.now = () => wall() - 3600000;
+    performance.now = () => elapsed() + 31000;
+    window.capturedStreams.at(-1).message({ data: JSON.stringify(value) });
+  }, missing);
+  await warning.waitFor({ state: 'hidden' });
+  assert.equal(summaries, 2);
+  await page.evaluate(value => window.capturedStreams.at(-1).message({ data: JSON.stringify(value) }), snapshot);
   const delayed = { ...snapshot, devices: [{ ...plug, alias: 'מכשיר מחיבור ישן' }] };
   await page.evaluate(value => {
     window.capturedStreams[0].message({ data: JSON.stringify(value) });
@@ -842,7 +870,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const name = path === '/cameras/' ? 'cameras.html' : path === '/cameras/recordings/' ? 'recordings.html' : path.split('/').at(-1);
     if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
     const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name) ? workspace :
-      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
+      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js', 'bounded-json.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
     void readFile(join(dir, name), 'utf8').then(content => {
       const extension = name.split('.').at(-1);
       const body = extension === 'html' ? mountedHtml(content, 'camera', '') : content;

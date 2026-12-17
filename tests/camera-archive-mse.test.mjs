@@ -376,6 +376,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       .end('<!doctype html>' + markup + '<script type="module" src="/fixture.js"></script>');
     if (pathname === '/fixture.js' || pathname === '/runtime.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' })
       .end(pathname === '/fixture.js' ? bootstrap : "export const mount = '';");
+    if (pathname === '/bounded-json.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile(new URL('../shared/ui/bounded-json.js', import.meta.url)));
     if (['/recording-player.js', '/live-recording.js', '/video-zoom.js', '/archive-coverage.js', '/archive-scan-buffer.js', '/archive-stream.js', '/camera-http.js', '/archive-media-lifecycle.js', '/archive-window.js', '/layout-preference.js'].includes(pathname)) {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' })
         .end(await readFile(new URL('../apps/camera/public' + pathname, import.meta.url)));

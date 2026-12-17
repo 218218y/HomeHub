@@ -16,6 +16,7 @@ import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
 import { cameraPublicAssets } from './camera-public-assets.mjs';
+import { readerSource } from './public/bounded-json.js';
 import { cameraLayoutId } from './public/camera-inventory.js';
 
 const host = '127.0.0.1';
@@ -321,7 +322,7 @@ const server = createServer(async (req, res) => {
     const asset = assets.get(path);
     if (!asset) return send(res, 404);
     const [file, type] = asset;
-    const content = await readFile(new URL('./public/' + file, import.meta.url)).catch(error => {
+    const content = await readFile(file === 'bounded-json.js' ? new URL(readerSource) : new URL('./public/' + file, import.meta.url)).catch(error => {
       if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js'].includes(file)) {
         return readFile(new URL('../../shared/ui/' + file, import.meta.url));
       }

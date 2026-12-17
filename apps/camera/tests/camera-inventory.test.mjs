@@ -74,7 +74,9 @@ test('camera inventory cancellation fences body completion and holds ownership u
     assert.equal(url, '/apps/camera/api/cameras');
     signal = options.signal;
     count++;
-    if (count === 1) return { ok: true, json: () => { reading.resolve(); return body.promise; } };
+    if (count === 1) return new Response(new ReadableStream({
+      pull() { reading.resolve(); return body.promise; },
+    }), { headers: { 'Content-Type': 'application/json' } });
     return Response.json(catalog([row(2)]));
   });
   const pending = reader.read(5000, value => published.push(value));
