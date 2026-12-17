@@ -5,16 +5,37 @@ interface Track { id: number; timescale: number; codec: string }
 
 function invalid(): never { throw new Error('recordingMediaInvalid'); }
 
+function readBox(data: Buffer, start: number, end: number): Box {
+  if (end - start < 8) invalid();
+  const length = data.readUInt32BE(start);
+  if (length < 8 || length > end - start) invalid();
+  return { type: data.toString('latin1', start + 4, start + 8), start, body: start + 8, end: start + length };
+}
+
 function boxes(data: Buffer, start = 0, end = data.length) {
   const list: Box[] = [];
   while (start < end) {
-    if (list.length === 32 || end - start < 8) invalid();
-    const length = data.readUInt32BE(start);
-    if (length < 8 || length > end - start) invalid();
-    list.push({ type: data.toString('latin1', start + 4, start + 8), start, body: start + 8, end: start + length });
-    start += length;
+    if (list.length === 32) invalid();
+    const box = readBox(data, start, end);
+    list.push(box);
+    start = box.end;
   }
   return list;
+}
+
+// go2rtc may flush several complete fragments in one WebSocket message when
+// samples arrive before the MSE writer is attached.
+export function go2rtcFragments(data: Buffer): Buffer[] {
+  const fragments = [];
+  for (let start = 0; start < data.length;) {
+    if (fragments.length === 256) invalid();
+    const moof = readBox(data, start, data.length);
+    const mdat = readBox(data, moof.end, data.length);
+    if (moof.type !== 'moof' || mdat.type !== 'mdat') invalid();
+    fragments.push(data.subarray(start, mdat.end));
+    start = mdat.end;
+  }
+  return fragments;
 }
 
 function children(data: Buffer, box: Box) { return boxes(data, box.body, box.end); }

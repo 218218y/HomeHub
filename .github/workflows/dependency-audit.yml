@@ -169,12 +169,8 @@ jobs:
           $audit = New-Item -ItemType Directory "$env:RUNNER_TEMP/audit"
           $work = New-Item -ItemType Directory "$env:RUNNER_TEMP/binary"
           if ($env:BINARY -eq 'go2rtc') {
-            . ./scripts/Common.ps1
-            $engine = (ReadHomeHubRegistry).go2rtc
-            $archive = Join-Path $work go2rtc_win64.zip
             $path = Join-Path $work go2rtc.exe
-            Invoke-WebRequest "https://github.com/AlexxIT/go2rtc/releases/download/v$($engine.version)/go2rtc_win64.zip" -OutFile $archive -TimeoutSec 120
-            ExpandPinnedGo2RtcArchive $archive $path $engine
+            ./apps/camera/build/Build-Go2Rtc.ps1 -OutputFile $path
           } else {
             ./apps/camera/Build-DeviceTool.ps1 -BuildOnly -RuntimeDirectory $work.FullName
             $path = Join-Path $work camera-device.exe

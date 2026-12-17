@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type Camera struct {
@@ -38,7 +38,7 @@ func Load(path string, strict bool) (Config, error) {
 }
 
 func read(reader io.Reader, strict bool) (Config, error) {
-	// go2rtc 1.9.15 also decodes its streams using the YAML v3 generic values.
+	// Use the same YAML implementation as the current engine.
 	var setup Config
 	const limit = 1024 * 1024
 	data, err := io.ReadAll(io.LimitReader(reader, limit+1))

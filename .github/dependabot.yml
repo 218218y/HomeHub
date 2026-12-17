@@ -46,11 +46,10 @@ updates:
         patterns: ["*"]
         update-types: ["patch"]
   - package-ecosystem: gomod
-    directory: /apps/camera/build
+    directories: ["/apps/camera/build", "/apps/camera/build/go2rtc"]
     schedule: { interval: weekly, day: wednesday }
-    # Bridge packages are materialized at build time. Dependabot's normal
-    # go mod tidy sees only the config checker and drops required libraries.
-    # Keep security alerts/updates; review Go dependency changes manually.
+    # Review both Go modules with the Camera release pins. The bridge's complete
+    # source tree is materialized at build time, and go2rtc needs a new EXE hash.
     open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /

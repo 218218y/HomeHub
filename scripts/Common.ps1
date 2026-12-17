@@ -590,23 +590,6 @@ function EnableHomeHubBootStartup {
             ($assessment.issues -join ', '))
     }
 }
-function ExpandPinnedGo2RtcArchive([string]$Archive, [string]$Destination, $Engine) {
-    $asset = $Engine.windowsArchive
-    if (!$asset -or $asset.entry -cnotmatch '^[A-Za-z0-9_-]+\.exe$' -or
-        $asset.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $Engine.sha256 -cnotmatch '^[a-f0-9]{64}$') {
-        throw 'The Windows go2rtc archive pin is missing or invalid.'
-    }
-    if ((FileDigest $Archive) -ne $asset.sha256) { throw 'Downloaded go2rtc archive does not match its pinned SHA-256.' }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
-    try {
-        $entries = @($zip.Entries | Where-Object { $_.FullName -ceq $asset.entry })
-        if ($entries.Count -ne 1) { throw 'The pinned go2rtc executable is missing or duplicated in the archive.' }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $Destination, $true)
-    } finally { $zip.Dispose() }
-    if ((FileDigest $Destination) -ne $Engine.sha256) { throw 'Downloaded go2rtc executable does not match its pinned SHA-256.' }
-}
-
 function EnableHomeHubCameraNetwork {
     VerifyPlatform $Platform | Out-Null
     $settings = Get-Content -LiteralPath "$Platform/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json

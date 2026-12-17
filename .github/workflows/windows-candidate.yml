@@ -105,6 +105,7 @@ jobs:
             apps/camera/build/go.mod
             apps/camera/build/go.sum
             apps/camera/Build-DeviceTool.ps1
+            apps/camera/build/go2rtc/go.sum
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.14.10'
@@ -127,13 +128,7 @@ jobs:
         env:
           HOMEHUB_PACKAGED_DISPLAY_REPORT: ${{ runner.temp }}/homehub-packaged-display
         run: |
-          . ./scripts/Common.ps1
-          $engine = (ReadHomeHubRegistry).go2rtc
-          $archive = Join-Path $env:RUNNER_TEMP 'go2rtc_win64.zip'
-          $binary = Join-Path $env:RUNNER_TEMP 'go2rtc.exe'
-          Invoke-WebRequest "https://github.com/AlexxIT/go2rtc/releases/download/v$($engine.version)/go2rtc_win64.zip" -OutFile $archive -TimeoutSec 120
-          ExpandPinnedGo2RtcArchive $archive $binary $engine
-          ./scripts/Build.ps1 -Component all -Go2RtcBinary $binary
+          ./scripts/Build.ps1 -Component all
           ./scripts/Package.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'homehub-candidate')
           $report = Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'homehub-candidate') -Recurse -File -Filter 'setup-verification.json'
           if (@($report).Count -ne 1) { throw 'Expected one verified Setup report.' }

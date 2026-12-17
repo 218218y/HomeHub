@@ -85,7 +85,8 @@ func qualitySize(frame *stream.Frame) (string, declaredSize) {
 		sps, _ := h264.GetParameterSet(codec.FmtpLine)
 		if len(sps) > 4 {
 			if decoded := h264.DecodeSPS(sps); decoded != nil {
-				return codec.Name, declaredSize{decoded.Width(), decoded.Height()}
+				width, height := decoded.Size()
+				return codec.Name, declaredSize{width, height}
 			}
 		}
 	}
@@ -93,7 +94,8 @@ func qualitySize(frame *stream.Frame) (string, declaredSize) {
 		_, sps, _ := h265.GetParameterSet(codec.FmtpLine)
 		if len(sps) > 2 {
 			if decoded := h265.DecodeSPS(sps); decoded != nil {
-				return codec.Name, declaredSize{decoded.Width(), decoded.Height()}
+				width, height := decoded.Size()
+				return codec.Name, declaredSize{width, height}
 			}
 		}
 	}

@@ -3,7 +3,7 @@
   "internalSha256": "6987851d006185b1c223d962538ca6fef2d257cfe3b62cbd052f4a91932ba6cd",
   "archiveSha256": "3b16c75db72f48b272afe9f727781b8098a1f09c19679903f03b2a6723fa8645",
   "go": "1.26.12",
-  "go2rtc": "1.10.0",
+  "go2rtc": "1.11.0",
   "backportRevision": "0024ebe8a550f8bbcf7f2ec8c96ee48878409a49",
   "baseVersion": "0.7.11",
   "backportVersion": "0.7.13"

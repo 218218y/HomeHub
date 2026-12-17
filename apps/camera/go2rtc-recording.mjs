@@ -1,15 +1,16 @@
 import { Transform } from 'node:stream';
 import { videoType } from './device-protocol.mts';
+import { go2rtcFragments } from './live-recording-mp4.mts';
 
 const frameLimit = 4 * 1024 * 1024;
 
-// go2rtc 1.10 sends a text MSE format, one binary init, then binary samples.
+// The supported go2rtc releases send a text MSE format, one binary init, then binary samples.
 // Forward every upstream byte in order. An unsupported wire or media format
 // disables observation without changing the websocket seen by the player.
 export function observeGo2rtcMse(recording) {
   const header = Buffer.alloc(10);
   let headerUsed = 0, headerSize = 2, remaining, opcode, message, used = 0;
-  let mse = false, disabled = false;
+  let mse = false, initialized = false, disabled = false;
   function finished() {
     if (opcode === 1 && message) {
       let text;
@@ -19,7 +20,13 @@ export function observeGo2rtcMse(recording) {
         mse = true;
         recording.receive('F', Buffer.from(text.value, 'ascii'));
       }
-    } else if (opcode === 2 && message) return recording.receive('M', message);
+    } else if (opcode === 2 && message) {
+      if (!initialized) {
+        initialized = true;
+        return recording.receive('M', message);
+      }
+      for (const fragment of go2rtcFragments(message)) recording.receive('M', fragment);
+    }
   }
 
   return new Transform({ transform(chunk, _encoding, callback) {

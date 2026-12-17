@@ -91,11 +91,10 @@ try {
         $Go2RtcBinary = Find-PinnedFile @($Go2RtcBinary, $env:HOMEHUB_GO2RTC_BINARY, $cachedGo, $installed,
             (Join-Path $tempTools 'go2rtc/go2rtc.exe'), 'C:\go2rtc_win64\go2rtc.exe') $registry.go2rtc.sha256
         if (!$Go2RtcBinary) {
-            Write-Host "Downloading pinned go2rtc $($registry.go2rtc.version)..."
-            $archive = Resolve-PinnedDownload "go2rtc-$($registry.go2rtc.version).zip" "https://github.com/AlexxIT/go2rtc/releases/download/v$($registry.go2rtc.version)/go2rtc_win64.zip" $registry.go2rtc.windowsArchive.sha256 'HOMEHUB_GO2RTC_BINARY'
-            $temporary = Join-Path $toolCache ('.go2rtc-' + [guid]::NewGuid().ToString('N') + '.download')
+            Write-Host "Building pinned go2rtc $($registry.go2rtc.version)..."
+            $temporary = Join-Path $toolCache ('.go2rtc-' + [guid]::NewGuid().ToString('N') + '.exe')
             try {
-                ExpandPinnedGo2RtcArchive $archive $temporary $registry.go2rtc
+                & "$RootDirectory/apps/camera/build/Build-Go2Rtc.ps1" -OutputFile $temporary
                 $lock = OpenHomeHubArtifacts -Write
                 try {
                     Assert-BuildToolCacheFile $cachedGo
