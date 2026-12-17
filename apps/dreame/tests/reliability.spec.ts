@@ -1706,7 +1706,66 @@ test('unverified receipts are available after reloading and can be checked', asy
   await expect(journal.getByText(/current value matches the request/i)).toBeVisible();
   await expect(journal.getByText(/No acknowledgment/)).toBeVisible();
   await journal.getByRole('button', { name: 'Mark as reviewed' }).click();
-  await expect(journal.getByText('Reviewed manually')).toBeVisible();
+  // Once marked it no longer needs checking; it moves to the history with its note.
+  await expect(journal.getByText('No operations are awaiting verification.')).toBeVisible();
+  await journal.locator('details.journal-history summary').click();
+  await expect(journal.locator('details.journal-history').getByText('Reviewed manually')).toBeVisible();
+});
+
+for (const language of ['he', 'en'] as const) test(`status leads the map header, dock actions sit beside it and manual drive stays by map editing (${language})`, async ({ page }) => {
+  await mockBridge(page, { phase: 'docked', battery: 80, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'layout' }] });
+  await page.addInitScript(value => localStorage.setItem('dreame.lang', value), language);
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'layout' } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  await page.route('**/api/v1/drive', route => route.fulfill({ json: { available: true, goToAvailable: true, navigationPending: false, stopUncertain: false } }));
+  await page.goto('/');
+  const map = page.locator('.dashboard .map-canvas');
+  await expect(map).toBeVisible();
+  const status = page.locator('.dashboard .map-status');
+  const dock = page.locator('.dashboard .drive-header-actions .icon-button').last();
+  const depart = page.locator('.dashboard .drive-header-actions .icon-button').first();
+  const launcher = page.locator('.dashboard .drive-launcher');
+  const edit = page.locator('.dashboard .edit-map-button');
+  await expect(dock).toBeVisible();
+  await expect(depart).toBeVisible();
+  await expect(launcher).toBeVisible();
+  await expect(edit).toBeVisible();
+  const box = async (locator: typeof status) => (await locator.boundingBox())!;
+  const [mapBox, statusBox, dockBox, departBox, launcherBox, editBox] = [await box(map), await box(status), await box(dock), await box(depart), await box(launcher), await box(edit)];
+  // Above the map: the status on the left, the dock actions to its right, in either language.
+  for (const item of [statusBox, dockBox, departBox]) expect(item.y + item.height).toBeLessThanOrEqual(mapBox.y + 1);
+  expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(Math.min(dockBox.x, departBox.x) + 1);
+  // Below the map: manual drive stays beside map editing, never in the header.
+  for (const item of [launcherBox, editBox]) expect(item.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
+  expect(Math.abs((launcherBox.y + launcherBox.height / 2) - (editBox.y + editBox.height / 2))).toBeLessThan(editBox.height);
+  if (language === 'he') expect(launcherBox.x).toBeGreaterThan(editBox.x);
+  else expect(launcherBox.x).toBeLessThan(editBox.x);
+});
+
+test('acknowledged and refused commands are history, not a list of operations to verify', async ({ page }) => {
+  await mockBridge(page);
+  const records = [
+    { id: 'a', status: 'accepted', kind: 'dock', issuedAt: Date.now() - 1000 },
+    { id: 'b', status: 'accepted', kind: 'rooms', issuedAt: Date.now() - 2000 },
+    { id: 'c', status: 'rejected', kind: 'start', issuedAt: Date.now() - 3000 },
+    { id: 'd', status: 'unknown', kind: 'wash', issuedAt: Date.now() - 4000 },
+  ];
+  await page.route('**/api/v1/commands', route => route.fulfill({ json: records }));
+  await page.route('**/api/v1/commands/d', route => route.fulfill({ json: records[3] }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const journal = page.getByRole('region', { name: 'Operations awaiting verification' });
+  await expect(journal.getByText('Operations that need checking: 1')).toBeVisible();
+  await expect(journal.getByRole('button', { name: 'Check receipt' })).toHaveCount(1);
+  await expect(journal.getByRole('button', { name: 'Mark as reviewed' })).toHaveCount(1);
+  const history = journal.locator('details.journal-history');
+  await expect(history).not.toHaveAttribute('open', '');
+  await expect(history.locator('summary')).toContainText('Operation history (3)');
+  await journal.getByRole('button', { name: 'Check receipt' }).click();
+  await expect(journal.getByText(/status has not changed/i)).toBeVisible();
+  await history.locator('summary').click();
+  await expect(history.getByRole('button')).toHaveCount(0);
+  await expect(history.locator('li')).toHaveCount(3);
 });
 
 test('failed map preference saves survive a reload and retry the newer rotation', async ({ page }) => {

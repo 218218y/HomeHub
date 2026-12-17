@@ -800,13 +800,15 @@ export function MapView(props: Props) {
       </div>
       <div className="map-footer-actions">
         {props.connect}
-        {props.driveAction}
         {!editTool && props.maps.length > 1 && <label className="floor-picker"><Layers size={15}/>
           <select aria-label={t('floor')} value={props.mapId} onChange={event => props.setMapId(event.target.value)}>
             {props.maps.map(({ id, name }) => <option key={id} value={id}>{props.demo && mapNames[id] ? t(mapNames[id]) : name}</option>)}
           </select><ChevronDown size={14}/></label>}
-        {!editTool && props.canEdit && <button type="button" className="secondary-button edit-map-button" onClick={() => selectEdit('renameRoom')}>
-          <PencilLine size={15}/>{t('editMap')}</button>}
+        <div className="map-edit-actions">
+          {props.driveAction}
+          {!editTool && props.canEdit && <button type="button" className="secondary-button edit-map-button" onClick={() => selectEdit('renameRoom')}>
+            <PencilLine size={15}/>{t('editMap')}</button>}
+        </div>
       </div>
     </div>}
     {confirm && <Modal title={t('confirmEdit')} closeLabel={t('close')} close={() => { if (!saving) setConfirm(undefined); }}>
