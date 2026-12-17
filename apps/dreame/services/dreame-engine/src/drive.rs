@@ -20,6 +20,58 @@ const HEARTBEAT: Duration = Duration::from_millis(750);
 const MAX_HOLD: Duration = Duration::from_secs(30);
 const MODEL: &str = "dreame.vacuum.r2253w";
 const FIRMWARE: &str = "4.3.6_1639";
+// The official app undocks a robot with its first remote-control step; the step itself is not carried
+// out, and the robot drives out by itself and stops in front of the dock. Qualified on this model and
+// firmware: one step, then a zero step a second later.
+pub(super) const LEAVE_DOCK_STEP_GAP: Duration = Duration::from_millis(1000);
+
+pub(super) struct LeaveDockSteps {
+    pub(super) first_acknowledged: bool,
+    pub(super) first_reply_ms: u128,
+    pub(super) stop_acknowledged: bool,
+}
+
+/// Sends the qualified leave-dock step and its stop. The stop is sent whether or not the first reply
+/// arrived, since an unanswered step may still have moved the robot, and also when `interrupt`
+/// completes early. Never sends anything else.
+pub(super) async fn send_leave_dock_steps(
+    robot: &Robot,
+    prompt: bool,
+    interrupt: impl std::future::Future<Output = ()>,
+) -> LeaveDockSteps {
+    let nonce = u16::from_le_bytes(Uuid::new_v4().as_bytes()[..2].try_into().unwrap());
+    let started = Instant::now();
+    let first = tokio::time::timeout(
+        Duration::from_millis(1500),
+        commands::send_once(robot, &remote_move(RemoteMove::LEFT, prompt, nonce)),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten();
+    let first_reply_ms = started.elapsed().as_millis();
+    let _ = tokio::time::timeout(
+        LEAVE_DOCK_STEP_GAP.saturating_sub(started.elapsed()),
+        interrupt,
+    )
+    .await;
+    let stop = tokio::time::timeout(
+        Duration::from_secs(3),
+        commands::send_once(
+            robot,
+            &remote_move(RemoteMove::STOP, false, nonce.wrapping_add(1)),
+        ),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten();
+    LeaveDockSteps {
+        first_acknowledged: first == Some(0),
+        first_reply_ms,
+        stop_acknowledged: stop == Some(0),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +123,9 @@ pub(super) enum Request {
     Recover {
         device: Uuid,
         docked_and_stopped: bool,
+    },
+    LeaveDock {
+        device: Uuid,
     },
 }
 
@@ -431,7 +486,7 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
         selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
     Ok(Json(
         json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
-        "goToAvailable": go_to_available, "navigationPending": navigation_pending, "arrivalHandoff": true }),
+        "goToAvailable": go_to_available, "leaveDockAvailable": available, "navigationPending": navigation_pending, "arrivalHandoff": true }),
     ))
 }
 
@@ -445,6 +500,7 @@ pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>
             device,
             docked_and_stopped,
         } => recover(&app, device, docked_and_stopped).await,
+        Request::LeaveDock { device } => leave_dock(app, device).await,
         Request::Hold {
             lease,
             sequence,
@@ -692,6 +748,92 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
     Ok(Json(json!({ "lease": id })))
 }
 
+/// Takes a docked, idle, charging robot off its dock with the official remote-control step. The robot
+/// then drives out and stops in front of the dock by itself (about 20 s). It announces manual
+/// (remote) cleaning and runs its fan while doing so; no suction-free way is known.
+async fn leave_dock(app: App, device: Uuid) -> Api<Value> {
+    let gate = app
+        .commands
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| StatusCode::CONFLICT)?;
+    if crate::exclusion_run::coordination_armed(&app.data_dir, device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let (robot, epoch) = crate::robot_context(&app)?;
+    let attached = &robot.cloud_link().device;
+    let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
+    if app.live.read().unwrap().selected_device() != Some(device)
+        || !supports_drive(
+            device,
+            &attached.model,
+            &attached.firmware,
+            restriction.as_deref(),
+        )
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if crate::exclusion_run::blocked(&app.data_dir, device)
+        || MotionRecord::blocked(&app.data_dir, device)
+        || NavigationRecord::blocked(&app.data_dir, device)
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let mut explicit_stop = app.stop.subscribe();
+    let mut shutdown = app.shutdown.subscribe();
+    let observed = std::time::Instant::now();
+    let status = tokio::select! {
+        biased;
+        _ = explicit_stop.changed() => None,
+        sample = tokio::time::timeout(Duration::from_secs(4), commands::dock_exit_status(&robot)) =>
+            sample.ok().and_then(Result::ok).flatten(),
+    };
+    let status = status.ok_or(StatusCode::CONFLICT)?;
+    publish_status(
+        &app,
+        epoch,
+        &robot,
+        &status,
+        observed,
+        Observation::Http(Vec::new()),
+    );
+    // As for arming: a view that is no longer shown cannot start a movement, and the selection must
+    // be the one that was qualified.
+    {
+        let live = app.live.read().unwrap();
+        if live.epoch != epoch
+            || live.selected_device() != Some(device)
+            || live.snapshot["connection"] != "online"
+            || !app.view_active.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
+    let record =
+        MotionRecord::begin(&app.data_dir, device).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let steps = send_leave_dock_steps(&robot, true, async {
+        tokio::select! {
+            _ = explicit_stop.changed() => {}
+            _ = shutdown.changed() => {}
+        }
+    })
+    .await;
+    // A step or stop without a clear acknowledgement leaves the interlock in place for the ordinary
+    // recovery, exactly as for a hold that ended without a confirmed stop.
+    let confirmed = steps.first_acknowledged && steps.stop_acknowledged && record.clear().is_ok();
+    if confirmed {
+        *app.drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop {
+            device,
+            epoch,
+            at: Instant::now(),
+        });
+    }
+    drop(gate);
+    Ok(Json(
+        json!({ "state": if confirmed { "leaveDockAcknowledged" } else { "uncertain" } }),
+    ))
+}
+
 fn healthy(app: &Bridge, robot: &Robot, epoch: u64) -> bool {
     let live = app.live.read().unwrap();
     live.epoch == epoch
@@ -908,6 +1050,47 @@ mod tests {
         assert!(!stop.permits_resume(device, 2, now));
         assert!(!stop.permits_resume(Uuid::nil(), 1, now));
         assert!(!stop.permits_resume(device, 1, now + MAX_HOLD));
+    }
+
+    #[test]
+    fn leave_dock_is_its_own_request_without_a_point_or_a_lease() {
+        let device = Uuid::new_v4();
+        let request: Request =
+            serde_json::from_value(json!({ "action": "leaveDock", "device": device })).unwrap();
+        assert!(matches!(request, Request::LeaveDock { device: id } if id == device));
+        // A destination or a direction is not part of it, and unknown fields are refused.
+        for extra in [
+            json!({ "point": [1, 2] }),
+            json!({ "direction": "forward" }),
+        ] {
+            let mut body = json!({ "action": "leaveDock", "device": device });
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(serde_json::from_value::<Request>(body).is_err());
+        }
+        assert_eq!(LEAVE_DOCK_STEP_GAP, Duration::from_millis(1000));
+    }
+
+    #[tokio::test]
+    async fn leave_dock_is_refused_before_any_command_without_a_connected_robot() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let selected = Uuid::new_v4();
+        let bridge = Bridge::new("127.0.0.1:0".into(), PathBuf::new(), root.clone());
+        bridge.live.write().unwrap().snapshot["device"] = json!({ "id": selected });
+        // No robot is attached, so nothing can be sent; the interlock must stay untouched.
+        assert_eq!(
+            leave_dock(bridge.clone(), selected).await.err(),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
+        assert!(!MotionRecord::blocked(&root, selected));
+        // An unfinished motion record is reported as uncertain, which the web view treats as blocked.
+        let _unfinished = MotionRecord::begin(&root, selected).unwrap();
+        assert_eq!(
+            status(State(bridge)).await.unwrap().0["stopUncertain"],
+            true
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

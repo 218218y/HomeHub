@@ -7,9 +7,7 @@ use uuid::Uuid;
 
 const MODEL: &str = "dreame.vacuum.r2253w";
 pub(crate) const DOCK_EXIT_CONFIRMATION: &str = "stand-by-the-robot";
-// Leave the dock the way the official app does: one remote-control step, then a zero step about a
-// second later. Observe for at most this long, one read a second.
-const STEP_GAP: Duration = Duration::from_millis(1000);
+// Observe for at most this long after the step, one read a second.
 const OBSERVE_FOR: Duration = Duration::from_secs(30);
 const OBSERVE_EVERY: Duration = Duration::from_millis(1000);
 const SETTLED_READS: usize = 3;
@@ -179,29 +177,8 @@ async fn dock_exit_experiment(data: &std::path::Path, prompt: bool) -> anyhow::R
     let motion = MotionRecord::begin(data, selected)
         .map_err(|_| anyhow::anyhow!("motion is blocked by the persistent stop interlock"))?;
 
-    let nonce = u16::from_le_bytes(Uuid::new_v4().as_bytes()[..2].try_into().unwrap());
     let started = Instant::now();
-    let first_step = remote_move(RemoteMove::LEFT, prompt, nonce);
-    let first = tokio::time::timeout(
-        Duration::from_millis(1500),
-        commands::send_once(&robot, &first_step),
-    )
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .flatten();
-    let first_ms = started.elapsed().as_millis();
-    // The stop is sent whether or not the first reply arrived: an unanswered step may still have moved the robot.
-    tokio::time::sleep(STEP_GAP.saturating_sub(started.elapsed())).await;
-    let stop_step = remote_move(RemoteMove::STOP, false, nonce.wrapping_add(1));
-    let stop = tokio::time::timeout(
-        Duration::from_secs(3),
-        commands::send_once(&robot, &stop_step),
-    )
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .flatten();
+    let steps = crate::drive::send_leave_dock_steps(&robot, prompt, std::future::pending()).await;
 
     let mut timeline = vec![sample(started, &before)];
     while started.elapsed() < OBSERVE_FOR && !settled(&timeline) {
@@ -222,7 +199,7 @@ async fn dock_exit_experiment(data: &std::path::Path, prompt: bool) -> anyhow::R
         "{}",
         json!({
             "model": MODEL, "firmware": device.firmware, "mode": if prompt { "prompt" } else { "silent" },
-            "firstStepAck": first == Some(0), "firstStepReplyMs": first_ms, "stopAck": stop == Some(0),
+            "firstStepAck": steps.first_acknowledged, "firstStepReplyMs": steps.first_reply_ms, "stopAck": steps.stop_acknowledged,
             "outcome": result.name(),
             "timeline": timeline.iter().map(|item| json!({
                 "ms": item.at_ms, "phase": item.phase, "remoteControl": item.remote_control,
@@ -233,7 +210,7 @@ async fn dock_exit_experiment(data: &std::path::Path, prompt: bool) -> anyhow::R
     );
     // A stop that was not acknowledged leaves the persistent interlock in place for the ordinary recovery.
     anyhow::ensure!(
-        stop == Some(0),
+        steps.stop_acknowledged,
         "the stop acknowledgement is unconfirmed; the robot must be checked by hand"
     );
     motion.clear()?;

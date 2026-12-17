@@ -991,11 +991,13 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .native-zone-choice { display: grid; gap: 6px; margin-block: 0 10px; }
 .native-zone-choice label { display: grid; gap: 4px; max-width: 360px; font-size: .85rem; color: var(--muted); }
 .native-zone-choice p { margin: 0; }
-.map-header-controls { display: flex; align-items: center; justify-content: flex-end; min-width: 0; gap: 6px; }
+/* The icons share the status chip's row (not the small caption above it) and its height. */
+.map-header-controls { display: flex; align-items: flex-end; justify-content: flex-end; min-width: 0; gap: 6px; }
 .map-header-controls:dir(ltr) { flex-direction: row-reverse; }
 .drive-station-host { flex: none; }
 .drive-station-host:empty { display: none; }
 .drive-header-actions { display: flex; gap: 4px; }
+.drive-header-actions .icon-button { width: 29px; height: 29px; }
 .journal-history { margin-block: 10px 0; }
 .journal-history summary { cursor: pointer; font-weight: 600; }
 .native-zone-preview { fill: #e973584d; stroke: #bc4534; stroke-width: 2; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; pointer-events: none; }
