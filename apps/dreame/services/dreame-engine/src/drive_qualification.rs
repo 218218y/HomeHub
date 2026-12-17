@@ -81,12 +81,15 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
             && std::env::var("DREAME_DRIVE_QUALIFICATION").as_deref() == Ok("1"),
         "explicit supervised qualification is required"
     );
+    let observe = mode.as_deref() == Some("observe-dock-button");
     let dock_exit = match mode.as_deref() {
+        Some("observe-dock-button") => None,
         Some("supervised-single-turn") => None,
         Some("supervised-dock-exit-prompt") => Some(true),
         Some("supervised-dock-exit-silent") => Some(false),
         _ => anyhow::bail!("explicit supervised qualification is required"),
     };
+    // Observing sends nothing, so only the experiment modes that move the robot need the phrase.
     // A robot leaving its dock is a physical movement: the operator must say, in words, that they
     // are standing next to it with the way out clear.
     anyhow::ensure!(
@@ -101,6 +104,9 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
     anyhow::ensure!(data.is_absolute(), "a selected Dreame account is required");
     let _lock = lock_data_store(&data)?;
 
+    if observe {
+        return observe_dock_button(&data).await;
+    }
     if let Some(prompt) = dock_exit {
         return dock_exit_experiment(&data, prompt).await;
     }
@@ -234,6 +240,95 @@ async fn dock_exit_experiment(data: &std::path::Path, prompt: bool) -> anyhow::R
     Ok(())
 }
 
+const OBSERVE_FOR_BUTTON: Duration = Duration::from_secs(150);
+
+/// Redacts a pushed value for display: numbers and booleans as they are, short plain text as it is,
+/// long text as its length (it may be a map, an address or a token), objects and lists member by member.
+pub(crate) fn redact(value: &serde_json::Value, depth: usize) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+        Value::String(text) if text.len() <= 16 && !text.contains(['.', ':', '/', '@']) => {
+            value.clone()
+        }
+        Value::String(text) => json!(format!("<text {}>", text.len())),
+        Value::Array(items) if depth < 2 => json!({
+            "len": items.len(),
+            "first": items.iter().take(8).map(|item| redact(item, depth + 1)).collect::<Vec<_>>(),
+        }),
+        Value::Object(members) if depth < 2 => Value::Object(
+            members
+                .iter()
+                .map(|(key, item)| (key.clone(), redact(item, depth + 1)))
+                .collect(),
+        ),
+        _ => json!("<nested>"),
+    }
+}
+
+/// Listens only, and prints every property change and robot event for a while, so that a press of the
+/// physical button on the dock can be compared with what the robot reports. Sends nothing.
+async fn observe_dock_button(data: &std::path::Path) -> anyhow::Result<()> {
+    let (_, robot) = tokio::time::timeout(
+        Duration::from_secs(16),
+        account::qualification_robot(data, MODEL),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| anyhow::anyhow!("the selected robot is unavailable for qualification"))?;
+    let mut events = robot
+        .events()
+        .map_err(|_| anyhow::anyhow!("the live event stream is unavailable"))?;
+    let started = Instant::now();
+    let mut ready = false;
+    let mut maps = 0usize;
+    while started.elapsed() < OBSERVE_FOR_BUTTON {
+        let wait = OBSERVE_FOR_BUTTON.saturating_sub(started.elapsed());
+        let Ok(next) = tokio::time::timeout(wait.min(Duration::from_secs(2)), events.next()).await
+        else {
+            continue;
+        };
+        let Some(event) = next else { break };
+        let ms = started.elapsed().as_millis();
+        let line = match event {
+            dreame::Event::Status { changed, status } => json!({
+                "ms": ms, "changed": changed.iter().map(|id| {
+                    let value = status.raw.get(id).map(|raw| redact(&raw.to_json(), 0));
+                    json!({ "id": format!("{}.{}", id.siid, id.piid), "value": value })
+                }).collect::<Vec<_>>(),
+            }),
+            dreame::Event::RobotEvent {
+                siid,
+                eiid,
+                arguments,
+            } => json!({
+                "ms": ms, "event": format!("{siid}.{eiid}"),
+                "arguments": arguments.iter().map(|(piid, raw)| json!({ "piid": piid, "value": redact(&raw.to_json(), 0) })).collect::<Vec<_>>(),
+            }),
+            dreame::Event::MapFrame(_) => {
+                maps += 1;
+                continue;
+            }
+            dreame::Event::Connection(state) => {
+                ready |= format!("{state:?}").contains("Connected");
+                json!({ "ms": ms, "connection": format!("{state:?}") })
+            }
+        };
+        println!("{line}");
+        if ready {
+            ready = false;
+            println!("{}", json!({ "ms": ms, "listening": true }));
+        }
+    }
+    println!(
+        "{}",
+        json!({ "done": true, "mapFramesSkipped": maps, "totalMs": started.elapsed().as_millis() })
+    );
+    events.stop().await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +380,20 @@ mod tests {
         assert!(!off_dock(&read(0, "unknown", true, true)));
         assert!(off_dock(&read(0, "unknown", false, true)));
         assert_eq!(outcome(&[]), Outcome::NothingRead);
+    }
+
+    #[test]
+    fn observed_values_hide_text_that_could_be_a_map_address_or_token() {
+        let value = json!({"state": 5, "ok": true, "name": "short", "ip": "192.168.1.7", "map": "x".repeat(500),
+            "list": [1, 2, "abc"], "deep": {"a": {"b": {"c": 1}}}});
+        let shown = redact(&value, 0);
+        assert_eq!(shown["state"], 5);
+        assert_eq!(shown["name"], "short");
+        assert_eq!(shown["ip"], "<text 11>");
+        assert_eq!(shown["map"], "<text 500>");
+        assert_eq!(shown["list"]["len"], 3);
+        assert_eq!(shown["deep"]["a"], "<nested>");
+        assert!(!shown.to_string().contains("192.168"));
     }
 
     #[test]
