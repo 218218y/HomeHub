@@ -1,5 +1,6 @@
 import { decodeShortcuts, type Shortcut } from '../../../packages/api-contracts/decode';
 import { useEffect, useState } from 'react';
+import { FolderOpen } from 'lucide-react';
 import type { MapData } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { localizedRoom } from './MapView';
@@ -127,7 +128,7 @@ export function RoomShortcuts({ device, csrf, map, rooms, passes, demo, disabled
 
   return <div className="station-actions">
     <button type="button" className="secondary-button" disabled={disabled || busy}
-      onClick={() => { setName(''); setEditing(undefined); setOpen(true); void refresh(); }}>{t('roomShortcuts')}</button>
+      onClick={() => { setName(''); setEditing(undefined); setOpen(true); void refresh(); }}><FolderOpen size={16} aria-hidden="true"/>{t('roomShortcuts')}</button>
     {open && <Modal title={t('roomShortcuts')} closeLabel={t('close')} close={() => setOpen(false)}>
       {failed && <p role="alert">{t('shortcutsError')}</p>}
       {busy && <p role="status">{t('loading')}</p>}

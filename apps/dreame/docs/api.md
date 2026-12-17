@@ -301,7 +301,8 @@ requires a confirmed docked and idle robot (task completed, charging, station
 idle, no pause, no active reported faults, battery 20–100%, auto-empty inactive)
 and a non-active, valid drainage reading if that property is known.
 `interrupt:true` is rejected. The UI's availability is not authority and
-expires with readiness telemetry. Maintenance is reported as station activity
+expires with readiness telemetry. If readiness drops while the confirmation is
+open, a new confirmation is required. Maintenance is reported as station activity
 from state/task or the drainage property 4.60, with no synthetic timer, no
 multi-command emulation and no automatic retry. Generic cancellation is not
 offered during water maintenance. A vendor ACK is an accepted request, not a

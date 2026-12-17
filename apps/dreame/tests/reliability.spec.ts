@@ -1799,13 +1799,13 @@ test('a saved room group restores selection and passes before a separate start a
   await page.getByRole('button', { name: 'סלון', exact: true }).click();
   await page.getByRole('button', { name: 'פינת אוכל', exact: true }).click();
   await page.getByRole('button', { name: /סבבים/ }).click();
-  await page.getByRole('button', { name: 'קבוצות חדרים שמורות' }).click();
+  await page.getByRole('button', { name: 'קבוצות שמורות' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('שם הקבוצה').fill('ערב');
   await dialog.getByRole('button', { name: 'שמירה' }).click();
   await page.reload();
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
-  await page.getByRole('button', { name: 'קבוצות חדרים שמורות' }).click();
+  await page.getByRole('button', { name: 'קבוצות שמורות' }).click();
   await dialog.getByRole('button', { name: 'ערב', exact: true }).click();
   await expect(page.getByRole('button', { name: 'סלון', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
@@ -1832,7 +1832,7 @@ test('a service-backed shortcut survives a room rename and is blocked when its r
   await page.goto('/');
   await page.getByRole('button', { name: 'Rooms', exact: true }).click();
   await page.locator('[data-room-shape="1"]').click();
-  const shortcut = page.getByRole('button', { name: 'Saved room groups' });
+  const shortcut = page.getByRole('button', { name: 'Saved groups' });
   await shortcut.click();
   await page.getByRole('dialog').getByLabel('Group name').fill('Evening');
   await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
@@ -2450,6 +2450,10 @@ test('station maintenance is unavailable while busy or not reported by the engin
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Water system and dock maintenance' });
+  await expect(panel.getByRole('button', { name: 'Empty robot water tank' })).toBeDisabled();
+  await expect(panel.getByRole('status')).toHaveText('Draining water');
+  await page.getByRole('button', { name: 'Dock station', exact: true }).click();
+  await expect(panel.getByRole('status')).toHaveText('Draining water');
   await expect(panel.getByRole('button', { name: 'Empty robot water tank' })).toBeDisabled();
   await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
     { ...emptySnapshot, connection: 'online', phase: 'docked', device, stationMaintenance: [] });

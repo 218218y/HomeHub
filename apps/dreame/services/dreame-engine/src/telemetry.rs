@@ -68,7 +68,11 @@ impl Telemetry {
         let wall_now = crate::timestamp();
         for property in properties {
             // 4:64 is push-only. Cached progress can belong to a prior cycle.
-            if [crate::commands::DRYING_PROGRESS, crate::commands::DRAINAGE_STATUS].contains(&property.id)
+            if [
+                crate::commands::DRYING_PROGRESS,
+                crate::commands::DRAINAGE_STATUS,
+            ]
+            .contains(&property.id)
                 || device_settings::requires_direct_observation(property.id)
             {
                 continue;

@@ -1040,8 +1040,9 @@ async fn execute_with_permit(
         return receipt.map(Json);
     }
     let updated_properties = match &input.command {
-        commands::Request::DrainRobotWater | commands::Request::CleanStation =>
-            commands::MAINTENANCE_READINESS_PROPERTIES.to_vec(),
+        commands::Request::DrainRobotWater | commands::Request::CleanStation => {
+            commands::MAINTENANCE_READINESS_PROPERTIES.to_vec()
+        }
         commands::Request::Wetness { .. } => vec![commands::WETNESS],
         commands::Request::Suction { .. } => vec![
             commands::SUCTION,

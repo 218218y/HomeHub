@@ -319,9 +319,14 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .wetness-controls input { display: block; width: 100%; margin: 2px 0 0; accent-color: var(--track); }
 .wetness-controls .secondary-button { min-height: 29px; padding: 3px 7px; }
 .wetness-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
-.passes-button { justify-self: start; min-height: 31px; }
-.room-options { margin-top: 0; gap: 6px; }
-.room-profile-button { min-height: 31px; }
+.room-tools { display: flex; align-items: stretch; gap: 6px; }
+.room-tools > *, .room-tools .station-actions > button { flex: 1; min-inline-size: 0; }
+.room-tools .station-actions { display: flex; margin: 0; }
+.room-tools .secondary-button { justify-content: center; min-height: 36px; text-wrap: balance; }
+.pass-toolbar { display: flex; align-items: stretch; gap: 6px; }
+.pass-toolbar .passes-button { margin-inline-start: auto; min-inline-size: 42px; min-height: 36px; justify-content: center; }
+.room-pass-hint { margin: 0; }
+
 .genius-controls .info-copy { margin-top: 5px; }
 .passes-button b { background: var(--info-bg); color: var(--info-text); min-width: 22px; border-radius: 5px; padding: 1px 4px; font-variant-numeric: tabular-nums; }
 .setting-line { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 12px; font-weight: 650; min-height: 41px; }
@@ -857,7 +862,8 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 
 /* Independent pass planning uses the existing theme and native shortcut controls. */
 .independent-panel { display: grid; gap: 8px; margin-top: 9px; }
-.independent-toggle { width: 100%; justify-content: center; }
+.independent-toggle { flex: 1; min-inline-size: 0; justify-content: center; text-wrap: balance; }
+.independent-toggle[aria-expanded="true"] { border-color: var(--track); color: var(--control-text); background: var(--info-bg); }
 .independent-passes { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); min-width: 0; }
 .independent-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .independent-counts label { display: grid; gap: 6px; min-width: 0; }

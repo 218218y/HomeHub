@@ -7,8 +7,8 @@ pub(crate) fn check_cleaning_zones(
     prepare::build_zone_command(map, areas, Default::default()).map(|_| ())
 }
 mod request;
-mod status;
 mod station_maintenance;
+mod status;
 pub(crate) use station_maintenance::READINESS_PROPERTIES as MAINTENANCE_READINESS_PROPERTIES;
 mod verify;
 
@@ -86,10 +86,10 @@ pub(crate) async fn recovered_map_observation(robot: &Robot) -> anyhow::Result<S
 }
 use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
 pub(crate) use status::{
-    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRAINAGE_STATUS, DRYING_PROGRESS, DUST_COLLECTION, GENIUS_MODE, MODE,
-    ROUTE, SUCTION, WATER_TANK, WETNESS, cleaning_scope, drive_qualification_status,
-    drive_recovery_ready, drive_status_safe, drying_progress, robot_supports_wetness,
-    vacuum_routes, wetness_level,
+    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRAINAGE_STATUS, DRYING_PROGRESS, DUST_COLLECTION,
+    GENIUS_MODE, MODE, ROUTE, SUCTION, WATER_TANK, WETNESS, cleaning_scope,
+    drive_qualification_status, drive_recovery_ready, drive_status_safe, drying_progress,
+    robot_supports_wetness, vacuum_routes, wetness_level,
 };
 pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
@@ -451,7 +451,8 @@ async fn cancel_work(
     let mut current = status;
     // For an explicit stop, a failed status read still permits a single
     // stop attempt over the command transport.
-    let mut fallback = explicit && current.is_none() && status::maintenance_activity(&cached).is_none();
+    let mut fallback =
+        explicit && current.is_none() && status::maintenance_activity(&cached).is_none();
     loop {
         if stop
             .as_ref()
@@ -485,7 +486,7 @@ async fn cancel_work(
                 (!navigation_stop_ack
                     && status::maintenance_activity(&status).is_none()
                     && !sent.contains(&CancelAction::Job))
-                    .then_some(CancelAction::Job)
+                .then_some(CancelAction::Job)
             })
         } else {
             idle_reads = 0;
@@ -1203,6 +1204,7 @@ mod tests {
         struct MaintenanceTransport {
             state: State,
             reject: bool,
+            lose_reply: bool,
             actions: Mutex<Vec<Value>>,
         }
         impl HttpTransport for MaintenanceTransport {
@@ -1226,6 +1228,9 @@ mod tests {
                             ]),
                             "action" => {
                                 self.actions.lock().unwrap().push(data["params"].clone());
+                                if self.lose_reply {
+                                    return Err(dreame_cloud::Error::Http("lost reply".into()));
+                                }
                                 json!({"code":i64::from(self.reject)})
                             }
                             method => panic!("unexpected method: {method}"),
@@ -1241,19 +1246,31 @@ mod tests {
         }
 
         for (model, firmware, request, expected) in [
-            ("dreame.vacuum.r2253w", "4.3.6_1639", Request::DrainRobotWater, "9,1"),
-            ("dreame.vacuum.r2416c", "4.3.9_1771", Request::CleanStation, "5,1"),
+            (
+                "dreame.vacuum.r2253w",
+                "4.3.6_1639",
+                Request::DrainRobotWater,
+                "9,1",
+            ),
+            (
+                "dreame.vacuum.r2416c",
+                "4.3.9_1771",
+                Request::CleanStation,
+                "5,1",
+            ),
         ] {
-            for (state, interrupt, reject) in [
-                (State::Charging, false, false),
-                (State::Charging, false, true),
-                (State::Charging, true, false),
-                (State::AutoWaterDraining, false, false),
-                (State::StationCleaning, false, false),
+            for (state, interrupt, reject, lose_reply) in [
+                (State::Charging, false, false, false),
+                (State::Charging, false, true, false),
+                (State::Charging, false, false, true),
+                (State::Charging, true, false, false),
+                (State::AutoWaterDraining, false, false, false),
+                (State::StationCleaning, false, false, false),
             ] {
                 let transport = Arc::new(MaintenanceTransport {
                     state,
                     reject,
+                    lose_reply,
                     actions: Mutex::new(Vec::new()),
                 });
                 let client = CloudClient::login_with(
@@ -1274,7 +1291,8 @@ mod tests {
                     },
                 );
                 let (_signal, stop) = tokio::sync::watch::channel(0);
-                let result = execute_with_journal(&robot, &request, interrupt, stop, request.ttl()).await;
+                let result =
+                    execute_with_journal(&robot, &request, interrupt, stop, request.ttl()).await;
                 let actions = transport.actions.lock().unwrap();
                 if state == State::Charging && !interrupt {
                     assert_eq!(actions.len(), 1);
@@ -1283,6 +1301,8 @@ mod tests {
                     assert_eq!(actions[0]["in"], json!([{"piid":10,"value":expected}]));
                     if reject {
                         assert!(result.is_err());
+                    } else if lose_reply {
+                        assert!(matches!(result.unwrap(), Outcome::Unknown));
                     } else {
                         // Successful acknowledgment is not physical completion.
                         assert!(matches!(result.unwrap(), Outcome::Accepted));

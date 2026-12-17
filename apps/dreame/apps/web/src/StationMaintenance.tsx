@@ -21,15 +21,14 @@ export function StationMaintenanceControls({ actions, disabled, status, t, start
   const [confirmation, setConfirmation] = useState<StationMaintenanceAction>();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();
-  // A capability that disappeared during a refresh should not silently reopen
-  // an old confirmation when it becomes available again.
-  useEffect(() => {
-    if (confirmation && !actions?.some(action => action.kind === confirmation)) setConfirmation(undefined);
-  }, [actions, confirmation]);
-  if (!actions?.length) return null;
   const activity = status === 'stationDrainingWater' || status === 'stationCleaningWashboard' ? status : undefined;
   const available = (kind: StationMaintenanceAction) =>
-    !disabled && actions.some(action => action.kind === kind && action.available);
+    !disabled && !activity && actions?.some(action => action.kind === kind && action.available) === true;
+  const confirmationReady = confirmation !== undefined && available(confirmation);
+  useEffect(() => {
+    if (!confirmationReady) setConfirmation(undefined);
+  }, [confirmationReady]);
+  if (!actions?.length) return null;
   return <section className="panel detail station-maintenance-panel" aria-label={t('stationMaintenance')}>
     <h2>{t('stationMaintenance')}</h2>
     {actions.map(({ kind }) => {
@@ -43,7 +42,7 @@ export function StationMaintenanceControls({ actions, disabled, status, t, start
     })}
     {activity ? <p className="info-copy" role="status">{t(activity)}</p> : actions.every(action => !available(action.kind)) &&
       <p className="info-copy" role="status">{t('stationMaintenanceUnavailable')}</p>}
-    {confirmation && actions.some(action => action.kind === confirmation) &&
+    {confirmation && confirmationReady &&
       <Modal title={t('stationMaintenanceConfirm')} descriptionId={descriptionId} initialFocusRef={cancelRef}
         closeLabel={t('stationMaintenanceKeep')} close={() => setConfirmation(undefined)}>
         <p id={descriptionId}>{t(details[confirmation].hint)}</p>

@@ -155,7 +155,7 @@ export function App() {
   }, []);
   const clearZones = useCallback(() => setZones([]), []);
   const [passes, setPasses] = useState(1);
-  const [independent, setIndependent] = useState(false);
+  const [separatePassesSelected, setSeparatePasses] = useState(false);
   const [sweepPasses, setSweepPasses] = useState<PassCount>(1);
   const [mopPasses, setMopPasses] = useState<PassCount>(2);
   const [floor, setFloor] = useState('');
@@ -268,7 +268,7 @@ export function App() {
     setRooms([]); setZones([]);
   }, [demo, mapId, revision, deviceId]);
   useEffect(() => {
-    setFloor(''); setScope('all'); setPasses(1); setIndependent(false); setSweepPasses(1); setMopPasses(2); setNoticeState(undefined); setConfirmation(undefined); noticeSequence.current++;
+    setFloor(''); setScope('all'); setPasses(1); setSeparatePasses(false); setSweepPasses(1); setMopPasses(2); setNoticeState(undefined); setConfirmation(undefined); noticeSequence.current++;
   }, [view]);
   useEffect(() => {
     if (page !== 'history' || demo || !deviceId) return;
@@ -292,7 +292,7 @@ export function App() {
 
   function changeMode(enabled: boolean, nextPage: Page = 'control') {
     savePreference('dreame.mode', enabled ? 'demo' : 'live');
-    setDemo(enabled); setFloor(''); setNotice(undefined); setConfirmation(undefined); setScope('all'); setRooms([]); setZones([]);
+    setDemo(enabled); setSeparatePasses(false); setFloor(''); setNotice(undefined); setConfirmation(undefined); setScope('all'); setRooms([]); setZones([]);
     setPage(nextPage);
   }
   async function openConnection() {
@@ -518,14 +518,22 @@ export function App() {
   const startLabel = jobAction ?? (active ? 'startNew' : 'start');
   const genius = snapshot.cleanGenius;
   const geniusActive = Boolean(genius && genius.level !== 'off');
+  const separatePassesAvailable = snapshot.mode === 'sweepThenMop' && !geniusActive;
+  const independent = separatePassesAvailable && separatePassesSelected;
+  useEffect(() => {
+    if (!separatePassesAvailable) setSeparatePasses(false);
+  }, [separatePassesAvailable]);
+  function toggleSeparatePasses() {
+    if (!independent) setPasses(scope === 'rooms' ? 0 : 1);
+    setSeparatePasses(!independent);
+  }
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
-  const presetDraft: Omit<PassPreset, 'id' | 'name'> | undefined = readyScope && !geniusActive &&
-    (snapshot.mode === 'both' || snapshot.mode === 'sweepThenMop') ? {
+  const presetDraft: Omit<PassPreset, 'id' | 'name'> | undefined = readyScope && !geniusActive && snapshot.mode === 'sweepThenMop' ? {
       format: 1, mode: snapshot.mode, sweepPasses, mopPasses, mapRevision: revision,
       target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope },
     } : undefined;
   function loadPassPreset(preset: PassPreset) {
-    if (!inactive || disabled || geniusActive || preset.mode !== snapshot.mode ||
+    if (!inactive || disabled || !independent || preset.mode !== snapshot.mode ||
         preset.mapRevision !== revision || !mapCurrent || !onActiveMap || mapIsStale) return;
     selectScope(preset.target.scope);
     if (preset.target.scope === 'rooms') setRooms(preset.target.rooms);
@@ -826,19 +834,14 @@ export function App() {
                     {t('jobPassesUnknown')}</p>}
                   {scopeLocked && snapshot.deviceSettings?.customizedCleaning && <p className="info-copy">{t('jobCustomizedSettings')}</p>}
                   {!scopeLocked && scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
-                  {!scopeLocked && !independent && scope !== 'all' && onActiveMap && <div className="station-actions room-options">
-                    <button type="button" className="secondary-button passes-button"
-                      onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
-                      <Repeat2 size={16} aria-hidden="true"/>{t('passes')} <b>{passes || t('roomDefault')}</b>
-                    </button>
-                    {!demo && scope === 'rooms' && map && deviceId && mapCurrent &&
-                      <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
+                  {!scopeLocked && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
+                    <div className="room-tools">
+                      {!demo && <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
                         disabled={disabled || !inactive || Boolean(mapHold)} selected={rooms} save={saveMapEdit} t={t}/>}
-                  </div>}
-                  {!scopeLocked && !independent && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
-                    <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
-                      map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale || readOnlyAccount}
-                      load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
+                      <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
+                        map={map} rooms={rooms} passes={passes} demo={demo} disabled={independent || mapIsStale || readOnlyAccount}
+                        load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>
+                    </div>}
                   {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card" aria-label={t('planTitle')}>
                     <h3>{t('planTitle')}</h3>
                     <p className="info-copy">{t('planActiveMap')}</p>
@@ -867,9 +870,23 @@ export function App() {
                       }) : <span className="info-copy">{t('unknown')}</span>}
                     </div>
                     {!scopeLocked && geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
-                    {!scopeLocked && (independent || (!geniusActive && (snapshot.mode === 'both' || snapshot.mode === 'sweepThenMop'))) && <section className="independent-panel" aria-label={t('independentTitle')}>
-                      <button type="button" className="secondary-button independent-toggle" aria-expanded={independent} disabled={settingsDisabled || !inactive}
-                        onClick={() => setIndependent(value => !value)}><Repeat2 size={16}/>{t(independent ? 'independentExit' : 'independentTitle')}</button>
+                    {!scopeLocked && (separatePassesAvailable || (scope !== 'all' && onActiveMap)) && <div className="independent-panel">
+                      <div className="pass-toolbar">
+                        {separatePassesAvailable && <button type="button" className="secondary-button independent-toggle" aria-expanded={independent}
+                          disabled={settingsDisabled || !inactive} onClick={toggleSeparatePasses}>
+                          <Repeat2 size={16} aria-hidden="true"/>{t(independent ? 'independentExit' : 'independentTitle')}
+                        </button>}
+                        {scope !== 'all' && onActiveMap && <button type="button" className="secondary-button passes-button"
+                          aria-label={`${t('passes')} · ${passes ? '×' + passes : t('roomDefault')}`}
+                          title={t(passes ? 'passesOverrideHint' : 'roomDefaultHint')} disabled={independent || settingsDisabled}
+                          onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
+                          {passes ? <Repeat2 size={16} aria-hidden="true"/> : <LayoutGrid size={16} aria-hidden="true"/>}
+                          {passes > 0 && <b aria-hidden="true" dir="ltr">×{passes}</b>}
+                        </button>}
+                      </div>
+                      {scope === 'rooms' && onActiveMap && !independent && <p className="info-copy room-pass-hint">
+                        {t(passes ? 'passesOverrideHint' : 'roomDefaultHint')}
+                      </p>}
                       {independent && <IndependentPasses mode={snapshot.mode} scope={scope} device={deviceId} demo={demo} rooms={rooms}
                         map={mapCurrent && onActiveMap && !mapIsStale ? map : undefined} geniusActive={geniusActive}
                         canStart={inactive && !disabled && readyScope} editable={inactive && !disabled} direct={Boolean(directPassCommand)}
@@ -878,7 +895,7 @@ export function App() {
                       {independent && !demo && onActiveMap && mapCurrent && !mapIsStale && deviceId && csrf && revision &&
                         <PassPresets key={`${deviceId}:${mapId}:${revision}`} device={deviceId} floor={mapId} revision={revision}
                           csrf={csrf} mode={snapshot.mode} draft={presetDraft} disabled={disabled || !inactive || geniusActive} load={loadPassPreset} t={t}/>}
-                    </section>}
+                    </div>}
                   </div>
                   {(displayedScope === 'all' || (scopeLocked && geniusActive)) && genius && <>
                     <div className="control-group genius-controls">
@@ -944,7 +961,7 @@ export function App() {
                 </p>}
               </section>
               <StationMaintenanceControls key={`station-maintenance:${view}`} actions={snapshot.stationMaintenance}
-                disabled={disabled || Boolean(mapHold) || !inactive} t={t} start={kind => command({ kind })}/>
+                status={snapshot.stationStatus} disabled={disabled || Boolean(mapHold) || !inactive} t={t} start={kind => command({ kind })}/>
             </div>
             <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={settingsDisabled} idle={inactive}
               reset={id => command({ kind: 'resetConsumable', id })} t={t}/>
