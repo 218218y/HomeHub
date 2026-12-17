@@ -249,6 +249,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/go2rtc-windows.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package the Camera configuration validator and YAML notices
+        run: |
+          $output = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'camera-config-tool')
+          ./apps/camera/build/Build-ConfigTool.ps1 -OutputDirectory $output.FullName
       - name: Platform regression and Windows source checks
         run: |
           ./scripts/Test.ps1 -Component platform -ReportPath "${{ runner.temp }}/homehub-platform.json"

@@ -86,6 +86,11 @@ export function verifiedAddressRetry(camera, peers, addressChanged) {
     other.authAddressBlocked && other.wanted && !other.player && !other.mounting);
 }
 
+export function repairedEnginePeers(camera, peers) {
+  return physicalPeers(camera, peers).filter(other =>
+    other.engineAuthBlocked && other.wanted && !other.player && !other.mounting);
+}
+
 export function groupLocationInProgress(camera, peers) {
   const group = camera.features?.group;
   return Boolean(group && peers.some(other => other !== camera && other.features?.group === group && other.locating));

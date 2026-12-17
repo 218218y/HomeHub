@@ -626,6 +626,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         return true;
       }
       if (action === 'locate') {
+        const repair = url.searchParams.get('repair') === 'engine' && [...url.searchParams].length === 1;
+        if (url.search && !repair) throw new DeviceError('invalidRequest', 400);
+        if (repair && !target.engineSource) throw new DeviceError('unsupported', 404);
         const issue = await addresses.issue();
         if (issue) throw new DeviceError(issue, 409);
         if (startText !== undefined || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
@@ -638,20 +641,23 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           const retryInMs = addressAttempts.reserve(target.group);
           if (retryInMs) return deferred(retryInMs);
           await waitCamera(target.did, configured, abort.signal);
-          const { host } = JSON.parse(await runTool(target, 'locate', {}, abort.signal));
+          const { host } = repair
+            ? { host: target.connect || target.host }
+            : JSON.parse(await runTool(target, 'locate', {}, abort.signal));
           abort.signal.throwIfAborted();
           if (!privateAddress(host)) throw new DeviceError('addressLookupFailed');
           const currentSources = await readEngineStreams({ signal: abort.signal });
           abort.signal.throwIfAborted();
           const moved = host !== (target.connect || target.host);
           if (!currentSources || target.unprojected) {
+            if (repair) throw new DeviceError('engineUnavailable', 503);
             if (moved) await addresses.save(target, host);
             return { changed: moved, addressChanged: moved };
           }
           try {
             const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource, streams,
               moved ? () => addresses.save(target, host) : undefined,
-              recovery.transaction(target, host, target.connect ?? target.host));
+              recovery.transaction(target, host, target.connect ?? target.host), repair);
             return { changed: moved || updated, addressChanged: moved };
           } catch { throw await addressFailure(target); }
         });

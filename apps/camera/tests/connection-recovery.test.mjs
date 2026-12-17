@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addressLookupGate, backgroundConnectionRecovery } from '../connection-recovery.mjs';
-import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, groupLocationInProgress,
+import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, repairedEnginePeers, groupLocationInProgress,
   shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs } from '../public/live-policy.js';
 
 test('background authentication cooldown covers both lenses but not other cameras or accounts', () => {
@@ -121,4 +121,14 @@ test('a native media failure or failed shared/warming operation fences backgroun
   assert.equal(recovery.retryAt(left), 0);
   recovery.failed(left, 'cameraUnavailable', 'catalog-warmup');
   assert.equal(recovery.retryAt(right), 182000);
+});
+
+test('a go2rtc source repair reopens the requested blocked lenses of that physical camera', () => {
+  const left = { features: { group: 'dual' }, engineAuthBlocked: true, wanted: true };
+  const right = { ...left };
+  const other = { ...left, features: { group: 'other' } };
+  const stopped = { ...left, wanted: false };
+  const opening = { ...left, mounting: true };
+  const nativeBlocked = { ...left, engineAuthBlocked: false, authAddressBlocked: true };
+  assert.deepEqual(repairedEnginePeers(left, [left, right, other, stopped, opening, nativeBlocked]), [left, right]);
 });

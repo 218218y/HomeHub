@@ -8,9 +8,11 @@ import { addressKey, applyCameraAddress, CameraAddressRollbackError, cameraAddre
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from '../address-recovery.mjs';
 import { cameraPresentation, saveCameraPresentation } from '../camera-presentation.mjs';
 
-const source = { did: 'test-device', model: 'mxiang.camera.c500os', lens: '1', host: '192.168.7.12', singleSource: true };
+const configuredURL = 'xiaomi://test-account:sg@192.168.7.12?did=test-device&model=mxiang.camera.c500os&channel=2&subtype=sd';
+const source = { did: 'test-device', model: 'mxiang.camera.c500os', lens: '1', host: '192.168.7.12', singleSource: true,
+  engineSource: configuredURL };
 const moved = '192.168.7.19';
-const configuredURL = 'xiaomi://test-account:region@192.168.7.12?did=test-device&model=mxiang.camera.c500os&channel=2&subtype=sd';
+const redact = url => url.replace(/:\/\/[^@]+@/, '://***@');
 
 test('address recovery identifies removed and reconfigured channels and resumes when the original group returns', () => {
   const key = addressKey(source);
@@ -27,7 +29,7 @@ test('address recovery identifies removed and reconfigured channels and resumes 
 test('only changes the host of an idle, matching camera and lens', () => {
   const producers = [{ url: configuredURL }];
   assert.deepEqual(replacementSource(source, { producers, consumers: [] }, moved), {
-    changed: true, url: configuredURL.replace(source.host, moved),
+    changed: true, previous: configuredURL, url: configuredURL.replace(source.host, moved),
   });
   assert.equal(replacementSource(source, { producers, consumers: [{}] }, moved), null);
   assert.equal(replacementSource(source, { producers: [...producers, ...producers] }, moved), null);
@@ -37,6 +39,15 @@ test('only changes the host of an idle, matching camera and lens', () => {
   assert.deepEqual(replacementSource(source, { producers: [{ url: configuredURL.replace(source.host, moved) }] }, moved), {
     changed: false,
   });
+});
+
+test('engine redaction is used for comparison only and an idle source can be rebound in place', () => {
+  const stream = { producers: [{ url: redact(configuredURL) }] };
+  const result = replacementSource(source, stream, source.host, source.host, true);
+  assert.deepEqual(result, { changed: true, previous: configuredURL, url: configuredURL });
+  assert.equal(replacementSource({ ...source, engineSource: redact(configuredURL) }, stream, moved), null);
+  assert.equal(replacementSource(source, { producers: [{ url: redact(configuredURL).replace('subtype=sd', 'subtype=hd') }] }, moved), null);
+  assert.equal(replacementSource(source, { producers: [{ url: redact(configuredURL), format_name: 'xiaomi/miss' }] }, moved), null);
 });
 
 test('persists a verified address, shares it between the lenses, and removes stale overrides', async t => {
@@ -55,9 +66,9 @@ test('persists a verified address, shares it between the lenses, and removes sta
 
 test('both lenses are validated before a change and restored when a producer update fails', async () => {
   const main = configuredURL.replace('channel=2', 'channel=1');
-  const configured = new Map([['main', { ...source, lens: '0' }], ['secondary', source]]);
+  const configured = new Map([['main', { ...source, lens: '0', engineSource: main }], ['secondary', source]]);
   const urls = new Map([['main', main], ['secondary', configuredURL]]);
-  const snapshot = () => Object.fromEntries([...urls].map(([name, url]) => [name, { producers: [{ url }] }]));
+  const snapshot = () => Object.fromEntries([...urls].map(([name, url]) => [name, { producers: [{ url: redact(url) }] }]));
   const read = async () => snapshot();
   let attempts = 0;
   let persisted = false;

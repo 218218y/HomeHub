@@ -82,8 +82,6 @@ foreach ($id in $components) {
         $version = '1.0.0'
         switch ($id) {
             'platform' {
-                $cameraBuild = Join-Path $root 'apps/camera/build'
-                . "$cameraBuild/Get-GoModuleDirectory.ps1"
                 $bundledNode = Join-Path $bundle 'node.exe'
                 Copy-Item -LiteralPath $NodeBinary -Destination $bundledNode
                 if ((FileDigest $bundledNode) -ne $registry.node.sha256) { throw 'The platform Node.js executable changed during the build.' }
@@ -100,11 +98,7 @@ foreach ($id in $components) {
                 # Check the mounted gateway against the flattened runtime layout before building the remaining packages.
                 & $bundledNode --input-type=module -e "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]));" (Join-Path $bundle 'gateway.mts')
                 CheckExit 'Packaged gateway imports'
-                $cameraValidator = Join-Path $bundle 'camera-config.exe'
-                & go -C $cameraBuild build -mod=readonly -trimpath -buildvcs=false -o $cameraValidator ./config-check
-                CheckExit 'Camera configuration validator build'
-                $yamlModule = Get-GoModuleDirectory -WorkingDirectory $cameraBuild -Module 'gopkg.in/yaml.v3'
-                Copy-Item -LiteralPath (Join-Path $yamlModule 'LICENSE') -Destination "$bundle/yaml-LICENSE.txt"
+                & "$root/apps/camera/build/Build-ConfigTool.ps1" -OutputDirectory $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/favicon.svg","$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png","$root/shared/ui/presentation.js","$root/windows/HomeHub.ico" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
