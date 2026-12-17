@@ -64,6 +64,10 @@ pub(super) enum Request {
     Stop {
         lease: Uuid,
     },
+    CompleteNavigation {
+        device: Uuid,
+        command: Uuid,
+    },
     Recover {
         device: Uuid,
         docked_and_stopped: bool,
@@ -115,6 +119,99 @@ pub(super) struct Drive {
     active: Mutex<Option<Arc<Lease>>>,
     last: Mutex<Option<(Uuid, &'static str)>>,
     last_confirmed_stop: Mutex<Option<ConfirmedStop>>,
+    arrival: Mutex<Option<NavigationArrival>>,
+}
+
+#[derive(Clone)]
+pub(super) struct NavigationArrival {
+    device: Uuid,
+    epoch: u64,
+    command: Uuid,
+    map: String,
+    revision: String,
+    target: [f64; 2],
+    accepted_at: u64,
+    expires: Instant,
+    outside: bool,
+    near: Option<(u64, [f64; 2])>,
+}
+
+const ARRIVAL_RADIUS_MM: f64 = 180.;
+const STATIONARY_RADIUS_MM: f64 = 45.;
+const POSITION_MAX_AGE_MS: u64 = 4000;
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn current_position(snapshot: &Value, map: &str, revision: &str) -> Option<(u64, [f64; 2])> {
+    if snapshot["navigationMap"].as_str() != Some(map)
+        || snapshot["live"]["id"].as_str() != Some(map)
+        || snapshot["connection"] != "online"
+        || snapshot["freshness"]["robot"] != "fresh"
+        || !snapshot["maps"].as_array()?.iter().any(|floor| {
+            floor["id"].as_str() == Some(map) && floor["revision"].as_str() == Some(revision)
+        })
+    {
+        return None;
+    }
+    let timestamp = snapshot["freshness"]["progressAt"].as_u64()?;
+    (crate::timestamp().abs_diff(timestamp) <= POSITION_MAX_AGE_MS).then_some(())?;
+    let pose = &snapshot["live"]["robot"];
+    Some((timestamp, [pose["x"].as_f64()?, pose["y"].as_f64()?]))
+}
+
+impl NavigationArrival {
+    pub(super) fn accepted(
+        device: Uuid,
+        epoch: u64,
+        command: Uuid,
+        map: String,
+        revision: String,
+        target: [f64; 2],
+        snapshot: &Value,
+    ) -> Self {
+        let outside = current_position(snapshot, &map, &revision)
+            .is_some_and(|(_, position)| distance(position, target) > ARRIVAL_RADIUS_MM);
+        Self {
+            device,
+            epoch,
+            command,
+            map,
+            revision,
+            target,
+            outside,
+            accepted_at: crate::timestamp(),
+            expires: Instant::now() + Duration::from_secs(120),
+            near: None,
+        }
+    }
+
+    fn observe(&mut self, sample: Option<(u64, [f64; 2])>, idle: bool) -> bool {
+        let Some((at, pose)) = sample.filter(|(at, _)| *at > self.accepted_at) else {
+            self.near = None;
+            return false;
+        };
+        if distance(pose, self.target) > ARRIVAL_RADIUS_MM {
+            self.outside = true;
+            self.near = None;
+            return false;
+        }
+        if !idle || !self.outside {
+            self.near = None;
+            return false;
+        }
+        if let Some((previous_at, previous_pose)) = self.near
+            && distance(pose, previous_pose) <= STATIONARY_RADIUS_MM
+        {
+            let elapsed = at.saturating_sub(previous_at);
+            if elapsed <= POSITION_MAX_AGE_MS {
+                return elapsed >= 600;
+            }
+        }
+        self.near = Some((at, pose));
+        false
+    }
 }
 
 struct ConfirmedStop {
@@ -200,7 +297,28 @@ impl NavigationRecord {
 
 impl Drive {
     // Map tracking is observational and scoped to the same robot/session.
+    pub(super) fn navigation_accepted(&self, arrival: NavigationArrival) {
+        *self.arrival.lock().unwrap() = Some(arrival);
+    }
+
+    pub(super) fn forget_navigation(&self) {
+        *self.arrival.lock().unwrap() = None;
+    }
+
     pub(super) fn tracking_pose(&self, device: Uuid, epoch: u64) -> bool {
+        if self
+            .arrival
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|arrival| {
+                arrival.device == device
+                    && arrival.epoch == epoch
+                    && Instant::now() < arrival.expires
+            })
+        {
+            return true;
+        }
         if self
             .active
             .lock()
@@ -311,13 +429,16 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
         selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
     Ok(Json(
         json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
-        "goToAvailable": go_to_available, "navigationPending": navigation_pending }),
+        "goToAvailable": go_to_available, "navigationPending": navigation_pending, "arrivalHandoff": true }),
     ))
 }
 
 pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
     match request {
         Request::Arm { device } => arm(app, device).await,
+        Request::CompleteNavigation { device, command } => {
+            complete_navigation(&app, device, command).await
+        }
         Request::Recover {
             device,
             docked_and_stopped,
@@ -354,6 +475,73 @@ pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>
             Ok(Json(json!({ "state": outcome })))
         }
     }
+}
+
+async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<Value> {
+    let pending = || Ok(Json(json!({ "state": "pending" })));
+    let Ok(_gate) = app.commands.try_lock() else {
+        return pending();
+    };
+    let stop = app.stop.subscribe();
+    let (robot, epoch) = crate::robot_context(app)?;
+    let matches_run = |arrival: &NavigationArrival| {
+        arrival.device == device
+            && arrival.command == command
+            && arrival.epoch == epoch
+            && Instant::now() < arrival.expires
+    };
+    let position = {
+        let live = app.live.read().unwrap();
+        if live.selected_device() != Some(device)
+            || !NavigationRecord::blocked(&app.data_dir, device)
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        let mut arrival = app.drive.arrival.lock().unwrap();
+        let Some(current) = arrival.as_mut().filter(|arrival| matches_run(arrival)) else {
+            return Err(StatusCode::CONFLICT);
+        };
+        let position = current_position(&live.snapshot, &current.map, &current.revision);
+        if !current.observe(
+            position,
+            live.snapshot["phase"] == "idle" && live.snapshot["workActive"] == false,
+        ) {
+            return pending();
+        }
+        position
+    };
+    let fresh = tokio::time::timeout(
+        Duration::from_secs(3),
+        commands::drive_qualification_status(&robot, false),
+    )
+    .await;
+    if !matches!(fresh, Ok(Ok(Some(status))) if commands::phase(&status) == "idle") {
+        return pending();
+    }
+    let live = app.live.read().unwrap();
+    let mut arrival = app.drive.arrival.lock().unwrap();
+    let Some(current) = arrival.as_ref().filter(|arrival| matches_run(arrival)) else {
+        return Err(StatusCode::CONFLICT);
+    };
+    if stop.has_changed().unwrap_or(true)
+        || live.epoch != epoch
+        || live.selected_device() != Some(device)
+        || live.snapshot["phase"] != "idle"
+        || live.snapshot["workActive"] != false
+        || !current_position(&live.snapshot, &current.map, &current.revision)
+            .zip(position)
+            .is_some_and(|((_, now), (_, before))| {
+                distance(now, before) <= STATIONARY_RADIUS_MM
+                    && distance(now, current.target) <= ARRIVAL_RADIUS_MM
+            })
+    {
+        return pending();
+    }
+    NavigationRecord::for_recovery(&app.data_dir, device)
+        .and_then(MotionRecord::clear)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    *arrival = None;
+    Ok(Json(json!({ "state": "arrived" })))
 }
 
 async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Value> {
@@ -625,6 +813,43 @@ async fn wait_for_stop(lease: &Lease) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_arrival_needs_new_position_samples_and_an_idle_robot() {
+        let mut arrival = NavigationArrival {
+            device: Uuid::nil(),
+            epoch: 1,
+            command: Uuid::nil(),
+            map: "1".into(),
+            revision: "rev".into(),
+            target: [0., 0.],
+            accepted_at: 1000,
+            expires: Instant::now() + Duration::from_secs(120),
+            outside: false,
+            near: None,
+        };
+        assert!(
+            !arrival.observe(Some((1500, [0., 0.])), true),
+            "no observed approach"
+        );
+        assert!(!arrival.observe(Some((1900, [300., 0.])), false));
+        assert!(!arrival.observe(Some((2000, [5., 0.])), true));
+        assert!(
+            !arrival.observe(Some((2000, [5., 0.])), true),
+            "duplicate frame"
+        );
+        assert!(
+            !arrival.observe(Some((2700, [4., 0.])), false),
+            "still moving"
+        );
+        assert!(!arrival.observe(Some((3000, [3., 0.])), true));
+        assert!(arrival.observe(Some((3700, [2., 0.])), true));
+        assert!(
+            !arrival.observe(None, true),
+            "lost position invalidates earlier proof"
+        );
+    }
+
     use crate::timestamp;
 
     #[test]

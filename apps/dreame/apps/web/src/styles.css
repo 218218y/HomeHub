@@ -323,7 +323,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .room-tools > *, .room-tools .station-actions > button { flex: 1; min-inline-size: 0; }
 .room-tools .station-actions { display: flex; margin: 0; }
 .room-tools .secondary-button { justify-content: center; min-height: 36px; text-wrap: balance; }
-.pass-toolbar { display: flex; align-items: stretch; gap: 6px; }
+.pass-toolbar { display: flex; align-items: center; gap: 10px; }
 .pass-toolbar .passes-button { margin-inline-start: auto; min-inline-size: 42px; min-height: 36px; justify-content: center; }
 .room-pass-hint { margin: 0; }
 
@@ -989,6 +989,10 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .native-zone-choice { display: grid; gap: 6px; margin-block: 0 10px; }
 .native-zone-choice label { display: grid; gap: 4px; max-width: 360px; font-size: .85rem; color: var(--muted); }
 .native-zone-choice p { margin: 0; }
+.map-header-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.drive-header-actions { display: inline-flex; gap: 4px; }
+.map-header-controls .drive-host { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
+.native-zone-preview { fill: #e973584d; stroke: #bc4534; stroke-width: 2; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .native-editor { display: grid; gap: 14px; padding-block: 4px 0; }
 .native-editor-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .native-editor-header > div { min-width: 0; overflow-wrap: anywhere; }

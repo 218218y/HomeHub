@@ -348,6 +348,7 @@ export const en: Record<keyof typeof he, string> = {
   mapPreferenceUnconfirmed: 'The map view save was not confirmed',
   dndReadUnavailable: 'No valid quiet-hours data was received from the robot. If this option exists in Dreame, download diagnostics from Settings.',
   resizeControls: 'Controls panel width',
+  passesUsingSeparate: 'Using separate passes', nativeDelete: 'Delete shortcut', nativeDeleteConfirm: 'Delete this shortcut from the robot?', nativeDeleted: 'The shortcut was deleted from the robot.', nativeZonePreview: 'Temporary no-go preview',
   roomDefaultHint: 'Use the number stored on the robot for each room. Press to set a shared count.', passesOverrideHint: 'Use the same pass count in every selected room.',
   roomShortcuts: 'Saved groups', shortcutName: 'Group name', removeShortcut: 'Remove',
   copyProfile: 'Copy values from room',

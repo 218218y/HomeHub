@@ -215,6 +215,39 @@ test('native shortcut starts a combined room program without a trial toggle and 
   expect(sent).toEqual([requested, { kind: 'stop' }, requested]);
 });
 
+test('deleting a native shortcut requires confirmation and refreshes the verified catalogue', async ({ page }) => {
+  const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+  const detail = { shortcut: { id: 32, name: 'Kitchen', activity: 'idle' }, mapId: floor.id, revision: 'a'.repeat(64),
+    tasks: null, startSupported: false };
+  await mockBridge(page, { phase: 'docked', activeMap: floor.id, maps: [floor] });
+  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, ...floor, deviceId: device.id } }));
+  let deleted = false;
+  const edits: unknown[] = [];
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => {
+    if (route.request().method() === 'POST') {
+      edits.push(route.request().postDataJSON());
+      deleted = true;
+      return route.fulfill({ json: { id: 32, status: 'verified', deleted: true } });
+    }
+    return route.fulfill({ json: { status: 'online', shortcuts: deleted ? [] : [detail.shortcut],
+      writeSupported: true, deleteSupported: true, catalogueRevision: 'b'.repeat(64) } });
+  });
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
+  const panel = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  await panel.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  const remove = panel.getByRole('button', { name: 'Delete shortcut' });
+  page.once('dialog', dialog => dialog.dismiss());
+  await remove.click();
+  expect(edits).toEqual([]);
+  page.once('dialog', dialog => dialog.accept());
+  await remove.click();
+  await expect(panel.getByText('The shortcut was deleted from the robot.')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Kitchen', exact: true })).toHaveCount(0);
+  expect(edits).toEqual([{ operation: 'delete', id: 32, revision: detail.revision, mapId: floor.id, mapRevision: floor.revision }]);
+});
+
 // The private shortcut whose exclusion zone a cloud shortcut can clean around.
 async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; lostStart?: boolean; noGo?: [number, number, number, number][];
   plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string }; decline?: boolean } = {}) {
@@ -332,7 +365,10 @@ test('the zone can be turned off for a start and the choice is remembered', asyn
   const { detail, floor, sent, open } = await zoneFixture(page);
   const dialog = await open();
   const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
+  await expect(dialog.locator('.native-zone-preview')).toHaveCount(1);
+  await expect(dialog.locator('.native-zone-preview')).toHaveAttribute('width', '340');
   await toggle.click();
+  await expect(dialog.locator('.native-zone-preview')).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(dialog.getByText('The shortcut starts on the map as it is.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
@@ -1440,6 +1476,44 @@ for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [fals
     await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
   });
 }
+
+test('dock departure picks a point and verified arrival returns focus without sending a stop', async ({ page }) => {
+  const revision = 'fixture-map-revision';
+  await mockBridge(page, { phase: 'docked', battery: 80, activeMap: 'main', navigationMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision }] });
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision, deviceId: device.id } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  const commands: string[] = [];
+  let commandId: string | undefined;
+  let reached = false;
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    commands.push(body.command.kind);
+    commandId = body.id;
+    return route.fulfill({ json: { id: commandId, status: 'accepted' } });
+  });
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      available: true, goToAvailable: true, arrivalHandoff: true, stopUncertain: false } });
+    expect(route.request().postDataJSON()).toEqual({ action: 'completeNavigation', device: device.id, command: commandId });
+    return route.fulfill({ json: { state: reached ? 'arrived' : 'pending' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Leave the dock', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByText('Choose a clear point outside the dock')).toBeVisible();
+  const point = await dialog.locator('[data-room-shape="1"]').evaluate(element => {
+    const p = new DOMPoint(277, 224).matrixTransform((element as SVGGraphicsElement).getScreenCTM()!);
+    return { x: p.x, y: p.y };
+  });
+  await page.mouse.click(point.x, point.y);
+  await dialog.getByRole('button', { name: 'Send to point', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+  reached = true;
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
+  expect(commands).toEqual(['goTo']);
+});
 
 test('manual-drive home tool sends the existing dock command without a map and can stop a return', async ({ page }) => {
   await mockBridge(page, { phase: 'idle', battery: 80, activeMap: null, navigationMap: null });

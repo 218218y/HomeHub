@@ -1,8 +1,8 @@
-import { decodeDriveStatus, decodeDriveLease, decodeDriveHold, decodeDriveStop, decodeDriveRecovery } from '../../../packages/api-contracts/decode';
+import { decodeDriveStatus, decodeDriveLease, decodeDriveHold, decodeDriveStop, decodeDriveRecovery, decodeDriveArrival } from '../../../packages/api-contracts/decode';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Gamepad2, House, MapPin, RotateCcw, RotateCw, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Gamepad2, House, LogOut, MapPin, RotateCcw, RotateCw, Square } from 'lucide-react';
 import { prefix, read } from './api';
 import { boundedJson } from '../../../../../shared/ui/react/device-client.ts';
 import { Modal } from './Modal';
@@ -20,7 +20,9 @@ type DriveState = 'ready' | 'arming' | 'holding' | 'stopping' | 'acknowledged' |
 const labels = {
   he: { title: 'נהיגה ידנית', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', reverse: 'נסיעה לאחור', stop: 'עצור',
     instructions: 'בהשגחה בלבד · החזיקו לתנועה, שחררו לעצירה (עד 30 שניות).',
-    target: 'שליחה לנקודה', targetDisabled: 'ניווט לנקודה טרם אומת בדגם זה', selectTarget: 'בחרו נקודה פנויה במפה', invalidTarget: 'בחרו נקודה בתוך חדר, מחוץ לאזור אסור', sendTarget: 'שלח לנקודה', navigationSending: 'שולח יעד…', navigationAccepted: 'הפקודה התקבלה; ההגעה טרם אומתה. בסיום לחצו עצור.', navigationUnknown: 'מצב הניווט אינו ודאי. בדקו את השואב ולחצו עצור.', navigationStopping: 'מאמת עצירת ניווט…',
+    target: 'שליחה לנקודה', targetDisabled: 'ניווט לנקודה טרם אומת בדגם זה', selectTarget: 'בחרו נקודה פנויה במפה', invalidTarget: 'בחרו נקודה בתוך חדר, מחוץ לאזור אסור', sendTarget: 'שלח לנקודה', navigationSending: 'שולח יעד…', navigationAccepted: 'הפקודה התקבלה. ממתין לאימות הגעה. אפשר לעצור בכל רגע.', navigationUnknown: 'מצב הניווט אינו ודאי. בדקו את השואב ולחצו עצור.', navigationStopping: 'מאמת עצירת ניווט…',
+    depart: 'יציאה מהתחנה', departHint: 'בחרו נקודה פנויה מחוץ לתחנה', arrived: 'השואב הגיע ליעד.', steeringBlocked: 'נהיגה עם החצים חסומה כשהשואב מנוהל בתיאום בין מחשבים.',
+    legacyArrival: 'הפקודה התקבלה. לאחר ההגעה לחצו עצור כדי לחזור לנהיגה.',
     dock: 'חזרה לעמדת הטעינה', dockSending: 'שולח פקודת חזרה לעמדה…', dockAccepted: 'פקודת החזרה לעמדה התקבלה.', dockUnknown: 'החזרה לעמדה לא אומתה; בדקו את מצב השואב.', dockStopFirst: 'יש לעצור את הניווט לפני החזרה לעמדה.',
     reverseUnavailable: 'נסיעה לאחור טרם אומתה בדגם זה ולכן חסומה.',
     ready: 'מוכן', arming: 'בודק זמינות…', holding: 'שולח כיוון…', stopping: 'ממתין לאישור עצירה…',
@@ -34,7 +36,9 @@ const labels = {
     readOnly: 'המערכת תקרא את מצב השואב והעמדה.' },
   en: { title: 'Manual drive', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', reverse: 'Reverse', stop: 'Stop',
     instructions: 'Supervise · hold to move, release to stop (max 30 seconds).',
-    target: 'Go to point', targetDisabled: 'Point navigation is not verified on this model', selectTarget: 'Select a clear point on the map', invalidTarget: 'Select a point inside a room, outside restricted zones', sendTarget: 'Send to point', navigationSending: 'Sending destination…', navigationAccepted: 'Command acknowledged; arrival is not verified. Press Stop when finished.', navigationUnknown: 'Navigation state is uncertain. Check the robot and press Stop.', navigationStopping: 'Verifying navigation stop…',
+    target: 'Go to point', targetDisabled: 'Point navigation is not verified on this model', selectTarget: 'Select a clear point on the map', invalidTarget: 'Select a point inside a room, outside restricted zones', sendTarget: 'Send to point', navigationSending: 'Sending destination…', navigationAccepted: 'Command acknowledged. Waiting to verify arrival. Stop is available at any time.', navigationUnknown: 'Navigation state is uncertain. Check the robot and press Stop.', navigationStopping: 'Verifying navigation stop…',
+    depart: 'Leave the dock', departHint: 'Choose a clear point outside the dock', arrived: 'The robot arrived.', steeringBlocked: 'Arrow-key driving is unavailable while this robot is coordinated across computers.',
+    legacyArrival: 'Command acknowledged; arrival is not verified. Press Stop when finished.',
     dock: 'Return to charging dock', dockSending: 'Sending return to dock…', dockAccepted: 'Return to dock command acknowledged.', dockUnknown: 'Return to dock not verified; check robot status.', dockStopFirst: 'Stop point navigation before returning to the dock.',
     reverseUnavailable: 'Reverse is not yet verified on this model and is disabled.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
@@ -53,8 +57,8 @@ const heartbeatMs = 200;
 
 type Destination = { mapId: string; revision: string; point: Point };
 type NavigationState = 'ready' | 'navigationSending' | 'navigationAccepted' | 'navigationUnknown' | 'navigationStopping';
-export function ManualDrive({ device, csrf, path, online, lang, map, host, targetMap, canNavigate, canStopNavigation, navigate, stopNavigation, canDock, returningToDock, atDock, dock }: {
-  device: string; csrf: string; path: string; online: boolean; lang: Language; host: HTMLElement | null;
+export function ManualDrive({ device, csrf, path, online, lang, map, host, targetMap, canNavigate, canStopNavigation, navigate, stopNavigation, canDock, returningToDock, atDock, dock, steeringBlocked }: {
+  device: string; csrf: string; path: string; online: boolean; lang: Language; host: HTMLElement | null; steeringBlocked?: boolean;
   map: (options: { headerAction: ReactNode; targetSelection: DriveTarget }) => ReactNode;
   targetMap?: { id: string; revision: string }; canNavigate: boolean; canStopNavigation: boolean;
   navigate: (target: Destination) => Promise<Receipt | undefined>; stopNavigation: () => Promise<Receipt | undefined>;
@@ -76,6 +80,10 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
   const messages = labels[lang];
   const [goToAvailable, setGoToAvailable] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [departing, setDeparting] = useState(false);
+  const [arrivalHandoff, setArrivalHandoff] = useState(false);
+  const [arrivalCommand, setArrivalCommand] = useState<string>();
+  const [arrived, setArrived] = useState(false);
   const [dockBusy, setDockBusy] = useState(false);
   const dockInProgress = useRef(false);
   const dockSequence = useRef(0);
@@ -93,10 +101,50 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
   const motionBusy = dockBusy || returningToDock || (!atDock && (dockNotice === 'dockAccepted' || dockNotice === 'dockUnknown'));
   useEffect(() => { if (atDock && !dockBusy) setDockNotice(undefined); }, [atDock, dockBusy]);
   const controlsAtRest = !pressed && state !== 'stopping' && state !== 'uncertain' && state !== 'arming' && state !== 'holding';
-  const dockEnabled = online && canDock && available && !motionBusy && !navBlocked && controlsAtRest;
+  const dockEnabled = online && canDock && !motionBusy && !navBlocked && controlsAtRest;
   const canPick = !motionBusy && goToAvailable && online && canNavigate && Boolean(targetMap) && !navBlocked && !pressed && state !== 'stopping' && state !== 'uncertain' && state !== 'arming' && state !== 'holding';
   useEffect(() => { setPicking(false); setDestination(undefined); setInvalidTarget(false); }, [targetMap?.id, targetMap?.revision]);
   useEffect(() => { if (!canPick) setPicking(false); }, [canPick]);
+
+  useEffect(() => {
+    if (!open || !online || !arrivalHandoff || !arrivalCommand || navigation !== 'navigationAccepted') return;
+    const controller = new AbortController();
+    const sequence = navSequence.current;
+    let next: number;
+    const deadline = performance.now() + 120_000;
+    const check = async () => {
+      if (controller.signal.aborted || sequence !== navSequence.current || performance.now() >= deadline) return;
+      if (!document.hidden) {
+        try {
+          const result = await read(path, decodeDriveArrival, 'POST',
+            { action: 'completeNavigation', device, command: arrivalCommand }, csrf, controller.signal);
+          if (controller.signal.aborted || sequence !== navSequence.current) return;
+          if (result.state === 'arrived') {
+            setNav('ready');
+            setArrivalCommand(undefined);
+            setDestination(undefined);
+            setInvalidTarget(false);
+            setArrived(true);
+            pad.current?.focus({ preventScroll: true });
+            return;
+          }
+        } catch { /* The manual Stop and the interlock remain available. */ }
+      }
+      if (!controller.signal.aborted) next = window.setTimeout(() => void check(), 1500);
+    };
+    void check();
+    return () => { controller.abort(); window.clearTimeout(next); };
+  }, [open, online, arrivalHandoff, arrivalCommand, navigation, path, device, csrf, setNav]);
+
+  function openDeparture() {
+    if (!atDock || !canPick) return;
+    setDeparting(true);
+    setPicking(true);
+    setDestination(undefined);
+    setInvalidTarget(false);
+    setArrived(false);
+    setOpen(true);
+  }
 
   async function sendTarget() {
     if (!canPick || !selectedTarget || !picking || current.current || pendingStop.current || unavailable.current || navigationRef.current !== 'ready') return;
@@ -104,9 +152,14 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
     setDockNotice(undefined);
     const sequence = ++navSequence.current;
     navigationStopFailed.current = false;
+    setArrived(false); setArrivalCommand(undefined);
     setNav('navigationSending'); setPicking(false);
     const receipt = await navigate(selectedTarget).catch(() => undefined);
-    if (sequence === navSequence.current) setNav(receipt?.status === 'accepted' || receipt?.status === 'verified' ? 'navigationAccepted' : 'navigationUnknown');
+    if (sequence === navSequence.current) {
+      const accepted = receipt?.status === 'accepted' || receipt?.status === 'verified';
+      if (accepted) setArrivalCommand(receipt.id);
+      setNav(accepted ? 'navigationAccepted' : 'navigationUnknown');
+    }
   }
   async function sendDock() {
     if (!dockEnabled || dockInProgress.current || current.current || pendingStop.current || unavailable.current || navigationRef.current !== 'ready') return;
@@ -126,6 +179,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
     if (!canStopNavigation || navigationRef.current === 'ready' || navigationRef.current === 'navigationStopping') return;
     const sequence = ++navSequence.current;
     navigationStopFailed.current = false;
+    setArrivalCommand(undefined);
     setNav('navigationStopping');
     const receipt = await stopNavigation().catch(() => undefined);
     if (sequence !== navSequence.current) return;
@@ -182,6 +236,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
         setAvailable(value.available === true);
         setReverseAvailable(value.reverseAvailable === true);
         setGoToAvailable(value.goToAvailable === true);
+        setArrivalHandoff(value.arrivalHandoff === true);
         if (value.navigationPending && sequence === navSequence.current && navigationRef.current === 'ready') {
           stop(); setNav('navigationUnknown');
         }
@@ -216,7 +271,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
       stop();
     };
   }, [stop]);
-  useEffect(() => { if (!online) stop(); }, [online, stop]);
+  useEffect(() => { if (!online || steeringBlocked) stop(); }, [online, steeringBlocked, stop]);
   // Modal owns initial pad focus on every mount, including StrictMode replay.
   // This effect only restores the launcher when manual drive is closed.
   useEffect(() => {
@@ -228,7 +283,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
   }, [host, stop]);
 
   async function start(direction: Direction, input: string) {
-    if (!online || !available || !open || unavailable.current || confirmation !== null || picking || navigationRef.current !== 'ready' || dockInProgress.current || motionBusy) return;
+    if (steeringBlocked || !online || !available || !open || unavailable.current || confirmation !== null || picking || navigationRef.current !== 'ready' || dockInProgress.current || motionBusy) return;
     setDockNotice(undefined);
     if (direction === 'reverse' && !reverseAvailable) { stop(); return; }
     const active = current.current;
@@ -310,7 +365,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
     stop(); setPicking(false);
     if (navigationRef.current === 'navigationStopping') return;
     if (navigationRef.current !== 'ready' && canStopNavigation && !navigationStopFailed.current) { void stopTarget(true); return; }
-    setOpen(false);
+    setDeparting(false); setOpen(false);
   };
   const stopAll = () => {
     stop(); setPicking(false);
@@ -329,18 +384,27 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
   };
   const navigationTools = <div className="drive-target-tools">
     <button type="button" className="icon-button" aria-label={messages.target} title={goToAvailable ? messages.target : messages.targetDisabled}
-      aria-pressed={picking} disabled={!canPick} onClick={() => { setPicking(value => !value); setDestination(undefined); setInvalidTarget(false); }}><MapPin size={19}/></button>
+      aria-pressed={picking && !departing} disabled={!canPick} onClick={() => { setDeparting(false); setPicking(value => !value || departing); setDestination(undefined); setInvalidTarget(false); }}><MapPin size={19}/></button>
     <button type="button" className="icon-button" aria-label={messages.dock} title={navBlocked ? messages.dockStopFirst : messages.dock}
       disabled={!dockEnabled} onClick={() => void sendDock()}><House size={19}/></button>
+    {atDock && goToAvailable && <button type="button" className="icon-button" aria-label={messages.depart} title={messages.departHint}
+      aria-pressed={picking && departing} disabled={!canPick} onClick={openDeparture}><LogOut size={19}/></button>}
     {picking && selectedTarget && <button type="button" className="primary-button" disabled={!canPick} onClick={() => void sendTarget()}>{messages.sendTarget}</button>}
   </div>;
   const targetSelection: DriveTarget = { selecting: picking && canPick, point: selectedTarget?.point,
     onPick: point => { if (!canPick || !picking || !targetMap) return; setInvalidTarget(!point); setDestination(point ? { mapId: targetMap.id, revision: targetMap.revision, point } : undefined); } };
-  const navigationStatus = navBlocked ? messages[navigation] : picking ? (invalidTarget ? messages.invalidTarget : messages.selectTarget) : undefined;
+  const navigationStatus = navBlocked ? messages[navigation === 'navigationAccepted' && !arrivalHandoff ? 'legacyArrival' : navigation] : picking ? (invalidTarget ? messages.invalidTarget : departing ? messages.departHint : messages.selectTarget) : undefined;
   return <>
     {host && createPortal(<>
+      {!open && <div className="drive-header-actions">
+        {atDock && goToAvailable && <button type="button" className="icon-button"
+          aria-label={messages.depart} title={messages.departHint} disabled={!canPick} onClick={openDeparture}><LogOut size={17}/></button>}
+        <button type="button" className="icon-button" aria-label={messages.dock} title={messages.dock}
+          disabled={!dockEnabled} onClick={() => void sendDock()}><House size={17}/></button>
+      </div>}
       {(available || navBlocked) && <button type="button" ref={launcher} className="drive-launcher" disabled={!online} onClick={() => setOpen(true)}><Gamepad2 size={20} aria-hidden="true"/><span>{messages.title}</span></button>}
       {!open && (state === 'uncertain' || navBlocked) && <><p role="alert">{navBlocked ? messages.navigationUnknown : messages.uncertain}</p>{recoveryButton}</>}
+      {!open && dockNotice && <p role="status">{messages[dockNotice]}</p>}
       {!open && recoveryStatus}
     </>, host)}
     {confirmation !== null && <Modal title={messages.recoveryTitle} closeLabel={messages.close} close={() => setConfirmation(null)}>
@@ -361,9 +425,11 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
       <div className="drive-console">
         <div className="drive-console-copy">
           <p className="drive-instructions">{messages.instructions}</p>
-          {!reverseAvailable && <p className="drive-instructions">{messages.reverseUnavailable}</p>}
+          {steeringBlocked && <p className="drive-instructions">{messages.steeringBlocked}</p>}
+          {!steeringBlocked && !reverseAvailable && <p className="drive-instructions">{messages.reverseUnavailable}</p>}
           {dockNotice && <p className="drive-target-status" role={dockNotice === 'dockUnknown' ? 'alert' : 'status'}>{messages[dockNotice]}</p>}
           {navigationStatus && <p className="drive-target-status" role={navigation === 'navigationUnknown' ? 'alert' : 'status'} data-uncertain={navigation === 'navigationUnknown'}>{navigationStatus}</p>}
+          {arrived && !navBlocked && <p role="status" className="drive-target-status">{messages.arrived}</p>}
           {!navBlocked && <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}><i aria-hidden="true"/>{messages[state]}</p>}
           {recoveryButton}
           {recoveryStatus}
@@ -379,7 +445,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
           }}>
           {directions.map(([direction, Icon]) => <button key={direction} type="button" className="drive-direction" data-direction={direction}
             data-held={pressed === direction || undefined} aria-label={messages[direction]} title={direction === 'reverse' && !reverseAvailable ? messages.reverseUnavailable : messages[direction]}
-            disabled={!online || !available || picking || navBlocked || motionBusy || state === 'uncertain' || (direction === 'reverse' && !reverseAvailable)}
+            disabled={steeringBlocked || !online || !available || picking || navBlocked || motionBusy || state === 'uncertain' || (direction === 'reverse' && !reverseAvailable)}
             onPointerDown={event => {
               if (event.button !== 0 || !event.isPrimary) return;
               event.preventDefault();

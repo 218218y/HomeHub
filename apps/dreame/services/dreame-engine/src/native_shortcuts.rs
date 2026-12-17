@@ -242,6 +242,7 @@ pub(super) struct Catalogue {
     shortcuts: Vec<Shortcut>,
     start_blocked: bool,
     write_supported: bool,
+    delete_supported: bool,
     write_pending: bool,
     catalogue_revision: Option<String>,
 }
@@ -311,6 +312,7 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
             shortcuts: Vec::new(),
             start_blocked: false,
             write_supported: false,
+            delete_supported: false,
             write_pending: editor::pending(&app, device),
             catalogue_revision: None,
         })),
@@ -318,6 +320,7 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
             status: "online",
             shortcuts: summaries(&raw).map_err(|_| StatusCode::BAD_GATEWAY)?,
             write_supported: known_model(&robot),
+            delete_supported: known_model(&robot),
             write_pending: editor::pending(&app, device),
             catalogue_revision: Some(editor::catalogue_revision(&raw)),
             start_blocked: editor::pending(&app, device)

@@ -1,4 +1,4 @@
-import type { Command, MapData, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts/index.ts';
+import type { Bounds, Command, MapData, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts/index.ts';
 import { containsExclusion } from './livingKitchenPlan.ts';
 
 // The temporary exclusion zone of a private shortcut, applied to the map for one
@@ -35,10 +35,14 @@ export function usableZones(plans: readonly SavedLivingKitchen[] | undefined, ma
 }
 
 /** The zone is already inside a permanent no-go zone: the map needs no change. */
-export function zoneCovered(entry: SavedLivingKitchen, map: MapData): boolean {
+export function zoneBounds(entry: SavedLivingKitchen): Bounds {
   const [a, b, c, d] = entry.calibration.tableExclusion;
   const margin = entry.calibration.marginMm;
-  return map.noGo.some(rect => containsExclusion(rect, [a - margin, b - margin, c + margin, d + margin]));
+  return [a - margin, b - margin, c + margin, d + margin];
+}
+
+export function zoneCovered(entry: SavedLivingKitchen, map: MapData): boolean {
+  return map.noGo.some(rect => containsExclusion(rect, zoneBounds(entry)));
 }
 
 /**

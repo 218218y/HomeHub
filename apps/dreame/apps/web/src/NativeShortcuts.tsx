@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, ShieldCheck, Type, Wind } from 'lucide-react';
-import type { Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
+import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, ShieldCheck, Trash2, Type, Wind } from 'lucide-react';
+import type { Bounds, Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
 import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeSavedLivingKitchen } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
@@ -11,7 +11,7 @@ import { shortcutDraft, type NativeDraft } from './nativeShortcutDraft';
 import { nativeShortcutCanStart, nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
 import { RouteIcon, SuctionIcon } from './CleaningChoiceIcons';
 import { ShortcutMapPreview } from './ShortcutMapPreview';
-import { readZonePreference, waitFor, writeZonePreference, zoneCommand, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported, type ZonePreference, type ZoneStatus } from './nativeShortcutZone';
+import { readZonePreference, waitFor, writeZonePreference, zoneBounds, zoneCommand, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported, type ZonePreference, type ZoneStatus } from './nativeShortcutZone';
 
 const NativeShortcutEditor = lazyComponent(async () => (await import('./NativeShortcutEditor')).NativeShortcutEditor);
 
@@ -126,6 +126,8 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     && catalogue.status === 'online' && !catalogue.startBlocked && catalogue.shortcuts.every(item => item.activity === 'idle')
     && !loading && !problem && canStart && !starting && !writing;
   const canRename = canWrite && mapMatches && !!details && details.shortcut.id >= 26 && details.shortcut.id <= 128;
+  const canDelete = canRename && catalogue?.deleteSupported === true;
+  const exclusion = preference.enabled && zone && (zoneNow === 'ready' || zoneNow === 'covered') ? zoneBounds(zone) : undefined;
   const canEdit = canRename && !!details?.tasks && details.tasks.length <= 6;
   const canCreate = canWrite && !!catalogue?.catalogueRevision && catalogue.shortcuts.length < 10;
   const draftStale = !!draft && !loading && !problem && (draft.kind === 'create'
@@ -138,8 +140,15 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     setDraft(shortcutDraft(kind, map, catalogue, details));
   }
 
+  function deleteShortcut() {
+    if (!canDelete || !details || !map?.revision ||
+        !window.confirm(`${t('nativeDeleteConfirm')}
+${details.shortcut.name}`)) return;
+    void save({ operation: 'delete', id: details.shortcut.id, revision: details.revision, mapId: map.id, mapRevision: map.revision });
+  }
+
   async function save(edit: NativeShortcutEdit) {
-    if (!csrf || activeWrite.current || activeStart.current || activeRead.current || document.hidden || (edit.operation !== 'reconcile' && (!canWrite || draftStale))) return;
+    if ((edit.operation === 'delete' && !canDelete) || !csrf || activeWrite.current || activeStart.current || activeRead.current || document.hidden || (edit.operation !== 'reconcile' && (!canWrite || draftStale))) return;
     activeWrite.current = true;
     setWriting(true);
     setWriteNotice(undefined);
@@ -147,11 +156,11 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     try {
       const result = await read(endpoint, decodeNativeShortcutWrite, 'POST', edit, csrf);
       if (result.status === 'verified') {
-        next = result.id;
+        next = result.deleted === true ? undefined : result.id;
         setSelection(next);
         setSelected(undefined);
         setDraft(undefined);
-        setWriteNotice('nativeSaved');
+        setWriteNotice(result.deleted === true ? 'nativeDeleted' : 'nativeSaved');
       } else {
         setDraft(undefined);
         setWriteNotice('nativeWritePending');
@@ -318,6 +327,9 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
             <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
             <button type="button" className="secondary-button" disabled={!canRename} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
           </>}
+          {catalogue?.deleteSupported && <button type="button" className="secondary-button" disabled={!canDelete} onClick={deleteShortcut}>
+            <Trash2 size={16} aria-hidden="true"/>{t('nativeDelete')}
+          </button>}
         </div>
         {nativeShortcutCanStart(details) && mapMatches && <div className="native-zone-choice">
           {(zones.length > 1 || zoneNow === 'missing') && <label>{t('nativeZoneChoose')}
@@ -333,7 +345,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
           details.startSupported === undefined && catalogue?.trialEnabled === false && catalogue.writeSupported ? 'nativeUpdateBridge' : 'nativeStartUnsupported'
         )}</p>}
         {details.tasks ? <div className="native-plan-stage-grid">
-          {details.tasks.map((stage, index) => <StageCard key={index} stage={stage} stageIndex={index} map={mapMatches ? map : undefined} device={device} t={t}/>)}
+          {details.tasks.map((stage, index) => <StageCard key={index} stage={stage} stageIndex={index} map={mapMatches ? map : undefined} device={device} exclusion={exclusion} t={t}/>)}
         </div> : <p role="status">{t('nativeUnknownTasks')}</p>}
       </section>}
       {receipt && <p role="status">{t(receipt)}</p>}
@@ -354,8 +366,8 @@ function zoneNotice(status: ZoneStatus, zone: SavedLivingKitchen | undefined, ex
   }
 }
 
-function StageCard({ stage, stageIndex, map, device, t }: {
-  stage: NativeShortcutTask[]; stageIndex: number; map?: MapData; device: string; t: (key: TextKey) => string;
+function StageCard({ stage, stageIndex, map, device, exclusion, t }: {
+  stage: NativeShortcutTask[]; stageIndex: number; map?: MapData; device: string; exclusion?: Bounds; t: (key: TextKey) => string;
 }) {
   const headingId = useId();
   const roomIds = stage.map(task => task.roomId);
@@ -369,7 +381,8 @@ function StageCard({ stage, stageIndex, map, device, t }: {
       <span className="native-stage-number">{stageIndex + 1}</span>
     </div>
     <div className="native-plan-stage-card-body">
-      <ShortcutMapPreview map={map} deviceId={device} rooms={roomIds} t={t}/>
+      <ShortcutMapPreview map={map} deviceId={device} rooms={roomIds} exclusion={exclusion} t={t}/>
+      {exclusion && <small className="info-copy">{t('nativeZonePreview')}</small>}
       <div className="native-plan-room-list">
         {stage.map((task, roomIndex) => <RoomPlanCard key={task.roomId} task={task} map={map} order={roomIndex + 1} t={t}/>)}
       </div>

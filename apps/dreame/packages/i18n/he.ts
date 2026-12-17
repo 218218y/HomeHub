@@ -346,6 +346,7 @@ export const he = {
   mapPreferenceUnconfirmed: 'שמירת התצוגה לא אומתה',
   dndReadUnavailable: 'לא התקבלו כעת נתוני שעות שקטות תקינים מהשואב. אם האפשרות קיימת ביישום Dreame, הורידו נתוני אבחון ממסך ההגדרות.',
   resizeControls: 'רוחב חלונית ההגדרות',
+  passesUsingSeparate: 'סבבים נפרדים פעילים', nativeDelete: 'מחיקת קיצור', nativeDeleteConfirm: 'למחוק את הקיצור הזה מהשואב?', nativeDeleted: 'הקיצור נמחק מהשואב.', nativeZonePreview: 'תצוגה מקדימה של האזור הזמני',
   roomDefaultHint: 'מספר הסבבים השמור בשואב לכל חדר. לחיצה קובעת מספר אחיד.', passesOverrideHint: 'מספר סבבים אחיד לכל החדרים שנבחרו.',
   roomShortcuts: 'קבוצות שמורות', shortcutName: 'שם הקבוצה', removeShortcut: 'הסרה',
   copyProfile: 'העתקת ערכים מחדר',

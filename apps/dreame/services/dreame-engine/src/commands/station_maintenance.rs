@@ -100,7 +100,9 @@ fn ready(status: &Status, model: &str, observes_drainage: bool) -> bool {
             status.raw.get(&AUTO_EMPTY_STATUS),
             Some(RawValue::Int(0 | 2))
         )
-        && status.raw.get(&ERROR).and_then(RawValue::as_i64) == Some(0)
+        // 68 is the post-job mop-removal notification on a self-wash dock.
+        // The docked-state and model-aware active-fault checks above must also pass.
+        && matches!(status.raw.get(&ERROR).and_then(RawValue::as_i64), Some(0 | 68))
         && status
             .battery
             .is_some_and(|battery| (20..=100).contains(&battery))
@@ -173,6 +175,46 @@ mod tests {
     const L20_FW: &str = "4.3.6_1639";
     const X40_FW: &str = "4.3.9_1771";
 
+    #[tokio::test]
+    #[ignore = "requires the enrolled L20 and makes read-only diagnostic requests"]
+    async fn hardware_maintenance_readiness() {
+        let data = std::path::PathBuf::from(std::env::var_os("DREAME_QUALIFICATION_DATA").unwrap());
+        let (_, mut robot) = crate::account::qualification_robot(&data, L20)
+            .await
+            .map_err(|_| "enrolled L20 unavailable")
+            .unwrap();
+        use dreame::robot::Link;
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            robot.discover(&Default::default()),
+        )
+        .await;
+        let (live, _) = crate::telemetry::read(&robot)
+            .await
+            .expect("read-only live telemetry failed");
+        assert_eq!(
+            snapshot(&robot, &live)[0]["available"],
+            true,
+            "live snapshot must expose the ready action"
+        );
+        let ids = [READINESS_PROPERTIES, &[DRAINAGE_STATUS]].concat();
+        let status = fresh(&robot, &ids)
+            .await
+            .expect("read-only readiness query failed");
+        assert!(
+            ready(&status, L20, true),
+            "the enrolled robot must be rested at the dock before running this diagnostic"
+        );
+        for property in robot.link().read(&ids).await.unwrap() {
+            let raw = property.value.as_ref().and_then(RawValue::as_i64);
+            let flag = matches!(property.value.as_ref(), Some(RawValue::Bool(false)));
+            println!(
+                "{}:{} code={} value={raw:?} false_flag={flag}",
+                property.id.siid, property.id.piid, property.code
+            );
+        }
+    }
+
     fn parked() -> Status {
         let mut status = Status::default();
         for (id, value) in [
@@ -230,6 +272,11 @@ mod tests {
         let status = parked();
         assert!(ready(&status, L20, false));
         assert!(ready(&status, X40, false));
+        let mut post_job = parked();
+        post_job.update(ERROR, &RawValue::Int(68));
+        assert!(ready(&post_job, L20, false));
+        post_job.update(STATE, &RawValue::Int(State::Error.code()));
+        assert!(!ready(&post_job, L20, false));
         for property in READINESS_PROPERTIES {
             let mut partial = Status::default();
             for (id, value) in status.raw.iter().filter(|(id, _)| *id != property) {

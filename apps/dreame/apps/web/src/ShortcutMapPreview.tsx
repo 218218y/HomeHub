@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { MapData, Point } from '../../../packages/api-contracts';
+import type { Bounds, MapData, Point } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { mapTransform } from '../../../packages/map-renderer/transform';
 import { BaseMap, localizedRoom, savedMapAngle } from './MapView';
@@ -12,8 +12,8 @@ const ignore = () => undefined;
  * map does: the viewer's saved angle, the same room colours, and every room's
  * name. The rooms of the stage are highlighted and numbered in cleaning order.
  */
-export function ShortcutMapPreview({ map, deviceId, rooms, t }: {
-  map?: MapData; deviceId: string; rooms: readonly number[]; t: (key: TextKey) => string;
+export function ShortcutMapPreview({ map, deviceId, rooms, exclusion, t }: {
+  map?: MapData; deviceId: string; rooms: readonly number[]; exclusion?: Bounds; t: (key: TextKey) => string;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Point>();
@@ -45,6 +45,8 @@ export function ShortcutMapPreview({ map, deviceId, rooms, t }: {
       <g transform={transform.svg}>
         <BaseMap map={map} selected={rooms as number[]} focused={rooms.length ? rooms as number[] : undefined}
           demo={false} toggleRoom={ignore}/>
+        {exclusion && <rect className="native-zone-preview" x={exclusion[0]} y={exclusion[1]}
+          width={exclusion[2] - exclusion[0]} height={exclusion[3] - exclusion[1]}/>}
       </g>
       <g pointerEvents="none">
         {map.rooms.map(room => {
