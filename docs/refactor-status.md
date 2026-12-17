@@ -12,6 +12,10 @@
 
 ב־L20 שוחזרה בקשת הסרה בעקבות נתק והגעה לכתיבת מפה מדומה לאחר פקיעת חלון התנועה. [בדיקת הדפדפן](../apps/dreame/tests/reliability.spec.ts), [תרחיש המתאם](../tests/cluster/dreame-history-run.test.mjs), [בדיקות PostgreSQL](../tests/cluster/dreame-map-hold.sql) ו[בדיקות המנוע](../apps/dreame/services/dreame-engine/src/exclusion_run/release.rs) מכסות חלקים שונים של המסלול. [תנאי פריסה ושחזור](../apps/dreame/docs/native-shortcuts.md) כוללים את מיגרציה 040. אין אישור לפריסה חיה, להתקנה ולנסיגה על מחשב מבודד, למדידת הפסקות פיזיות או להרצת 72 שעות. ראיות CI משויכות לכל PR ולקומיט שלו.
 
+[תיקון L20](https://github.com/218218y/HomeHub/pull/189) עבר את כל 15 משימות [Windows Quality](https://github.com/218218y/HomeHub/actions/runs/50064462489) בקומיט `e894775`. [Windows Candidate](https://github.com/218218y/HomeHub/actions/runs/50064462537) הוא מסלול נפרד.
+
+הכרטיסים הכלליים משתפים עם היישומים את פענוח הסירוב בשער. ראיות נבדקות ב[בדיקות הכרטיסים](../tests/native-shortcuts.test.mjs) וב[חוזה התשובה](../tests/device-client.test.mjs). הקורא המשותף משמש גם בכניסה לשער ובמצלמות. [בדיקות הדפדפן](../tests/device-ui.test.mjs) מדמות חזרת שעון לאחור ורענון אחרי חזרה למסך. לא הוסרו מסלולי תאימות או נתוני משתמש.
+
 ## ארכיון ההחלטות מ־16–17.12.2026
 
 סעיף זה הוא רשימת העבודה הפתוחה. הטבלה שבסעיף 1 והסעיפים שאחריו מתארים את המצב ב־10.12.2026.

@@ -9,7 +9,7 @@ import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../
 import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { api, actions, clock, colorNumber, connect, hex, mount, overview, result, status, timer, weekdays } from './contracts.ts';
-import type { Action, LampState, Profile, Result, Rule, Schedule } from './contracts.ts';
+import type { Action, LampState, Profile, Result, Rule, Schedule, Timer } from './contracts.ts';
 import { ProfileEditor, ScheduleEditor, rulePayload } from './Editors.tsx';
 import '../../../shared/ui/floating-notice.css';
 import './app.css';
@@ -106,36 +106,73 @@ function Channels({ state, disabled, apply, favorites }: {
 
 function NativeTimer({ id, enabled, writable, operation }: { id: string; enabled: boolean; writable: boolean; operation: ReturnType<typeof useOperation> }) {
   const [deadline, setDeadline] = useState<number | null>();
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(() => performance.now());
   const revision = useRef(0);
   const writing = useRef(false);
+  const resumeAfterWrite = useRef<(() => void) | undefined>(undefined);
+  function observe(reply: Timer) {
+    const observed = performance.now();
+    setNow(observed);
+    setDeadline(!reply.verified ? undefined : reply.timers[0] ? observed + reply.timers[0].delay * 60_000 : null);
+  }
   useEffect(() => {
+    setDeadline(undefined);
     if (!enabled) return;
-    const stop = new AbortController();
+    let request: AbortController | undefined;
     function refresh() {
-      if (writing.current) return;
+      if (document.hidden) return;
+      if (writing.current) { resumeAfterWrite.current = refresh; return; }
+      request?.abort();
+      request = new AbortController();
       const reading = ++revision.current;
-      void api('/devices/' + id + '/timer', timer, 'GET', undefined, stop.signal).then(reply => {
-        if (!stop.signal.aborted && reading === revision.current) {
-          setDeadline(reply.timers[0] ? Date.now() + reply.timers[0].delay * 60_000 : null);
-        }
-      }).catch(() => { if (!stop.signal.aborted && reading === revision.current) setDeadline(undefined); });
+      void api('/devices/' + id + '/timer', timer, 'GET', undefined, request.signal).then(reply => {
+        if (reading === revision.current) observe(reply);
+      }).catch(() => { if (reading === revision.current) setDeadline(undefined); });
+    }
+    let offset = Date.now() - performance.now();
+    function resume() {
+      offset = Date.now() - performance.now();
+      ++revision.current;
+      request?.abort();
+      setDeadline(undefined);
+      refresh();
     }
     refresh();
     const poll = setInterval(refresh, 60_000);
-    const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => { stop.abort(); clearInterval(poll); clearInterval(tick); };
+    const tick = setInterval(() => {
+      const current = performance.now();
+      // A suspended monotonic clock and a wall-clock correction both require a device read.
+      if (Math.abs(Date.now() - current - offset) > 2000) resume();
+      else setNow(current);
+    }, 1000);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
+    return () => {
+      ++revision.current;
+      resumeAfterWrite.current = undefined;
+      request?.abort();
+      clearInterval(poll);
+      clearInterval(tick);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
+    };
   }, [id, enabled]);
   function readOrSet(minutes?: number | null) {
     void operation.perform(async () => {
-      ++revision.current;
+      const command = ++revision.current;
       writing.current = true;
+      setDeadline(undefined);
       try {
         const reply = await api('/devices/' + id + '/timer', timer, minutes === undefined ? 'GET' : 'POST',
           minutes === undefined ? undefined : { minutes });
-        setDeadline(reply.timers[0] ? Date.now() + reply.timers[0].delay * 60_000 : null);
+        if (command === revision.current) observe(reply);
         return reply;
-      } finally { writing.current = false; }
+      } finally {
+        writing.current = false;
+        const resume = resumeAfterWrite.current;
+        resumeAfterWrite.current = undefined;
+        resume?.();
+      }
     }, reply => reply.verified ? 'מצב הטיימר נקרא מההתקן' : 'הטיימר המבוקש טרם אומת', reply => !reply.verified);
   }
   const remaining = deadline ? Math.ceil((deadline - now) / 60_000) : 0;

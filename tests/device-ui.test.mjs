@@ -268,6 +268,17 @@ async function exerciseLighting(page, actions) {
 
   await button('הגדרות').click();
   await page.getByText('טיימר בהתקן וברירת מחדל').click();
+  let reads = 0;
+  await page.route('**/devices/*/timer', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { verified: true, timers: [{ delay: ++reads === 1 ? 17 : 12 }] } }) : route.continue());
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await page.getByText('כ־17 דקות לטיימר בהתקן').waitFor();
+  await page.evaluate(() => {
+    const wall = Date.now;
+    Date.now = () => wall() - 3600000;
+  });
+  await page.getByText('כ־12 דקות לטיימר בהתקן').waitFor();
+  assert.equal(reads, 2);
   await button('הפעל טיימר').click();
   await page.locator('#notice').getByText('מצב הטיימר נקרא מההתקן').waitFor();
   assert.deepEqual(actions.at(-1).body, { minutes: 30 });
@@ -286,6 +297,22 @@ async function exerciseSwitcher(page, clients, actions) {
   for (const client of clients) client.destroy();
   await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
   await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
+  let summaries = 0;
+  await page.route('**/api/summary', route => ++summaries === 1 ? route.fulfill({ status: 503 }) :
+    route.fulfill({ json: { result: 'ready' } }));
+  const missing = { ...snapshot, devices: [{ ...plug, schedule_summary: null }] };
+  await page.evaluate(value => window.capturedStreams.at(-1).message({ data: JSON.stringify(value) }), missing);
+  const warning = page.getByText(/רענון פרטי המכשירים נכשל/);
+  await warning.waitFor();
+  await page.evaluate(value => {
+    const wall = Date.now, elapsed = performance.now.bind(performance);
+    Date.now = () => wall() - 3600000;
+    performance.now = () => elapsed() + 31000;
+    window.capturedStreams.at(-1).message({ data: JSON.stringify(value) });
+  }, missing);
+  await warning.waitFor({ state: 'hidden' });
+  assert.equal(summaries, 2);
+  await page.evaluate(value => window.capturedStreams.at(-1).message({ data: JSON.stringify(value) }), snapshot);
   const delayed = { ...snapshot, devices: [{ ...plug, alias: 'מכשיר מחיבור ישן' }] };
   await page.evaluate(value => {
     window.capturedStreams[0].message({ data: JSON.stringify(value) });
