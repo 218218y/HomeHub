@@ -970,6 +970,10 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .native-card-copy small { font-size: .75rem; color: var(--muted); }
 .native-detail-actions, .native-editor-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px; }
 .native-detail-actions .primary-button { min-height: 42px; }
+.native-detail-actions .native-zone-toggle { min-height: 42px; }
+.native-zone-choice { display: grid; gap: 6px; margin-block: 0 10px; }
+.native-zone-choice label { display: grid; gap: 4px; max-width: 360px; font-size: .85rem; color: var(--muted); }
+.native-zone-choice p { margin: 0; }
 .native-editor { display: grid; gap: 14px; padding-block: 4px 0; }
 .native-editor-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .native-editor-header > div { min-width: 0; overflow-wrap: anywhere; }
