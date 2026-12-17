@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Gamepad2, House, MapPin, RotateCcw, RotateCw, Square } from 'lucide-react';
 import { prefix, read } from './api';
+import { boundedJson } from '../../../../../shared/ui/react/device-client.ts';
 import { Modal } from './Modal';
 import type { Point, Receipt } from '../../../packages/api-contracts';
 import type { DriveTarget } from './MapView';
@@ -139,7 +140,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
       signal: AbortSignal.timeout(6500), headers: { 'Content-Type': 'application/json', 'X-Dreame-CSRF': csrf },
       body: JSON.stringify({ action: 'stop', lease }) });
     if (!response.ok) throw new Error('drive stop unconfirmed');
-    return decodeDriveStop(await response.json()).state;
+    return decodeDriveStop(await boundedJson(response, 64 * 1024)).state;
   }, [csrf, path]);
 
   // One arm/stop transaction at a time, including a release during an in-flight arm.

@@ -62,15 +62,18 @@ export function mapPreferencePath(device: string, id: string) {
   return `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(id)}/view`;
 }
 
+// A saved view is a few numbers; anything larger is not a reply of this service.
+const viewBodyLimit = 64 * 1024;
+
 export async function saveMapPreference(path: string, view: MapPreference, csrf: string) {
   const response = await fetch(prefix + path, {
     method: 'POST', keepalive: true, cache: 'no-store', signal: AbortSignal.timeout(8000),
     headers: { 'Content-Type': 'application/json', 'X-Dreame-CSRF': csrf },
     body: JSON.stringify(view),
   });
-  if (response.status === 409) return decodeView(await response.json());
+  if (response.status === 409) return decodeView(await boundedJson(response, viewBodyLimit));
   if (!response.ok) throw new ApiError(response.status, 'mapPreferenceRejected');
-  const saved = decodeView(await response.json());
+  const saved = decodeView(await boundedJson(response, viewBodyLimit));
   if (saved.zoom !== view.zoom || saved.rotation !== view.rotation || saved.offset.some((value, index) => value !== view.offset[index])
     || (saved.changedAt ?? 0) !== (view.changedAt ?? 0)) throw new Error('map preference was not confirmed');
   return undefined;

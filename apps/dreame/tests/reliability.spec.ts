@@ -1657,6 +1657,31 @@ test('failed map preference saves survive a reload and retry the newer rotation'
   await expect.poll(() => remote.rotation).toBe(90);
 });
 
+test('a map view confirmation that is oversized or not JSON is not taken as saved', async ({ page }) => {
+  await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
+  let reply: 'oversized' | 'text' | 'echo' = 'oversized';
+  let remote = { zoom: 1, rotation: 0, offset: [0, 0] };
+  await page.route('**/api/v1/devices/test-robot/maps/1/view', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: remote });
+    const saved = route.request().postDataJSON();
+    if (reply === 'echo') { remote = saved; return route.fulfill({ json: saved }); }
+    if (reply === 'text') return route.fulfill({ status: 200, contentType: 'text/plain', body: 'saved' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...saved, padding: 'x'.repeat(70 * 1024) }) });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Rotate clockwise' }).click();
+  const retry = page.getByRole('button', { name: /Map view could not be saved/ });
+  await expect(retry).toBeVisible();
+  reply = 'text';
+  await retry.click();
+  await expect(retry).toBeVisible();
+  reply = 'echo';
+  await retry.click();
+  await expect.poll(() => remote.rotation).toBe(90);
+  await expect(retry).toHaveCount(0);
+});
+
 test('a delayed remote view keeps a measured warm map fixed until explicitly applied', async ({ page }) => {
   await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
   await page.addInitScript(() => {

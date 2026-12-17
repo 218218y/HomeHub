@@ -28,7 +28,7 @@ import { useDreameSession } from './useDreameSession';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
 import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from './cleaningZones';
-import { viewOnlyPage } from '../../../../../shared/ui/react/device-client.ts';
+import { boundedJson, viewOnlyPage } from '../../../../../shared/ui/react/device-client.ts';
 import { usePageRole } from '../../../../../shared/ui/react/usePageRole.ts';
 import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt, runtimePath } from './api';
 import { CommandJournal } from './CommandJournal';
@@ -125,7 +125,7 @@ export function App() {
     const refresh = async () => {
       try {
         const response = await fetch(mount + '/health', { cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]) });
-        const health = decodeHealth(await response.json());
+        const health = decodeHealth(await boundedJson(response, 64 * 1024));
         if (!abort.signal.aborted && response.ok && health.service === 'dreame-bridge') setSupervised(health.supervised);
       } catch { /* The service connection has its own status indicator. */ }
     };
