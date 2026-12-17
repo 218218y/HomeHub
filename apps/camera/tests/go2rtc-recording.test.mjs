@@ -13,6 +13,15 @@ function frame(opcode, message) {
   return Buffer.concat([header, body]);
 }
 
+function fragment(byte, length) {
+  const data = Buffer.alloc(length, byte);
+  data.writeUInt32BE(8, 0);
+  data.write('moof', 4);
+  data.writeUInt32BE(length - 8, 8);
+  data.write('mdat', 12);
+  return data;
+}
+
 async function forward(chunks, recording) {
   const seen = [];
   for await (const bytes of Readable.from(chunks).pipe(observeGo2rtcMse(recording))) seen.push(bytes);
@@ -23,7 +32,9 @@ test('go2rtc observer adds capability only on MSE and preserves all original fra
   const controls = frame(1, '{"type":"webrtc/answer","value":"fixture"}');
   const format = frame(1, '{"type":"mse","value":"video/mp4; codecs=\\"avc1.42E01E\\""}');
   const init = frame(2, Buffer.alloc(300, 2));
-  const sample = frame(2, Buffer.alloc(130000, 3));
+  const first = fragment(3, 130000);
+  const second = fragment(4, 300);
+  const sample = frame(2, Buffer.concat([first, second]));
   const data = Buffer.concat([controls, format, init, sample]);
   const samples = [];
   const recording = { close() { assert.fail('valid MSE'); }, receive(kind, bytes) {
@@ -34,7 +45,8 @@ test('go2rtc observer adds capability only on MSE and preserves all original fra
   const forwarded = await forward(chunks, recording);
   const insert = frame(1, JSON.stringify({ type: 'recording-source', value: { generation: 'fixture', audio: false } }));
   assert.deepEqual(forwarded, Buffer.concat([controls, format, init, insert, sample]));
-  assert.deepEqual(samples, [['F', Buffer.byteLength('video/mp4; codecs="avc1.42E01E"')], ['M', 300], ['M', 130000]]);
+  assert.deepEqual(samples, [['F', Buffer.byteLength('video/mp4; codecs="avc1.42E01E"')],
+    ['M', 300], ['M', first.length], ['M', second.length]]);
 });
 
 test('unqualified flows and fragmented websocket messages pass through without becoming recordable', async () => {
@@ -44,5 +56,17 @@ test('unqualified flows and fragmented websocket messages pass through without b
   let closed = 0;
   const recording = { close() { closed++; }, receive() { assert.fail('not negotiated as MSE'); } };
   assert.deepEqual(await forward([other, opaque, unsupported, other], recording), Buffer.concat([other, opaque, unsupported, other]));
+  assert.equal(closed, 1);
+});
+
+test('a truncated group reaches the player intact and never starts a partial recording fragment', async () => {
+  const format = frame(1, JSON.stringify({ type: 'mse', value: 'video/mp4; codecs="avc1.42E01E"' }));
+  const init = frame(2, Buffer.alloc(300, 2));
+  const malformed = frame(2, Buffer.concat([fragment(3, 30), fragment(4, 30).subarray(0, 15)]));
+  const seen = [];
+  let closed = 0;
+  const recording = { close() { closed++; }, receive(kind, bytes) { seen.push([kind, bytes.length]); } };
+  assert.deepEqual(await forward([format, init, malformed], recording), Buffer.concat([format, init, malformed]));
+  assert.deepEqual(seen, [['F', Buffer.byteLength('video/mp4; codecs="avc1.42E01E"')], ['M', 300]]);
   assert.equal(closed, 1);
 });

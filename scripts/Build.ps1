@@ -137,15 +137,18 @@ foreach ($id in $components) {
                     Invoke-HomeHubCameraNodeTests $NodeBinary ($cameraReporter + "$source/tests/*.test.mjs") $stage
                 }
                 if (!$Go2RtcBinary) {
-                    $cameraState = Join-Path $DataRoot 'state/camera.json'
-                    if (Test-Path -LiteralPath $cameraState -PathType Leaf) {
-                        $activeBuild = (Get-Content -LiteralPath $cameraState -Raw | ConvertFrom-Json).active.buildId
-                        if ($activeBuild -cmatch '^[a-f0-9]{32}$') {
-                            $Go2RtcBinary = Join-Path $InstallRoot "releases/camera/$activeBuild/$($registry.go2rtc.entry)"
-                        }
+                    $activeBuild = try {
+                        (Get-Content -LiteralPath "$DataRoot/state/camera.json" -Raw -ErrorAction Stop | ConvertFrom-Json).active.buildId
+                    } catch { $null }
+                    if ($activeBuild -cmatch '^[a-f0-9]{32}$') {
+                        $installedEngine = Join-Path $InstallRoot "releases/camera/$activeBuild/$($registry.go2rtc.entry)"
+                        $Go2RtcBinary = Find-PinnedFile @($installedEngine) $registry.go2rtc.sha256
                     }
                 }
-                if (!$Go2RtcBinary) { throw 'Set HOMEHUB_GO2RTC_BINARY or supply -Go2RtcBinary with the pinned go2rtc executable.' }
+                if (!$Go2RtcBinary) {
+                    $Go2RtcBinary = Join-Path $stage $registry.go2rtc.entry
+                    & "$source/build/Build-Go2Rtc.ps1" -OutputFile $Go2RtcBinary
+                }
                 $Go2RtcBinary = (Resolve-Path -LiteralPath $Go2RtcBinary).Path
                 if ((FileDigest $Go2RtcBinary) -ne $registry.go2rtc.sha256) {
                     throw 'go2rtc SHA256 does not match config/apps.json.'

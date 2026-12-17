@@ -95,10 +95,12 @@ test('Platform validates runtime registration, maintenance eligibility and histo
 
 test('Camera rollback resolves the engine from the executable bundled in that package', () => {
   const current = runtimeRegistry(registry, {}).go2rtc;
-  const previous = current.compatible[0];
-  assert.deepEqual(cameraEnginePin(current, registry.go2rtc.sha256), { version: '1.10.0', sha256: registry.go2rtc.sha256 });
+  const [previous, legacy] = current.compatible;
+  assert.deepEqual(cameraEnginePin(current, registry.go2rtc.sha256), { version: '1.11.0', sha256: registry.go2rtc.sha256 });
+  assert.equal(previous.version, '1.10.0');
+  assert.equal(legacy.version, '1.9.15');
   assert.deepEqual(cameraEnginePin(current, previous.sha256), previous);
-  assert.equal(previous.version, '1.9.15');
+  assert.deepEqual(cameraEnginePin(current, legacy.sha256), legacy);
   assert.throws(() => cameraEnginePin(current, '0'.repeat(64)), /unrecognized go2rtc/);
   const conflicting = { ...registry, go2rtc: { ...registry.go2rtc, compatible: [{ ...previous, sha256: current.sha256 }] } };
   assert.throws(() => runtimeRegistry(conflicting, {}), /compatibility pins/);

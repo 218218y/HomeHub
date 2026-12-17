@@ -1,6 +1,6 @@
 # מקור מנוע Xiaomi ב־HomeHub
 
-הבסיס הוא תג Xiaomi Camera Viewer ‏v0.7.11, בקומיט `707c1458dd1b771dd5af79646e81e91b1e678996`. הארכיון מותאם ל־HomeHub. הוא כולל backports מתוך v0.7.13, שהתג שלו מצביע לאחר dereference על `0024ebe8a550f8bbcf7f2ec8c96ee48878409a49`. המניפסט רושם בנפרד את בסיס המקור, מקור ה־backports וגיבוב העץ המקומי. ספריית go2rtc ‏1.10.0 נשארת מקובעת ב־`go.mod` וב־`go.sum`. הרישיון של Xiaomi Camera Viewer מצורף לארכיון. [השוואת התגים](https://github.com/lubos-hnanicek/xiaomi-camera-viewer/compare/v0.7.11...v0.7.13)
+הבסיס הוא תג Xiaomi Camera Viewer ‏v0.7.11, בקומיט `707c1458dd1b771dd5af79646e81e91b1e678996`. הארכיון מותאם ל־HomeHub. הוא כולל backports מתוך v0.7.13, שהתג שלו מצביע לאחר dereference על `0024ebe8a550f8bbcf7f2ec8c96ee48878409a49`. המניפסט רושם בנפרד את בסיס המקור, מקור ה־backports וגיבוב העץ המקומי. ספריית go2rtc ‏1.11.0 מקובעת ב־`go.mod` וב־`go.sum`. הרישיון של Xiaomi Camera Viewer מצורף לארכיון. [השוואת התגים](https://github.com/lubos-hnanicek/xiaomi-camera-viewer/compare/v0.7.11...v0.7.13)
 
 | שינוי upstream | החלטה ב־HomeHub | אימות |
 | --- | --- | --- |

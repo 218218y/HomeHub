@@ -2,7 +2,14 @@
 
 Reviewed the public repository default-branch commit lists and compared them with the supplied HomeHub snapshot `HomeHub(20261208-204159).zip`.
 
-## go2rtc
+## מעבר ל־go2rtc ‏1.11.0 — 17 בדצמבר 2026
+
+- מנוע השידור נבנה מאותו תג upstream עם Go ‏1.26.12 ו־`golang.org/x/net` ‏0.64.0, ונארז רק אם ה־SHA‑256 תואם למרשם. הבינארי הרשמי של Windows משתמש ב־Go ‏1.27.5 וב־`x/net` ‏0.63.0. [הגרסה](https://github.com/AlexxIT/go2rtc/releases/tag/v1.11.0) · [קובץ התלויות של upstream](https://github.com/AlexxIT/go2rtc/blob/v1.11.0/go.mod)
+- MSE בוחר AAC-LC או FLAC בהתאם לקודקים שהדפדפן מציע. בדיקת המדיה מאמתת וידאו H.264 ושמע PCMU שמומר ל־AAC דרך Camera, לרבות תאימות המקטעים לקורא ההקלטות. WebRTC נהנה ממשא ומתן על G.722 ומעדכוני ICE ו־RTSP שבמנוע. אימות שיחה מול רמקול דורש את מצלמת היעד. [סקירת upstream](https://go2rtc.org/blog/2026/12/v1.11.0)
+- המקורות המותאמים ב־`go2rtc.yaml` עוברים כפי שנשמרו. מקורות FFmpeg בשמות ערוצים מקבלים כברירת מחדל את תעבורת NUT. עבור מקור קיים שתלוי ב־RTSP מקומי אפשר לבחור `#input=rtsp` או `#output=rtsp`. פקודות `exec` ששולחות שמע גולמי לרמקול יכולות לבקש `#format=pcm`, וביטול סיום כפוי משתמש כעת ב־`#killtimeout=-1`. [הערות המעבר של upstream](https://github.com/AlexxIT/go2rtc/releases/tag/v1.11.0)
+- כלי Xiaomi מקשר את ספריית ‎1.11.0‎ ומשתמש בחישוב המידות המעודכן של H.264 ו־H.265. שידור, דיבור והקלטה ישירים של Xiaomi ממשיכים לעבור דרך חיבור MISS, ונבדקים בנפרד.
+
+## סקירת go2rtc מ־8 בדצמבר 2026
 
 - Latest official release at review: [v1.10.0, 2026-11-29](https://github.com/AlexxIT/go2rtc/releases/tag/v1.10.0). Its Windows archive digest matches `config/apps.json` exactly. Both the executable and the Go module remain pinned to this release.
 - Default branch reviewed through [`41e43dc`](https://github.com/AlexxIT/go2rtc/commit/41e43dc4ee052b7dcb8e520ecc13846ee7326ad5), 2026-12-08 10:39 UTC. [Comparison with v1.10.0](https://github.com/AlexxIT/go2rtc/compare/v1.10.0...41e43dc4ee052b7dcb8e520ecc13846ee7326ad5) reports 174 commits ahead. The development branch is not the released binary.

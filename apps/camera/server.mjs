@@ -39,7 +39,7 @@ const nativeArchive = archiveBrokerPort === null ? null : { origin, broker: 'htt
 const engine = 'http://127.0.0.1:' + Number(process.env.CAMERA_GO2RTC_PORT || 38736);
 const home = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_PORT || 38732);
 const version = process.env.HOMEHUB_RELEASE_VERSION || '1.0.0';
-const recordingEngineVersion = '1.10.0';
+const recordingEngineVersions = new Set(['1.10.0', '1.11.0']);
 const engineVersion = await readFile(new URL('./release.json', import.meta.url), 'utf8').then(text => {
   const expected = JSON.parse(text).go2rtcVersion;
   if (expected === undefined) return null;
@@ -413,10 +413,11 @@ server.on('upgrade', async (req, socket, head) => {
   if (!release) return rejectUpgrade(socket, '409 Conflict');
   if (socket.destroyed) { release(); return; }
   const recording = view && channel.features?.go2rtcRecording ? await (async () => {
-    if (engineVersion && engineVersion !== recordingEngineVersion) return;
+    if (engineVersion && !recordingEngineVersions.has(engineVersion)) return;
     const budget = AbortSignal.any([disconnect.signal, AbortSignal.timeout(700)]);
     const info = await fetchEngine('/api', budget).then(response => response.json());
-    if (info.version === recordingEngineVersion || info.version === 'v' + recordingEngineVersion) {
+    const actual = typeof info?.version === 'string' && info.version.replace(/^v/, '');
+    if (recordingEngineVersions.has(actual) && (!engineVersion || actual === engineVersion)) {
       return deviceService.recordEngineStream(id, view, tab, disconnect.signal);
     }
   })().catch(() => undefined) : undefined;

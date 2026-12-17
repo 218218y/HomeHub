@@ -241,6 +241,14 @@ jobs:
           cache-dependency-path: |
             apps/camera/build/go.mod
             apps/camera/build/go.sum
+            apps/camera/build/go2rtc/go.sum
+      - name: Pinned go2rtc and Camera media compatibility
+        run: |
+          $env:HOMEHUB_TEST_GO2RTC = Join-Path $env:RUNNER_TEMP 'go2rtc.exe'
+          powershell.exe -NoProfile -File ./apps/camera/build/Build-Go2Rtc.ps1 -OutputFile $env:HOMEHUB_TEST_GO2RTC
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test tests/go2rtc-windows.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Platform regression and Windows source checks
         run: |
           ./scripts/Test.ps1 -Component platform -ReportPath "${{ runner.temp }}/homehub-platform.json"
