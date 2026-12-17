@@ -14,7 +14,9 @@
 
 [תיקון L20](https://github.com/218218y/HomeHub/pull/189) עבר את כל 15 משימות [Windows Quality](https://github.com/218218y/HomeHub/actions/runs/50064462489) בקומיט `e894775`. [Windows Candidate](https://github.com/218218y/HomeHub/actions/runs/50064462537) הוא מסלול נפרד.
 
-הכרטיסים הכלליים משתפים עם היישומים את פענוח הסירוב בשער. ראיות נבדקות ב[בדיקות הכרטיסים](../tests/native-shortcuts.test.mjs) וב[חוזה התשובה](../tests/device-client.test.mjs). הקורא המשותף משמש גם בכניסה לשער ובמצלמות. [בדיקות הדפדפן](../tests/device-ui.test.mjs) מדמות חזרת שעון לאחור ורענון אחרי חזרה למסך. לא הוסרו מסלולי תאימות או נתוני משתמש.
+[שינוי הכרטיסים והמצלמות](https://github.com/218218y/HomeHub/pull/190) נבדק ב[Windows Quality](https://github.com/218218y/HomeHub/actions/runs/50066860625) בקומיט `a3a397b`. הכרטיסים הכלליים משתפים עם היישומים את פענוח הסירוב בשער. ראיות נבדקות ב[בדיקות הכרטיסים](../tests/native-shortcuts.test.mjs) וב[חוזה התשובה](../tests/device-client.test.mjs). הקורא המשותף משמש גם בכניסה לשער ובמצלמות. [בדיקות הדפדפן](../tests/device-ui.test.mjs) מדמות חזרת שעון לאחור ורענון אחרי חזרה למסך. לא הוסרו מסלולי תאימות או נתוני משתמש.
+
+[בדיקת הכיסוי](../tests/registry.test.mjs) משווה את קובצי שרת Hub ואת מודולי המצלמה שהוגדרו בה מול פלט `tsc --listFilesOnly` ובודקת את הנחיות הבדיקה בפועל. שרת Hub נבדק במסגרת `tsconfig.platform.json`. קוד הדפדפן של Hub נבדק בנפרד. ב־Climate הוסרה החרגת F821 לכל הקובץ.
 
 ## ארכיון ההחלטות מ־16–17.12.2026
 

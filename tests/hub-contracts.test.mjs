@@ -105,10 +105,11 @@ test('Hub keeps ordinary maintenance compatible and will not send a hardened ret
   let executions = 0;
   let legacyKeyed = 0;
   let responseUnavailable = false;
+  let apps = [];
   const journal = await operations(directory, async () => ({ executed: ++executions }));
   const server = rpcServer('test-operator-token', secret, (command, args) => {
     if (command === 'status' && responseUnavailable) return undefined;
-    if (command === 'status') return { apiVersion: 1, apps: [], ...(modern ? { operationClock: 1 } : { operationRequests: 1 }) };
+    if (command === 'status') return { apiVersion: 1, apps, ...(modern ? { operationClock: 1 } : { operationRequests: 1 }) };
     if (command === 'cluster-configuration') return { apiVersion: 1, data: null };
     if (command === 'operations') return journal.get(args[0]);
     if (command === 'queue-operation-keyed') { legacyKeyed++; throw new Error('Unexpected legacy keyed dispatch'); }
@@ -139,6 +140,13 @@ test('Hub keeps ordinary maintenance compatible and will not send a hardened ret
     assert.fail('Hub operation did not reach its expected state');
   }
   await waitFor(() => fetch(origin + '/health').then(reply => reply.ok, () => false));
+  const endpoint = origin + '/api/v1/system/apps';
+  const entry = { id: 'camera', label: 'Camera', url: 'http://127.0.0.1:38731/cameras/' };
+  apps = [{ ...entry, internal: 'not public' }];
+  assert.deepEqual(await (await fetch(endpoint)).json(), { apiVersion: 1, apps: [entry] });
+  apps = [{ ...entry, url: null }];
+  assert.equal((await fetch(endpoint)).status, 503);
+  apps = [];
   const cluster = origin + '/api/v1/system/cluster/configuration';
   const local = await fetch(cluster);
   assert.equal(local.headers.get('Cache-Control'), 'no-store');

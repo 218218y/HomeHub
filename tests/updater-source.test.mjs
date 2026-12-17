@@ -423,6 +423,8 @@ foreach ($scenario in $cases) {
     changed('shared/ui/react/device-client.ts', all, 'export {};'),
     changed('shared/ui/bounded-json.js', all),
     changed('platform/gateway-page.mjs', ['platform']),
+    changed('platform/upstream-websocket.mjs', ['platform', 'hub'], 'export {};'),
+    changed('shared/node/managed-http.mjs', ['hub', 'camera'], 'export {};'),
     ...['react/HomeShortcuts.tsx', 'react/home-shortcuts.css', 'react/FloatingNotice.tsx', 'home-shortcuts.js',
       'home-shortcuts.d.ts', 'pointer-reorder.js', 'pointer-reorder.d.ts', 'floating-notice.css']
       .map(path => changed(`shared/ui/${path}`, all)),

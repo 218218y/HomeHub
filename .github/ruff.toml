@@ -5,7 +5,3 @@ extend-exclude = [".venv-build", "research", "fixtures"]
 
 [lint]
 select = ["E9", "F"]
-
-[lint.per-file-ignores]
-# create_app annotates its services before the lifespan assigns them, which pyflakes reads as undefined.
-"**/apps/climate/backend/app.py" = ["F821"]

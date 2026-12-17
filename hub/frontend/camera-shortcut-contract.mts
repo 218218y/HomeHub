@@ -7,7 +7,7 @@ export type CameraDirection = typeof directions[number];
 export type CameraStream = { mode: 'go2rtc' | 'xiaomi'; tab: string; owner?: string; dual?: true; quality?: 'low' | 'high' };
 export type CameraShortcut = {
   id: string; layoutId: string; name: string; go2rtc: boolean; direct: boolean;
-  group?: string; revision?: string; addressStatus?: 'unknown' | 'recovering' | 'ready';
+  group: string | undefined; revision: string | undefined; addressStatus: 'unknown' | 'recovering' | 'ready' | undefined;
   poweredOff: boolean; freshness: 'current' | 'stale' | 'unavailable'; power: 'pending' | 'off' | 'allowed'; powerControl: boolean;
   move: boolean; shared: boolean; qualities: boolean;
   recordings: boolean; talk: boolean; talkPCMA?: true; liveRecording: boolean; go2rtcRecording: boolean; archiveRecording: boolean;

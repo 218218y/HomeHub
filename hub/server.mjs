@@ -1,3 +1,4 @@
+// @ts-check
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { rpc } from './rpc.mts';
@@ -11,6 +12,7 @@ const registry = JSON.parse(await readFile(new URL('./apps.json', import.meta.ur
   return readFile(new URL('../config/apps.json', import.meta.url), 'utf8');
 }));
 const cameraOrigin = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_CAMERA_PORT || registry.ports.camera);
+/** @type {Record<string, [string, string]>} */
 const routes = {
   '/': ['index.html', 'text/html'],
   '/manage/': ['manage.html', 'text/html'],
@@ -34,10 +36,11 @@ const routes = {
 };
 const appPorts = { ...registry.ports, ...JSON.parse(process.env.HOMEHUB_APP_PORTS || '{}') };
 const shortcutPorts = Object.fromEntries(['camera', 'climate', 'lighting', 'switcher', 'aircare', 'dreame']
-  .map(id => [id, Number(id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])])
+  .map(id => /** @type {const} */ ([id, Number(id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])]))
   .filter(([, value]) => Number.isInteger(value) && value >= 1024 && value <= 65535 && value !== port));
 const shortcutOrigins = Object.values(shortcutPorts).map(value => 'http://127.0.0.1:' + value);
-const manageable = id => id !== 'hub' && Object.hasOwn(registry.apps, id);
+/** @param {string | undefined} id */
+const manageable = id => !!id && id !== 'hub' && Object.hasOwn(registry.apps, id);
 const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; " +
   `connect-src 'self' ws://127.0.0.1:${port}; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors `;
@@ -46,26 +49,31 @@ const headers = {
   'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp + "'none'",
 };
 
+/** @param {import('node:http').ServerResponse} res @param {number} code @param {unknown} value */
 function json(res, code, value) {
   res.writeHead(code, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
 }
+/** @param {import('node:http').ServerResponse} res @param {string} target */
 function redirect(res, target) {
   res.writeHead(302, { ...headers, Location: target }).end();
 }
+/** @param {string} command @param {string[]} args */
 function call(command, args, timeout = 10000) {
-  return rpc(process.env.HOMEHUB_PIPE, process.env.HOMEHUB_WEB_TOKEN, command, args, timeout);
+  const { HOMEHUB_PIPE: pipe, HOMEHUB_WEB_TOKEN: token } = process.env;
+  if (!pipe || !token) throw new Error('Missing supervisor configuration');
+  return rpc(pipe, token, command, args, timeout);
 }
 
 const server = createServer(async (req, res) => {
   const get = req.method === 'GET' || req.method === 'HEAD';
   let url;
-  try { url = new URL(req.url, origin); }
+  try { url = new URL(req.url ?? '', origin); }
   catch { return json(res, 400, { error: 'invalidUrl' }); }
   const path = url.pathname;
   const appLink = /^\/apps\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];
   const linked = appLink && appLink !== 'camera' && manageable(appLink);
-  const foreign = ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']);
+  const foreign = ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site']));
   const transfer = (path === '/camera-browser-state' && get && req.headers['sec-fetch-dest'] === 'iframe') ||
     (path === '/assets/camera-browser-state.js' && get && req.headers['sec-fetch-dest'] === 'script');
   if (req.headers.host !== '127.0.0.1:' + port ||
@@ -86,12 +94,19 @@ const server = createServer(async (req, res) => {
       const destination = path.startsWith('/cameras/recordings') ? '/cameras/recordings/' : '/cameras/';
       return redirect(res, cameraOrigin + destination + url.search);
     }
-    if (get && linked) return redirect(res, 'http://127.0.0.1:' + appPorts[appLink] + registry.apps[appLink].page);
+    if (get && linked && appLink) return redirect(res, 'http://127.0.0.1:' + appPorts[appLink] + registry.apps[appLink].page);
     if (get && path === '/api/v1/system/status') return json(res, 200, await call('status', []));
     if (get && path === '/api/v1/system/cluster/configuration') return json(res, 200, await call('cluster-configuration', []));
     if (get && path === '/api/v1/system/apps') {
       const result = await call('status', []);
-      return json(res, 200, { apiVersion: 1, apps: result.apps.map(({ id, label, url }) => ({ id, label, url })) });
+      if (!result || typeof result !== 'object' || !('apps' in result) || !Array.isArray(result.apps))
+        throw new Error('Invalid supervisor status');
+      const apps = result.apps.map(item => {
+        if (!item || typeof item.id !== 'string' || typeof item.label !== 'string' || typeof item.url !== 'string')
+          throw new Error('Invalid supervisor app');
+        return { id: item.id, label: item.label, url: item.url };
+      });
+      return json(res, 200, { apiVersion: 1, apps });
     }
     if (get && path === '/api/v1/system/events') return json(res, 200, await call('events', []));
     if (get && path === '/api/v1/system/support') return json(res, 200, await call('support', []));
@@ -109,6 +124,7 @@ const server = createServer(async (req, res) => {
         return json(res, 403, { error: 'forbidden' });
       }
       const command = action ? [action[2], action[1]] : restore ? ['restore', restore[2], restore[1]] : ['backup', 'all'];
+      if (!command.every(value => typeof value === 'string') || !command[0]) return json(res, 400, { error: 'invalidRequest' });
       const key = req.headers['idempotency-key'];
       if (key !== undefined && (req.headers.prefer !== 'respond-async' ||
           typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key))) {
@@ -116,6 +132,8 @@ const server = createServer(async (req, res) => {
       }
       if (req.headers.prefer === 'respond-async') {
         const job = key ? await call('queue-operation-clock', [...command, key]) : await call('queue-operation', command);
+        if (!job || typeof job !== 'object' || !('id' in job) || typeof job.id !== 'string' || !/^[a-f0-9]{32}$/.test(job.id))
+          throw new Error('Invalid operation receipt');
         res.setHeader('Location', '/api/v1/system/operations/' + job.id);
         return json(res, 202, job);
       }
@@ -126,6 +144,7 @@ const server = createServer(async (req, res) => {
     const assetRoute = Object.hasOwn(routes, path) ? routes[path] : chunk && [chunk[1], 'text/javascript'];
     if (!get || !assetRoute) return json(res, 404, { error: 'notFound' });
     const [file, type] = assetRoute;
+    if (!file || !type) return json(res, 404, { error: 'notFound' });
     const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
       if (error.code === 'ENOENT' && file === 'talk-capture.js') return readFile(new URL('../apps/camera/public/talk-capture.js', import.meta.url));
       if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png', 'presentation.css', 'presentation.js', 'floating-notice.css'].includes(file)) {
@@ -142,7 +161,9 @@ const server = createServer(async (req, res) => {
       `data-presentation="hub" data-shortcut-ports="${Object.entries(shortcutPorts).map(([id, value]) => id + ':' + value).join(',')}" data-theme-ports="${[port, ...Object.keys(registry.apps).filter(id => id !== 'hub').map(id => id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])].map(Number).filter(p => Number.isInteger(p) && p > 0 && p <= 65535).join(',')}"`) : asset;
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch (error) {
-    const reference = /^[a-f0-9]{32}$/.test(error?.errorId ?? '') ? error.errorId : undefined;
+    if (!error || typeof error !== 'object' || !('status' in error) || !('errorCode' in error) || typeof error.errorCode !== 'string')
+      return json(res, 503, { error: 'unavailable' });
+    const reference = 'errorId' in error && typeof error.errorId === 'string' && /^[a-f0-9]{32}$/.test(error.errorId) ? error.errorId : undefined;
     const outcomeUnavailable = ['responseUnavailable', 'diagnosticsUnavailable'].includes(error?.errorCode);
     if (error?.status === 409 && (outcomeUnavailable || (reference && /^[a-zA-Z]+$/.test(error.errorCode ?? '')))) {
       return json(res, 409, { error: 'operationFailed', errorCode: error.errorCode, ...(reference && { errorId: reference }) });

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { access, readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { access, readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 import { requireGatewayPolicies, appPolicy } from '../platform/gateway-policy.mts';
 import { componentPort, componentSpec, runtimeRegistry } from '../platform/runtime-contract.mts';
@@ -59,5 +63,34 @@ test('every CI action is pinned to a commit and checkouts keep no credentials', 
     // A moving tag or branch would let someone else's push run with this job's token.
     assert.equal(workflow.match(/persist-credentials: false/g)?.length,
       actions.filter(action => action.startsWith('actions/checkout@')).length, file);
+  }
+});
+
+test('Hub server and protected camera modules belong to strict checked TypeScript projects', async () => {
+  const ts = (await import('typescript')).default;
+  const cwd = fileURLToPath(root);
+  const server = (await readdir(new URL('hub/', root))).filter(name =>
+    /\.[cm]?[jt]s$/.test(name) && !['build.mjs', 'build-gateway.mjs'].includes(name));
+  const protectedFiles = {
+    'tsconfig.platform.json': [...server.map(name => 'hub/' + name), 'shared/node/managed-http.mjs', 'platform/upstream-websocket.mjs'],
+    'apps/camera/web/tsconfig.media.json': ['shared/ui/bounded-json.js', 'apps/camera/public/camera-http.js',
+      'apps/camera/public/camera-inventory.js', 'apps/camera/public/camera-role.js'],
+  };
+  for (const [config, required] of Object.entries(protectedFiles)) {
+    const parsed = ts.getParsedCommandLineOfConfigFile(resolve(cwd, config), {}, {
+      ...ts.sys, onUnRecoverableConfigFileDiagnostic: error => assert.fail(String(error.messageText)),
+    });
+    assert.equal(parsed.options.strict, true, config);
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      'node_modules/typescript/bin/tsc', '--project', config, '--listFilesOnly',
+    ], { cwd, windowsHide: true });
+    const files = new Set(stdout.trim().split(/\r?\n/).map(file => resolve(cwd, file)));
+    for (const file of required) {
+      assert.ok(files.has(resolve(cwd, file)), file + ' is absent from ' + config);
+      const source = ts.createSourceFile(file, await load(file), ts.ScriptTarget.Latest);
+      assert.notEqual(source.checkJsDirective?.enabled, false, file);
+      if (/\.[cm]?js$/.test(file)) assert.ok(parsed.options.checkJs || source.checkJsDirective?.enabled,
+        file + ' is imported but unchecked');
+    }
   }
 });
