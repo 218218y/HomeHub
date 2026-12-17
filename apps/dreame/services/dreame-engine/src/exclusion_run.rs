@@ -576,6 +576,44 @@ pub(super) struct HoldAuthority {
     // native shortcut run and ends with it.
     #[serde(default)]
     release: bool,
+    #[serde(default)]
+    native: Option<ShortcutIntent>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ShortcutIntent {
+    request: Uuid,
+    engine: Uuid,
+    shortcut_id: u32,
+    stages: usize,
+    revision: String,
+    base_revision: String,
+    expires: u64,
+}
+
+impl HoldAuthority {
+    pub(super) fn consent(
+        &self,
+        run: Option<Uuid>,
+        request: Uuid,
+        engine: Uuid,
+        selection: (u32, Option<usize>),
+        revision: &str,
+        map_revision: &str,
+    ) -> Option<Duration> {
+        let intent = self.native.as_ref()?;
+        let remaining = intent.expires.saturating_sub(timestamp());
+        (self.release
+            && run == Some(self.snapshot.link.run)
+            && request == intent.request
+            && engine == intent.engine
+            && selection == (intent.shortcut_id, Some(intent.stages))
+            && revision == intent.revision
+            && map_revision != intent.base_revision
+            && (1..=150_000).contains(&remaining))
+        .then(|| Duration::from_millis(remaining))
+    }
 }
 
 pub(super) async fn authorize_held_native(

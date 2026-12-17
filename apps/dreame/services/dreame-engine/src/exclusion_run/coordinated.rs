@@ -75,6 +75,9 @@ pub(crate) async fn disarm_coordinated(
         live.snapshot["coordinatedPlansReady"] = Value::Null;
         live.snapshot["mapHoldReady"] = Value::Null;
         live.snapshot["mapHoldRelease"] = Value::Null;
+        live.snapshot["shortcutProtocol"] = Value::Null;
+        live.snapshot["shortcutReview"] = Value::Null;
+        live.shortcut_hold = None;
         live.snapshot["coordinationUnknown"] = Value::Null;
         live.snapshot["coordinationUpdatedAt"] = Value::Null;
     });
@@ -525,6 +528,10 @@ pub(crate) async fn commit_coordinated(
         return Err(StatusCode::CONFLICT);
     }
     let plan = input.plan;
+    if matches!(&plan, ExecutionPlan::MapHold(p) if p.release && p.native.as_ref().is_none_or(|n| n.expires <= timestamp()))
+    {
+        return Err(StatusCode::CONFLICT);
+    }
     if record.map_only != plan.map_only() {
         return Err(StatusCode::CONFLICT);
     }
@@ -608,6 +615,8 @@ pub(crate) struct Cleanup {
     snapshot: RecoverySnapshot,
     permit: Uuid,
     expires: u64,
+    shortcut: Option<ShortcutHold>,
+    engine: Option<Uuid>,
 }
 
 pub(crate) async fn cleanup_coordinated(
@@ -638,12 +647,42 @@ pub(crate) async fn cleanup_coordinated(
     {
         return Err(StatusCode::CONFLICT);
     }
+    let released = || {
+        let live = app.live.read().unwrap();
+        let run = snapshot.link.run;
+        match input.shortcut {
+            Some(guard) => {
+                snapshot.map_only
+                    && input.engine == Some(app.runtime_generation(epoch))
+                    && live.snapshot["coordinationUnknown"] != true
+                    && live.snapshot["coordinationUpdatedAt"]
+                        .as_u64()
+                        .is_some_and(|at| timestamp().abs_diff(at) < 15_000)
+                    && live.shortcut_hold == Some((run, guard))
+                    && (guard.held.is_none() && guard.admitted.is_none()
+                        || (Activity::of(&live.snapshot) == Activity::Quiet
+                            && app.release_watch.lock().unwrap().allows(
+                                run,
+                                guard,
+                                Instant::now(),
+                            )))
+            }
+            None => {
+                !local.as_ref().is_some_and(|r| r.release_after_cleaning)
+                    && !live.shortcut_hold.is_some_and(|(id, _)| id == run)
+            }
+        }
+    };
+    if !released() {
+        return Ok(Json(json!({"state": "shortcutPending"})));
+    }
     let deadline = Instant::now() + Duration::from_millis(remaining);
     let stop = app.stop.subscribe();
     let authorize = || -> anyhow::Result<()> {
         anyhow::ensure!(
             Instant::now() < deadline
                 && timestamp() < input.expires
+                && released()
                 && app.live.read().unwrap().epoch == epoch,
             "Dreame cleanup authority expired"
         );

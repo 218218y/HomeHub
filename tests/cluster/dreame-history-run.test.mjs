@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DreameHistoryWorker, dreameRunAccess } from '../../platform/cluster/dreame-history-run.mts';
@@ -14,6 +15,8 @@ const plan = {
   settings: { suction: null, route: null, water: null, wetness: null }, baseSignature: randomUUID(), strategy: null,
   calibration: { revision: 'fixture-map', roomIds: [1, 6], tableExclusion: [120, 340, 600, 730], marginMm: 0, mopPasses: 2 },
 };
+const selection = () => ({ request: randomUUID(), engine: randomUUID(), shortcutId: 32, stages: 2,
+  revision: 'a'.repeat(64), baseRevision: 'fixture-map', expires: Date.now() + 150000 });
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
 async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
@@ -135,16 +138,22 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     }, async dreameHistoryRun(id, input) {
       assert.equal(id, device);
       const { operation, runId, epoch, version, checkpoint, total, executor, permit, event, generation, recovery } = input;
+      if (operation === 'shortcut_capability') return { protocol: 2, executor: extendedExecutor };
       if (operation === 'presence') { ready.set(node, generation); return null; }
       if (operation === 'unavailable') { ready.delete(node); return null; }
       if (operation === 'read') return row && (runId ? runId === row.runId : !['complete', 'cancelled'].includes(row.state))
         ? state() : null;
-      if (operation === 'prepare' || operation === 'prepare_regular_rooms' || operation === 'prepare_regular_plan' || operation === 'prepare_hold') {
+      if (operation === 'prepare' || operation === 'prepare_regular_rooms' || operation === 'prepare_regular_plan' || operation === 'prepare_hold' || operation === 'prepare_shortcut_hold') {
         assert.equal(row, null);
         prepares.push(input);
         row = { runId, checkpoint, total, owner: node, preferred: executor, dispatcher: null, permit: null, stage: 0,
           epoch: 1, version: 1, leaseUntil: deadline(false), state: 'ready', pendingHistory: null, lastHistory: null,
           generation: null, recovery: null, observedEnd: null };
+        if (operation === 'prepare_shortcut_hold') {
+          row.shortcutRequest = permit;
+          row.shortcutAdmitted = null;
+          row.shortcutHeld = null;
+        }
         if (losePrepare) { losePrepare = false; throw new Error('lost response after prepare committed'); }
         return state();
       }
@@ -196,6 +205,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           assert.equal(position, 'temporary');
           assert.ok(['review', 'dispatching'].includes(row.state));
           row.mapHeld = true;
+          if (row.shortcutRequest) row.shortcutHeld = new Date().toISOString();
           row.state = 'review';
           row.leaseUntil = deadline(false);
           break;
@@ -277,7 +287,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         decideBrowser?.(outcome);
       },
       async readiness() { return { ready: true, engine, stopDispatch: backupStop || mapHold ? 2 : null,
-        mapHoldProtocol: mapHold ? 1 : null, stageIntentProtocol: sharedStageIntent ? 1 : null,
+        mapHoldProtocol: mapHold ? 1 : null, shortcutProtocol: mapHold ? 2 : null, stageIntentProtocol: sharedStageIntent ? 1 : null,
         regularRooms: regularPlan !== null, regularPlans: extendedPlan !== null || mapHold }; },
       async arm() { return { armed: true }; },
       async disarm() {
@@ -310,14 +320,14 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       },
       async stage(link, saved) {
         assert.deepEqual(link, grant);
-        assert.deepEqual(saved, mapHold ? { format: 4, shortcut: plan } : extendedPlan ?? regularPlan ?? plan);
+        assert.deepEqual(saved, mapHold ? access.open(row.runId, row.checkpoint).plan : extendedPlan ?? regularPlan ?? plan);
         local = { link, phase: 'checkpoint', snapshotProof: 'b'.repeat(64),
           snapshot: { schema: 1, link, floor: '5', plan: mapHold ? saved.shortcut.id : saved.id, planProof: 'f'.repeat(64), topology: 'fixture',
             originalProof: 'e'.repeat(64), added: extendedPlan || regularPlan ? null : [5, 10, 15, 20], restoreCustomized: false,
             ...(mapHold ? { mapOnly: true } : {}) } };
       },
       async commit(link, saved, digest, sharedIntent) {
-        assert.deepEqual(saved, mapHold ? { format: 4, shortcut: plan } : extendedPlan ?? regularPlan ?? plan);
+        assert.deepEqual(saved, mapHold ? access.open(row.runId, row.checkpoint).plan : extendedPlan ?? regularPlan ?? plan);
         assert.deepEqual(link, local.link);
         assert.equal(digest, local.snapshotProof);
         assert.ok(row.recovery, 'Recovery snapshot must be durable before the simulated device write');
@@ -392,6 +402,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     };
   };
   return { makeNode, begins, motion, history, stops, prepares, cleanups, backupWrites, mapWrites, losePrepare: () => { losePrepare = true; },
+    admit: () => { row.shortcutAdmitted = new Date().toISOString(); },
     expireStop: () => { backupExpired = true; },
     setExtendedExecutor: node => { extendedExecutor = node; },
     setExtendedReady: ready => { extendedReady = ready; },
@@ -478,6 +489,62 @@ test('a backup verifies an applied map after the executor fails and honors remov
   assert.deepEqual(run.backupWrites, []);
 });
 
+test('a delayed native start cannot lose its zone at the cleanup boundary', async t => {
+  const run = await scenario(t, { mapHold: true, canRestore: true });
+  const controller = await run.makeNode('controller');
+  const executor = await run.makeNode('executor');
+  run.setExtendedExecutor(executor.node);
+  const id = randomUUID();
+  const native = selection();
+  const events = [];
+  const server = createServer((req, res) => {
+    if (req.method === 'POST') {
+      events.push([id, 'start']);
+      res.destroy();
+    } else res.end('idle');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port;
+  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan, release: true, native }, id, true), 'submitted');
+  await ticks(executor, 5);
+  assert.equal(executor.worker.status().run.mapHeld, true);
+  run.admit();
+  let verified = false;
+  const cleanup = executor.context.bridge.cleanup;
+  executor.context.bridge.cleanup = async (snapshot, permit, until, guard) => {
+    assert.equal(guard.request, native.request);
+    assert.ok(guard.admitted && guard.held);
+    if (!verified) return { state: 'shortcutPending' };
+    return cleanup(snapshot, permit, until);
+  };
+  await assert.rejects(fetch(url, { method: 'POST' }));
+  assert.equal(await (await fetch(url)).text(), 'idle');
+  const request = randomUUID();
+  controller.context.bridge.pendingManual = async () => ({ request, action: 'removeMapHold', run: id });
+  controller.context.api.dreameControlIntent = async (deviceId, target, op, token, action) => {
+    assert.deepEqual([deviceId, target, op, token, action], [device, id, 'enqueue', request, 'remove_hold']);
+    events.push([target, 'remove requested']);
+    // The legacy database maps remove_hold to cancellation. Simulate the already committed intent.
+    await controller.context.api.dreameHistoryRun(device, {
+      operation: 'cancel', runId: target, epoch: 2, version: 4,
+    });
+    events.push([target, 'remove accepted']);
+    return 'accepted';
+  };
+  controller.context.bridge.decideManual = async () => {};
+  await ticks(controller, 1);
+  // The short motion guard has elapsed, the fake robot still reports idle.
+  await ticks(executor, 5);
+  for (const write of run.mapWrites) if (write.action === 'remove') events.push([id, 'map written']);
+  assert.deepEqual(events, [[id, 'start'], [id, 'remove requested'], [id, 'remove accepted']]);
+  assert.equal(executor.worker.status().state, 'reviewShortcutEvidence');
+  assert.deepEqual(run.stops, []);
+  verified = true;
+  await ticks(executor, 3);
+  assert.deepEqual(run.mapWrites.map(write => write.action), ['apply', 'remove']);
+});
+
 test('a hold made for a native shortcut carries its release marker and nothing else may be added', async t => {
   assert.equal(mapHoldPlan({ format: 4, shortcut: plan }).release, undefined);
   assert.equal(mapHoldPlan({ format: 4, shortcut: plan, release: true }).release, true);
@@ -487,8 +554,11 @@ test('a hold made for a native shortcut carries its release marker and nothing e
   const controller = await run.makeNode('controller');
   const executor = await run.makeNode('executor');
   run.setExtendedExecutor(executor.node);
-  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan, release: true }, randomUUID(), true), 'submitted');
-  assert.equal(run.prepares[0].operation, 'prepare_hold');
+  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan, release: true }, randomUUID(), true), null);
+  const native = selection();
+  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan, release: true, native }, randomUUID(), true), 'submitted');
+  assert.equal(run.prepares[0].operation, 'prepare_shortcut_hold');
+  assert.equal(run.prepares[0].permit, native.request);
 });
 
 test('native admission unlocks an exact map proof on a controller and releases an undelivered grant', async t => {

@@ -109,7 +109,7 @@ impl PendingCommands {
                 let key = (
                     !matches!(
                         entry.kind.as_deref(),
-                        Some("coordinatedStop" | "removeMapHold")
+                        Some("coordinatedStop" | "removeMapHold" | "finishMapHold")
                     ),
                     entry.issued_at,
                     *id,

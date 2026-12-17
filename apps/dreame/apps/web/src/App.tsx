@@ -382,7 +382,7 @@ export function App() {
   function bindStop(data: Command): Command {
     return data.kind === 'stop' && sharedRun && !mapHold ? { kind: 'coordinatedStop', run: sharedRun.id } : data;
   }
-  async function command(request: Command, interrupt = false): Promise<Receipt | undefined> {
+  async function command(request: Command, interrupt = false, held?: { request: string; refused: () => void }): Promise<Receipt | undefined> {
     const data = bindStop(request);
     const stop = data.kind === 'stop' || data.kind === 'coordinatedStop';
     const remove = data.kind === 'removeMapHold';
@@ -393,7 +393,7 @@ export function App() {
     if (!(stop || remove ? canStop : canControl && (!exclusionBusy || shortcutControl || independentStationStop)) ||
         flight.stopping || (flight.pending && !stop)) return;
     setNotice(stop ? 'stopRequested' : undefined);
-    const id = crypto.randomUUID();
+    const id = held?.request ?? crypto.randomUUID();
     if (demo) {
       setDemoState(current => runDemo(interrupt ? runDemo(current, { kind: 'stop' }) : current, data));
       if (stop) setNotice('verified');
@@ -443,6 +443,7 @@ export function App() {
         catch (lookup) { absent = lookup instanceof ApiError && lookup.status === 404; }
       }
       if (isReceipt(prior, id)) return show(prior);
+      if (refusal?.notSent || prior?.status === 'notDispatched') held?.refused();
       if (!refusal || !(unsentProof || absent || prior?.status === 'rejected' || prior?.status === 'notDispatched')) {
         if (sequence === noticeSequence.current) setNotice(prior?.status === 'rejected' ? 'commandError' :
           prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');
@@ -746,7 +747,7 @@ export function App() {
         {readOnlyAccount && <div className="map-warning" data-note="true" role="status">{t('viewOnlyAccount')}</div>}
         {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && mapHold && <div className="map-warning" data-note="true">
-          <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
+          <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : snapshot.shortcutReview ? 'shortcutReview' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
             mapHold === 'removing' ? 'mapHoldRemoving' : mapHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying')}</p>
           {mapHold !== 'removing' && <button type="button" className="secondary-button" disabled={stopPending || !canStop}
             onClick={() => void command({ kind: sharedRun.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: sharedRun.id })}>{t('planManualRemove')}</button>}
@@ -852,7 +853,7 @@ export function App() {
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
                     canStart={inactive && !disabled && !mapHold} canStartHeld={inactive && !disabled && heldNative}
                     snapshot={snapshot} coordinationFresh={coordinationFresh}
-                    canStop={canStop && !stopping && !mapHold} run={data => command(data)} t={t}/>}
+                    canStop={canStop && !stopping && !mapHold} run={(data, held) => command(data, false, held)} t={t}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">

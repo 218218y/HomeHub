@@ -465,6 +465,7 @@ pub(crate) async fn prepare_start(
     floor: i64,
     map_revision: &str,
     revision: &str,
+    stages: Option<usize>,
 ) -> anyhow::Result<Command> {
     anyhow::ensure!(
         known_model(robot) && (26..=128).contains(&id),
@@ -500,10 +501,11 @@ pub(crate) async fn prepare_start(
         .tasks
         .ok_or_else(|| anyhow::anyhow!("unsupported shortcut tasks"))?;
     anyhow::ensure!(
-        steps.iter().flatten().all(|task| map
-            .rooms
-            .get(&task.room_id)
-            .is_some_and(|room| !room.hidden)),
+        stages.is_none_or(|n| n == steps.len())
+            && steps.iter().flatten().all(|task| map
+                .rooms
+                .get(&task.room_id)
+                .is_some_and(|room| !room.hidden)),
         "shortcut rooms changed"
     );
     Ok(start_command(id))

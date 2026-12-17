@@ -216,12 +216,12 @@ test('native shortcut starts a combined room program without a trial toggle and 
 });
 
 // The private shortcut whose exclusion zone a cloud shortcut can clean around.
-async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; noGo?: [number, number, number, number][];
+async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; lostStart?: boolean; noGo?: [number, number, number, number][];
   plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string }; decline?: boolean } = {}) {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   let revision = floor.revision;
   const base: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id, maps: [floor],
-    coordinationArmed: true, mapHoldReady: true, ...(options.supported === false ? {} : { mapHoldRelease: true }),
+    coordinationArmed: true, mapHoldReady: true, ...(options.supported === false ? {} : { mapHoldRelease: true, shortcutProtocol: 2 }),
     coordinationUpdatedAt: Date.now() };
   await mockBridge(page, base);
   await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
@@ -246,7 +246,8 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
     const { id, command } = route.request().postDataJSON();
     sent.push(command);
     ids.push(id);
-    if (options.rejectStart && command.kind === 'startNativeShortcut') return route.fulfill({ status: 409, json: { error: 'mapHoldConflict' } });
+    if (options.lostStart && command.kind === 'startNativeShortcut') return route.abort('connectionreset');
+    if (options.rejectStart && command.kind === 'startNativeShortcut') return route.fulfill({ status: 409, headers: { 'X-HomeHub-Dispatch': 'none' }, json: { reason: 'mapHoldConflict' } });
     return route.fulfill({ json: { id, status: command.mapOnly ? 'submitted' : 'accepted' } });
   });
   page.on('dialog', dialog => { dialogs.push(dialog.message()); void (options.decline ? dialog.dismiss() : dialog.accept()); });
@@ -270,7 +271,7 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
 }
 
 test('a cloud shortcut adds the private shortcut zone first and starts only on the confirmed map', async ({ page }) => {
-  const { detail, floor, sent, dialogs, publishHeld, open, zone } = await zoneFixture(page);
+  const { detail, floor, sent, ids, dialogs, publishHeld, open, zone } = await zoneFixture(page);
   const dialog = await open();
   const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -278,27 +279,53 @@ test('a cloud shortcut adds the private shortcut zone first and starts only on t
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
   expect(dialogs[0]).toContain('temporary exclusion zone');
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
-    overrides: {}, mapOnly: true, releaseAfterCleaning: true }]);
+    overrides: {}, mapOnly: true, releaseAfterCleaning: true,
+    native: { request: expect.any(String), shortcutId: 32, stages: 1, revision: detail.revision } }]);
   // The shortcut is not started while the zone is still being added.
   await page.waitForTimeout(1200);
   expect(sent).toHaveLength(1);
   await publishHeld(true);
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1]).toEqual({ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: 'native-map-held', revision: detail.revision });
+  expect(sent[1]).toEqual({ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: 'native-map-held', revision: detail.revision,
+    holdRun: ids[0], stages: 1 });
+  expect(ids[1]).toBe((sent[0].native as { request: string }).request);
   // Removal is the engine's job once the cleaning ends; this page asks for none.
   await page.waitForTimeout(800);
   expect(sent).toHaveLength(2);
 });
 
-test('a start that is refused after the zone was added asks for the zone to be removed', async ({ page }) => {
+test('lost start reply under a temporary zone never requests removal or repeats the start while idle', async ({ page }) => {
+  const { sent, ids, publishHeld, open } = await zoneFixture(page, { lostStart: true });
+  await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 503, json: {} }));
+  const dialog = await open();
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await publishHeld(true);
+  await expect(dialog.getByText('The shortcut start was not confirmed', { exact: false })).toBeVisible();
+  await publishHeld(true);
+  expect(sent.map(c => [c.kind, c.run ?? ids[0]])).toEqual([['coordinatedShortcut', ids[0]], ['startNativeShortcut', ids[0]]]);
+});
+
+test('a proven refusal after applying the zone leaves cleanup to the executor', async ({ page }) => {
   const { sent, ids, publishHeld, open } = await zoneFixture(page, { rejectStart: true });
   const dialog = await open();
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true);
-  await expect.poll(() => sent.map(command => command.kind)).toEqual(['coordinatedShortcut', 'startNativeShortcut', 'removeMapHold']);
-  expect(sent[2]).toEqual({ kind: 'removeMapHold', run: ids[0] });
-  await expect(dialog.getByText('The shortcut start was not confirmed', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('The shortcut was not sent', { exact: false })).toBeVisible();
+  expect(sent.map(command => command.kind)).toEqual(['coordinatedShortcut', 'startNativeShortcut']);
+  expect(sent[1].holdRun).toBe(ids[0]);
+});
+
+test('hiding the page invalidates consent even if the same hold is later confirmed', async ({ page }) => {
+  const { sent, publishHeld, open } = await zoneFixture(page);
+  const dialog = await open();
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await publishHeld(true);
+  await expect(dialog.getByText('Cancelled before dispatch', { exact: false })).toBeVisible();
+  expect(sent.map(command => command.kind)).toEqual(['coordinatedShortcut']);
 });
 
 test('the zone can be turned off for a start and the choice is remembered', async ({ page }) => {

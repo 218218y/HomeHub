@@ -71,7 +71,7 @@ export const zoneNeedsDecision = (status: ZoneStatus) => status === 'loading' ||
 /** This computer reports that a hold for a shortcut run can be made and released now. */
 export function zoneSupported(snapshot: Snapshot, coordinationFresh: boolean): boolean {
   return snapshot.coordinationArmed === true && coordinationFresh && snapshot.mapHoldReady === true &&
-    snapshot.mapHoldRelease === true && !snapshot.sharedRun;
+    snapshot.mapHoldRelease === true && snapshot.shortcutProtocol === 2 && !snapshot.sharedRun;
 }
 
 /**
@@ -102,8 +102,8 @@ export function waitFor(condition: () => boolean, limitMs: number, signal?: Abor
     const onAbort = () => finish(false);
     const check = () => {
       if (signal?.aborted) finish(false);
-      else if (condition()) finish(true);
       else if (performance.now() >= end) finish(false);
+      else if (condition()) finish(true);
       else timer = setTimeout(check, stepMs);
     };
     signal?.addEventListener('abort', onAbort, { once: true });

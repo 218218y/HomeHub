@@ -114,6 +114,8 @@ pub(super) async fn prepare(
         revision,
         map_id,
         map_revision,
+        stages,
+        ..
     } = request
     {
         anyhow::ensure!(!after_cancel, "native shortcut cannot replace work");
@@ -123,6 +125,7 @@ pub(super) async fn prepare(
             map_id.0,
             map_revision,
             revision,
+            *stages,
         )
         .await?;
         let status = fresh(robot, &motion_readiness_properties()).await?;

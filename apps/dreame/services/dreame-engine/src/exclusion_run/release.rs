@@ -1,34 +1,7 @@
-//! Ends a temporary hold that was made for one native shortcut run.
-//!
-//! The cloud shortcut cleans on the map that the hold changed. When that
-//! cleaning is over, the original restriction group must come back without a
-//! person remembering to ask. This module only decides *when to ask*: the
-//! request is the ordinary `removeMapHold`, which the coordinator turns into a
-//! durable intent, and the executor carries out through the same verified
-//! restore as a manual removal. That restore still demands a fresh idle robot
-//! and an unchanged map, so a wrong guess here cannot move a robot or overwrite
-//! an outside edit; at worst it asks late and the restore waits for the robot.
-//!
-//! The vendor reports no end-of-shortcut signal, and an idle robot between the
-//! stages of a native sequence is not proof that the sequence ended
-//! (docs/native-shortcuts.md). The stage boundaries of a cloud shortcut have not
-//! been timed on hardware. So nothing here is a promise of completion, and when
-//! the evidence is missing the hold simply stays, with the manual removal that is
-//! always offered. The evidence comes from durable sources, not from what this
-//! process happened to watch, so a restart cannot weaken it:
-//! - the command journal says whether this computer ever sent the start (a record
-//!   written before the vendor call), and the robot's cleaning history says whether
-//!   a job began after the hold;
-//! - a start that was sent, or a robot seen working, is released only when the
-//!   history holds a job from after the hold, the robot has been quiet for minutes
-//!   without a break (which also covers a recharge in the middle of a job), and the
-//!   vendor catalogue reports no shortcut as running;
-//! - a hold under which nothing was ever sent or seen is released only after a long
-//!   wait, and only when the history was readable and shows no job from after it. A
-//!   hold whose history is unreadable is not released by time alone.
-//!
-//! An unknown or stale reading never counts as quiet, and every step is checked
-//! again after each wait before anything is requested.
+//! Reconcile a native shortcut hold from the shared admission and local observations.
+//! A removal intent (including one from a legacy page) cannot authorize a write.
+//! Every executing generation has to acquire its own fresh evidence, including
+//! after takeover, a telemetry gap, or an admission during the initial idle period.
 use super::*;
 
 const QUIET: Duration = Duration::from_secs(5 * 60);
@@ -71,8 +44,20 @@ pub(crate) struct Due {
     expected: bool,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShortcutHold {
+    request: Uuid,
+    pub(super) held: Option<u64>,
+    pub(super) admitted: Option<u64>,
+    stages: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct ReleaseWatch {
+    guard: Option<ShortcutHold>,
+    sampled: Option<Instant>,
+    evidence: Option<Instant>,
     run: Option<Uuid>,
     since: Option<Instant>,
     worked: bool,
@@ -148,24 +133,57 @@ impl ReleaseWatch {
         self.dispatch_read = Some(now);
     }
 
-    /// Nothing is being watched, so a tick has nothing to look at.
-    pub(crate) fn idle(&self) -> bool {
-        self.run.is_none()
+    fn observe(
+        &mut self,
+        run: Uuid,
+        guard: ShortcutHold,
+        activity: Activity,
+        now: Instant,
+    ) -> Option<Due> {
+        if self.run != Some(run) || self.guard != Some(guard) {
+            *self = Self {
+                run: Some(run),
+                guard: Some(guard),
+                since: Some(now),
+                dispatched: guard.admitted.is_some(),
+                ..Default::default()
+            };
+        }
+        if self
+            .sampled
+            .is_some_and(|at| now.duration_since(at) > Duration::from_secs(15))
+            || activity != Activity::Quiet
+        {
+            self.declined();
+        }
+        self.sampled = Some(now);
+        if self
+            .evidence
+            .is_some_and(|at| now.duration_since(at) > Duration::from_secs(45))
+        {
+            self.evidence = None;
+            self.asked = None;
+        }
+        self.due(Some(run), activity, now)
+    }
+
+    pub(super) fn allows(&self, run: Uuid, guard: ShortcutHold, now: Instant) -> bool {
+        self.run == Some(run)
+            && self.guard == Some(guard)
+            && self
+                .sampled
+                .is_some_and(|at| now.duration_since(at) <= Duration::from_secs(15))
+            && self
+                .evidence
+                .is_some_and(|at| now.duration_since(at) <= Duration::from_secs(45))
     }
 
     /// The fresh reading did not confirm what the cached one suggested.
     pub(crate) fn declined(&mut self) {
+        self.evidence = None;
         self.asked = None;
         self.quiet_since = None;
     }
-}
-
-/// The run of a local hold that wants to be released, and when the hold took effect.
-pub(super) fn releasable(data: &FsPath, device: Uuid) -> Option<(Uuid, u64)> {
-    let record = load(data, device).ok().flatten()?;
-    (record.phase == "held" && record.map_only && record.release_after_cleaning)
-        .then(|| record.coordinated.map(|link| (link.run, record.updated)))
-        .flatten()
 }
 
 /// A job that started once the hold was in place (not before it, nor long ago).
@@ -202,14 +220,54 @@ enum HistoryAfterHold {
     Unknown,
 }
 
-async fn history_after_hold(robot: &Robot, run: Uuid, held_at_ms: u64) -> HistoryAfterHold {
+fn completed_sequence(
+    jobs: &[history::Job],
+    held_at_ms: u64,
+    guard: ShortcutHold,
+    found: &std::sync::atomic::AtomicBool,
+) -> Option<usize> {
+    let mut candidates = Vec::new();
+    for (index, job) in jobs.iter().enumerate() {
+        if !started_after_hold(job.record.start_time, held_at_ms) && job.record.start_time.is_some()
+        {
+            continue;
+        }
+        found.store(true, std::sync::atomic::Ordering::Relaxed);
+        let admitted = (guard.admitted? / 1000) as i64;
+        let start = job.record.start_time?;
+        if start < admitted {
+            continue;
+        }
+        if history::outcome(&job.record) != "completed"
+            || job
+                .stored_at
+                .is_none_or(|end| end < start || end > (timestamp() / 1000) as i64 + 5)
+        {
+            return None;
+        }
+        candidates.push((start, index));
+    }
+    // A first completed stage cannot end a multi-stage shortcut. If firmware
+    // aggregates the stages into fewer records we keep the hold for review.
+    candidates.sort_unstable();
+    if candidates.len() != guard.stages
+        || candidates.windows(2).any(|w| w[0].0 == w[1].0)
+        || candidates.first()?.0 > (guard.admitted? / 1000) as i64 + 50
+    {
+        return None;
+    }
+    Some(candidates.last()?.1)
+}
+
+async fn history_after_hold(
+    robot: &Robot,
+    run: Uuid,
+    held_at_ms: u64,
+    guard: ShortcutHold,
+) -> HistoryAfterHold {
     let found = std::sync::atomic::AtomicBool::new(false);
     let proof = crate::history_api::recovery_completion_proof(robot, run, |jobs| {
-        let index = jobs
-            .iter()
-            .position(|job| started_after_hold(job.record.start_time, held_at_ms));
-        found.store(index.is_some(), std::sync::atomic::Ordering::Relaxed);
-        index
+        completed_sequence(jobs, held_at_ms, guard, &found)
     })
     .await;
     classify(
@@ -237,34 +295,43 @@ fn confirmed(expected: bool, history: &HistoryAfterHold) -> bool {
 }
 
 pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &Arc<Robot>) {
-    if !blocked(&app.data_dir, device) && app.release_watch.lock().unwrap().idle() {
-        return;
-    }
-    let held = releasable(&app.data_dir, device);
-    let activity = {
+    let (held, activity) = {
         let live = app.live.read().unwrap();
         if live.epoch != epoch || live.selected_device() != Some(device) {
             return;
         }
-        Activity::of(&live.snapshot)
+        let fresh = live.snapshot["coordinationUnknown"] != true
+            && live.snapshot["coordinationUpdatedAt"]
+                .as_u64()
+                .is_some_and(|at| timestamp().abs_diff(at) < 15_000);
+        (
+            live.shortcut_hold,
+            if fresh {
+                Activity::of(&live.snapshot)
+            } else {
+                Activity::Unclear
+            },
+        )
     };
-    let now = Instant::now();
-    if let Some((_, held_at)) = held {
-        let wanted = app.release_watch.lock().unwrap().wants_dispatch_read(now);
-        if wanted {
-            let sent = start_was_sent(&app.journal, device, held_at);
-            app.release_watch.lock().unwrap().note_dispatch(sent, now);
-        }
-    }
-    let Some(Due { run, expected }) =
-        app.release_watch
-            .lock()
-            .unwrap()
-            .due(held.map(|(run, _)| run), activity, now)
-    else {
+    let Some((run, guard)) = held else {
+        *app.release_watch.lock().unwrap() = ReleaseWatch::default();
         return;
     };
-    let held_at = held.map_or(0, |(_, at)| at);
+    let Some(held_at) = guard.held else {
+        return;
+    };
+    let now = Instant::now();
+    let wanted = app.release_watch.lock().unwrap().wants_dispatch_read(now);
+    let sent = wanted.then(|| start_was_sent(&app.journal, device, held_at));
+    let Some(Due { expected, .. }) = ({
+        let mut watch = app.release_watch.lock().unwrap();
+        if let Some(sent) = sent {
+            watch.note_dispatch(sent, now);
+        }
+        watch.observe(run, guard, activity, now)
+    }) else {
+        return;
+    };
     let app = app.clone();
     let robot = robot.clone();
     tokio::spawn(async move {
@@ -285,17 +352,37 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
             .await
             .is_ok_and(|idle| idle.unwrap_or(false));
         if ok {
-            ok = confirmed(expected, &history_after_hold(&robot, run, held_at).await);
+            ok = confirmed(
+                expected,
+                &history_after_hold(&robot, run, held_at, guard).await,
+            );
         }
         // Everything above waited. The hold may have ended, been replaced or moved to another
         // robot meanwhile, so it is looked up again before anything is requested.
-        let unchanged = {
+        let removing = {
             let live = app.live.read().unwrap();
-            live.epoch == epoch && live.selected_device() == Some(device)
-        } && coordination_bound(&app.data_dir, device)
-            && releasable(&app.data_dir, device).map(|(current, _)| current) == Some(run);
-        if !(ok && unchanged) {
-            app.release_watch.lock().unwrap().declined();
+            let mut watch = app.release_watch.lock().unwrap();
+            if live.epoch != epoch
+                || live.selected_device() != Some(device)
+                || live.shortcut_hold != Some((run, guard))
+                || watch.guard != Some(guard)
+                || watch.run != Some(run)
+                || watch.asked != Some(now)
+            {
+                return;
+            }
+            if !ok
+                || !coordination_bound(&app.data_dir, device)
+                || live.snapshot["coordinationUnknown"] == true
+                || Activity::of(&live.snapshot) != Activity::Quiet
+            {
+                watch.declined();
+                return;
+            }
+            watch.evidence = Some(Instant::now());
+            live.snapshot["sharedRun"]["state"] == "cancel_review"
+        };
+        if removing {
             return;
         }
         let _ = crate::manual_control::submit_run_control(
@@ -303,7 +390,7 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
             device,
             Uuid::new_v4(),
             run,
-            "removeMapHold",
+            "finishMapHold",
             timestamp(),
         )
         .await;
@@ -313,6 +400,146 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_consent_cannot_follow_a_restarted_engine_or_a_changed_shortcut() {
+        let (run, request, engine) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let revision = "a".repeat(64);
+        let mut hold: HoldAuthority = serde_json::from_value(json!({
+            "snapshot": {
+                "schema":1,"link":{"run":run,"epoch":2,"stage":0,"permit":Uuid::new_v4()},
+                "floor":"5","plan":Uuid::new_v4(),"planProof":"p","topology":"t",
+                "originalProof":"o","added":[1,2,3,4],"restoreCustomized":false,"mapOnly":true
+            },
+            "deviceProof":"d","release":true,
+            "native":{"engine":engine,"request":request,"shortcutId":32,"stages":2,
+                "baseRevision":"before","revision":revision,"expires":timestamp()+60_000}
+        }))
+        .unwrap();
+        let permits = |target, id, generation, digest: &str, map: &str| {
+            hold.consent(target, id, generation, (32, Some(2)), digest, map)
+                .is_some()
+        };
+        assert!(permits(Some(run), request, engine, &revision, "after"));
+        assert!(!permits(None, request, engine, &revision, "after"));
+        assert!(!permits(
+            Some(Uuid::new_v4()),
+            request,
+            engine,
+            &revision,
+            "after"
+        ));
+        assert!(!permits(
+            Some(run),
+            Uuid::new_v4(),
+            engine,
+            &revision,
+            "after"
+        ));
+        assert!(!permits(
+            Some(run),
+            request,
+            Uuid::new_v4(),
+            &revision,
+            "after"
+        ));
+        assert!(!permits(Some(run), request, engine, "other", "after"));
+        assert!(!permits(Some(run), request, engine, &revision, "before"));
+        hold.native.as_mut().unwrap().expires = timestamp();
+        assert!(
+            hold.consent(
+                Some(run),
+                request,
+                engine,
+                (32, Some(2)),
+                &revision,
+                "after"
+            )
+            .is_none()
+        );
+    }
+
+    fn admitted() -> ShortcutHold {
+        ShortcutHold {
+            request: Uuid::new_v4(),
+            held: Some(1_700_000_000_000),
+            admitted: Some(1_700_000_100_000),
+            stages: 2,
+        }
+    }
+
+    #[test]
+    fn a_successor_needs_completed_stages_even_after_twenty_minutes_idle() {
+        let guard = admitted();
+        let run = Uuid::new_v4();
+        let mut watch = ReleaseWatch::default();
+        let now = Instant::now();
+        for elapsed in (0..=1200).step_by(5) {
+            if let Some(due) = watch.observe(run, guard, Activity::Quiet, at(elapsed, now)) {
+                assert!(due.expected);
+                assert!(!confirmed(due.expected, &HistoryAfterHold::NoJob));
+                watch.declined();
+            }
+            assert!(!watch.allows(run, guard, at(elapsed, now)));
+        }
+        let job = |start: i64, outcome: i64| {
+            history::job_from_entry(&json!({
+                "time": start+60, "arguments": [
+                    {"piid":1,"value":18},{"piid":8,"value":start},{"piid":13,"value":outcome}
+                ]
+            }))
+            .unwrap()
+        };
+        let first = job(1_700_000_102, 1);
+        let last = job(1_700_002_000, 1);
+        let accepted = |jobs: &[history::Job]| {
+            completed_sequence(
+                jobs,
+                guard.held.unwrap(),
+                guard,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+        };
+        assert_eq!(accepted(std::slice::from_ref(&first)), None);
+        assert_eq!(accepted(&[first.clone(), first.clone()]), None);
+        assert_eq!(accepted(&[job(1_700_000_099, 1), last.clone()]), None);
+        assert_eq!(accepted(&[first.clone(), job(1_700_002_000, 2)]), None);
+        assert_eq!(accepted(&[last, first]), Some(0));
+    }
+
+    #[test]
+    fn removal_evidence_is_scoped_and_expires_on_sleep_pause_or_new_admission() {
+        let run = Uuid::new_v4();
+        let guard = admitted();
+        let now = Instant::now();
+        for activity in [Activity::Unclear, Activity::Working, Activity::Quiet] {
+            let mut watch = ReleaseWatch::default();
+            for elapsed in (0..300).step_by(5) {
+                assert_eq!(
+                    watch.observe(run, guard, Activity::Quiet, at(elapsed, now)),
+                    None
+                );
+            }
+            assert_eq!(
+                watch.observe(run, guard, Activity::Quiet, at(300, now)),
+                ask(run, true)
+            );
+            watch.evidence = Some(at(300, now));
+            assert!(watch.allows(run, guard, at(301, now)));
+            assert!(!watch.allows(Uuid::new_v4(), guard, at(301, now)));
+            assert!(!watch.allows(run, admitted(), at(301, now)));
+            let next = at(
+                if activity == Activity::Quiet {
+                    330
+                } else {
+                    305
+                },
+                now,
+            );
+            watch.observe(run, guard, activity, next);
+            assert!(!watch.allows(run, guard, next));
+        }
+    }
 
     fn at(seconds: u64, start: Instant) -> Instant {
         start + Duration::from_secs(seconds)
@@ -449,7 +676,8 @@ mod tests {
             None
         );
         assert_eq!(watch.due(None, Activity::Working, at(410, start)), None);
-        assert!(watch.idle());
+        assert_eq!(watch.run, None);
+        assert!(watch.evidence.is_none());
     }
 
     #[test]

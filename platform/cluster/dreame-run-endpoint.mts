@@ -2,6 +2,8 @@
 import { boundedJson, jsonObject } from './control-plane.mts';
 import type { Link, Plan, Run, Snapshot } from './dreame-run-protocol.mts';
 
+export type ShortcutGuard = NonNullable<Run['shortcut']> & { stages: number };
+
 export function dreameRunEndpoint(port: number, token: string, generation: string, device: string, floor: string) {
   const call = async (path: string, payload?: unknown, timeout = 5000) => {
     const reply = await fetch(`http://127.0.0.1:${port}/internal/dreame/${path}`, {
@@ -26,7 +28,7 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     commit: (link: Link, value: Plan['plan'], snapshotProof: string, sharedIntent = false) =>
       call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof, ...(sharedIntent ? { sharedIntent } : {}) }),
     readiness: () => call(`run-readiness/${device}/${floor}`),
-    async project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean, mapHoldReady = false) {
+    async project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean, mapHoldReady = false, shortcutReady = false, shortcut: ShortcutGuard | null = null) {
       const base = run && !['complete', 'cancelled'].includes(run.state)
         ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused,
           ...(run.backupStopVerified ? { stopVerified: true } : {}) } : null;
@@ -43,7 +45,14 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
           run.state === 'review' ? 'review' : 'applying';
         return call(`run-projection/${device}`, { run: { ...active, mapHold,
           ...(run.nativeHoldControl ? { nativeHoldControl: true, mapHeld: run.mapHeld } : {}) },
-          regularPlansAvailable, regularPlansReady, mapHoldReady }, 1500);
+          regularPlansAvailable, regularPlansReady, mapHoldReady, ...(run.shortcut ? { shortcutReview: true } : {}), ...(shortcut ? { shortcut } : {}) }, 1500);
+      }
+      if (shortcutReady) {
+        try {
+          return await call(`run-projection/${device}`, { run: active, regularPlansAvailable, regularPlansReady, mapHoldReady, shortcutReady }, 1500);
+        } catch (error) {
+          if (!error || typeof error !== 'object' || !('status' in error) || error.status !== 422) throw error;
+        }
       }
       if (mapHoldReady) {
         try {
@@ -73,8 +82,8 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     remoteControl: (input: { request: string; action: string; run: string; epoch: number; stage: number; expires: number; readOnly?: boolean }) =>
       call(`run-control/${device}/${floor}`, input, 23000),
     classify: (snapshot: Snapshot['snapshot']) => call(`run-classify/${device}/${floor}`, snapshot, 13000),
-    cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number) =>
-      call(`run-cleanup/${device}/${floor}`, { snapshot, permit, expires }, 35000),
+    cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number, shortcut: ShortcutGuard | null = null, engine: string | null = null) =>
+      call(`run-cleanup/${device}/${floor}`, { snapshot, permit, expires, ...(shortcut ? { shortcut, engine } : {}) }, 35000),
     reconcileClosed: (run: Run, deviceProof: string) => call(`run-reconcile-closed/${device}/${floor}`, {
       run: run.runId, epoch: run.epoch, stage: run.stage, state: run.state, deviceProof,
     }, 26000),
