@@ -584,6 +584,7 @@ function retryAfter(camera, delay) {
 const disconnected = 'השידור נותק. המערכת תנסה להתחבר שוב.';
 const transportError = 'מנוע השידור לא קיבל תשובה מהמצלמה. המערכת תנסה להתחבר שוב.';
 const publicNetwork = 'Windows מסווג את רשת המצלמה כציבורית. ברשת ביתית מוכרת, שנה את פרופיל הרשת לפרטי.';
+const missingFirewallRule = 'חסר כלל חומת אש למנוע go2rtc של HomeHub. במחשב שמריץ את המנוע, הפעילו Manage.cmd camera-network ואשרו ב־Windows.';
 const nativeFailureMessages = {
   deviceAuthentication: 'המצלמה דחתה את אימות החיבור הישיר. בדקו את חשבון Xiaomi וכתובת המצלמה.',
   deviceAuthResponse: 'התקבלה תשובת אימות לא תקינה מהמצלמה. אפשר לנסות להתחבר שוב.',
@@ -626,7 +627,7 @@ function recoverPlayback(camera, player, failure) {
     const message = nativeFailureMessages[failure];
     if (action === 'retry') {
       camera.nativeRetries = retries + 1;
-      if (canLocate && camera.features?.locate) void locateCamera(camera, true);
+      if (canLocate && camera.features?.locate) void locateCamera(camera, { checkNetwork: true, direct: true });
       else {
         if (message) camera.error = message;
         retryAfter(camera, nativeBusy(failure) ? 2000 : 750 * 2 ** retries + Math.floor(Math.random() * 250));
@@ -641,7 +642,7 @@ function recoverPlayback(camera, player, failure) {
       camera.recoveryBlocked = true;
       camera.error = nativeBusy(failure) ? 'המצלמה בשימוש בחיבור אחר. אפשר לנסות שוב לאחר שחרור החיבור.'
         : message ?? 'החיבור הישיר נכשל. אפשר לנסות שוב.';
-      if (canVerifyAddress) void locateCamera(camera, false, true);
+      if (canVerifyAddress) void locateCamera(camera, { authRejected: true });
     }
     updateTile(camera);
     reconcile();
@@ -655,7 +656,7 @@ function recoverPlayback(camera, player, failure) {
     if (!mount && !camera.engineRepairAttempted && camera.features?.locate &&
         canVerifyRejectedAddress(camera, [...devices.values()], Date.now())) {
       camera.engineRepairAttempted = true;
-      void locateCamera(camera, false, false, true);
+      void locateCamera(camera, { engineRepair: true });
     }
     updateTile(camera);
     reconcile();
@@ -671,7 +672,7 @@ function recoverPlayback(camera, player, failure) {
   if (delay) retryAfter(camera, delay);
   else if (canLocate) {
     clearPlayback(camera, true);
-    void locateCamera(camera, checkNetwork);
+    void locateCamera(camera, { checkNetwork });
     return;
   } else waitForCamera(camera, checkNetwork ? camera.networkWarning || transportError :
     failure === 'mediaBuffer' ? 'הנגן לא הצליח להמשיך לעבד את הווידאו. הצפייה תחודש אוטומטית.' : undefined);
@@ -679,7 +680,7 @@ function recoverPlayback(camera, player, failure) {
   reconcile();
 }
 
-async function locateCamera(camera, checkNetwork, authRejected = false, engineRepair = false) {
+async function locateCamera(camera, { checkNetwork, direct, authRejected, engineRepair }) {
   const controller = camera.locating = new AbortController();
   reserveAddressLookup(camera, [...devices.values()], Date.now() + 120000);
   controller.checkingNetwork = checkNetwork;
@@ -694,10 +695,11 @@ async function locateCamera(camera, checkNetwork, authRejected = false, engineRe
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]),
       }).then(response => response.ok ? response.json() : null).then(report => report?.issue, () => undefined);
       if (controller.signal.aborted) return;
-      camera.networkWarning = issue === 'publicCameraNetwork' ? publicNetwork : undefined;
-      if (camera.networkWarning) {
+      camera.networkWarning = issue === 'publicCameraNetwork' ? publicNetwork
+        : issue === 'missingCameraFirewallRule' && !direct ? missingFirewallRule : undefined;
+      if (camera.networkWarning) message = camera.networkWarning;
+      if (issue === 'publicCameraNetwork') {
         // Keep the shared discovery cooldown even if the network check failed.
-        message = camera.networkWarning;
         return;
       }
       if (!camera.features?.locate) return;

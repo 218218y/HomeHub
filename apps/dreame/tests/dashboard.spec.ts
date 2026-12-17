@@ -1531,3 +1531,38 @@ test('a view-only account sees the robot with its controls disabled and sends no
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
   expect(writes).toEqual([]);
 });
+
+test('only the visible robot map requests faster position updates', async ({ page }) => {
+  const device = { id: 'de091805-b2cd-4776-95e2-43c00abef5fa', name: 'Robot', model: 'fixture', firmware: '1' };
+  const floor = { ...demoMaps.main, id: '1', revision: 'a' };
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'cleaning', device,
+    runtimeGeneration: 'cd021805-b2cd-4776-95e2-43c00abef5fa',
+    activeMap: floor.id, maps: [{ id: floor.id, name: floor.name, revision: floor.revision }] };
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    let visible = true;
+    Object.defineProperty(document, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' });
+    window.addEventListener('fixture-visibility', () => {
+      visible = !visible;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    window.EventSource = class {
+      constructor(url: string) {
+        document.documentElement.dataset.mapPose = new URL(url, location.href).searchParams.get('mapPose') ?? 'off';
+      }
+      close() {}
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
+  const root = page.locator('html');
+  await page.goto('/');
+  await expect(root).toHaveAttribute('data-map-pose', '1');
+  const toggle = () => page.evaluate(() => window.dispatchEvent(new Event('fixture-visibility')));
+  await toggle();
+  await expect(root).toHaveAttribute('data-map-pose', 'off');
+  await toggle();
+  await expect(root).toHaveAttribute('data-map-pose', '1');
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await expect(root).toHaveAttribute('data-map-pose', 'off');
+});

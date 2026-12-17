@@ -152,6 +152,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   delete env.HOMEHUB_PREFLIGHT;
   delete env.HOMEHUB_DREAME_REPLICA_TOKEN;
   delete env.HOMEHUB_SWITCHER_TEST;
+  delete env.CAMERA_GO2RTC_FIREWALL_RULE;
   if (group.offline) env.HOMEHUB_PREFLIGHT = '1';
   if (release.gracefulStop === 1 && id !== 'switcher') {
     group.stopFile = join(dataDir, '.stop-' + crypto.randomUUID());
@@ -180,6 +181,9 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
     group.startEngine = async () => {
       const executable = await engineExecutable(go2rtc, directory);
       group.engineVersion = executable.pin.version;
+      if (executable.path !== go2rtc.executable) {
+        env.CAMERA_GO2RTC_FIREWALL_RULE = 'HomeHub-go2rtc-private-udp-' + executable.pin.sha256.slice(0, 12);
+      }
       group.engine = launch(executable.path, engineArgs, env, dataDir, 'go2rtc', release.buildId, preflight);
     };
     await attemptCameraEngine(group, preflight);

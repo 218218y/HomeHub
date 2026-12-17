@@ -21,6 +21,7 @@ export function mseFailureReason(message, direct = false) {
   if (/^mse:\s*streams:\s*xiaomi:\s*missing (?:userId or passToken|serviceToken|ssecurity)\s*$/i.test(message)) return 'engineAuthorization';
   if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
   if (/\b(?:dial|read|write) tcp\b.*(?:timeout|deadline|unreachable|refused|reset)/i.test(message)) return 'transport';
+  if (/^mse:\s*streams:\s*(?:miss:\s*)?(?:i\/o timeout|timeout|context deadline exceeded)\s*$/i.test(message)) return 'transport';
   if (/codec|format/i.test(message)) return 'format';
 }
 

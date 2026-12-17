@@ -27,6 +27,12 @@ export function useDreameSession() {
   const [streamLost, setStreamLost] = useState(false);
   const scopedView = useRef<Snapshot | null>(null);
   const subscribe = useRef<(snapshot: Snapshot) => void>(() => {});
+  const mapVisible = useRef(false);
+  const setMapVisible = useCallback((visible: boolean) => {
+    if (mapVisible.current === visible) return;
+    mapVisible.current = visible;
+    if (scopedView.current) subscribe.current(scopedView.current);
+  }, []);
   const refreshLink = useRef<() => void>(() => {});
   const viewRevision = useRef(0);
   const refreshSession = useCallback(() => refreshLink.current(), []);
@@ -79,7 +85,8 @@ export function useDreameSession() {
     function openStream(view: Snapshot) {
       stream?.close();
       window.clearTimeout(retry);
-      const connection = new EventSource(prefix + runtimePath('/events', view));
+      const path = mapVisible.current && view.runtimeGeneration ? '/events?mapPose=1' : '/events';
+      const connection = new EventSource(prefix + runtimePath(path, view));
       stream = connection;
       keepAlive();
       connection.addEventListener?.('heartbeat', () => {
@@ -148,5 +155,5 @@ export function useDreameSession() {
       controller.abort(); stream?.close(); window.clearTimeout(retry); window.clearTimeout(watchdog);
     };
   }, [applySession, showDevice]);
-  return { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession };
+  return { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession, setMapVisible };
 }

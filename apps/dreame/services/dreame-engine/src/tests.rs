@@ -1042,3 +1042,25 @@ async fn switches_while_previous_robot_is_busy_and_routes_coordinator_by_device(
     app.account.lock().await.shutdown(&app).await;
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn live_map_interest_lasts_only_as_long_as_the_scoped_events_response() {
+    let app = Bridge::new(
+        "127.0.0.1:38731".into(),
+        PathBuf::new(),
+        std::env::temp_dir(),
+    );
+    let generation = Uuid::new_v4();
+    let uri = format!("/api/v1/events?mapPose=1&runtimeGeneration={generation}")
+        .parse()
+        .unwrap();
+    let passive = events(State(app.clone()), "/api/v1/events".parse().unwrap())
+        .await
+        .into_response();
+    let visible = events(State(app.clone()), uri).await.into_response();
+    assert_eq!(app.live_map_viewers.load(Ordering::Relaxed), 1);
+    drop(passive);
+    assert_eq!(app.live_map_viewers.load(Ordering::Relaxed), 1);
+    drop(visible);
+    assert_eq!(app.live_map_viewers.load(Ordering::Relaxed), 0);
+}

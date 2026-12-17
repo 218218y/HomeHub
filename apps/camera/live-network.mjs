@@ -16,12 +16,25 @@ function localProducer(stream) {
 
 async function windowsNetwork() {
   if (process.platform !== 'win32') return null;
+  const managedRule = process.env.CAMERA_GO2RTC_FIREWALL_RULE;
+  const rule = /^HomeHub-go2rtc-private-udp-[a-f0-9]{12}$/.test(managedRule ?? '') ? managedRule : '';
   const script = `
     $ErrorActionPreference = 'Stop'
     $routes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Select-Object DestinationPrefix, InterfaceIndex,
       NextHop, @{n='Metric';e={$_.RouteMetric + $_.InterfaceMetric}})
     $profiles = @(Get-NetConnectionProfile | Select-Object InterfaceIndex, @{n='Category';e={[string]$_.NetworkCategory}})
-    @{routes=$routes;profiles=$profiles} | ConvertTo-Json -Compress`;
+    $managedRulePresent = $null
+    if ('${rule}') {
+      try {
+        $private = Get-NetFirewallProfile -Name Private -PolicyStore ActiveStore -ErrorAction Stop
+        # Enumerating the active policy distinguishes a missing rule from a failure to read it.
+        $rules = Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Action Allow -Enabled True -ErrorAction Stop
+        if ($private.Enabled -eq 'True') {
+          $managedRulePresent = [bool]($rules | Where-Object { $_.Name -eq '${rule}' -and $_.Profile -eq 'Private' })
+        }
+      } catch {}
+    }
+    @{routes=$routes;profiles=$profiles;managedRulePresent=$managedRulePresent} | ConvertTo-Json -Compress`;
   const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
     windowsHide: true, timeout: 6500, maxBuffer: 64 * 1024,
@@ -59,6 +72,10 @@ export function liveNetworkCheck(probe = windowsNetwork, now = Date.now) {
       expires = at + 15000;
       snapshot = Promise.resolve().then(probe).catch(() => null);
     }
-    return routedProfile(host, await snapshot) === 'Public' ? 'publicCameraNetwork' : null;
+    const network = await snapshot;
+    const profile = routedProfile(host, network);
+    if (profile === 'Public') return 'publicCameraNetwork';
+    if (profile === 'Private' && network.managedRulePresent === false) return 'missingCameraFirewallRule';
+    return null;
   };
 }
