@@ -64,7 +64,7 @@ foreach ($id in $targets) {
                 $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/gateway-routes.test.mjs", "$root/tests/gateway-web-ui.test.mjs", "$root/tests/presentation-assets.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/native-shortcuts.test.mjs", "$root/tests/maintenance.test.mjs", "$root/tests/safety-state.test.mjs", "$root/tests/candidate-inputs.test.mjs", "$root/tests/device-client.test.mjs",
                     "$root/tests/workspace-storage.test.mjs", "$root/tests/updater-source.test.mjs", "$root/tests/distribution-trust.test.mjs",
                     "$root/tests/coordinators.test.mjs", "$root/tests/supervisor-rpc.test.mjs", "$root/tests/supervisor-dispatch.test.mjs",
-                    "$root/tests/port-reader.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/build-evidence.test.mjs",
+                    "$root/tests/port-reader.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/install-cleanup.test.mjs", "$root/tests/build-evidence.test.mjs",
                     "$root/tests/registry.test.mjs", "$root/tests/cluster/agent.test.mjs", "$root/tests/cluster/catalog.test.mjs",
                     "$root/tests/cluster/definitions.test.mjs", "$root/tests/cluster/shadow-agent.test.mjs", "$root/tests/cluster/owner.test.mjs",
                     "$root/tests/cluster/dreame-replica.test.mjs", "$root/tests/cluster/dreame-lan.test.mjs", "$root/tests/cluster/dreame-cloud-pilot.test.mjs",

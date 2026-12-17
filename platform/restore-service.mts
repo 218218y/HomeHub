@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { codeDir } from './paths.mjs';
+import { codeDir, exists } from './paths.mjs';
 import { isBackupManifest } from './backup-contract.mts';
 import type { BackupManifest } from './backup-contract.mts';
 import type { BackupTools, Installed } from './backup-store.mts';
@@ -50,11 +50,14 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
     const historicalDreame = name === 'dreame' && snapshotSchema < spec.dataSchema;
     if (historicalDreame && !current) throw rejected('Install a current Dreame component before restoring historical Dreame data.');
     const importRelease = portable && !historicalDreame;
-    const buildId = (transfer || historicalDreame) && current ? current.active.buildId : snapshot.buildId;
+    // An update keeps only the active version and the one before it. An older local
+    // backup holds data without code, so its data moves to the active version.
+    const replaced = !portable && !transfer && !historicalDreame && !await exists(codeDir(name, snapshot.buildId));
+    const buildId = (transfer || historicalDreame || replaced) && current ? current.active.buildId : snapshot.buildId;
     const packageDir = importRelease ? join(directory, 'releases', name) : codeDir(name, buildId);
     const verified: ReleaseIdentity = await verifyRelease(packageDir, name);
     if (verified.buildId !== buildId) throw rejected('Release ID differs from the expected build');
-    if (transfer) {
+    if (transfer || replaced) {
       requireDataSchema(spec, snapshot);
       requireDataSchema(spec, verified);
       migrationPlan(snapshotSchema, releaseDataSchema(verified), dataMigrations.get(name));
@@ -64,7 +67,7 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
     } else {
       requireDataSchema(spec, verified, snapshot);
     }
-    plan.push({ name, current, verified, packageDir, importRelease, snapshotSchema,
+    plan.push({ name, current, verified, packageDir, importRelease, replaced, snapshotSchema,
       candidate: { buildId: verified.buildId, generation: crypto.randomUUID().replaceAll('-', '') } });
   }
 
@@ -104,8 +107,10 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
     return ready;
   }));
   const restartPending = targets.filter((_, index) => !readiness[index]);
+  const currentVersion = plan.filter(item => item.replaced).map(item => item.name);
   return { restored: targets, safetyBackupId: point?.id ?? null,
     ...(restartPending.length && { restartPending }),
+    ...(currentVersion.length && { currentVersion }),
     ...(disaster && { recoveryCopyId: preserved?.id ?? null }),
     reauthenticate: targets.filter(name => name === 'dreame' || (transfer && name === 'aircare')),
     ...(transfer && { transfer: true, stopped: targets, verifyConnections: targets }) };

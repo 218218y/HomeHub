@@ -19,10 +19,13 @@ import { lanPage } from './gateway-policy.mts';
 import { operations } from './operations.mts';
 import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
 import { backupRoot, manageBackups } from './backup-store.mts';
+import { cleanInstallation } from './install-cleanup.mts';
+import { withNativeLock } from './native-lock.mts';
 import { requireDataSchema, requireGeneration } from './data-schema.mts';
 import { createLifecycle, startupReason } from './lifecycle.mts';
 import { dreameShortcuts } from './dreame-maintenance.mjs';
 import { recoverDirectory } from './directory-replacement.mjs';
+import { sha256 } from './integrity.mjs';
 import { recoverRestore, restoreRecord } from './restore-journal.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { fault, faults, publicFault, recordFault } from './faults.mjs';
@@ -450,6 +453,53 @@ async function scheduleBackup() {
   } finally { automaticRunning = false; }
 }
 
+/** @param {ComponentId} id */
+async function selectedVersions(id) {
+  // Recovery decides between the versions that an unfinished operation names.
+  if (restoreState.report.status !== 'clear' || await restoreRecord(ids) || await readTransaction(id)) return null;
+  const current = await state(id);
+  return current && new Set([current.active.buildId, ...(current.previous ? [current.previous.buildId] : [])]);
+}
+
+let cleanupRunning = false;
+// Let an update that restarted this supervisor finish and close its windows first.
+let nextCleanup = Date.now() + 20000;
+async function scheduleCleanup() {
+  if (cleanupRunning || nextCleanup > Date.now() || coordinator.closing || coordinator.hasMaintenance) return;
+  cleanupRunning = true;
+  try {
+    const { removed } = await cleanInstallation({
+      install, components: ids, closing: () => coordinator.closing,
+      async platformSelection() {
+        const active = (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim();
+        return active === platformBuildId && !await exists(join(install, 'platform.transaction')) ? new Set([active]) : null;
+      },
+      platformLock: task => withNativeLock('--platform-lock', {
+        busy: { message: 'A HomeHub installation is in progress.', code: 'EBUSY' },
+        unavailable: { message: 'The installation lock is unavailable.', code: 'UNKNOWN' },
+      }, task).then(() => true, () => false),
+      componentSelection: selectedVersions,
+      async componentLock(id, task) {
+        const deadline = performance.now() + 10000;
+        while (!coordinator.canReconcile(id)) {
+          if (coordinator.closing || performance.now() >= deadline) return false;
+          await delay(50);
+        }
+        return coordinator.run([id], 'reconcile', task).then(() => true, () => false);
+      },
+      async engineSelection() {
+        const versions = await selectedVersions('camera');
+        return versions && new Set(await Promise.all([...versions].map(build => sha256(join(codeDir('camera', build), registry.go2rtc.entry)))));
+      },
+    });
+    if (removed) await event('system', 'install-cleanup', 'completed').catch(() => {});
+  } finally {
+    cleanupRunning = false;
+    // Another pass retries what was in use and removes what later component updates replaced.
+    nextCleanup = Date.now() + 300000;
+  }
+}
+
 /** @param {ComponentId} id @param {string} capability @param {number} [version] @param {string} [expectedBuildId] */
 async function clusterComponent(id, capability, version = 1, expectedBuildId) {
   const active = (await state(id))?.active;
@@ -665,6 +715,7 @@ while (true) {
         })).catch(() => {});
       if (!coordinator.closing && !agent.shadow && lan.status().listening) webUi.tick();
       if (restoreState.report.status === 'clear') void scheduleBackup();
+      void scheduleCleanup().catch(() => {});
       if (!coordinator.closing) void restoreState.tick();
       await checkMaintenanceJournal();
       await supervisorTick().catch(() => {});

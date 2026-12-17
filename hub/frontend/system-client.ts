@@ -210,7 +210,8 @@ export function submitOperation(route: string, id?: string, signal?: AbortSignal
 function operationFollowup(result: unknown) {
   const reauthenticate = record(result) && Array.isArray(result.reauthenticate) && result.reauthenticate.includes('dreame');
   const restart = record(result) && (result.restartPending === true || (Array.isArray(result.restartPending) && result.restartPending.length > 0));
-  return { reauthenticate, restart };
+  const currentVersion = record(result) && Array.isArray(result.currentVersion) && result.currentVersion.length > 0;
+  return { reauthenticate, restart, currentVersion };
 }
 
 export function operationNoticeKind(job: MaintenanceJob) {
@@ -225,8 +226,9 @@ export function operationResult(job: MaintenanceJob): string {
   if (job.status !== 'completed') return 'הפעולה מתבצעת…';
   if (record(job.result)) {
     if (job.action === 'backup' && validId(job.result.id)) return 'הגיבוי נשמר. מזהה גיבוי ' + job.result.id;
-    const { reauthenticate, restart } = operationFollowup(job.result);
+    const { reauthenticate, restart, currentVersion } = operationFollowup(job.result);
     return [reauthenticate ? 'השחזור הושלם.' : 'הפעולה הושלמה.',
+      currentVersion && 'גרסת הגיבוי כבר אינה מותקנת, ולכן הנתונים שוחזרו לגרסה הפעילה.',
       reauthenticate && 'יש להתחבר מחדש ל־Dreame.', restart && 'הפעלת הרכיב עדיין ממתינה.'].filter(Boolean).join(' ');
   }
   return 'הפעולה הושלמה.';

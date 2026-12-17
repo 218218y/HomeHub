@@ -300,8 +300,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await seal(folder, record);
     return { folder, buildId: record.buildId };
   };
-  const waitFor = async predicate => {
-    const limit = Date.now() + 40000;
+  const waitFor = async (predicate, timeout = 40000) => {
+    const limit = Date.now() + timeout;
     while (Date.now() < limit) {
       if (await predicate()) return;
       await delay(250);
@@ -1015,6 +1015,24 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       assert.equal(await sha256(join(install, name)), await sha256(join(confirmed, 'HomeHub-Entry.exe')));
     }
     await assert.rejects(fs.access(join(install, 'platform.transaction')), { code: 'ENOENT' });
+  });
+
+  await t.test('the updated Platform removes replaced versions and keeps rollback available', async () => {
+    await waitFor(async () => {
+      const runtimes = await fs.readdir(join(install, 'runtime'));
+      if (runtimes.length !== 1 || runtimes[0] !== (await cli('status')).platformBuildId) return false;
+      for (const name of await fs.readdir(join(install, 'releases'))) {
+        const current = await state(name).catch(() => null);
+        if (!current) continue;
+        const kept = [...new Set([current.active.buildId, ...(current.previous ? [current.previous.buildId] : [])])].sort();
+        if (JSON.stringify((await fs.readdir(join(install, 'releases', name))).sort()) !== JSON.stringify(kept)) return false;
+      }
+      return true;
+    }, 120000);
+    const { active, previous } = await state('hub');
+    for (const build of [active, previous].filter(Boolean)) {
+      assert.equal((await release(join(install, 'releases', 'hub', build.buildId), 'hub')).buildId, build.buildId);
+    }
   });
 
   await t.test('keep and restart the committed Platform when the update owner is terminated during a live trial', async () => {
