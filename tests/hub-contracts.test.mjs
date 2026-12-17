@@ -81,9 +81,10 @@ test('Hub validates operation identities and keeps terminal effects visible', as
   assert.equal(request.mock.calls[0].arguments[1].method, 'POST');
   assert.equal(request.mock.calls[0].arguments[1].headers['Idempotency-Key'], id);
   const signal = new AbortController().signal;
-  reply = { ...accepted, status: 'completed', result: { reauthenticate: ['dreame'], restartPending: ['dreame'] } };
+  reply = { ...accepted, status: 'completed', result: { reauthenticate: ['dreame'], restartPending: ['dreame'], currentVersion: ['dreame'] } };
   assert.match(operationResult(await readOperation(id, signal)), /יש להתחבר מחדש/);
   assert.match(operationResult(reply), /הפעלת הרכיב עדיין ממתינה/);
+  assert.match(operationResult(reply), /הנתונים שוחזרו לגרסה הפעילה/);
   assert.equal(request.mock.calls[1].arguments[0], '/api/v1/system/operations/' + id);
   reply = { ...reply, id: 'b'.repeat(32) };
   await assert.rejects(readOperation(id, signal), /אינה תקינה/);

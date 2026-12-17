@@ -240,7 +240,8 @@ function WithPlatformLock([scriptblock]$Action) {
     $mutex = NewHomeHubMutex 'platform-install'
     $held = $false
     try {
-        try { $held = $mutex.WaitOne(0) }
+        # The supervisor holds this lock for a moment while it retires replaced versions.
+        try { $held = $mutex.WaitOne(10000) }
         catch [Threading.AbandonedMutexException] { $held = $true }
         if (!$held) { throw 'Another HomeHub installation is in progress.' }
         & $Action

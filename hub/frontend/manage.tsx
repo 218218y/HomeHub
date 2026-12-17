@@ -18,6 +18,7 @@ const actions: Readonly<Record<string, string>> = {
   backup: 'גיבוי', rollback: 'חזרה לגרסה', restore: 'שחזור', migrate: 'העברה', activate: 'החלפת גרסה',
   preflight: 'בדיקת גרסה', watchdog: 'פיקוח', recovery: 'התאוששות מעדכון', shutdown: 'סגירה',
   shortcuts: 'שחזור קיצורי Dreame', 'backup-portable': 'גיבוי נייד', 'transfer-create': 'הכנת העברת מכשירים', 'backup-auto': 'גיבוי אוטומטי',
+  'install-cleanup': 'ניקוי גרסאות קודמות',
 };
 const outcomes: Readonly<Record<string, string>> = {
   ready: 'הושלם', completed: 'הושלם', started: 'הופעל', rolledBack: 'הגרסה שוחזרה',

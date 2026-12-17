@@ -1,8 +1,7 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { codeDir, data, exists, generation, install, optional, runtime, safeId, write } from './paths.mjs';
+import { withNativeLock } from './native-lock.mts';
 import { seal } from './integrity.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { snapshotData } from './data.mjs';
@@ -44,31 +43,17 @@ function validRecoveryCopy(record: unknown): record is RecoveryCopy {
 export const backupRoot = join(data, 'backups');
 export const backupAccount = () => ({ sid: process.env.HOMEHUB_WINDOWS_SID, computer: process.env.COMPUTERNAME });
 
-export async function manageBackups<T>(run: (tools: BackupTools) => Promise<T>): Promise<T> {
-  const lock = spawn(join(runtime, 'HomeHub-Job.exe'), ['--backup-lock'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-  lock.stdin.on('error', () => {});
-  const closed = once(lock, 'close');
-  try {
-    await Promise.race([
-      once(lock.stdout, 'data').then(([output]) => {
-        if (output.toString('ascii').trim() !== 'ready') throw new Error('Backup storage lock did not initialize.');
-      }),
-      closed.then(([code]) => {
-        throw Object.assign(new Error(code === 3 ? 'Another backup operation is in progress.' : 'Backup storage is unavailable.'),
-          { code: code === 3 ? 'EBUSY' : 'BACKUP_STORAGE_UNAVAILABLE', expose: true });
-      }),
-    ]);
-    return await run({
-      create: writeBackup,
-      preserveForRecovery,
-      prune: keep => pruneAutomatic(backupRoot, keep, () => false),
-      export: (id, destination, secret) => exportBackup(backupRoot, id, destination, [data, install], secret),
-      import: (archive, secret, transfer = false) => importBackup(archive, backupRoot, secret, undefined, transfer),
-    });
-  } finally {
-    lock.stdin.end();
-    await closed.catch(() => {});
-  }
+export function manageBackups<T>(run: (tools: BackupTools) => Promise<T>): Promise<T> {
+  return withNativeLock('--backup-lock', {
+    busy: { message: 'Another backup operation is in progress.', code: 'EBUSY' },
+    unavailable: { message: 'Backup storage is unavailable.', code: 'BACKUP_STORAGE_UNAVAILABLE' },
+  }, () => run({
+    create: writeBackup,
+    preserveForRecovery,
+    prune: keep => pruneAutomatic(backupRoot, keep, () => false),
+    export: (id, destination, secret) => exportBackup(backupRoot, id, destination, [data, install], secret),
+    import: (archive, secret, transfer = false) => importBackup(archive, backupRoot, secret, undefined, transfer),
+  }));
 }
 
 async function preserveForRecovery(backupId: string, installed: Installed[]) {

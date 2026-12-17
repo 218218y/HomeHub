@@ -17,6 +17,7 @@ internal static class JobHost
             if (args.Length == 1 && args[0] == "--ports") { PortOwners.Write(); return 0; }
             if (args.Length == 1 && args[0] == "--ports-serve") return PortOwners.Serve();
             if (args.Length == 1 && args[0] == "--backup-lock") return HoldBackupLock();
+            if (args.Length == 1 && args[0] == "--platform-lock") return HoldPlatformLock();
             if (args.Length == 3 && (args[0] == "--replace-directory" || args[0] == "--recover-directory"))
             {
                 var destination = Path.GetFullPath(args[1]);
@@ -80,11 +81,27 @@ internal static class JobHost
                         access.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
                             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
                 folder.SetAccessControl(access);
-                Console.WriteLine("ready");
-                Console.OpenStandardInput().ReadByte();
+                WaitForRelease();
                 return 0;
             }
             finally { mutex.ReleaseMutex(); }
         }
+    }
+
+    // The same lock that installation, update and repair hold for their whole run.
+    private static int HoldPlatformLock()
+    {
+        using (var mutex = Runtime.GlobalMutex("platform-install"))
+        {
+            if (!Runtime.WaitMutex(mutex, 0)) return 3;
+            try { WaitForRelease(); return 0; }
+            finally { mutex.ReleaseMutex(); }
+        }
+    }
+
+    private static void WaitForRelease()
+    {
+        Console.WriteLine("ready");
+        Console.OpenStandardInput().ReadByte();
     }
 }
