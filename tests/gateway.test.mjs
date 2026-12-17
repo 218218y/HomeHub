@@ -1504,6 +1504,67 @@ test('Tailnet configuration rejects unavailable or untrusted certificates and co
   assert.ok(!(await fs.readdir(folder)).some(name => name.startsWith('lan-before-')));
 });
 
+const tailscaleOutput = {
+  BackendState: 'Running', MagicDNSSuffix: 'tail1234.ts.net', CertDomains: ['hub.tail1234.ts.net'], CurrentTailnet: { MagicDNSEnabled: true },
+  Self: { HostName: 'hub', DNSName: 'hub.tail1234.ts.net.', TailscaleIPs: ['100.80.1.20', 'fd7a:115c:a1e0::1'], Online: true },
+  Peer: {
+    'nodekey:a': { HostName: 'Pixel', DNSName: 'pixel.tail1234.ts.net.', OS: 'android', TailscaleIPs: ['100.80.1.21'], Online: true, CurAddr: '203.0.113.5:41641', Relay: 'fra' },
+    'nodekey:b': { HostName: 'laptop', DNSName: 'laptop.tail1234.ts.net.', OS: 'windows', TailscaleIPs: ['100.80.1.22'], Online: true, CurAddr: '', Relay: 'ams' },
+    'nodekey:c': { HostName: 'laptop', DNSName: 'laptop-2.tail1234.ts.net.', OS: 'linux', TailscaleIPs: ['100.80.1.23'], Online: false },
+  },
+};
+const tailscaleAdapters = { Tailscale: [{ address: '100.80.1.20', family: 'IPv4', internal: false }], Ethernet: [{ address: '192.168.1.20', family: 'IPv4', internal: false }] };
+
+test('Tailnet setup plans only from live Tailscale facts and exact named clients', async () => {
+  const { readTailscaleStatus, planTailnet, resolvePeers, firewallScript } = await import('../scripts/tailnet-setup.mjs');
+  const status = readTailscaleStatus(structuredClone(tailscaleOutput));
+  assert.equal(status.self.name, 'hub.tail1234.ts.net');
+  assert.equal(status.self.address, '100.80.1.20');
+  const plan = planTailnet({ status, requested: ['pixel', '100.80.1.22'], interfaces: tailscaleAdapters });
+  assert.deepEqual(plan, { address: '100.80.1.20', hostname: 'hub.tail1234.ts.net', port: 38739, interfaceName: 'Tailscale', peers: ['100.80.1.21', '100.80.1.22'] });
+  // The plan must be accepted by the real gateway policy, so setup can never write a file the gateway refuses.
+  assert.ok(gatewaySettings({ enabled: true, scope: 'tailnet', address: plan.address, hostname: plan.hostname, port: plan.port, interfaceName: plan.interfaceName,
+    tlsSource: 'tailscale', subnets: plan.peers.map(peer => peer + '/32') }));
+  assert.deepEqual(planTailnet({ status, requested: ['pixel'], interfaces: tailscaleAdapters, existing: ['100.80.1.22'] }).peers, ['100.80.1.22', '100.80.1.21']);
+  assert.throws(() => resolvePeers(status, []), /at least one/);
+  assert.throws(() => resolvePeers(status, ['laptop']), /More than one/);
+  assert.throws(() => resolvePeers(status, ['phone']), /No device/);
+  assert.throws(() => resolvePeers(status, ['100.80.1.0/24']), /No device/);
+  assert.throws(() => resolvePeers(status, ['hub']), /No device/);
+  const unsafe = { ...tailscaleOutput };
+  for (const [edit, message] of [
+    [{ BackendState: 'NeedsLogin' }, /not running/], [{ CertDomains: [] }, /HTTPS certificates/], [{ Self: { ...tailscaleOutput.Self, DNSName: 'hub.ts.net.' } }, /MagicDNS name/],
+    [{ Self: { ...tailscaleOutput.Self, TailscaleIPs: ['fd7a:115c:a1e0::1'] } }, /IPv4/],
+  ]) assert.throws(() => planTailnet({ status: readTailscaleStatus({ ...unsafe, ...edit }), requested: ['pixel'], interfaces: tailscaleAdapters }), message);
+  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: { Ethernet: tailscaleAdapters.Ethernet } }), /no single adapter/);
+  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: { A: tailscaleAdapters.Tailscale, B: tailscaleAdapters.Tailscale } }), /no single adapter/);
+  assert.throws(() => readTailscaleStatus({ Self: {} }), /Unexpected output/);
+  const script = firewallScript(plan);
+  assert.match(script, /-InterfaceAlias 'Tailscale' -LocalAddress '100\.80\.1\.20' -LocalPort 38739 -RemoteAddress '100\.80\.1\.21','100\.80\.1\.22'/);
+  assert.match(script, /-EdgeTraversalPolicy Block/);
+  assert.throws(() => firewallScript({ ...plan, peers: ["100.80.1.21'; calc; '"] }), /Unsafe/);
+  assert.equal(firewallScript({ ...plan, interfaceName: "Tail'scale" }).includes("'Tail''scale'"), true);
+});
+
+test('Tailnet check reports what blocks remote use and never claims a relay or an expiring key is fine', async () => {
+  const { readTailscaleStatus, tailnetFindings } = await import('../scripts/tailnet-setup.mjs');
+  const now = Date.parse('2026-12-17T00:00:00Z');
+  const gateway = gatewaySettings({ ...tailnetConfig, address: '100.80.1.20', hostname: 'hub.tail1234.ts.net', subnets: ['100.80.1.21/32', '100.80.1.22/32', '100.80.1.99/32'] });
+  const codes = findings => findings.map(item => item.level + ':' + item.code);
+  const status = readTailscaleStatus({ ...tailscaleOutput, Self: { ...tailscaleOutput.Self, KeyExpiry: '2027-02-01T00:00:00Z' } });
+  const found = tailnetFindings({ status, interfaces: tailscaleAdapters, gateway, firewall: 'missing', certificateExpiresAt: '2027-01-01T00:00:00Z', now });
+  assert.deepEqual(codes(found).filter(code => !code.startsWith('info:')), [
+    'ok:running', 'ok:interface', 'ok:https', 'warn:key-expiry', 'ok:gateway', 'ok:peer', 'warn:peer-relay', 'warn:peer-missing', 'warn:certificate', 'warn:firewall' ]);
+  const broken = readTailscaleStatus({ ...tailscaleOutput, BackendState: 'Stopped', CertDomains: [] });
+  assert.ok(codes(tailnetFindings({ status: broken, interfaces: {}, gateway: null, now })).includes('fail:not-running'));
+  assert.ok(codes(tailnetFindings({ status: broken, interfaces: {}, gateway: null, now })).includes('fail:no-https'));
+  const expired = readTailscaleStatus({ ...tailscaleOutput, Self: { ...tailscaleOutput.Self, KeyExpiry: '2026-12-01T00:00:00Z' } });
+  assert.ok(codes(tailnetFindings({ status: expired, interfaces: tailscaleAdapters, gateway: null, now })).includes('fail:key-expiry'));
+  const moved = tailnetFindings({ status: readTailscaleStatus(tailscaleOutput), interfaces: tailscaleAdapters, gateway: gatewaySettings({ ...tailnetConfig, address: '100.80.1.30' }), now });
+  assert.ok(codes(moved).includes('fail:gateway-mismatch'));
+  assert.ok(codes(tailnetFindings({ status: readTailscaleStatus(tailscaleOutput), interfaces: tailscaleAdapters, gateway, now })).includes('fail:certificate'));
+});
+
 test('Tailnet publishes one validated certificate pair and keeps it on a failed renewal', { timeout: 30000 }, async t => {
   const folder = await testWorkspace(t, 'tailnet-certificate');
   const hostname = tailnetConfig.hostname;

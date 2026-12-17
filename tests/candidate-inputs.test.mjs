@@ -82,7 +82,7 @@ test('every tracked file that does not build the installer is excluded for a kno
   const reasons = [
     /^(?:\.github|docs|supabase|tests|cloud-web)\//,
     /^(?:\.gitignore|Dev\.cmd)$/,
-    /^(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Prepare-CloudCertificate|Setup-CloudLocal|Test-CloudLocal)\.bat$/,
+    /^(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Prepare-CloudCertificate|Setup-CloudLocal|Test-CloudLocal)\.bat$/,
     /\.md$/,
     /^apps\/[^/]+\/(?:tests|docs)\//,
     /^apps\/dreame\/(?:contract-tests|research)\//,
@@ -102,7 +102,7 @@ test('every tracked top-level entry has been classified', t => {
     'apps', 'config', 'hub', 'platform', 'scripts', 'shared', 'windows',
     'Install.cmd', 'Manage.cmd', 'Start.cmd', 'Update.cmd', 'Build-HomeHub.cmd', 'Start-AirCare.cmd']);
   const separate = new Set(['.github', '.gitignore', 'README.md', 'docs', 'supabase', 'tests', 'cloud-web', 'Dev.cmd',
-    'Build-CloudWeb.bat', 'Deploy-CloudWeb.bat', 'Configure-CloudLan.bat', 'Configure-Tailnet.bat',
+    'Build-CloudWeb.bat', 'Deploy-CloudWeb.bat', 'Configure-CloudLan.bat', 'Configure-Tailnet.bat', 'Setup-Tailnet.bat',
     'Prepare-CloudCertificate.bat', 'Setup-CloudLocal.bat', 'Test-CloudLocal.bat']);
   const unknown = [...new Set(files.split('\0').filter(Boolean).map(path => path.split('/')[0]))]
     .filter(entry => !shipped.has(entry) && !separate.has(entry));
