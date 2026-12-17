@@ -57,8 +57,8 @@ const heartbeatMs = 200;
 
 type Destination = { mapId: string; revision: string; point: Point };
 type NavigationState = 'ready' | 'navigationSending' | 'navigationAccepted' | 'navigationUnknown' | 'navigationStopping';
-export function ManualDrive({ device, csrf, path, online, lang, map, host, targetMap, canNavigate, canStopNavigation, navigate, stopNavigation, canDock, returningToDock, atDock, dock, steeringBlocked }: {
-  device: string; csrf: string; path: string; online: boolean; lang: Language; host: HTMLElement | null; steeringBlocked?: boolean;
+export function ManualDrive({ device, csrf, path, online, lang, map, host, stationHost, targetMap, canNavigate, canStopNavigation, navigate, stopNavigation, canDock, returningToDock, atDock, dock, steeringBlocked }: {
+  device: string; csrf: string; path: string; online: boolean; lang: Language; host: HTMLElement | null; stationHost: HTMLElement | null; steeringBlocked?: boolean;
   map: (options: { headerAction: ReactNode; targetSelection: DriveTarget }) => ReactNode;
   targetMap?: { id: string; revision: string }; canNavigate: boolean; canStopNavigation: boolean;
   navigate: (target: Destination) => Promise<Receipt | undefined>; stopNavigation: () => Promise<Receipt | undefined>;
@@ -395,13 +395,14 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, targe
     onPick: point => { if (!canPick || !picking || !targetMap) return; setInvalidTarget(!point); setDestination(point ? { mapId: targetMap.id, revision: targetMap.revision, point } : undefined); } };
   const navigationStatus = navBlocked ? messages[navigation === 'navigationAccepted' && !arrivalHandoff ? 'legacyArrival' : navigation] : picking ? (invalidTarget ? messages.invalidTarget : departing ? messages.departHint : messages.selectTarget) : undefined;
   return <>
-    {host && createPortal(<>
-      {!open && <div className="drive-header-actions">
+    {stationHost && !open && createPortal(
+      <div className="drive-header-actions">
         {atDock && goToAvailable && <button type="button" className="icon-button"
           aria-label={messages.depart} title={messages.departHint} disabled={!canPick} onClick={openDeparture}><LogOut size={17}/></button>}
         <button type="button" className="icon-button" aria-label={messages.dock} title={messages.dock}
           disabled={!dockEnabled} onClick={() => void sendDock()}><House size={17}/></button>
-      </div>}
+      </div>, stationHost)}
+    {host && createPortal(<>
       {(available || navBlocked) && <button type="button" ref={launcher} className="drive-launcher" disabled={!online} onClick={() => setOpen(true)}><Gamepad2 size={20} aria-hidden="true"/><span>{messages.title}</span></button>}
       {!open && (state === 'uncertain' || navBlocked) && <><p role="alert">{navBlocked ? messages.navigationUnknown : messages.uncertain}</p>{recoveryButton}</>}
       {!open && dockNotice && <p role="status">{messages[dockNotice]}</p>}

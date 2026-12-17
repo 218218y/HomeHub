@@ -119,6 +119,7 @@ export function App() {
     if (page === 'settings' && target === 'journal') focusCommandJournal(workspace);
   }, [page]);
   const [driveHost, setDriveHost] = useState<HTMLDivElement | null>(null);
+  const [stationHost, setStationHost] = useState<HTMLDivElement | null>(null);
   const [supervised, setSupervised] = useState<boolean>();
   useEffect(() => {
     if (demo || page !== 'settings' || !available || !engineVersion) return;
@@ -670,7 +671,7 @@ export function App() {
   const drivePositionFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
   const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
   const driveControl = !demo && !readOnlyAccount && deviceId && csrf && <ManualDrive key={view} device={deviceId} csrf={csrf} path={scopedPath('/drive')}
-    online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} host={driveHost}
+    online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} host={driveHost} stationHost={stationHost}
     targetMap={driveTarget} steeringBlocked={snapshot.coordinationArmed === true}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}
@@ -794,9 +795,11 @@ export function App() {
               warning={!demo && (!available && !faults.length ?
                 <div className="map-warning" role="status">{t('unavailable')}</div> :
                 <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
-              headerAction={<div className="map-header-controls">{statusControl}
-                {!demo && !readOnlyAccount && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
+              headerAction={<div className="map-header-controls">
+                {!demo && !readOnlyAccount && deviceId && csrf && <div className="drive-station-host" ref={setStationHost}/>}
+                {statusControl}
               </div>}
+              driveAction={!demo && !readOnlyAccount && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
               metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
                 <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
                 <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
@@ -1015,7 +1018,10 @@ export function App() {
             <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2>
               {!demo && <HomeShortcutSettings devices={snapshot.device ? [snapshot.device] : []} />}
-              {!demo && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
+              {!demo && !readOnlyAccount && deviceId && csrf && <div className="drive-host">
+                <div className="drive-station-host" ref={setStationHost}/>
+                <div className="drive-host" ref={setDriveHost}/>
+              </div>}
               {devices.length > 1 && <label className="device-picker">
                 <span>{t('switchRobot')}</span>
                 <select value={demo ? '' : realState.device?.id ?? ''} disabled={readOnlyAccount || authBusy || !available || !csrf}
