@@ -274,7 +274,7 @@ test('a cloud shortcut adds the private shortcut zone first and starts only on t
   const dialog = await open();
   const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(dialog.getByText('removed automatically a few minutes after the cleaning ends', { exact: false })).toContainText(zone.name);
+  await expect(dialog.getByText('once it has evidence the cleaning ended', { exact: false })).toContainText(zone.name);
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
   expect(dialogs[0]).toContain('temporary exclusion zone');
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
