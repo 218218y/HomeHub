@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chosenZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneCommand, zoneCovered, zoneHeld, zoneSupported } from '../apps/web/src/nativeShortcutZone.ts';
+import { chosenZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneCommand, zoneCovered, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported } from '../apps/web/src/nativeShortcutZone.ts';
 import { emptySnapshot } from '../packages/api-contracts/index.ts';
 
-const map = { id: '7', revision: 'rev', noGo: [], rooms: [], bounds: [-1000, -1000, 1000, 1000] };
+const map = { id: '7', revision: 'rev', noGo: [], rooms: [{ id: 1 }], bounds: [-1000, -1000, 1000, 1000] };
 const entry = (id, patch = {}) => ({ format: 2, id, name: id, mode: 'mop', sweepPasses: 1, settings: {}, baseSignature: 'sig', strategy: null,
   calibration: { revision: 'rev', roomIds: [1], tableExclusion: [100, 100, 400, 400], marginMm: 20, mopPasses: 2 }, ...patch });
 const store = () => { const values = new Map(); return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), values }; };
@@ -18,7 +18,8 @@ test('only shortcuts that still fit this map offer their zone', () => {
 test('the remembered shortcut wins, otherwise the first one, and the zone is on by default', () => {
   const zones = [entry('a'), entry('b')];
   assert.equal(chosenZone(zones, { enabled: true, plan: 'b' }).id, 'b');
-  assert.equal(chosenZone(zones, { enabled: true, plan: 'gone' }).id, 'a');
+  // A zone that was chosen and is gone is not replaced by another one.
+  assert.equal(chosenZone(zones, { enabled: true, plan: 'gone' }), undefined);
   assert.equal(chosenZone([], { enabled: true }), undefined);
   const notes = store();
   assert.deepEqual(readZonePreference('robot', notes), { enabled: true });
@@ -43,10 +44,12 @@ test('the hold is asked for only while this computer can make and release it, an
   assert.equal(zoneSupported({ ...ready, coordinationArmed: false }, true), false);
   assert.equal(zoneSupported({ ...ready, sharedRun: { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false } }, true), false);
   const run = { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held', nativeHoldControl: true, mapHeld: true };
-  assert.equal(zoneHeld({ ...ready, sharedRun: run }, true), true);
-  assert.equal(zoneHeld({ ...ready, sharedRun: run }, false), false);
+  assert.equal(zoneHeld({ ...ready, sharedRun: run }, true, 'r'), true);
+  assert.equal(zoneHeld({ ...ready, sharedRun: run }, false, 'r'), false);
+  // A hold made by another request is not the one this page asked for.
+  assert.equal(zoneHeld({ ...ready, sharedRun: run }, true, 'other'), false);
   for (const patch of [{ mapHold: 'applying' }, { nativeHoldControl: false }, { mapHeld: false }, { mapHold: 'removing' }])
-    assert.equal(zoneHeld({ ...ready, sharedRun: { ...run, ...patch } }, true), false);
+    assert.equal(zoneHeld({ ...ready, sharedRun: { ...run, ...patch } }, true, 'r'), false);
 });
 
 test('the zone request holds the map only, for one shortcut run, on the revision that was read', () => {
@@ -58,6 +61,35 @@ test('the zone request holds the map only, for one shortcut run, on the revision
 
 test('waiting for the hold gives up at its limit and answers as soon as the condition holds', async () => {
   let calls = 0;
-  assert.equal(await waitFor(() => ++calls === 3, 1000, 5), true);
-  assert.equal(await waitFor(() => false, 30, 5), false);
+  assert.equal(await waitFor(() => ++calls === 3, 1000, undefined, 5), true);
+  assert.equal(await waitFor(() => false, 30, undefined, 5), false);
+});
+
+test('a wait ends at once when its page goes away and never starts when already cancelled', async () => {
+  const flight = new AbortController();
+  const waiting = waitFor(() => false, 60_000, flight.signal, 5);
+  setTimeout(() => flight.abort(), 20);
+  assert.equal(await waiting, false);
+  let checked = false;
+  assert.equal(await waitFor(() => (checked = true), 1000, flight.signal, 5), false);
+  assert.equal(checked, false);
+});
+
+test('only a zone that was asked for and can be applied adds anything; the rest of the cases are decided by the person', () => {
+  const input = { preference: { enabled: true }, plans: [entry('a')], failed: false, map, supported: true };
+  const status = patch => zoneStatus({ ...input, ...patch }).status;
+  assert.equal(status({}), 'ready');
+  assert.equal(status({ preference: { enabled: false } }), 'off');
+  assert.equal(status({ plans: undefined }), 'loading');
+  assert.equal(status({ failed: true }), 'error');
+  assert.equal(status({ plans: [] }), 'none');
+  assert.equal(status({ preference: { enabled: true, plan: 'gone' } }), 'missing');
+  assert.equal(status({ supported: false }), 'unavailable');
+  assert.equal(status({ map: { ...map, noGo: [[80, 80, 420, 420]] }, supported: false }), 'covered');
+  // A zone that names a room the map no longer has is not offered.
+  assert.equal(status({ plans: [entry('a', { calibration: { ...entry('x').calibration, roomIds: [9] } })], map: { ...map, rooms: [{ id: 1 }] } }), 'none');
+  // Switching the zone off wins over an unreadable list: the person decided already.
+  assert.equal(status({ preference: { enabled: false }, failed: true }), 'off');
+  for (const kind of ['loading', 'error', 'missing', 'unavailable']) assert.equal(zoneNeedsDecision(kind), true, kind);
+  for (const kind of ['off', 'none', 'covered', 'ready']) assert.equal(zoneNeedsDecision(kind), false, kind);
 });
