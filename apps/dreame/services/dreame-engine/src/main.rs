@@ -98,6 +98,7 @@ struct StartupTimings {
 }
 
 struct Live {
+    shortcut_hold: Option<(Uuid, exclusion_run::ShortcutHold)>,
     epoch: u64,
     snapshot: Value,
     geometry: HashMap<i64, Value>,
@@ -135,6 +136,7 @@ impl Bridge {
             view_active: AtomicBool::new(true),
             device_gates: Default::default(),
             live: RwLock::new(Live {
+                shortcut_hold: None,
                 epoch: 0,
                 snapshot,
                 geometry: HashMap::new(),
@@ -254,6 +256,7 @@ impl Bridge {
         live.robot = None;
         live.telemetry = Default::default();
         self.publish.send_replace(Arc::new(snapshot.to_string()));
+        live.shortcut_hold = None;
         live.snapshot = snapshot;
         live.epoch
     }

@@ -37,9 +37,10 @@ test('a permanent no-go that holds the whole zone and its margin means nothing i
 });
 
 test('the hold is asked for only while this computer can make and release it, and trusted only when verified', () => {
-  const ready = { ...emptySnapshot, coordinationArmed: true, mapHoldReady: true, mapHoldRelease: true };
+  const ready = { ...emptySnapshot, coordinationArmed: true, mapHoldReady: true, mapHoldRelease: true, shortcutProtocol: 2 };
   assert.equal(zoneSupported(ready, true), true);
   assert.equal(zoneSupported(ready, false), false);
+  assert.equal(zoneSupported({ ...ready, shortcutProtocol: undefined }, true), false);
   assert.equal(zoneSupported({ ...ready, mapHoldRelease: undefined }, true), false);
   assert.equal(zoneSupported({ ...ready, coordinationArmed: false }, true), false);
   assert.equal(zoneSupported({ ...ready, sharedRun: { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false } }, true), false);

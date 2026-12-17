@@ -635,6 +635,8 @@ pub(crate) struct MapHoldPlan {
     // A hold made for a native shortcut ends with that cleaning.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) release: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) native: Option<ShortcutIntent>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -744,6 +746,14 @@ impl ExecutionPlan {
     ) -> anyhow::Result<Recovery> {
         match self {
             Self::MapHold(plan) => {
+                anyhow::ensure!(
+                    !plan.release
+                        || plan
+                            .native
+                            .as_ref()
+                            .is_some_and(|intent| intent.expires > timestamp()),
+                    "missing or expired shortcut consent"
+                );
                 let mut record = prepare_record(robot, floor, &plan.shortcut, None).await?;
                 anyhow::ensure!(
                     record.added.is_some(),

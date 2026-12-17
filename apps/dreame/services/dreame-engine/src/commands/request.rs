@@ -2,6 +2,15 @@ use crate::{device_settings::DeviceSetting, maps, schedules};
 use serde::Deserialize;
 use std::time::Duration;
 
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeSelection {
+    pub request: uuid::Uuid,
+    pub shortcut_id: u32,
+    pub stages: usize,
+    pub revision: String,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(
     tag = "kind",
@@ -31,6 +40,8 @@ pub enum Request {
         // ends with that cleaning instead of waiting for a person.
         #[serde(default)]
         release_after_cleaning: bool,
+        #[serde(default)]
+        native: Option<NativeSelection>,
     },
     CoordinatedPause {
         run: uuid::Uuid,
@@ -59,6 +70,9 @@ pub enum Request {
         revision: String,
         map_id: i64_string::Id,
         map_revision: String,
+        #[serde(default)]
+        hold_run: Option<uuid::Uuid>,
+        stages: Option<usize>,
     },
     Rooms {
         map_id: i64_string::Id,

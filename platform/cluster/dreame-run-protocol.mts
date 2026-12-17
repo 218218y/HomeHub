@@ -11,7 +11,7 @@ import { dreameEnvelope, dreamePassPreset, dreameShortcut } from './dreame-sync.
 import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
-  operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'prepare_regular_plan' | 'prepare_hold' | 'confirm_hold' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
+  operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'prepare_regular_plan' | 'prepare_hold' | 'prepare_shortcut_hold' | 'shortcut_capability' | 'confirm_hold' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
     'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
   executor?: string;
   event?: string;
@@ -25,7 +25,8 @@ type RegularPlan = Record<string, unknown> & { format: 1 | 3; id: string; sweepP
   mode: 'both' | 'sweepThenMop' | 'sweep' | 'mop'; target: { scope: 'all' | 'rooms' | 'zone' } };
 type ExclusionPlan = ReturnType<typeof dreameShortcut> & { format: 2; id: string };
 // `release` marks a hold made for one native shortcut run: it ends with that cleaning.
-type MapHoldPlan = { format: 4; shortcut: ExclusionPlan; release?: true };
+export type ShortcutIntent = { request: string; engine: string; shortcutId: number; stages: number; revision: string; baseRevision: string; expires: number };
+type MapHoldPlan = { format: 4; shortcut: ExclusionPlan; release?: true; native?: ShortcutIntent };
 export type Plan = { plan: ExclusionPlan | RegularPlan | MapHoldPlan; deviceProof: string };
 export type Envelope = ReturnType<typeof dreameEnvelope>;
 export type Snapshot = { snapshot: Record<string, unknown>; digest: string };
@@ -48,10 +49,23 @@ export const proof = (value: unknown): value is string => typeof value === 'stri
 
 export function mapHoldPlan(input: unknown): MapHoldPlan {
   const release = Object.hasOwn(jsonObject(input), 'release');
-  const { format, shortcut, release: flag } = document(input, release ? ['format', 'shortcut', 'release'] : ['format', 'shortcut']);
+  const fields = ['format', 'shortcut', ...(release ? ['release'] : [])];
+  if (release && Object.hasOwn(jsonObject(input), 'native')) fields.push('native');
+  const { format, shortcut, release: flag, native } = document(input, fields);
+  let intent: ShortcutIntent | undefined;
+  if (fields.includes('native')) {
+    const { request, engine, shortcutId, stages, revision, baseRevision, expires } = document(native,
+      ['request', 'engine', 'shortcutId', 'stages', 'revision', 'baseRevision', 'expires']);
+    if (!isUuid(request) || !isUuid(engine) || !proof(revision) || typeof baseRevision !== 'string' ||
+        !baseRevision || baseRevision.length > 256 || typeof expires !== 'number' || !Number.isSafeInteger(expires) ||
+        typeof stages !== 'number' || !Number.isInteger(stages) || stages < 1 || stages > 6 ||
+        typeof shortcutId !== 'number' || !Number.isInteger(shortcutId) || shortcutId < 26 || shortcutId > 128)
+      throw new Error('Invalid held shortcut intent');
+    intent = { request, engine, shortcutId, stages, revision, baseRevision, expires };
+  }
   const saved = jsonObject(shortcut);
   if (format !== 4 || saved.format !== 2 || !isUuid(saved.id) || release && flag !== true) throw new Error('Invalid Dreame map hold plan');
-  return { format, shortcut: { ...dreameShortcut(saved, saved.id), format: 2, id: saved.id }, ...(release ? { release: true as const } : {}) };
+  return { format, shortcut: { ...dreameShortcut(saved, saved.id), format: 2, id: saved.id }, ...(release ? { release: true as const } : {}), ...(intent ? { native: intent } : {}) };
 }
 
 export function plan(input: unknown): Plan {
@@ -152,7 +166,7 @@ export function decodeLedger(input: unknown) {
     cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified,
     controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent,
     stageObservationProtocol, stageWitness, stopUnconfirmed,
-    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, nativeHoldControl, ...legacy } = jsonObject(input);
+    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, nativeHoldControl, shortcutRequest, shortcutAdmitted, shortcutHeld, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -163,6 +177,14 @@ export function decodeLedger(input: unknown) {
       (controlPaused !== undefined && typeof controlPaused !== 'boolean') ||
       (boundarySuccessor != null && !isUuid(boundarySuccessor)) ||
       typeof serverNow !== 'string' || !Number.isFinite(Date.parse(serverNow))) throw new Error('Invalid Dreame history ledger');
+  const time = (stamp: unknown) => {
+    if (stamp === null) return null;
+    if (typeof stamp !== 'string' || !(Date.parse(stamp) > 0)) throw new Error('Invalid shortcut time');
+    return Date.parse(stamp);
+  };
+  if (shortcutRequest !== undefined && (!isUuid(shortcutRequest) || mapHold !== true))
+    throw new Error('Invalid shortcut run');
+  const shortcut = isUuid(shortcutRequest) ? { request: shortcutRequest, admitted: time(shortcutAdmitted), held: time(shortcutHeld) } : null;
   const controlIntent = intent == null ? null : jsonObject(intent);
   if (controlIntent && (!Number.isSafeInteger(controlIntent.revision) || Number(controlIntent.revision) < 1 ||
       !['pause', 'resume'].includes(String(controlIntent.action)) ||
@@ -180,7 +202,7 @@ export function decodeLedger(input: unknown) {
     stationProgressProtocol: stationProgressProtocol === 1, stationCleaningEnd: stationCleaningEnd ?? null,
     stationVerified: stationVerified === true,
     mapHoldProtocol: mapHoldProtocol === 1, mapHold: mapHold === true, mapHeld: mapHeld === true,
-    nativeHoldControl: nativeHoldControl === true,
+    nativeHoldControl: nativeHoldControl === true, shortcut,
     stopUnconfirmed: stopUnconfirmed === true,
     stageWitness: stageWitness == null ? null : dreameEnvelope(stageWitness),
     cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,

@@ -221,6 +221,7 @@ export class DreameHistoryWorker {
     const payload = jsonObject(draft);
     const parsed = payload.format === 4 ? mapHoldPlan(payload) : payload.format === 2 && isUuid(payload.id) ? dreameShortcut(payload, payload.id) :
       dreamePassPreset(payload, request, true);
+    if (parsed.format === 4 && parsed.release && !parsed.native) return null;
     return this.#operatorCommand(async () => {
       const prior = await this.#rpc(context, { operation: 'read', runId: request });
       if (prior) {
@@ -262,9 +263,15 @@ export class DreameHistoryWorker {
     // Keep the same server request ID and ciphertext after a lost response.
     // A read also resolves completed runs that no longer have the active slot.
     const prior = await this.#rpc(context, { operation: 'read', runId: entry.id });
-    const operation = entry.mapHold ? 'prepare_hold' : entry.extended ? 'prepare_regular_plan' : entry.regular ? 'prepare_regular_rooms' : 'prepare';
+    const plan = entry.mapHold ? context.access.open(entry.id, entry.checkpoint).plan : undefined;
+    const intent = plan?.format === 4 ? plan.native : undefined;
+    if (!prior && plan?.format === 4 && plan.release && (!intent || intent.expires <= Date.now())) {
+      await this.#saveQueue(null, this.#last);
+      throw Object.assign(Error('Expired shortcut consent'), { status: 409 });
+    }
+    const operation = intent ? 'prepare_shortcut_hold' : entry.mapHold ? 'prepare_hold' : entry.extended ? 'prepare_regular_plan' : entry.regular ? 'prepare_regular_rooms' : 'prepare';
     const result = prior ?? await this.#rpc(context, { operation, runId: entry.id,
-      executor: entry.executor, total: entry.total, checkpoint: entry.checkpoint });
+      executor: entry.executor, total: entry.total, checkpoint: entry.checkpoint, ...(intent ? { permit: intent.request } : {}) });
     if (!result || result.runId !== entry.id || result.preferred !== entry.executor ||
         result.total !== entry.total || !isDeepStrictEqual(result.checkpoint, entry.checkpoint)) {
       throw new Error('Dreame submission has not been confirmed');
@@ -457,7 +464,8 @@ export class DreameHistoryWorker {
     const canExecuteExtended = status.regularPlans === true && await this.#ledger.supportsExtendedPlans(context);
     const mapHold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2 &&
       (await this.#ledger.mapHoldAvailability(context)).supported;
-    const event = mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
+    const guarded = mapHold && status.shortcutProtocol === 2 && (await this.#ledger.shortcutCapability(context)).supported;
+    const event = guarded ? 'shortcut-v2' : mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
       status.regularRooms === true ? 'regular-rooms-v1' : undefined;
     await this.#rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
     this.#health = { engine, until: performance.now() + 6500, stageIntent: status.stageIntentProtocol === 1, mapHold };
@@ -598,14 +606,27 @@ export class DreameHistoryWorker {
     }
   }
 
+  #shortcutGuard(run: Run, selected: Plan) {
+    const saved = selected.plan;
+    if (saved.format !== 4 || !saved.release || !saved.native || !run.shortcut ||
+        saved.native.request !== run.shortcut.request) return null;
+    return { ...run.shortcut, stages: saved.native.stages };
+  }
+
   async #cleanup(context: Context, run: Run, selected: Plan) {
     if (!run.recovery || this.#closed || await context.bridge.identity(run.runId) !== selected.deviceProof) return;
     const event = run.state === 'cancel_review' ? undefined : run.observedEnd ?? undefined;
     if (run.state !== 'cancel_review' && (!event || !await context.bridge.verify(run.runId, event))) return;
     const snapshot = context.access.openRecovery(run.runId, run.stage, run.recovery);
     if ((snapshot.snapshot.mapOnly === true) !== run.mapHold) throw new Error('Dreame cleanup snapshot changed');
+    const guarded = selected.plan.format === 4 && selected.plan.release;
+    const guard = this.#shortcutGuard(run, selected);
+    if (guarded && !guard) {
+      this.#state = 'reviewShortcutEvidence';
+      return;
+    }
     const move = dreameRunFence(run);
-    const output = event ? { event } : {};
+    const output = guarded ? { event: 'shortcut-cleanup-v2' } : event ? { event } : {};
     const started = performance.now();
     const permitted = await this.#rpc(context, { ...move, ...output, operation: 'cleanup' }).catch(error => {
       if (typeof error === 'object' && error !== null && 'status' in error && error.status === 400) return null;
@@ -617,10 +638,10 @@ export class DreameHistoryWorker {
     const budget = Math.floor(Date.parse(permitted.cleanupUntil) - Date.parse(permitted.serverNow) -
       (performance.now() - started) - 500);
     if (budget < 1500 || budget > 9000) return;
-    const result = jsonObject(await context.bridge.cleanup(snapshot.snapshot, permitted.cleanupPermit, Date.now() + budget));
+    const result = jsonObject(await context.bridge.cleanup(snapshot.snapshot, permitted.cleanupPermit, Date.now() + budget, guard));
     if (result.state !== 'restored') {
       const reason = new Map([
-        ['settingsPending', 'customizationRecoveryPending'], ['conflict', 'reviewMapConflict'],
+        ['shortcutPending', 'reviewShortcutEvidence'], ['settingsPending', 'customizationRecoveryPending'], ['conflict', 'reviewMapConflict'],
         ['permitExpired', 'cleanupPermitExpired'], ['idleUnconfirmed', 'cleanupIdleUnconfirmed'],
         ['mapReadPending', 'cleanupMapReadPending'], ['writeUnconfirmed', 'cleanupWriteUnconfirmed'],
       ]);
@@ -639,7 +660,9 @@ export class DreameHistoryWorker {
     const ready = regularPlansAvailable &&
       await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid, () => false);
     const hold = await this.#ledger.mapHoldAvailability(context);
-    if (!this.#closed && !this.#roleChange) await context.bridge.project(run, regularPlansAvailable, ready, hold.executor !== null);
+    const shortcutReady = hold.executor !== null && (await this.#ledger.shortcutCapability(context)).ready === hold.executor;
+    const guard = run?.shortcut ? this.#shortcutGuard(run, context.access.open(run.runId, run.checkpoint)) : null;
+    if (!this.#closed && !this.#roleChange) await context.bridge.project(run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard);
   }
 
   async #read(context: Context) {

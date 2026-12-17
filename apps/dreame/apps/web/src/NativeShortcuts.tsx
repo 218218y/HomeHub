@@ -19,7 +19,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   device: string; map?: MapData; csrf?: string; canStart: boolean; canStop: boolean;
   // The robot can take a start while the shortcut's own temporary zone is held.
   canStartHeld: boolean; snapshot: Snapshot; coordinationFresh: boolean;
-  run: (command: Command) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
+  run: (command: Command, held?: { request: string; refused: () => void }) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
 }) {
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<number>();
@@ -44,11 +44,15 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   const [preference, setPreference] = useState<ZonePreference>(() => readZonePreference(device));
   // What a flow that waits for the hold to appear must see: the newest props and reads.
   const latest = useRef<{ snapshot: Snapshot; coordinationFresh: boolean; canStartHeld: boolean; map?: MapData;
-    catalogue?: NativeShortcutList; details?: NativeShortcutDetail; loading: boolean; problem?: TextKey }>(
-    { snapshot, coordinationFresh, canStartHeld, loading: false });
+    run: typeof run; catalogue?: NativeShortcutList; details?: NativeShortcutDetail; loading: boolean; problem?: TextKey }>(
+    { snapshot, coordinationFresh, canStartHeld, run, loading: false });
 
   useEffect(() => () => { activeRead.current?.abort(); }, [endpoint]);
-  useEffect(() => () => startFlight.current?.abort(), []);
+  useEffect(() => {
+    const cancel = () => startFlight.current?.abort();
+    window.addEventListener('pagehide', cancel);
+    return () => { cancel(); window.removeEventListener('pagehide', cancel); };
+  }, [device, snapshot.runtimeGeneration]);
 
   useEffect(() => {
     // Plans of another map or an earlier read are never shown while a new read is under way.
@@ -99,6 +103,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     if (!open) return;
     const visibility = () => {
       if (document.hidden) {
+        startFlight.current?.abort();
         activeRead.current?.abort();
         activeRead.current = undefined;
         setLoading(true);
@@ -112,7 +117,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
 
   const details = selected?.shortcut.id === selection ? selected : undefined;
   const mapMatches = Boolean(map?.revision && map.id === details?.mapId);
-  latest.current = { snapshot, coordinationFresh, canStartHeld, map, catalogue, details, loading, problem };
+  latest.current = { snapshot, coordinationFresh, canStartHeld, run, map, catalogue, details, loading, problem };
   const { status: zoneNow, zones, zone } = zoneStatus({ preference, plans, failed: plansFailed, map, supported: zoneSupported(snapshot, coordinationFresh) });
   const changePreference = (next: ZonePreference) => { setPreference(next); writeZonePreference(device, next); };
   const command = nativeShortcutStartCommand(catalogue, details, selection, map);
@@ -170,51 +175,42 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   const startReceipt = (result: Receipt | undefined): TextKey => result?.status === 'verified' ? 'nativeStartObserved'
     : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain';
 
-  /**
-   * Adds the shortcut's temporary zone to the map, starts the cloud shortcut on the changed
-   * map, and leaves the removal to the engine: it asks for it once the cleaning has ended,
-   * so closing this page or losing the connection does not leave the map changed.
-   * Nothing physical is sent until the zone, made by this very request, is confirmed on the
-   * map and the shortcut has been read again against the new map revision. Whatever this
-   * page asks about the hold afterwards names that run, never the newest hold it sees.
-   */
+  // The page owns only live consent. The sealed run owns the start identity and
+  // recovery. No outcome here, including an exception, authorizes map removal.
   async function startUnderZone(entry: SavedLivingKitchen, id: number, flight: AbortSignal): Promise<TextKey> {
     const before = latest.current.map;
     const apply = before && zoneCommand(before, entry);
-    if (!before || !apply) return 'nativeZoneNotApplied';
+    const approved = latest.current.details;
+    const stages = approved?.tasks?.length;
+    if (!before || !apply || !approved || approved.shortcut.id !== id || !stages) return 'nativeZoneNotApplied';
+    const request = crypto.randomUUID();
+    const deadline = performance.now() + 150_000;
+    const valid = () => !flight.aborted && !document.hidden && performance.now() < deadline;
     setReceipt('nativeZoneApplying');
-    const applied = await run(apply);
-    // The id of the request is the id of the run it creates.
-    if (applied?.status !== 'submitted') return 'nativeZoneNotApplied';
+    const applied = await run({ ...apply, native: { request, shortcutId: id, revision: approved.revision, stages } });
+    if (applied?.status !== 'submitted') return 'nativeZoneNotConfirmed';
     const hold = applied.id;
     const ours = () => {
       const current = latest.current;
-      return current.map?.id === before.id && zoneHeld(current.snapshot, current.coordinationFresh, hold);
+      return valid() && current.map?.id === before.id && !!current.map.revision && current.map.revision !== before.revision &&
+        zoneHeld(current.snapshot, current.coordinationFresh, hold);
     };
-    const held = await waitFor(() => ours() && !!latest.current.map?.revision && latest.current.map.revision !== before.revision, 120_000, flight);
-    // Without this page nothing more is sent; the engine releases a hold nobody started a cleaning under.
-    if (flight.aborted) return 'nativeZoneCancelled';
-    if (!held) return 'nativeZoneNotConfirmed';
-    // Removal asks for the original map back as soon as the robot is idle. It never touches a
-    // map under a robot that is cleaning, so asking is safe even when it is not known whether
-    // the start went through. It is asked only for the hold this page made.
-    const withdraw = async (reason: TextKey): Promise<TextKey> => {
-      if (latest.current.snapshot.sharedRun?.id === hold && !flight.aborted) await run({ kind: 'removeMapHold', run: hold });
-      return reason;
-    };
-    if (document.hidden) return withdraw('nativeZoneCancelled');
+    if (!await waitFor(ours, 120_000, flight)) return flight.aborted ? 'nativeZoneCancelled' : 'nativeZoneNotConfirmed';
     const read = await refresh(id);
-    const ready = read && await waitFor(() => {
+    const finalStart = () => {
       const current = latest.current;
-      return !current.loading && !current.problem && current.canStartHeld && ours() &&
-        !!nativeShortcutStartCommand(current.catalogue, current.details, id, current.map);
-    }, 20_000, flight);
-    if (flight.aborted) return 'nativeZoneCancelled';
-    const current = latest.current;
-    const start = ready && !document.hidden && ours() ? nativeShortcutStartCommand(current.catalogue, current.details, id, current.map) : undefined;
-    if (!start) return withdraw('nativeZoneCancelled');
-    const result = await run(start);
-    return result?.status === 'verified' || result?.status === 'accepted' ? startReceipt(result) : withdraw('nativeZoneStartUnconfirmed');
+      if (!ours() || current.loading || current.problem || !current.canStartHeld || current.details?.revision !== approved.revision) return;
+      return nativeShortcutStartCommand(current.catalogue, current.details, id, current.map);
+    };
+    const ready = read && await waitFor(() => !!finalStart(), 20_000, flight);
+    const start = ready && finalStart();
+    if (!start) return 'nativeZoneCancelled';
+    let refused = false;
+    try {
+      const result = await latest.current.run({ ...start, holdRun: hold, stages }, { request, refused: () => { refused = true; } });
+      if (refused) return 'nativeZoneRefused';
+      return result?.status === 'verified' || result?.status === 'accepted' ? startReceipt(result) : 'nativeZoneStartUnconfirmed';
+    } catch { return 'nativeZoneStartUnconfirmed'; }
   }
 
   async function runShortcut(action: 'start' | 'stop') {

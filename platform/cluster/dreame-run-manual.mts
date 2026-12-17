@@ -48,10 +48,10 @@ export class ManualAdmission {
       await context.bridge.decideManual(request, null, outcome);
       return;
     }
-    if (action === 'coordinatedPause' || action === 'coordinatedResume' || action === 'coordinatedStop' || action === 'removeMapHold') {
+    if (action === 'coordinatedPause' || action === 'coordinatedResume' || action === 'coordinatedStop' || action === 'removeMapHold' || action === 'finishMapHold') {
       if (!isUuid(run)) return;
       const desired = action === 'coordinatedPause' ? 'pause' : action === 'coordinatedResume' ? 'resume' :
-        action === 'removeMapHold' ? 'remove_hold' : 'stop';
+        action === 'removeMapHold' || action === 'finishMapHold' ? 'remove_hold' : 'stop';
       const state = await context.api.dreameControlIntent(device, run, 'enqueue', request, desired);
       await context.bridge.decideManual(request, null, state === 'verified' || state === 'accepted' || state === 'runChanged' ? state : null);
       return;
@@ -121,7 +121,7 @@ export class ManualAdmission {
         await context.bridge.decideManual(request, null, null, { reason: 'requestExpired' });
         return true;
       }
-      let hold: { snapshot: Record<string, unknown>; deviceProof: string; release?: true } | undefined;
+      let hold: { snapshot: Record<string, unknown>; deviceProof: string; release?: true; native?: import('./dreame-run-protocol.mts').ShortcutIntent } | undefined;
       if (row.hold != null) {
         const { run, recovery, checkpoint } = jsonObject(row.hold);
         if (!isUuid(run)) throw new Error('Invalid Dreame map hold');
@@ -130,7 +130,7 @@ export class ManualAdmission {
         if (plan.plan.format !== 4 || proof.snapshot.mapOnly !== true || proof.snapshot.plan !== plan.plan.shortcut.id)
           throw new Error('Dreame map hold proof changed');
         // Sent only when true, so an engine that predates it still understands the proof.
-        hold = { snapshot: proof.snapshot, deviceProof: plan.deviceProof, ...(plan.plan.release === true ? { release: true } : {}) };
+        hold = { snapshot: proof.snapshot, deviceProof: plan.deviceProof, ...(plan.plan.release === true ? { release: true } : {}), ...(plan.plan.native ? { native: plan.plan.native } : {}) };
       }
       // A lost engine reply is uncertain. Do not release the cloud permit
       // unless the engine explicitly rejected delivery.

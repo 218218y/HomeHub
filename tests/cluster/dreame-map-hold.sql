@@ -140,6 +140,55 @@ begin
         'a previously admitted cleanup is not interrupted by a late control');
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',4,7,null,null,null,cleanup,null,successor_engine::text,null);
     perform test.check(v->>'state'='cancelled','verified map restoration releases the slot');
+    -- A v2 hold retains its one-shot admission even if a manual permit is released
+    -- before a delayed native start becomes visible on the robot.
+    hold := gen_random_uuid();
+    shortcut_request := gen_random_uuid();
+    v := public.homehub_dreame_history_run_v2(h,1,device,null,'shortcut_capability',null,null,null,null,null,null,null,null,null);
+    perform test.check(v->>'executor' is null, 'v1 map holders cannot advertise the combined action');
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,
+        'shortcut-v2',successor_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,null,'shortcut_capability',null,null,null,null,null,null,null,null,null);
+    perform test.check(v->>'executor'=successor::text, 'negotiated executor for the combined action');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_shortcut_hold',null,null,1,envelope,
+        successor,shortcut_request,null,null,null);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',1,1,null,null,null,null,null,successor_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'begin',2,2,null,null,null,null,null,successor_engine::text,null);
+    attempt := (v->>'permit')::uuid;
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'checkpoint',2,3,
+        null,null,null,attempt,null,successor_engine::text,envelope);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',2,3,
+        null,null,null,attempt,null,successor_engine::text,null);
+    perform test.check(v->>'mapHeld'='true','new shortcut hold is confirmed');
+    perform test.actor(original_user::text);
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut')->>'reason'='mapHoldConflict',
+        'a different controller cannot inherit start consent');
+    perform test.actor(successor_user::text);
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'startNativeShortcut')->>'reason'='mapHoldConflict',
+        'another tab cannot substitute a start');
+    v := public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut');
+    perform test.check(v->'hold'->>'run'=hold::text,'the intended request can dispatch once');
+    perform test.check(public.homehub_dreame_finish_manual_control(h,1,device,shortcut_request),'manual permit ends');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut')->>'reason'='mapHoldConflict',
+        'no replay even after a lost response');
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v1',null,null);
+    perform test.check(v->>'shortcutRequest'=shortcut_request::text and v->>'shortcutAdmitted' is not null,
+        'a successor receives durable uncertainty');
+    perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,gen_random_uuid(),'enqueue','remove_hold')='"accepted"'::jsonb,
+        'the legacy removal intent alone cannot write');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',2,5,null,null,null,null,null,successor_engine::text,null);
+    reset role;
+    update homehub_private.dreame_lan_runs set map_motion_until=clock_timestamp()-interval '1 second' where run_id=hold;
+    update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',3,6,null,null,null,null,null,successor_engine::text,null)
+        is null,'legacy cleanup is refused after the motion window');
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',3,6,null,null,null,null,'shortcut-cleanup-v2',successor_engine::text,null);
+    cleanup := (v->>'cleanupPermit')::uuid;
+    perform test.check(cleanup is not null,'a current guarded executor can request a short cleanup permit');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',3,6,null,null,null,cleanup,null,successor_engine::text,null);
+    perform test.check(not has_function_privilege('authenticated',
+      'homehub_private.dreame_admit_manual_040_base(uuid,integer,uuid,uuid,text)','execute'),'no bypass of one-shot admission');
     perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is not null,
         'a restored map allows ordinary controls again');
     perform test.check(not has_function_privilege('anon','public.homehub_dreame_map_hold_executor(uuid,integer,uuid)','execute'),

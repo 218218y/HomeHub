@@ -67,7 +67,7 @@ pub(crate) async fn readiness(
     Ok(Json(
         json!({"ready": ready, "reason": reason, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "stopDispatch": if stop_dispatch { Some(2) } else { None },
-        "stageIntentProtocol": 1, "mapHoldProtocol": 1,
+        "stageIntentProtocol": 1, "mapHoldProtocol": 1, "shortcutProtocol": 2,
         "engine": Uuid::new_v5(&app.dreame_boot, &live.epoch.to_be_bytes())}),
     ))
 }
@@ -362,6 +362,9 @@ pub(crate) struct RunProjection {
     #[serde(default)]
     map_hold_ready: bool,
     #[serde(default)]
+    shortcut_ready: bool,
+    shortcut: Option<ShortcutHold>,
+    #[serde(default)]
     unavailable: bool,
 }
 
@@ -375,6 +378,8 @@ pub(crate) async fn project_run(
         regular_plans_available,
         regular_plans_ready,
         map_hold_ready,
+        shortcut_ready,
+        shortcut,
         unavailable,
     } = view;
     if !coordination_bound(&app.data_dir, device)
@@ -409,6 +414,10 @@ pub(crate) async fn project_run(
             Err(StatusCode::CONFLICT)
         };
     }
+    let held = run
+        .as_ref()
+        .zip(shortcut)
+        .map(|(run, guard)| (run.id, guard));
     let snapshot = json!(run);
     let updated_at = timestamp();
     let epoch = {
@@ -421,6 +430,8 @@ pub(crate) async fn project_run(
             && live.snapshot["coordinationUnknown"] != true
             && live.snapshot["coordinatedPlansReady"] == regular_plans_ready
             && live.snapshot["mapHoldReady"] == map_hold_ready
+            && live.shortcut_hold == held
+            && live.snapshot["mapHoldRelease"] == shortcut_ready
             && live.snapshot["coordinationUpdatedAt"]
                 .as_u64()
                 .is_some_and(|previous| updated_at >= previous && updated_at - previous < 5_000)
@@ -434,8 +445,10 @@ pub(crate) async fn project_run(
         live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
         live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
         live.snapshot["mapHoldReady"] = json!(map_hold_ready);
-        // This build can make and release a hold for a native shortcut run.
-        live.snapshot["mapHoldRelease"] = json!(true);
+        live.shortcut_hold = held;
+        live.snapshot["shortcutReview"] = json!(held.is_some());
+        live.snapshot["mapHoldRelease"] = json!(shortcut_ready);
+        live.snapshot["shortcutProtocol"] = json!(if shortcut_ready { 2 } else { 0 });
         live.snapshot["coordinationUnknown"] = json!(false);
         live.snapshot["coordinationUpdatedAt"] = json!(updated_at);
     }) {

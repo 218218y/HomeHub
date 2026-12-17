@@ -128,8 +128,19 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             overrides,
             map_only,
             release_after_cleaning,
+            native,
         } => {
-            if *release_after_cleaning && !*map_only {
+            if *release_after_cleaning != native.is_some()
+                || native.as_ref().is_some_and(|n| {
+                    !*map_only
+                        || !(1..=6).contains(&n.stages)
+                        || n.request.is_nil()
+                        || n.request == input.id
+                        || !(26..=128).contains(&n.shortcut_id)
+                        || n.revision.len() != 64
+                        || !n.revision.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            {
                 return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
             }
             let mut document = json!({"floor": floor.0.to_string(), "revision": revision, "shortcut": shortcut, "overrides": overrides});
@@ -138,6 +149,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             }
             if *release_after_cleaning {
                 document["releaseAfterCleaning"] = json!(true);
+                document["native"] = json!(native);
             }
             Some((floor.0, document))
         }
@@ -182,7 +194,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                 shortcut,
                 overrides,
                 map_only,
-                release_after_cleaning,
+                native,
                 ..
             } => {
                 let plan = crate::exclusion_run::coordinated_shortcut(
@@ -195,8 +207,15 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                 )?;
                 let plan = if *map_only {
                     let mut hold = json!({"format":4,"shortcut":plan});
-                    if *release_after_cleaning {
+                    if let Some(selection) = native {
+                        if app.live.read().unwrap().snapshot["shortcutProtocol"] != 2 {
+                            return Err(IssueError(StatusCode::CONFLICT, Some("mapHoldConflict")));
+                        }
                         hold["release"] = json!(true);
+                        hold["native"] = json!(selection);
+                        hold["native"]["engine"] = json!(app.runtime_generation(request_epoch));
+                        hold["native"]["baseRevision"] = json!(revision);
+                        hold["native"]["expires"] = json!(input.issued_at.saturating_add(150_000));
                     }
                     hold
                 } else {
@@ -721,7 +740,34 @@ async fn execute_with_permit(
             live.epoch,
         )
     };
-    if let Some(hold) = permit.and_then(|permit| permit.hold.as_ref()) {
+    let authority = permit.and_then(|permit| permit.hold.as_ref());
+    if let commands::Request::StartNativeShortcut {
+        hold_run,
+        shortcut_id,
+        revision,
+        map_revision,
+        stages,
+        ..
+    } = &input.command
+    {
+        // Never downgrade a held command to a plain start when the hold disappeared.
+        if hold_run.is_some() || authority.is_some() {
+            let consent = authority
+                .and_then(|hold| {
+                    hold.consent(
+                        *hold_run,
+                        input.id,
+                        app.runtime_generation(epoch),
+                        (*shortcut_id, *stages),
+                        revision,
+                        map_revision,
+                    )
+                })
+                .ok_or(StatusCode::PRECONDITION_FAILED)?;
+            deadline = deadline.min(tokio::time::Instant::now() + consent);
+        }
+    }
+    if let Some(hold) = authority {
         tokio::time::timeout_at(
             deadline,
             crate::exclusion_run::authorize_held_native(
@@ -788,6 +834,13 @@ async fn execute_with_permit(
         outcome: None,
         rejected: false,
         kind: Some(input.command.kind().into()),
+        payload_proof: match &input.command {
+            commands::Request::StartNativeShortcut {
+                hold_run: Some(run),
+                ..
+            } => Some(run.to_string()),
+            _ => None,
+        },
         issued_at: input.issued_at,
         dispatched: Some(false),
         ..journal::Entry::default()

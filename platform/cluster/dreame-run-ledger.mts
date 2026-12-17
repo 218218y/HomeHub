@@ -1,6 +1,6 @@
 // Reading the shared ledger at the newest protocol both sides understand, with the
 // negotiated answers cached so an older schema or coordinator is not probed every tick.
-import { isUuid } from './control-plane.mts';
+import { isUuid, jsonObject } from './control-plane.mts';
 import type { Context, HistoryTransition, Run } from './dreame-run-protocol.mts';
 
 type Rpc = (context: Context, transition: HistoryTransition) => Promise<Run | null>;
@@ -8,6 +8,7 @@ type Rpc = (context: Context, transition: HistoryTransition) => Promise<Run | nu
 export class RunLedger {
   #rpc: Rpc;
   #activeRead: Promise<Run | null> | null = null;
+  #shortcut: { device: string; until: number; ready: string | null; supported: boolean } | null = null;
   #nativeHoldProbeAfter = 0;
   #stationProtocolProbeAfter = 0;
   #extendedProtocol: { supported: boolean; until: number; device: string } | null = null;
@@ -24,6 +25,18 @@ export class RunLedger {
     const supported = await context.api.dreameExtendedExecutor(device).then(isUuid, () => false);
     this.#extendedProtocol = { supported, device, until: now + (supported ? 300_000 : 30_000) };
     return supported;
+  }
+
+  async shortcutCapability(context: Context) {
+    const device = context.access.scope.device;
+    if (this.#shortcut?.device === device && this.#shortcut.until > performance.now()) return this.#shortcut;
+    try {
+      const result = jsonObject(await context.api.dreameHistoryRun(device, { operation: 'shortcut_capability' }));
+      if (result.protocol !== 2 || !(result.executor === null || isUuid(result.executor))) throw Error('Unsupported shortcut protocol');
+      return this.#shortcut = { device, until: performance.now() + 2500, ready: result.executor, supported: true };
+    } catch {
+      return this.#shortcut = { device, until: performance.now() + 15000, ready: null, supported: false };
+    }
   }
 
   async mapHoldAvailability(context: Context) {
