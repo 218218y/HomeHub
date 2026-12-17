@@ -31,7 +31,8 @@ export function readTailscaleStatus(json) {
   }
   const self = json.Self && typeof json.Self === 'object' ? json.Self : {};
   const peers = Object.values(json.Peer && typeof json.Peer === 'object' ? json.Peer : {}).filter(peer => peer && typeof peer === 'object').map(peer => ({
-    host: text(peer.HostName), name: noDot(peer.DNSName), os: text(peer.OS), address: firstIpv4(peer.TailscaleIPs), online: peer.Online === true,
+    host: text(peer.HostName), name: noDot(peer.DNSName), os: text(peer.OS), address: firstIpv4(peer.TailscaleIPs), online: peer.Online === true, active: peer.Active === true,
+    // Relay is also the peer's home relay region, so it proves a relayed path only while traffic is flowing.
     direct: text(peer.CurAddr) !== '', relay: text(peer.Relay),
   }));
   const expiry = typeof self.KeyExpiry === 'string' && Number.isFinite(Date.parse(self.KeyExpiry)) ? self.KeyExpiry : null;
@@ -104,6 +105,7 @@ export function tailnetFindings({ status, interfaces = networkInterfaces(), gate
       const peer = status.peers.find(item => item.address === address);
       if (!peer) add('warn', 'peer-missing', 'Allowed client ' + address + ' is not in this tailnet any more (a reinstalled device gets a new address); replace it with "prepare --yes --add".');
       else if (!peer.online) add('info', 'peer-offline', 'Allowed client "' + (peer.host || address) + '" is offline now');
+      else if (!peer.direct && !peer.active) add('info', 'peer-idle', 'Client "' + (peer.host || address) + '" is online but idle; open HomeHub on it and run "check" again to see whether the path is direct.');
       else if (!peer.direct && peer.relay) add('warn', 'peer-relay', 'Client "' + (peer.host || address) + '" connects through a relay (' + peer.relay + '); video may be slow. Check "tailscale status" after a minute.');
       else add('ok', 'peer', 'Client "' + (peer.host || address) + '" is online' + (peer.direct ? ' (direct)' : ''));
     }
