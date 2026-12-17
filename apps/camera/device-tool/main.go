@@ -53,6 +53,7 @@ type inventoryEntry struct {
 	Label         string `json:"label,omitempty"`
 	XiaomiRecord  string `json:"xiaomiRecord,omitempty"`
 	XiaomiAccount string `json:"xiaomiAccount,omitempty"`
+	EngineSource  string `json:"engineSource,omitempty"`
 	Unprojected   bool   `json:"unprojected,omitempty"`
 	Missing       bool   `json:"missing,omitempty"`
 	SharedPeer    bool   `json:"sharedPeer,omitempty"`
@@ -104,6 +105,9 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 	result := make(map[string]inventoryEntry)
 	for name, camera := range setup.Inventory() {
 		entry := cameraCapabilities(camera)
+		if camera.SingleSource {
+			entry.EngineSource = configprofile.DirectSources(setup.Streams[name])[0]
+		}
 		if camera.Model == dualLabModel {
 			req := request{DID: camera.DID, Model: camera.Model, Host: camera.Host, Lens: camera.Lens}
 			if profile, ok := profileInSources(setup, setup.Streams[name], req); ok {
@@ -122,6 +126,7 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 			entry.Label = channel.Label
 			entry.Missing = channel.Missing
 			entry.Unprojected = !exists
+			entry.EngineSource = legacy.EngineSource
 			entry.XiaomiRecord = xiaomiRecord(account.User, account.Region, name, channel.Camera)
 			entry.XiaomiAccount = account.id()
 			if channel.Model == dualLabModel {

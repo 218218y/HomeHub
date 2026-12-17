@@ -650,6 +650,11 @@ function recoverPlayback(camera, player, failure) {
     clearPlayback(camera, true);
     camera.recoveryBlocked = true;
     camera.error = 'go2rtc דורש אימות חשבון Xiaomi. אפשר לבחור Xiaomi בהגדרות.';
+    if (!mount && !camera.engineRepairAttempted && camera.features?.locate &&
+        canVerifyRejectedAddress(camera, [...devices.values()], Date.now())) {
+      camera.engineRepairAttempted = true;
+      void locateCamera(camera, false, false, true);
+    }
     updateTile(camera);
     reconcile();
     return;
@@ -672,7 +677,7 @@ function recoverPlayback(camera, player, failure) {
   reconcile();
 }
 
-async function locateCamera(camera, checkNetwork, authRejected = false) {
+async function locateCamera(camera, checkNetwork, authRejected = false, engineRepair = false) {
   const controller = camera.locating = new AbortController();
   reserveAddressLookup(camera, [...devices.values()], Date.now() + 120000);
   controller.checkingNetwork = checkNetwork;
@@ -697,7 +702,8 @@ async function locateCamera(camera, checkNetwork, authRejected = false) {
       controller.checkingNetwork = false;
       updateTile(camera);
     }
-    const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/locate', {
+    const path = mount + '/api/devices/' + camera.id + '/locate' + (engineRepair ? '?repair=engine' : '');
+    const response = await checked(fetch(path, {
       method: 'POST', headers: { 'X-Camera-Action': 'locate' },
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
     }));
@@ -725,6 +731,11 @@ async function locateCamera(camera, checkNetwork, authRejected = false) {
           updateTile(item);
         }
         if (settingsError) camera.error = settingsError;
+      } else if (engineRepair) {
+        if (changed) {
+          camera.recoveryBlocked = false;
+          camera.error = undefined;
+        } else if (settingsError) camera.error = settingsError;
       } else if (changed) {
         camera.retries = 0;
         camera.nativeFailed = false;
@@ -1020,6 +1031,7 @@ function setWanted(camera, wanted, retry = false) {
     camera.nativeRetries = 0;
     camera.nativeFailed = false;
     camera.authAddressBlocked = false;
+    camera.engineRepairAttempted = false;
     camera.useWebRTC = false;
     camera.recoveryBlocked = false;
     camera.networkWarning = undefined;
@@ -1085,6 +1097,7 @@ function syncPresentation() {
       camera.retryTimer = undefined;
       camera.recoveryBlocked = false;
       camera.authAddressBlocked = false;
+      camera.engineRepairAttempted = false;
       camera.retries = 0;
       camera.nativeRetries = 0;
       camera.error = undefined;

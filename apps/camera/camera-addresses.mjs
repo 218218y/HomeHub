@@ -2,21 +2,34 @@ import { addressKey, addressOverrides, privateAddress } from './camera-persisten
 export { addressKey, privateAddress } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
 
-// Change only the host. Keep the account, stream options and lens encoded in
-// the source that go2rtc is actually using.
-export function replacementSource(source, stream, desired, known = source.host) {
-  if (!source.singleSource || stream?.producers?.length !== 1 || (desired !== source.host && !privateAddress(desired))) return null;
+function sourceMatches(observed, configured) {
+  if (observed.username === '***' && !observed.password) {
+    configured.username = '***';
+    configured.password = '';
+  }
+  return observed.href === configured.href;
+}
+
+// PATCH changes only the running engine. Read credentials and stream options
+// from the validated YAML inventory because the engine masks userinfo on reads.
+export function replacementSource(source, stream, desired, known = source.host, rebind = false) {
+  if (!source.singleSource || stream?.producers?.length !== 1 || !privateAddress(desired)) return null;
   try {
-    const url = new URL(stream.producers[0].url);
-    const channel = url.searchParams.get('channel');
+    const actual = new URL(stream.producers[0].url);
+    const configured = new URL(source.engineSource);
+    const channel = configured.searchParams.get('channel');
     const lens = source.model === 'mxiang.camera.c500os' && channel === '2' ? '1' : '0';
-    if (url.protocol !== 'xiaomi:' || !url.username || url.searchParams.get('did') !== source.did ||
-      url.searchParams.get('model') !== source.model || lens !== source.lens ||
-      ![source.host, known, desired].includes(url.hostname)) return null;
-    if (url.hostname === desired) return { changed: false };
-    if (stream.consumers?.length) return null;
-    url.hostname = desired;
-    return { changed: true, url: url.href };
+    if (configured.protocol !== 'xiaomi:' || !configured.username || configured.username === '***' ||
+        configured.hostname !== source.host || configured.searchParams.get('did') !== source.did ||
+        configured.searchParams.get('model') !== source.model || lens !== source.lens ||
+        ![source.host, known, desired].includes(actual.hostname)) return null;
+    configured.hostname = actual.hostname;
+    const previous = configured.href;
+    if (!sourceMatches(actual, new URL(previous))) return null;
+    if (!rebind && actual.hostname === desired) return { changed: false };
+    if (stream.consumers?.length || Object.keys(stream.producers[0]).some(key => key !== 'url')) return null;
+    configured.hostname = desired;
+    return { changed: true, previous, url: configured.href };
   } catch {
     return null;
   }
@@ -31,7 +44,7 @@ export class CameraAddressRollbackError extends Error {
 
 function producerMatches(stream, url) {
   if (stream?.producers?.length !== 1) return false;
-  try { return new URL(stream.producers[0].url).href === new URL(url).href; }
+  try { return sourceMatches(new URL(stream.producers[0].url), new URL(url)); }
   catch { return false; }
 }
 
@@ -40,7 +53,8 @@ export async function restoreCameraAddresses(entries, read, update) {
   if (!current) return false;
   for (const entry of [...entries].reverse()) {
     const stream = current[entry.name];
-    if (!stream?.consumers?.length && producerMatches(stream, entry.url) && !producerMatches(stream, entry.previous)) {
+    if (!stream?.consumers?.length && !stream?.producers?.some(item => Object.keys(item).some(key => key !== 'url')) &&
+        producerMatches(stream, entry.url) && !producerMatches(stream, entry.previous)) {
       // A transport failure can occur after the engine applies the mutation. The readback is authoritative.
       await update(entry.name, entry.previous).catch(() => {});
     }
@@ -49,17 +63,17 @@ export async function restoreCameraAddresses(entries, read, update) {
   return Boolean(after && entries.every(entry => producerMatches(after[entry.name], entry.previous)));
 }
 
-export async function applyCameraAddress(configured, streams, target, host, known, update, read, persist, journal) {
+export async function applyCameraAddress(configured, streams, target, host, known, update, read, persist, journal, rebind = false) {
   const replacements = [];
   const channels = [];
   for (const [name, source] of configured) {
     if (source.did !== target.did || source.model !== target.model) continue;
     if (source.host !== target.host || !source.singleSource) throw new Error('Cannot update all channels for this camera');
     const state = streams[name];
-    const replacement = replacementSource(source, state, host, known);
+    const replacement = replacementSource(source, state, host, known, rebind);
     if (!replacement) throw new Error('Cannot update all channels for this camera');
     channels.push(name);
-    if (replacement.changed) replacements.push({ name, url: replacement.url, previous: state.producers[0].url });
+    if (replacement.changed) replacements.push({ name, url: replacement.url, previous: replacement.previous });
   }
   const attempted = [];
   if (replacements.length) await journal?.begin(channels);
