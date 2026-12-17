@@ -31,6 +31,13 @@ for (const [name, reply, expected] of [
   assert.deepEqual(current.paths, ['/api/v1/status']);
 });
 
+test('a status answer past the size limit is abandoned unread and keeps the controls', async t => {
+  const big = { status: 200, body: JSON.stringify({ role: 'view', padding: 'x'.repeat(128 * 1024) }) };
+  const current = page(t, big);
+  await current.check();
+  assert.equal(current.lost(), 0);
+});
+
 test('controls are given up once and not asked about again', async t => {
   const current = page(t, json(200, { role: 'view' }));
   await current.check();

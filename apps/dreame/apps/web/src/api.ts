@@ -1,7 +1,7 @@
 import type { MapPreference, Receipt, ReceiptRecord, Snapshot } from '../../../packages/api-contracts/index.ts';
 import { receiptStatuses } from '../../../packages/api-contracts/index.ts';
 import type { TextKey } from '../../../packages/i18n';
-import { appMount } from '../../../../../shared/ui/react/device-client.ts';
+import { appMount, boundedJson, object, provesRefusal } from '../../../../../shared/ui/react/device-client.ts';
 
 import { decodeLiveMap, decodeReceiptRecord, decodeView, type Decoder } from '../../../packages/api-contracts/decode.ts';
 import type { MapRequest } from './map-repository.ts';
@@ -18,8 +18,14 @@ export function runtimePath(path: string, address?: RuntimeAddress) {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: TextKey) { super(message); this.status = status; }
+  // The answer itself proves that nothing was sent to a device. Without that proof, a
+  // refusal of a write says only that the service did not accept it, not that it did nothing.
+  readonly notSent: boolean;
+  constructor(status: number, message: TextKey, notSent = false) { super(message); this.status = status; this.notSent = notSent; }
 }
+
+// An error answer is a few lines of JSON; the limit keeps a broken proxy page from filling memory.
+const errorBodyLimit = 64 * 1024;
 
 export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', data?: unknown, csrf?: string, signal?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(method === 'GET' ? 12_000 : 55_000);
@@ -29,7 +35,9 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
-    const detail: { reason?: string } | undefined = [403, 409, 503].includes(response.status) ? await response.json().catch(() => undefined) : undefined;
+    // The deadline and the caller's signal also end a body that never finishes.
+    const body = await boundedJson(response, errorBodyLimit).catch(() => null);
+    const detail: { reason?: string } | undefined = object(body) && typeof body.reason === 'string' ? { reason: body.reason } : undefined;
     const reason = response.status === 403 ? undefined : detail?.reason;
     // The HomeHub gateway names why it refused a request made through the site.
     const refused = detail?.reason === 'viewOnly' ? 'viewOnlyAccount' : detail?.reason === 'homeOnly' ? 'homeOnlyAction' : 'requestForbidden';
@@ -38,9 +46,10 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
       response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
       response.status === 403 ? refused : response.status === 408 ? 'requestExpired' :
         response.status === 429 ? 'rateLimited' : response.status >= 500 ? 'unavailable' : 'commandError';
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, provesRefusal(response, body));
   }
-  const value: unknown = await response.json();
+  const value = await boundedJson(response);
+  if (value === null) throw new Error('invalid response body');
   return decode(value);
 }
 

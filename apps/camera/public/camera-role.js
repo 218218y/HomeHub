@@ -4,6 +4,36 @@
 // anything back: that takes a fresh page. The gateway refuses every write from a
 // view-only account whatever the page shows.
 
+// The status answer is a few bytes. A body past this limit is abandoned unread and says nothing.
+const statusLimit = 64 * 1024;
+
+/**
+ * @param {Response} response
+ * @returns {Promise<unknown>} the parsed body, or `undefined` when it is absent, not JSON or too large
+ */
+async function boundedStatus(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '';
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > statusLimit) {
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * @param {() => void} onLost
  * @param {{ fetch?: typeof fetch, document?: Document, window?: Window, interval?: number }} [environment]
@@ -18,8 +48,7 @@ export function watchControl(onLost, environment = {}) {
     if (done || page.visibilityState !== 'visible') return;
     try {
       const response = await request('/api/v1/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-      /** @type {unknown} */
-      const value = await response.json();
+      const value = await boundedStatus(response);
       if (done || typeof value !== 'object' || value === null) return;
       const ended = response.status === 401 && 'error' in value && typeof value.error === 'string';
       if (ended || (response.ok && 'role' in value && value.role === 'view')) {

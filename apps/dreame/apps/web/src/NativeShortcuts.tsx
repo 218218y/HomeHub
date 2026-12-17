@@ -152,7 +152,9 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
         setWriteNotice('nativeWritePending');
       }
     } catch (error) {
-      if (error instanceof ApiError && [400, 401, 403, 409, 413, 422, 429].includes(error.status)) {
+      // Only an answer that proves nothing was sent is a rejection. Any other failure may have
+      // reached the robot, and the saved catalogue is read back before anything is claimed.
+      if (error instanceof ApiError && error.notSent) {
         setWriteNotice(error.status === 403 ? error.message as TextKey : 'nativeSaveRejected');
       } else {
         setDraft(undefined);

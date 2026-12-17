@@ -525,6 +525,8 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
       { kind: 'water', value: 'high' } : { kind: 'wetness', value: 22 });
     await route.fulfill(reject ? { status: 422 } : { json: { id: route.request().postDataJSON().id, status: 'accepted' } });
   });
+  // A command the engine refused before it sent anything has no record there.
+  await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 404 }));
   await page.goto('/');
   await expect(page.getByLabel('רטיבות מגבים')).toHaveCount(0);
   await page.getByRole('group', { name: 'כמות מים' }).getByRole('button', { name: 'גבוהה' }).click();
@@ -546,6 +548,57 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
   await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
   await notice.getByRole('button', { name: 'אישור' }).click();
   await expect(notice).toHaveCount(0);
+});
+
+// A refusal says that the service did not accept a write, not that nothing reached the robot.
+async function refusedWetness(page: import('@playwright/test').Page, refusal: { status: number; headers?: Record<string, string> },
+  record?: { status: number; json?: unknown }) {
+  const device = { id: 'water-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  const lookups: string[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: [device], snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked',
+      wetness: 32, waterLevels: ['low', 'medium', 'high'] },
+  } }));
+  await page.route('**/api/v1/commands', route => route.fulfill({ ...refusal, json: { reason: 'mapHoldConflict' } }));
+  await page.route('**/api/v1/commands/*', route => {
+    const url = route.request().url();
+    lookups.push(url);
+    // The record is of the command that was asked about.
+    const id = new URL(url).pathname.split('/').pop();
+    return route.fulfill(record ? { ...record, json: record.json && { ...(record.json as object), id } } : { status: 404 });
+  });
+  await page.goto('/');
+  await page.getByRole('slider', { name: 'רטיבות מגבים' }).fill('22');
+  await page.getByRole('button', { name: 'שמירה', exact: true }).click();
+  return { lookups, notice: page.locator('.dreame-notices .operation-toast') };
+}
+
+test('a refusal the service marked as sent-to-nothing is shown at once, without asking for a receipt', async ({ page }) => {
+  const { lookups, notice } = await refusedWetness(page, { status: 409, headers: { 'X-HomeHub-Dispatch': 'none' } });
+  await expect(notice).toContainText('לא ניתן לבצע את הפעולה תחת האזור הזמני');
+  expect(lookups).toEqual([]);
+});
+
+test('an unmarked refusal is checked against the record of the command before it is called a rejection', async ({ page }) => {
+  const { lookups, notice } = await refusedWetness(page, { status: 422 }, { status: 404 });
+  await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
+  expect(lookups).toHaveLength(1);
+});
+
+test('an unmarked refusal for a command the engine did send is shown by its record, not as a rejection', async ({ page }) => {
+  const { notice } = await refusedWetness(page, { status: 422 }, { status: 200, json: { status: 'accepted' } });
+  await expect(notice).toContainText('השואב אישר קבלת פקודה');
+  await expect(notice).not.toContainText('נדחה');
+});
+
+test('an unmarked refusal whose record cannot be read is unknown, never a rejection', async ({ page }) => {
+  const { notice } = await refusedWetness(page, { status: 422 }, { status: 503 });
+  await expect(notice).toContainText('לא התקבל אישור');
+  await expect(notice).not.toContainText('נדחה');
 });
 
 test('account settings switch robots and command payloads target the newly selected robot', async ({ page }) => {
