@@ -31,39 +31,44 @@ COOKIE = "tadiran_climate_session"
 NOT_DISPATCHED = {"X-HomeHub-Dispatch": "none"}
 
 
+class _Services:
+    """Per-application services initialized by FastAPI before accepting requests."""
+
+    store: Store
+    controller: Controller
+    schedules: Schedules
+    groups: Groups
+
+
 def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None, *, preflight=False):
     session = secrets.token_urlsafe(32)
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
     clients = set()
     limits = {}
-    store: Store
-    controller: Controller
-    schedule_service: Schedules
-    group_service: Groups
+    services = _Services()
     workers = []
 
     @asynccontextmanager
     async def lifespan(_app):
-        nonlocal store, controller, schedule_service, group_service
-        store = Store(data)
+        services.store = Store(data)
         workers.clear()
         try:
-            controller = Controller(store)
-            schedule_service = Schedules(store, controller)
-            group_service = Groups(store, controller)
-            store.prune(time() - 90 * 86400)
-            engine = scheduler.Scheduler(store, controller)
+            services.controller = Controller(services.store)
+            services.schedules = Schedules(services.store, services.controller)
+            services.groups = Groups(services.store, services.controller)
+            services.store.prune(time() - 90 * 86400)
+            engine = scheduler.Scheduler(services.store, services.controller)
             if not preflight:
-                workers.append(Worker("scheduler", engine.run, 5, controller.changed))
-                workers.append(Worker("discovery", controller.discovery_loop, 90, controller.changed))
-                workers.append(Worker("polling", controller.poll_loop, 45, controller.changed))
+                workers.append(Worker("scheduler", engine.run, 5, services.controller.changed))
+                workers.append(Worker("discovery", services.controller.discovery_loop, 90, services.controller.changed))
+                workers.append(Worker("polling", services.controller.poll_loop, 45, services.controller.changed))
             yield
         finally:
             try:
                 await stop_workers(workers)
             finally:
-                store.db.close()
+                services.store.db.close()
 
     app = FastAPI(title="Tadiran Smart Climate", version=VERSION, docs_url=None, redoc_url=None,
                   lifespan=lifespan)
@@ -133,7 +138,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         return response
 
     def device(id):
-        entry = controller.device(id)
+        entry = services.controller.device(id)
         if not entry:
             raise HTTPException(404, "המזגן לא נמצא", NOT_DISPATCHED)
         return entry
@@ -143,22 +148,22 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         return action
 
     def snapshot():
-        return {"devices": controller.devices(), "schedules": schedule_service.list(), "groups": group_service.list(),
-                "display": store.get("settings", "display") or Display().model_dump(),
-                "discovery": controller.last_scan, "health": service_health(store, workers),
-                "history": [item for item in store.receipts() if "schedule" in item]}
+        return {"devices": services.controller.devices(), "schedules": services.schedules.list(), "groups": services.groups.list(),
+                "display": services.store.get("settings", "display") or Display().model_dump(),
+                "discovery": services.controller.last_scan, "health": service_health(services.store, workers),
+                "history": [item for item in services.store.receipts() if "schedule" in item]}
 
     def save(table, id, body):
-        with store.transaction():
-            store.put(table, id, body)
-        controller.changed()
+        with services.store.transaction():
+            services.store.put(table, id, body)
+        services.controller.changed()
 
     @app.get("/api/health")
     @app.get("/health/homehub", include_in_schema=False)
     async def health():
         return {"service": "tadiran-climate", "version": VERSION, "timezone": "Asia/Jerusalem",
-                "preflight": preflight, **service_health(store, workers),
-                "online": sum(d["online"] for d in controller.devices()), "websocket_clients": len(clients)}
+                "preflight": preflight, **service_health(services.store, workers),
+                "online": sum(d["online"] for d in services.controller.devices()), "websocket_clients": len(clients)}
 
     @app.get("/api/overview")
     async def overview():
@@ -166,7 +171,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
 
     @app.get("/api/devices")
     async def devices():
-        return controller.devices()
+        return services.controller.devices()
 
     @app.get("/api/devices/{id}")
     async def get_device(id: Mac):
@@ -180,99 +185,99 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     @app.patch("/api/devices/{id}")
     async def update_device(id: Mac, request: DeviceDetails):
         device(id)
-        save("devices", id, {**store.get("devices", id), **request.model_dump()})
+        save("devices", id, {**services.store.get("devices", id), **request.model_dump()})
         return device(id)
 
     @app.delete("/api/devices/{id}")
     async def hide_device(id: Mac):
         device(id)
-        controller.override(id)
-        async with controller.locks[id]:
+        services.controller.override(id)
+        async with services.controller.locks[id]:
             affected = []
-            with store.transaction():
-                store.put("devices", id, {**store.get("devices", id), "hidden": True})
-                for schedule_id, item in store.all("schedules").items():
+            with services.store.transaction():
+                services.store.put("devices", id, {**services.store.get("devices", id), "hidden": True})
+                for schedule_id, item in services.store.all("schedules").items():
                     if id in item["devices"]:
                         # Keep the rule and its associations so it can be reviewed and resumed.
-                        store.put("schedules", schedule_id, {**item, "enabled": False, "revision": str(uuid4())})
+                        services.store.put("schedules", schedule_id, {**item, "enabled": False, "revision": str(uuid4())})
                         affected.append(schedule_id)
-            controller.sessions.pop(id, None)
-            controller.current.pop(id, None)
-        controller.changed()
+            services.controller.sessions.pop(id, None)
+            services.controller.current.pop(id, None)
+        services.controller.changed()
         return {"ok": True, "paused_schedules": affected}
 
     @app.patch("/api/devices/{id}/state")
     async def set_state(id: Mac, action: Action):
         device(id)
-        return await controller.manual(id, checked_action(action))
+        return await services.controller.manual(id, checked_action(action))
 
     @app.post("/api/discovery")
     async def discover(body: dict[str, str]):
-        if controller.scan_lock.locked():
+        if services.controller.scan_lock.locked():
             raise HTTPException(409, "כבר מתבצע חיפוש ברשת", NOT_DISPATCHED)
         try:
-            return await controller.scan(body.get("ip"))
+            return await services.controller.scan(body.get("ip"))
         except lan.ERRORS:
             raise HTTPException(422, "לא התקבלה תשובת GREE מכתובת הרשת שסופקה") from None
 
     @app.get("/api/schedules")
     async def list_schedules():
-        return schedule_service.list()
+        return services.schedules.list()
 
     @app.get("/api/schedules/history")
     async def history():
-        return store.receipts()
+        return services.store.receipts()
 
     @app.post("/api/schedules")
     async def create_schedule(request: Schedule):
-        return schedule_service.create(request)
+        return services.schedules.create(request)
 
     @app.patch("/api/schedules/{id}")
     async def update_schedule(id: str, request: Schedule):
-        return schedule_service.update(id, request)
+        return services.schedules.update(id, request)
 
     @app.post("/api/schedules/{id}/skip")
     async def skip_schedule(id: str):
-        schedule_service.toggle_skip(id)
+        services.schedules.toggle_skip(id)
         return {"ok": True}
 
     @app.delete("/api/schedules/{id}")
     async def delete_schedule(id: str):
-        schedule_service.delete(id)
+        services.schedules.delete(id)
         return {"ok": True}
 
     @app.post("/api/schedule-batch")
     async def batch_schedules(enabled: bool):
-        schedule_service.set_all_enabled(enabled)
+        services.schedules.set_all_enabled(enabled)
         return {"ok": True}
 
     @app.get("/api/groups")
     async def list_groups():
-        return group_service.list()
+        return services.groups.list()
 
     @app.post("/api/groups")
     async def create_group(model: Group):
-        return group_service.create(model)
+        return services.groups.create(model)
 
     @app.patch("/api/groups/{id}")
     async def update_group(id: str, model: Group):
-        return group_service.update(id, model)
+        return services.groups.update(id, model)
 
     @app.delete("/api/groups/{id}")
     async def delete_group(id: str):
-        group_service.delete(id)
+        services.groups.delete(id)
         return {"ok": True}
 
     @app.post("/api/groups/{id}/execute")
     async def execute_group(id: str, request: Request, retry: list[Mac] | None = None, revision: str | None = None):
         # A page always knows which version of the scene it displayed.
-        if revision is None and not script(request.headers) and store.get("groups", id):
+        if revision is None and not script(request.headers) and services.store.get("groups", id):
             raise Conflict("הדף אינו מעודכן. רעננו אותו והפעילו את התרחיש שוב.")
-        return await group_service.execute(id, retry, revision)
+        return await services.groups.execute(id, retry, revision)
 
     @app.post("/api/power")
     async def bulk(action: Group):
-        return await group_service.apply(action)
+        return await services.groups.apply(action)
 
     @app.put("/api/display")
     async def update_display(model: Display):
@@ -281,20 +286,20 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
 
     @app.get("/api/diagnostics")
     async def diagnostics():
-        return {**await health(), "discovery": controller.last_scan, "networks": lan.networks(),
+        return {**await health(), "discovery": services.controller.last_scan, "networks": lan.networks(),
                 "devices": [{"name": d["name"], "id": d["id"][-6:], "ip": d["ip"], "online": d["online"],
                              "firmware": d["firmware"], "version": d["version"], "last_seen": d["last_seen"],
                              "capabilities": d["capabilities"], "native_schedules": d["native_schedules"]}
-                            for d in controller.devices()]}
+                            for d in services.controller.devices()]}
 
     @app.get("/api/backup")
     async def backup():
-        return JSONResponse(export_backup(controller, schedule_service, group_service, snapshot()["display"]),
+        return JSONResponse(export_backup(services.controller, services.schedules, services.groups, snapshot()["display"]),
                             headers={"Content-Disposition": 'attachment; filename="climate-backup.json"'})
 
     @app.post("/api/backup")
     async def restore(backup: Backup):
-        restore_backup(store, controller, schedule_service, backup)
+        restore_backup(services.store, services.controller, services.schedules, backup)
         return {"ok": True}
 
     @app.websocket("/api/events")
@@ -305,7 +310,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
             return
         event = asyncio.Event()
         clients.add(websocket)
-        controller.events.add(event)
+        services.controller.events.add(event)
         await websocket.accept()
         receive = asyncio.create_task(websocket.receive())
         try:
@@ -322,7 +327,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         finally:
             receive.cancel()
             clients.discard(websocket)
-            controller.events.discard(event)
+            services.controller.events.discard(event)
 
     @app.get("/")
     async def index():
