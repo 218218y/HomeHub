@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, Type, Wind } from 'lucide-react';
-import type { Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt } from '../../../packages/api-contracts';
-import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite } from '../../../packages/api-contracts/decode';
+import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, ShieldCheck, Type, Wind } from 'lucide-react';
+import type { Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
+import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeSavedLivingKitchen } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
 import { localizedRoom } from './MapView';
@@ -11,11 +11,14 @@ import { shortcutDraft, type NativeDraft } from './nativeShortcutDraft';
 import { nativeShortcutCanStart, nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
 import { RouteIcon, SuctionIcon } from './CleaningChoiceIcons';
 import { ShortcutMapPreview } from './ShortcutMapPreview';
+import { chosenZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneCommand, zoneCovered, zoneHeld, zoneSupported, type ZonePreference } from './nativeShortcutZone';
 
 const NativeShortcutEditor = lazyComponent(async () => (await import('./NativeShortcutEditor')).NativeShortcutEditor);
 
-export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }: {
+export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, canStop, snapshot, coordinationFresh, run, t }: {
   device: string; map?: MapData; csrf?: string; canStart: boolean; canStop: boolean;
+  // The robot can take a start while the shortcut's own temporary zone is held.
+  canStartHeld: boolean; snapshot: Snapshot; coordinationFresh: boolean;
   run: (command: Command) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
 }) {
   const [open, setOpen] = useState(false);
@@ -33,8 +36,24 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }
   const activeWrite = useRef(false);
   const activeRead = useRef<AbortController | undefined>(undefined);
   const endpoint = `/devices/${encodeURIComponent(device)}/native-shortcuts`;
+  const plansEndpoint = map?.id ? `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(map.id)}/exclusion-plans` : undefined;
+  const [plans, setPlans] = useState<SavedLivingKitchen[]>();
+  const [preference, setPreference] = useState<ZonePreference>(() => readZonePreference(device));
+  // What a flow that waits for the hold to appear must see: the newest props and reads.
+  const latest = useRef<{ snapshot: Snapshot; coordinationFresh: boolean; canStartHeld: boolean; map?: MapData;
+    catalogue?: NativeShortcutList; details?: NativeShortcutDetail; loading: boolean }>(
+    { snapshot, coordinationFresh, canStartHeld, loading: false });
 
   useEffect(() => () => { activeRead.current?.abort(); }, [endpoint]);
+
+  useEffect(() => {
+    if (!open || !plansEndpoint) { setPlans(undefined); return; }
+    const controller = new AbortController();
+    read(plansEndpoint, decodeSavedLivingKitchen, 'GET', undefined, undefined, controller.signal)
+      .then(value => { if (!controller.signal.aborted) setPlans(value); })
+      .catch(() => { if (!controller.signal.aborted) setPlans(undefined); });
+    return () => controller.abort();
+  }, [open, plansEndpoint, map?.revision]);
 
   const refresh = useCallback(async (id: number | undefined) => {
     activeRead.current?.abort();
@@ -84,6 +103,13 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }
 
   const details = selected?.shortcut.id === selection ? selected : undefined;
   const mapMatches = Boolean(map?.revision && map.id === details?.mapId);
+  latest.current = { snapshot, coordinationFresh, canStartHeld, map, catalogue, details, loading };
+  const zones = usableZones(plans, map);
+  const zone = chosenZone(zones, preference);
+  const zoneReady = zoneSupported(snapshot, coordinationFresh);
+  const zoneCovers = !!zone && !!map && zoneCovered(zone, map);
+  const zoneOn = preference.enabled && !!zone && zoneReady && mapMatches;
+  const changePreference = (next: ZonePreference) => { setPreference(next); writeZonePreference(device, next); };
   const command = nativeShortcutStartCommand(catalogue, details, selection, map);
   const permitted = !!command && !loading && !problem && canStart && !starting && !writing && !draft;
   const canWrite = !!csrf && !!map?.revision && catalogue?.writeSupported === true && !catalogue.writePending
@@ -134,19 +160,60 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }
     }
   }
 
+  const startReceipt = (result: Receipt | undefined): TextKey => result?.status === 'verified' ? 'nativeStartObserved'
+    : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain';
+
+  /**
+   * Adds the shortcut's temporary zone to the map, starts the cloud shortcut on the changed
+   * map, and leaves the removal to the engine: it asks for it once the cleaning has ended,
+   * so closing this page or losing the connection does not leave the map changed.
+   * Nothing physical is sent until the zone is confirmed on the map and the shortcut has
+   * been read again against the new map revision.
+   */
+  async function startUnderZone(entry: SavedLivingKitchen, id: number): Promise<TextKey> {
+    const before = latest.current.map;
+    const apply = before && zoneCommand(before, entry);
+    if (!before || !apply) return 'nativeZoneNotApplied';
+    setReceipt('nativeZoneApplying');
+    if ((await run(apply))?.status !== 'submitted') return 'nativeZoneNotApplied';
+    const held = await waitFor(() => {
+      const current = latest.current;
+      return zoneHeld(current.snapshot, current.coordinationFresh) && !!current.map?.revision && current.map.revision !== before.revision;
+    }, 120_000);
+    if (!held) return 'nativeZoneNotConfirmed';
+    const withdraw = async (): Promise<TextKey> => {
+      const hold = latest.current.snapshot.sharedRun;
+      if (hold) await run({ kind: 'removeMapHold', run: hold.id });
+      return 'nativeZoneCancelled';
+    };
+    if (document.hidden) return withdraw();
+    await refresh(id);
+    const ready = await waitFor(() => {
+      const current = latest.current;
+      return !current.loading && current.canStartHeld && zoneHeld(current.snapshot, current.coordinationFresh) &&
+        !!nativeShortcutStartCommand(current.catalogue, current.details, id, current.map);
+    }, 20_000);
+    const current = latest.current;
+    const start = ready && !document.hidden ? nativeShortcutStartCommand(current.catalogue, current.details, id, current.map) : undefined;
+    if (!start) return withdraw();
+    return startReceipt(await run(start));
+  }
+
   async function runShortcut(action: 'start' | 'stop') {
     if (document.hidden || activeRead.current || activeStart.current || activeWrite.current) return;
     const request = action === 'start' ? permitted && command
       : canStop && catalogue?.startBlocked && !catalogue.writePending && { kind: 'stop' as const };
-    if (!request || !window.confirm(t(action === 'start' ? 'nativeStartConfirm' : 'nativeStopConfirm'))) return;
+    const underZone = action === 'start' && zoneOn && !zoneCovers ? zone : undefined;
+    if (!request || !window.confirm(t(action === 'stop' ? 'nativeStopConfirm' : underZone ? 'nativeStartZoneConfirm' : 'nativeStartConfirm'))) return;
     activeStart.current = true;
     setStarting(true);
     setReceipt(action === 'start' ? 'nativeSending' : 'stopRequested');
     try {
-      const result = await run(request);
-      if (action === 'stop') setReceipt(result?.status === 'verified' ? 'verified' : 'stopUnconfirmed');
-      else setReceipt(result?.status === 'verified' ? 'nativeStartObserved'
-        : result?.status === 'accepted' ? 'nativeAccepted' : 'nativeUncertain');
+      if (underZone) setReceipt(await startUnderZone(underZone, request.kind === 'startNativeShortcut' ? request.shortcutId : 0));
+      else {
+        const result = await run(request);
+        setReceipt(action === 'stop' ? (result?.status === 'verified' ? 'verified' : 'stopUnconfirmed') : startReceipt(result));
+      }
     } catch { setReceipt(action === 'start' ? 'nativeUncertain' : 'stopUnconfirmed'); }
     finally {
       if (!document.hidden) await refresh(selection);
@@ -221,11 +288,25 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }
           {nativeShortcutCanStart(details) && <button type="button" className="primary-button" disabled={!permitted} onClick={() => void runShortcut('start')}>
             <Play size={16} aria-hidden="true"/>{t('nativeStart')}
           </button>}
+          {nativeShortcutCanStart(details) && mapMatches && !!zone && <button type="button" className="secondary-button native-zone-toggle"
+            aria-pressed={zoneOn} disabled={!zoneReady || starting || writing}
+            onClick={() => changePreference({ ...preference, enabled: !preference.enabled })}>
+            <ShieldCheck size={16} aria-hidden="true"/>{t('nativeZoneToggle')}
+          </button>}
           {catalogue?.writeSupported && <>
             <button type="button" className="secondary-button" disabled={!canEdit} onClick={() => beginDraft('content')}><Pencil size={16}/>{t('nativeEdit')}</button>
             <button type="button" className="secondary-button" disabled={!canRename} onClick={() => beginDraft('rename')}><Type size={16}/>{t('nativeRename')}</button>
           </>}
         </div>
+        {nativeShortcutCanStart(details) && mapMatches && !!zone && <div className="native-zone-choice">
+          {zones.length > 1 && <label>{t('nativeZoneChoose')}
+            <select value={zone.id} disabled={!zoneOn || starting} onChange={event => changePreference({ ...preference, plan: event.target.value })}>
+              {zones.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+            </select>
+          </label>}
+          <p className="info-copy" role="status">{!zoneReady ? t(snapshot.coordinationArmed === true && coordinationFresh && !snapshot.sharedRun ? 'mapHoldExecutorUpdate' : 'mapHoldUnavailable')
+            : !preference.enabled ? t('nativeZoneOff') : zoneCovers ? t('nativeZonePermanent') : <>{t('nativeZoneOn')} <bdi dir="auto">{zone.name}</bdi></>}</p>
+        </div>}
         {!mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
         {!nativeShortcutCanStart(details) && <p role="status" className="info-copy">{t(
           details.startSupported === undefined && catalogue?.trialEnabled === false && catalogue.writeSupported ? 'nativeUpdateBridge' : 'nativeStartUnsupported'

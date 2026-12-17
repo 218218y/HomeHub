@@ -215,6 +215,105 @@ test('native shortcut starts a combined room program without a trial toggle and 
   expect(sent).toEqual([requested, { kind: 'stop' }, requested]);
 });
 
+// The private shortcut whose exclusion zone a cloud shortcut can clean around.
+async function zoneFixture(page: Page, options: { supported?: boolean; noGo?: [number, number, number, number][] } = {}) {
+  const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+  let revision = floor.revision;
+  const base: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id, maps: [floor],
+    coordinationArmed: true, mapHoldReady: true, ...(options.supported === false ? {} : { mapHoldRelease: true }),
+    coordinationUpdatedAt: Date.now() };
+  await mockBridge(page, base);
+  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
+    ...demoMaps.main, id: floor.id, revision, deviceId: device.id, noGo: options.noGo ?? [] } }));
+  const zone: SavedLivingKitchen = { format: 2, id: 'zone-table', name: 'Table', mode: 'mop', sweepPasses: 1, settings: { route: 'slow' },
+    baseSignature: 'fixture-map', strategy: null,
+    calibration: { revision: floor.revision, roomIds: [2], tableExclusion: [100, 100, 400, 400], marginMm: 20, mopPasses: 2 } };
+  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-plans', route => route.fulfill({ json: [zone] }));
+  const detail: NativeShortcutDetail = {
+    shortcut: { id: 32, name: 'Kitchen', activity: 'idle' }, mapId: floor.id, revision: 'a'.repeat(64), startSupported: true,
+    tasks: [[{ roomId: 2, mode: 'both', passes: 1, suction: 'turbo', wetness: 22, route: 'standard' }]],
+  };
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
+    status: 'online', shortcuts: [detail.shortcut], startBlocked: false, writeSupported: true, catalogueRevision: 'b'.repeat(64) } }));
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
+  const sent: Record<string, unknown>[] = [];
+  const dialogs: string[] = [];
+  await page.route('**/api/v1/commands', route => {
+    const { id, command } = route.request().postDataJSON();
+    sent.push(command);
+    return route.fulfill({ json: { id, status: command.mapOnly ? 'submitted' : 'accepted' } });
+  });
+  page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.accept(); });
+  const publishHeld = (held: boolean) => {
+    revision = held ? 'native-map-held' : floor.revision;
+    return page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+      data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }) })), {
+      ...base, maps: [{ ...floor, revision }], exclusionBusy: false, workActive: false,
+      sharedRun: { id: 'shared-hold', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held',
+        nativeHoldControl: true, mapHeld: true } } satisfies Snapshot);
+  };
+  const open = async () => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+    await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
+    return dialog;
+  };
+  return { detail, floor, sent, dialogs, publishHeld, open, zone };
+}
+
+test('a cloud shortcut adds the private shortcut zone first and starts only on the confirmed map', async ({ page }) => {
+  const { detail, floor, sent, dialogs, publishHeld, open, zone } = await zoneFixture(page);
+  const dialog = await open();
+  const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByText('removed automatically when the cleaning ends', { exact: false })).toContainText(zone.name);
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  expect(dialogs[0]).toContain('temporary exclusion zone');
+  await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
+    overrides: {}, mapOnly: true, releaseAfterCleaning: true }]);
+  // The shortcut is not started while the zone is still being added.
+  await page.waitForTimeout(1200);
+  expect(sent).toHaveLength(1);
+  await publishHeld(true);
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toEqual({ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: 'native-map-held', revision: detail.revision });
+  // Removal is the engine's job once the cleaning ends; this page asks for none.
+  await page.waitForTimeout(800);
+  expect(sent).toHaveLength(2);
+});
+
+test('the zone can be turned off for a start and the choice is remembered', async ({ page }) => {
+  const { detail, floor, sent, open } = await zoneFixture(page);
+  const dialog = await open();
+  const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(dialog.getByText('The shortcut starts on the map as it is.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
+  const reopened = await open();
+  await expect(reopened.getByRole('button', { name: 'Temporary exclusion zone', exact: true })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('without a computer that can release the zone, the toggle explains why and the shortcut still starts', async ({ page }) => {
+  const { detail, floor, sent, open } = await zoneFixture(page, { supported: false });
+  const dialog = await open();
+  const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
+  await expect(toggle).toBeDisabled();
+  await expect(dialog.getByText('Update Platform and Dreame on that computer', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
+});
+
+test('a zone that a permanent no-go already covers changes nothing on the map', async ({ page }) => {
+  const { detail, floor, sent, open } = await zoneFixture(page, { noGo: [[0, 0, 1000, 1000]] });
+  const dialog = await open();
+  await expect(dialog.getByText('already excluded by a permanent no-go zone', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
+});
+
 test('native shortcut studio creates and edits ordered room stages only after explicit save', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor] });
