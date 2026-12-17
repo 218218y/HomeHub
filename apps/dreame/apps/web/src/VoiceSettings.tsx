@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import { mount, prefix } from './api';
+import { boundedJson } from '../../../../../shared/ui/react/device-client.ts';
 
 type VoiceState = { model: string; current: unknown; progress: unknown; available: boolean; cooldown: boolean; unresolved?: boolean; catalog: { id: string; name: string }[] };
 type Props = { device: string; model: string; csrf: string; disabled: boolean; docked: boolean; hebrew: boolean };
@@ -44,7 +45,7 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew }:
       try {
         const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
         if (!response.ok) throw new Error('status');
-        const v = decode(await response.json());
+        const v = decode(await boundedJson(response, 256 * 1024));
         if (v.model !== model) throw new Error('voice model mismatch');
         if (!controller.signal.aborted) { setState(v); setReadError(false); }
       } catch { if (!controller.signal.aborted) { setReadError(true); setState(undefined); } }
@@ -72,8 +73,8 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew }:
         body: official === undefined ? file : JSON.stringify({ id: official }),
       });
       if (!response.ok) { setNotice(response.status === 422 ? t.archive : response.status === 409 ? t.conflict : `${t.error} (${response.status})`); return; }
-      const result = await response.json();
-      setNotice(result.outcome === 'accepted' ? t.accepted : result.outcome === 'rejected' ? t.rejected : t.uncertain);
+      const result = await boundedJson(response, 64 * 1024) as { outcome?: unknown } | null;
+      setNotice(result?.outcome === 'accepted' ? t.accepted : result?.outcome === 'rejected' ? t.rejected : t.uncertain);
     } catch { setNotice(t.uncertain); }
     finally { setState(undefined); setRefresh(n => n + 1); setBusy(false); }
   }

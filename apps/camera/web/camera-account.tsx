@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type FormEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { readJson } from '../../../shared/ui/bounded-json.js';
 
 const regions = { de: 'אירופה', cn: 'סין', sg: 'סינגפור', i2: 'הודו', ru: 'רוסיה', us: 'ארצות הברית' };
 const savedId = /^[a-f0-9]{64}$/;
@@ -9,6 +10,13 @@ const actionsHeader = { 'X-Camera-Action': 'xiaomi-account' };
 const retryMessage = 'Xiaomi לא השלים את האימות. בדקו את הנתונים ונסו שוב.';
 const unavailableMessage = 'לא ניתן לקרוא כרגע את חשבונות Xiaomi השמורים ב־Windows.';
 const actionMessage = 'הפעולה לא הושלמה. אפשר לנסות שוב בעוד רגע.';
+
+// A reply that is missing, oversized or not an object is no answer; it is never read as data.
+async function reply(response: Response, signal: AbortSignal) {
+  const value = await readJson(response, AbortSignal.any([signal, AbortSignal.timeout(22000)]), 256 * 1024, true);
+  if (value === null || typeof value !== 'object') throw new Error(actionMessage);
+  return value;
+}
 
 type Saved = { id: string; region: string; suffix?: string; state?: string; lastComplete?: string; missingChannels?: number };
 type Accounts = { accounts: number; saved?: Saved[] };
@@ -135,7 +143,7 @@ export function mountCameraAccount(element: HTMLElement, catalogChanged: () => v
   async function load(current: Session) {
     const response = await fetch(accountPath, { signal: AbortSignal.any([current.signal, AbortSignal.timeout(6500)]) });
     if (!response.ok) throw new Error(unavailableMessage);
-    const { accounts, saved = [] }: Accounts = await response.json();
+    const { accounts, saved = [] }: Accounts = await reply(response, current.signal) as Accounts;
     current.signal.throwIfAborted();
     const state = current.state;
     state.accounts = accounts;
@@ -188,10 +196,10 @@ export function mountCameraAccount(element: HTMLElement, catalogChanged: () => v
       });
       if (kind === 'remove') {
         if (!response.ok) throw new Error('ניתוק החשבון לא הושלם. אפשר לנסות שוב.');
-        const result: { removed: boolean } = await response.json();
+        const result = await reply(response, current.signal) as { removed: boolean };
         return reloadAfterChange(current, result.removed ? 'החשבון השמור נותק.' : 'החשבון כבר אינו שמור.');
       }
-      const result: Discovery = await response.json();
+      const result = await reply(response, current.signal) as Discovery;
       if (!response.ok) throw new Error(result.error === 'profileSignIn' ? 'Xiaomi לא קיבל את האימות של החשבון.' : actionMessage);
       const completed = result.refreshedAccounts > 0;
       const message = completed
@@ -213,7 +221,7 @@ export function mountCameraAccount(element: HTMLElement, catalogChanged: () => v
           body: JSON.stringify({ ...fields, action, key: current.key }),
         });
         if (!response.ok) throw new Error(response.status === 429 ? 'אפשר לנסות שוב בעוד רגע.' : retryMessage);
-        const result: Enrollment = await response.json();
+        const result = await reply(response, current.signal) as Enrollment;
         if (result.state === 'connected') {
           current.key = undefined;
           setPhase(current);
