@@ -59,10 +59,10 @@ export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape(
   status: choice('online', 'unsupported'),
   shortcuts: checked(unique(list(nativeShortcut), item => item.id), entries => entries.length <= 128),
   startBlocked: optional(boolean),
-  writeSupported: optional(boolean), trialEnabled: optional(boolean), writePending: optional(boolean),
+  writeSupported: optional(boolean), deleteSupported: optional(boolean), trialEnabled: optional(boolean), writePending: optional(boolean),
   catalogueRevision: optional(checked(string, value => /^[a-f0-9]{64}$/.test(value))),
 }), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
-export const decodeNativeShortcutWrite = shape({ status: choice('verified', 'pending'), id: checked(positiveInteger, id => id <= 128) });
+export const decodeNativeShortcutWrite = shape({ status: choice('verified', 'pending'), deleted: optional(boolean), id: checked(positiveInteger, id => id <= 128) });
 const nativeTask = shape({
   roomId: checked(positiveInteger, id => id <= 63),
   mode: choice('sweep', 'mop', 'both', 'sweepThenMop'), passes: checked(positiveInteger, n => n <= 3),
@@ -278,10 +278,11 @@ export const decodeShortcuts: Decoder<Shortcut[]> = checked(unique(list(shape({ 
   revision: string, rooms: checked(unique(list(integer), n => n), rooms => rooms.length > 0 && rooms.length <= 63 && rooms.every(n => n > 0)),
   passes: checked(integer, n => n >= 0 && n <= 3), signature: maybeNull(checked(string, s => /^[0-9a-f]{64}$/i.test(s))) })), value => value.id), values => values.length <= 12);
 export const decodeDriveStatus = shape({ available: boolean, stopUncertain: boolean, reverseAvailable: optional(boolean),
-  goToAvailable: optional(boolean), navigationPending: optional(boolean) });
+  goToAvailable: optional(boolean), navigationPending: optional(boolean), arrivalHandoff: optional(boolean) });
 export const decodeDriveLease = shape({ lease: nonempty });
 export const decodeDriveHold = shape({ accepted: boolean });
 export const decodeDriveStop = shape({ state: choice('stopAcknowledged', 'noMovement', 'uncertain') });
+export const decodeDriveArrival = shape({ state: choice('pending', 'arrived') });
 export const decodeDriveRecovery = shape({ state: choice('recovered') });
 export const decodeHealth = shape({ service: string, supervised: boolean });
 export const decodeCameraDiagnostic: Decoder<CameraDiagnostic> = shape({ model: string, firmware: string,

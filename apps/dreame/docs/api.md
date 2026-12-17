@@ -298,8 +298,7 @@ base/plumbing drainage action and is deliberately not used.
 Each request follows the existing device-scoped command gate, navigation
 interlocks and exclusion/coordination authorization. The fresh preflight
 requires a confirmed docked and idle robot (task completed, charging, station
-idle, no pause, no active reported faults, battery 20–100%, auto-empty inactive)
-and a non-active, valid drainage reading if that property is known.
+idle, no pause, no active reported faults, battery 20–100%, auto-empty inactive). A post-job code 68 from an otherwise ready self-wash dock does not block drainage. Actual error state still blocks. The drainage reading must be valid and inactive whenever the property is known.
 `interrupt:true` is rejected. The UI's availability is not authority and
 expires with readiness telemetry. If readiness drops while the confirmation is
 open, a new confirmation is required. Maintenance is reported as station activity

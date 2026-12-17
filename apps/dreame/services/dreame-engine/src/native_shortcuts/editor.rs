@@ -45,6 +45,12 @@ pub(crate) enum Edit {
         map_revision: String,
         name: String,
     },
+    Delete {
+        id: u32,
+        revision: String,
+        map_id: String,
+        map_revision: String,
+    },
     Reconcile,
 }
 
@@ -56,6 +62,8 @@ struct Intent {
     map_id: i64,
     name: String,
     create: bool,
+    #[serde(default)]
+    delete: bool,
     catalogue: Value,
     binding: Value,
     detail: Value,
@@ -197,6 +205,28 @@ fn matches(mut actual: ShortcutObservation, intent: &Intent) -> bool {
     actual.catalogue == intent.catalogue && actual.binding == intent.binding
 }
 
+fn deletion_matches(catalogue: &Value, binding: &Value, intent: &Intent) -> bool {
+    intent.delete && catalogue == &intent.catalogue && binding == &intent.binding
+}
+
+async fn verify_change(robot: &Robot, intent: &Intent) -> anyhow::Result<bool> {
+    if !intent.delete {
+        return Ok(matches(
+            stable_observation(robot, required_catalogue(robot).await?, intent.id).await?,
+            intent,
+        ));
+    }
+    // A missing item detail could be a failed read. Require two complete
+    // observations with only the selected catalogue and binding rows removed.
+    for _ in 0..2 {
+        let (catalogue, binding) = tokio::try_join!(required_catalogue(robot), query(robot, None))?;
+        if !deletion_matches(&catalogue, &binding, intent) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent, Value)> {
     let initial = required_catalogue(robot).await?;
     let entries = summaries(&initial)?;
@@ -204,6 +234,7 @@ async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent
         entries.iter().all(|row| row.activity == Activity::Idle),
         "shortcut activity"
     );
+    let delete = matches!(edit, Edit::Delete { .. });
     let (id, revision, map_id, map_revision, name, stages, create) = match edit {
         Edit::Create {
             name,
@@ -251,6 +282,12 @@ async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent
             map_revision,
             name,
         } => (id, revision, map_id, map_revision, Some(name), None, false),
+        Edit::Delete {
+            id,
+            revision,
+            map_id,
+            map_revision,
+        } => (id, revision, map_id, map_revision, None, None, false),
         Edit::Reconcile => anyhow::bail!("not a write"),
     };
     ensure!((26..=128).contains(&id), "unqualified ID");
@@ -293,7 +330,13 @@ async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent
     };
     let name = name.unwrap_or(original_name);
     ensure!(name_ok(&name), "invalid shortcut name");
-    let params = if let Some(stages) = stages {
+    let params = if delete {
+        // Dreamehome's L20 plugin sends EDIT_COMMAND with type 4 for deletion.
+        remove_row(&mut observation.catalogue, id).context("missing catalogue row")?;
+        remove_row(&mut observation.binding, id).context("missing binding row")?;
+        observation.detail = Value::Null;
+        json!({"id": id, "type": 4})
+    } else if let Some(stages) = stages {
         let raw = encode(&stages, (!create).then_some(&observation.detail))?;
         ensure!(
             stages.iter().flat_map(|stage| &stage.rooms).all(|room| map
@@ -324,6 +367,7 @@ async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent
             map_id: floor,
             name,
             create,
+            delete,
             catalogue: observation.catalogue,
             binding: observation.binding,
             detail: observation.detail,
@@ -337,6 +381,7 @@ async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent
 pub(crate) struct ResultView {
     status: &'static str,
     id: u32,
+    deleted: bool,
 }
 
 pub(crate) async fn save(
@@ -497,9 +542,8 @@ async fn save_inner(
     let observed = tokio::select! {
         biased;
         _ = stop.changed() => false,
-        result = tokio::time::timeout(Duration::from_secs(12), async {
-            stable_observation(robot, required_catalogue(robot).await?, intent.id).await
-        }) => result.is_ok_and(|result| result.is_ok_and(|actual| matches(actual, &intent))),
+        result = tokio::time::timeout(Duration::from_secs(12), verify_change(robot, &intent))
+            => result.is_ok_and(|result| result.is_ok_and(|verified| verified)),
     };
     let verified = observed
         && check_device(&app.live.read().unwrap(), device, epoch).is_ok()
@@ -510,12 +554,36 @@ async fn save_inner(
     Ok(Json(ResultView {
         status: if verified { "verified" } else { "pending" },
         id: intent.id,
+        deleted: verified && intent.delete,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_delete_only_verifies_with_every_other_row_preserved() {
+        let mut catalogue = json!([{"id":32,"name":"A"},{"id":33,"name":"B"}]);
+        let mut binding = json!([{"id":32,"mapId":1},{"id":33,"mapId":1}]);
+        let previous = catalogue.clone();
+        remove_row(&mut catalogue, 32).unwrap();
+        remove_row(&mut binding, 32).unwrap();
+        let intent = Intent {
+            device: Uuid::nil(),
+            id: 32,
+            map_id: 1,
+            name: "A".into(),
+            create: false,
+            delete: true,
+            catalogue: catalogue.clone(),
+            binding: binding.clone(),
+            detail: Value::Null,
+        };
+        assert!(deletion_matches(&catalogue, &binding, &intent));
+        assert!(!deletion_matches(&previous, &binding, &intent));
+        assert!(!deletion_matches(&catalogue, &json!([]), &intent));
+    }
+
     #[test]
     fn preserves_unchanged_vendor_rows_when_reordering() {
         let raw = json!([[[1, 1, 3, 1, 1, 33]], [[2, 1, 3, 1, 0, 33]]]);
@@ -544,6 +612,7 @@ mod tests {
             map_id: 7,
             name: "Test".into(),
             create: true,
+            delete: false,
             catalogue: json!([]),
             binding: json!([]),
             detail: json!([[[1, 1, 3, 1, 0, 33]]]),

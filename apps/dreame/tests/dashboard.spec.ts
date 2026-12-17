@@ -313,15 +313,15 @@ test('dashboard can pause, resume and cancel station work and replace drying aft
   await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
 });
 
-test('room passes use stored profiles by default and can cycle through three overrides', async ({ page }) => {
+test('room passes default to one and can cycle through the stored room profiles', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('group', { name: 'עוצמת שאיבה' }).getByRole('button')).toHaveCount(4);
   await page.getByRole('button', { name: 'מרבית', exact: true }).click();
   await expect(page.getByRole('button', { name: 'מרבית', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
   const passes = page.locator('.passes-button');
-  await expect(page.getByText('מספר הסבבים השמור בשואב לכל חדר.', { exact: false })).toBeVisible();
-  for (const expected of ['לפי החדר', 1, 2, 3, 'לפי החדר']) {
+  await expect(page.getByText('מספר סבבים אחיד לכל החדרים שנבחרו.')).toBeVisible();
+  for (const expected of [1, 2, 3, 'לפי החדר', 1]) {
     await expect(passes).toHaveAccessibleName(`סבבים · ${typeof expected === 'number' ? '×' + expected : expected}`);
     await passes.click();
   }
@@ -1397,17 +1397,20 @@ test('independent passes preview does not silently start an unsupported sequence
   await panel.getByRole('button', { name: 'חדרים', exact: true }).click();
   await page.getByRole('button', { name: 'סלון', exact: true }).click();
   const native = page.locator('.passes-button');
-  await native.click();
   await expect(native).toHaveAccessibleName('סבבים · ×1');
+  await native.click();
+  await expect(native).toHaveAccessibleName('סבבים · ×2');
+  const hint = (await panel.locator('.room-pass-hint').boundingBox())!;
   const position = { split: (await separate.boundingBox())!, native: (await native.boundingBox())! };
-  expect(position.native.x).toBeLessThan(position.split.x);
-  expect(position.native.y).toBeCloseTo(position.split.y, 0);
+  expect(position.native.x).toBeLessThan(hint.x);
+  expect(position.native.y).toBeLessThan(hint.y + hint.height);
+  expect(position.split.y).toBeGreaterThan(position.native.y + position.native.height);
   await panel.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
   const vacuum = panel.getByRole('combobox', { name: 'סבבי שאיבה', exact: true });
   const mop = panel.getByRole('combobox', { name: 'סבבי שטיפה', exact: true });
   const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
   await expect(native).toBeDisabled();
-  await expect(native).toHaveAccessibleName('סבבים · לפי החדר');
+  await expect(native).toHaveAccessibleName('סבבים · ×1');
   await expect(vacuum).toHaveValue('1');
   await expect(mop).toHaveValue('2');
   await expect(panel.locator('.independent-preview li')).toHaveCount(2);
@@ -1425,7 +1428,7 @@ test('independent passes preview does not silently start an unsupported sequence
   await expect(mop).toHaveCount(0);
   await expect(start).toBeEnabled();
   await expect(native).toBeEnabled();
-  await expect(native).toHaveAccessibleName('סבבים · לפי החדר');
+  await expect(native).toHaveAccessibleName('סבבים · ×1');
   await separate.click();
   await combined.click();
   await expect(separate).toHaveCount(0);

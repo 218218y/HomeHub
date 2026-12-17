@@ -1000,6 +1000,30 @@ async fn execute_with_permit(
                 false
             },
         );
+    if stop && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified)) {
+        app.drive.forget_navigation();
+    }
+    if let commands::Request::GoTo {
+        map_id,
+        revision,
+        point,
+    } = &input.command
+        && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Accepted))
+    {
+        let live = app.live.read().unwrap();
+        if live.epoch == epoch && live.selected_device() == Some(input.device_id) {
+            app.drive
+                .navigation_accepted(crate::drive::NavigationArrival::accepted(
+                    input.device_id,
+                    epoch,
+                    input.id,
+                    map_id.0.to_string(),
+                    revision.clone(),
+                    *point,
+                    &live.snapshot,
+                ));
+        }
+    }
     entry.outcome = receipt.ok().map(|receipt| receipt.status);
     entry.rejected = receipt.is_err();
     if let Some(permit) = permit {

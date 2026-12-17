@@ -488,7 +488,7 @@ export function App() {
     return command({ kind: 'editMap', mapId, revision, edit });
   }
 
-  function selectScope(value: Scope) { setScope(value); setZones([]); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
+  function selectScope(value: Scope) { setScope(value); setZones([]); setRooms([]); setPasses(1); }
   const jobAction = (mapHold ? !heldNative : sharedRun?.state === 'cancel_review') ? undefined :
     durableControl && controlPending ? intent.action === 'pause' ? 'resume' : 'pause' :
     phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' :
@@ -524,7 +524,7 @@ export function App() {
     if (!separatePassesAvailable) setSeparatePasses(false);
   }, [separatePassesAvailable]);
   function toggleSeparatePasses() {
-    if (!independent) setPasses(scope === 'rooms' ? 0 : 1);
+    if (!independent) setPasses(1);
     setSeparatePasses(!independent);
   }
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
@@ -671,7 +671,7 @@ export function App() {
   const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
   const driveControl = !demo && !readOnlyAccount && deviceId && csrf && <ManualDrive key={view} device={deviceId} csrf={csrf} path={scopedPath('/drive')}
     online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} host={driveHost}
-    targetMap={driveTarget}
+    targetMap={driveTarget} steeringBlocked={snapshot.coordinationArmed === true}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}
     canDock={!disabled && !active && phase === 'idle'} returningToDock={phase === 'returning'} atDock={phase === 'docked'} dock={() => command({ kind: 'dock' })}
@@ -794,7 +794,9 @@ export function App() {
               warning={!demo && (!available && !faults.length ?
                 <div className="map-warning" role="status">{t('unavailable')}</div> :
                 <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
-              headerAction={statusControl} driveAction={!demo && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
+              headerAction={<div className="map-header-controls">{statusControl}
+                {!demo && !readOnlyAccount && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
+              </div>}
               metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
                 <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
                 <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
@@ -871,22 +873,21 @@ export function App() {
                     </div>
                     {!scopeLocked && geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
                     {!scopeLocked && (separatePassesAvailable || (scope !== 'all' && onActiveMap)) && <div className="independent-panel">
-                      <div className="pass-toolbar">
-                        {separatePassesAvailable && <button type="button" className="secondary-button independent-toggle" aria-expanded={independent}
-                          disabled={settingsDisabled || !inactive} onClick={toggleSeparatePasses}>
-                          <Repeat2 size={16} aria-hidden="true"/>{t(independent ? 'independentExit' : 'independentTitle')}
-                        </button>}
-                        {scope !== 'all' && onActiveMap && <button type="button" className="secondary-button passes-button"
+                      {scope !== 'all' && onActiveMap && <div className="pass-toolbar">
+                        <p className="info-copy room-pass-hint">{t(independent ? 'passesUsingSeparate' :
+                          scope === 'rooms' ? passes ? 'passesOverrideHint' : 'roomDefaultHint' : 'passes')}</p>
+                        <button type="button" className="secondary-button passes-button"
                           aria-label={`${t('passes')} · ${passes ? '×' + passes : t('roomDefault')}`}
                           title={t(passes ? 'passesOverrideHint' : 'roomDefaultHint')} disabled={independent || settingsDisabled}
                           onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
                           {passes ? <Repeat2 size={16} aria-hidden="true"/> : <LayoutGrid size={16} aria-hidden="true"/>}
                           {passes > 0 && <b aria-hidden="true" dir="ltr">×{passes}</b>}
-                        </button>}
-                      </div>
-                      {scope === 'rooms' && onActiveMap && !independent && <p className="info-copy room-pass-hint">
-                        {t(passes ? 'passesOverrideHint' : 'roomDefaultHint')}
-                      </p>}
+                        </button>
+                      </div>}
+                      {separatePassesAvailable && <button type="button" className="secondary-button independent-toggle" aria-expanded={independent}
+                        disabled={settingsDisabled || !inactive} onClick={toggleSeparatePasses}>
+                        <Repeat2 size={16} aria-hidden="true"/>{t(independent ? 'independentExit' : 'independentTitle')}
+                      </button>}
                       {independent && <IndependentPasses mode={snapshot.mode} scope={scope} device={deviceId} demo={demo} rooms={rooms}
                         map={mapCurrent && onActiveMap && !mapIsStale ? map : undefined} geniusActive={geniusActive}
                         canStart={inactive && !disabled && readyScope} editable={inactive && !disabled} direct={Boolean(directPassCommand)}
