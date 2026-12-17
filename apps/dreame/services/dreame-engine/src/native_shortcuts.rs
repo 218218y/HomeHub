@@ -447,6 +447,14 @@ pub(super) async fn resolve_coordinated_stop(
     resolve_stopped_starts(app, &robot, device, epoch, stop_issued_at).await
 }
 
+/// The vendor's own catalogue reports no shortcut as running. A catalogue that cannot be
+/// read, or reports an unknown state, is an error rather than "idle".
+pub(crate) async fn all_idle(robot: &Robot) -> anyhow::Result<bool> {
+    Ok(summaries(&required_catalogue(robot).await?)?
+        .iter()
+        .all(|item| item.activity == Activity::Idle))
+}
+
 pub(crate) async fn start_activity_observed(robot: &Robot, id: u32) -> anyhow::Result<bool> {
     start_observed(&required_catalogue(robot).await?, id)
 }

@@ -7,28 +7,36 @@
 //! durable intent, and the executor carries out through the same verified
 //! restore as a manual removal. That restore still demands a fresh idle robot
 //! and an unchanged map, so a wrong guess here cannot move a robot or overwrite
-//! an outside edit; at worst it asks late or the restore waits for the robot.
+//! an outside edit; at worst it asks late and the restore waits for the robot.
 //!
-//! A robot that is idle between the stages of a native sequence is not proof
-//! that the sequence ended (docs/native-shortcuts.md), and the stage boundaries of
-//! a cloud shortcut have not been timed on hardware. The decision is therefore
-//! conservative on three independent grounds, all of which must hold:
-//! - the robot was seen working after the hold was in place;
-//! - it has been quiet (docked or idle with no task, no pause flag, no station
-//!   cycle, which also covers a recharge in the middle of a job) for several
-//!   minutes without interruption, far longer than any hand-over between stages;
-//! - the robot's own cleaning history holds a job that started after the hold.
+//! The vendor reports no end-of-shortcut signal, and an idle robot between the
+//! stages of a native sequence is not proof that the sequence ended
+//! (docs/native-shortcuts.md). The stage boundaries of a cloud shortcut have not
+//! been timed on hardware. So nothing here is a promise of completion, and when
+//! the evidence is missing the hold simply stays, with the manual removal that is
+//! always offered. The evidence comes from durable sources, not from what this
+//! process happened to watch, so a restart cannot weaken it:
+//! - the command journal says whether this computer ever sent the start (a record
+//!   written before the vendor call), and the robot's cleaning history says whether
+//!   a job began after the hold;
+//! - a start that was sent, or a robot seen working, is released only when the
+//!   history holds a job from after the hold, the robot has been quiet for minutes
+//!   without a break (which also covers a recharge in the middle of a job), and the
+//!   vendor catalogue reports no shortcut as running;
+//! - a hold under which nothing was ever sent or seen is released only after a long
+//!   wait, and only when the history was readable and shows no job from after it. A
+//!   hold whose history is unreadable is not released by time alone.
 //!
-//! A hold that never saw any cleaning is released after a long wait instead,
-//! when the history has nothing to show by definition. An unknown or stale
-//! reading never counts as quiet, and a restart of the engine forgets what it
-//! saw, which can only delay the release.
+//! An unknown or stale reading never counts as quiet, and every step is checked
+//! again after each wait before anything is requested.
 use super::*;
 
 const QUIET: Duration = Duration::from_secs(5 * 60);
 const NEVER_STARTED: Duration = Duration::from_secs(20 * 60);
 const RETRY: Duration = Duration::from_secs(10 * 60);
-// A cloud job's start time is the robot's clock, the hold's the computer's.
+const DISPATCH_READ: Duration = Duration::from_secs(30);
+// A cloud job's start time is the robot's clock and a command's stamp the browser's;
+// the hold's is this computer's.
 const CLOCK_SLACK_SECONDS: i64 = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,12 +63,12 @@ impl Activity {
     }
 }
 
-/// A removal that should be requested. `cleaned` says the robot was seen
-/// working, so the history must also show that job before anyone asks.
+/// A removal that may be requested once fresh evidence confirms it. `expected` says a
+/// cleaning is known to have been started or seen, so the history must hold that job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Due {
     run: Uuid,
-    cleaned: bool,
+    expected: bool,
 }
 
 #[derive(Default)]
@@ -68,6 +76,9 @@ pub(crate) struct ReleaseWatch {
     run: Option<Uuid>,
     since: Option<Instant>,
     worked: bool,
+    // Read from the durable command journal, and re-read only now and then.
+    dispatched: bool,
+    dispatch_read: Option<Instant>,
     quiet_since: Option<Instant>,
     asked: Option<Instant>,
 }
@@ -111,7 +122,8 @@ impl ReleaseWatch {
         let waited = self
             .since
             .is_some_and(|since| now.duration_since(since) >= NEVER_STARTED);
-        if !(self.worked || waited)
+        let expected = self.worked || self.dispatched;
+        if !(expected || waited)
             || self
                 .asked
                 .is_some_and(|asked| now.duration_since(asked) < RETRY)
@@ -119,10 +131,21 @@ impl ReleaseWatch {
             return None;
         }
         self.asked = Some(now);
-        Some(Due {
-            run,
-            cleaned: self.worked,
-        })
+        Some(Due { run, expected })
+    }
+
+    /// The journal is read again only while no start is known and at most this often.
+    pub(crate) fn wants_dispatch_read(&self, now: Instant) -> bool {
+        self.run.is_some()
+            && !self.dispatched
+            && self
+                .dispatch_read
+                .is_none_or(|read| now.duration_since(read) >= DISPATCH_READ)
+    }
+
+    pub(crate) fn note_dispatch(&mut self, dispatched: bool, now: Instant) {
+        self.dispatched |= dispatched;
+        self.dispatch_read = Some(now);
     }
 
     /// Nothing is being watched, so a tick has nothing to look at.
@@ -152,6 +175,67 @@ fn started_after_hold(start_time: Option<i64>, held_at_ms: u64) -> bool {
     })
 }
 
+/// The command journal is written before the vendor call, so it knows a start that this
+/// computer sent even if the answer was lost or the engine restarted. An unreadable journal
+/// counts as a start: the stricter rule applies.
+fn start_was_sent(journal: &crate::journal::Journal, device: Uuid, held_at_ms: u64) -> bool {
+    journal.for_device(device).map_or(true, |entries| {
+        entries.iter().any(|(_, entry)| {
+            entry.kind.as_deref() == Some("startNativeShortcut")
+                && entry.dispatched != Some(false)
+                && entry
+                    .issued_at
+                    .saturating_add(CLOCK_SLACK_SECONDS as u64 * 1000)
+                    >= held_at_ms
+        })
+    })
+}
+
+/// What the robot's cleaning history says about the time since the hold.
+#[derive(Debug, PartialEq, Eq)]
+enum HistoryAfterHold {
+    /// Readable, and no job started after the hold.
+    NoJob,
+    /// A job started after the hold and it is a single, identifiable record.
+    Job,
+    /// Unreadable, ambiguous or incomplete: no evidence either way.
+    Unknown,
+}
+
+async fn history_after_hold(robot: &Robot, run: Uuid, held_at_ms: u64) -> HistoryAfterHold {
+    let found = std::sync::atomic::AtomicBool::new(false);
+    let proof = crate::history_api::recovery_completion_proof(robot, run, |jobs| {
+        let index = jobs
+            .iter()
+            .position(|job| started_after_hold(job.record.start_time, held_at_ms));
+        found.store(index.is_some(), std::sync::atomic::Ordering::Relaxed);
+        index
+    })
+    .await;
+    classify(
+        proof.map(|proof| proof.is_some()),
+        found.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+fn classify(read: anyhow::Result<bool>, any_job: bool) -> HistoryAfterHold {
+    match read {
+        Err(_) => HistoryAfterHold::Unknown,
+        Ok(true) => HistoryAfterHold::Job,
+        Ok(false) if any_job => HistoryAfterHold::Unknown,
+        Ok(false) => HistoryAfterHold::NoJob,
+    }
+}
+
+/// The fresh evidence decides; the cached watch only said it was time to look.
+fn confirmed(expected: bool, history: &HistoryAfterHold) -> bool {
+    match history {
+        HistoryAfterHold::Job => true,
+        HistoryAfterHold::NoJob => !expected,
+        HistoryAfterHold::Unknown => false,
+    }
+}
+
 pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &Arc<Robot>) {
     if !blocked(&app.data_dir, device) && app.release_watch.lock().unwrap().idle() {
         return;
@@ -164,11 +248,19 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
         }
         Activity::of(&live.snapshot)
     };
-    let Some(Due { run, cleaned }) =
+    let now = Instant::now();
+    if let Some((_, held_at)) = held {
+        let wanted = app.release_watch.lock().unwrap().wants_dispatch_read(now);
+        if wanted {
+            let sent = start_was_sent(&app.journal, device, held_at);
+            app.release_watch.lock().unwrap().note_dispatch(sent, now);
+        }
+    }
+    let Some(Due { run, expected }) =
         app.release_watch
             .lock()
             .unwrap()
-            .due(held.map(|(run, _)| run), activity, Instant::now())
+            .due(held.map(|(run, _)| run), activity, now)
     else {
         return;
     };
@@ -176,28 +268,33 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
     let app = app.clone();
     let robot = robot.clone();
     tokio::spawn(async move {
-        // The cached reading can lag. Only a fresh one may ask.
+        // The cached reading can lag. Only fresh readings may ask.
         let quiet = tokio::time::timeout(
             Duration::from_secs(15),
             commands::sequence_observation(&robot, false),
         )
         .await;
-        let mut confirmed = matches!(&quiet, Ok(Ok(observation)) if observation.idle && observation.scope.is_none());
-        if confirmed && cleaned {
-            // Idle alone does not prove the shortcut ended. The robot's own
-            // history must hold a job from after the hold; an unreadable
-            // history is no evidence.
-            confirmed = crate::history_api::recovery_completion_proof(&robot, run, |jobs| {
-                jobs.iter()
-                    .position(|job| started_after_hold(job.record.start_time, held_at))
-            })
+        let mut ok = matches!(&quiet, Ok(Ok(observation)) if observation.idle && observation.scope.is_none());
+        // The vendor's own list of shortcuts must show none running. It proves nothing by
+        // itself about the end of a multi-stage run, but it can only withhold the request.
+        ok = ok
+            && tokio::time::timeout(
+                Duration::from_secs(15),
+                crate::native_shortcuts::all_idle(&robot),
+            )
             .await
-            .is_ok_and(|proof| proof.is_some());
+            .is_ok_and(|idle| idle.unwrap_or(false));
+        if ok {
+            ok = confirmed(expected, &history_after_hold(&robot, run, held_at).await);
         }
-        if !confirmed
-            || app.live.read().unwrap().epoch != epoch
-            || !coordination_bound(&app.data_dir, device)
-        {
+        // Everything above waited. The hold may have ended, been replaced or moved to another
+        // robot meanwhile, so it is looked up again before anything is requested.
+        let unchanged = {
+            let live = app.live.read().unwrap();
+            live.epoch == epoch && live.selected_device() == Some(device)
+        } && coordination_bound(&app.data_dir, device)
+            && releasable(&app.data_dir, device).map(|(current, _)| current) == Some(run);
+        if !(ok && unchanged) {
             app.release_watch.lock().unwrap().declined();
             return;
         }
@@ -228,8 +325,8 @@ mod tests {
         })
     }
 
-    fn ask(run: Uuid, cleaned: bool) -> Option<Due> {
-        Some(Due { run, cleaned })
+    fn ask(run: Uuid, expected: bool) -> Option<Due> {
+        Some(Due { run, expected })
     }
 
     #[test]
@@ -323,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_that_never_saw_cleaning_is_released_only_after_a_long_wait_and_needs_no_history() {
+    fn a_hold_under_which_nothing_was_sent_or_seen_waits_long_and_then_needs_a_readable_history() {
         let run = Uuid::new_v4();
         let (mut watch, start) = watched(run);
         for seconds in [0, 300, 600, 1_199] {
@@ -415,5 +512,114 @@ mod tests {
         let mut offline = base("docked", json!(false));
         offline["connection"] = json!("stale");
         assert_eq!(Activity::of(&offline), Activity::Unclear);
+    }
+
+    #[test]
+    fn a_start_this_computer_sent_makes_the_robot_expected_to_work_even_if_it_was_never_seen_working()
+     {
+        let run = Uuid::new_v4();
+        let (mut watch, start) = watched(run);
+        assert!(
+            !watch.wants_dispatch_read(at(0, start)),
+            "nothing is watched yet"
+        );
+        watch.due(Some(run), Activity::Quiet, at(0, start));
+        assert!(watch.wants_dispatch_read(at(1, start)));
+        watch.note_dispatch(false, at(1, start));
+        // The journal is not read again at once, and not at all after a start is known.
+        assert!(!watch.wants_dispatch_read(at(20, start)));
+        assert!(watch.wants_dispatch_read(at(31, start)));
+        watch.note_dispatch(true, at(31, start));
+        assert!(!watch.wants_dispatch_read(at(600, start)));
+        // After a restart the robot is not seen working, but the journal knows a start was sent:
+        // the short quiet period applies and the history must hold the job.
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(40, start)), None);
+        assert_eq!(
+            watch.due(Some(run), Activity::Quiet, at(340, start)),
+            ask(run, true)
+        );
+    }
+
+    #[test]
+    fn a_new_hold_forgets_that_a_start_was_sent() {
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let (mut watch, start) = watched(first);
+        watch.due(Some(first), Activity::Quiet, at(0, start));
+        watch.note_dispatch(true, at(1, start));
+        watch.due(Some(second), Activity::Quiet, at(2, start));
+        assert!(watch.wants_dispatch_read(at(3, start)));
+        assert_eq!(
+            watch.due(Some(second), Activity::Quiet, at(400, start)),
+            None
+        );
+    }
+
+    #[test]
+    fn the_history_decides_after_the_robot_is_quiet() {
+        use HistoryAfterHold::*;
+        // A job after the hold is the evidence when a cleaning was expected.
+        assert!(confirmed(true, &Job));
+        assert!(!confirmed(true, &NoJob));
+        assert!(!confirmed(true, &Unknown));
+        // Nothing sent or seen: a readable history without a job lets the long wait end;
+        // an unreadable one never does.
+        assert!(confirmed(false, &NoJob));
+        assert!(!confirmed(false, &Unknown));
+        // A job somebody else started after the hold is a finished cleaning too.
+        assert!(confirmed(false, &Job));
+    }
+
+    #[test]
+    fn an_unreadable_or_ambiguous_history_is_never_read_as_no_job() {
+        use HistoryAfterHold::*;
+        assert_eq!(classify(Err(anyhow::anyhow!("offline")), false), Unknown);
+        assert_eq!(classify(Ok(true), true), Job);
+        assert_eq!(classify(Ok(false), false), NoJob);
+        // A job exists but could not be identified as a single record.
+        assert_eq!(classify(Ok(false), true), Unknown);
+    }
+
+    #[test]
+    fn the_journal_tells_a_start_that_was_sent_after_the_hold_from_one_that_was_not() {
+        let dir = std::env::temp_dir().join(format!("release-journal-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal = crate::journal::Journal::new(&dir);
+        let (device, held_at) = (Uuid::new_v4(), 1_800_000_000_000u64);
+        let write = |kind: &str, dispatched: Option<bool>, issued_at: u64, device: Uuid| {
+            journal
+                .reserve(
+                    Uuid::new_v4(),
+                    &crate::journal::Entry {
+                        device_id: device,
+                        kind: Some(kind.into()),
+                        dispatched,
+                        issued_at,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        };
+        assert!(!start_was_sent(&journal, device, held_at));
+        // Not a start, another robot's start, and a start that was refused before dispatch.
+        write("clean", Some(true), held_at + 5_000, device);
+        write(
+            "startNativeShortcut",
+            Some(true),
+            held_at + 5_000,
+            Uuid::new_v4(),
+        );
+        write("startNativeShortcut", Some(false), held_at + 5_000, device);
+        // A start from long before the hold belongs to an earlier run.
+        write(
+            "startNativeShortcut",
+            Some(true),
+            held_at - 10 * 60_000,
+            device,
+        );
+        assert!(!start_was_sent(&journal, device, held_at));
+        // A legacy record whose dispatch stage is unknown counts as sent.
+        write("startNativeShortcut", None, held_at + 20_000, device);
+        assert!(start_was_sent(&journal, device, held_at));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
