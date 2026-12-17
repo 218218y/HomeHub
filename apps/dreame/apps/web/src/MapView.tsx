@@ -68,6 +68,16 @@ function readView(key: string, legacy: string): View {
   } catch { return defaultView; }
 }
 
+const viewKeys = (deviceId: string, mapId: string | undefined) => ({
+  current: `dreame.mapView.${deviceId}.${mapId}`, legacy: `dreame.rotation.${deviceId}.${mapId}`,
+});
+
+/** The angle the main map is shown at: the map's own rotation plus the one the viewer chose. */
+export function savedMapAngle(map: MapData, deviceId: string) {
+  const keys = viewKeys(deviceId, map.id);
+  return normalize((map.rotation ?? 0) + readView(keys.current, keys.legacy).rotation);
+}
+
 export function localizedRoom(room: MapData['rooms'][number], demo: boolean, t: Props['t']) {
   if (demo && room.type !== 0) return t(demoRoomKeys[room.id]);
   const keys: Record<string, TextKey> = {
@@ -82,7 +92,7 @@ export function localizedRoom(room: MapData['rooms'][number], demo: boolean, t: 
 }
 
 const noRooms: number[] = [];
-const BaseMap = memo(function BaseMap({ map, selected, focused, demo, roomNames, rooms, toggleRoom }: {
+export const BaseMap = memo(function BaseMap({ map, selected, focused, demo, roomNames, rooms, toggleRoom }: {
   map: MapData; selected: number[]; focused?: number[]; demo: boolean;
   roomNames?: Map<number, string>; rooms?: number[]; toggleRoom: Props['toggleRoom'];
 }) {
@@ -131,8 +141,7 @@ export function MapView(props: Props) {
   const floorClip = useId();
   const [measuredSize, setSize] = useState<Point>();
   const size = measuredSize ?? unmeasuredSize;
-  const legacyKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
-  const mapKey = `dreame.mapView.${props.deviceId}.${props.mapId}`;
+  const { current: mapKey, legacy: legacyKey } = viewKeys(props.deviceId, props.mapId);
   const viewPath = !props.demo && !props.readOnly && map?.id && props.csrf ? mapPreferencePath(props.deviceId, map.id) : undefined;
   const [loadedView, setLoadedView] = useState<string>();
   const cachedView = useMemo(() => props.readOnly ? defaultView : readView(mapKey, legacyKey), [mapKey, legacyKey, props.readOnly]);

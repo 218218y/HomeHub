@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Type } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, Type, Wind } from 'lucide-react';
 import type { Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt } from '../../../packages/api-contracts';
 import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
@@ -10,6 +10,7 @@ import { LazySection, lazyComponent } from './LazySection';
 import { shortcutDraft, type NativeDraft } from './nativeShortcutDraft';
 import { nativeShortcutCanStart, nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
 import { RouteIcon, SuctionIcon } from './CleaningChoiceIcons';
+import { ShortcutMapPreview } from './ShortcutMapPreview';
 
 const NativeShortcutEditor = lazyComponent(async () => (await import('./NativeShortcutEditor')).NativeShortcutEditor);
 
@@ -230,7 +231,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }
           details.startSupported === undefined && catalogue?.trialEnabled === false && catalogue.writeSupported ? 'nativeUpdateBridge' : 'nativeStartUnsupported'
         )}</p>}
         {details.tasks ? <div className="native-plan-stage-grid">
-          {details.tasks.map((stage, index) => <StageCard key={index} stage={stage} stageIndex={index} map={mapMatches ? map : undefined} t={t}/>)}
+          {details.tasks.map((stage, index) => <StageCard key={index} stage={stage} stageIndex={index} map={mapMatches ? map : undefined} device={device} t={t}/>)}
         </div> : <p role="status">{t('nativeUnknownTasks')}</p>}
       </section>}
       {receipt && <p role="status">{t(receipt)}</p>}
@@ -238,8 +239,8 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStop, run, t }
   </section>;
 }
 
-function StageCard({ stage, stageIndex, map, t }: {
-  stage: NativeShortcutTask[]; stageIndex: number; map?: MapData; t: (key: TextKey) => string;
+function StageCard({ stage, stageIndex, map, device, t }: {
+  stage: NativeShortcutTask[]; stageIndex: number; map?: MapData; device: string; t: (key: TextKey) => string;
 }) {
   const headingId = useId();
   const roomIds = stage.map(task => task.roomId);
@@ -253,31 +254,12 @@ function StageCard({ stage, stageIndex, map, t }: {
       <span className="native-stage-number">{stageIndex + 1}</span>
     </div>
     <div className="native-plan-stage-card-body">
-      <StageMiniMap map={map} roomIds={roomIds} t={t}/>
+      <ShortcutMapPreview map={map} deviceId={device} rooms={roomIds} t={t}/>
       <div className="native-plan-room-list">
         {stage.map((task, roomIndex) => <RoomPlanCard key={task.roomId} task={task} map={map} order={roomIndex + 1} t={t}/>)}
       </div>
     </div>
   </article>;
-}
-
-function StageMiniMap({ map, roomIds, t }: { map?: MapData; roomIds: number[]; t: (key: TextKey) => string }) {
-  const picked = useMemo(() => new Set(roomIds), [roomIds]);
-  if (!map) return <div className="native-plan-mini-map native-plan-mini-map-empty"><span>{t('nativeMapUnknown')}</span></div>;
-  const [x0, y0, x1, y1] = map.bounds;
-  return <div className="native-plan-mini-map" aria-hidden="true">
-    <svg viewBox={`${x0} ${y0} ${x1 - x0} ${y1 - y0}`} preserveAspectRatio="xMidYMid meet">
-      <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="native-plan-map-floor" rx="18" ry="18"/>
-      {map.shapes.map(shape => {
-        const selected = shape.id > 0 && picked.has(shape.id);
-        return <path key={shape.id || `shape-${shape.d}`} d={shape.d} data-native-room-shape={shape.id} data-selected={selected || undefined} className={selected ? 'native-plan-map-room selected' : 'native-plan-map-room'} />;
-      })}
-      {map.rooms.filter(room => picked.has(room.id)).map(room => <g key={room.id} transform={`translate(${room.center[0]} ${room.center[1]})`}>
-        <circle r="16" className="native-plan-map-badge"/>
-        <text textAnchor="middle" dominantBaseline="central" className="native-plan-map-badge-text">{roomIds.indexOf(room.id) + 1}</text>
-      </g>)}
-    </svg>
-  </div>;
 }
 
 function RoomPlanCard({ task, map, order, t }: { task: NativeShortcutTask; map?: MapData; order: number; t: (key: TextKey) => string }) {
@@ -288,16 +270,22 @@ function RoomPlanCard({ task, map, order, t }: { task: NativeShortcutTask; map?:
       <strong dir="auto">{roomName}</strong>
       <span className="native-plan-order">{order}</span>
     </div>
-    <div className="native-plan-pills">
-      <PlanPill>{t(task.mode)}</PlanPill>
-      <PlanPill>×{task.passes}</PlanPill>
-      {task.mode !== 'mop' && <PlanPill><SuctionIcon value={task.suction} size={14}/>{t(task.suction)}</PlanPill>}
-      {task.wetness != null && <PlanPill><Droplets size={14} aria-hidden="true"/>{t('wetness')} {task.wetness}</PlanPill>}
-      {task.route && <PlanPill><RouteIcon value={task.route} size={18}/>{t(task.route)}</PlanPill>}
+    <div className="native-plan-choices" role="list">
+      <PlanChoice label={t(task.mode)} hint={t('mode')}>
+        {task.mode !== 'mop' && <Wind size={task.mode === 'sweep' ? 20 : 16}/>}{task.mode !== 'sweep' && <Droplets size={task.mode === 'mop' ? 20 : 16}/>}
+      </PlanChoice>
+      <PlanChoice label={`×${task.passes}`} hint={t('passes')} ltr><Repeat2 size={20}/></PlanChoice>
+      {task.mode !== 'mop' && <PlanChoice label={t(task.suction)} hint={t('suction')}><SuctionIcon value={task.suction} size={22}/></PlanChoice>}
+      {task.wetness != null && <PlanChoice label={`${t('wetness')} ${task.wetness}`} hint={t('wetness')}><Droplets size={20}/></PlanChoice>}
+      {task.route && <PlanChoice label={t(task.route)} hint={t(task.mode === 'mop' ? 'planMopRoute' : 'sweepRoute')}><RouteIcon value={task.route} size={26}/></PlanChoice>}
     </div>
   </div>;
 }
 
-function PlanPill({ children }: { children: ReactNode }) {
-  return <span className="native-plan-pill">{children}</span>;
+/** What the saved shortcut will do, drawn like a selected option of the cleaning controls. */
+function PlanChoice({ label, hint, ltr, children }: { label: string; hint: string; ltr?: boolean; children: ReactNode }) {
+  return <span className="native-plan-choice" role="listitem" title={hint}>
+    <span className="native-plan-choice-icon" aria-hidden="true">{children}</span>
+    <span className="native-plan-choice-label" dir={ltr ? 'ltr' : undefined}>{label}</span>
+  </span>;
 }
