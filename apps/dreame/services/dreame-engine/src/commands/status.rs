@@ -901,7 +901,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
     )
 }
 
-pub(super) fn motion_readiness_properties() -> Vec<PropId> {
+pub(crate) fn motion_readiness_properties() -> Vec<PropId> {
     let mut properties = ACTIVITY.to_vec();
     properties.extend([PropId::new(2, 2), PropId::new(3, 1)]);
     properties
@@ -930,6 +930,20 @@ pub(crate) async fn drive_qualification_status(
 ) -> anyhow::Result<Option<Status>> {
     let status = fresh(robot, &motion_readiness_properties()).await?;
     Ok(drive_status_safe(robot, &status, may_resume).then_some(status))
+}
+
+// Gate of the supervised dock-exit experiment only: an idle, charging robot with no work, no
+// fault and enough battery to be steered back. Ordinary drive and navigation do not use it.
+pub(super) fn dock_exit_ready(status: &Status, model: &str) -> bool {
+    is_docked_for_drive_recovery(status)
+        && !active_work(status)
+        && status.battery.is_some_and(|value| value >= 30)
+        && visible_faults(status, model, true).is_empty()
+}
+
+pub(crate) async fn dock_exit_status(robot: &Robot) -> anyhow::Result<Option<Status>> {
+    let status = fresh(robot, &motion_readiness_properties()).await?;
+    Ok(dock_exit_ready(&status, &robot.cloud_link().device.model).then_some(status))
 }
 
 pub(crate) async fn drive_recovery_ready(robot: &Robot) -> anyhow::Result<bool> {
@@ -1299,6 +1313,54 @@ mod tests {
         }
         status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
         assert!(!navigation_status_safe(&status, model));
+    }
+
+    #[test]
+    fn dock_exit_experiment_needs_an_idle_charging_robot_with_battery_and_no_fault() {
+        let model = "dreame.vacuum.r2253w";
+        let mut status = Status::default();
+        let error = PropId::new(2, 2);
+        let battery = PropId::new(3, 1);
+        for (id, value) in [
+            (STATE, State::Charging.code()),
+            (CHARGING, ChargingStatus::Charging.code()),
+            (TASK, TaskStatus::Completed.code()),
+            (STATION, SelfWashBaseStatus::Idle.code()),
+            (CLEANING_PAUSED, 0),
+            (error, 0),
+            (battery, 80),
+        ] {
+            status.update(id, &RawValue::Int(value));
+        }
+        assert!(dock_exit_ready(&status, model));
+        // Not off the dock, so nothing to leave; and no robot that is busy, low or faulted.
+        for (property, unsafe_value, restored) in [
+            (battery, 29, 80),
+            (error, 12, 0),
+            (CLEANING_PAUSED, 1, 0),
+            (
+                STATION,
+                SelfWashBaseStatus::Washing.code(),
+                SelfWashBaseStatus::Idle.code(),
+            ),
+            (
+                TASK,
+                TaskStatus::AutoCleaning.code(),
+                TaskStatus::Completed.code(),
+            ),
+            (
+                CHARGING,
+                ChargingStatus::NotCharging.code(),
+                ChargingStatus::Charging.code(),
+            ),
+        ] {
+            status.update(property, &RawValue::Int(unsafe_value));
+            assert!(!dock_exit_ready(&status, model), "{property:?}");
+            status.update(property, &RawValue::Int(restored));
+        }
+        assert!(dock_exit_ready(&status, model));
+        status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert!(!dock_exit_ready(&status, model));
     }
 
     #[test]
