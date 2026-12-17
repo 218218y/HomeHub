@@ -184,7 +184,8 @@ function isSuspended(camera) {
     archiveOwner: camera.id === archiveLiveId,
     archived: isArchived(camera),
     conflictingDevice: Boolean(solo && camera !== solo && usesNative(solo) && !usesShared(solo) && samePhysical(camera, solo)),
-    policy: preferences.policy, background: backgroundPaused, reviewing: archiveGroup !== undefined && !cardReview?.claimed,
+    // An open conversation keeps its camera while the page is in the background.
+    policy: preferences.policy, background: backgroundPaused && !camera.talk?.active(), reviewing: archiveGroup !== undefined && !cardReview?.claimed,
     otherControl: Boolean(focusId && solo && camera !== solo),
   });
 }
@@ -992,7 +993,9 @@ function reconcile() {
       else if (!camera.displayed) {
         if (camera.stalled && camera.attempt) camera.attempt.stalledSince = performance.now();
         if (camera.live) {
-          camera.live = false;
+          // The next presented frame still has to confirm the picture, but an open
+          // conversation is not closed because the page was out of view meanwhile.
+          if (!camera.talk?.active()) camera.live = false;
           camera.session?.verifyFrame();
           updateTile(camera);
         }

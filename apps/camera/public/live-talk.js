@@ -189,10 +189,8 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     cleanup(() => { void expected.context?.close().catch(() => {}); });
     expected.queue.close();
     lastMetrics = { ...expected.queue.stats(), encoderDropped: expected.encoderDropped, captureDropped: expected.captureDropped, peakCaptureMs: expected.peakCaptureMs, capture: expected.captureSettings, returnAudio: { ...expected.returnAudio, player: playerAudioState(expected.player) } };
-    window.removeEventListener('blur', loseFocus);
     window.removeEventListener('pagehide', loseFocus);
     window.removeEventListener('offline', loseFocus);
-    document.removeEventListener('visibilitychange', hidden);
     clearTimeout(expected.firstBatch);
     if (expected.listening) cleanup(() => listen(false));
     if (!expected.requested) {
@@ -204,8 +202,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     stopping = { lease, generation, view, player, probe, reservation: expected.reservation, attempts: 0, message: text };
     stopping.confirmed = confirmStop(stopping);
   }
+  // The conversation ends when the page is closed or the network is lost, not
+  // when the window loses focus or is covered: the person is still talking while
+  // they look at something else. Closing it is always one click on the button.
   const loseFocus = () => stop();
-  const hidden = () => { if (document.hidden) stop(); };
   const failed = turn => stop('השיחה נותקה', turn);
 
   async function start() {
@@ -227,7 +227,6 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     current = turn;
     window.addEventListener('pagehide', loseFocus);
     window.addEventListener('offline', loseFocus);
-    document.addEventListener('visibilitychange', hidden);
     button.setAttribute('aria-pressed', 'true');
     showAction('סגור דיבור דו־צדדי');
     message('פותח מיקרופון…');
@@ -249,12 +248,6 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.tracks = capture.getTracks();
       if (turn.cancel.signal.aborted) {
         turn.tracks.forEach(track => track.stop());
-        return;
-      }
-      // The browser permission prompt may temporarily take focus.
-      window.addEventListener('blur', loseFocus);
-      if (document.hidden || !document.hasFocus()) {
-        stop('', turn);
         return;
       }
       const settings = turn.tracks.find(track => track.kind === 'audio')?.getSettings?.() ?? {};
@@ -337,7 +330,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   }, { signal });
-  return { stop, async stopAndConfirm() {
+  return { stop, active: () => current !== undefined, async stopAndConfirm() {
     stop();
     await stopping?.confirmed;
     return !stopping;
