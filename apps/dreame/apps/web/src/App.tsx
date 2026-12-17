@@ -9,7 +9,7 @@ import {
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, History, HistoryMap, MapEdit, PassPreset, Receipt, ReceiptRecord,
+import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt, ReceiptRecord,
   StationAction } from '../../../packages/api-contracts';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
@@ -38,7 +38,6 @@ import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
 import { RoomShortcuts } from './RoomShortcuts';
 import { IndependentPasses } from './IndependentPasses';
-import { PassPresets } from './PassPresets';
 import { directIndependentCommand } from './cleaningPassPlan';
 import type { PassCount } from './cleaningPassPlan';
 import { resolvedTheme, subscribePresentation } from '../../../../../shared/ui/react/presentation';
@@ -529,19 +528,6 @@ export function App() {
     setSeparatePasses(!independent);
   }
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
-  const presetDraft: Omit<PassPreset, 'id' | 'name'> | undefined = readyScope && !geniusActive && snapshot.mode === 'sweepThenMop' ? {
-      format: 1, mode: snapshot.mode, sweepPasses, mopPasses, mapRevision: revision,
-      target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope },
-    } : undefined;
-  function loadPassPreset(preset: PassPreset) {
-    if (!inactive || disabled || !independent || preset.mode !== snapshot.mode ||
-        preset.mapRevision !== revision || !mapCurrent || !onActiveMap || mapIsStale) return;
-    selectScope(preset.target.scope);
-    if (preset.target.scope === 'rooms') setRooms(preset.target.rooms);
-    if (preset.target.scope === 'zone') setZones(preset.target.zones);
-    setSweepPasses(preset.sweepPasses);
-    setMopPasses(preset.mopPasses);
-  }
   const directPassCommand = independent && (demo || snapshot.independentNativePassGuard === true) && mapCurrent && onActiveMap && !mapIsStale ? directIndependentCommand({
     scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
@@ -642,9 +628,17 @@ export function App() {
       <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
     </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
   </div>;
+  // One line that says what Start will do with the separate counts, or what is missing.
+  // Coordination problems are reported once, next to Start.
+  const independentStatus: TextKey | undefined = !independent || jobAction ? undefined :
+    scope === 'rooms' && !rooms.length ? 'independentSelectRooms' :
+    scope === 'zone' && !zones.length ? 'independentSelectZone' :
+    directPassCommand ? 'independentDirect' : coordinatedCommand ? 'coordinatedStart' : useCoordination ? undefined :
+    demo ? 'independentDemo' : 'independentNeedsCoordination';
   const coordinationNotice = useCoordination && !jobAction && !sharedRun &&
     (!coordinationFresh ? 'coordinatedStatusStale' :
       snapshot.coordinatedPlansAvailable !== true || snapshot.coordinatedPlansReady !== true ? 'coordinatedWaitingExecutor' :
+      snapshot.deviceSettings?.customizedCleaning === true ? 'coordinatedCustomizedOn' :
       snapshot.deviceSettings?.customizedCleaning !== false || geniusActive ? 'coordinatedSettingsUnavailable' : null);
   const actions = <div className="action-group">
     {coordinationNotice && <p className="info-copy" role="status">{t(coordinationNotice)}</p>}
@@ -891,14 +885,8 @@ export function App() {
                         disabled={settingsDisabled || !inactive} onClick={toggleSeparatePasses}>
                         <Repeat2 size={16} aria-hidden="true"/>{t(independent ? 'independentExit' : 'independentTitle')}
                       </button>}
-                      {independent && <IndependentPasses mode={snapshot.mode} scope={scope} device={deviceId} demo={demo} rooms={rooms}
-                        map={mapCurrent && onActiveMap && !mapIsStale ? map : undefined} geniusActive={geniusActive}
-                        canStart={inactive && !disabled && readyScope} editable={inactive && !disabled} direct={Boolean(directPassCommand)}
-                        coordinated={Boolean(coordinatedCommand)} sweep={sweepPasses} mop={mopPasses}
-                        setSweep={setSweepPasses} setMop={setMopPasses} useRooms={ids => { selectScope('rooms'); setRooms(ids); }} run={command} t={t}/>}
-                      {independent && !demo && onActiveMap && mapCurrent && !mapIsStale && deviceId && csrf && revision &&
-                        <PassPresets key={`${deviceId}:${mapId}:${revision}`} device={deviceId} floor={mapId} revision={revision}
-                          csrf={csrf} mode={snapshot.mode} draft={presetDraft} disabled={disabled || !inactive || geniusActive} load={loadPassPreset} t={t}/>}
+                      {independent && <IndependentPasses sweep={sweepPasses} mop={mopPasses} setSweep={setSweepPasses} setMop={setMopPasses}
+                        editable={inactive && !disabled} status={independentStatus} t={t}/>}
                     </div>}
                   </div>
                   {(displayedScope === 'all' || (scopeLocked && geniusActive)) && genius && <>

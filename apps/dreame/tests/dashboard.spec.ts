@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Bounds, Command, PassPreset, Point, Snapshot } from '../packages/api-contracts';
+import type { Bounds, Command, Point, Snapshot } from '../packages/api-contracts';
 import { emptySnapshot } from '../packages/api-contracts';
 import { mapTransform, orderedBounds } from '../packages/map-renderer/transform';
 import { demoMaps } from '../apps/web/src/demo';
@@ -1386,7 +1386,7 @@ test('external cleaning jobs report scope, targets and settings without submitti
   expect(sent).toHaveLength(2);
 });
 
-test('independent passes preview does not silently start an unsupported sequence', async ({ page }) => {
+test('separate pass counts cycle like the passes button and start only a supported selection', async ({ page }) => {
   await page.goto('/');
   const panel = page.locator('section.controls');
   const separate = panel.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true });
@@ -1395,8 +1395,7 @@ test('independent passes preview does not silently start an unsupported sequence
   await expect(separate).toHaveCount(0);
   await panel.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
   await panel.getByRole('button', { name: 'חדרים', exact: true }).click();
-  await page.getByRole('button', { name: 'סלון', exact: true }).click();
-  const native = page.locator('.passes-button');
+  const native = page.locator('.passes-button').first();
   await expect(native).toHaveAccessibleName('סבבים · ×1');
   await native.click();
   await expect(native).toHaveAccessibleName('סבבים · ×2');
@@ -1405,23 +1404,35 @@ test('independent passes preview does not silently start an unsupported sequence
   expect(position.native.x).toBeLessThan(hint.x);
   expect(position.native.y).toBeLessThan(hint.y + hint.height);
   expect(position.split.y).toBeGreaterThan(position.native.y + position.native.height);
-  await panel.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
-  const vacuum = panel.getByRole('combobox', { name: 'סבבי שאיבה', exact: true });
-  const mop = panel.getByRole('combobox', { name: 'סבבי שטיפה', exact: true });
+  await separate.click();
+  const counts = panel.locator('.independent-passes');
+  await expect(counts.getByRole('combobox')).toHaveCount(0);
+  const vacuum = counts.getByRole('button', { name: /^סבבי שאיבה · ×/ });
+  const mop = counts.getByRole('button', { name: /^סבבי שטיפה · ×/ });
   const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
   await expect(native).toBeDisabled();
   await expect(native).toHaveAccessibleName('סבבים · ×1');
-  await expect(vacuum).toHaveValue('1');
-  await expect(mop).toHaveValue('2');
-  await expect(panel.locator('.independent-preview li')).toHaveCount(2);
-  await expect(panel.locator('.independent-preview li').nth(0)).toContainText('×1');
-  await expect(panel.locator('.independent-preview li').nth(1)).toContainText('×2');
+  await expect(vacuum).toHaveAccessibleName('סבבי שאיבה · ×1');
+  await expect(mop).toHaveAccessibleName('סבבי שטיפה · ×2');
+  // No room is selected yet: the panel says what is missing instead of a blocked path.
+  await expect(counts.getByRole('status')).toHaveText('בחרו את החדרים במפה לפי סדר הניקוי הרצוי.');
+  await expect(page.getByText('סדר הניקיון המבוקש')).toHaveCount(0);
+  await expect(page.getByText(/מנוע מתואם/)).toHaveCount(0);
   await expect(start).toBeDisabled();
-  await mop.selectOption('3');
-  await expect(mop).toHaveValue('3');
-  await expect(vacuum).toHaveValue('1');
-  await expect(panel.locator('.independent-preview li').nth(0)).toContainText('×1');
-  await expect(panel.locator('.independent-preview li').nth(1)).toContainText('×3');
+  await page.getByRole('button', { name: 'סלון', exact: true }).click();
+  await expect(counts.getByRole('status')).toHaveText('תצוגה מקדימה בלבד במצב הדגמה; אין הרצה בשלבים.');
+  await expect(start).toBeDisabled();
+  await mop.click();
+  await expect(mop).toHaveAccessibleName('סבבי שטיפה · ×3');
+  await expect(vacuum).toHaveAccessibleName('סבבי שאיבה · ×1');
+  await mop.click();
+  await expect(mop).toHaveAccessibleName('סבבי שטיפה · ×1');
+  await vacuum.click();
+  await vacuum.click();
+  await expect(vacuum).toHaveAccessibleName('סבבי שאיבה · ×3');
+  await vacuum.click();
+  await expect(vacuum).toHaveAccessibleName('סבבי שאיבה · ×1');
+  await mop.click();
   await expect(start).toBeDisabled();
   await panel.getByRole('button', { name: 'חזרה לסבבים הרגילים', exact: true }).click();
   await expect(vacuum).toHaveCount(0);
@@ -1438,44 +1449,33 @@ test('independent passes preview does not silently start an unsupported sequence
   await expect(separate).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('saving and loading an asymmetric regular plan leaves the robot untouched', async ({ page }) => {
+test('separate passes need no saved plan and say when coordination is not active on this PC', async ({ page }) => {
   const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
-  const floor = { ...demoMaps.main, id: '5', revision: 'preset-map' };
+  const floor = { ...demoMaps.main, id: '5', revision: 'plain-map' };
   const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'sweepThenMop',
     modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
     maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
-    live: { id: floor.id, activeRooms: [] },
+    live: { id: floor.id, activeRooms: [] }, deviceSettings: { customizedCleaning: false },
     freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() } };
-  const saved: PassPreset[] = [];
-  const robotCommands: unknown[] = [];
+  const requests: string[] = [];
+  page.on('request', request => requests.push(new URL(request.url()).pathname));
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     window.EventSource = class { close() {} } as unknown as typeof EventSource;
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
   await page.route('**/api/v1/maps/5?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
-  await page.route('**/api/v1/devices/*/maps/5/pass-presets', route => {
-    if (route.request().method() === 'POST') saved.push(route.request().postDataJSON().preset);
-    return route.fulfill({ json: saved });
-  });
-  await page.route('**/api/v1/commands', route => {
-    robotCommands.push(route.request().postDataJSON());
-    return route.fulfill({ status: 500 });
-  });
+  await page.route('**/api/v1/commands', route => route.fulfill({ status: 500 }));
   await page.goto('/');
   await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
-  const passes = page.getByRole('combobox', { name: 'סבבי שטיפה', exact: true });
-  const panel = page.getByRole('region', { name: 'תוכניות שמורות', exact: true });
-  await passes.selectOption('3');
-  await panel.getByRole('textbox', { name: 'שם התוכנית' }).fill('שאיבה ואז שטיפה');
-  await panel.getByRole('button', { name: 'שמירת תוכנית' }).click();
-  await expect(panel.getByRole('status')).toHaveText('התוכנית נשמרה במחשב.');
-  expect(saved).toMatchObject([{ mode: 'sweepThenMop', sweepPasses: 1, mopPasses: 3, target: { scope: 'all' } }]);
-  await passes.selectOption('2');
-  await panel.getByRole('button', { name: 'טעינת בחירה' }).click();
-  await expect(passes).toHaveValue('3');
+  const counts = page.locator('.independent-passes');
+  await counts.getByRole('button', { name: 'סבבי שטיפה · ×2', exact: true }).click();
+  await expect(counts.getByRole('status')).toHaveText(
+    'מספר סבבים שונה לשאיבה ולשטיפה מופעל דרך התיאום המקומי, והתיאום אינו פעיל במחשב הזה.');
+  await expect(page.getByRole('region', { name: 'תוכניות שמורות' })).toHaveCount(0);
+  await expect(page.getByText('תוכנית חדשה')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeDisabled();
-  expect(robotCommands).toEqual([]);
+  expect(requests.filter(path => path.includes('pass-presets') || path.endsWith('/commands'))).toEqual([]);
 });
 
 test('the dashboard submits whole-home and zone cleaning to the coordinated ledger', async ({ page }) => {
@@ -1502,7 +1502,8 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
-  await page.getByRole('combobox', { name: 'סבבי שטיפה', exact: true }).selectOption('3');
+  await page.getByRole('button', { name: 'סבבי שטיפה · ×2', exact: true }).click();
+  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText('הניקוי יתואם בין המחשבים המאושרים.');
   const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
   await start.click();
   await expect(page.getByText('התוכנית נשמרה ביומן הריצות וממתינה לביצוע.')).toBeVisible();
@@ -1519,12 +1520,34 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
     plan: { id: sent[1].id, target: { scope: 'zone', zones: [expect.arrayContaining([expect.any(Number)])] } } });
+  // A fresh page: coordination status ages while the zone is drawn.
+  snapshot.coordinationUpdatedAt = Date.now();
+  await page.reload();
+  await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
+  await page.getByRole('button', { name: 'סבבי שטיפה · ×2', exact: true }).click();
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText('בחרו את החדרים במפה לפי סדר הניקוי הרצוי.');
+  await expect(start).toBeDisabled();
+  await page.getByRole('button', { name: 'Living room', exact: true }).click();
+  await page.getByRole('button', { name: 'Dining room', exact: true }).click();
+  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText('הניקוי יתואם בין המחשבים המאושרים.');
+  await start.click();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent[2].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
+    plan: { id: sent[2].id, sweepPasses: 1, mopPasses: 3, target: { scope: 'rooms', rooms: [1, 3] } } });
   expect(sent.every(item => item.command.kind === 'coordinatedClean')).toBe(true);
+  snapshot.deviceSettings = { customizedCleaning: true };
+  await page.reload();
+  await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
+  await expect(page.getByText('כדי להריץ סבבים נפרדים כבו את ״ניקיון מותאם לחדרים״ בהגדרות השואב.')).toBeVisible();
+  await expect(start).toBeDisabled();
+  await page.getByRole('button', { name: 'חזרה לסבבים הרגילים', exact: true }).click();
+  snapshot.deviceSettings = { customizedCleaning: false };
   snapshot.coordinationUpdatedAt = Date.now() - 30_000;
   await page.reload();
   await expect(start).toBeEnabled();
   await expect(page.getByText('ממתין לעדכון מיומן הריצות.')).toHaveCount(0);
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(3);
   snapshot.coordinationUpdatedAt = Date.now();
   snapshot.coordinatedPlansReady = false;
   await page.reload();
@@ -1539,10 +1562,10 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   snapshot.coordinationUpdatedAt = Date.now();
   await page.reload();
   await expect(start).toBeEnabled();
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(3);
   await start.click();
-  await expect.poll(() => sent.length).toBe(3);
-  expect(sent[2].command).toEqual({ kind: 'start' });
+  await expect.poll(() => sent.length).toBe(4);
+  expect(sent[3].command).toEqual({ kind: 'start' });
 });
 
 test('a controller can request pause during review and another session sees the pending intent', async ({ page }) => {
