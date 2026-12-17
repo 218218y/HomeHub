@@ -483,15 +483,24 @@ pub(super) fn update_freshness(live: &mut Live) {
     } else {
         json!(commands::drying_progress(&live.telemetry.status))
     };
-    if stale
-        || commands::MAINTENANCE_READINESS_PROPERTIES.iter().any(|id| live.telemetry.is_stale(*id))
-        || (live.telemetry.status.raw.contains_key(&commands::DRAINAGE_STATUS)
-            && live.telemetry.is_stale(commands::DRAINAGE_STATUS))
+    let maintenance_stale = stale
+        || commands::MAINTENANCE_READINESS_PROPERTIES
+            .iter()
+            .any(|id| live.telemetry.is_stale(*id))
+        || (live
+            .telemetry
+            .status
+            .raw
+            .contains_key(&commands::DRAINAGE_STATUS)
+            && live.telemetry.is_stale(commands::DRAINAGE_STATUS));
+    if maintenance_stale
+        && let Some(actions) = live
+            .snapshot
+            .get_mut("stationMaintenance")
+            .and_then(Value::as_array_mut)
     {
-        if let Some(actions) = live.snapshot.get_mut("stationMaintenance").and_then(Value::as_array_mut) {
-            for action in actions {
-                action["available"] = json!(false);
-            }
+        for action in actions {
+            action["available"] = json!(false);
         }
     }
     if stale || live.telemetry.is_stale(commands::ROUTE) || live.telemetry.is_stale(commands::MODE)

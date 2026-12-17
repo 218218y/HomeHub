@@ -48,7 +48,8 @@ pub(super) fn maintenance_activity(s: &Status) -> Option<&'static str> {
         s.state.and_then(|v| v.known()),
         Some(State::Draining | State::AutoWaterDraining | State::ReturningToDrain)
     ) || s.raw.get(&DRAINAGE_STATUS).and_then(RawValue::as_i64) == Some(1)
-        || s.station.self_wash_base.and_then(|v| v.known()) == Some(SelfWashBaseStatus::ReturningToDrain)
+        || s.station.self_wash_base.and_then(|v| v.known())
+            == Some(SelfWashBaseStatus::ReturningToDrain)
     {
         Some("stationDrainingWater")
     } else if s.state.and_then(|v| v.known()) == Some(State::StationCleaning)
@@ -846,7 +847,10 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             ("cleaningJob", json!(cleaning_job(s))),
             ("cleaningScope", json!(cleaning_scope(s))),
             ("station", json!(station_options(robot, s, false))),
-            ("stationMaintenance", super::station_maintenance::snapshot(robot, s)),
+            (
+                "stationMaintenance",
+                super::station_maintenance::snapshot(robot, s),
+            ),
             (
                 "stationAfterCancel",
                 json!(if can_cancel(s) {

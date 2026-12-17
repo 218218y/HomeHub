@@ -320,8 +320,9 @@ test('room passes use stored profiles by default and can cycle through three ove
   await expect(page.getByRole('button', { name: 'מרבית', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
   const passes = page.locator('.passes-button');
+  await expect(page.getByText('מספר הסבבים השמור בשואב לכל חדר.', { exact: false })).toBeVisible();
   for (const expected of ['לפי החדר', 1, 2, 3, 'לפי החדר']) {
-    await expect(passes).toContainText(String(expected));
+    await expect(passes).toHaveAccessibleName(`סבבים · ${typeof expected === 'number' ? '×' + expected : expected}`);
     await passes.click();
   }
 });
@@ -1005,7 +1006,20 @@ test('live room profiles and topology edits preserve device and map identity', a
   await page.getByRole('group', { name: 'CleanGenius', exact: true }).getByRole('button', { name: 'ניקיון שגרתי' }).click();
   await expect.poll(() => commands[0]?.command).toEqual({ kind: 'cleanGenius', value: 'routine' });
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
-  await page.getByRole('button', { name: 'פרופילי חדרים' }).click();
+  const originalViewport = page.viewportSize()!;
+  const profileButton = page.getByRole('button', { name: 'פרופילי חדרים', exact: true });
+  const groupButton = page.getByRole('button', { name: 'קבוצות שמורות', exact: true });
+  for (const width of [originalViewport.width, 360]) {
+    await page.setViewportSize({ width, height: originalViewport.height });
+    await expect(profileButton).toBeVisible();
+    await expect(groupButton).toBeVisible();
+    const profile = (await profileButton.boundingBox())!;
+    const group = (await groupButton.boundingBox())!;
+    expect(profile.y).toBeCloseTo(group.y, 0);
+    expect(group.x + group.width).toBeLessThan(profile.x);
+  }
+  await page.setViewportSize(originalViewport);
+  await profileButton.click();
   const profiles = page.getByRole('dialog', { name: 'פרופילי חדרים' });
   await profiles.getByLabel('רטיבות מגבים').fill('23');
   await profiles.getByLabel('סבבים').selectOption('3');
@@ -1374,13 +1388,26 @@ test('external cleaning jobs report scope, targets and settings without submitti
 
 test('independent passes preview does not silently start an unsupported sequence', async ({ page }) => {
   await page.goto('/');
-  // Scope the controls by their stable panel class, independent of language.
   const panel = page.locator('section.controls');
+  const separate = panel.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true });
+  const combined = panel.getByRole('button', { name: 'שאיבה ושטיפה', exact: true });
+  await combined.click();
+  await expect(separate).toHaveCount(0);
   await panel.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
+  await panel.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.getByRole('button', { name: 'סלון', exact: true }).click();
+  const native = page.locator('.passes-button');
+  await native.click();
+  await expect(native).toHaveAccessibleName('סבבים · ×1');
+  const position = { split: (await separate.boundingBox())!, native: (await native.boundingBox())! };
+  expect(position.native.x).toBeLessThan(position.split.x);
+  expect(position.native.y).toBeCloseTo(position.split.y, 0);
   await panel.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
   const vacuum = panel.getByRole('combobox', { name: 'סבבי שאיבה', exact: true });
   const mop = panel.getByRole('combobox', { name: 'סבבי שטיפה', exact: true });
   const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
+  await expect(native).toBeDisabled();
+  await expect(native).toHaveAccessibleName('סבבים · לפי החדר');
   await expect(vacuum).toHaveValue('1');
   await expect(mop).toHaveValue('2');
   await expect(panel.locator('.independent-preview li')).toHaveCount(2);
@@ -1397,6 +1424,15 @@ test('independent passes preview does not silently start an unsupported sequence
   await expect(vacuum).toHaveCount(0);
   await expect(mop).toHaveCount(0);
   await expect(start).toBeEnabled();
+  await expect(native).toBeEnabled();
+  await expect(native).toHaveAccessibleName('סבבים · לפי החדר');
+  await separate.click();
+  await combined.click();
+  await expect(separate).toHaveCount(0);
+  await expect(mop).toHaveCount(0);
+  await expect(native).toBeEnabled();
+  await panel.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
+  await expect(separate).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('saving and loading an asymmetric regular plan leaves the robot untouched', async ({ page }) => {
@@ -1442,7 +1478,7 @@ test('saving and loading an asymmetric regular plan leaves the robot untouched',
 test('the dashboard submits whole-home and zone cleaning to the coordinated ledger', async ({ page }) => {
   const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
   const floor = { ...demoMaps.main, id: '5', revision: 'coordinated-map' };
-  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'both',
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'sweepThenMop',
     modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
     maps: [{ id: floor.id, name: floor.name, revision: floor.revision }], live: { id: floor.id, activeRooms: [] },
     workActive: false, coordinationArmed: true, coordinatedPlansAvailable: true, coordinatedPlansReady: true,
@@ -1468,7 +1504,7 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   await start.click();
   await expect(page.getByText('התוכנית נשמרה ביומן הריצות וממתינה לביצוע.')).toBeVisible();
   expect(sent[0].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
-    plan: { id: sent[0].id, format: 3, mode: 'both', target: { scope: 'all' }, sweepPasses: 1, mopPasses: 3 } });
+    plan: { id: sent[0].id, format: 3, mode: 'sweepThenMop', target: { scope: 'all' }, sweepPasses: 1, mopPasses: 3 } });
   await page.getByRole('button', { name: 'אזור', exact: true }).click();
   const canvas = (await page.locator('.map-canvas').boundingBox())!;
   await page.mouse.move(canvas.x + canvas.width * .35, canvas.y + canvas.height * .35);

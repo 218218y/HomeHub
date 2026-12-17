@@ -23,7 +23,14 @@ const BATTERY: PropId = PropId::new(3, 1);
 // the fresh pre-dispatch check. The motion readiness helper checks the full
 // state/task/charge/pause/station tuple, not just the UI's charging flag.
 pub(crate) const READINESS_PROPERTIES: &[PropId] = &[
-    STATE, TASK, CLEANING_PAUSED, CHARGING, STATION, ERROR, BATTERY, AUTO_EMPTY_STATUS,
+    STATE,
+    TASK,
+    CLEANING_PAUSED,
+    CHARGING,
+    STATION,
+    ERROR,
+    BATTERY,
+    AUTO_EMPTY_STATUS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +79,9 @@ fn robot_profile(robot: &Robot) -> Option<(Maintenance, u32)> {
 pub(super) fn observes_drainage(robot: &Robot) -> bool {
     robot_profile(robot).is_some()
         && (robot.status().raw.contains_key(&DRAINAGE_STATUS)
-            || robot.capabilities().is_some_and(|caps| caps.present(DRAINAGE_STATUS)))
+            || robot
+                .capabilities()
+                .is_some_and(|caps| caps.present(DRAINAGE_STATUS)))
 }
 
 fn ready(status: &Status, model: &str, observes_drainage: bool) -> bool {
@@ -87,9 +96,14 @@ fn ready(status: &Status, model: &str, observes_drainage: bool) -> bool {
     is_docked_for_drive_recovery(status)
         && navigation_status_safe(status, model)
         && drainage_idle
-        && matches!(status.raw.get(&AUTO_EMPTY_STATUS), Some(RawValue::Int(0 | 2)))
-        && status.raw.get(&ERROR).and_then(RawValue::as_i64).is_some()
-        && status.battery.is_some_and(|battery| (20..=100).contains(&battery))
+        && matches!(
+            status.raw.get(&AUTO_EMPTY_STATUS),
+            Some(RawValue::Int(0 | 2))
+        )
+        && status.raw.get(&ERROR).and_then(RawValue::as_i64) == Some(0)
+        && status
+            .battery
+            .is_some_and(|battery| (20..=100).contains(&battery))
 }
 
 pub(super) fn snapshot(robot: &Robot, status: &Status) -> Value {
@@ -115,7 +129,10 @@ fn plan(
     let (supported, build) = profile(model, firmware)
         .ok_or_else(|| anyhow::anyhow!("maintenance model or firmware unavailable"))?;
     anyhow::ensure!(supported == requested, "maintenance operation unsupported");
-    anyhow::ensure!(ready(status, model, observes_drainage), "maintenance requires an idle docked robot");
+    anyhow::ensure!(
+        ready(status, model, observes_drainage),
+        "maintenance requires an idle docked robot"
+    );
     Ok(wire::station(requested.operation(), Some(build)))
 }
 
@@ -130,7 +147,13 @@ pub(super) async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<
     anyhow::ensure!(supported == requested, "maintenance operation unsupported");
     let status = fresh(robot, READINESS_PROPERTIES).await?;
     let device = &robot.cloud_link().device;
-    let command = plan(&device.model, &device.firmware, requested, &status, observes_drainage(robot))?;
+    let command = plan(
+        &device.model,
+        &device.firmware,
+        requested,
+        &status,
+        observes_drainage(robot),
+    )?;
     // An action ACK proves receipt, not the completion of a several-minute
     // cycle. Keep the ordinary command receipt semantics; activity is reported
     // solely by the robot, with no synthetic completion time or retry.
@@ -139,8 +162,10 @@ pub(super) async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<
 
 #[cfg(test)]
 mod tests {
+    use super::super::status::{
+        can_cancel, cleaning_scope, free_for_work, maintenance_activity, phase,
+    };
     use super::*;
-    use super::super::status::{can_cancel, cleaning_scope, free_for_work, maintenance_activity, phase};
     use dreame_model::enums::{ChargingStatus, CodeEnum, SelfWashBaseStatus, State, TaskStatus};
 
     const L20: &str = "dreame.vacuum.r2253w";
@@ -174,7 +199,9 @@ mod tests {
         ] {
             assert_eq!(action.operation().encode(), payload);
             let command = plan(model, fw, action, &status, false).unwrap();
-            let Command::Action { id, input } = command else { panic!("expected a native action") };
+            let Command::Action { id, input } = command else {
+                panic!("expected a native action")
+            };
             assert_eq!((id.siid, id.aiid), (4, 4));
             assert_eq!(input, vec![json!({"piid":10, "value":payload})]);
             let other = if action == Maintenance::CleanStation {
@@ -191,7 +218,10 @@ mod tests {
         for request in [Request::DrainRobotWater, Request::CleanStation] {
             assert!(request.can_initiate_motion());
             assert!(!request.can_replace_work());
-            assert_eq!(serde_json::from_value::<Request>(json!({"kind": request.kind()})).unwrap(), request);
+            assert_eq!(
+                serde_json::from_value::<Request>(json!({"kind": request.kind()})).unwrap(),
+                request
+            );
         }
     }
 
@@ -236,12 +266,32 @@ mod tests {
     #[test]
     fn water_maintenance_is_busy_even_if_other_activity_fields_still_report_idle() {
         for (id, value, label) in [
-            (STATE, State::StationCleaning.code(), "stationCleaningWashboard"),
-            (TASK, TaskStatus::StationCleaning.code(), "stationCleaningWashboard"),
-            (STATE, State::AutoWaterDraining.code(), "stationDrainingWater"),
+            (
+                STATE,
+                State::StationCleaning.code(),
+                "stationCleaningWashboard",
+            ),
+            (
+                TASK,
+                TaskStatus::StationCleaning.code(),
+                "stationCleaningWashboard",
+            ),
+            (
+                STATE,
+                State::AutoWaterDraining.code(),
+                "stationDrainingWater",
+            ),
             (STATE, State::Draining.code(), "stationDrainingWater"),
-            (STATE, State::ReturningToDrain.code(), "stationDrainingWater"),
-            (STATION, SelfWashBaseStatus::ReturningToDrain.code(), "stationDrainingWater"),
+            (
+                STATE,
+                State::ReturningToDrain.code(),
+                "stationDrainingWater",
+            ),
+            (
+                STATION,
+                SelfWashBaseStatus::ReturningToDrain.code(),
+                "stationDrainingWater",
+            ),
             (DRAINAGE_STATUS, 1, "stationDrainingWater"),
         ] {
             let mut status = parked();
