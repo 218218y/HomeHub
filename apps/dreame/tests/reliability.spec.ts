@@ -216,7 +216,7 @@ test('native shortcut starts a combined room program without a trial toggle and 
 });
 
 // The private shortcut whose exclusion zone a cloud shortcut can clean around.
-async function zoneFixture(page: Page, options: { supported?: boolean; noGo?: [number, number, number, number][] } = {}) {
+async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; noGo?: [number, number, number, number][] } = {}) {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   let revision = floor.revision;
   const base: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id, maps: [floor],
@@ -241,6 +241,7 @@ async function zoneFixture(page: Page, options: { supported?: boolean; noGo?: [n
   await page.route('**/api/v1/commands', route => {
     const { id, command } = route.request().postDataJSON();
     sent.push(command);
+    if (options.rejectStart && command.kind === 'startNativeShortcut') return route.fulfill({ status: 409, json: { error: 'mapHoldConflict' } });
     return route.fulfill({ json: { id, status: command.mapOnly ? 'submitted' : 'accepted' } });
   });
   page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.accept(); });
@@ -267,7 +268,7 @@ test('a cloud shortcut adds the private shortcut zone first and starts only on t
   const dialog = await open();
   const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(dialog.getByText('removed automatically when the cleaning ends', { exact: false })).toContainText(zone.name);
+  await expect(dialog.getByText('removed automatically a few minutes after the cleaning ends', { exact: false })).toContainText(zone.name);
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
   expect(dialogs[0]).toContain('temporary exclusion zone');
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
@@ -281,6 +282,17 @@ test('a cloud shortcut adds the private shortcut zone first and starts only on t
   // Removal is the engine's job once the cleaning ends; this page asks for none.
   await page.waitForTimeout(800);
   expect(sent).toHaveLength(2);
+});
+
+test('a start that is refused after the zone was added asks for the zone to be removed', async ({ page }) => {
+  const { sent, publishHeld, open } = await zoneFixture(page, { rejectStart: true });
+  const dialog = await open();
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await publishHeld(true);
+  await expect.poll(() => sent.map(command => command.kind)).toEqual(['coordinatedShortcut', 'startNativeShortcut', 'removeMapHold']);
+  expect(sent[2]).toEqual({ kind: 'removeMapHold', run: 'shared-hold' });
+  await expect(dialog.getByText('The shortcut start was not confirmed', { exact: false })).toBeVisible();
 });
 
 test('the zone can be turned off for a start and the choice is remembered', async ({ page }) => {

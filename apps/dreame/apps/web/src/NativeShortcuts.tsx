@@ -181,12 +181,15 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
       return zoneHeld(current.snapshot, current.coordinationFresh) && !!current.map?.revision && current.map.revision !== before.revision;
     }, 120_000);
     if (!held) return 'nativeZoneNotConfirmed';
-    const withdraw = async (): Promise<TextKey> => {
+    // Removal asks for the original map back as soon as the robot is idle. It never
+    // touches a map under a robot that is cleaning, so asking is safe even when it
+    // is not known whether the start went through.
+    const withdraw = async (reason: TextKey): Promise<TextKey> => {
       const hold = latest.current.snapshot.sharedRun;
       if (hold) await run({ kind: 'removeMapHold', run: hold.id });
-      return 'nativeZoneCancelled';
+      return reason;
     };
-    if (document.hidden) return withdraw();
+    if (document.hidden) return withdraw('nativeZoneCancelled');
     await refresh(id);
     const ready = await waitFor(() => {
       const current = latest.current;
@@ -195,8 +198,9 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     }, 20_000);
     const current = latest.current;
     const start = ready && !document.hidden ? nativeShortcutStartCommand(current.catalogue, current.details, id, current.map) : undefined;
-    if (!start) return withdraw();
-    return startReceipt(await run(start));
+    if (!start) return withdraw('nativeZoneCancelled');
+    const result = await run(start);
+    return result?.status === 'verified' || result?.status === 'accepted' ? startReceipt(result) : withdraw('nativeZoneStartUnconfirmed');
   }
 
   async function runShortcut(action: 'start' | 'stop') {
