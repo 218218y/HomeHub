@@ -1164,8 +1164,16 @@ mod tests {
             (ActiveRunConflict, StatusCode::CONFLICT, "activeRunConflict"),
             (MapRestorePending, StatusCode::CONFLICT, "mapRestorePending"),
             (MapHoldConflict, StatusCode::CONFLICT, "mapHoldConflict"),
-            (RequestExpired, StatusCode::REQUEST_TIMEOUT, "requestExpired"),
-            (CoordinationUnknown, StatusCode::SERVICE_UNAVAILABLE, "coordinationUnknown"),
+            (
+                RequestExpired,
+                StatusCode::REQUEST_TIMEOUT,
+                "requestExpired",
+            ),
+            (
+                CoordinationUnknown,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "coordinationUnknown",
+            ),
         ] {
             assert_eq!(
                 crate::manual_control::Denial::refusal(Some(denial)),
