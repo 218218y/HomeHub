@@ -7,23 +7,29 @@
 //! durable intent, and the executor carries out through the same verified
 //! restore as a manual removal. That restore still demands a fresh idle robot
 //! and an unchanged map, so a wrong guess here cannot move a robot or overwrite
-//! an outside edit; at worst it asks late.
+//! an outside edit; at worst it asks late or the restore waits for the robot.
 //!
-//! The decision is deliberately conservative:
-//! - the robot must have been seen working after the hold was in place, or the
-//!   hold must have outlived any plausible start (nothing was ever cleaned);
-//! - it must then be quiet (docked or idle with no task, no pause flag, no
-//!   station cycle) for a continuous period, which also covers a recharge in
-//!   the middle of a job, because that keeps a task open;
-//! - an unknown or stale reading never counts as quiet.
+//! A robot that is idle between the stages of a native sequence is not proof
+//! that the sequence ended (docs/native-shortcuts.md), and the stage boundaries of
+//! a cloud shortcut have not been timed on hardware. The decision is therefore
+//! conservative on three independent grounds, all of which must hold:
+//! - the robot was seen working after the hold was in place;
+//! - it has been quiet (docked or idle with no task, no pause flag, no station
+//!   cycle, which also covers a recharge in the middle of a job) for several
+//!   minutes without interruption, far longer than any hand-over between stages;
+//! - the robot's own cleaning history holds a job that started after the hold.
 //!
-//! A restart of the engine forgets what it saw. That can only delay the
-//! release (the fallback below), never advance it.
+//! A hold that never saw any cleaning is released after a long wait instead,
+//! when the history has nothing to show by definition. An unknown or stale
+//! reading never counts as quiet, and a restart of the engine forgets what it
+//! saw, which can only delay the release.
 use super::*;
 
-const QUIET: Duration = Duration::from_secs(30);
-const NEVER_STARTED: Duration = Duration::from_secs(15 * 60);
+const QUIET: Duration = Duration::from_secs(5 * 60);
+const NEVER_STARTED: Duration = Duration::from_secs(20 * 60);
 const RETRY: Duration = Duration::from_secs(10 * 60);
+// A cloud job's start time is the robot's clock, the hold's the computer's.
+const CLOCK_SLACK_SECONDS: i64 = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Activity {
@@ -49,6 +55,14 @@ impl Activity {
     }
 }
 
+/// A removal that should be requested. `cleaned` says the robot was seen
+/// working, so the history must also show that job before anyone asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Due {
+    run: Uuid,
+    cleaned: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ReleaseWatch {
     run: Option<Uuid>,
@@ -60,13 +74,13 @@ pub(crate) struct ReleaseWatch {
 
 impl ReleaseWatch {
     /// `run` is the hold to watch, or `None` when there is nothing to release.
-    /// Returns the run once the removal should be requested.
+    /// Returns what to confirm and ask for once the removal should be requested.
     pub(crate) fn due(
         &mut self,
         run: Option<Uuid>,
         activity: Activity,
         now: Instant,
-    ) -> Option<Uuid> {
+    ) -> Option<Due> {
         let Some(run) = run else {
             *self = Self::default();
             return None;
@@ -105,7 +119,10 @@ impl ReleaseWatch {
             return None;
         }
         self.asked = Some(now);
-        Some(run)
+        Some(Due {
+            run,
+            cleaned: self.worked,
+        })
     }
 
     /// Nothing is being watched, so a tick has nothing to look at.
@@ -120,19 +137,26 @@ impl ReleaseWatch {
     }
 }
 
-/// The run of a local hold that wants to be released, if there is one.
-pub(super) fn releasable(data: &FsPath, device: Uuid) -> Option<Uuid> {
+/// The run of a local hold that wants to be released, and when the hold took effect.
+pub(super) fn releasable(data: &FsPath, device: Uuid) -> Option<(Uuid, u64)> {
     let record = load(data, device).ok().flatten()?;
     (record.phase == "held" && record.map_only && record.release_after_cleaning)
-        .then(|| record.coordinated.map(|link| link.run))
+        .then(|| record.coordinated.map(|link| (link.run, record.updated)))
         .flatten()
+}
+
+/// A job that started once the hold was in place (not before it, nor long ago).
+fn started_after_hold(start_time: Option<i64>, held_at_ms: u64) -> bool {
+    start_time.is_some_and(|start| {
+        start > 0 && start.saturating_add(CLOCK_SLACK_SECONDS) >= (held_at_ms / 1000) as i64
+    })
 }
 
 pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &Arc<Robot>) {
     if !blocked(&app.data_dir, device) && app.release_watch.lock().unwrap().idle() {
         return;
     }
-    let run = releasable(&app.data_dir, device);
+    let held = releasable(&app.data_dir, device);
     let activity = {
         let live = app.live.read().unwrap();
         if live.epoch != epoch || live.selected_device() != Some(device) {
@@ -140,14 +164,15 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
         }
         Activity::of(&live.snapshot)
     };
-    let Some(run) = app
-        .release_watch
-        .lock()
-        .unwrap()
-        .due(run, activity, Instant::now())
+    let Some(Due { run, cleaned }) =
+        app.release_watch
+            .lock()
+            .unwrap()
+            .due(held.map(|(run, _)| run), activity, Instant::now())
     else {
         return;
     };
+    let held_at = held.map_or(0, |(_, at)| at);
     let app = app.clone();
     let robot = robot.clone();
     tokio::spawn(async move {
@@ -157,7 +182,18 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
             commands::sequence_observation(&robot, false),
         )
         .await;
-        let confirmed = matches!(&quiet, Ok(Ok(observation)) if observation.idle && observation.scope.is_none());
+        let mut confirmed = matches!(&quiet, Ok(Ok(observation)) if observation.idle && observation.scope.is_none());
+        if confirmed && cleaned {
+            // Idle alone does not prove the shortcut ended. The robot's own
+            // history must hold a job from after the hold; an unreadable
+            // history is no evidence.
+            confirmed = crate::history_api::recovery_completion_proof(&robot, run, |jobs| {
+                jobs.iter()
+                    .position(|job| started_after_hold(job.record.start_time, held_at))
+            })
+            .await
+            .is_ok_and(|proof| proof.is_some());
+        }
         if !confirmed
             || app.live.read().unwrap().epoch != epoch
             || !coordination_bound(&app.data_dir, device)
@@ -185,118 +221,159 @@ mod tests {
         start + Duration::from_secs(seconds)
     }
 
+    fn watched(run: Uuid) -> (ReleaseWatch, Instant) {
+        (ReleaseWatch::default(), {
+            let _ = run;
+            Instant::now()
+        })
+    }
+
+    fn ask(run: Uuid, cleaned: bool) -> Option<Due> {
+        Some(Due { run, cleaned })
+    }
+
     #[test]
-    fn the_robot_must_be_seen_working_and_then_stay_quiet_before_the_hold_is_released() {
-        let (run, start) = (Uuid::new_v4(), Instant::now());
-        let mut watch = ReleaseWatch::default();
+    fn the_robot_must_be_seen_working_and_then_stay_quiet_for_minutes_before_the_hold_is_released()
+    {
+        let run = Uuid::new_v4();
+        let (mut watch, start) = watched(run);
         assert_eq!(watch.due(Some(run), Activity::Quiet, at(0, start)), None);
         // The robot is still idle just after the start was accepted.
-        assert_eq!(watch.due(Some(run), Activity::Quiet, at(40, start)), None);
-        assert_eq!(watch.due(Some(run), Activity::Working, at(50, start)), None);
-        // Quiet for less than the settle time, including a brief dip while docked mid-job.
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(400, start)), None);
+        assert_eq!(
+            watch.due(Some(run), Activity::Working, at(450, start)),
+            None
+        );
+        // A pause between stages of the sequence restarts the quiet period.
         assert_eq!(
             watch.due(Some(run), Activity::Quiet, at(3_000, start)),
             None
         );
         assert_eq!(
-            watch.due(Some(run), Activity::Working, at(3_010, start)),
+            watch.due(Some(run), Activity::Working, at(3_200, start)),
             None
         );
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(3_020, start)),
+            watch.due(Some(run), Activity::Quiet, at(3_210, start)),
             None
         );
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(3_049, start)),
+            watch.due(Some(run), Activity::Quiet, at(3_509, start)),
             None
         );
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(3_050, start)),
-            Some(run)
+            watch.due(Some(run), Activity::Quiet, at(3_510, start)),
+            ask(run, true)
         );
     }
 
     #[test]
-    fn an_unclear_reading_never_counts_as_quiet_and_restarts_the_settle_time() {
-        let (run, start) = (Uuid::new_v4(), Instant::now());
-        let mut watch = ReleaseWatch::default();
+    fn an_unclear_reading_never_counts_as_quiet_and_restarts_the_quiet_period() {
+        let run = Uuid::new_v4();
+        let (mut watch, start) = watched(run);
         watch.due(Some(run), Activity::Working, at(0, start));
         watch.due(Some(run), Activity::Quiet, at(10, start));
-        assert_eq!(watch.due(Some(run), Activity::Unclear, at(30, start)), None);
-        assert_eq!(watch.due(Some(run), Activity::Quiet, at(45, start)), None);
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(75, start)),
-            Some(run)
+            watch.due(Some(run), Activity::Unclear, at(200, start)),
+            None
+        );
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(210, start)), None);
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(509, start)), None);
+        assert_eq!(
+            watch.due(Some(run), Activity::Quiet, at(510, start)),
+            ask(run, true)
         );
     }
 
     #[test]
     fn it_asks_once_and_asks_again_only_after_the_retry_time() {
-        let (run, start) = (Uuid::new_v4(), Instant::now());
-        let mut watch = ReleaseWatch::default();
+        let run = Uuid::new_v4();
+        let (mut watch, start) = watched(run);
         watch.due(Some(run), Activity::Working, at(0, start));
         watch.due(Some(run), Activity::Quiet, at(10, start));
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(40, start)),
-            Some(run)
+            watch.due(Some(run), Activity::Quiet, at(310, start)),
+            ask(run, true)
         );
-        assert_eq!(watch.due(Some(run), Activity::Quiet, at(45, start)), None);
-        assert_eq!(watch.due(Some(run), Activity::Quiet, at(639, start)), None);
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(315, start)), None);
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(909, start)), None);
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(640, start)),
-            Some(run)
+            watch.due(Some(run), Activity::Quiet, at(910, start)),
+            ask(run, true)
         );
     }
 
     #[test]
     fn a_fresh_reading_that_disagrees_withdraws_the_request() {
-        let (run, start) = (Uuid::new_v4(), Instant::now());
-        let mut watch = ReleaseWatch::default();
+        let run = Uuid::new_v4();
+        let (mut watch, start) = watched(run);
         watch.due(Some(run), Activity::Working, at(0, start));
         watch.due(Some(run), Activity::Quiet, at(10, start));
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(40, start)),
-            Some(run)
+            watch.due(Some(run), Activity::Quiet, at(310, start)),
+            ask(run, true)
         );
         watch.declined();
-        assert_eq!(watch.due(Some(run), Activity::Quiet, at(41, start)), None);
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(311, start)), None);
+        assert_eq!(watch.due(Some(run), Activity::Quiet, at(610, start)), None);
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(71, start)),
-            Some(run)
+            watch.due(Some(run), Activity::Quiet, at(611, start)),
+            ask(run, true)
         );
     }
 
     #[test]
-    fn a_hold_that_never_saw_cleaning_is_released_only_after_a_long_wait() {
-        let (run, start) = (Uuid::new_v4(), Instant::now());
-        let mut watch = ReleaseWatch::default();
-        for seconds in [0, 300, 600, 899] {
+    fn a_hold_that_never_saw_cleaning_is_released_only_after_a_long_wait_and_needs_no_history() {
+        let run = Uuid::new_v4();
+        let (mut watch, start) = watched(run);
+        for seconds in [0, 300, 600, 1_199] {
             assert_eq!(
                 watch.due(Some(run), Activity::Quiet, at(seconds, start)),
                 None
             );
         }
         assert_eq!(
-            watch.due(Some(run), Activity::Quiet, at(900, start)),
-            Some(run)
+            watch.due(Some(run), Activity::Quiet, at(1_200, start)),
+            ask(run, false)
         );
     }
 
     #[test]
     fn a_different_run_or_no_hold_forgets_what_was_seen() {
-        let (first, second, start) = (Uuid::new_v4(), Uuid::new_v4(), Instant::now());
-        let mut watch = ReleaseWatch::default();
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let (mut watch, start) = watched(first);
         watch.due(Some(first), Activity::Working, at(0, start));
         assert_eq!(
             watch.due(Some(second), Activity::Quiet, at(10, start)),
             None
         );
         assert_eq!(
-            watch.due(Some(second), Activity::Quiet, at(100, start)),
+            watch.due(Some(second), Activity::Quiet, at(400, start)),
             None
         );
-        assert_eq!(watch.due(None, Activity::Working, at(110, start)), None);
+        assert_eq!(watch.due(None, Activity::Working, at(410, start)), None);
         assert!(watch.idle());
+    }
+
+    #[test]
+    fn only_a_job_from_after_the_hold_counts_as_the_end_of_this_cleaning() {
+        let held_at_ms = 1_800_000_000_000u64;
+        let held = (held_at_ms / 1000) as i64;
+        assert!(started_after_hold(Some(held + 30), held_at_ms));
+        assert!(started_after_hold(Some(held), held_at_ms));
+        // The robot's clock may trail the computer's by a little.
+        assert!(started_after_hold(
+            Some(held - CLOCK_SLACK_SECONDS),
+            held_at_ms
+        ));
+        // A cleaning from before the hold, however recent, is not this one.
+        assert!(!started_after_hold(
+            Some(held - CLOCK_SLACK_SECONDS - 1),
+            held_at_ms
+        ));
+        assert!(!started_after_hold(Some(held - 6 * 3600), held_at_ms));
+        assert!(!started_after_hold(None, held_at_ms));
+        assert!(!started_after_hold(Some(0), held_at_ms));
     }
 
     #[test]
