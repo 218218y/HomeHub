@@ -499,7 +499,9 @@ fn held_access(request: &commands::Request) -> HeldAccess {
         | CoordinatedPause { .. }
         | CoordinatedResume { .. }
         | CoordinatedStop { .. }
-        | RemoveMapHold { .. } => HeldAccess::Deny,
+        | RemoveMapHold { .. }
+        | DrainRobotWater
+        | CleanStation => HeldAccess::Deny,
         Pause
         | Stop
         | Dock

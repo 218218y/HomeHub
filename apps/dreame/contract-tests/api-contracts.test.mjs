@@ -399,6 +399,26 @@ test('advanced mop and battery levels preserve optional/null observations and re
   }
 });
 
+test('native station maintenance is an optional, strictly decoded capability and readiness contract', () => {
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked' };
+  assert.equal(d.decodeSnapshot(snapshot).stationMaintenance, undefined);
+  for (const kind of ['drainRobotWater', 'cleanStation']) {
+    for (const available of [true, false]) {
+      const actions = [{ kind, available }];
+      assert.deepEqual(d.decodeSnapshot({ ...snapshot, stationMaintenance: actions }).stationMaintenance, actions);
+    }
+  }
+  for (const stationMaintenance of [
+    [{ kind: 'drain', available: true }],
+    [{ kind: 'cleanStation', available: 'true' }],
+    [{ kind: 'cleanStation' }],
+    [{ kind: 'cleanStation', available: true }, { kind: 'cleanStation', available: false }],
+    { kind: 'cleanStation', available: true },
+  ]) {
+    assert.throws(() => d.decodeSnapshot({ ...snapshot, stationMaintenance }), d.InvalidBridgePayload);
+  }
+});
+
 test('station duration, wash method and reported drying progress are strictly decoded', () => {
   for (const dryingTime of [2, 3, 4, null]) {
     const deviceSettings = { dryingTime };

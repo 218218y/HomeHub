@@ -65,6 +65,8 @@ pub enum Request {
     Empty,
     StopWash,
     StopDry,
+    DrainRobotWater,
+    CleanStation,
     StartNativeShortcut {
         shortcut_id: u32,
         revision: String,
@@ -154,6 +156,8 @@ impl Request {
                 | Self::Wash
                 | Self::Dry
                 | Self::Empty
+                | Self::DrainRobotWater
+                | Self::CleanStation
                 | Self::Rooms { .. }
                 | Self::Zone { .. }
                 | Self::ExclusionClean { .. }
@@ -184,6 +188,8 @@ impl Request {
             Self::Empty => "empty",
             Self::StopWash => "stopWash",
             Self::StopDry => "stopDry",
+            Self::DrainRobotWater => "drainRobotWater",
+            Self::CleanStation => "cleanStation",
             Self::Rooms { .. } => "rooms",
             Self::Zone { .. } => "zone",
             Self::GoTo { .. } => "goTo",

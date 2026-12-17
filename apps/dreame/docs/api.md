@@ -271,3 +271,46 @@
 
 - `engineVersion` identifies the bridge release (0.2.11 for this update); the settings screen displays the web release independently and reports mismatches without changing robot capabilities or permissions.
 - `GET /api/v1/diagnostics` additionally exposes `dndPresentation`: `scheduleSource` (legacy/task/null), `taskListAvailable`, `emptyTaskListAvailable`, `readUnavailable` (boolean/null), and `disableResumeAvailable`, `disableEmptyAvailable`, `reduceVolumeAvailable`. These describe the published device snapshot, not the raw property probe. A false-valued policy is still available. No times, revisions, credentials or task contents are exported by this summary. Compare with `dndProbe.selectedSource` to isolate a publication failure from a client rendering failure. This is additive; API version and DND writes are unchanged.
+
+## Native water-system and dock maintenance
+
+The Settings and Dock station pages expose the engine's optional
+`stationMaintenance` array: `[{kind:"drainRobotWater"|"cleanStation",available:boolean}]`.
+An older engine or an unknown model advertises no action. These are momentary
+commands, not persisted settings and not replacements for existing work.
+
+- L20 Ultra (`dreame.vacuum.r2253w`): `{"kind":"drainRobotWater"}` uses
+  `StationOp::DrainCleanWaterTank` (4.a4 with 4.10 = `"9,1"`).
+- X40 Ultra (`dreame.vacuum.r2416c`): `{"kind":"cleanStation"}` uses
+  `StationOp::WashboardSelfClean` (4.a4 with 4.10 = `"5,1"`).
+
+Source evidence: [pinned station operation codec](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/codec/station.rs),
+[pinned action encoder](https://github.com/rrgmc/dreame-control/blob/80006628fdbaa9b379454ff8c9365bd3e05cc5d1/crates/dreame-model/src/commands.rs),
+[Tasshack native operation implementations](https://github.com/Tasshack/dreame-vacuum/blob/master/custom_components/dreame_vacuum/dreame/device.py)
+(`start_draining(True)` and `start_station_cleaning`). The native app feature
+was reported by the owner for these two models; the pinned library's static
+capability table does not include them. Do not infer support for other models
+from generic self-washing capability. Firmware <= 1037 or an unparseable
+firmware version is excluded: the library's legacy argumentless action would
+not identify the selected maintenance operation. 7,1 means a different
+base/plumbing drainage action and is deliberately not used.
+
+Each request follows the existing device-scoped command gate, navigation
+interlocks and exclusion/coordination authorization. The fresh preflight
+requires a confirmed docked and idle robot (task completed, charging, station
+idle, no pause, no active reported faults, battery 20–100%, auto-empty inactive)
+and a non-active, valid drainage reading if that property is known.
+`interrupt:true` is rejected. The UI's availability is not authority and
+expires with readiness telemetry. Maintenance is reported as station activity
+from state/task or the drainage property 4.60, with no synthetic timer, no
+multi-command emulation and no automatic retry. Generic cancellation is not
+offered during water maintenance. A vendor ACK is an accepted request, not a
+verified finished cycle. The device firmware manages water and movement.
+
+Hardware acceptance (still required): start with each model confirmed idle
+and docked, observe its original app's matching function, then use HomeHub in
+a supervised test. Confirm the L20 drains its robot tank, not the station
+plumbing; confirm the X40 leaves the station and that water is dispensed and
+pumped out as intended. Check state reporting during and after the cycle,
+normal controls inhibited while active, and no action on the other model.
+Do not repeat an uncertain command until the device has been inspected.

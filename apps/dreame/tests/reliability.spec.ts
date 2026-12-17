@@ -2408,6 +2408,54 @@ test('SettingsChanged is displayed as an action-required warning', async ({ page
 });
 
 
+for (const [kind, label, model, firmware, other] of [
+  ['drainRobotWater', 'Empty robot water tank', 'dreame.vacuum.r2253w', '4.3.6_1639', 'Clean base station'],
+  ['cleanStation', 'Clean base station', 'dreame.vacuum.r2416c', '4.3.9_1771', 'Empty robot water tank'],
+] as const) {
+  test(`native maintenance ${kind} is explicit and never replaces work`, async ({ page }) => {
+    await mockBridge(page, { device: { ...device, model, firmware }, stationMaintenance: [{ kind, available: true }] });
+    const sent: unknown[] = [];
+    await page.route('**/api/v1/commands', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      expect(body.interrupt).toBeUndefined();
+      sent.push(body.command);
+      await route.fulfill({ json: { id: body.id, status: 'accepted' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Water system and dock maintenance' });
+    const action = panel.getByRole('button', { name: label, exact: true });
+    await expect(action).toBeEnabled();
+    await expect(panel.getByRole('button', { name: other, exact: true })).toHaveCount(0);
+    await action.click();
+    const dialog = page.getByRole('dialog', { name: 'Start this maintenance operation?' });
+    await expect(dialog).toBeVisible();
+    expect(sent).toEqual([]);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).last().click();
+    expect(sent).toEqual([]);
+    await action.click();
+    await dialog.getByRole('button', { name: 'Start', exact: true }).click();
+    await expect.poll(() => sent).toEqual([{ kind }]);
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('button', { name: 'Dock station', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Water system and dock maintenance' })
+      .getByRole('button', { name: label, exact: true })).toBeVisible();
+  });
+}
+
+test('station maintenance is unavailable while busy or not reported by the engine', async ({ page }) => {
+  await mockBridge(page, { phase: 'stationBusy', workActive: true, canCancel: false,
+    stationStatus: 'stationDrainingWater', stationMaintenance: [{ kind: 'drainRobotWater', available: false }] });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Water system and dock maintenance' });
+  await expect(panel.getByRole('button', { name: 'Empty robot water tank' })).toBeDisabled();
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    { ...emptySnapshot, connection: 'online', phase: 'docked', device, stationMaintenance: [] });
+  await expect(panel).toHaveCount(0);
+});
+
 test('station service during cleaning never sends a task replacement', async ({ page }) => {
   await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
     station: ['wash', 'empty'], stationAfterCancel: ['wash', 'empty', 'dry'] });

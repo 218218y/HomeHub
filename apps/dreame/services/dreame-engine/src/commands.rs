@@ -8,6 +8,8 @@ pub(crate) fn check_cleaning_zones(
 }
 mod request;
 mod status;
+mod station_maintenance;
+pub(crate) use station_maintenance::READINESS_PROPERTIES as MAINTENANCE_READINESS_PROPERTIES;
 mod verify;
 
 use crate::journal::{Entry, Journal};
@@ -84,7 +86,7 @@ pub(crate) async fn recovered_map_observation(robot: &Robot) -> anyhow::Result<S
 }
 use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
 pub(crate) use status::{
-    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRYING_PROGRESS, DUST_COLLECTION, GENIUS_MODE, MODE,
+    AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRAINAGE_STATUS, DRYING_PROGRESS, DUST_COLLECTION, GENIUS_MODE, MODE,
     ROUTE, SUCTION, WATER_TANK, WETNESS, cleaning_scope, drive_qualification_status,
     drive_recovery_ready, drive_status_safe, drying_progress, robot_supports_wetness,
     vacuum_routes, wetness_level,
@@ -449,7 +451,7 @@ async fn cancel_work(
     let mut current = status;
     // For an explicit stop, a failed status read still permits a single
     // stop attempt over the command transport.
-    let mut fallback = explicit && current.is_none();
+    let mut fallback = explicit && current.is_none() && status::maintenance_activity(&cached).is_none();
     loop {
         if stop
             .as_ref()
@@ -480,7 +482,9 @@ async fn cancel_work(
                 idle_reads = 0;
             }
             cancel_action(&status).or_else(|| {
-                (!navigation_stop_ack && !sent.contains(&CancelAction::Job))
+                (!navigation_stop_ack
+                    && status::maintenance_activity(&status).is_none()
+                    && !sent.contains(&CancelAction::Job))
                     .then_some(CancelAction::Job)
             })
         } else {
@@ -591,6 +595,17 @@ pub(crate) async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Statu
         .iter()
         .copied()
         .partition(|id| crate::device_settings::DND_SETTINGS.contains(id));
+    // Read the separate drainage indicator alongside activity when discovery
+    // or a prior report establishes that it is available. Do not indiscriminately
+    // query an unsupported property on other models.
+    let mut ordinary = ordinary;
+    if ids.contains(&status::STATE)
+        && ids.contains(&status::STATION)
+        && !ordinary.contains(&DRAINAGE_STATUS)
+        && station_maintenance::observes_drainage(robot)
+    {
+        ordinary.push(DRAINAGE_STATUS);
+    }
     if !ordinary.is_empty() {
         for property in robot.link().read(&ordinary).await? {
             if let (0, Some(value)) = (property.code, property.value)
@@ -1172,6 +1187,110 @@ mod tests {
             } else {
                 assert!(matches!(receipt, Outcome::Verified));
                 assert_eq!(*actions, [(4, 2), (4, 4), (2, 1)]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn station_maintenance_sends_one_native_action_only_after_fresh_readiness() {
+        use dreame_cloud::http::BoxFuture;
+        use dreame_cloud::{
+            CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region,
+        };
+        use dreame_model::enums::ChargingStatus;
+        use std::sync::{Arc, Mutex};
+
+        struct MaintenanceTransport {
+            state: State,
+            reject: bool,
+            actions: Mutex<Vec<Value>>,
+        }
+        impl HttpTransport for MaintenanceTransport {
+            fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
+                Box::pin(async move {
+                    let reply = if req.path().ends_with("/oauth/token") {
+                        json!({"access_token":"test-access","refresh_token":"test-refresh"})
+                    } else {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        let data = &payload["data"];
+                        let result = match data["method"].as_str().unwrap() {
+                            "get_properties" => json!([
+                                {"siid":2,"piid":1,"code":0,"value":self.state.code()},
+                                {"siid":2,"piid":2,"code":0,"value":0},
+                                {"siid":3,"piid":1,"code":0,"value":80},
+                                {"siid":3,"piid":2,"code":0,"value":ChargingStatus::Charging.code()},
+                                {"siid":4,"piid":7,"code":0,"value":TaskStatus::Completed.code()},
+                                {"siid":4,"piid":17,"code":0,"value":0},
+                                {"siid":4,"piid":25,"code":0,"value":SelfWashBaseStatus::Idle.code()},
+                                {"siid":15,"piid":5,"code":0,"value":0},
+                            ]),
+                            "action" => {
+                                self.actions.lock().unwrap().push(data["params"].clone());
+                                json!({"code":i64::from(self.reject)})
+                            }
+                            method => panic!("unexpected method: {method}"),
+                        };
+                        json!({"code":0,"success":true,"data":{"result":result}})
+                    };
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&reply).unwrap(),
+                    })
+                })
+            }
+        }
+
+        for (model, firmware, request, expected) in [
+            ("dreame.vacuum.r2253w", "4.3.6_1639", Request::DrainRobotWater, "9,1"),
+            ("dreame.vacuum.r2416c", "4.3.9_1771", Request::CleanStation, "5,1"),
+        ] {
+            for (state, interrupt, reject) in [
+                (State::Charging, false, false),
+                (State::Charging, false, true),
+                (State::Charging, true, false),
+                (State::AutoWaterDraining, false, false),
+                (State::StationCleaning, false, false),
+            ] {
+                let transport = Arc::new(MaintenanceTransport {
+                    state,
+                    reject,
+                    actions: Mutex::new(Vec::new()),
+                });
+                let client = CloudClient::login_with(
+                    CloudConfig::default().with_transport(transport.clone()),
+                    Region::Eu,
+                    "test@example.invalid",
+                    "test",
+                )
+                .await
+                .unwrap();
+                let robot = Robot::cloud(
+                    Arc::new(client),
+                    DeviceInfo {
+                        did: "test".into(),
+                        model: model.into(),
+                        firmware: firmware.into(),
+                        ..Default::default()
+                    },
+                );
+                let (_signal, stop) = tokio::sync::watch::channel(0);
+                let result = execute_with_journal(&robot, &request, interrupt, stop, request.ttl()).await;
+                let actions = transport.actions.lock().unwrap();
+                if state == State::Charging && !interrupt {
+                    assert_eq!(actions.len(), 1);
+                    assert_eq!(actions[0]["siid"], 4);
+                    assert_eq!(actions[0]["aiid"], 4);
+                    assert_eq!(actions[0]["in"], json!([{"piid":10,"value":expected}]));
+                    if reject {
+                        assert!(result.is_err());
+                    } else {
+                        // Successful acknowledgment is not physical completion.
+                        assert!(matches!(result.unwrap(), Outcome::Accepted));
+                    }
+                } else {
+                    assert!(result.is_err());
+                    assert!(actions.is_empty());
+                }
             }
         }
     }

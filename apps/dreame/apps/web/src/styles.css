@@ -438,6 +438,15 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .settings-switch span { width: 19px; height: 19px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #2546362f; }
 .settings-switch[aria-checked="true"] { background: #2f7959; justify-content: flex-end; }
 .station-layout { grid-template-columns: minmax(250px, .85fr) minmax(0,1.55fr); align-items: start; }
+.station-controls-column { display: grid; min-width: 0; gap: 12px; }
+.station-maintenance-panel .robot-setting-row { min-width: 0; align-items: start; }
+.station-maintenance-panel .robot-setting-row > div { min-width: 0; overflow-wrap: anywhere; }
+.station-maintenance-panel .robot-setting-row small { line-height: 1.45; }
+.station-maintenance-panel .robot-setting-row > button { align-self: center; }
+@media (max-width: 460px) {
+  .station-maintenance-panel .robot-setting-row { grid-template-columns: auto minmax(0,1fr); }
+  .station-maintenance-panel .robot-setting-row > button { grid-column: 2; justify-self: start; }
+}
 .station-frequency { margin-top: 12px; border-top: 1px solid var(--line); }
 .maintenance-list { list-style: none; padding: 0; margin: 0; }
 .life { display: grid; grid-template-columns: minmax(80px,1.15fr) minmax(65px,1.7fr) minmax(55px,.75fr) auto;

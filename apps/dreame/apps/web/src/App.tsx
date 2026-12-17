@@ -1,3 +1,4 @@
+import { StationMaintenanceControls } from './StationMaintenance';
 import { decodeBootstrap, decodeSnapshot, decodeDevices, decodeLogout, decodeHistory, decodeHistoryMap, decodeSchedules, decodePhotos, decodeReceipt, decodeHealth } from '../../../packages/api-contracts/decode';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HomeShortcutSettings, ShortcutCard } from '../../../../../shared/ui/react/HomeShortcuts';
@@ -919,28 +920,32 @@ export function App() {
         : <>
           <header className="page-title"><h1 data-page-entry key={page}>{t(page)}</h1>{page !== 'station' && canStop && cancelButton}</header>
           {page === 'station' && <div className="secondary-content station-layout">
-            <section className="panel detail"><h2>{t('station')}</h2>
-              {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
-              {snapshot.stationStatus === 'stationDrying' && snapshot.dryingProgress != null && <div className="setting-line">
-                <label htmlFor="station-drying-progress">{t('dryingProgress')} · {snapshot.dryingProgress}%</label>
-                <progress id="station-drying-progress" max={100} value={snapshot.dryingProgress}/>
-              </div>}
-              {Boolean(snapshot.supplies?.length) && <dl>{snapshot.supplies?.map(item =>
-                <div className="supply-line" key={item.name}><dt>{t(item.name as TextKey)}</dt><dd>{t(item.state as TextKey)}</dd></div>)}</dl>}
-              {Boolean(stationActions.length || cancelButton) && <div className="station-actions">{stationActions}{cancelButton}</div>}
-              {!stationActions.length && !cancelButton && <p>{t('noStation')}</p>}
-              {snapshot.autoEmptyFrequency != null && <label className="setting-line station-frequency">
-                <span>{t('emptyFrequency')}</span>
-                <span className="small-select"><select value={snapshot.autoEmptyFrequency} disabled={settingsDisabled || !inactive}
-                  onChange={event => void command({ kind: 'setting', setting: { kind: 'autoEmptyFrequency', value: Number(event.target.value) } })}>
-                  {snapshot.autoEmptyFrequency === 0 && <option value="0" disabled>—</option>}
-                  {Array.from({ length: 10 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
-                </select><ChevronDown size={14}/></span>
-              </label>}
-              {snapshot.autoEmptyFrequency != null && snapshot.freshness?.stationSettingsStale && <p className="info-copy" role="status">
-                {t('stationSettingAged')}
-              </p>}
-            </section>
+            <div className="station-controls-column">
+              <section className="panel detail"><h2>{t('station')}</h2>
+                {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
+                {snapshot.stationStatus === 'stationDrying' && snapshot.dryingProgress != null && <div className="setting-line">
+                  <label htmlFor="station-drying-progress">{t('dryingProgress')} · {snapshot.dryingProgress}%</label>
+                  <progress id="station-drying-progress" max={100} value={snapshot.dryingProgress}/>
+                </div>}
+                {Boolean(snapshot.supplies?.length) && <dl>{snapshot.supplies?.map(item =>
+                  <div className="supply-line" key={item.name}><dt>{t(item.name as TextKey)}</dt><dd>{t(item.state as TextKey)}</dd></div>)}</dl>}
+                {Boolean(stationActions.length || cancelButton) && <div className="station-actions">{stationActions}{cancelButton}</div>}
+                {!stationActions.length && !cancelButton && <p>{t('noStation')}</p>}
+                {snapshot.autoEmptyFrequency != null && <label className="setting-line station-frequency">
+                  <span>{t('emptyFrequency')}</span>
+                  <span className="small-select"><select value={snapshot.autoEmptyFrequency} disabled={settingsDisabled || !inactive}
+                    onChange={event => void command({ kind: 'setting', setting: { kind: 'autoEmptyFrequency', value: Number(event.target.value) } })}>
+                    {snapshot.autoEmptyFrequency === 0 && <option value="0" disabled>—</option>}
+                    {Array.from({ length: 10 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+                  </select><ChevronDown size={14}/></span>
+                </label>}
+                {snapshot.autoEmptyFrequency != null && snapshot.freshness?.stationSettingsStale && <p className="info-copy" role="status">
+                  {t('stationSettingAged')}
+                </p>}
+              </section>
+              <StationMaintenanceControls key={`station-maintenance:${view}`} actions={snapshot.stationMaintenance}
+                disabled={disabled || Boolean(mapHold) || !inactive} t={t} start={kind => command({ kind })}/>
+            </div>
             <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={settingsDisabled} idle={inactive}
               reset={id => command({ kind: 'resetConsumable', id })} t={t}/>
           </div>}
@@ -976,6 +981,9 @@ export function App() {
                 savedMapReady={snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)} t={t}
                 save={setting => command({ kind: 'setting', setting })}/>
             </LazySection>
+            <StationMaintenanceControls key={`settings-maintenance:${view}`} actions={snapshot.stationMaintenance}
+              status={snapshot.stationStatus} disabled={disabled || Boolean(mapHold) || !inactive}
+              t={t} start={kind => command({ kind })}/>
             {!demo && snapshot.deviceSettings?.volume != null && <section className="panel detail">
               <h2>{t('locateRobot')}</h2><p className="info-copy">{t('locateRobotHint')}</p>
               <button type="button" className="secondary-button" disabled={settingsDisabled || !inactive}

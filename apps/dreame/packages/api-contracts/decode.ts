@@ -236,6 +236,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
     controlIntent: optional(shape({ revision: integer, action: choice('pause', 'resume'),
       status: choice('pending', 'applying', 'verified', 'unknown', 'cancelled') })),
   }), run => run.stage >= 0 && run.stage < run.total && run.total <= 8))),
+  stationMaintenance: optional(unique(list(shape({ kind: choice('drainRobotWater', 'cleanStation'), available: boolean })), value => value.kind)),
   station: list(station), stationAfterCancel: optional(list(station)), workActive: optional(boolean), canCancel: optional(boolean),
   cleaningJob: optional(boolean), cleaningScope: maybeNull(choice('all', 'rooms', 'zone')), stationStatus: optional(string), dryingProgress: maybeNull(checked(integer, n => n >= 0 && n <= 100)),
   supplies: optional(list(shape({ name: string, state: string }))), deviceSettings: optional(settings),

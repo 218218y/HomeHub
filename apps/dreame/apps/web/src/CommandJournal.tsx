@@ -9,6 +9,7 @@ const labels: Record<string, TextKey> = {
   start: 'start', pause: 'pause', resume: 'resume', stop: 'cancelWork', dock: 'dock',
   startNativeShortcut: 'nativeTitle',
   wash: 'wash', dry: 'dry', empty: 'empty', stopWash: 'stopWash', stopDry: 'stopDry',
+  drainRobotWater: 'drainRobotWater', cleanStation: 'cleanStation',
   rooms: 'rooms', zone: 'zone', exclusionClean: 'planTitle', goTo: 'goToPoint', mode: 'mode', route: 'route', suction: 'suction', water: 'water',
   wetness: 'wetness', cleanGenius: 'cleanGenius', cleanGeniusMode: 'cleanGenius',
   setting: 'deviceSettings', resetConsumable: 'resetCounter', editMap: 'saveEdit',

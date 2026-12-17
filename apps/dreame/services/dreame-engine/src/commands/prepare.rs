@@ -162,6 +162,10 @@ pub(super) async fn prepare(
         );
         return Ok((command, Verify::Ack));
     }
+    if matches!(request, DrainRobotWater | CleanStation) {
+        anyhow::ensure!(!after_cancel, "maintenance cannot replace work");
+        return super::station_maintenance::prepare(robot, request).await;
+    }
     let setting_properties = match request {
         Setting { setting } => setting_preflight_properties(setting),
         _ => Vec::new(),
@@ -697,7 +701,9 @@ pub(super) async fn prepare(
         | ResetConsumable { .. }
         | Schedule { .. }
         | GoTo { .. }
-        | StartNativeShortcut { .. } => unreachable!(),
+        | StartNativeShortcut { .. }
+        | DrainRobotWater
+        | CleanStation => unreachable!(),
     };
     Ok(action)
 }

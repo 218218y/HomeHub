@@ -137,6 +137,8 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     case 'wash': return { ...next, phase: 'stationBusy', station: ['stopWash'], stationStatus: 'stationWashing' };
     case 'dry': return { ...next, phase: 'stationBusy', station: ['stopDry'], stationStatus: 'stationDrying' };
     case 'empty': return { ...next, stationStatus: 'empty' };
+    // The demonstration does not pretend to be a qualified maintenance device.
+    case 'drainRobotWater': case 'cleanStation': return next;
   }
 }
 

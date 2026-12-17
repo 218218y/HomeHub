@@ -68,7 +68,7 @@ impl Telemetry {
         let wall_now = crate::timestamp();
         for property in properties {
             // 4:64 is push-only. Cached progress can belong to a prior cycle.
-            if property.id == crate::commands::DRYING_PROGRESS
+            if [crate::commands::DRYING_PROGRESS, crate::commands::DRAINAGE_STATUS].contains(&property.id)
                 || device_settings::requires_direct_observation(property.id)
             {
                 continue;
@@ -269,6 +269,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             && ![
                 device_settings::DRYING_TIME,
                 crate::commands::DRYING_PROGRESS,
+                crate::commands::DRAINAGE_STATUS,
                 crate::commands::MODE,
                 crate::commands::ROUTE,
                 PropId::new(4, 34),
@@ -360,6 +361,7 @@ mod tests {
             &[
                 device_settings::AI_OBSTACLE,
                 crate::commands::WATER_TANK,
+                crate::commands::DRAINAGE_STATUS,
                 crate::commands::CUSTOMIZED_CLEANING,
                 crate::commands::MODE,
                 crate::commands::ROUTE,

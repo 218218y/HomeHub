@@ -75,6 +75,8 @@ export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
 export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
 export type Water = 'low' | 'medium' | 'high';
 export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
+export type StationMaintenanceAction = 'drainRobotWater' | 'cleanStation';
+export type StationMaintenance = { kind: StationMaintenanceAction; available: boolean };
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type FaultAlert = { code: number; meaning: number };
 export type ScheduleRoomSettings = { room: number; passes: number; suction: number; mode: number; wetness: number };
@@ -182,12 +184,14 @@ export type Snapshot = {
     nativeHoldControl?: boolean; mapHeld?: boolean;
     controlIntent?: { revision: number; action: 'pause' | 'resume'; status: 'pending' | 'applying' | 'verified' | 'unknown' | 'cancelled' } } | null;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
+  stationMaintenance?: StationMaintenance[];
   stationStatus?: string; dryingProgress?: number | null; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;
   consumables: Consumable[]; autoEmptyFrequency?: number | null;
 };
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' | 'locate' }
+  | { kind: StationMaintenanceAction }
   | { kind: 'coordinatedClean'; floor: string; plan: Pick<PassPreset, 'target' | 'mapRevision' | 'sweepPasses' | 'mopPasses'> & { mode: Mode } }
   | { kind: 'coordinatedShortcut'; floor: string; revision: string; shortcut: SavedLivingKitchen; overrides: ExclusionSettings & { passes?: 1 | 2; sweepPasses?: 1 | 2 }; mapOnly?: true; releaseAfterCleaning?: true; native?: { request: string; shortcutId: number; revision: string; stages: number } }
   | { kind: 'coordinatedPause' | 'coordinatedResume' | 'coordinatedStop' | 'removeMapHold'; run: string }

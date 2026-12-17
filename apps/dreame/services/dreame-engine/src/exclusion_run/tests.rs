@@ -955,6 +955,8 @@ fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {
     assert_eq!(held_access(&Request::Pause), HeldAccess::Allow);
     assert_eq!(held_access(&Request::Dock), HeldAccess::Allow);
     assert_eq!(held_access(&Request::Locate {}), HeldAccess::Allow);
+    assert_eq!(held_access(&Request::DrainRobotWater), HeldAccess::Deny);
+    assert_eq!(held_access(&Request::CleanStation), HeldAccess::Deny);
     assert_eq!(
         held_access(&Request::Mode {
             value: "mop".into()

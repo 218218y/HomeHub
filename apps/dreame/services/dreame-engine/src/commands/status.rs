@@ -19,6 +19,8 @@ pub(crate) const MODE: PropId = PropId::new(4, 23);
 pub(crate) const ROUTE: PropId = PropId::new(4, 50);
 pub(crate) const GENIUS_MODE: PropId = PropId::new(28, 5);
 pub(super) const STATION: PropId = PropId::new(4, 25);
+// Drainage status is independent of pad-washing status (Tasshack 4:60).
+pub(crate) const DRAINAGE_STATUS: PropId = PropId::new(4, 60);
 pub(crate) const DRYING_PROGRESS: PropId = PropId::new(4, 64);
 pub(crate) const WATER_TANK: PropId = PropId::new(4, 6);
 const MOP_IN_STATION: PropId = PropId::new(4, 52);
@@ -32,16 +34,37 @@ pub(super) const STATION_READINESS: &[PropId] = &[
     DUST_COLLECTION,
     AUTO_EMPTY_STATUS,
 ];
-const TASK: PropId = PropId::new(4, 7);
+pub(super) const TASK: PropId = PropId::new(4, 7);
 pub(super) const CLEANING_PAUSED: PropId = PropId::new(4, 17);
-const CHARGING: PropId = PropId::new(3, 2);
+pub(super) const CHARGING: PropId = PropId::new(3, 2);
 pub(super) const ACTIVITY: &[PropId] = &[STATE, TASK, CLEANING_PAUSED, CHARGING, STATION];
 pub(crate) const WETNESS: PropId = PropId::new(28, 1);
+
+// These maintenance cycles are not cleaning jobs or mop washing. A robot
+// may keep reporting charging or an idle wash base during drainage; the
+// task/state and, where reported, drainage status take precedence.
+pub(super) fn maintenance_activity(s: &Status) -> Option<&'static str> {
+    if matches!(
+        s.state.and_then(|v| v.known()),
+        Some(State::Draining | State::AutoWaterDraining | State::ReturningToDrain)
+    ) || s.raw.get(&DRAINAGE_STATUS).and_then(RawValue::as_i64) == Some(1)
+        || s.station.self_wash_base.and_then(|v| v.known()) == Some(SelfWashBaseStatus::ReturningToDrain)
+    {
+        Some("stationDrainingWater")
+    } else if s.state.and_then(|v| v.known()) == Some(State::StationCleaning)
+        || s.task_status.and_then(|v| v.known()) == Some(TaskStatus::StationCleaning)
+    {
+        Some("stationCleaningWashboard")
+    } else {
+        None
+    }
+}
 
 pub fn phase(s: &Status) -> &'static str {
     use dreame::phase::Phase;
     let state = s.state.and_then(|value| value.known());
-    if washing_paused(s)
+    if maintenance_activity(s).is_some()
+        || washing_paused(s)
         || matches!(
             station_state(s),
             Some(
@@ -126,6 +149,9 @@ pub(super) fn active_work(s: &Status) -> bool {
 }
 
 fn cleaning_job(s: &Status) -> bool {
+    if maintenance_activity(s).is_some() {
+        return false;
+    }
     matches!(phase(s), "cleaning" | "paused")
         || s.task_status
             .and_then(|value| value.known())
@@ -187,7 +213,8 @@ pub(super) fn free_for_work(s: &Status) -> bool {
 }
 
 pub(super) fn docked_only_drying(s: &Status) -> bool {
-    station_state(s) == Some(SelfWashBaseStatus::Drying)
+    maintenance_activity(s).is_none()
+        && station_state(s) == Some(SelfWashBaseStatus::Drying)
         && s.charging.and_then(|v| v.known()).is_some_and(|value| {
             matches!(
                 value,
@@ -203,6 +230,7 @@ pub(super) fn docked_only_drying(s: &Status) -> bool {
 
 pub(super) fn can_cancel(s: &Status) -> bool {
     active_work(s)
+        && maintenance_activity(s).is_none()
         && !s
             .state
             .and_then(|value| value.known())
@@ -585,6 +613,9 @@ fn mid_job_station_options(s: &Status, wash_base: bool, empty_base: bool) -> Vec
 }
 
 pub(super) fn station_options(robot: &Robot, s: &Status, after_cancel: bool) -> Vec<&'static str> {
+    if maintenance_activity(s).is_some() {
+        return vec![];
+    }
     let wash_base = robot.has(Feature::SelfWashBase) == Some(true);
     let empty_base = robot.has(Feature::AutoEmptyBase) == Some(true);
     // Only drying may be offered as a replacement. Washing/emptying never
@@ -815,6 +846,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             ("cleaningJob", json!(cleaning_job(s))),
             ("cleaningScope", json!(cleaning_scope(s))),
             ("station", json!(station_options(robot, s, false))),
+            ("stationMaintenance", super::station_maintenance::snapshot(robot, s)),
             (
                 "stationAfterCancel",
                 json!(if can_cancel(s) {
@@ -825,7 +857,9 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             ),
             (
                 "stationStatus",
-                json!(if washing_paused(s) {
+                json!(if let Some(activity) = maintenance_activity(s) {
+                    Some(activity)
+                } else if washing_paused(s) {
                     Some("stationPaused")
                 } else {
                     station_state(s).map(|value| match value {
@@ -898,7 +932,7 @@ pub(crate) async fn drive_recovery_ready(robot: &Robot) -> anyhow::Result<bool> 
     Ok(is_docked_for_drive_recovery(&fresh(robot, ACTIVITY).await?))
 }
 
-fn is_docked_for_drive_recovery(status: &Status) -> bool {
+pub(super) fn is_docked_for_drive_recovery(status: &Status) -> bool {
     phase(status) == "docked"
         && matches!(
             status.charging.and_then(|value| value.known()),
