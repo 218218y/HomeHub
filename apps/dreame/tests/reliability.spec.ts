@@ -1442,8 +1442,9 @@ for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [fals
       await expect(dialog.locator('.robot-marker')).toHaveCount(0);
     }
     const dock = dialog.getByRole('button', { name: 'Return to charging dock', exact: true });
+    // The home tool is for a robot that is away from its dock; a docked robot is already home.
     if (phase === 'idle') await expect(dock).toBeEnabled();
-    else await expect(dock).toBeDisabled();
+    else await expect(dock).toHaveCount(0);
     await tool.click();
     const room = dialog.locator('[data-room-shape="1"]');
     async function pick(x: number, y: number) {
@@ -1469,7 +1470,7 @@ for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [fals
     expect(Math.abs(commands[0].point![0] - 277)).toBeLessThanOrEqual(3);
     expect(Math.abs(commands[0].point![1] - 224)).toBeLessThanOrEqual(3);
     await expect(dialog.locator('.drive-target-status')).toContainText('arrival is not verified');
-    await expect(dock).toBeDisabled();
+    if (phase === 'idle') await expect(dock).toBeDisabled();
     await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
     await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
     await expect.poll(() => commands.map(c => c.kind)).toEqual(['goTo', 'stop']);
@@ -1477,44 +1478,82 @@ for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [fals
   });
 }
 
-test('dock departure picks a point and verified arrival returns focus even after a lost handoff reply', async ({ page }) => {
-  const revision = 'fixture-map-revision';
-  await mockBridge(page, { phase: 'docked', battery: 80, activeMap: 'main', navigationMap: 'main',
-    maps: [{ id: 'main', name: 'Main floor', revision }] });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision, deviceId: device.id } }));
+async function dockedRobot(page: Page, drive: { post: (body: unknown) => { status?: number; json: unknown }; stopUncertain?: () => boolean }) {
+  const snapshot = { phase: 'docked' as const, battery: 80, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   const commands: string[] = [];
-  let commandId: string | undefined;
-  let reached = false;
-  let lostArrivalReply = false;
+  const posts: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     const body = route.request().postDataJSON();
     commands.push(body.command.kind);
-    commandId = body.id;
-    return route.fulfill({ json: { id: commandId, status: 'accepted' } });
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.route('**/api/v1/drive', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: {
-      available: true, goToAvailable: true, arrivalHandoff: true, stopUncertain: false } });
-    expect(route.request().postDataJSON()).toEqual({ action: 'completeNavigation', device: device.id, command: commandId });
-    if (reached && !lostArrivalReply) { lostArrivalReply = true; return route.abort('connectionreset'); }
-    return route.fulfill({ json: { state: reached ? 'arrived' : 'pending' } });
+      available: true, goToAvailable: true, leaveDockAvailable: true, stopUncertain: drive.stopUncertain?.() ?? false } });
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    return route.fulfill(drive.post(body));
   });
+  const publish = (next: Partial<Snapshot>) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify(value) })), { ...emptySnapshot, connection: 'online', device, ...snapshot, ...next });
+  return { commands, posts, publish };
+}
+
+test('leaving the dock is one direct request without a point, and the home tool is hidden while docked', async ({ page }) => {
+  const { commands, posts, publish } = await dockedRobot(page, { post: () => ({ json: { state: 'leaveDockAcknowledged' } }) });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Leave the dock', exact: true }).click();
+  await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
+  const exit = page.locator('.dashboard .drive-header-actions').getByRole('button', { name: 'Leave the dock', exact: true });
+  const home = page.getByRole('button', { name: 'Return to charging dock', exact: true });
+  await expect(exit).toBeEnabled();
+  await expect(home).toHaveCount(0);
+  await exit.click();
+  await expect.poll(() => posts).toEqual([{ action: 'leaveDock', device: device.id }]);
+  await expect(page.getByText('The robot is leaving the dock and will stop in front of it. It may announce remote control and run its fan.')).toBeVisible();
+  await expect(exit).toBeDisabled();
+  expect(commands).toEqual([]);
+  // Off the dock and at rest: the notice ends, the exit tool goes and the home tool takes its place.
+  await publish({ phase: 'idle' });
+  await expect(page.getByText(/is leaving the dock/)).toHaveCount(0);
+  await expect(exit).toHaveCount(0);
+  await expect(home.first()).toBeEnabled();
+  expect(posts).toHaveLength(1);
+});
+
+test('manual drive offers the same direct exit from the dock and no point picker for it', async ({ page }) => {
+  const { commands, posts } = await dockedRobot(page, { post: () => ({ json: { state: 'leaveDockAcknowledged' } }) });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
-  await expect(dialog.getByText('Choose a clear point outside the dock')).toBeVisible();
-  const point = await dialog.locator('[data-room-shape="1"]').evaluate(element => {
-    const p = new DOMPoint(277, 224).matrixTransform((element as SVGGraphicsElement).getScreenCTM()!);
-    return { x: p.x, y: p.y };
-  });
-  await page.mouse.click(point.x, point.y);
-  await dialog.getByRole('button', { name: 'Send to point', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Return to charging dock', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Leave the dock', exact: true }).click();
+  await expect(dialog.getByText('Choose a clear point outside the dock')).toHaveCount(0);
+  await expect(dialog.locator('.drive-target-status')).toContainText('The robot is leaving the dock');
+  // The robot moves by itself meanwhile: no steering until it is out and at rest.
   await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
-  reached = true;
-  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
-  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
-  expect(commands).toEqual(['goTo']);
+  expect(posts).toEqual([{ action: 'leaveDock', device: device.id }]);
+  expect(commands).toEqual([]);
+});
+
+test('a refused exit says so and can be tried again; an unconfirmed stop keeps the interlock message', async ({ page }) => {
+  let uncertain = false;
+  let reply: { status?: number; json: unknown } = { status: 409, json: { reason: 'conflict' } };
+  const { posts } = await dockedRobot(page, { post: () => reply, stopUncertain: () => uncertain });
+  await page.goto('/');
+  const exit = page.locator('.dashboard .drive-header-actions').getByRole('button', { name: 'Leave the dock', exact: true });
+  await expect(exit).toBeEnabled();
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The robot cannot leave the dock now' })).toBeVisible();
+  await expect(exit).toBeEnabled();
+  uncertain = true;
+  reply = { json: { state: 'uncertain' } };
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Leaving the dock was not confirmed' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Stop could not be verified' })).toBeVisible();
+  expect(posts).toHaveLength(2);
 });
 
 test('manual-drive home tool sends the existing dock command without a map and can stop a return', async ({ page }) => {
@@ -1712,29 +1751,34 @@ test('unverified receipts are available after reloading and can be checked', asy
   await expect(journal.locator('details.journal-history').getByText('Reviewed manually')).toBeVisible();
 });
 
-for (const language of ['he', 'en'] as const) test(`status leads the map header, dock actions sit beside it and manual drive stays by map editing (${language})`, async ({ page }) => {
-  await mockBridge(page, { phase: 'docked', battery: 80, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'layout' }] });
+for (const language of ['he', 'en'] as const) for (const phase of ['docked', 'idle'] as const) test(`status leads the map header, the dock action shares its row and manual drive stays by map editing (${language}, ${phase})`, async ({ page }) => {
+  await mockBridge(page, { phase, battery: 80, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'layout' }] });
   await page.addInitScript(value => localStorage.setItem('dreame.lang', value), language);
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'layout' } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  await page.route('**/api/v1/drive', route => route.fulfill({ json: { available: true, goToAvailable: true, navigationPending: false, stopUncertain: false } }));
+  await page.route('**/api/v1/drive', route => route.fulfill({ json: { available: true, goToAvailable: true, leaveDockAvailable: true, navigationPending: false, stopUncertain: false } }));
   await page.goto('/');
   const map = page.locator('.dashboard .map-canvas');
   await expect(map).toBeVisible();
   const status = page.locator('.dashboard .map-status');
-  const dock = page.locator('.dashboard .drive-header-actions .icon-button').last();
-  const depart = page.locator('.dashboard .drive-header-actions .icon-button').first();
+  const chip = status.locator('.control-state');
+  const tools = page.locator('.dashboard .drive-header-actions .icon-button');
+  // Docked: only the exit tool. Away from the dock: only the home tool.
+  await expect(tools).toHaveCount(1);
+  await expect(tools).toHaveAccessibleName(phase === 'docked' ? (language === 'he' ? 'יציאה מהתחנה' : 'Leave the dock') : (language === 'he' ? 'חזרה לעמדת הטעינה' : 'Return to charging dock'));
+  const tool = tools.first();
   const launcher = page.locator('.dashboard .drive-launcher');
   const edit = page.locator('.dashboard .edit-map-button');
-  await expect(dock).toBeVisible();
-  await expect(depart).toBeVisible();
   await expect(launcher).toBeVisible();
   await expect(edit).toBeVisible();
   const box = async (locator: typeof status) => (await locator.boundingBox())!;
-  const [mapBox, statusBox, dockBox, departBox, launcherBox, editBox] = [await box(map), await box(status), await box(dock), await box(depart), await box(launcher), await box(edit)];
-  // Above the map: the status on the left, the dock actions to its right, in either language.
-  for (const item of [statusBox, dockBox, departBox]) expect(item.y + item.height).toBeLessThanOrEqual(mapBox.y + 1);
-  expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(Math.min(dockBox.x, departBox.x) + 1);
+  const [mapBox, statusBox, chipBox, toolBox, launcherBox, editBox] = [await box(map), await box(status), await box(chip), await box(tool), await box(launcher), await box(edit)];
+  // Above the map: the status on the left, the tool to its right, in either language.
+  for (const item of [statusBox, toolBox]) expect(item.y + item.height).toBeLessThanOrEqual(mapBox.y + 1);
+  expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(toolBox.x + 1);
+  // The tool sits on the chip's row, not on the caption's: same vertical centre and same height.
+  expect(Math.abs((toolBox.y + toolBox.height / 2) - (chipBox.y + chipBox.height / 2))).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(toolBox.height - chipBox.height)).toBeLessThanOrEqual(1.5);
   // Below the map: manual drive stays beside map editing, never in the header.
   for (const item of [launcherBox, editBox]) expect(item.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
   expect(Math.abs((launcherBox.y + launcherBox.height / 2) - (editBox.y + editBox.height / 2))).toBeLessThan(editBox.height);

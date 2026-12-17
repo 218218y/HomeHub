@@ -278,11 +278,12 @@ export const decodeShortcuts: Decoder<Shortcut[]> = checked(unique(list(shape({ 
   revision: string, rooms: checked(unique(list(integer), n => n), rooms => rooms.length > 0 && rooms.length <= 63 && rooms.every(n => n > 0)),
   passes: checked(integer, n => n >= 0 && n <= 3), signature: maybeNull(checked(string, s => /^[0-9a-f]{64}$/i.test(s))) })), value => value.id), values => values.length <= 12);
 export const decodeDriveStatus = shape({ available: boolean, stopUncertain: boolean, reverseAvailable: optional(boolean),
-  goToAvailable: optional(boolean), navigationPending: optional(boolean), arrivalHandoff: optional(boolean) });
+  goToAvailable: optional(boolean), leaveDockAvailable: optional(boolean), navigationPending: optional(boolean), arrivalHandoff: optional(boolean) });
 export const decodeDriveLease = shape({ lease: nonempty });
 export const decodeDriveHold = shape({ accepted: boolean });
 export const decodeDriveStop = shape({ state: choice('stopAcknowledged', 'noMovement', 'uncertain') });
 export const decodeDriveArrival = shape({ state: choice('pending', 'arrived') });
+export const decodeDriveLeaveDock = shape({ state: choice('leaveDockAcknowledged', 'uncertain') });
 export const decodeDriveRecovery = shape({ state: choice('recovered') });
 export const decodeHealth = shape({ service: string, supervised: boolean });
 export const decodeCameraDiagnostic: Decoder<CameraDiagnostic> = shape({ model: string, firmware: string,
