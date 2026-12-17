@@ -145,6 +145,22 @@ pub(super) enum Denial {
     CoordinationUnknown,
 }
 
+impl Denial {
+    /// The refusal a client sees when the shared run ledger does not grant dispatch authority.
+    pub(super) fn refusal(reason: Option<Self>) -> crate::command_api::IssueError {
+        use Denial::*;
+        let (status, reason) = match reason.unwrap_or(ActiveRunConflict) {
+            AdmissionBusy => (StatusCode::CONFLICT, "admissionBusy"),
+            ActiveRunConflict => (StatusCode::CONFLICT, "activeRunConflict"),
+            MapRestorePending => (StatusCode::CONFLICT, "mapRestorePending"),
+            MapHoldConflict => (StatusCode::CONFLICT, "mapHoldConflict"),
+            RequestExpired => (StatusCode::REQUEST_TIMEOUT, "requestExpired"),
+            CoordinationUnknown => (StatusCode::SERVICE_UNAVAILABLE, "coordinationUnknown"),
+        };
+        crate::command_api::IssueError(status, Some(reason))
+    }
+}
+
 pub(super) enum DecisionResult {
     Manual(Box<Permit>),
     Controlled(crate::commands::Outcome),

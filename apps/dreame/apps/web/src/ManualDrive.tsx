@@ -8,7 +8,7 @@ import { boundedJson } from '../../../../../shared/ui/react/device-client.ts';
 import { Modal } from './Modal';
 import type { Point, Receipt } from '../../../packages/api-contracts';
 import type { DriveTarget } from './MapView';
-import type { Language } from '../../../packages/i18n';
+import type { Language, TextKey } from '../../../packages/i18n';
 
 const directions = [['forward', ArrowUp], ['left', RotateCcw], ['right', RotateCw], ['reverse', ArrowDown]] as const;
 type Direction = typeof directions[number][0];
@@ -23,7 +23,7 @@ const labels = {
     target: 'שליחה לנקודה', targetDisabled: 'ניווט לנקודה טרם אומת בדגם זה', selectTarget: 'בחרו נקודה פנויה במפה', invalidTarget: 'בחרו נקודה בתוך חדר, מחוץ לאזור אסור', sendTarget: 'שלח לנקודה', navigationSending: 'שולח יעד…', navigationAccepted: 'הפקודה התקבלה. ממתין לאימות הגעה. אפשר לעצור בכל רגע.', navigationUnknown: 'מצב הניווט אינו ודאי. בדקו את השואב ולחצו עצור.', navigationStopping: 'מאמת עצירת ניווט…',
     depart: 'יציאה מהתחנה', departHint: 'יציאה מהתחנה: השואב יוצא ועוצר מולה', leaveSending: 'שולח פקודת יציאה מהתחנה…',
     leaveSent: 'השואב יוצא מהתחנה ויעצור מולה. הוא עשוי להשמיע הודעת שליטה מרחוק ולהפעיל שאיבה.',
-    leaveRefused: 'לא ניתן לצאת מהתחנה כעת. השואב צריך להיות בטעינה, פנוי וללא תקלות.',
+    leaveRefused: 'פקודת היציאה נדחתה. בדקו את מצב השואב ונסו שוב.',
     leaveUnknown: 'לא התקבל אישור ליציאה מהתחנה; בדקו את מצב השואב.', leaveStayed: 'השואב לא עזב את התחנה. בדקו אותו ונסו שוב.', arrived: 'השואב הגיע ליעד.', steeringBlocked: 'נהיגה עם החצים חסומה כשהשואב מנוהל בתיאום בין מחשבים.',
     legacyArrival: 'הפקודה התקבלה. לאחר ההגעה לחצו עצור כדי לחזור לנהיגה.',
     dock: 'חזרה לעמדת הטעינה', dockSending: 'שולח פקודת חזרה לעמדה…', dockAccepted: 'פקודת החזרה לעמדה התקבלה.', dockUnknown: 'החזרה לעמדה לא אומתה; בדקו את מצב השואב.', dockStopFirst: 'יש לעצור את הניווט לפני החזרה לעמדה.',
@@ -42,7 +42,7 @@ const labels = {
     target: 'Go to point', targetDisabled: 'Point navigation is not verified on this model', selectTarget: 'Select a clear point on the map', invalidTarget: 'Select a point inside a room, outside restricted zones', sendTarget: 'Send to point', navigationSending: 'Sending destination…', navigationAccepted: 'Command acknowledged. Waiting to verify arrival. Stop is available at any time.', navigationUnknown: 'Navigation state is uncertain. Check the robot and press Stop.', navigationStopping: 'Verifying navigation stop…',
     depart: 'Leave the dock', departHint: 'Leave the dock: the robot drives out and stops in front of it', leaveSending: 'Sending leave-dock command…',
     leaveSent: 'The robot is leaving the dock and will stop in front of it. It may announce remote control and run its fan.',
-    leaveRefused: 'The robot cannot leave the dock now. It must be charging, idle and free of faults.',
+    leaveRefused: 'The leave-dock command was refused. Check the robot and try again.',
     leaveUnknown: 'Leaving the dock was not confirmed; check the robot.', leaveStayed: 'The robot did not leave the dock. Check it and try again.', arrived: 'The robot arrived.', steeringBlocked: 'Arrow-key driving is unavailable while this robot is coordinated across computers.',
     legacyArrival: 'Command acknowledged; arrival is not verified. Press Stop when finished.',
     dock: 'Return to charging dock', dockSending: 'Sending return to dock…', dockAccepted: 'Return to dock command acknowledged.', dockUnknown: 'Return to dock not verified; check robot status.', dockStopFirst: 'Stop point navigation before returning to the dock.',
@@ -58,13 +58,15 @@ const labels = {
     readOnly: 'HomeHub will read the robot and dock status.' },
 };
 
+// Refusal reasons the service names for a leave-dock request; the page's own texts explain them.
+const leaveReasons: ReadonlySet<string> = new Set(['coordinationUnknown', 'activeRunConflict', 'admissionBusy', 'mapHoldConflict', 'mapRestorePending', 'robotNotReady', 'requestExpired']);
 type Hold = { direction: Direction; input: string; arm?: Promise<{ lease: string }>; lease?: string; sequence: number; timer?: number; wake?: () => void };
 const heartbeatMs = 200;
 
 type Destination = { mapId: string; revision: string; point: Point };
 type NavigationState = 'ready' | 'navigationSending' | 'navigationAccepted' | 'navigationUnknown' | 'navigationStopping';
-export function ManualDrive({ device, csrf, path, online, lang, map, host, stationHost, targetMap, canNavigate, canStopNavigation, navigate, stopNavigation, canDock, returningToDock, atDock, dock, steeringBlocked }: {
-  device: string; csrf: string; path: string; online: boolean; lang: Language; host: HTMLElement | null; stationHost: HTMLElement | null; steeringBlocked?: boolean;
+export function ManualDrive({ device, csrf, path, online, lang, t, map, host, stationHost, targetMap, canNavigate, canStopNavigation, navigate, stopNavigation, canDock, returningToDock, atDock, dock, steeringBlocked }: {
+  device: string; csrf: string; path: string; online: boolean; lang: Language; t: (key: TextKey) => string; host: HTMLElement | null; stationHost: HTMLElement | null; steeringBlocked?: boolean;
   map: (options: { headerAction: ReactNode; targetSelection: DriveTarget }) => ReactNode;
   targetMap?: { id: string; revision: string }; canNavigate: boolean; canStopNavigation: boolean;
   navigate: (target: Destination) => Promise<Receipt | undefined>; stopNavigation: () => Promise<Receipt | undefined>;
@@ -88,6 +90,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, stati
   const [picking, setPicking] = useState(false);
   const [leaveDockAvailable, setLeaveDockAvailable] = useState(false);
   const [leaveNotice, setLeaveNotice] = useState<'leaveSending' | 'leaveSent' | 'leaveRefused' | 'leaveUnknown' | 'leaveStayed'>();
+  const [leaveReason, setLeaveReason] = useState<TextKey>();
   const leaveInProgress = useRef(false);
   const [arrivalHandoff, setArrivalHandoff] = useState(false);
   const [arrivalCommand, setArrivalCommand] = useState<string>();
@@ -187,7 +190,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, stati
     if (!leaveEnabled || leaveInProgress.current || dockInProgress.current || current.current || pendingStop.current || unavailable.current || navigationRef.current !== 'ready') return;
     leaveInProgress.current = true;
     setDockNotice(undefined); setPicking(false); setDestination(undefined); setInvalidTarget(false); setArrived(false);
-    setLeaveNotice('leaveSending');
+    setLeaveNotice('leaveSending'); setLeaveReason(undefined);
     try {
       const result = await read(path, decodeDriveLeaveDock, 'POST', { action: 'leaveDock', device }, csrf, AbortSignal.timeout(12_000));
       if (result.state === 'leaveDockAcknowledged') { setLeaveNotice('leaveSent'); return; }
@@ -195,6 +198,8 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, stati
     } catch (error) {
       // The service keeps its stop interlock whenever it could not confirm the stop, so ask it.
       setLeaveNotice(error instanceof ApiError ? 'leaveRefused' : 'leaveUnknown');
+      // The service names why it refused when the cause is known (coordination, a held zone, readiness).
+      if (error instanceof ApiError && leaveReasons.has(error.message)) setLeaveReason(error.message as TextKey);
       void read(path, decodeDriveStatus, 'GET', undefined, undefined, AbortSignal.timeout(3000))
         .then(value => { if (value.stopUncertain) { unavailable.current = true; stop(); setState('uncertain'); setLeaveNotice('leaveUnknown'); } }, () => {});
     } finally { leaveInProgress.current = false; }
@@ -431,7 +436,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, stati
       {(available || navBlocked) && <button type="button" ref={launcher} className="drive-launcher" disabled={!online} onClick={() => setOpen(true)}><Gamepad2 size={20} aria-hidden="true"/><span>{messages.title}</span></button>}
       {!open && (state === 'uncertain' || navBlocked) && <><p role="alert">{navBlocked ? messages.navigationUnknown : messages.uncertain}</p>{recoveryButton}</>}
       {!open && dockNotice && <p role="status">{messages[dockNotice]}</p>}
-      {!open && leaveNotice && <p role={leaveNotice === 'leaveRefused' || leaveNotice === 'leaveUnknown' || leaveNotice === 'leaveStayed' ? 'alert' : 'status'}>{messages[leaveNotice]}</p>}
+      {!open && leaveNotice && <p role={leaveNotice === 'leaveRefused' || leaveNotice === 'leaveUnknown' || leaveNotice === 'leaveStayed' ? 'alert' : 'status'}>{leaveNotice === 'leaveRefused' && leaveReason ? t(leaveReason) : messages[leaveNotice]}</p>}
       {!open && recoveryStatus}
     </>, host)}
     {confirmation !== null && <Modal title={messages.recoveryTitle} closeLabel={messages.close} close={() => setConfirmation(null)}>
@@ -455,7 +460,7 @@ export function ManualDrive({ device, csrf, path, online, lang, map, host, stati
           {steeringBlocked && <p className="drive-instructions">{messages.steeringBlocked}</p>}
           {!steeringBlocked && !reverseAvailable && <p className="drive-instructions">{messages.reverseUnavailable}</p>}
           {dockNotice && <p className="drive-target-status" role={dockNotice === 'dockUnknown' ? 'alert' : 'status'}>{messages[dockNotice]}</p>}
-          {leaveNotice && <p className="drive-target-status" role={leaveNotice === 'leaveRefused' || leaveNotice === 'leaveUnknown' || leaveNotice === 'leaveStayed' ? 'alert' : 'status'}>{messages[leaveNotice]}</p>}
+          {leaveNotice && <p className="drive-target-status" role={leaveNotice === 'leaveRefused' || leaveNotice === 'leaveUnknown' || leaveNotice === 'leaveStayed' ? 'alert' : 'status'}>{leaveNotice === 'leaveRefused' && leaveReason ? t(leaveReason) : messages[leaveNotice]}</p>}
           {navigationStatus && <p className="drive-target-status" role={navigation === 'navigationUnknown' ? 'alert' : 'status'} data-uncertain={navigation === 'navigationUnknown'}>{navigationStatus}</p>}
           {arrived && !navBlocked && <p role="status" className="drive-target-status">{messages.arrived}</p>}
           {!navBlocked && <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}><i aria-hidden="true"/>{messages[state]}</p>}

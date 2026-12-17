@@ -665,7 +665,7 @@ export function App() {
   const drivePositionFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
   const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
   const driveControl = !demo && !readOnlyAccount && deviceId && csrf && <ManualDrive key={view} device={deviceId} csrf={csrf} path={scopedPath('/drive')}
-    online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} host={driveHost} stationHost={stationHost}
+    online={connection === 'online' && !streamLost && !exclusionBusy} lang={lang} t={t} host={driveHost} stationHost={stationHost}
     targetMap={driveTarget} steeringBlocked={snapshot.coordinationArmed === true}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}

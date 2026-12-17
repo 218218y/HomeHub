@@ -1478,8 +1478,8 @@ for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [fals
   });
 }
 
-async function dockedRobot(page: Page, drive: { post: (body: unknown) => { status?: number; json: unknown }; stopUncertain?: () => boolean }) {
-  const snapshot = { phase: 'docked' as const, battery: 80, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] };
+async function dockedRobot(page: Page, drive: { post: (body: unknown) => { status?: number; json: unknown }; stopUncertain?: () => boolean; coordinationArmed?: boolean }) {
+  const snapshot = { phase: 'docked' as const, battery: 80, coordinationArmed: drive.coordinationArmed === true, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] };
   await mockBridge(page, snapshot);
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
@@ -1538,22 +1538,41 @@ test('manual drive offers the same direct exit from the dock and no point picker
   expect(commands).toEqual([]);
 });
 
-test('a refused exit says so and can be tried again; an unconfirmed stop keeps the interlock message', async ({ page }) => {
+test('a refused exit names the cause when the service knows it, and an unconfirmed stop keeps the interlock message', async ({ page }) => {
   let uncertain = false;
-  let reply: { status?: number; json: unknown } = { status: 409, json: { reason: 'conflict' } };
+  let reply: { status?: number; json: unknown } = { status: 409, json: { reason: 'robotNotReady' } };
   const { posts } = await dockedRobot(page, { post: () => reply, stopUncertain: () => uncertain });
   await page.goto('/');
   const exit = page.locator('.dashboard .drive-header-actions').getByRole('button', { name: 'Leave the dock', exact: true });
   await expect(exit).toBeEnabled();
   await exit.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'The robot cannot leave the dock now' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'The robot is not ready to leave' })).toBeVisible();
   await expect(exit).toBeEnabled();
+  reply = { status: 409, json: { reason: 'activeRunConflict' } };
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'A shared plan controls the robot' })).toBeVisible();
+  reply = { status: 409, json: {} };
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The leave-dock command was refused' })).toBeVisible();
   uncertain = true;
   reply = { json: { state: 'uncertain' } };
   await exit.click();
   await expect(page.getByRole('alert').filter({ hasText: 'Leaving the dock was not confirmed' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: 'Stop could not be verified' })).toBeVisible();
-  expect(posts).toHaveLength(2);
+  expect(posts).toHaveLength(4);
+});
+
+test('a robot coordinated across computers can still leave its dock, while arrow steering stays blocked', async ({ page }) => {
+  const { posts } = await dockedRobot(page, { post: () => ({ json: { state: 'leaveDockAcknowledged' } }), coordinationArmed: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByText('Arrow-key driving is unavailable while this robot is coordinated across computers.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+  const exit = dialog.getByRole('button', { name: 'Leave the dock', exact: true });
+  await expect(exit).toBeEnabled();
+  await exit.click();
+  await expect.poll(() => posts).toEqual([{ action: 'leaveDock', device: device.id }]);
 });
 
 test('manual-drive home tool sends the existing dock command without a map and can stop a return', async ({ page }) => {
