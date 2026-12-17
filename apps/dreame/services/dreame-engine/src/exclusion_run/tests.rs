@@ -60,6 +60,66 @@ fn terminal_recovery_proof_must_cover_the_exact_local_attempt() {
     assert!(!proof.covers(&link));
 }
 
+fn hold_document() -> Value {
+    json!({
+        "format":4,
+        "shortcut":{
+            "format":2, "id":Uuid::new_v4(), "name":"Living rooms", "mode":"mop", "sweepPasses":1,
+            "settings":{"suction":null,"route":null,"water":null,"wetness":null},
+            "baseSignature":Uuid::new_v4(), "strategy":null,
+            "calibration":{"revision":"map","roomIds":[1,6],"tableExclusion":[120,340,600,730],"marginMm":0,"mopPasses":2}
+        }
+    })
+}
+
+#[test]
+fn a_hold_made_for_a_shortcut_run_carries_its_marker_and_a_plain_hold_does_not() {
+    let plain: ExecutionPlan = serde_json::from_value(hold_document()).unwrap();
+    assert!(plain.map_only());
+    assert!(matches!(&plain, ExecutionPlan::MapHold(plan) if !plan.release));
+    // The marker is absent, not false, so a plan sealed before it existed keeps its proof.
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("release")
+            .is_none()
+    );
+    let mut document = hold_document();
+    document["release"] = json!(true);
+    let marked: ExecutionPlan = serde_json::from_value(document.clone()).unwrap();
+    assert!(marked.map_only());
+    assert!(matches!(&marked, ExecutionPlan::MapHold(plan) if plan.release));
+    assert_eq!(
+        serde_json::to_value(&marked).unwrap()["release"],
+        json!(true)
+    );
+    assert_ne!(
+        snapshot_proof(&plain).unwrap(),
+        snapshot_proof(&marked).unwrap()
+    );
+    document["unknown"] = json!(true);
+    assert!(serde_json::from_value::<ExecutionPlan>(document).is_err());
+}
+
+#[test]
+fn a_hold_authority_without_the_marker_cannot_start_a_shortcut() {
+    let authority = |release: Option<bool>| {
+        let mut value = json!({
+            "snapshot":{"schema":1,"link":{"run":Uuid::new_v4(),"epoch":1,"stage":0,"permit":Uuid::new_v4()},
+                "floor":"5","plan":Uuid::new_v4(),"planProof":"a","topology":"t","originalProof":"b","added":[1,2,3,4],
+                "restoreCustomized":false,"mapOnly":true},
+            "deviceProof":"c"
+        });
+        if let Some(release) = release {
+            value["release"] = json!(release);
+        }
+        serde_json::from_value::<HoldAuthority>(value).unwrap()
+    };
+    assert!(!authority(None).release);
+    assert!(!authority(Some(false)).release);
+    assert!(authority(Some(true)).release);
+}
+
 #[test]
 fn a_regular_room_plan_preserves_both_native_pass_counts_without_an_exclusion() {
     let mut saved = json!({
@@ -487,6 +547,7 @@ fn recovery_fixture() -> Recovery {
         dust_service: None,
         plan_proof: None,
         map_only: false,
+        release_after_cleaning: false,
     }
 }
 

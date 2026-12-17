@@ -133,6 +133,7 @@ pub(super) async fn run_worker(
                     live.snapshot["coordinationArmed"] = json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
                 });
                 crate::exclusion_run::recover_if_needed(app, id, epoch, &robot);
+                crate::exclusion_run::release_if_finished(app, id, epoch, &robot);
             }
             Ok(()) = requested_maps.changed() => {
                 map_refresh_pending = true;

@@ -78,6 +78,10 @@ struct Recovery {
     plan_proof: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     map_only: bool,
+    // Set only by a hold that was made for one native shortcut run. Such a hold
+    // is removed once the robot has finished and gone quiet; see `release`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    release_after_cleaning: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -568,6 +572,10 @@ pub(crate) fn controls_locked(data: &FsPath, device: Uuid) -> bool {
 pub(super) struct HoldAuthority {
     snapshot: RecoverySnapshot,
     device_proof: String,
+    // The coordinator read it from the sealed plan: the hold was made for one
+    // native shortcut run and ends with it.
+    #[serde(default)]
+    release: bool,
 }
 
 pub(super) async fn authorize_held_native(
@@ -604,9 +612,18 @@ pub(super) async fn authorize_held_native(
         | Water { .. }
         | Wetness { .. }
         | Route { .. } => Ok(()),
-        Start | Resume | Rooms { .. } | Zone { .. } | Dock => {
+        // The cloud shortcut cleans on the map the hold changed, so it is
+        // checked like any other cleaning that starts under the hold. Only a
+        // hold made for it (`release`) ends with that cleaning.
+        Start | Resume | Rooms { .. } | Zone { .. } | StartNativeShortcut { .. } | Dock => {
+            anyhow::ensure!(
+                hold.release || !matches!(request, StartNativeShortcut { .. }),
+                "this hold was not made for a native shortcut"
+            );
             let floor = snapshot.floor.parse::<i64>()?;
-            if let Rooms { map_id, .. } | Zone { map_id, .. } = request {
+            if let Rooms { map_id, .. } | Zone { map_id, .. } | StartNativeShortcut { map_id, .. } =
+                request
+            {
                 anyhow::ensure!(
                     map_id.0 == floor,
                     "held restriction belongs to another floor"
@@ -670,6 +687,8 @@ fn phase(app: &Bridge, device: Uuid, record: &mut Recovery, phase: &str) -> anyh
 }
 mod coordinated;
 pub(crate) use coordinated::*;
+mod release;
+pub(crate) use release::*;
 mod map_restriction;
 pub(crate) use map_restriction::*;
 mod observation;
@@ -1201,6 +1220,7 @@ fn recovery_record(
         dust_service: None,
         plan_proof: None,
         map_only: false,
+        release_after_cleaning: false,
     })
 }
 

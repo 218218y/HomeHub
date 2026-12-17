@@ -24,7 +24,8 @@ export type Link = { run: string; epoch: number; stage: number; permit: string }
 type RegularPlan = Record<string, unknown> & { format: 1 | 3; id: string; sweepPasses: number; mopPasses: number;
   mode: 'both' | 'sweepThenMop' | 'sweep' | 'mop'; target: { scope: 'all' | 'rooms' | 'zone' } };
 type ExclusionPlan = ReturnType<typeof dreameShortcut> & { format: 2; id: string };
-type MapHoldPlan = { format: 4; shortcut: ExclusionPlan };
+// `release` marks a hold made for one native shortcut run: it ends with that cleaning.
+type MapHoldPlan = { format: 4; shortcut: ExclusionPlan; release?: true };
 export type Plan = { plan: ExclusionPlan | RegularPlan | MapHoldPlan; deviceProof: string };
 export type Envelope = ReturnType<typeof dreameEnvelope>;
 export type Snapshot = { snapshot: Record<string, unknown>; digest: string };
@@ -46,10 +47,11 @@ export type Context = { api: Api; node: string; access: RunAccess; bridge: Endpo
 export const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 export function mapHoldPlan(input: unknown): MapHoldPlan {
-  const { format, shortcut } = document(input, ['format', 'shortcut']);
+  const release = Object.hasOwn(jsonObject(input), 'release');
+  const { format, shortcut, release: flag } = document(input, release ? ['format', 'shortcut', 'release'] : ['format', 'shortcut']);
   const saved = jsonObject(shortcut);
-  if (format !== 4 || saved.format !== 2 || !isUuid(saved.id)) throw new Error('Invalid Dreame map hold plan');
-  return { format, shortcut: { ...dreameShortcut(saved, saved.id), format: 2, id: saved.id } };
+  if (format !== 4 || saved.format !== 2 || !isUuid(saved.id) || release && flag !== true) throw new Error('Invalid Dreame map hold plan');
+  return { format, shortcut: { ...dreameShortcut(saved, saved.id), format: 2, id: saved.id }, ...(release ? { release: true as const } : {}) };
 }
 
 export function plan(input: unknown): Plan {

@@ -27,6 +27,10 @@ pub enum Request {
         overrides: crate::exclusion_run::ShortcutOverrides,
         #[serde(default)]
         map_only: bool,
+        // Only for a hold that a native shortcut will clean under: the hold
+        // ends with that cleaning instead of waiting for a person.
+        #[serde(default)]
+        release_after_cleaning: bool,
     },
     CoordinatedPause {
         run: uuid::Uuid,

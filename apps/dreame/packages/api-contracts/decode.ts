@@ -224,6 +224,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   coordinatedPlansAvailable: optional(boolean),
   coordinatedPlansReady: optional(boolean),
   mapHoldReady: optional(boolean),
+  mapHoldRelease: optional(boolean),
   coordinationUpdatedAt: optional(timestamp),
   coordinationUnknown: optional(boolean),
   sharedRun: optional(nullable(checked(shape({ id: nonempty, state: choice('ready', 'dispatching', 'review', 'cancel_review'),

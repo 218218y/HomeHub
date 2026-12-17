@@ -16,6 +16,7 @@ declare
     cleanup uuid;
     stop_request uuid := gen_random_uuid();
     native_request uuid := gen_random_uuid();
+    shortcut_request uuid;
 begin
     insert into auth.users(id) values(original_user),(successor_user);
     insert into homehub_private.homes(id) values(h);
@@ -83,8 +84,18 @@ begin
     perform test.check(not (v ? 'mapHold'),'legacy readers retain their wire format');
     perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,gen_random_uuid(),'enqueue','resume')='"denied"'::jsonb,
         'a map hold cannot resume motion');
-    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'startNativeShortcut')->>'reason'='mapHoldConflict',
-        'unverified vendor shortcuts cannot change the map under a hold');
+    shortcut_request := gen_random_uuid();
+    v := public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut');
+    perform test.check(v->>'request'=shortcut_request::text and v->'hold'->>'run'=hold::text and v->'hold'->'recovery'=envelope,
+        'a cloud shortcut start receives short write authority and the encrypted proof, which the engine checks against the hold');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'start')->>'reason'='admissionBusy',
+        'a shortcut start is a motion command and owns the permit while it is delivered');
+    perform test.check(public.homehub_dreame_finish_manual_control(h,1,device,shortcut_request),'the shortcut start releases its permit');
+    reset role;
+    update homehub_private.dreame_lan_runs set map_motion_until=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'dispatch')->>'reason'='mapHoldConflict',
+        'an unlisted command still cannot change the map under a hold');
 
     perform test.actor(original_user::text);
     v := public.homehub_dreame_admit_manual(h,1,device,native_request,'start');
