@@ -150,7 +150,7 @@ fn sample(started: Instant, status: &dreame_model::Status) -> Sample {
 /// One supervised leave-the-dock trial. It only sends the official remote-control step and its stop;
 /// it never sends a dock, navigation or cleaning command, and leaves the robot where it stops.
 async fn dock_exit_experiment(data: &std::path::Path, prompt: bool) -> anyhow::Result<()> {
-    let _lock = lock_data_store(data)?;
+    // The caller already holds the data-store lock; taking it again here would fail.
     let (selected, robot) = tokio::time::timeout(
         Duration::from_secs(16),
         account::qualification_robot(data, MODEL),
