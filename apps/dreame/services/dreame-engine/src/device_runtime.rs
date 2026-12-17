@@ -384,31 +384,6 @@ fn returning_to_dock(snapshot: &Value) -> bool {
     snapshot["phase"] == "returning"
 }
 
-#[cfg(test)]
-mod tests {
-    use super::returning_to_dock;
-    use serde_json::json;
-
-    #[test]
-    fn position_is_followed_while_the_robot_returns_to_the_dock() {
-        assert!(returning_to_dock(
-            &json!({ "phase": "returning", "cleaningJob": false })
-        ));
-        for phase in [
-            "cleaning",
-            "paused",
-            "docked",
-            "idle",
-            "stationBusy",
-            "error",
-            "unknown",
-        ] {
-            assert!(!returning_to_dock(&json!({ "phase": phase })), "{phase}");
-        }
-        assert!(!returning_to_dock(&json!({})));
-    }
-}
-
 async fn next_event(events: &mut Option<dreame::Events>) -> Option<Event> {
     match events {
         Some(events) => events.next().await,
@@ -551,4 +526,29 @@ pub(super) fn publish_status(
         }
         update_freshness(live);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::returning_to_dock;
+    use serde_json::json;
+
+    #[test]
+    fn position_is_followed_while_the_robot_returns_to_the_dock() {
+        assert!(returning_to_dock(
+            &json!({ "phase": "returning", "cleaningJob": false })
+        ));
+        for phase in [
+            "cleaning",
+            "paused",
+            "docked",
+            "idle",
+            "stationBusy",
+            "error",
+            "unknown",
+        ] {
+            assert!(!returning_to_dock(&json!({ "phase": phase })), "{phase}");
+        }
+        assert!(!returning_to_dock(&json!({})));
+    }
 }
