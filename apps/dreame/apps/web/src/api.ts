@@ -42,7 +42,7 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
     // The HomeHub gateway names why it refused a request made through the site.
     const refused = detail?.reason === 'viewOnly' ? 'viewOnlyAccount' : detail?.reason === 'homeOnly' ? 'homeOnlyAction' : 'requestForbidden';
     const message = reason === 'deviceMismatch' || reason === 'staleGeneration' || reason === 'coordinationUnknown' ||
-      reason === 'activeRunConflict' || reason === 'admissionBusy' || reason === 'mapHoldConflict' || reason === 'mapRestorePending' ? reason :
+      reason === 'activeRunConflict' || reason === 'admissionBusy' || reason === 'mapHoldConflict' || reason === 'mapRestorePending' || reason === 'robotNotReady' ? reason :
       response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
       response.status === 403 ? refused : response.status === 408 ? 'requestExpired' :
         response.status === 429 ? 'rateLimited' : response.status >= 500 ? 'unavailable' : 'commandError';

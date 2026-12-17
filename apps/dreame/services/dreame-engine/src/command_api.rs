@@ -52,7 +52,8 @@ pub(super) async fn issue(State(app): State<App>, Json(input): Json<CommandReque
     issue_for_device(app, input).await.into_response()
 }
 
-struct IssueError(StatusCode, Option<&'static str>);
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct IssueError(pub(super) StatusCode, pub(super) Option<&'static str>);
 
 impl From<StatusCode> for IssueError {
     fn from(status: StatusCode) -> Self {
@@ -330,16 +331,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                 }));
             }
             crate::manual_control::DecisionResult::Denied(reason) => {
-                use crate::manual_control::Denial::*;
-                let (status, reason) = match reason.unwrap_or(ActiveRunConflict) {
-                    AdmissionBusy => (StatusCode::CONFLICT, "admissionBusy"),
-                    ActiveRunConflict => (StatusCode::CONFLICT, "activeRunConflict"),
-                    MapRestorePending => (StatusCode::CONFLICT, "mapRestorePending"),
-                    MapHoldConflict => (StatusCode::CONFLICT, "mapHoldConflict"),
-                    RequestExpired => (StatusCode::REQUEST_TIMEOUT, "requestExpired"),
-                    CoordinationUnknown => (StatusCode::SERVICE_UNAVAILABLE, "coordinationUnknown"),
-                };
-                return Err(IssueError(status, Some(reason)));
+                return Err(crate::manual_control::Denial::refusal(reason));
             }
         }
     } else {

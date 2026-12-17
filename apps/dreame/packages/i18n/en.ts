@@ -357,6 +357,7 @@ export const en: Record<keyof typeof he, string> = {
   coordinationUnknown: 'Coordination is currently unavailable. Wait for it to reconnect before sending a command.',
   activeRunConflict: 'A shared plan controls the robot. You can request that it stop.',
   admissionBusy: 'Another control request is awaiting approval. Try again after the robot status updates.',
+  robotNotReady: 'The robot is not ready to leave: it must be charging, idle, free of faults and at 30% battery or more.',
   staleGeneration: 'The robot connection changed. Wait for its status to refresh before sending a new command.',
   wetnessRejected: 'The mop wetness change was rejected. Try again when the robot and dock are idle.',
   mapWarning: 'Room and area cleaning is available on the active robot map', noHistory: 'No cleaning history is available',

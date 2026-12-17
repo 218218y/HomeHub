@@ -1,5 +1,7 @@
 use crate::{
-    Api, App, Bridge, commands,
+    Api, App, Bridge,
+    command_api::IssueError,
+    commands,
     device_runtime::{Observation, publish_status},
 };
 use axum::{Json, extract::State, http::StatusCode};
@@ -490,16 +492,23 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
     ))
 }
 
-pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
+pub(super) async fn command(
+    State(app): State<App>,
+    Json(request): Json<Request>,
+) -> Result<Json<Value>, IssueError> {
     match request {
-        Request::Arm { device } => arm(app, device).await,
+        Request::Arm { device } => arm(app, device).await.map_err(Into::into),
         Request::CompleteNavigation { device, command } => {
-            complete_navigation(&app, device, command).await
+            complete_navigation(&app, device, command)
+                .await
+                .map_err(Into::into)
         }
         Request::Recover {
             device,
             docked_and_stopped,
-        } => recover(&app, device, docked_and_stopped).await,
+        } => recover(&app, device, docked_and_stopped)
+            .await
+            .map_err(Into::into),
         Request::LeaveDock { device } => leave_dock(app, device).await,
         Request::Hold {
             lease,
@@ -512,7 +521,7 @@ pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>
                 .filter(|current| current.id == lease)
                 .ok_or(StatusCode::CONFLICT)?;
             if !current.hold(sequence, direction, Instant::now()) {
-                return Err(StatusCode::CONFLICT);
+                return Err(StatusCode::CONFLICT.into());
             }
             Ok(Json(json!({ "accepted": true })))
         }
@@ -751,15 +760,11 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
 /// Takes a docked, idle, charging robot off its dock with the official remote-control step. The robot
 /// then drives out and stops in front of the dock by itself (about 20 s). It announces manual
 /// (remote) cleaning and runs its fan while doing so; no suction-free way is known.
-async fn leave_dock(app: App, device: Uuid) -> Api<Value> {
-    let gate = app
-        .commands
-        .clone()
-        .try_lock_owned()
-        .map_err(|_| StatusCode::CONFLICT)?;
-    if crate::exclusion_run::coordination_armed(&app.data_dir, device) {
-        return Err(StatusCode::CONFLICT);
-    }
+///
+/// Like point navigation, this is one short movement and not steering. While the robot is coordinated
+/// across computers it needs the same dispatch permit as any ordinary movement command, which
+/// serializes it with the shared run ledger; steering with the arrow keys stays unavailable.
+async fn leave_dock(app: App, device: Uuid) -> Result<Json<Value>, IssueError> {
     let (robot, epoch) = crate::robot_context(&app)?;
     let attached = &robot.cloud_link().device;
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
@@ -771,28 +776,96 @@ async fn leave_dock(app: App, device: Uuid) -> Api<Value> {
             restriction.as_deref(),
         )
     {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN.into());
     }
-    if crate::exclusion_run::blocked(&app.data_dir, device)
-        || MotionRecord::blocked(&app.data_dir, device)
+    // A held exclusion zone refuses a movement command in the same way (see `held_access`).
+    if crate::exclusion_run::blocked(&app.data_dir, device) {
+        return Err(IssueError(StatusCode::CONFLICT, Some("activeRunConflict")));
+    }
+    if MotionRecord::blocked(&app.data_dir, device)
         || NavigationRecord::blocked(&app.data_dir, device)
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
+    let permit = if crate::exclusion_run::coordination_armed(&app.data_dir, device) {
+        let request = Uuid::new_v4();
+        let decision = app
+            .manual_control
+            .request(
+                &app,
+                crate::manual_control::Admission {
+                    epoch,
+                    device,
+                    request,
+                    action: None,
+                },
+                "leaveDock",
+                Duration::from_secs(5),
+            )
+            .await
+            .map_err(|status| {
+                IssueError(
+                    status,
+                    match status {
+                        StatusCode::SERVICE_UNAVAILABLE => Some("coordinationUnknown"),
+                        StatusCode::CONFLICT => Some("admissionBusy"),
+                        _ => None,
+                    },
+                )
+            })?;
+        match decision {
+            crate::manual_control::DecisionResult::Manual(permit) => Some((request, *permit)),
+            crate::manual_control::DecisionResult::Denied(reason) => {
+                return Err(crate::manual_control::Denial::refusal(reason));
+            }
+            crate::manual_control::DecisionResult::Controlled(_) => {
+                return Err(StatusCode::CONFLICT.into());
+            }
+        }
+    } else {
+        None
+    };
+    let result = leave_dock_gated(
+        &app,
+        &robot,
+        epoch,
+        device,
+        permit.as_ref().map(|(_, permit)| permit),
+    )
+    .await;
+    if let Some((request, permit)) = &permit {
+        app.manual_control.finish(device, *request, permit);
+    }
+    result
+}
+
+async fn leave_dock_gated(
+    app: &App,
+    robot: &Arc<Robot>,
+    epoch: u64,
+    device: Uuid,
+    permit: Option<&crate::manual_control::Permit>,
+) -> Result<Json<Value>, IssueError> {
+    let gate = app
+        .commands
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| IssueError(StatusCode::CONFLICT, Some("admissionBusy")))?;
     let mut explicit_stop = app.stop.subscribe();
     let mut shutdown = app.shutdown.subscribe();
     let observed = std::time::Instant::now();
     let status = tokio::select! {
         biased;
         _ = explicit_stop.changed() => None,
-        sample = tokio::time::timeout(Duration::from_secs(4), commands::dock_exit_status(&robot)) =>
+        sample = tokio::time::timeout(Duration::from_secs(4), commands::dock_exit_status(robot)) =>
             sample.ok().and_then(Result::ok).flatten(),
     };
-    let status = status.ok_or(StatusCode::CONFLICT)?;
+    let not_ready = || IssueError(StatusCode::CONFLICT, Some("robotNotReady"));
+    let status = status.ok_or_else(not_ready)?;
     publish_status(
-        &app,
+        app,
         epoch,
-        &robot,
+        robot,
         &status,
         observed,
         Observation::Http(Vec::new()),
@@ -806,12 +879,20 @@ async fn leave_dock(app: App, device: Uuid) -> Api<Value> {
             || live.snapshot["connection"] != "online"
             || !app.view_active.load(std::sync::atomic::Ordering::Acquire)
         {
-            return Err(StatusCode::CONFLICT);
+            return Err(StatusCode::CONFLICT.into());
         }
+    }
+    if let Some(permit) = permit {
+        permit
+            .check()
+            .map_err(|_| IssueError(StatusCode::REQUEST_TIMEOUT, Some("requestExpired")))?;
     }
     let record =
         MotionRecord::begin(&app.data_dir, device).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let steps = send_leave_dock_steps(&robot, true, async {
+    if let Some(permit) = permit {
+        permit.track_transport();
+    }
+    let steps = send_leave_dock_steps(robot, true, async {
         tokio::select! {
             _ = explicit_stop.changed() => {}
             _ = shutdown.changed() => {}
@@ -822,6 +903,9 @@ async fn leave_dock(app: App, device: Uuid) -> Api<Value> {
     // recovery, exactly as for a hold that ended without a confirmed stop.
     let confirmed = steps.first_acknowledged && steps.stop_acknowledged && record.clear().is_ok();
     if confirmed {
+        if let Some(permit) = permit {
+            permit.mark_settled();
+        }
         *app.drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop {
             device,
             epoch,
@@ -1072,6 +1156,29 @@ mod tests {
         assert_eq!(LEAVE_DOCK_STEP_GAP, Duration::from_millis(1000));
     }
 
+    #[test]
+    fn a_refused_leave_dock_names_why_the_shared_ledger_did_not_grant_it() {
+        use crate::manual_control::Denial::*;
+        for (denial, status, reason) in [
+            (AdmissionBusy, StatusCode::CONFLICT, "admissionBusy"),
+            (ActiveRunConflict, StatusCode::CONFLICT, "activeRunConflict"),
+            (MapRestorePending, StatusCode::CONFLICT, "mapRestorePending"),
+            (MapHoldConflict, StatusCode::CONFLICT, "mapHoldConflict"),
+            (RequestExpired, StatusCode::REQUEST_TIMEOUT, "requestExpired"),
+            (CoordinationUnknown, StatusCode::SERVICE_UNAVAILABLE, "coordinationUnknown"),
+        ] {
+            assert_eq!(
+                crate::manual_control::Denial::refusal(Some(denial)),
+                IssueError(status, Some(reason))
+            );
+        }
+        // An unnamed denial is treated as another run owning the robot.
+        assert_eq!(
+            crate::manual_control::Denial::refusal(None),
+            IssueError(StatusCode::CONFLICT, Some("activeRunConflict"))
+        );
+    }
+
     #[tokio::test]
     async fn leave_dock_is_refused_before_any_command_without_a_connected_robot() {
         let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
@@ -1081,7 +1188,7 @@ mod tests {
         // No robot is attached, so nothing can be sent; the interlock must stay untouched.
         assert_eq!(
             leave_dock(bridge.clone(), selected).await.err(),
-            Some(StatusCode::SERVICE_UNAVAILABLE)
+            Some(StatusCode::SERVICE_UNAVAILABLE.into())
         );
         assert!(!MotionRecord::blocked(&root, selected));
         // An unfinished motion record is reported as uncertain, which the web view treats as blocked.
