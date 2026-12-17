@@ -7,9 +7,29 @@ use dreame::{Event, Robot};
 use dreame_cloud::{CachedProp, CloudClient, DeviceInfo, PropId};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+// A fast read normally fetches the latest frame already reported to the cloud.
+// If a cleaning robot stops publishing, a bounded full-map request can resync it.
+fn visible_pose_read(
+    cleaning: bool,
+    moving: bool,
+    steering: bool,
+    frame_age: Option<Duration>,
+    request_age: Option<Duration>,
+) -> Option<bool> {
+    if !(cleaning || moving) || frame_age.is_some_and(|age| age < Duration::from_secs(2)) {
+        return None;
+    }
+    Some(
+        cleaning
+            && !steering
+            && frame_age.is_none_or(|age| age >= Duration::from_secs(8))
+            && request_age.is_none_or(|age| age >= Duration::from_secs(12)),
+    )
+}
 
 struct ScopedJob(tokio::task::JoinHandle<()>);
 
@@ -66,6 +86,9 @@ pub(super) async fn run_worker(
     // Read only the existing cloud frame; never send request_map while steering.
     let mut drive_pose_tick = tokio::time::interval(Duration::from_secs(3));
     drive_pose_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut visible_pose_tick = tokio::time::interval(Duration::from_secs(2));
+    visible_pose_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_full_request: Option<Instant> = None;
     let mut refresh_tick = tokio::time::interval(Duration::from_secs(45));
     refresh_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     refresh_tick.tick().await;
@@ -90,7 +113,7 @@ pub(super) async fn run_worker(
     let mut map_refresh_pending = false;
     let mut events = robot.events().ok();
     loop {
-        let (current_job, current_scope, returning) = {
+        let (current_job, current_scope, moving_cleaner, returning) = {
             let live = app.live.read().unwrap();
             if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
                 break;
@@ -98,6 +121,7 @@ pub(super) async fn run_worker(
             (
                 live.snapshot["cleaningJob"].as_bool().unwrap_or(false),
                 live.snapshot["cleaningScope"].as_str().map(str::to_owned),
+                live.snapshot["phase"] == "cleaning",
                 returning_to_dock(&live.snapshot),
             )
         };
@@ -172,11 +196,43 @@ pub(super) async fn run_worker(
                     })));
                 }
             }
+            _ = visible_pose_tick.tick() => {
+                if app.live_map_viewers.load(Ordering::Relaxed) == 0
+                    || pending_progress.as_ref().is_some_and(|job| !job.0.is_finished())
+                {
+                    continue;
+                }
+                let steering = app.drive.tracking_pose(id, epoch)
+                    || crate::drive::NavigationRecord::blocked(&app.data_dir, id);
+                if let Some(floor) = active_id
+                    && let Some(full) = visible_pose_read(moving_cleaner, returning || steering, steering,
+                        last_frame.map(|at| at.elapsed()), last_full_request.map(|at| at.elapsed()))
+                {
+                    if full {
+                        last_full_request = Some(Instant::now());
+                        progress_tick.reset_after(Duration::from_secs(20));
+                    }
+                    let robot = Arc::clone(&robot);
+                    let send = progress_sender.clone();
+                    let generation = job_generation;
+                    pending_progress = Some(ScopedJob(tokio::spawn(async move {
+                        let frame = if full {
+                            tokio::time::timeout(Duration::from_secs(8), maps::refresh_live_frame(&robot)).await
+                        } else {
+                            tokio::time::timeout(Duration::from_secs(4), maps::live_frame(&robot)).await
+                        };
+                        if let Ok(Ok(frame)) = frame {
+                            let _ = send.send((floor, generation, frame)).await;
+                        }
+                    })));
+                }
+            }
             _ = progress_tick.tick() => {
                 if let Some(floor) = active_id.filter(|_| cleaning_job || returning)
                     && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
                     && (tracker.needs_full_frame() || last_frame.is_none_or(|time| time.elapsed() > Duration::from_secs(45)))
                 {
+                    last_full_request = Some(Instant::now());
                     let robot = Arc::clone(&robot);
                     let send = progress_sender.clone();
                     let generation = job_generation;
@@ -550,5 +606,34 @@ mod tests {
             assert!(!returning_to_dock(&json!({ "phase": phase })), "{phase}");
         }
         assert!(!returning_to_dock(&json!({})));
+    }
+}
+
+#[cfg(test)]
+mod visible_pose_tests {
+    use super::*;
+
+    #[test]
+    fn visible_map_uses_new_reports_and_bounds_full_requests_during_cleaning() {
+        let age = |seconds| Some(Duration::from_secs(seconds));
+        assert_eq!(visible_pose_read(false, false, false, None, None), None);
+        assert_eq!(visible_pose_read(true, false, false, age(1), None), None);
+        assert_eq!(
+            visible_pose_read(true, false, false, age(2), None),
+            Some(false)
+        );
+        assert_eq!(
+            visible_pose_read(true, false, false, age(8), age(11)),
+            Some(false)
+        );
+        assert_eq!(
+            visible_pose_read(true, false, false, age(8), age(12)),
+            Some(true)
+        );
+        assert_eq!(visible_pose_read(true, true, true, None, None), Some(false));
+        assert_eq!(
+            visible_pose_read(false, true, false, None, None),
+            Some(false)
+        );
     }
 }

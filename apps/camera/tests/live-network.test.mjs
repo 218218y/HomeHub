@@ -50,6 +50,8 @@ test('an indirect or ambiguous best route does not produce a public-network warn
 test('MSE distinguishes a producer UDP timeout from unsupported formats and general failures', () => {
   assert.equal(mseFailureReason('streams: miss: read udp [::]:55411: i/o timeout'), 'transport');
   assert.equal(mseFailureReason('streams: write udp 192.168.10.11:32100: network unreachable'), 'transport');
+  assert.equal(mseFailureReason('mse: streams: miss: i/o timeout'), 'transport');
+  assert.equal(mseFailureReason('mse: streams: i/o timeout'), 'transport');
   assert.equal(mseFailureReason('unsupported audio codec'), 'format');
   assert.equal(mseFailureReason('mse: streams: 401 Unauthorized'), 'engineAuthorization');
   assert.equal(mseFailureReason('mse: streams: miss: 401 Unauthorized'), 'engineAuthorization');
@@ -73,4 +75,16 @@ test('MSE distinguishes a producer UDP timeout from unsupported formats and gene
     assert.equal(mseFailureReason(issue, true), issue);
   }
   assert.equal(mseFailureReason('mse: streams: 401 Unauthorized', true), undefined);
+});
+
+test('a missing managed rule is reported for a private camera route and clears after approval', async () => {
+  let now = 0;
+  let managedRulePresent = false;
+  const check = liveNetworkCheck(async () => ({ ...network('Private'), managedRulePresent }), () => now);
+  const camera = stream('xiaomi://192.168.10.11');
+  assert.equal(await check(camera), 'missingCameraFirewallRule');
+  assert.equal(await check(stream('xiaomi://192.168.50.11')), null);
+  managedRulePresent = true;
+  now += 15000;
+  assert.equal(await check(camera), null);
 });

@@ -101,7 +101,7 @@ export function App() {
   const [demo, setDemo] = useState(() => shortcut ? false : initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
-  const { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession } = useDreameSession();
+  const { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession, setMapVisible } = useDreameSession();
   const [page, setPage] = useState<Page>('control');
   const workspaceRef = useRef<HTMLDivElement>(null);
   const pageEntryTarget = useRef<'journal' | undefined>(undefined);
@@ -636,6 +636,14 @@ export function App() {
       {cancelButton}
     </div>
   </div>;
+
+  const mapOnScreen = page === 'control' && !shortcut && !demo && Boolean(map || driveGeometry.map);
+  useEffect(() => {
+    const syncVisibility = () => setMapVisible(mapOnScreen && document.visibilityState === 'visible');
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, [mapOnScreen, setMapVisible]);
 
   const drivePositionTime = driveLive?.robot ? snapshot.freshness?.progressAt : undefined;
   const drivePositionFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });

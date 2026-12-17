@@ -43,7 +43,7 @@ use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
@@ -81,6 +81,7 @@ struct Bridge {
     journal: Arc<journal::Journal>,
     stop: watch::Sender<u64>,
     map_updates: watch::Sender<u64>,
+    live_map_viewers: Arc<AtomicUsize>,
     map_views: Arc<Mutex<()>>,
     coordination_binding: Arc<Mutex<()>>,
     shutdown: watch::Sender<bool>,
@@ -154,6 +155,7 @@ impl Bridge {
             receipts: Default::default(),
             stop: watch::channel(0).0,
             map_updates: watch::channel(0).0,
+            live_map_viewers: Arc::new(AtomicUsize::new(0)),
             map_views: Default::default(),
             coordination_binding: Default::default(),
             shutdown: watch::channel(false).0,
@@ -426,7 +428,34 @@ async fn session(State(app): State<App>, uri: axum::http::Uri) -> Response {
     response
 }
 
-async fn events(State(app): State<App>) -> impl IntoResponse {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventView {
+    runtime_generation: Option<Uuid>,
+    map_pose: Option<u8>,
+}
+
+// The response owns the subscription. Closing the tab, losing the connection
+// or switching robots releases it even when the client cannot send a close.
+struct LiveMapViewer(Arc<AtomicUsize>);
+
+impl LiveMapViewer {
+    fn new(viewers: &Arc<AtomicUsize>) -> Self {
+        viewers.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(viewers))
+    }
+}
+
+impl Drop for LiveMapViewer {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+async fn events(State(app): State<App>, uri: axum::http::Uri) -> impl IntoResponse {
+    let viewer = Query::<EventView>::try_from_uri(&uri)
+        .is_ok_and(|Query(query)| query.runtime_generation.is_some() && query.map_pose == Some(1))
+        .then(|| LiveMapViewer::new(&app.live_map_viewers));
     let mut selected = app.selected.subscribe();
     let receiver = selected
         .borrow_and_update()
@@ -440,8 +469,8 @@ async fn events(State(app): State<App>) -> impl IntoResponse {
     heartbeat.reset();
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let stream = futures_util::stream::unfold(
-        (app, selected, receiver, heartbeat, shutdown, true),
-        |(app, mut selected, mut receiver, mut heartbeat, mut shutdown, initial)| async move {
+        (app, selected, receiver, heartbeat, shutdown, viewer, true),
+        |(app, mut selected, mut receiver, mut heartbeat, mut shutdown, viewer, initial)| async move {
             if *shutdown.borrow() {
                 return None;
             }
@@ -467,7 +496,7 @@ async fn events(State(app): State<App>) -> impl IntoResponse {
             };
             Some((
                 Ok::<_, Infallible>(event),
-                (app, selected, receiver, heartbeat, shutdown, false),
+                (app, selected, receiver, heartbeat, shutdown, viewer, false),
             ))
         },
     );
