@@ -115,7 +115,7 @@ export const refusedRequest = (error: unknown) => error instanceof RequestError 
 // service or the gateway says so itself, on the refusals it makes before acting. A
 // gateway too old to mark them still names the two refusals it makes by policy.
 const refusalStatuses = new Set([400, 401, 403, 404, 405, 409, 413, 415, 422, 429]);
-function provesRefusal(response: Response, value: unknown) {
+export function provesRefusal(response: Response, value: unknown) {
   if (!refusalStatuses.has(response.status)) return false;
   return response.headers.get('x-homehub-dispatch') === 'none' || gatewayRefusal(response.status, value) !== undefined;
 }

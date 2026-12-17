@@ -71,6 +71,69 @@ fn camera_diagnostics_return_only_provider_and_read_status() {
     );
 }
 #[tokio::test]
+async fn refusals_made_before_any_handler_say_that_nothing_was_sent() {
+    let address = "127.0.0.1:38732";
+    let dir = std::env::temp_dir().join(format!("dreame-refusal-test-{}", Uuid::new_v4()));
+    let app = Bridge::new(address.into(), PathBuf::new(), dir);
+    let device = Uuid::new_v4();
+    let service = routes(app.clone());
+    let write = |cookie: Option<&str>, csrf: Option<&str>, body: &str| {
+        let mut builder = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/v1/devices/{device}/native-shortcuts"))
+            .header(header::HOST, address)
+            .header(header::ORIGIN, format!("http://{address}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(cookie) = cookie {
+            builder = builder.header(header::COOKIE, format!("dreame_local={cookie}"));
+        }
+        if let Some(csrf) = csrf {
+            builder = builder.header("x-dreame-csrf", csrf);
+        }
+        builder.body(Body::from(body.to_owned())).unwrap()
+    };
+    let mark = |response: &Response| {
+        response
+            .headers()
+            .get("x-homehub-dispatch")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let edit = json!({"operation": "reconcile"}).to_string();
+    // Not signed in, or without the write token: the handler never ran.
+    let anonymous = service
+        .clone()
+        .oneshot(write(None, None, &edit))
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(mark(&anonymous).as_deref(), Some("none"));
+    let tokenless = service
+        .clone()
+        .oneshot(write(Some(&app.cookie), None, &edit))
+        .await
+        .unwrap();
+    assert_eq!(tokenless.status(), StatusCode::FORBIDDEN);
+    assert_eq!(mark(&tokenless).as_deref(), Some("none"));
+    // A body the handler cannot read is refused before it acts.
+    let malformed = service
+        .clone()
+        .oneshot(write(Some(&app.cookie), Some(&app.csrf), "{not json"))
+        .await
+        .unwrap();
+    assert!(malformed.status().is_client_error());
+    assert_eq!(mark(&malformed).as_deref(), Some("none"));
+    // No robot is attached: a refusal that is not in the set of provable ones stays unmarked.
+    let unavailable = service
+        .clone()
+        .oneshot(write(Some(&app.cookie), Some(&app.csrf), &edit))
+        .await
+        .unwrap();
+    assert!(unavailable.status().is_server_error());
+    assert_eq!(mark(&unavailable), None);
+}
+
+#[tokio::test]
 async fn shortcut_replica_requires_supervisor_and_cannot_overwrite_new_local_state() {
     let address = "127.0.0.1:38731";
     let dir = std::env::temp_dir().join(format!("dreame-replica-test-{}", Uuid::new_v4()));

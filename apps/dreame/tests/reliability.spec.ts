@@ -394,6 +394,36 @@ test('a zone that a permanent no-go already covers changes nothing on the map', 
   await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
 });
 
+// A refused save is called a rejection only when the answer proves nothing was sent.
+async function refusedShortcutSave(page: Page, headers: Record<string, string>) {
+  const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+  await mockBridge(page, { activeMap: floor.id, maps: [floor] });
+  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }));
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 409, headers, json: { reason: 'conflict' } })
+    : route.fulfill({ json: { status: 'online', shortcuts: [], startBlocked: false, writeSupported: true, trialEnabled: false,
+      writePending: false, catalogueRevision: 'b'.repeat(64) } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  await dialog.getByRole('button', { name: 'Create shortcut' }).click();
+  await dialog.getByLabel('Shortcut name').fill('Kitchen plan');
+  await dialog.locator('.native-editor-stage').nth(0).getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save to robot' }).click();
+  return dialog;
+}
+
+test('a refused shortcut save that proves nothing was sent is a rejection', async ({ page }) => {
+  const dialog = await refusedShortcutSave(page, { 'X-HomeHub-Dispatch': 'none' });
+  await expect(dialog.getByText('The robot could not accept the save', { exact: false })).toBeVisible();
+});
+
+test('a refused shortcut save without that proof is not claimed as a rejection', async ({ page }) => {
+  const dialog = await refusedShortcutSave(page, {});
+  await expect(dialog.getByText('Save was not confirmed', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('The robot could not accept the save', { exact: false })).toHaveCount(0);
+});
+
 test('native shortcut studio creates and edits ordered room stages only after explicit save', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor] });

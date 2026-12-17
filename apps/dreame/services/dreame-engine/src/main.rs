@@ -295,6 +295,33 @@ fn valid_shortcut_query(uri: &axum::http::Uri) -> bool {
     })
 }
 
+/// An answer that proves nothing was sent to a device: it is given before any handler ran.
+/// A page may say "not sent" only when the answer carries this mark. See
+/// `shared/ui/react/device-client.ts`.
+fn refused_before_dispatch(status: StatusCode) -> Response {
+    let mut response = status.into_response();
+    response.headers_mut().insert(
+        axum::http::HeaderName::from_static("x-homehub-dispatch"),
+        HeaderValue::from_static("none"),
+    );
+    response
+}
+
+/// Statuses a handler returns for a request it refused. The device-write handler this guards
+/// answers only with `Ok` once it has sent anything, so any of these means nothing was sent.
+async fn mark_native_write_refusals(mut response: Response) -> Response {
+    if matches!(
+        response.status().as_u16(),
+        400 | 401 | 403 | 404 | 405 | 409 | 413 | 415 | 422 | 429
+    ) {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static("x-homehub-dispatch"),
+            HeaderValue::from_static("none"),
+        );
+    }
+    response
+}
+
 async fn protected(State(app): State<App>, req: Request, next: Next) -> Response {
     let headers = req.headers();
     let host = header_str(headers, header::HOST);
@@ -307,7 +334,7 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
         || origin.is_some_and(|value| value != expected_origin)
         || site == Some("cross-site")
     {
-        return StatusCode::FORBIDDEN.into_response();
+        return refused_before_dispatch(StatusCode::FORBIDDEN);
     }
     if req.uri().path().starts_with("/internal/")
         && app.replica_token.as_deref().is_none_or(|token| {
@@ -325,7 +352,7 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
             cookies.split(';').any(|cookie| cookie.trim() == expected)
         });
         if !authenticated {
-            return StatusCode::UNAUTHORIZED.into_response();
+            return refused_before_dispatch(StatusCode::UNAUTHORIZED);
         }
         // Coordination is a device-write policy, not an HTTP method policy.
         // The physical-write handlers enforce it under their command gate.
@@ -338,11 +365,16 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
                     .and_then(|value| value.to_str().ok())
                     != Some(&app.csrf))
         {
-            return StatusCode::FORBIDDEN.into_response();
+            return refused_before_dispatch(StatusCode::FORBIDDEN);
         }
     }
     if let Err(rejection) = runtime_router::validate_scope(&app, &req) {
-        return rejection.into_response();
+        let mut response = rejection.into_response();
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static("x-homehub-dispatch"),
+            HeaderValue::from_static("none"),
+        );
+        return response;
     }
     // Only the exact local Hub can embed a dedicated shortcut navigation.
     let shortcut = req.method() == Method::GET
@@ -888,7 +920,7 @@ fn device_routes(app: App) -> Router {
         .route("/internal/dreame/run-backup-stop/{device}/{id}", post(exclusion_run::backup_stop).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/api/v1/devices/{device}/maps/{id}/pass-presets", get(pass_presets::list).post(pass_presets::change))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
-        .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list).post(native_shortcuts::editor::save).layer(DefaultBodyLimit::max(64 * 1024)))
+        .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list).post(native_shortcuts::editor::save).layer(DefaultBodyLimit::max(64 * 1024)).layer(middleware::map_response(mark_native_write_refusals)))
         .route("/api/v1/devices/{device}/native-shortcuts/{id}", get(native_shortcuts::detail))
         .route("/api/v1/history", get(history_api::get_history))
         .route("/api/v1/history/{id}/map", get(history_api::get_history_map))

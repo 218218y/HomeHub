@@ -8,7 +8,7 @@ import {
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, History, HistoryMap, MapEdit, PassPreset, Receipt,
+import type { Bounds, Command, History, HistoryMap, MapEdit, PassPreset, Receipt, ReceiptRecord,
   StationAction } from '../../../packages/api-contracts';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
@@ -430,14 +430,25 @@ export function App() {
       if (!isReceipt(receipt, id)) throw new Error('invalid command receipt');
       return show(receipt);
     } catch (error) {
-      if (!(error instanceof ApiError) || (error.status >= 500 && error.message !== 'coordinationUnknown')) {
-        const prior = await readReceipt(id, AbortSignal.timeout(5000), snapshot).catch(() => undefined);
-        if (isReceipt(prior, id)) return show(prior);
+      // A refusal is not proof that nothing reached the robot: only the answer's own mark, the
+      // service's reason, or a receipt record that says so can show it. Otherwise the record of
+      // this command is asked what happened to it. A service that has no record of the id never
+      // began to send it, because the record is written before any send.
+      const refusal = error instanceof ApiError && (error.status < 500 || error.message === 'coordinationUnknown') ? error : undefined;
+      const unsentProof = !!refusal && (refusal.notSent || refusal.message === 'coordinationUnknown');
+      let prior: ReceiptRecord | undefined;
+      let absent = false;
+      if (!unsentProof) {
+        try { prior = await readReceipt(id, AbortSignal.timeout(5000), snapshot); }
+        catch (lookup) { absent = lookup instanceof ApiError && lookup.status === 404; }
+      }
+      if (isReceipt(prior, id)) return show(prior);
+      if (!refusal || !(unsentProof || absent || prior?.status === 'rejected' || prior?.status === 'notDispatched')) {
         if (sequence === noticeSequence.current) setNotice(prior?.status === 'rejected' ? 'commandError' :
           prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');
         return;
       }
-      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(error.status) || error.message === 'coordinationUnknown' ? error.message as TextKey :
+      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(refusal.status) || refusal.message === 'coordinationUnknown' ? refusal.message as TextKey :
         data.kind === 'zone' ? 'zoneRejected' :
         data.kind === 'editMap' ? data.edit.kind === 'splitRoom' ? 'splitRoomRejected'
           : data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError'
