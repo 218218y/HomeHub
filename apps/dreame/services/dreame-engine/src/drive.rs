@@ -122,7 +122,6 @@ pub(super) struct Drive {
     arrival: Mutex<Option<NavigationArrival>>,
 }
 
-#[derive(Clone)]
 pub(super) struct NavigationArrival {
     device: Uuid,
     epoch: u64,
@@ -133,6 +132,7 @@ pub(super) struct NavigationArrival {
     accepted_at: u64,
     expires: Instant,
     outside: bool,
+    completed: bool,
     near: Option<(u64, [f64; 2])>,
 }
 
@@ -181,6 +181,7 @@ impl NavigationArrival {
             revision,
             target,
             outside,
+            completed: false,
             accepted_at: crate::timestamp(),
             expires: Instant::now() + Duration::from_secs(120),
             near: None,
@@ -314,6 +315,7 @@ impl Drive {
             .is_some_and(|arrival| {
                 arrival.device == device
                     && arrival.epoch == epoch
+                    && !arrival.completed
                     && Instant::now() < arrival.expires
             })
         {
@@ -492,15 +494,21 @@ async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<V
     };
     let position = {
         let live = app.live.read().unwrap();
-        if live.selected_device() != Some(device)
-            || !NavigationRecord::blocked(&app.data_dir, device)
-        {
+        if live.epoch != epoch || live.selected_device() != Some(device) {
             return Err(StatusCode::CONFLICT);
         }
         let mut arrival = app.drive.arrival.lock().unwrap();
         let Some(current) = arrival.as_mut().filter(|arrival| matches_run(arrival)) else {
             return Err(StatusCode::CONFLICT);
         };
+        let blocked = NavigationRecord::blocked(&app.data_dir, device);
+        if current.completed && !blocked {
+            // The tab might have lost the reply after the interlock was cleared.
+            return Ok(Json(json!({ "state": "arrived" })));
+        }
+        if !blocked || current.completed {
+            return Err(StatusCode::CONFLICT);
+        }
         let position = current_position(&live.snapshot, &current.map, &current.revision);
         if !current.observe(
             position,
@@ -520,7 +528,7 @@ async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<V
     }
     let live = app.live.read().unwrap();
     let mut arrival = app.drive.arrival.lock().unwrap();
-    let Some(current) = arrival.as_ref().filter(|arrival| matches_run(arrival)) else {
+    let Some(current) = arrival.as_mut().filter(|arrival| matches_run(arrival)) else {
         return Err(StatusCode::CONFLICT);
     };
     if stop.has_changed().unwrap_or(true)
@@ -540,7 +548,7 @@ async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<V
     NavigationRecord::for_recovery(&app.data_dir, device)
         .and_then(MotionRecord::clear)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    *arrival = None;
+    current.completed = true;
     Ok(Json(json!({ "state": "arrived" })))
 }
 
@@ -826,6 +834,7 @@ mod tests {
             accepted_at: 1000,
             expires: Instant::now() + Duration::from_secs(120),
             outside: false,
+            completed: false,
             near: None,
         };
         assert!(

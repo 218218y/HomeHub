@@ -1477,7 +1477,7 @@ for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [fals
   });
 }
 
-test('dock departure picks a point and verified arrival returns focus without sending a stop', async ({ page }) => {
+test('dock departure picks a point and verified arrival returns focus even after a lost handoff reply', async ({ page }) => {
   const revision = 'fixture-map-revision';
   await mockBridge(page, { phase: 'docked', battery: 80, activeMap: 'main', navigationMap: 'main',
     maps: [{ id: 'main', name: 'Main floor', revision }] });
@@ -1486,6 +1486,7 @@ test('dock departure picks a point and verified arrival returns focus without se
   const commands: string[] = [];
   let commandId: string | undefined;
   let reached = false;
+  let lostArrivalReply = false;
   await page.route('**/api/v1/commands', route => {
     const body = route.request().postDataJSON();
     commands.push(body.command.kind);
@@ -1496,6 +1497,7 @@ test('dock departure picks a point and verified arrival returns focus without se
     if (route.request().method() === 'GET') return route.fulfill({ json: {
       available: true, goToAvailable: true, arrivalHandoff: true, stopUncertain: false } });
     expect(route.request().postDataJSON()).toEqual({ action: 'completeNavigation', device: device.id, command: commandId });
+    if (reached && !lostArrivalReply) { lostArrivalReply = true; return route.abort('connectionreset'); }
     return route.fulfill({ json: { state: reached ? 'arrived' : 'pending' } });
   });
   await page.goto('/');
