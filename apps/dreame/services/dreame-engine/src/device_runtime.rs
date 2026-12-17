@@ -90,7 +90,7 @@ pub(super) async fn run_worker(
     let mut map_refresh_pending = false;
     let mut events = robot.events().ok();
     loop {
-        let (current_job, current_scope) = {
+        let (current_job, current_scope, returning) = {
             let live = app.live.read().unwrap();
             if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
                 break;
@@ -98,6 +98,7 @@ pub(super) async fn run_worker(
             (
                 live.snapshot["cleaningJob"].as_bool().unwrap_or(false),
                 live.snapshot["cleaningScope"].as_str().map(str::to_owned),
+                returning_to_dock(&live.snapshot),
             )
         };
         let changed_scope = current_scope
@@ -155,7 +156,7 @@ pub(super) async fn run_worker(
                 }
             }
             _ = drive_pose_tick.tick() => {
-                if let Some(floor) = active_id.filter(|_| (!cleaning_job && app.drive.tracking_pose(id, epoch))
+                if let Some(floor) = active_id.filter(|_| (!cleaning_job && (returning || app.drive.tracking_pose(id, epoch)))
                     || crate::drive::NavigationRecord::blocked(&app.data_dir, id))
                     && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
                     && last_frame.is_none_or(|time| time.elapsed() >= Duration::from_secs(3))
@@ -171,7 +172,7 @@ pub(super) async fn run_worker(
                 }
             }
             _ = progress_tick.tick() => {
-                if let Some(floor) = active_id.filter(|_| cleaning_job)
+                if let Some(floor) = active_id.filter(|_| cleaning_job || returning)
                     && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
                     && (tracker.needs_full_frame() || last_frame.is_none_or(|time| time.elapsed() > Duration::from_secs(45)))
                 {
@@ -372,6 +373,38 @@ pub(super) async fn run_worker(
                 _ => {}
             },
         }
+    }
+}
+
+/// The robot is driving back to its dock. That is not a cleaning job, so it
+/// has its own check: without it no map frame is read from the end of the job
+/// until the robot sits on the dock, and the marker stays where the job ended.
+fn returning_to_dock(snapshot: &Value) -> bool {
+    snapshot["phase"] == "returning"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::returning_to_dock;
+    use serde_json::json;
+
+    #[test]
+    fn position_is_followed_while_the_robot_returns_to_the_dock() {
+        assert!(returning_to_dock(
+            &json!({ "phase": "returning", "cleaningJob": false })
+        ));
+        for phase in [
+            "cleaning",
+            "paused",
+            "docked",
+            "idle",
+            "stationBusy",
+            "error",
+            "unknown",
+        ] {
+            assert!(!returning_to_dock(&json!({ "phase": phase })), "{phase}");
+        }
+        assert!(!returning_to_dock(&json!({})));
     }
 }
 

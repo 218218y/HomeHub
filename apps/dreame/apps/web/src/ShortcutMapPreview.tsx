@@ -1,0 +1,66 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { MapData, Point } from '../../../packages/api-contracts';
+import type { TextKey } from '../../../packages/i18n';
+import { mapTransform } from '../../../packages/map-renderer/transform';
+import { BaseMap, localizedRoom, savedMapAngle } from './MapView';
+
+const noRooms: number[] = [];
+const ignore = () => undefined;
+
+/**
+ * A read-only map for the shortcut stages. It draws the floor the way the main
+ * map does: the viewer's saved angle, the same room colours, and every room's
+ * name. The rooms of the stage are highlighted and numbered in cleaning order.
+ */
+export function ShortcutMapPreview({ map, deviceId, rooms, t }: {
+  map?: MapData; deviceId: string; rooms: readonly number[]; t: (key: TextKey) => string;
+}) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<Point>();
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    const measure = (width: number, height: number) => setSize(previous =>
+      !(width > 0 && height > 0) ? undefined : previous?.[0] === width && previous[1] === height ? previous : [width, height]);
+    const box = element.getBoundingClientRect();
+    measure(box.width, box.height);
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width, entry.contentRect.height));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [map]);
+
+  const angle = map ? savedMapAngle(map, deviceId) : 0;
+  const bounds = map ? map.contentBounds ?? map.bounds : undefined;
+  const transform = useMemo(() => bounds && size ? mapTransform(bounds, angle, size, 1, [0, 0], true) : undefined,
+    [bounds, angle, size]);
+  if (!map || !bounds) {
+    return <div className="shortcut-map-preview shortcut-map-preview-empty"><span>{t('nativeMapUnknown')}</span></div>;
+  }
+  const [x0, y0, x1, y1] = bounds;
+  const quarterTurn = angle % 180 !== 0;
+  const aspect = quarterTurn ? Math.max(1, y1 - y0) / Math.max(1, x1 - x0) : Math.max(1, x1 - x0) / Math.max(1, y1 - y0);
+  const dock = map.dock;
+  return <div className="shortcut-map-preview" ref={stage} style={{ aspectRatio: aspect }} aria-hidden="true">
+    {size && transform && <svg viewBox={`0 0 ${size[0]} ${size[1]}`} width={size[0]} height={size[1]}>
+      <g transform={transform.svg}>
+        <BaseMap map={map} selected={rooms as number[]} focused={rooms.length ? rooms as number[] : undefined}
+          demo={false} toggleRoom={ignore}/>
+      </g>
+      <g pointerEvents="none">
+        {map.rooms.map(room => {
+          const [x, y] = transform.worldToScreen(room.center);
+          const order = rooms.indexOf(room.id) + 1;
+          return <g key={room.id} transform={`translate(${x} ${y})`} className="room-label"
+            data-muted={rooms.length > 0 && order === 0 || undefined}>
+            <text className="room-name" textAnchor="middle" dominantBaseline="central"
+              direction={/^[^\p{L}]*[\u0590-\u08FF]/u.test(localizedRoom(room, false, t)) ? 'rtl' : 'ltr'}
+              unicodeBidi="plaintext">{localizedRoom(room, false, t)}</text>
+            {order > 0 && <g transform="translate(0 15)"><circle r="8"/><text y="3.5" textAnchor="middle">{order}</text></g>}
+          </g>;
+        })}
+        {dock && <g transform={`translate(${transform.worldToScreen([dock.x, dock.y]).join(' ')}) rotate(${angle + 90 - dock.angle})`}
+          className="dock-marker"><rect x="-13" y="-5" width="26" height="13" rx="4"/><path d="M-4 3H4"/></g>}
+      </g>
+    </svg>}
+  </div>;
+}

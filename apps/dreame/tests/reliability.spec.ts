@@ -80,10 +80,10 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(mopRoom.getByText('×2', { exact: true })).toBeVisible();
   await expect(mopRoom.getByText('Mop wetness 32', { exact: true })).toBeVisible();
   await expect(mopRoom.getByText('Intensive & slow', { exact: true })).toBeVisible();
-  await expect(firstStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
-  await expect(firstStage.locator('[data-native-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
-  await expect(secondStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
-  await expect(secondStage.locator('[data-native-room-shape="2"]')).toHaveAttribute('data-selected', 'true');
+  await expect(firstStage.locator('[data-room-shape][data-selected="true"]')).toHaveCount(1);
+  await expect(firstStage.locator('[data-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
+  await expect(secondStage.locator('[data-room-shape][data-selected="true"]')).toHaveCount(1);
+  await expect(secondStage.locator('[data-room-shape="2"]')).toHaveAttribute('data-selected', 'true');
   await expect(dialog.getByRole('button', { name: 'Start shortcut' })).toHaveCount(0);
   detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' }, startSupported: true,
     tasks: [[{ roomId: 3, mode: 'sweepThenMop', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }]], revision: 'b'.repeat(64) };
@@ -91,8 +91,8 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
   await expect(secondStage).toHaveCount(0);
   await expect(firstStage.locator('.native-plan-room-card').getByText('Dining room', { exact: true })).toBeVisible();
-  await expect(firstStage.locator('[data-native-room-shape][data-selected="true"]')).toHaveCount(1);
-  await expect(firstStage.locator('[data-native-room-shape="3"]')).toHaveAttribute('data-selected', 'true');
+  await expect(firstStage.locator('[data-room-shape][data-selected="true"]')).toHaveCount(1);
+  await expect(firstStage.locator('[data-room-shape="3"]')).toHaveAttribute('data-selected', 'true');
   const start = dialog.getByRole('button', { name: 'Start shortcut' });
   await expect(start).toBeEnabled();
   conflictingDetail = true;
@@ -126,6 +126,55 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(start).toBeDisabled();
   expect(writes).toEqual([]);
 });
+
+for (const rotation of [0, 90, 180, 270]) {
+  test(`native shortcut map is shown at the angle chosen for the main map (${rotation}°)`, async ({ page }) => {
+    const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+    await mockBridge(page, { activeMap: floor.id, maps: [floor] });
+    await page.addInitScript(angle => localStorage.setItem('dreame.mapView.test-robot.7',
+      JSON.stringify({ zoom: 1, offset: [0, 0], rotation: angle })), rotation);
+    await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
+      ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id,
+    } }));
+    const detail: NativeShortcutDetail = {
+      shortcut: { id: 32, name: 'TRY', activity: 'idle' }, mapId: '7', revision: 'a'.repeat(64), trialStart: false,
+      tasks: [[{ roomId: 1, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null },
+        { roomId: 2, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null }]],
+    };
+    await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
+      status: 'online', shortcuts: [detail.shortcut], startBlocked: false,
+    } }));
+    await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
+    await page.goto('/');
+    const rooms = [1, 2, 3, 4];
+    const center = (scope: ReturnType<Page['locator']>, id: number) => scope.locator(`[data-room-shape="${id}"]`).first()
+      .evaluate(element => { const box = element.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; });
+    const mainMap = page.locator('.map-stage');
+    await expect(mainMap.locator('[data-room-shape="4"]')).toBeVisible();
+    const main = await Promise.all(rooms.map(id => center(mainMap, id)));
+    await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+    await dialog.getByRole('button', { name: 'TRY' }).click();
+    const preview = dialog.locator('.shortcut-map-preview');
+    await expect(preview.locator('[data-room-shape="4"]')).toBeVisible();
+    const shown = await Promise.all(rooms.map(id => center(preview, id)));
+    // Same angle means the same direction between any two rooms. A mirrored or
+    // turned preview reverses at least one of these.
+    let compared = 0;
+    for (const a of rooms.keys()) for (const b of rooms.keys()) {
+      if (a >= b) continue;
+      for (const axis of [0, 1]) {
+        const expected = main[b][axis] - main[a][axis];
+        if (Math.abs(expected) < 12) continue;
+        compared++;
+        expect(Math.sign(shown[b][axis] - shown[a][axis]), `rooms ${rooms[a]}→${rooms[b]} axis ${axis}`).toBe(Math.sign(expected));
+      }
+    }
+    expect(compared).toBeGreaterThanOrEqual(4);
+    // Every room is named, not only the rooms of the stage.
+    await expect(preview.locator('.room-name')).toHaveCount(demoMaps.main.rooms.length);
+  });
+}
 
 test('native shortcut starts a combined room program without a trial toggle and can start again after refresh', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };

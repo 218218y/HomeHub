@@ -948,22 +948,23 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .native-plan-stage-card-header { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
 .native-plan-stage-card-header h4 { margin: 0 0 4px; }
 .native-plan-stage-card-header small { color: var(--muted); }
-.native-plan-stage-card-body { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 12px; align-items: start; }
-.native-plan-mini-map { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface); min-height: 180px; display: grid; place-items: center; }
-.native-plan-mini-map svg { width: 100%; height: 100%; display: block; }
-.native-plan-mini-map-empty { color: var(--muted); padding: 16px; text-align: center; }
-.native-plan-map-floor { fill: color-mix(in srgb, var(--surface-raised) 75%, white 25%); }
-.native-plan-map-room { fill: color-mix(in srgb, var(--surface) 70%, #c7d4cd 30%); stroke: var(--line); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.native-plan-map-room.selected { fill: color-mix(in srgb, var(--green-tint) 75%, white 25%); stroke: var(--selected-line); }
-.native-plan-map-badge { fill: var(--primary); opacity: .96; }
-.native-plan-map-badge-text { fill: var(--primary-text); font-size: 18px; font-weight: 700; }
+.native-plan-stage-card-body { display: grid; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); gap: 12px; align-items: start; }
+.shortcut-map-preview { position: relative; width: 100%; min-height: 150px; max-height: 340px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface); }
+.shortcut-map-preview svg { position: absolute; inset: 0; display: block; }
+.shortcut-map-preview .room-label { font-size: 11px; }
+.shortcut-map-preview-empty { display: grid; place-items: center; color: var(--muted); padding: 16px; text-align: center; aspect-ratio: auto; }
+.native-plan-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 6px; }
+.native-plan-choice { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 58px; padding: 6px 4px; min-width: 0;
+  border: 1px solid var(--choice-edge); border-radius: 8px; background: var(--choice-bg); color: var(--choice-text);
+  box-shadow: inset 0 -3px 0 var(--choice-mark), inset 0 0 0 1px var(--choice-edge); font-size: 11px; font-weight: 650; line-height: 1.2; text-align: center; }
+.native-plan-choice-icon { display: flex; align-items: center; justify-content: center; gap: 2px; min-height: 24px; }
+.native-plan-choice-icon svg { flex: none; }
+.native-plan-choice-icon svg:not(.lucide) path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 1.45; }
+.native-plan-choice-label { overflow-wrap: anywhere; }
 .native-plan-room-list { display: grid; gap: 10px; }
 .native-plan-room-card { display: grid; gap: 10px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .native-plan-room-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .native-plan-order { color: var(--muted); font-size: .8rem; }
-.native-plan-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-.native-plan-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--control-line); background: var(--surface-raised); color: var(--text); font-size: .82rem; white-space: nowrap; }
-.native-plan-pill svg { flex: none; }
 
 .native-card-copy { display: grid; gap: 3px; min-width: 0; }
 .native-card-copy small { font-size: .75rem; color: var(--muted); }
@@ -1017,7 +1018,6 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
   .native-editor-footer > button { flex: 1; }
   .native-room-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .native-plan-stage-card-body { grid-template-columns: 1fr; }
-  .native-plan-mini-map { min-height: 150px; }
 }
 @media (max-width: 720px) {
   .native-detail-header { grid-template-columns: 1fr; display: grid; }
