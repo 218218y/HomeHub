@@ -7,6 +7,8 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
   "include": [
+    "../../../shared/ui/bounded-json.js",
+    "../public/camera-role.js",
     "../public/camera-http.js",
     "../public/camera-inventory.js",
     "../public/layout-preference.js",
