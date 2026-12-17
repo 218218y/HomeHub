@@ -638,7 +638,7 @@ export class DreameHistoryWorker {
     const budget = Math.floor(Date.parse(permitted.cleanupUntil) - Date.parse(permitted.serverNow) -
       (performance.now() - started) - 500);
     if (budget < 1500 || budget > 9000) return;
-    const result = jsonObject(await context.bridge.cleanup(snapshot.snapshot, permitted.cleanupPermit, Date.now() + budget, guard));
+    const result = jsonObject(await context.bridge.cleanup(snapshot.snapshot, permitted.cleanupPermit, Date.now() + budget, guard, run.generation));
     if (result.state !== 'restored') {
       const reason = new Map([
         ['shortcutPending', 'reviewShortcutEvidence'], ['settingsPending', 'customizationRecoveryPending'], ['conflict', 'reviewMapConflict'],
@@ -661,7 +661,11 @@ export class DreameHistoryWorker {
       await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid, () => false);
     const hold = await this.#ledger.mapHoldAvailability(context);
     const shortcutReady = hold.executor !== null && (await this.#ledger.shortcutCapability(context)).ready === hold.executor;
-    const guard = run?.shortcut ? this.#shortcutGuard(run, context.access.open(run.runId, run.checkpoint)) : null;
+    // Only the selected observer may issue an automatic removal. A successor
+    // starts its own evidence window and cannot inherit another engine's timer.
+    const observer = run?.state === 'cancel_review' ? run.owner : run?.candidate;
+    const guard = run?.shortcut && this.#role === 'executor' && observer === context.node
+      ? this.#shortcutGuard(run, context.access.open(run.runId, run.checkpoint)) : null;
     if (!this.#closed && !this.#roleChange) await context.bridge.project(run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard);
   }
 

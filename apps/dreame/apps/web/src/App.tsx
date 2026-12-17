@@ -443,7 +443,7 @@ export function App() {
         catch (lookup) { absent = lookup instanceof ApiError && lookup.status === 404; }
       }
       if (isReceipt(prior, id)) return show(prior);
-      if (unsentProof || prior?.status === 'notDispatched') held?.refused();
+      if (refusal?.notSent || prior?.status === 'notDispatched') held?.refused();
       if (!refusal || !(unsentProof || absent || prior?.status === 'rejected' || prior?.status === 'notDispatched')) {
         if (sequence === noticeSequence.current) setNotice(prior?.status === 'rejected' ? 'commandError' :
           prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');

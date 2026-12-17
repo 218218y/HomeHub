@@ -76,6 +76,7 @@ pub(crate) async fn disarm_coordinated(
         live.snapshot["mapHoldReady"] = Value::Null;
         live.snapshot["mapHoldRelease"] = Value::Null;
         live.snapshot["shortcutProtocol"] = Value::Null;
+        live.snapshot["shortcutReview"] = Value::Null;
         live.shortcut_hold = None;
         live.snapshot["coordinationUnknown"] = Value::Null;
         live.snapshot["coordinationUpdatedAt"] = Value::Null;
@@ -615,6 +616,7 @@ pub(crate) struct Cleanup {
     permit: Uuid,
     expires: u64,
     shortcut: Option<ShortcutHold>,
+    engine: Option<Uuid>,
 }
 
 pub(crate) async fn cleanup_coordinated(
@@ -651,6 +653,11 @@ pub(crate) async fn cleanup_coordinated(
         match input.shortcut {
             Some(guard) => {
                 snapshot.map_only
+                    && input.engine == Some(app.runtime_generation(epoch))
+                    && live.snapshot["coordinationUnknown"] != true
+                    && live.snapshot["coordinationUpdatedAt"]
+                        .as_u64()
+                        .is_some_and(|at| timestamp().abs_diff(at) < 15_000)
                     && live.shortcut_hold == Some((run, guard))
                     && (guard.held.is_none() && guard.admitted.is_none()
                         || (Activity::of(&live.snapshot) == Activity::Quiet

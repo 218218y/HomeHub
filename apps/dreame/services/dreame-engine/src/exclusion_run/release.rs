@@ -401,6 +401,64 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
 mod tests {
     use super::*;
 
+    #[test]
+    fn final_consent_cannot_follow_a_restarted_engine_or_a_changed_shortcut() {
+        let (run, request, engine) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let revision = "a".repeat(64);
+        let mut hold: HoldAuthority = serde_json::from_value(json!({
+            "snapshot": {
+                "schema":1,"link":{"run":run,"epoch":2,"stage":0,"permit":Uuid::new_v4()},
+                "floor":"5","plan":Uuid::new_v4(),"planProof":"p","topology":"t",
+                "originalProof":"o","added":[1,2,3,4],"restoreCustomized":false,"mapOnly":true
+            },
+            "deviceProof":"d","release":true,
+            "native":{"engine":engine,"request":request,"shortcutId":32,"stages":2,
+                "baseRevision":"before","revision":revision,"expires":timestamp()+60_000}
+        }))
+        .unwrap();
+        let permits = |target, id, generation, digest: &str, map: &str| {
+            hold.consent(target, id, generation, (32, Some(2)), digest, map)
+                .is_some()
+        };
+        assert!(permits(Some(run), request, engine, &revision, "after"));
+        assert!(!permits(None, request, engine, &revision, "after"));
+        assert!(!permits(
+            Some(Uuid::new_v4()),
+            request,
+            engine,
+            &revision,
+            "after"
+        ));
+        assert!(!permits(
+            Some(run),
+            Uuid::new_v4(),
+            engine,
+            &revision,
+            "after"
+        ));
+        assert!(!permits(
+            Some(run),
+            request,
+            Uuid::new_v4(),
+            &revision,
+            "after"
+        ));
+        assert!(!permits(Some(run), request, engine, "other", "after"));
+        assert!(!permits(Some(run), request, engine, &revision, "before"));
+        hold.native.as_mut().unwrap().expires = timestamp();
+        assert!(
+            hold.consent(
+                Some(run),
+                request,
+                engine,
+                (32, Some(2)),
+                &revision,
+                "after"
+            )
+            .is_none()
+        );
+    }
+
     fn admitted() -> ShortcutHold {
         ShortcutHold {
             request: Uuid::new_v4(),
@@ -618,7 +676,8 @@ mod tests {
             None
         );
         assert_eq!(watch.due(None, Activity::Working, at(410, start)), None);
-        assert!(watch.idle());
+        assert_eq!(watch.run, None);
+        assert!(watch.evidence.is_none());
     }
 
     #[test]

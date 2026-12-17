@@ -363,6 +363,8 @@ pub(crate) struct RunProjection {
     map_hold_ready: bool,
     #[serde(default)]
     shortcut_ready: bool,
+    #[serde(default)]
+    shortcut_review: bool,
     shortcut: Option<ShortcutHold>,
     #[serde(default)]
     unavailable: bool,
@@ -379,6 +381,7 @@ pub(crate) async fn project_run(
         regular_plans_ready,
         map_hold_ready,
         shortcut_ready,
+        shortcut_review,
         shortcut,
         unavailable,
     } = view;
@@ -431,6 +434,7 @@ pub(crate) async fn project_run(
             && live.snapshot["coordinatedPlansReady"] == regular_plans_ready
             && live.snapshot["mapHoldReady"] == map_hold_ready
             && live.shortcut_hold == held
+            && live.snapshot["shortcutReview"] == shortcut_review
             && live.snapshot["mapHoldRelease"] == shortcut_ready
             && live.snapshot["coordinationUpdatedAt"]
                 .as_u64()
@@ -446,7 +450,7 @@ pub(crate) async fn project_run(
         live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
         live.snapshot["mapHoldReady"] = json!(map_hold_ready);
         live.shortcut_hold = held;
-        live.snapshot["shortcutReview"] = json!(held.is_some());
+        live.snapshot["shortcutReview"] = json!(shortcut_review);
         live.snapshot["mapHoldRelease"] = json!(shortcut_ready);
         live.snapshot["shortcutProtocol"] = json!(if shortcut_ready { 2 } else { 0 });
         live.snapshot["coordinationUnknown"] = json!(false);

@@ -45,7 +45,7 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
           run.state === 'review' ? 'review' : 'applying';
         return call(`run-projection/${device}`, { run: { ...active, mapHold,
           ...(run.nativeHoldControl ? { nativeHoldControl: true, mapHeld: run.mapHeld } : {}) },
-          regularPlansAvailable, regularPlansReady, mapHoldReady, ...(shortcut ? { shortcut } : {}) }, 1500);
+          regularPlansAvailable, regularPlansReady, mapHoldReady, ...(run.shortcut ? { shortcutReview: true } : {}), ...(shortcut ? { shortcut } : {}) }, 1500);
       }
       if (shortcutReady) {
         try {
@@ -82,8 +82,8 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     remoteControl: (input: { request: string; action: string; run: string; epoch: number; stage: number; expires: number; readOnly?: boolean }) =>
       call(`run-control/${device}/${floor}`, input, 23000),
     classify: (snapshot: Snapshot['snapshot']) => call(`run-classify/${device}/${floor}`, snapshot, 13000),
-    cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number, shortcut: ShortcutGuard | null = null) =>
-      call(`run-cleanup/${device}/${floor}`, { snapshot, permit, expires, ...(shortcut ? { shortcut } : {}) }, 35000),
+    cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number, shortcut: ShortcutGuard | null = null, engine: string | null = null) =>
+      call(`run-cleanup/${device}/${floor}`, { snapshot, permit, expires, ...(shortcut ? { shortcut, engine } : {}) }, 35000),
     reconcileClosed: (run: Run, deviceProof: string) => call(`run-reconcile-closed/${device}/${floor}`, {
       run: run.runId, epoch: run.epoch, stage: run.stage, state: run.state, deviceProof,
     }, 26000),
