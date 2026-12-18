@@ -261,12 +261,12 @@ test('deleting a native shortcut requires confirmation and refreshes the verifie
 
 // The private shortcut whose exclusion zone a cloud shortcut can clean around.
 async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; lostStart?: boolean; noGo?: [number, number, number, number][];
-  plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string } } = {}) {
+  plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string }; snapshot?: Partial<Snapshot> } = {}) {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   let revision = floor.revision;
   const base: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id, maps: [floor],
     coordinationArmed: true, mapHoldReady: true, ...(options.supported === false ? {} : { mapHoldRelease: true, shortcutProtocol: 2 }),
-    coordinationUpdatedAt: Date.now() };
+    coordinationUpdatedAt: Date.now(), ...options.snapshot };
   await mockBridge(page, base);
   await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
     ...demoMaps.main, id: floor.id, revision, deviceId: device.id, noGo: options.noGo ?? [] } }));
@@ -481,6 +481,25 @@ test('the shortcut list starts a shortcut after approval, with its own zone swit
   expect(sent).toEqual([]);
   await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
   await expect.poll(() => sent).toEqual(plainStart(detail, floor));
+});
+
+test('no card of the control column is squashed when the column is taller than the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 650 });
+  // The choices a real robot reports, which fill the column beyond the screen.
+  await zoneFixture(page, { snapshot: { mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], suction: 'standard',
+    suctionLevels: ['quiet', 'standard', 'strong', 'turbo'], water: 'medium', waterLevels: ['low', 'medium', 'high'], wetness: 16,
+    route: 'standard', routes: ['quick', 'standard', 'intensive', 'slow'] } });
+  await page.goto('/');
+  const column = page.locator('.control-body');
+  const squashed = () => column.evaluate(element => [...element.children]
+    .filter(child => child.getBoundingClientRect().height + 1 < child.scrollHeight).map(child => child.className));
+  const toggle = page.getByRole('button', { name: 'Cleaning shortcuts' });
+  await expect(toggle).toBeAttached();
+  await expect.poll(() => column.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await expect.poll(squashed).toEqual([]);
+  await toggle.click();
+  await expect(page.getByRole('button', { name: 'Edit shortcuts' })).toBeVisible();
+  await expect.poll(squashed).toEqual([]);
 });
 
 test('a nickname is kept by HomeHub and shown instead of the robot name', async ({ page }) => {
