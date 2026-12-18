@@ -13,8 +13,27 @@ use uuid::Uuid;
 const MAX_ALIASES: usize = 128;
 const MAX_ALIAS: usize = 40;
 const MAX_NAME: usize = 200;
-const MAX_FILE: usize = 64 * 1024;
+// Room for every entry at its longest name, alias and icons.
+const MAX_FILE: usize = 192 * 1024;
 
+/// A cleaning mode shown as an icon beside the shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    Sweep,
+    Mop,
+    Both,
+    SweepThenMop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mark {
+    mode: Mode,
+    passes: u8,
+}
+
+/// `alias` is empty when only icons were chosen.
 /// `name` is the robot's name when the alias was given. A shortcut that now
 /// carries another name may be a different one that reused the number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,15 +42,29 @@ pub(super) struct Alias {
     id: i64,
     name: String,
     alias: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<Mark>,
 }
 
-/// An absent alias removes the private name.
+/// Neither an alias nor icons removes the entry.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Change {
     id: i64,
     name: String,
     alias: Option<String>,
+    #[serde(default)]
+    marks: Vec<Mark>,
+}
+
+/// One icon per mode, each with one to three passes.
+fn marked(marks: &[Mark]) -> bool {
+    marks.iter().enumerate().all(|(index, mark)| {
+        (1..=3).contains(&mark.passes)
+            && marks[..index]
+                .iter()
+                .all(|earlier| earlier.mode != mark.mode)
+    })
 }
 
 fn text(value: &str, limit: usize) -> bool {
@@ -63,14 +96,15 @@ fn read(root: &FilePath, device: Uuid) -> io::Result<Vec<Alias>> {
 fn apply(root: &FilePath, device: Uuid, change: Change) -> io::Result<Vec<Alias>> {
     let mut entries = read(root, device)?;
     entries.retain(|entry| entry.id != change.id);
-    if let Some(alias) = change.alias {
+    if change.alias.is_some() || !change.marks.is_empty() {
         if entries.len() >= MAX_ALIASES {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
         entries.push(Alias {
             id: change.id,
             name: change.name,
-            alias,
+            alias: change.alias.unwrap_or_default(),
+            marks: change.marks,
         });
         entries.sort_by_key(|entry| entry.id);
     }
@@ -118,6 +152,7 @@ pub(super) async fn change(
             .alias
             .as_deref()
             .is_some_and(|alias| !text(alias, MAX_ALIAS))
+        || !marked(&change.marks)
     {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
@@ -144,6 +179,7 @@ mod tests {
                     id,
                     name: "Robot name".into(),
                     alias: alias.map(Into::into),
+                    marks: Vec::new(),
                 },
             )
             .unwrap()
@@ -161,6 +197,47 @@ mod tests {
         assert_eq!(set(33, None).len(), 1);
         assert_eq!(read(&root, device).unwrap()[0].id, 40);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn icons_are_kept_with_or_without_a_nickname() {
+        let root = std::env::temp_dir().join(format!("dreame-alias-{}", Uuid::new_v4()));
+        let device = Uuid::new_v4();
+        let set = |body: serde_json::Value| {
+            apply(&root, device, serde_json::from_value(body).unwrap()).unwrap()
+        };
+        let marks =
+            serde_json::json!([{ "mode": "sweep", "passes": 1 }, { "mode": "mop", "passes": 2 }]);
+        let entries = set(
+            serde_json::json!({ "id": 32, "name": "Robot name", "alias": null, "marks": marks }),
+        );
+        assert_eq!(entries[0].alias, "");
+        assert_eq!(
+            serde_json::to_value(&read(&root, device).unwrap()[0].marks).unwrap(),
+            marks
+        );
+        assert!(
+            set(serde_json::json!({ "id": 32, "name": "Robot name", "alias": null, "marks": [] }))
+                .is_empty()
+        );
+        // A nickname without icons is stored as before them.
+        let plain = set(serde_json::json!({ "id": 32, "name": "Robot name", "alias": "Table" }));
+        assert!(
+            serde_json::to_value(&plain[0])
+                .unwrap()
+                .get("marks")
+                .is_none()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_icon_is_accepted_once_per_mode_with_one_to_three_passes() {
+        let mark = |mode, passes| Mark { mode, passes };
+        assert!(marked(&[mark(Mode::Sweep, 1), mark(Mode::SweepThenMop, 3)]));
+        assert!(!marked(&[mark(Mode::Mop, 0)]));
+        assert!(!marked(&[mark(Mode::Mop, 4)]));
+        assert!(!marked(&[mark(Mode::Both, 1), mark(Mode::Both, 2)]));
     }
 
     #[test]

@@ -62,11 +62,14 @@ export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape(
   writeSupported: optional(boolean), deleteSupported: optional(boolean), trialEnabled: optional(boolean), writePending: optional(boolean),
   catalogueRevision: optional(checked(string, value => /^[a-f0-9]{64}$/.test(value))),
 }), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
-const shortcutAlias = shape({
+const shortcutMark = shape({ mode: choice('sweep', 'mop', 'both', 'sweepThenMop'), passes: checked(positiveInteger, n => n <= 3) });
+// An entry names the shortcut, marks it with icons, or both.
+const shortcutAlias = checked(shape({
   id: positiveInteger,
   name: checked(string, value => value.length > 0 && [...value].length <= 200),
-  alias: checked(string, value => value.length > 0 && [...value].length <= 40),
-});
+  alias: checked(string, value => [...value].length <= 40),
+  marks: optional(unique(list(shortcutMark), mark => mark.mode)),
+}), entry => entry.alias.length > 0 || !!entry.marks?.length);
 export const decodeShortcutAliases: Decoder<ShortcutAlias[]> = checked(unique(list(shortcutAlias), item => item.id), entries => entries.length <= 128);
 export const decodeNativeShortcutWrite = shape({ status: choice('verified', 'pending'), deleted: optional(boolean), id: checked(positiveInteger, id => id <= 128) });
 const nativeTask = shape({

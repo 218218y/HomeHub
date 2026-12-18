@@ -521,9 +521,57 @@ test('a nickname is kept by HomeHub and shown instead of the robot name', async 
   await dialog.getByRole('textbox', { name: 'Nickname' }).fill('Dinner table');
   await dialog.getByRole('button', { name: 'Save nickname' }).click();
   await expect(dialog.getByRole('heading', { name: 'Dinner table' })).toBeVisible();
-  expect(writes).toEqual([{ id: 32, name: 'Kitchen', alias: 'Dinner table' }]);
+  expect(writes).toEqual([{ id: 32, name: 'Kitchen', alias: 'Dinner table', marks: [] }]);
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('button', { name: 'Dinner table', exact: true })).toBeVisible();
+});
+
+test('icons with a number of passes can mark a shortcut, with or without a nickname', async ({ page }) => {
+  await zoneFixture(page);
+  let aliases: { id: number; name: string; alias: string; marks?: unknown[] }[] = [];
+  const writes: unknown[] = [];
+  await page.route('**/api/v1/devices/test-robot/shortcut-aliases', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      aliases = body.alias === null && !body.marks.length ? [] : [{ ...body, alias: body.alias ?? '' }];
+    }
+    return route.fulfill({ json: aliases });
+  });
+  await page.goto('/');
+  const dialog = await openShortcutEditor(page);
+  await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add nickname' }).click();
+  await expect(dialog.getByRole('button', { name: 'Save nickname' })).toBeDisabled();
+  // Pressing another count moves the icon; pressing the same one removes it.
+  await dialog.getByRole('button', { name: 'Mop ×1', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Mop ×2', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Vacuum ×1', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Vacuum & mop ×3', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Vacuum & mop ×3', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save nickname' }).click();
+  await expect.poll(() => writes).toEqual([{ id: 32, name: 'Kitchen', alias: null,
+    marks: [{ mode: 'sweep', passes: 1 }, { mode: 'mop', passes: 2 }] }]);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  const row = page.locator('.shortcut-run');
+  await expect(row).toContainText('Kitchen');
+  await expect(row.getByRole('img', { name: 'Vacuum ×1' })).toBeVisible();
+  await expect(row.getByRole('img', { name: 'Mop ×2' })).toBeVisible();
+  await row.click();
+  await expect(approval(page).getByRole('img', { name: 'Mop ×2' })).toBeVisible();
+});
+
+test('the stage details stay beside the map when the temporary zone is drawn on it', async ({ page }) => {
+  await zoneFixture(page);
+  await page.goto('/');
+  const dialog = await openShortcutEditor(page);
+  await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  const body = dialog.locator('.native-plan-stage-card-body');
+  await expect(body.locator('.native-zone-preview')).toHaveCount(1);
+  const map = (await body.locator('.shortcut-map-preview').boundingBox())!;
+  const rooms = (await body.locator('.native-plan-room-list').boundingBox())!;
+  expect(Math.abs(rooms.y - map.y)).toBeLessThan(2);
+  expect(rooms.x).toBeGreaterThanOrEqual(map.x + map.width);
 });
 
 // A refused save is called a rejection only when the answer proves nothing was sent.

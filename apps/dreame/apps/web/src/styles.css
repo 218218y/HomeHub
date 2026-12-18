@@ -953,7 +953,8 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .native-plan-stage-card-header { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
 .native-plan-stage-card-header h4 { margin: 0 0 4px; }
 .native-plan-stage-card-header small { color: var(--muted); }
-.native-plan-stage-card-body { display: grid; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); gap: 12px; align-items: start; }
+/* The stage map and what is done there stay side by side; only a phone stacks them. */
+.native-plan-stage-card-body { display: grid; grid-template-columns: minmax(150px, min(300px, 40%)) minmax(0, 1fr); gap: 12px; align-items: start; }
 .shortcut-map-preview { position: relative; width: 100%; min-height: 150px; max-height: 340px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface); }
 .shortcut-map-preview svg { position: absolute; inset: 0; display: block; }
 .shortcut-map-preview .room-label { font-size: 11px; }
@@ -1040,7 +1041,6 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 }
 @media (max-width: 720px) {
   .native-detail-header { grid-template-columns: 1fr; display: grid; }
-  .native-plan-stage-card-body { grid-template-columns: 1fr; }
 }
 
 /* The temporary zone: one row holding the switch and the chosen zone. */
@@ -1099,3 +1099,14 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .native-alias-form label { display: grid; gap: 4px; max-width: 360px; font-size: .85rem; color: var(--muted); }
 .native-alias-form > div { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 480px) { .shortcut-confirm-stage { grid-template-columns: 1fr; } }
+
+/* The icons chosen for a shortcut: the mode's icon and its number of passes. */
+.shortcut-marks { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.shortcut-mark { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border: 1px solid var(--selected-line); border-radius: 999px; background: var(--green-tint); color: var(--green-dark); font-size: 11px; font-weight: 700; line-height: 1.6; }
+.native-card-copy > .shortcut-marks, .shortcut-confirm-name > .shortcut-marks, .native-detail-header .shortcut-marks { justify-self: start; }
+.modal fieldset.shortcut-mark-picker { display: grid; gap: 5px; margin: 0; padding: 0; border: 0; max-width: 360px; }
+.shortcut-mark-picker legend { padding: 0 0 4px; font-size: .85rem; color: var(--muted); }
+.shortcut-mark-picker > div { display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(3, 40px); gap: 5px; align-items: center; padding: 4px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 13px; }
+.shortcut-mark-picker > div[data-chosen] { border-color: var(--selected-line); background: var(--green-tint); }
+.shortcut-mark-picker button { min-height: 34px; padding: 0; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-raised); color: inherit; font-weight: 700; }
+.shortcut-mark-picker button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
