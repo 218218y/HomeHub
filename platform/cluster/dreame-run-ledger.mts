@@ -62,6 +62,8 @@ export class RunLedger {
     const target = runId ? { runId } : {};
     if ((await this.mapHoldAvailability(context)).supported) {
       if (performance.now() >= this.#nativeHoldProbeAfter) {
+        const current = await this.#rpc(context, { operation: 'read', ...target, event: 'native-hold-v2' }).catch(() => undefined);
+        if (current === null || current?.nativeHoldControl) return current;
         const native = await this.#rpc(context, { operation: 'read', ...target, event: 'native-hold-v1' });
         if (!native || native.nativeHoldControl) return native;
         this.#nativeHoldProbeAfter = performance.now() + 30_000;

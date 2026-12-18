@@ -595,6 +595,10 @@ pub(super) struct ShortcutIntent {
 }
 
 impl HoldAuthority {
+    pub(super) fn guarded_shortcut(&self) -> bool {
+        self.release && self.native.is_some()
+    }
+
     pub(super) fn consent(
         &self,
         run: Option<Uuid>,

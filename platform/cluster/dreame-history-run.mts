@@ -235,10 +235,9 @@ export class DreameHistoryWorker {
       if (this.#pending && this.#pending.id !== request) return null;
       if (!this.#pending) {
         const device = context.access.scope.device;
-        const [executor, ready] = payload.format === 4
-          ? [await context.api.dreameMapHoldExecutor?.(device), true]
-          : await Promise.all([context.api.dreameExtendedExecutor(device), context.api.dreameReadyExtendedExecutor(device)]);
-        if (!executor || !ready) return null;
+        const executor = payload.format === 4 ? await context.api.dreameMapHoldExecutor?.(device)
+          : await context.api.dreameReadyExtendedExecutor(device);
+        if (!executor) return null;
         const active = await this.#read(context);
         if (active && !['complete', 'cancelled'].includes(active.state)) return null;
         const selected = plan({ plan: parsed, deviceProof: await context.bridge.identity(request) });

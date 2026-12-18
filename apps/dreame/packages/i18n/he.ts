@@ -7,6 +7,7 @@ export const he = {
   independentCountHint: 'לחיצה מחליפה בין ×1, ×2 ו־×3',
   coordinatedCustomizedOn: 'כדי להריץ סבבים נפרדים כבו את ״ניקיון מותאם לחדרים״ בהגדרות השואב.',
   independentExpand: "פתחו את לוח הבקרה כדי לבדוק את תוכנית הסבבים הנפרדת.",
+  independentHeldArea: 'כדי להפעיל תוכנית שמצריכה כמה שלבים מתואמים, הסירו תחילה את האזור הזמני המוחזק.',
   coordinatedStart: 'הניקוי יתואם בין המחשבים המאושרים.',
   coordinatedQueued: 'התוכנית נשמרה ביומן הריצות וממתינה לביצוע.',
   coordinatedStopping: 'העצירה בטיפול',

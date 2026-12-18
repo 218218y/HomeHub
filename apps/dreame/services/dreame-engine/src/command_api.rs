@@ -365,6 +365,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             ..
         }
     );
+    let held_stop = matches!(input.command, commands::Request::Stop);
     tokio::spawn(async move {
         let result = execute_with_permit(
             &guard,
@@ -381,9 +382,24 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                         entry.device_id == device && entry.dispatched == Some(false)
                     })
                 });
+            let proof = if not_dispatched {
+                Some(crate::manual_control::ShortcutProof::NotDispatched)
+            } else if held_stop
+                && result
+                    .as_ref()
+                    .is_ok_and(|receipt| matches!(receipt.status, commands::Outcome::Verified))
+                && permit
+                    .hold
+                    .as_ref()
+                    .is_some_and(crate::exclusion_run::HoldAuthority::guarded_shortcut)
+            {
+                Some(crate::manual_control::ShortcutProof::StopVerified)
+            } else {
+                None
+            };
             guard
                 .manual_control
-                .finish_with_proof(device, request, permit, not_dispatched);
+                .finish_with_proof(device, request, permit, proof);
         }
         result
     })

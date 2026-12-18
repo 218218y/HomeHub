@@ -17,6 +17,7 @@ declare
     stop_request uuid := gen_random_uuid();
     native_request uuid := gen_random_uuid();
     shortcut_request uuid;
+    regular_run homehub_private.dreame_lan_runs%rowtype;
 begin
     insert into auth.users(id) values(original_user),(successor_user);
     insert into homehub_private.homes(id) values(h);
@@ -201,6 +202,48 @@ begin
     cleanup := (v->>'cleanupPermit')::uuid;
     perform test.check(cleanup is not null,'a current guarded executor can request a short cleanup permit');
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',3,6,null,null,null,cleanup,null,successor_engine::text,null);
+    -- With both computers ready, the requesting executor gets the first hold.
+    perform test.actor(original_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,'shortcut-v2',original_engine::text,null);
+    perform test.actor(successor_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,'shortcut-v2',successor_engine::text,null);
+    perform test.check(public.homehub_dreame_map_hold_executor(h,1,device)=successor,'the ready initiating computer wins over the fallback rank');
+    perform test.check(public.homehub_dreame_ready_extended_executor(h,1,device)=successor,'ordinary coordinated cleaning also prefers the ready initiator');
+    hold := gen_random_uuid();
+    shortcut_request := gen_random_uuid();
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_shortcut_hold',null,null,1,envelope,successor,shortcut_request,null,null,null);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',1,1,null,null,null,null,null,successor_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'begin',2,2,null,null,null,null,null,successor_engine::text,null);
+    attempt := (v->>'permit')::uuid;
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'checkpoint',2,3,null,null,null,attempt,null,successor_engine::text,envelope);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',2,3,null,null,null,attempt,null,successor_engine::text,null);
+    v := public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut');
+    perform test.check(v->'hold'->>'run'=hold::text,'native motion has been admitted');
+    perform public.homehub_dreame_finish_manual_control(h,1,device,shortcut_request);
+    perform test.actor(original_user::text);
+    stop_request := gen_random_uuid();
+    v := public.homehub_dreame_admit_manual(h,1,device,stop_request,'stop');
+    perform test.check(v->'hold'->>'run'=hold::text,'another authorized computer can stop the guarded native shortcut');
+    perform test.actor(successor_user::text);
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,null,'shortcut_stop_verified',null,null,null,null,null,stop_request,null,null,null) is null,
+        'another node cannot attest to the original stop permit');
+    perform test.actor(original_user::text);
+    v := public.homehub_dreame_history_run_v2(h,1,device,null,'shortcut_stop_verified',null,null,null,null,null,stop_request,null,null,null);
+    perform test.check(v->>'verified'='true','verified stop closes the actual native shortcut');
+    perform public.homehub_dreame_finish_manual_control(h,1,device,stop_request);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v2',null,null);
+    perform test.check(v->>'state'='cancel_review' and v->>'shortcutStopped' is not null and v->>'shortcutAdmitted' is not null,
+        'stop proof preserves start uncertainty and authorizes only map recovery');
+    perform test.actor(successor_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',2,5,null,null,null,null,null,successor_engine::text,null);
+    reset role;
+    update homehub_private.dreame_lan_runs set map_motion_until=clock_timestamp()-interval '1 second' where run_id=hold;
+    update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',3,6,null,null,null,null,'shortcut-cleanup-v2',successor_engine::text,null);
+    cleanup := (v->>'cleanupPermit')::uuid;
+    perform test.check(cleanup is not null,'the original executor restores the map after a verified stop');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',3,6,null,null,null,cleanup,null,successor_engine::text,null);
     -- Closing the browser or losing the start before admission cannot leave a
     -- confirmed map hold permanently waiting for cleaning history.
     hold := gen_random_uuid();
@@ -235,6 +278,25 @@ begin
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',3,6,null,null,null,cleanup,null,successor_engine::text,null);
     perform test.check(not has_function_privilege('authenticated',
       'homehub_private.dreame_admit_manual_040_base(uuid,integer,uuid,uuid,text)','execute'),'no bypass of one-shot admission');
+    hold := gen_random_uuid();
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_regular_plan',null,null,2,envelope,
+        successor,null,null,null,null);
+    reset role;
+    select * into regular_run from homehub_private.dreame_lan_runs where run_id=hold;
+    perform test.check(regular_run.retain_executor,'new coordinated plans retain an available executor between stages');
+    regular_run.stage:=1;
+    regular_run.evidence:=array[repeat('a',64)];
+    regular_run.owner_node:=successor;
+    update homehub_private.dreame_executor_readiness set ready_since=clock_timestamp()-interval '30 seconds'
+        where home_id=h and device_id=device and node_id=original;
+    perform test.check(homehub_private.dreame_boundary_successor(regular_run,clock_timestamp()) is null,
+        'a higher priority computer does not displace the healthy executor at a boundary');
+    update homehub_private.dreame_executor_readiness set observed_at=clock_timestamp()-interval '30 seconds'
+        where home_id=h and device_id=device and node_id=successor;
+    set local role authenticated;
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v2',null,null);
+    perform test.check(v->>'candidate'=original::text,'the ready fallback receives the run when the initiator disappears');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cancel',1,1,null,null,null,null,null,null,null);
     perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is not null,
         'a restored map allows ordinary controls again');
     perform test.check(not has_function_privilege('anon','public.homehub_dreame_map_hold_executor(uuid,integer,uuid)','execute'),
