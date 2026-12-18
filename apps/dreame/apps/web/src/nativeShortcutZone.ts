@@ -24,14 +24,17 @@ export function writeZonePreference(device: string, preference: ZonePreference,
 }
 
 /**
- * Private shortcuts whose exclusion zone may be offered for this map. This is the same test
- * the private shortcuts screen applies; it is not proof that the geometry still fits. The
- * engine re-checks the saved map signature when it applies the zone and refuses otherwise.
+ * Saved area coordinates remain usable when the same floor gets a new revision.
+ * The engine checks the active saved floor, floor pixels and actual restrictions.
  */
 export function usableZones(plans: readonly SavedLivingKitchen[] | undefined, map: MapData | undefined): SavedLivingKitchen[] {
   if (!map?.revision) return [];
-  return (plans ?? []).filter(entry => entry.format === 2 && (!!entry.baseSignature || entry.calibration.revision === map.revision) &&
-    entry.calibration.roomIds.every(id => map.rooms.some(room => room.id === id)));
+  return (plans ?? []).filter(entry => {
+    if (entry.format !== 2) return false;
+    const [a,b,c,d] = zoneBounds(entry);
+    return [a,b,c,d].every(Number.isFinite) && c-a >= 100 && d-b >= 100 &&
+      a >= map.bounds[0] && b >= map.bounds[1] && c <= map.bounds[2] && d <= map.bounds[3];
+  });
 }
 
 /** The zone is already inside a permanent no-go zone: the map needs no change. */
@@ -65,7 +68,7 @@ export function zoneStatus(input: { preference: ZonePreference; plans: readonly 
   const zones = usableZones(input.plans, input.map);
   const zone = chosenZone(zones, input.preference);
   const status: ZoneStatus = !input.preference.enabled ? 'off' : input.failed ? 'error' : input.plans === undefined ? 'loading'
-    : zones.length === 0 ? 'none' : !zone ? 'missing' : input.map && zoneCovered(zone, input.map) ? 'covered'
+    : input.plans.length === 0 && input.preference.plan === undefined ? 'none' : !zone ? 'missing' : input.map && zoneCovered(zone, input.map) ? 'covered'
     : !input.supported ? 'unavailable' : 'ready';
   return { status, zones, ...(zone ? { zone } : {}) };
 }

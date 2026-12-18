@@ -318,6 +318,13 @@ export class DreameHistoryWorker {
         if (this.#role !== 'executor') return;
         const selected = context.access.open(run.runId, run.checkpoint);
         if ((selected.plan.format === 4) !== run.mapHold) throw new Error('Dreame map hold format changed');
+        if (run.mapHold && run.state !== 'cancel_review' && selected.plan.format === 4 && selected.plan.native &&
+            run.shortcut && run.shortcut.admitted === null && Date.parse(run.serverNow) >= selected.plan.native.expires) {
+          // The database checks its own consent deadline and locks the run
+          // against concurrent admission before converting it to cancellation.
+          await this.#rpc(context, { ...dreameRunFence(run), operation: 'expire_shortcut_hold' });
+          return;
+        }
         if (run.mapHeld && run.state !== 'cancel_review') return;
         if (!run.mapHold && run.state === 'cancel_review' && run.recovery !== null) {
           this.#active = null;

@@ -1238,6 +1238,38 @@ async fn prepare_record(
     recovery_record(floor, plan.id, &map, added)
 }
 
+async fn prepare_map_hold(
+    robot: &Robot,
+    floor: i64,
+    plan: &living_kitchen::Saved,
+) -> anyhow::Result<Recovery> {
+    anyhow::ensure!(
+        commands::sequence_status(robot).await?.0,
+        StageRefusal::RobotBusy
+    );
+    ensure_no_schedules(robot).await?;
+    let map = current(robot, floor).await?;
+    // A new map revision may reflect a cleaning trace or a room edit. Revalidate
+    // the actual rectangle on the active saved floor instead of relying on a
+    // signature of the old room layout. The recovery snapshot is still captured
+    // from this exact map before any restriction is written.
+    let rect =
+        living_kitchen::zone_rect(&map, &plan.calibration).ok_or(StageRefusal::InvalidZone)?;
+    anyhow::ensure!(
+        living_kitchen::zone_rooms(&map, &plan.calibration).is_some(),
+        StageRefusal::InvalidZone
+    );
+    anyhow::ensure!(
+        !map.restrictions
+            .no_go
+            .iter()
+            .any(|existing| existing.contains_rect(&rect)),
+        StageRefusal::ZoneCovered
+    );
+    mapedit::build(&map, &Edit::AddNoGo(rect)).map_err(|_| StageRefusal::InvalidZone)?;
+    recovery_record(floor, plan.id, &map, Some(rect.to_quad()))
+}
+
 pub(crate) enum Preflight<'a> {
     Shortcut {
         plan: &'a living_kitchen::Saved,
@@ -1260,11 +1292,11 @@ pub(crate) async fn preflight_coordinated(
     let check = async {
         match plan {
             Preflight::Shortcut { plan, map_only } => {
-                let record = prepare_record(&robot, floor, plan, None).await?;
-                anyhow::ensure!(
-                    !map_only || record.added.is_some(),
-                    StageRefusal::ZoneCovered
-                );
+                if map_only {
+                    prepare_map_hold(&robot, floor, plan).await?;
+                } else {
+                    prepare_record(&robot, floor, plan, None).await?;
+                }
             }
             Preflight::Regular(preset) => {
                 ExecutionPlan::Regular(preset.clone())
@@ -1396,6 +1428,8 @@ pub(super) async fn start(
                 "map changed outside the shortcut"
             );
             Ok(record)
+        } else if input.action == Operation::Apply {
+            prepare_map_hold(&robot, floor, &plan).await
         } else {
             prepare_record(&robot, floor, &plan, None).await
         }

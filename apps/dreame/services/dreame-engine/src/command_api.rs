@@ -358,6 +358,13 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     let guard = Arc::clone(&app);
     // Keep processing even if the initiating tab closed after the request was dispatched.
     let (device, request) = (input.device_id, input.id);
+    let held_shortcut = matches!(
+        input.command,
+        commands::Request::StartNativeShortcut {
+            hold_run: Some(_),
+            ..
+        }
+    );
     tokio::spawn(async move {
         let result = execute_with_permit(
             &guard,
@@ -367,7 +374,16 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         )
         .await;
         if let Some(permit) = permit.as_ref() {
-            guard.manual_control.finish(device, request, permit);
+            let not_dispatched = held_shortcut
+                && result.is_err()
+                && guard.journal.get(request).is_ok_and(|entry| {
+                    entry.is_none_or(|entry| {
+                        entry.device_id == device && entry.dispatched == Some(false)
+                    })
+                });
+            guard
+                .manual_control
+                .finish_with_proof(device, request, permit, not_dispatched);
         }
         result
     })

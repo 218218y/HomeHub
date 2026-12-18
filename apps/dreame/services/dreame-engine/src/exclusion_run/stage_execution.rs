@@ -751,7 +751,7 @@ impl ExecutionPlan {
                             .is_some_and(|intent| intent.expires > timestamp()),
                     StageRefusal::ConsentExpired
                 );
-                let mut record = prepare_record(robot, floor, &plan.shortcut, None).await?;
+                let mut record = prepare_map_hold(robot, floor, &plan.shortcut).await?;
                 anyhow::ensure!(record.added.is_some(), StageRefusal::ZoneCovered);
                 record.map_only = true;
                 record.release_after_cleaning = plan.release;

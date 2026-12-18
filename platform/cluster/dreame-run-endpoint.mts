@@ -45,7 +45,8 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
           run.state === 'review' ? 'review' : 'applying';
         return call(`run-projection/${device}`, { run: { ...active, mapHold,
           ...(run.nativeHoldControl ? { nativeHoldControl: true, mapHeld: run.mapHeld } : {}) },
-          regularPlansAvailable, regularPlansReady, mapHoldReady, ...(run.shortcut ? { shortcutReview: true } : {}), ...(shortcut ? { shortcut } : {}) }, 1500);
+          regularPlansAvailable, regularPlansReady, mapHoldReady,
+          ...(run.shortcut?.admitted != null && run.state === 'cancel_review' ? { shortcutReview: true } : {}), ...(shortcut ? { shortcut } : {}) }, 1500);
       }
       if (shortcutReady) {
         try {
