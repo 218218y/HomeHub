@@ -6,7 +6,7 @@ import { shortcutMode } from '../../../../../shared/ui/home-shortcuts.js';
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3, Droplet,
-  Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
+  Globe2, House, Moon, Sun, Layers3, LayoutGrid, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   ShieldCheck, Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
 import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt, ReceiptRecord,
@@ -16,6 +16,7 @@ import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runD
 import { localizedRoom, MapView } from './MapView';
 import type { Scope } from './MapView';
 import { PlanCalibration } from './PlanCalibration';
+import { modeIcons } from './modeIcons';
 import { NativeShortcuts } from './NativeShortcuts';
 import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
@@ -877,7 +878,7 @@ export function App() {
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">
                       {snapshot.modes.length ? snapshot.modes.map(value => {
-                        const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
+                        const Icon = modeIcons[value];
                         return <button key={value} disabled={cleaningLevelsDisabled} aria-pressed={!geniusActive && snapshot.mode === value}
                           onClick={() => { if (geniusActive || snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}>
                           <Icon size={15} aria-hidden="true"/>{t(value)}

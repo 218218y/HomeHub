@@ -33,7 +33,9 @@ export type Coverage = { sweep: string; mop: string };
 export type NativeShortcut = { id: number; name: string; activity: 'idle' | 'running' | 'unknown' };
 export type NativeShortcutList = { status: 'online' | 'unsupported'; shortcuts: NativeShortcut[]; startBlocked?: boolean; writeSupported?: boolean; deleteSupported?: boolean; trialEnabled?: boolean; writePending?: boolean; catalogueRevision?: string };
 // HomeHub's own name for a robot shortcut; the robot keeps its name.
-export type ShortcutAlias = { id: number; name: string; alias: string };
+export type ShortcutMark = { mode: Mode; passes: number };
+/** A private nickname, icons, or both. `alias` is empty when only icons were chosen. */
+export type ShortcutAlias = { id: number; name: string; alias: string; marks?: ShortcutMark[] };
 export type NativeShortcutTask = {
   roomId: number; mode: Mode; passes: number;
   suction: 'quiet' | 'standard' | 'strong' | 'turbo';
