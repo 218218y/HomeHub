@@ -30,7 +30,7 @@ pub(super) struct Preset {
     map_revision: String,
     target: Target,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    area: Option<living_kitchen::Saved>,
+    area: Option<Box<living_kitchen::Saved>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -105,7 +105,7 @@ impl Preset {
         &self.target
     }
     pub(super) fn area(&self) -> Option<&living_kitchen::Saved> {
-        self.area.as_ref()
+        self.area.as_deref()
     }
     pub(super) fn extended(&self) -> bool {
         self.format == 3
