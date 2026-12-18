@@ -263,7 +263,7 @@ test('safety state across Platform data transitions', async t => {
 test('every data entry a component names is classified against the storage contract', async () => {
   const contracts = {
     dreame: {
-      persistent: ['session.dpapi', 'device', 'command-receipts', 'map-views', 'room-shortcuts', 'living-kitchen', 'voice-attempts'],
+      persistent: ['session.dpapi', 'device', 'command-receipts', 'map-views', 'room-shortcuts', 'living-kitchen', 'voice-attempts', 'shortcut-aliases'],
       // Recreated by the running process; meaningless in another generation.
       runtime: ['bridge.lock', 'supervisor-heartbeat'],
       sources: await files(join(root, 'apps/dreame/services/dreame-engine/src'), /\.rs$/, true),
