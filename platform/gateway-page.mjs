@@ -7,15 +7,18 @@ const page = '<!doctype html><html lang="he" dir="rtl" data-presentation="portal
   '<link rel="stylesheet" href="/assets/presentation.css"><script src="/portal-presentation.js" blocking="render"></script>' +
   '<link rel="stylesheet" href="/assets/base.css"><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/portal.css"><script src="/portal.js" type="module"></script></head>' +
   '<body class="home-page"><main class="home-main"><header class="home-heading"><h1>מרכז הבית</h1><div class="home-tools"><button id="theme" type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא">◐</button><button id="logout" class="button" hidden>יציאה</button></div></header>' +
-  '<p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
+  '<p id="gateway-route" hidden></p><p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
   '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במחשב זה ל־' + rememberedDays + ' ימים</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
 
+/** @type {Record<string, string>} */
+const scopes = { lan: 'lan', 'this-pc': 'this-pc', tailnet: 'tailnet' };
 /**
  * @param {string | undefined} cloudOrigin
  * @param {string | undefined} releaseId
+ * @param {string | undefined} [scope] of the listener that serves the page
  */
-export function portalPage(cloudOrigin, releaseId) {
+export function portalPage(cloudOrigin, releaseId, scope) {
   let body = page;
   if (/^[a-f0-9]{64}$/.test(releaseId ?? '')) {
     const base = '/ui/' + releaseId + '/';
@@ -25,13 +28,14 @@ export function portalPage(cloudOrigin, releaseId) {
     body = body.replace('</head>', '<meta name="homehub-dashboard" content="' + base + '"></head>');
   }
   if (cloudOrigin) body = body.replace('</head>', '<meta name="homehub-cloud-origin" content="' + cloudOrigin + '"></head>');
+  body = body.replace('</head>', '<meta name="homehub-gateway-scope" content="' + (scopes[scope ?? 'lan'] ?? 'lan') + '"></head>');
   return body;
 }
 
 export const style = '#login{width:min(100%,24rem);display:grid;gap:.65rem;padding:1.2rem;background:var(--surface);border:1px solid var(--edge);border-radius:16px;margin-inline:auto}' +
   '#login input{font:inherit;color:var(--text);background:var(--raised);padding:.7rem;border:1px solid var(--edge);border-radius:.6rem;min-width:0}' +
   '#login .remember-device{display:flex;align-items:center;gap:.5rem;font-size:.9rem}#login .remember-device input{width:1rem;height:1rem;padding:0}' +
-  '#notice{margin:0;min-block-size:0;text-align:center}#notice:empty{display:none}.app-card[aria-disabled=true]{opacity:.65;cursor:default}' +
+  '#gateway-route{margin:0;text-align:center;font-size:.85rem;color:var(--muted)}#notice{margin:0;min-block-size:0;text-align:center}#notice:empty{display:none}.app-card[aria-disabled=true]{opacity:.65;cursor:default}' +
   ':focus-visible{outline:2px solid var(--accent);outline-offset:3px}[hidden]{display:none!important}';
 
 export const script = `
@@ -39,6 +43,13 @@ import { readJson } from '/portal-json.js';
 import { createPortalSession, decodePortalStatus, waitForPortalTask } from '/portal-session.js';
 const cloudOrigin = document.querySelector('meta[name="homehub-cloud-origin"]')?.content;
 const dashboardBase = document.querySelector('meta[name="homehub-dashboard"]')?.content;
+const scope = document.querySelector('meta[name="homehub-gateway-scope"]')?.content;
+// The cloud site shows which way it is connected; a tab opened directly shows it here.
+const route = document.querySelector('#gateway-route');
+if (window.parent === window) {
+  route.textContent = 'מחובר דרך: ' + (scope === 'tailnet' ? 'Tailscale' : scope === 'this-pc' ? 'מחשב זה' : 'הרשת הביתית');
+  route.hidden = false;
+}
 const presentation = window.homeHubPresentation;
 const theme = document.querySelector('#theme');
 function renderTheme() {
@@ -111,7 +122,9 @@ login.addEventListener('submit', event => {
 logout.addEventListener('click', () => { void session.action('logout', {}); });
 function initialStatus() {
   return session.resume().finally(() => {
-    if (cloudOrigin && window.parent !== window) window.parent.postMessage({ type: 'homehub:gateway-ready', version: 1 }, cloudOrigin);
+    if (cloudOrigin && window.parent !== window) {
+      window.parent.postMessage({ type: 'homehub:gateway-ready', version: 1, path: scope === 'tailnet' ? 'remote' : 'local' }, cloudOrigin);
+    }
   });
 }
 window.addEventListener('pagehide', () => {

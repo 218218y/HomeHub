@@ -1,4 +1,7 @@
 {
   "cloudOrigin": "https://home.bargig-furniture.com",
-  "gatewayOrigin": "https://home-lan.bargig-furniture.com:38739"
+  "gateways": {
+    "local": "https://home-lan.bargig-furniture.com:38739",
+    "remote": "https://home-remote.bargig-furniture.com:38739"
+  }
 }

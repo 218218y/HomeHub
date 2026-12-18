@@ -213,7 +213,13 @@ export async function gatewayAccess(directory) {
   // revocation and key rotation cannot leave a usable remembered session behind.
   /** @type {Map<string, Session>} */
   const sessions = new Map();
+  // Authorization handles carry the epoch of their listener's binding. Closing one
+  // listener fences only its own handles; a process shutdown fences all of them.
   let epoch = 0;
+  /** @type {Map<string, number>} */
+  const listenerEpochs = new Map();
+  /** @param {string} bindingDigest */
+  const epochOf = bindingDigest => epoch + (listenerEpochs.get(bindingDigest) ?? 0);
   /** @type {Promise<unknown>} */
   let pending = Promise.resolve();
   /**
@@ -348,7 +354,7 @@ export async function gatewayAccess(directory) {
     const session = sessions.get(id);
     if (!session || session.expires <= Date.now() || session.peer !== req.socket.remoteAddress || session.binding !== digest(binding)) return null;
     const account = accounts.get(session.name);
-    return account ? { id, account, epoch } : null;
+    return account ? { id, account, epoch: epochOf(session.binding) } : null;
   }
   /** @param {string | undefined} id */
   function end(id) {
@@ -365,21 +371,42 @@ export async function gatewayAccess(directory) {
    */
   function track(session, stream, close) {
     const active = sessions.get(session.id);
-    if (!active || session.epoch !== epoch || active.expires <= Date.now() || stream.destroyed || active.connections.size >= 24) return false;
+    if (!active || session.epoch !== epochOf(active.binding) || active.expires <= Date.now() || stream.destroyed || active.connections.size >= 24) return false;
     active.connections.add(close);
     stream.once('close', () => active.connections.delete(close));
     return true;
   }
-  // Listener restarts and normal process shutdown close all streams. Remembered
-  // grants remain bound to their original gateway configuration and expiry.
-  function shutdown() {
+  // A listener restart closes the streams of that listener; a process shutdown
+  // (no binding) closes all of them. Remembered grants remain bound to their
+  // original gateway configuration and expiry.
+  /** @param {string} [binding] */
+  function shutdown(binding) {
     // Remembered credentials survive a listener restart, but authorization
     // handles obtained by the old listener do not.
-    epoch++;
+    const target = binding === undefined ? undefined : digest(binding);
+    if (target === undefined) epoch++;
+    else listenerEpochs.set(target, (listenerEpochs.get(target) ?? 0) + 1);
     for (const [id, session] of sessions) {
+      if (target !== undefined && session.binding !== target) continue;
       if (session.remember) closeConnections(session);
       else forget(id);
     }
   }
-  return { update, login, current, end, track, shutdown };
+  /**
+   * A listener's permitted peers were narrowed. End the sessions of the peers it no
+   * longer accepts at once, streams included, and drop them from the remembered store.
+   * @param {string} binding
+   * @param {(peer: string) => boolean} accepts
+   */
+  function restrict(binding, accepts) {
+    const target = digest(binding);
+    const removed = [...sessions.values()].filter(session => session.binding === target && !accepts(session.peer));
+    for (const session of removed) forget(session.id);
+    if (!removed.some(session => session.remember)) return Promise.resolve(removed.length);
+    return serialized(async () => {
+      await persist(accounts, [...sessions.values()]);
+      return removed.length;
+    });
+  }
+  return { update, login, current, end, track, shutdown, restrict };
 }

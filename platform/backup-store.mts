@@ -6,7 +6,7 @@ import { seal } from './integrity.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { snapshotData } from './data.mjs';
 import { withoutDreameToken } from './dreame-data.mts';
-import { gatewaySettings } from './gateway-access.mjs';
+import { readGatewayConfiguration } from './gateway-listeners.mts';
 import { backupPolicy, pruneAutomatic } from './backup-policy.mjs';
 import { metadata, state } from './state.mts';
 import { event } from './events.mjs';
@@ -140,13 +140,22 @@ async function writeBackup(registry: Registry, targets: readonly ComponentId[], 
     const config = join(data, 'homehub.json');
     if (!transfer && await exists(config)) await retryFileAccess(() => fs.copyFile(config, join(stage, 'homehub.json')));
     if (portable) {
-      const settings = await optional(join(data, 'lan.json'), null)
-        .then(lan => gatewaySettings(lan, Object.values(registry.ports))).catch(() => null);
+      // For reference only: every valid listener of gateways.json (or lan.json), disabled.
+      // Keys, certificates and accounts never travel with a backup.
+      const listeners = await readGatewayConfiguration(data, Object.values(registry.ports))
+        .then(configuration => [...configuration.listeners.values()].flatMap(entry => entry.settings ? [entry.settings] : []))
+        .catch(() => []);
+      const reference = (settings: (typeof listeners)[number]) => ({ enabled: false, previouslyEnabled: true, address: settings.address,
+        hostname: settings.hostname, port: settings.port, subnets: settings.subnets });
+      const primary = listeners.find(settings => settings.id === 'local') ?? (listeners.length === 1 ? listeners[0] : undefined);
       const policy = await optional(join(data, 'backup-policy.json'), null).then(backupPolicy).catch(() => null);
       await write(join(stage, 'system-settings.json'), {
         format: 1,
-        lan: settings ? { enabled: false, previouslyEnabled: true, address: settings.address, hostname: settings.hostname,
-          port: settings.port, subnets: settings.subnets } : null,
+        lan: primary ? reference(primary) : null,
+        gateways: listeners.map(settings => ({ id: settings.id, scope: settings.scope, ...reference(settings),
+          ...(settings.interfaceName !== undefined && { interfaceName: settings.interfaceName }),
+          ...(settings.tlsSource !== undefined && { tlsSource: settings.tlsSource }),
+          ...(settings.cloudOrigin !== undefined && { cloudOrigin: settings.cloudOrigin }) })),
         automaticBackup: policy && { enabled: false, previouslyEnabled: true, intervalHours: policy.intervalHours,
           keep: policy.keep, minimumFreeMiB: policy.minimumFreeMiB },
         reconfigure: ['lanAccounts', 'lanCertificate', 'windowsStartup', 'browserPreferences'],

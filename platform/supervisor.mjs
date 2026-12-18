@@ -10,11 +10,11 @@ import { maintenanceRequest } from './supervisor-policy.mts';
 import { argument, createSupervisorDispatcher } from './supervisor-dispatch.mts';
 import { backupCommands, lifecycleCommands } from './supervisor-maintenance.mts';
 import { clusterCommands } from './cluster/supervisor-commands.mts';
-import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
+import { gatewayAccess, gatewayTls } from './gateway-access.mjs';
 import { listenGateway } from './gateway.mts';
 import { gatewayWebUi } from './gateway-web-ui.mjs';
-import { gatewayHost } from './gateway-host.mjs';
-import { verifyGatewayInterface } from './gateway-network.mts';
+import { gatewayListeners, noGateway, readGatewayConfiguration } from './gateway-listeners.mts';
+import { gatewayBinding, gatewayFailure, verifyGatewayInterface } from './gateway-network.mts';
 import { lanPage } from './gateway-policy.mts';
 import { operations } from './operations.mts';
 import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
@@ -237,37 +237,45 @@ async function support() {
     restoreRecovery: system.restoreRecovery, restoreResumeFailures: system.restoreResumeFailures, versionRecovery: system.versionRecovery,
     operationJournal: system.operationJournal, eventJournal: system.eventJournal,
     cluster: { mode: system.cluster.mode, state: system.cluster.state, lastSync: system.cluster.lastSync },
-    lan: { enabled: system.lan.enabled, listening: system.lan.listening, error: system.lan.error },
+    lan: { enabled: system.lan.enabled, listening: system.lan.listening, error: system.lan.error, configError: system.lan.configError,
+      listeners: system.lan.listeners.map(({ id, scope, listening, error, reason }) => ({ id, scope, listening, error, reason })) },
     processes: await processEvents(),
     faults: (await faults().catch(() => [])).slice(-40),
   };
 }
 
 const webUi = gatewayWebUi(data);
-/** @type {(requested: (enabled: boolean) => void) => Promise<ReturnType<typeof gatewaySettings>>} */
-const loadLanSettings = async requested => {
-  if (agent.shadow) { requested(false); return null; }
-  const config = await optional(join(data, 'lan.json'), null);
-  requested(config?.enabled === true);
-  lanAccess ??= await gatewayAccess(data);
-  const settings = gatewaySettings(config, Object.values(registry.ports));
-  verifyGatewayInterface(settings);
-  return settings;
-};
-const lan = gatewayHost(loadLanSettings, settings => gatewayTls(data, settings.hostname, settings.tlsSource), (settings, tls) => {
-  if (!lanAccess) throw new Error('LAN account storage is unavailable');
-  return listenGateway({ ...settings, homeOrigin: local(componentPort(registry, 'hub')) }, data, lanAccess, {
-    webUi,
-    target: async id => (await inspect(id, await listeners().catch(() => null))).target,
-    status: async permitted => {
-      const rows = await listeners().catch(() => null);
-      return Promise.all(permitted.map(async id => {
-        const { health, target } = await inspect(id, rows);
-        return { id, label: componentSpec(registry, id).label, status: health.status, available: Boolean(target), url: lanPage(id) };
-      }));
-    },
-  }, tls);
-}, () => lanAccess?.shutdown(), outcome => { void event('system', 'lan', outcome).catch(() => {}); });
+// Every HTTPS listener of gateways.json (or the legacy lan.json) shares the accounts and
+// the engines; each has its own certificate, retries and sessions, so a Tailscale adapter
+// that goes away stops only the listener bound to it.
+const lan = gatewayListeners({
+  async load() {
+    if (agent.shadow) return noGateway;
+    // Accounts first: lan-account must work while a listener file is being repaired.
+    try { lanAccess ??= await gatewayAccess(data); }
+    catch { throw gatewayFailure('LAN account storage is unavailable', 'accountsUnavailable'); }
+    return readGatewayConfiguration(data, Object.values(registry.ports));
+  },
+  verify: settings => verifyGatewayInterface(settings),
+  loadTls: settings => gatewayTls(data, settings.hostname, settings.tlsSource),
+  listen(settings, tls) {
+    if (!lanAccess) throw new Error('LAN account storage is unavailable');
+    return listenGateway({ ...settings, homeOrigin: local(componentPort(registry, 'hub')) }, data, lanAccess, {
+      webUi,
+      target: async id => (await inspect(id, await listeners().catch(() => null))).target,
+      status: async permitted => {
+        const rows = await listeners().catch(() => null);
+        return Promise.all(permitted.map(async id => {
+          const { health, target } = await inspect(id, rows);
+          return { id, label: componentSpec(registry, id).label, status: health.status, available: Boolean(target), url: lanPage(id) };
+        }));
+      },
+    }, tls);
+  },
+  revoke: settings => lanAccess?.shutdown(gatewayBinding(settings)),
+  restrict: settings => lanAccess?.restrict(gatewayBinding(settings), peer => settings.accepts(peer)),
+  report: (id, outcome) => { void event('system', 'lan:' + id, outcome).catch(() => {}); },
+});
 
 async function platformIsTrial() {
   if (trial) trial = (await fs.readFile(join(install, 'platform.active'), 'utf8').catch(() => '')).trim() !== platformBuildId;

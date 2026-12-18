@@ -18,11 +18,27 @@
   <main id="homehub-content">
     <section id="welcome" aria-labelledby="welcome-title">
       <h2 id="welcome-title">מרכז השליטה בבית</h2>
-      <p>הגישה למכשירים זמינה ממחשב ברשת הביתית, כאשר שירות HomeHub ב־Windows פועל.</p>
+      <p>הגישה למכשירים זמינה מהמחשב הביתי, או מרחוק ממכשיר מורשה שמחובר ל־Tailscale.</p>
       <p id="status" role="status" aria-live="polite">טוען הגדרות…</p>
-      <p>אם הדפדפן מבקש גישה לרשת המקומית, אשרו אותה עבור אתר זה. מסך הכניסה של HomeHub ייפתח מהשער המקומי.</p>
+      <div id="diagnostics" hidden>
+        <h3 id="diagnostics-title">מה נבדק</h3>
+        <ul id="diagnostic-list" aria-labelledby="diagnostics-title"></ul>
+      </div>
+      <p>אם הדפדפן מבקש גישה לרשת המקומית, אשרו אותה עבור אתר זה. מסך הכניסה של HomeHub ייפתח מהשער.</p>
     </section>
-    <iframe id="gateway" title="HomeHub – ממשק המכשירים המקומי" hidden referrerpolicy="origin" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
+    <iframe id="gateway" title="HomeHub – ממשק המכשירים" hidden referrerpolicy="origin" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
+    <button id="path-badge" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="path-menu"><span class="path-dot" aria-hidden="true"></span><span id="path-label"></span></button>
+    <div id="path-menu" role="menu" aria-label="נתיב החיבור" hidden>
+      <button id="menu-switch" type="button" role="menuitem"></button>
+      <button id="menu-reconnect" type="button" role="menuitem">חיבור מחדש</button>
+      <a id="menu-direct" role="menuitem" target="_blank" rel="noopener" referrerpolicy="origin">פתיחה בלשונית נפרדת</a>
+      <div role="group" aria-label="בחירת נתיב בהתחברות הבאה">
+        <button id="via-auto" type="button" role="menuitemradio" aria-checked="false">בחירה אוטומטית</button>
+        <button id="via-local" type="button" role="menuitemradio" aria-checked="false">תמיד מקומי</button>
+        <button id="via-remote" type="button" role="menuitemradio" aria-checked="false">תמיד מרחוק</button>
+      </div>
+    </div>
+    <div id="lost-banner" role="alert" hidden><span id="lost-text"></span><button id="lost-reconnect" type="button">חיבור מחדש</button><button id="lost-switch" type="button"></button></div>
   </main>
   </div>
 </body>

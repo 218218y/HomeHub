@@ -12,7 +12,9 @@ try {
     $raw = & $node $configure --describe
     if ($LASTEXITCODE) { throw 'Cloud configuration validation failed.' }
     $config = $raw | ConvertFrom-Json
-    $hostname = ([uri]$config.gatewayOrigin).DnsSafeHost
+    if (!$config.gateways.local) { throw 'The cloud configuration has no "local" gateway (config/cloud-web.local.json, gateways.local).' }
+    $localOrigin = [string]$config.gateways.local
+    $hostname = ([uri]$localOrigin).DnsSafeHost
     $data = if ($env:HOMEHUB_DATA) { $env:HOMEHUB_DATA } else { Join-Path $env:LOCALAPPDATA 'HomeHub' }
     if (!(Test-Path -LiteralPath $data -PathType Container)) { throw 'Install HomeHub first. Run as the Windows user that owns its data.' }
     $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
@@ -38,10 +40,10 @@ try {
         throw 'Certificate/key missing. Run Prepare-CloudCertificate.bat and finish the Let''s Encrypt wizard first (or explicitly use -UseExistingPem for existing legacy files).'
     }
     Write-Host "Site: $($config.cloudOrigin)"
-    Write-Host "Gateway: $($config.gatewayOrigin) -> 127.0.0.1 (this computer only)"
+    Write-Host "Local gateway: $localOrigin -> 127.0.0.1 (this computer only)"
     Write-Host "Data: $data"
     Write-Host "Certificate: $cert"
-    Write-Host 'This replaces the enabled LAN gateway configuration with this-PC-only mode (backup retained). It does not open the firewall or install a root CA.'
+    Write-Host 'This sets the "local" listener in gateways.json to this-PC-only mode (a backup of the file is kept). Any "remote" (Tailscale) listener is kept unchanged. It does not open the firewall or install a root CA.'
     if ((Read-Host 'Type SETUP to approve these local changes') -cne 'SETUP') { throw 'Setup cancelled.' }
     # Validate the certificate and write the gateway configuration before touching hosts.
     & $node $configure @tlsArgs
@@ -58,7 +60,7 @@ try {
     if ($LASTEXITCODE) { throw 'DNS flush failed; configuration saved. Retry ipconfig /flushdns.' }
     $resolved = @([Net.Dns]::GetHostAddresses($hostname) | ForEach-Object { $_.IPAddressToString })
     if ($resolved.Count -ne 1 -or $resolved[0] -ne '127.0.0.1') { throw 'Gateway hostname did not resolve exclusively to 127.0.0.1. Check DNS before connecting.' }
-    Write-Host 'Local configuration saved. Run Test-CloudLocal.bat as the normal HomeHub user to verify the live certificate and DNS.'
+    Write-Host 'Local listener saved. Run Test-CloudGateways.bat as the normal HomeHub user to verify the live certificate and DNS.'
     Write-Host 'Update/start HomeHub, run Manage.cmd lan-status, then open the cloud site.'
     exit 0
 } catch {

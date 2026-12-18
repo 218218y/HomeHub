@@ -1,0 +1,26 @@
+{
+  "format": 2,
+  "listeners": {
+    "local": {
+      "enabled": false,
+      "scope": "this-pc",
+      "address": "127.0.0.1",
+      "hostname": "home-lan.bargig-furniture.com",
+      "port": 38739,
+      "tlsSource": "acme",
+      "subnets": ["127.0.0.1/32"],
+      "cloudOrigin": "https://home.bargig-furniture.com"
+    },
+    "remote": {
+      "enabled": false,
+      "scope": "tailnet",
+      "address": "100.80.1.20",
+      "hostname": "home-remote.bargig-furniture.com",
+      "port": 38739,
+      "interfaceName": "Tailscale",
+      "tlsSource": "acme",
+      "subnets": ["100.80.1.21/32", "100.80.1.22/32"],
+      "cloudOrigin": "https://home.bargig-furniture.com"
+    }
+  }
+}
