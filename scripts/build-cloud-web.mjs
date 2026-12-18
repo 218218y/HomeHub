@@ -3,20 +3,36 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { cloudOrigins } from '../platform/cloud-origin.mjs';
 
-import { cloudAssets as assets, cloudSources as sources, publicFiles, cloudGeneratedFiles, verifyCloudArtifact } from './cloud-web-artifact.mjs';
-export { publicFiles } from './cloud-web-artifact.mjs';
+import { cloudAssets as assets, cloudSources as sources, gatewayPaths, publicFiles, cloudGeneratedFiles, verifyCloudArtifact } from './cloud-web-artifact.mjs';
+export { gatewayPaths, publicFiles } from './cloud-web-artifact.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
+const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+// {cloudOrigin, gateways: {local, remote}}: the site tries "local" (this computer) first,
+// then "remote" (the home computer over Tailscale). The earlier {cloudOrigin, gatewayOrigin}
+// is still accepted and means a local gateway only.
 export async function readCloudConfig(configPath) {
   const config = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
-  if (!config || Object.keys(config).sort().join(',') !== 'cloudOrigin,gatewayOrigin') throw new Error('Invalid cloud web configuration');
-  const { cloudOrigin, gatewayOrigin } = cloudOrigins(config.cloudOrigin, config.gatewayOrigin);
+  const keys = plain(config) ? Object.keys(config).sort().join(',') : '';
+  const requested = keys === 'cloudOrigin,gatewayOrigin' ? { local: config.gatewayOrigin } : keys === 'cloudOrigin,gateways' ? config.gateways : null;
+  if (!plain(requested) || !Object.keys(requested).length || Object.keys(requested).some(path => !gatewayPaths.includes(path))) {
+    throw new Error('Invalid cloud web configuration: use {"cloudOrigin": ..., "gateways": {"local": ..., "remote": ...}}');
+  }
   const registry = JSON.parse(await readFile(join(root, 'config/apps.json'), 'utf8'));
-  if (Object.values(registry.ports).includes(Number(new URL(gatewayOrigin).port))) throw new Error('LAN gateway port is reserved for a HomeHub engine');
-  return { cloudOrigin, gatewayOrigin };
+  let cloudOrigin;
+  const gateways = {};
+  for (const path of gatewayPaths.filter(name => Object.hasOwn(requested, name))) {
+    const pair = cloudOrigins(config.cloudOrigin, requested[path]);
+    if (Object.values(registry.ports).includes(Number(new URL(pair.gatewayOrigin).port))) throw new Error('LAN gateway port is reserved for a HomeHub engine');
+    cloudOrigin = pair.cloudOrigin;
+    gateways[path] = pair.gatewayOrigin;
+  }
+  const hosts = Object.values(gateways).map(origin => new URL(origin).hostname);
+  if (new Set(hosts).size !== hosts.length) throw new Error('Each gateway path needs its own hostname');
+  return { cloudOrigin, gateways: Object.freeze(gateways) };
 }
 
 export async function buildCloudWeb(configPath, workspacePath = root, afterPublish) {
-  const { cloudOrigin, gatewayOrigin } = await readCloudConfig(configPath);
+  const { cloudOrigin, gateways } = await readCloudConfig(configPath);
   await mkdir(workspacePath, { recursive: true });
   if ((await lstat(workspacePath)).isSymbolicLink()) throw new Error('Workspace directory must not be a link');
   const workspace = await realpath(workspacePath);
@@ -28,7 +44,7 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
     stage = await mkdtemp(join(workspace, '.cloud-web-stage-'));
     for (const name of sources) await copyFile(join(root, 'cloud-web', name), join(stage, name));
     for (const name of assets) await copyFile(join(root, 'shared/ui', name), join(stage, name));
-    const origins = { cloudOrigin, gatewayOrigin };
+    const origins = { cloudOrigin, gateways };
     for (const [name, content] of Object.entries(cloudGeneratedFiles(origins))) await writeFile(join(stage, name), content);
     const receipt = await verifyCloudArtifact(stage, origins);
     const existing = await lstat(destination).catch(error => { if (error.code !== 'ENOENT') throw error; });

@@ -5,13 +5,23 @@ import { join } from 'node:path';
 export const cloudAssets = Object.freeze(['favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png']);
 export const cloudSources = Object.freeze(['index.html', 'site.css', 'site.js']);
 export const publicFiles = Object.freeze([...cloudSources, ...cloudAssets, 'site-config.js', '_headers']);
+/** The order in which the site tries its gateways. */
+export const gatewayPaths = Object.freeze(['local', 'remote']);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-export function cloudGeneratedFiles({ cloudOrigin, gatewayOrigin }) {
-  const csp = `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; frame-src ${gatewayOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
+export function cloudGeneratedFiles({ cloudOrigin, gateways }) {
+  const paths = gatewayPaths.filter(path => gateways[path]);
+  const origins = paths.map(path => gateways[path]);
+  // Each gateway may be probed (connect-src), framed (frame-src) and delegated the
+  // features its pages use; no other origin is named.
+  const listed = origins.join(' ');
+  const delegated = feature => `${feature}=(self ${origins.map(origin => `"${origin}"`).join(' ')})`;
+  const csp = `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src ${listed}; frame-src ${listed}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
+  const permissions = ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network'].map(delegated).join(', ');
+  const config = Object.fromEntries(paths.map(path => [path, gateways[path]]));
   return {
-    'site-config.js': `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gatewayOrigin = ${JSON.stringify(gatewayOrigin)};\n`,
-    '_headers': `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: microphone=(self "${gatewayOrigin}"), fullscreen=(self "${gatewayOrigin}"), local-network=(self "${gatewayOrigin}"), local-network-access=(self "${gatewayOrigin}"), loopback-network=(self "${gatewayOrigin}")\n  Cache-Control: no-store\n`,
+    'site-config.js': `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gateways = Object.freeze(${JSON.stringify(config)});\n`,
+    '_headers': `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: ${permissions}\n  Cache-Control: no-store\n`,
   };
 }
 

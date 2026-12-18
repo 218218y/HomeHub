@@ -2,7 +2,7 @@
 
 ## תחום השדרוג
 
-האתר הקיים `https://home.bargig-furniture.com` נשאר ב־Cloudflare Pages. התעודה הנפרדת מיועדת רק ל־`home-lan.bargig-furniture.com` (ללא פורט בשם התעודה). השער נשאר במצב `this-pc` ומאזין ב־`127.0.0.1:38739`; אין Tunnel, רשומת A ציבורית, פתיחת פורט או CA פרטי. מקימים תחילה מחשב אחד בלבד. כל מחשב עצמאי זקוק למפתח ותעודה משלו; אין להפיץ מפתח או טוקן בין מחשבים. לניהול מרכזי בעתיד יש להגדיר שער אחד ו־DNS פנימי בהתאם ל־cloud-web.md.
+האתר הקיים `https://home.bargig-furniture.com` נשאר ב־Cloudflare Pages. כל שער מקבל תעודה נפרדת לשם שלו (ללא פורט בשם התעודה): `home-lan.bargig-furniture.com` לשער המקומי (ברירת המחדל), ו־`home-remote.bargig-furniture.com` לשער המרוחק דרך Tailscale (`-Gateway remote`, ראו להלן). הפרקים 1–6 מתארים את השער המקומי. השער נשאר במצב `this-pc` ומאזין ב־`127.0.0.1:38739`; אין Tunnel, רשומת A ציבורית, פתיחת פורט או CA פרטי. מקימים תחילה מחשב אחד בלבד. כל מחשב עצמאי זקוק למפתח ותעודה משלו; אין להפיץ מפתח או טוקן בין מחשבים. לניהול מרכזי בעתיד יש להגדיר שער אחד ו־DNS פנימי בהתאם ל־cloud-web.md.
 
 ## 1. הכנת Windows
 
@@ -67,7 +67,17 @@ Prepare-CloudCertificate.bat -PackageDirectory "%USERPROFILE%\Downloads"
 
 ודאו ש־HomeHub המעודכן פועל. הריצו `Manage.cmd lan-status` במשתמש הרגיל. צפוי `listening: true`, `certificateSource: "acme"`, `certificateExpiresAt` בתאריך עתידי, `error: null` וכתובת `127.0.0.1`. אם עדיין מופיע מקור local, בדקו שהגרסה החדשה של Platform מותקנת וש־lan.json אכן מעודכן. לאחר שינוי התצורה, אפשר לתת לשער לבצע את בדיקת התעודה המחזורית או להפעיל מחדש את השירות בדרך הרגילה.
 
-הריצו `Test-CloudLocal.bat` במשתמש הרגיל, לא כמנהל. הוא בודק DNS, HTTPS לשער המקומי באמצעות curl ללא עקיפת אימות, סטטוס HTTP 200 והאתר הציבורי. אם נכשל, אין לעקוף TLS. בדקו במידת הצורך `https://home-lan.bargig-furniture.com:38739/` ב־Edge. פתחו `https://home.bargig-furniture.com/` ולחצו התחברות לבית; אשרו Local network/Loopback network access אם נדרש. צרו חשבון רק אם אין: `Manage.cmd lan-account list` ואז `Manage.cmd lan-account set household control all` (מחליף מפתח אם שם כבר קיים). אין לשתף את מפתח הגישה. בדקו מצלמות, הקלטות, מעבר בין מכשירים וחזרה לבית. מסגרת האתר אמורה לשמור את הדומיין הציבורי בשורת הכתובת.
+הריצו `Test-CloudGateways.bat` במשתמש הרגיל, לא כמנהל. הוא קורא בלבד ובודק לכל שער באתר: DNS, HTTPS באמצעות curl ללא עקיפת אימות, תשובת `/homehub-probe` לשער המקומי, ותעודה תקינה לשער המרוחק (במחשב הבית צפוי 403, כי הוא עצמו אינו מכשיר מורשה); וגם שהאתר הציבורי עונה ושמדיניות האבטחה שלו מתירה את שני השערים. אם נכשל, אין לעקוף TLS. בדקו במידת הצורך `https://home-lan.bargig-furniture.com:38739/` ב־Edge. פתחו `https://home.bargig-furniture.com/` ולחצו התחברות לבית; אשרו Local network/Loopback network access אם נדרש. צרו חשבון רק אם אין: `Manage.cmd lan-account list` ואז `Manage.cmd lan-account set household control all` (מחליף מפתח אם שם כבר קיים). אין לשתף את מפתח הגישה. בדקו מצלמות, הקלטות, מעבר בין מכשירים וחזרה לבית. מסגרת האתר אמורה לשמור את הדומיין הציבורי בשורת הכתובת.
+
+## תעודה לשער המרוחק (Tailscale)
+
+במחשב הבית בלבד, אחרי שהוגדר `gateways.remote` בהגדרת האתר: לחיצה ימנית על חלון CMD > Run as administrator, ובתיקיית המקור:
+
+```cmd
+Prepare-CloudCertificate.bat -Gateway remote
+```
+
+הסקריפט מציג את השם `home-remote.bargig-furniture.com` ואת תיקיית ה־PEM שלו (`C:\Program Files\HomeHub-ACME\certificates\home-remote.bargig-furniture.com`), ומשתמש באותו win-acme ובאותה משימת חידוש. באשף בחרו כמו בפרק 3, עם שני הבדלים: ב־Manual input הזינו את השם המרוחק, ובשאלת File path **הזינו את התיקייה שהסקריפט הציג** (ברירת המחדל של האשף היא תיקיית השם המקומי). אם האשף מציע להשתמש בסוד שכבר נשמר בכספת, אפשר לבחור בו; אחרת הזינו את טוקן ה־DNS שוב. אימות DNS-01 אינו דורש שהשם יפנה למחשב, ולכן אפשר להנפיק לפני יצירת רשומת ה־A. בסיום הסקריפט מפנה ל־`Setup-Tailnet.bat` ([tailnet.md](tailnet.md)); אין להריץ `Setup-CloudLocal.bat` לשם המרוחק.
 
 ## 6. תחזוקה וחידוש
 

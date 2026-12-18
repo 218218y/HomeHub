@@ -36,7 +36,7 @@ function CompareSource([string]$Revision) {
         }
         '^(hub/(frontend/|build-gateway\.mjs$|tsconfig\.json$)|shared/ui/)' { $null = $selected.Add('platform') }
         '^(hub/|platform/(rpc\.m[tj]s|upstream-websocket\.mjs)$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
-        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config)\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway\.test\.mjs$)' { $null = $selected.Add('platform') }
+        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet|gateways)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config)\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway(?:-listeners)?\.test\.mjs$)' { $null = $selected.Add('platform') }
         '^scripts/(Build-Dependencies\.ps1|dev/dependencies\.mjs)$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }

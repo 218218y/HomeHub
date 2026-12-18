@@ -15,7 +15,7 @@ body.homehub-cloud-page { margin: 0; }
   display: flex;
   flex-direction: column;
 }
-#homehub-shell, #connection-header, #welcome, #gateway, #connect { box-sizing: border-box; }
+#homehub-shell, #connection-header, #welcome, #gateway, #connect, #path-badge, #path-menu, #lost-banner { box-sizing: border-box; }
 #homehub-shell > #connection-header {
   display: flex;
   align-items: center;
@@ -45,6 +45,10 @@ body.homehub-cloud-page { margin: 0; }
 }
 #welcome > #welcome-title { margin-top: 0; }
 #welcome > #status { padding-inline-start: .75rem; border-inline-start: 3px solid var(--accent); }
+#welcome > #diagnostics { margin-block: 1rem; }
+#diagnostics > #diagnostics-title { margin: 0 0 .4rem; font-size: 1rem; }
+#diagnostics > #diagnostic-list { margin: 0; padding-inline-start: 1.2rem; }
+#diagnostic-list > li + li { margin-top: .4rem; }
 /* Only the authenticated local gateway occupies the viewport. Do not use
    a generic iframe selector or raise the z-index above external UI. */
 #homehub-content > #gateway {
@@ -55,5 +59,66 @@ body.homehub-cloud-page { margin: 0; }
   height: 100dvh;
   background: var(--bg);
 }
-#connection-header[hidden], #welcome[hidden], #gateway[hidden], #direct[hidden] { display: none !important; }
-#connect:focus-visible, #direct:focus-visible { outline: 2px solid #b78753; outline-offset: 3px; }
+/* The connection path indicator. It follows the gateway frame in the document, so it is
+   painted above it without a z-index, and keeps to a small corner of the viewport. */
+#homehub-content > #path-badge {
+  position: fixed;
+  inset-block-end: max(.75rem, env(safe-area-inset-bottom));
+  inset-inline-start: .75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-width: 44px;
+  min-height: 44px;
+  padding: .4rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: CanvasText;
+  font: 600 .9rem system-ui;
+  cursor: pointer;
+  opacity: .92;
+}
+#path-badge > .path-dot { width: .7rem; height: .7rem; border-radius: 50%; background: light-dark(#2f7d4f, #7fd49f); flex: none; }
+#path-badge[data-path="remote"] > .path-dot { background: light-dark(#2d5f9a, #8fb9ef); }
+#homehub-content > #path-badge[data-collapsed] { padding: 0; justify-content: center; opacity: .75; }
+#path-badge[data-collapsed] > #path-label { display: none; }
+#homehub-content > #path-menu {
+  position: fixed;
+  inset-block-end: calc(max(.75rem, env(safe-area-inset-bottom)) + 52px);
+  inset-inline-start: .75rem;
+  display: flex;
+  flex-direction: column;
+  min-width: 13rem;
+  max-width: calc(100vw - 1.5rem);
+  padding: .35rem;
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  background: var(--surface);
+  color: CanvasText;
+  font: 15px system-ui;
+  box-shadow: 0 6px 24px rgb(0 0 0 / .25);
+}
+#path-menu > div { display: flex; flex-direction: column; margin-top: .3rem; padding-top: .3rem; border-top: 1px solid var(--border); }
+#path-menu button, #path-menu a { display: block; min-height: 40px; padding: .5rem .7rem; border: 0; border-radius: .5rem; background: none; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+#path-menu button:hover, #path-menu a:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+#path-menu [aria-checked="true"]::after { content: " \2713"; }
+#homehub-content > #lost-banner {
+  position: fixed;
+  inset-block-end: max(.75rem, env(safe-area-inset-bottom));
+  inset-inline: 4.5rem .75rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem;
+  padding: .55rem .8rem;
+  border: 1px solid var(--accent);
+  border-radius: .75rem;
+  background: var(--surface);
+  color: CanvasText;
+  font: 15px system-ui;
+}
+#lost-banner > #lost-text { flex: 1 1 12rem; }
+#lost-banner > button { min-height: 40px; padding: .4rem .8rem; border: 1px solid var(--border); border-radius: .5rem; background: none; color: inherit; font: inherit; cursor: pointer; }
+#connection-header[hidden], #welcome[hidden], #gateway[hidden], #direct[hidden], #diagnostics[hidden], #path-badge[hidden], #path-menu[hidden], #lost-banner[hidden], #lost-switch[hidden], #menu-switch[hidden], #via-local[hidden], #via-remote[hidden] { display: none !important; }
+#connect:focus-visible, #direct:focus-visible, #path-badge:focus-visible, #path-menu :focus-visible, #lost-banner > button:focus-visible { outline: 2px solid #b78753; outline-offset: 3px; }

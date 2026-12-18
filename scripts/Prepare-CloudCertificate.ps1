@@ -1,6 +1,8 @@
 # Installs the pinned ACME client in an administrator-controlled directory.
 # No token is passed to this script, no task invokes HomeHub source code.
-param([string]$PackageDirectory)
+# -Gateway names the listener of the cloud configuration (gateways.local or gateways.remote)
+# whose hostname gets a certificate; each hostname has its own PEM directory.
+param([string]$PackageDirectory, [ValidateSet('local', 'remote')][string]$Gateway = 'local')
 $ErrorActionPreference = 'Stop'
 $stage = $null
 $lock = $null
@@ -13,7 +15,9 @@ try {
     $raw = & $node (Join-Path $PSScriptRoot 'configure-cloud-lan.mjs') --describe
     if ($LASTEXITCODE) { throw 'Cloud configuration validation failed.' }
     $config = $raw | ConvertFrom-Json
-    $hostname = ([uri]$config.gatewayOrigin).DnsSafeHost
+    $origin = [string]$config.gateways.$Gateway
+    if (!$origin) { throw "The cloud configuration has no ""$Gateway"" gateway (config/cloud-web.local.json, gateways.$Gateway)." }
+    $hostname = ([uri]$origin).DnsSafeHost
     $programFiles = [Environment]::GetFolderPath('ProgramFiles')
     $root = Join-Path $programFiles 'HomeHub-ACME'
     $client = Join-Path $root 'win-acme-2.4.1.2444'
@@ -61,6 +65,7 @@ try {
             if (!($rules | Where-Object { $_.IdentityReference.Value -eq $sid })) { throw "Missing expected permissions: $path" }
         }
     }
+    Write-Host "Gateway: $Gateway"
     Write-Host "Certificate hostname: $hostname"
     Write-Host "ACME provider: $endpoint"
     Write-Host "PEM export directory: $certDir"
@@ -97,7 +102,7 @@ try {
     }
     Ensure-PrivateDirectory $client $false
     $saved = Get-Content -LiteralPath (Join-Path $client 'settings.json') -Raw | ConvertFrom-Json
-    if ($saved.Client.ClientName -cne 'HomeHub-ACME' -or $saved.Client.ConfigurationPath -cne $state -or $saved.Acme.DefaultBaseUri -cne $endpoint -or $saved.Store.PemFiles.DefaultPath -cne $certDir) { throw 'Unexpected win-acme settings. Inspect existing dedicated configuration before continuing.' }
+    if ($saved.Client.ClientName -cne 'HomeHub-ACME' -or $saved.Client.ConfigurationPath -cne $state -or $saved.Acme.DefaultBaseUri -cne $endpoint -or (Split-Path -Parent ([string]$saved.Store.PemFiles.DefaultPath)) -cne $certRoot) { throw 'Unexpected win-acme settings. Inspect existing dedicated configuration before continuing.' }
     $wacs = Join-Path $client 'wacs.exe'
     if (!(Test-Path -LiteralPath $wacs -PathType Leaf)) { throw 'ACME client installation is incomplete; repair the administrator-controlled directory first.' }
     Write-Host ''
@@ -111,6 +116,8 @@ try {
     $chain = Join-Path $certDir ($hostname + '-chain.pem')
     $key = Join-Path $certDir ($hostname + '-key.pem')
     if (!(Test-Path -LiteralPath $chain -PathType Leaf) -or !(Test-Path -LiteralPath $key -PathType Leaf)) { throw 'Certificate export not found. Finish the wizard using the exact path and hostname above.' }
+    # The first preparation recorded its own hostname's directory as the default; a later hostname's
+    # directory is entered in the wizard, so only the shared parent is checked above.
     # Check that the task will renew through this protected executable and endpoint.
     $renewals = @(Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\' -and $_.TaskName -like 'HomeHub-ACME renew (*)' })
     $healthy = @($renewals | Where-Object {
@@ -122,7 +129,9 @@ try {
     })
     if ($healthy.Count -ne 1) { throw 'PEM files exist, but the expected enabled SYSTEM renewal task was not found. Open the dedicated win-acme wizard and (re)create its scheduled task before proceeding.' }
     Write-Host "Renewal task: $($healthy[0].TaskName)"
-    Write-Host 'PEM export and renewal task found. Run Setup-CloudLocal.bat as Administrator to validate and activate the certificate.' 
+    Write-Host 'PEM export and renewal task found.'
+    if ($Gateway -eq 'local') { Write-Host 'Run Setup-CloudLocal.bat as Administrator to validate and activate the certificate.' }
+    else { Write-Host 'As the HomeHub user (not elevated), run Setup-Tailnet.bat check, then Setup-Tailnet.bat migrate (first time) or Setup-Tailnet.bat prepare --peer <device> --yes.' }
     exit 0
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

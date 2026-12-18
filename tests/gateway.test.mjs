@@ -17,6 +17,7 @@ import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mjs';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
 import { mountedHtml, mountedCss } from '../platform/gateway-proxy.mjs';
 import { listenGateway } from '../platform/gateway.mts';
+import { gatewayBinding } from '../platform/gateway-network.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 
@@ -558,7 +559,7 @@ test('Gateway fences pending proxy work across listener shutdown, including reme
     }), status: () => [],
   });
   settings.origin = 'https://localhost:' + gateway.address().port;
-  const binding = JSON.stringify([settings.origin, settings.address, null, []]);
+  const binding = gatewayBinding(settings);
   const token = await access.login(account.name, account.accessKey, '127.0.0.1', binding, true);
   const headers = { Cookie: '__Host-homehub-lan=' + token, Origin: settings.origin };
   function attempt(path, options) {
@@ -659,77 +660,220 @@ test('Cloud framing is opt-in, bound to one sibling origin and does not authoriz
 });
 
 
-test('Cloud client accepts readiness only from its active gateway frame and handles timeout without credentials', async () => {
+// Runs the exact cloud-web/site.js with a fake DOM, fake timers, fake fetch and fake permissions.
+async function loadCloudSite({ origin = 'https://homehub.example.test', search = '', stored = {}, permissions = {}, gateways = {
+  local: 'https://lan.example.test:38739', remote: 'https://remote.example.test:38739' } } = {}) {
   const code = await fs.readFile(new URL('../cloud-web/site.js', import.meta.url), 'utf8');
-  const origin = 'https://homehub.example.test';
-  const gateway = 'https://lan.example.test:38739';
-  const elements = Object.fromEntries(['connect','gateway','direct','welcome','status','connection-header'].map(id => [id, {
-    hidden: false, disabled: true, contentWindow: {},
-    setAttribute(name,value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
-    addEventListener(name,fn) { this[name] = fn; },
-  }]));
-  function frameFrom(allow) {
-    return {
-      hidden: true, allow, contentWindow: {},
-      cloneNode() { return frameFrom(this.allow); },
-      setAttribute(name, value) { this[name] = value; },
-      replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
-      focus() { this.focused = true; },
-    };
-  }
-  elements.gateway = frameFrom();
-  const { connect, welcome, status } = elements;
-  const window = { addEventListener(name,fn) { this[name] = fn; } };
-  let pending;
-  runInNewContext(code.replace("import { cloudOrigin, gatewayOrigin } from './site-config.js';", ''), {
-    cloudOrigin: origin, gatewayOrigin: gateway, location: { origin },
-    document: { activeElement: connect, querySelector: selector => elements[selector.slice(1)] }, window,
-    setTimeout: fn => { pending = fn; return 1; }, clearTimeout: () => { pending = undefined; },
+  const timers = new Map();
+  let nextTimer = 0;
+  const calls = [];
+  const replies = { local: [], remote: [] };
+  const element = (id, hidden = false) => ({
+    id, hidden, disabled: id === 'connect', textContent: '', attributes: {}, listeners: {}, children: [],
+    setAttribute(name, value) { this.attributes[name] = String(value); }, removeAttribute(name) { delete this.attributes[name]; },
+    getAttribute(name) { return this.attributes[name] ?? null; }, addEventListener(name, fn) { this.listeners[name] = fn; },
+    focus() { env.document.activeElement = this; }, contains: () => false,
+    replaceChildren(...items) { this.children = items; }, append(...items) { this.children.push(...items); },
+    click() { return this.listeners.click?.(); },
   });
-  assert.equal(connect.disabled,false);
-  assert.equal(elements.gateway.src, undefined);
-  assert.equal(pending, undefined);
-  connect.click();
+  const frameFrom = () => ({
+    hidden: true, contentWindow: {}, cloneNode() { return frameFrom(); },
+    setAttribute(name, value) { this[name] = value; },
+    replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
+    focus() { this.focused = true; },
+  });
+  const elements = Object.fromEntries(['connect', 'connection-header', 'direct', 'welcome', 'status', 'diagnostics', 'diagnostic-list', 'path-badge',
+    'path-label', 'path-menu', 'menu-switch', 'menu-reconnect', 'menu-direct', 'via-auto', 'via-local', 'via-remote', 'lost-banner', 'lost-text',
+    'lost-reconnect', 'lost-switch'].map(id => [id, element(id, ['direct', 'diagnostics', 'path-badge', 'path-menu', 'lost-banner'].includes(id))]));
+  elements.gateway = frameFrom();
+  const storage = new Map(Object.entries(stored));
+  const window = { listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
+  const env = {
+    elements, calls, replies, storage, window, timers,
+    document: { activeElement: null, visibilityState: 'visible', listeners: {}, querySelector: selector => elements[selector.slice(1)],
+      createElement: tag => element(tag), addEventListener(name, fn) { this.listeners[name] = fn; } },
+    /** Run the pending timers of one delay, as if that much time passed. */
+    async fire(delay) {
+      for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.fn(); }
+      await env.settle();
+    },
+    delays: () => [...timers.values()].map(timer => timer.delay).sort((a, b) => a - b),
+    async settle() { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); },
+    ready(path, data = { type: 'homehub:gateway-ready', version: 1, path }) {
+      window.listeners.message({ origin: gateways[path], source: elements.gateway.contentWindow, data });
+    },
+  };
+  const answer = path => ({ status: 200, ok: true, json: async () => ({ homehub: 1, path }) });
+  env.answer = answer;
+  runInNewContext(code.replace("import { cloudOrigin, gateways } from './site-config.js';", ''), {
+    cloudOrigin: 'https://homehub.example.test', gateways: Object.freeze(gateways), location: { origin, search },
+    document: env.document, window, URLSearchParams, AbortController,
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
+    navigator: { permissions: { query: async ({ name }) => {
+      if (!(name in permissions)) throw new TypeError('unknown permission');
+      return { state: permissions[name] };
+    } } },
+    fetch: (url, options) => {
+      calls.push({ url, options });
+      const path = Object.keys(gateways).find(key => url === gateways[key] + '/homehub-probe');
+      const reply = replies[path]?.shift();
+      return reply ? reply(options) : Promise.reject(new TypeError('Failed to fetch'));
+    },
+    setTimeout: (fn, delay) => { timers.set(++nextTimer, { fn, delay }); return nextTimer; },
+    clearTimeout: id => { timers.delete(id); },
+  });
+  await env.settle();
+  return env;
+}
+
+test('Cloud site probes the local gateway first, then the remote one, and frames only the gateway that answered', async () => {
+  const site = await loadCloudSite();
+  const { elements, calls, replies } = site;
+  const local = 'https://lan.example.test:38739', remote = 'https://remote.example.test:38739';
+  assert.equal(elements.connect.disabled, false);
+  assert.equal(elements.direct.href, local + '/');
+  assert.equal(calls.length, 0, 'nothing is requested before a click on a first visit');
+  replies.remote.push(async () => site.answer('remote'));
+  elements.connect.click();
+  await site.settle();
+  assert.deepEqual(calls.map(call => call.url), [local + '/homehub-probe', remote + '/homehub-probe']);
+  for (const { options } of calls) assert.deepEqual([options.credentials, options.mode, options.cache, options.redirect], ['omit', 'cors', 'no-store', 'error']);
   const frame = elements.gateway;
-  assert.equal(frame.src,gateway+'/');
-  assert.ok(frame.allow.split('; ').includes('microphone ' + gateway));
-  assert.doesNotMatch(frame.allow, /microphone \*/);
-  assert.equal(frame.hidden,true);
-  const ready = {origin:gateway,source:frame.contentWindow,data:{type:'homehub:gateway-ready',version:1}};
-  window.message({...ready,origin:'https://evil.example.test'});
-  window.message({...ready,source:{}});
-  window.message({...ready,data:{...ready.data,version:2}});
-  assert.equal(welcome.hidden,false);
-  assert.equal(elements['connection-header'].hidden,false);
-  const expired = pending;
-  connect.click();
+  assert.equal(frame.src, remote + '/');
+  assert.ok(frame.allow.split('; ').includes('microphone ' + remote));
+  assert.ok(!frame.allow.includes(local));
+  assert.equal(frame.hidden, true);
+  // Only the framed gateway, from its own window, on its own path, may report readiness.
+  site.window.listeners.message({ origin: local, source: frame.contentWindow, data: { type: 'homehub:gateway-ready', version: 1, path: 'remote' } });
+  site.window.listeners.message({ origin: remote, source: {}, data: { type: 'homehub:gateway-ready', version: 1, path: 'remote' } });
+  site.ready('remote', { type: 'homehub:gateway-ready', version: 1, path: 'local' });
+  site.ready('remote', { type: 'homehub:gateway-ready', version: 2, path: 'remote' });
+  assert.equal(elements.welcome.hidden, false);
+  site.ready('remote');
+  assert.equal(elements.welcome.hidden, true);
+  assert.equal(elements['connection-header'].hidden, true);
+  assert.equal(frame.hidden, false);
+  assert.equal(elements['path-badge'].hidden, false);
+  assert.equal(elements['path-label'].textContent, 'מרחוק');
+  assert.equal(elements['path-badge'].getAttribute('data-path'), 'remote');
+  assert.equal(site.storage.get('homehub.connectedOnce'), 'remote');
+  assert.equal(elements['menu-direct'].href, remote + '/');
+  assert.equal(elements['menu-switch'].hidden, false);
+  assert.equal(elements['menu-switch'].textContent, 'מעבר לחיבור המקומי');
+  assert.equal(elements['lost-switch'].textContent, 'מעבר לחיבור המקומי');
+  await site.fire(4000);
+  assert.equal(elements['path-badge'].getAttribute('data-collapsed'), '');
+  // Two missed checks in a row are reported; the frame stays and nothing switches by itself.
+  await site.fire(30000);
+  assert.equal(elements['lost-banner'].hidden, true);
+  await site.fire(30000);
+  assert.equal(elements['lost-banner'].hidden, false);
+  assert.match(elements['lost-text'].textContent, /החיבור מרחוק/);
+  assert.equal(elements.gateway, frame);
+  assert.equal(calls.filter(call => call.url.startsWith(local)).length, 1);
+  replies.remote.push(async () => site.answer('remote'));
+  await site.fire(30000);
+  assert.equal(elements['lost-banner'].hidden, true);
+  // An explicit switch opens a fresh frame on the other path.
+  replies.local.push(async () => site.answer('local'));
+  elements['path-badge'].click();
+  assert.equal(elements['path-menu'].hidden, false);
+  elements['menu-switch'].click();
+  await site.settle();
+  assert.notEqual(elements.gateway, frame);
+  assert.equal(elements.gateway.src, local + '/');
+  assert.equal(elements['path-menu'].hidden, true);
+  site.ready('local');
+  assert.equal(elements['path-label'].textContent, 'מקומי');
+  assert.equal(site.storage.get('homehub.connectedOnce'), 'local');
+});
+
+test('Cloud site explains each failed path, waits for a permission prompt and falls back only on the first connection', async () => {
+  const site = await loadCloudSite({ permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' } });
+  const { elements, replies } = site;
+  const local = 'https://lan.example.test:38739', remote = 'https://remote.example.test:38739';
+  let release;
+  replies.local.push(() => new Promise((_resolve, reject) => { release = reject; }));
+  elements.connect.click();
+  await site.settle();
+  // A pending permission prompt is not cut short by the normal 1.5 second probe limit.
+  assert.ok(site.delays().includes(60000));
+  assert.ok(!site.delays().includes(1500));
+  assert.match(elements.status.textContent, /אשרו/);
+  release(new TypeError('Failed to fetch'));
+  replies.remote.push(async () => ({ status: 403, ok: false, json: async () => ({}) }));
+  await site.settle();
   assert.equal(elements.gateway.src, undefined);
-  connect.click();
-  assert.notEqual(elements.gateway.contentWindow, ready.source);
-  window.message(ready);
-  expired();
-  assert.equal(welcome.hidden, false);
-  assert.equal(elements.gateway.src, gateway + '/');
-  window.message({ ...ready, source: elements.gateway.contentWindow });
-  assert.equal(welcome.hidden,true);
-  assert.equal(elements['connection-header'].hidden,true);
-  assert.equal(elements.gateway.hidden,false);
-  assert.equal(elements.gateway.focused,true);
-  assert.equal(pending,undefined);
-  connect.click();
-  assert.equal(elements.gateway.src,undefined);
-  assert.equal(welcome.hidden,false);
-  assert.equal(elements['connection-header'].hidden,false);
-  window.message(ready);
-  assert.equal(welcome.hidden,false);
-  connect.click();
-  pending();
-  assert.equal(elements.gateway.src,undefined);
-  assert.match(status.textContent,/השער המקומי לא ענה/);
-  connect.click();
-  window.pagehide();
-  assert.equal(elements.gateway.src,undefined);
-  assert.equal(pending,undefined);
+  assert.equal(elements.diagnostics.hidden, false);
+  const advice = elements['diagnostic-list'].children.map(item => item.textContent);
+  assert.equal(advice.length, 2);
+  assert.match(advice[0], /^החיבור המקומי: .*HomeHub/);
+  assert.match(advice[1], /^החיבור מרחוק: .*המורשים/);
+  assert.deepEqual(elements['diagnostic-list'].children.map(item => item.children[0].href), [local + '/', remote + '/']);
+  assert.equal(elements.connect.textContent, 'התחברות לבית');
+  // The first connection of a visit continues to the remote path when the local frame never becomes ready.
+  replies.local.push(async () => site.answer('local'));
+  replies.remote.push(async () => site.answer('remote'));
+  elements.connect.click();
+  await site.settle();
+  assert.equal(elements.diagnostics.hidden, true);
+  assert.equal(elements.gateway.src, local + '/');
+  const stale = elements.gateway;
+  await site.fire(25000);
+  assert.equal(elements.gateway.src, remote + '/');
+  site.window.listeners.message({ origin: local, source: stale.contentWindow, data: { type: 'homehub:gateway-ready', version: 1, path: 'local' } });
+  assert.equal(elements.welcome.hidden, false);
+  site.ready('remote', { type: 'homehub:gateway-ready', version: 1 });
+  assert.equal(elements.welcome.hidden, true, 'a gateway without the path field is accepted on the path it was opened on');
+  // After a connection was established, a reconnection stays on the path asked for.
+  replies.remote.push(async () => site.answer('remote'));
+  elements['lost-reconnect'].click();
+  await site.settle();
+  assert.equal(elements.gateway.src, remote + '/');
+  await site.fire(25000);
+  assert.equal(elements.gateway.src, undefined);
+  assert.match(elements['diagnostic-list'].children[0].textContent, /לא נטען בזמן/);
+  // Cancelling a pending attempt removes its frame and its late answer.
+  let late;
+  replies.local.push(() => new Promise(resolve => { late = resolve; }));
+  elements.connect.click();
+  await site.settle();
+  elements.connect.click();
+  late(site.answer('local'));
+  await site.settle();
+  assert.equal(elements.gateway.src, undefined);
+  assert.match(elements.status.textContent, /בוטל/);
+});
+
+test('Cloud site connects by itself only when it connected before and no permission prompt is pending, and honors a fixed path', async () => {
+  const remote = 'https://remote.example.test:38739';
+  const prompt = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'remote' }, permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' } });
+  assert.equal(prompt.calls.length, 0);
+  const granted = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'remote' }, permissions: { 'loopback-network': 'granted', 'local-network': 'granted' } });
+  assert.equal(granted.calls.length, 2);
+  const unsupported = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'local' } });
+  assert.equal(unsupported.calls[0]?.url, 'https://lan.example.test:38739/homehub-probe', 'a browser without these permissions never prompts');
+  // A fixed path skips the other one, for this visit (?via) or as the saved choice.
+  const fixed = await loadCloudSite({ stored: { 'homehub.via': 'remote' } });
+  assert.equal(fixed.elements.direct.href, remote + '/');
+  assert.equal(fixed.elements['via-remote'].getAttribute('aria-checked'), 'true');
+  fixed.elements.connect.click();
+  await fixed.settle();
+  assert.deepEqual(fixed.calls.map(call => call.url), [remote + '/homehub-probe']);
+  const visit = await loadCloudSite({ search: '?via=remote' });
+  visit.elements.connect.click();
+  await visit.settle();
+  assert.deepEqual(visit.calls.map(call => call.url), [remote + '/homehub-probe']);
+  assert.equal(visit.storage.get('homehub.via'), undefined);
+  visit.elements['via-local'].click();
+  assert.equal(visit.storage.get('homehub.via'), 'local');
+  assert.equal(visit.elements['via-local'].getAttribute('aria-checked'), 'true');
+  const single = await loadCloudSite({ gateways: { local: 'https://lan.example.test:38739' } });
+  assert.equal(single.elements['via-remote'].hidden, true);
+  const foreign = await loadCloudSite({ origin: 'https://other.example.test' });
+  assert.equal(foreign.elements.connect.disabled, true);
+  foreign.elements.connect.click();
+  assert.equal(foreign.calls.length, 0);
 });
 
 test('Cloud dist rejects unrelated files and concurrent builders without deleting previous output', async t => {
@@ -808,25 +952,32 @@ test('Cloud deployment validates account project and production domain, uploads 
   assert.equal((await fs.readFile(join(folder,'private.txt'),'utf8')),token);
 });
 
-test('Cloud LAN configuration validates address subnet and certificate before writing and backs up previous settings', async t => {
+test('Cloud LAN configuration validates address subnet and certificate before writing the local listener and keeps lan.json for a rollback', async t => {
   const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mjs');
   const folder = await testWorkspace(t, 'cloud-lan-config');
   const configPath = join(folder,'cloud.json');
   const cloudOrigin = 'https://home.example.test', gatewayOrigin = 'https://home-lan.example.test:38739';
-  await fs.writeFile(configPath, JSON.stringify({cloudOrigin,gatewayOrigin}));
+  await fs.writeFile(configPath, JSON.stringify({cloudOrigin,gateways:{local:gatewayOrigin}}));
   const old = '{"enabled":false}';
   await fs.writeFile(join(folder,'lan.json'),old);
   const options = {configPath,directory:folder,address:'192.168.1.20',subnet:'192.168.1.0/24',interfaces:{test:[{address:'192.168.1.20',internal:false}]}};
   await assert.rejects(configureCloudLan(options));
-  assert.equal(await fs.readFile(join(folder,'lan.json'),'utf8'),old);
   await testCertificate(folder,'DNS:home-lan.example.test');
   await assert.rejects(configureCloudLan({...options,subnet:'192.168.2.0/24'}),/permitted subnet/);
   await assert.rejects(configureCloudLan({...options,address:'192.168.1.21'}),/not assigned/);
+  assert.deepEqual((await fs.readdir(folder)).filter(name => name.startsWith('gateways')), []);
   const result = await configureCloudLan(options);
   assert.equal(result.origin,gatewayOrigin);
-  assert.equal(await fs.readFile(result.backup,'utf8'),old);
-  assert.deepEqual(JSON.parse(await fs.readFile(result.path,'utf8')),{enabled:true,address:options.address,hostname:'home-lan.example.test',port:38739,subnets:[options.subnet],cloudOrigin});
+  assert.equal(result.path,join(folder,'gateways.json'));
+  assert.equal(result.backup,undefined);
+  const local = {enabled:true,address:options.address,hostname:'home-lan.example.test',port:38739,subnets:[options.subnet],cloudOrigin};
+  assert.deepEqual(JSON.parse(await fs.readFile(result.path,'utf8')),{format:2,listeners:{local}});
+  assert.equal(await fs.readFile(join(folder,'lan.json'),'utf8'),old);
   assert.equal((await configureCloudLan(options)).backup,undefined);
+  const before = await fs.readFile(result.path,'utf8');
+  const changed = await configureCloudLan({...options,subnet:'192.168.1.0/25'});
+  assert.equal(await fs.readFile(changed.backup,'utf8'),before);
+  assert.deepEqual(JSON.parse(await fs.readFile(result.path,'utf8')).listeners.local.subnets,['192.168.1.0/25']);
 });
 
 test('Explicit this-PC gateway is bound only to loopback and requires the configured cloud origin', () => {
@@ -846,7 +997,7 @@ test('Same-PC configuration validates TLS and does not depend on network adapter
   await assert.rejects(configureCloudLan(options));
   await testCertificate(folder,'DNS:lan.example.test');
   await configureCloudLan(options);
-  const config = JSON.parse(await fs.readFile(join(folder,'lan.json'),'utf8'));
+  const config = JSON.parse(await fs.readFile(join(folder,'gateways.json'),'utf8')).listeners.local;
   assert.equal(config.scope,'this-pc');
   assert.equal(config.address,'127.0.0.1');
   assert.deepEqual(config.subnets,['127.0.0.1/32']);
@@ -919,7 +1070,8 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
 test('Default cloud site configuration is present in source and matches the deployed domain', async () => {
   const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
   const config = await readCloudConfig(new URL('../config/cloud-web.example.json', import.meta.url));
-  assert.deepEqual(config, { cloudOrigin:'https://home.bargig-furniture.com', gatewayOrigin:'https://home-lan.bargig-furniture.com:38739' });
+  assert.deepEqual(config, { cloudOrigin:'https://home.bargig-furniture.com', gateways: {
+    local:'https://home-lan.bargig-furniture.com:38739', remote:'https://home-remote.bargig-furniture.com:38739' } });
 });
 
 
@@ -1260,7 +1412,7 @@ test('portal page wiring does not publish a login completed after pagehide until
   const portal=await import('../platform/portal-session.mjs');
   const events=new Map(), renderings=[]; let reads=0;
   const loginReply=deferred();
-  const nodes=new Map(['#theme','#login','#logout','#notice','#apps','#home-shortcuts'].map(id=>[id,{
+  const nodes=new Map(['#theme','#login','#logout','#gateway-route','#notice','#apps','#home-shortcuts'].map(id=>[id,{
     hidden:true, disabled:false, addEventListener:(name,fn)=>events.set(id+':'+name,fn),
   }]));
   const login=nodes.get('#login'); login.elements={key:{value:'key'}}; login.querySelector=()=>({disabled:false});
@@ -1284,7 +1436,7 @@ test('portal page wiring does not publish a login completed after pagehide until
 test('portal reports a failed signed dashboard load without switching versions or reloading', async () => {
   const { script } = await import('../platform/gateway-page.mjs');
   const portal = await import('../platform/portal-session.mjs');
-  const nodes = new Map(['#theme', '#login', '#logout', '#notice', '#apps', '#home-shortcuts'].map(id => [id, {
+  const nodes = new Map(['#theme', '#login', '#logout', '#gateway-route', '#notice', '#apps', '#home-shortcuts'].map(id => [id, {
     hidden: true, disabled: false, addEventListener() {},
   }]));
   nodes.get('#login').querySelector = () => ({ disabled: false });
@@ -1309,10 +1461,11 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
   const { verifyCloudArtifact } = await import('../scripts/cloud-web-artifact.mjs');
   const folder = await testWorkspace(t, 'cloud-artifact');
   const config = join(folder, 'config.json');
-  const origins = {cloudOrigin:'https://home.example.test',gatewayOrigin:'https://home-lan.example.test:38739'};
+  const origins = {cloudOrigin:'https://home.example.test',gateways:{local:'https://home-lan.example.test:38739',remote:'https://home-remote.example.test:38739'}};
   await fs.writeFile(config, JSON.stringify(origins));
   const output = await buildCloudWeb(config, folder);
   const receipt = await verifyCloudArtifact(output, origins);
+  await assert.rejects(verifyCloudArtifact(output, {...origins,gateways:{local:origins.gateways.local}}), /configuration mismatch/);
   assert.equal(Object.keys(receipt).length, 9);
   const edits = [
     ['index.html', bytes => bytes.toString().replace('/site.js', '/missing.js'), /public path/],
@@ -1445,13 +1598,19 @@ test('Tailnet interface validation fails closed when the selected local address 
   host.shutdown();
 });
 
-test('Tailnet session binding preserves legacy LAN cookies but fences other peers and interfaces', async t => {
-  const { gatewayBinding } = await import('../platform/gateway-network.mts');
-  const settings = gatewaySettings(tailnetConfig);
-  const common = [settings.origin, settings.address, null, [...settings.subnets].sort()];
-  assert.equal(gatewayBinding({ ...settings, scope: 'lan' }), JSON.stringify(common));
-  assert.equal(gatewayBinding(settings), gatewayBinding(gatewaySettings({ ...tailnetConfig, subnets: [...tailnetConfig.subnets].reverse() })));
+test('Session binding names the listener and its network, not its allowed devices, and fences other peers and interfaces', async t => {
+  const settings = gatewaySettings(tailnetConfig, [], 'remote');
+  // Allowed devices are enforced on every request; changing the list must not sign everyone out.
+  assert.equal(gatewayBinding(settings), gatewayBinding(gatewaySettings({ ...tailnetConfig, subnets: [tailnetConfig.subnets[0]] }, [], 'remote')));
+  assert.equal(gatewayBinding(settings), gatewayBinding(gatewaySettings({ ...tailnetConfig, subnets: [...tailnetConfig.subnets].reverse() }, [], 'remote')));
+  // The certificate source is part of the trust boundary only.
+  assert.equal(gatewayBinding(settings), gatewayBinding({ ...settings, tlsSource: 'acme' }));
   assert.notEqual(gatewayBinding(settings), gatewayBinding({ ...settings, interfaceName: 'Ethernet' }));
+  assert.notEqual(gatewayBinding(settings), gatewayBinding({ ...settings, id: 'local' }));
+  assert.notEqual(gatewayBinding(settings), gatewayBinding({ ...settings, scope: 'lan' }));
+  assert.notEqual(gatewayBinding(settings), gatewayBinding({ ...settings, cloudOrigin: 'https://home.example.test' }));
+  assert.equal(JSON.parse(gatewayBinding(settings))[0], 'gateway-binding-v2');
+  const common = gatewayBinding({ ...settings, id: 'local', scope: 'lan', interfaceName: undefined });
   const folder = await testWorkspace(t, 'tailnet-binding');
   const access = await gatewayAccess(folder);
   t.after(() => access.shutdown());
@@ -1521,16 +1680,28 @@ const tailscaleOutput = {
 const tailscaleAdapters = { Tailscale: [{ address: '100.80.1.20', family: 'IPv4', internal: false }], Ethernet: [{ address: '192.168.1.20', family: 'IPv4', internal: false }] };
 
 test('Tailnet setup plans only from live Tailscale facts and exact named clients', async () => {
-  const { readTailscaleStatus, planTailnet, resolvePeers, firewallScript } = await import('../scripts/tailnet-setup.mjs');
+  const { readTailscaleStatus, planTailnet, resolvePeers, firewallScript, remoteGateway } = await import('../scripts/tailnet-setup.mjs');
   const status = readTailscaleStatus(structuredClone(tailscaleOutput));
   assert.equal(status.self.name, 'hub.tail1234.ts.net');
   assert.equal(status.self.address, '100.80.1.20');
-  const plan = planTailnet({ status, requested: ['pixel', '100.80.1.22'], interfaces: tailscaleAdapters });
-  assert.deepEqual(plan, { address: '100.80.1.20', hostname: 'hub.tail1234.ts.net', port: 38739, interfaceName: 'Tailscale', peers: ['100.80.1.21', '100.80.1.22'] });
+  const plan = planTailnet({ status, requested: ['pixel', '100.80.1.22'], interfaces: tailscaleAdapters, tls: 'tailscale' });
+  assert.deepEqual(plan, { address: '100.80.1.20', hostname: 'hub.tail1234.ts.net', port: 38739, interfaceName: 'Tailscale', peers: ['100.80.1.21', '100.80.1.22'], tlsSource: 'tailscale' });
   // The plan must be accepted by the real gateway policy, so setup can never write a file the gateway refuses.
-  assert.ok(gatewaySettings({ enabled: true, scope: 'tailnet', address: plan.address, hostname: plan.hostname, port: plan.port, interfaceName: plan.interfaceName,
-    tlsSource: 'tailscale', subnets: plan.peers.map(peer => peer + '/32') }));
-  assert.deepEqual(planTailnet({ status, requested: ['pixel'], interfaces: tailscaleAdapters, existing: ['100.80.1.22'] }).peers, ['100.80.1.22', '100.80.1.21']);
+  const policy = value => gatewaySettings({ enabled: true, scope: 'tailnet', address: value.address, hostname: value.hostname, port: value.port, interfaceName: value.interfaceName,
+    tlsSource: value.tlsSource, ...(value.cloudOrigin && { cloudOrigin: value.cloudOrigin }), subnets: value.peers.map(peer => peer + '/32') }, [], 'remote');
+  assert.ok(policy(plan));
+  assert.deepEqual(planTailnet({ status, requested: ['pixel'], interfaces: tailscaleAdapters, existing: ['100.80.1.22'], tls: 'tailscale' }).peers, ['100.80.1.22', '100.80.1.21']);
+  // The default: the site's sibling name and port from the cloud configuration, with its ACME certificate.
+  const remote = remoteGateway({ cloudOrigin: 'https://home.example.test', gateways: { local: 'https://home-lan.example.test:38739', remote: 'https://home-remote.example.test:38740' } });
+  assert.deepEqual(remote, { hostname: 'home-remote.example.test', port: 38740, cloudOrigin: 'https://home.example.test' });
+  const acme = planTailnet({ status, requested: ['pixel'], interfaces: tailscaleAdapters, remote });
+  assert.deepEqual(acme, { address: '100.80.1.20', hostname: 'home-remote.example.test', port: 38740, interfaceName: 'Tailscale', peers: ['100.80.1.21'], tlsSource: 'acme', cloudOrigin: 'https://home.example.test' });
+  assert.equal(policy(acme).origin, 'https://home-remote.example.test:38740');
+  // ACME mode does not depend on Tailscale's HTTPS certificates or MagicDNS name.
+  assert.equal(planTailnet({ status: readTailscaleStatus({ ...tailscaleOutput, CertDomains: [] }), requested: ['pixel'], interfaces: tailscaleAdapters, remote }).hostname, 'home-remote.example.test');
+  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: tailscaleAdapters }), /no "remote" gateway/);
+  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: tailscaleAdapters, remote, port: 38739 }), /fixed by gateways\.remote/);
+  assert.equal(remoteGateway({ cloudOrigin: 'https://home.example.test', gateways: { local: 'https://home-lan.example.test:38739' } }), undefined);
   assert.throws(() => resolvePeers(status, []), /at least one/);
   assert.throws(() => resolvePeers(status, ['laptop']), /More than one/);
   assert.throws(() => resolvePeers(status, ['phone']), /No device/);
@@ -1540,9 +1711,9 @@ test('Tailnet setup plans only from live Tailscale facts and exact named clients
   for (const [edit, message] of [
     [{ BackendState: 'NeedsLogin' }, /not running/], [{ CertDomains: [] }, /HTTPS certificates/], [{ Self: { ...tailscaleOutput.Self, DNSName: 'hub.ts.net.' } }, /MagicDNS name/],
     [{ Self: { ...tailscaleOutput.Self, TailscaleIPs: ['fd7a:115c:a1e0::1'] } }, /IPv4/],
-  ]) assert.throws(() => planTailnet({ status: readTailscaleStatus({ ...unsafe, ...edit }), requested: ['pixel'], interfaces: tailscaleAdapters }), message);
-  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: { Ethernet: tailscaleAdapters.Ethernet } }), /no single adapter/);
-  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: { A: tailscaleAdapters.Tailscale, B: tailscaleAdapters.Tailscale } }), /no single adapter/);
+  ]) assert.throws(() => planTailnet({ status: readTailscaleStatus({ ...unsafe, ...edit }), requested: ['pixel'], interfaces: tailscaleAdapters, tls: 'tailscale' }), message);
+  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: { Ethernet: tailscaleAdapters.Ethernet }, remote }), /no single adapter/);
+  assert.throws(() => planTailnet({ status, requested: ['pixel'], interfaces: { A: tailscaleAdapters.Tailscale, B: tailscaleAdapters.Tailscale }, remote }), /no single adapter/);
   assert.throws(() => readTailscaleStatus({ Self: {} }), /Unexpected output/);
   const script = firewallScript(plan);
   assert.match(script, /-InterfaceAlias 'Tailscale' -LocalAddress '100\.80\.1\.20' -LocalPort 38739 -RemoteAddress '100\.80\.1\.21','100\.80\.1\.22'/);

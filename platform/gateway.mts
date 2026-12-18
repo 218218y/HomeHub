@@ -5,7 +5,7 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:
 import type { Duplex } from 'node:stream';
 import type { Account, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
-import { gatewayBinding } from './gateway-network.mts';
+import { gatewayBinding, gatewayPath } from './gateway-network.mts';
 import type { GatewayScope } from './gateway-network.mts';
 import { appPolicy, canonicalAppPage, refusalReason } from './gateway-policy.mts';
 import { portalPage, style, script } from './gateway-page.mjs';
@@ -14,6 +14,8 @@ import { cloudFramePolicy } from './cloud-origin.mjs';
 import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
 
 interface Settings {
+  /** The listener name; a configuration without one is the single legacy listener, "local". */
+  id?: string | undefined;
   address: string;
   hostname: string;
   port: number;
@@ -62,6 +64,26 @@ function send(res: ServerResponse, code: number, type = 'application/json',
   if (res.destroyed) return;
   if (res.headersSent) return res.destroy();
   res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', ...extra }).end(body);
+}
+
+// The cloud site asks each listener, before framing it, whether it answers here. Nothing is
+// disclosed but the path the listener serves; the site already knows its own configuration.
+// Only the configured site may read the answer (CORS, never credentials), and only from a
+// permitted peer; everything else receives the same 403 as any other refused request.
+const probePath = '/homehub-probe';
+function probe(req: IncomingMessage, res: ServerResponse, settings: Settings) {
+  const preflight = req.method === 'OPTIONS';
+  if ((req.method !== 'GET' && !preflight) || !settings.cloudOrigin || req.headers.origin !== settings.cloudOrigin ||
+      !settings.accepts(req.socket.remoteAddress) || req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
+      Number(req.headers['content-length'] || 0) !== 0 || req.headers['transfer-encoding'] ||
+      (preflight && (req.headers['access-control-request-method'] !== 'GET' || req.headers['access-control-request-headers']))) return false;
+  const cors = { 'Access-Control-Allow-Origin': settings.cloudOrigin, Vary: 'Origin' };
+  if (preflight) {
+    // Browsers that still send a Private Network Access preflight require the explicit opt-in.
+    res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Max-Age': '600',
+      ...(req.headers['access-control-request-private-network'] === 'true' && { 'Access-Control-Allow-Private-Network': 'true' }) }).end();
+  } else send(res, 200, 'application/json', JSON.stringify({ homehub: 1, path: gatewayPath(settings.scope) }), cors);
+  return true;
 }
 
 function route(req: IncomingMessage, settings: Settings, requireOrigin = false) {
@@ -145,11 +167,12 @@ export async function listenGateway(settings: Settings, directory: string, acces
     res.setHeader('Content-Security-Policy', cloudFramePolicy(portalPolicy, settings.cloudOrigin));
     if (!settings.cloudOrigin) res.setHeader('X-Frame-Options', 'DENY');
     try {
+      if (req.url === probePath) return probe(req, res, settings) ? undefined : fail(403);
       const url = route(req, settings);
       if (!url) return fail(403);
       if (safe(req.method) && url.pathname === '/') {
         const id = await resources.webUi?.selection().catch(() => undefined);
-        return send(res, 200, 'text/html', req.method === 'HEAD' ? '' : portalPage(settings.cloudOrigin, id));
+        return send(res, 200, 'text/html', req.method === 'HEAD' ? '' : portalPage(settings.cloudOrigin, id, settings.scope));
       }
       const asset = assets.get(url.pathname);
       if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);

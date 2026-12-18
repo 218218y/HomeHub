@@ -953,7 +953,7 @@ test('Cloud shell full-screen layout is isolated from independently inserted fra
   t.after(() => browser.close());
   const html = await readFile(new URL('../cloud-web/index.html', import.meta.url), 'utf8');
   const css = await readFile(new URL('../cloud-web/site.css', import.meta.url), 'utf8');
-  for (const viewport of [{width:1200,height:800}, {width:390,height:844}]) {
+  for (const viewport of [{width:1200,height:800}, {width:390,height:844}, {width:360,height:740}, {width:1920,height:1080}]) {
     const page = await browser.newPage({ viewport });
     try {
       // Test the actual static shell without any external network requests or
@@ -984,6 +984,31 @@ test('Cloud shell full-screen layout is isolated from independently inserted fra
       assert.deepEqual(await dimensions('#gateway'), { ...viewport, position:'fixed' });
       assert.deepEqual(await dimensions('#fixture-external-toolbar'), toolbar);
       assert.equal(await page.locator('#connection-header').isHidden(), true);
+      // The path badge stays a small control in the bottom inline-start (right, in Hebrew) corner, above the gateway.
+      await page.evaluate(() => {
+        document.querySelector('#path-label').textContent = 'מרחוק';
+        document.querySelector('#path-badge').hidden = false;
+      });
+      const badge = () => page.locator('#path-badge').evaluate(e => {
+        const rect = e.getBoundingClientRect();
+        const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return { left: rect.left, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height, onTop: e.contains(top), position: getComputedStyle(e).position };
+      });
+      const open = await badge();
+      assert.equal(open.position, 'fixed');
+      assert.equal(open.onTop, true);
+      assert.ok(open.height >= 44 && open.height < 60 && open.width < 160, JSON.stringify(open));
+      assert.ok(viewport.width - open.right <= 16 && viewport.height - open.bottom <= 16, JSON.stringify(open));
+      await page.evaluate(() => document.querySelector('#path-badge').setAttribute('data-collapsed', ''));
+      const collapsed = await badge();
+      assert.ok(collapsed.width <= 46 && collapsed.height <= 46 && collapsed.onTop, JSON.stringify(collapsed));
+      await page.evaluate(() => { document.querySelector('#path-menu').hidden = false; document.querySelector('#lost-banner').hidden = false; });
+      const panel = await page.locator('#path-menu').evaluate(e => e.getBoundingClientRect().toJSON());
+      assert.ok(panel.left >= 0 && panel.right <= viewport.width && panel.top >= 0, JSON.stringify(panel));
+      const banner = await page.locator('#lost-banner').evaluate(e => e.getBoundingClientRect().toJSON());
+      assert.ok(banner.right <= collapsed.left || banner.right <= viewport.width - 60, 'the banner leaves the badge free');
+      assert.deepEqual(await dimensions('#fixture-external-toolbar'), toolbar);
+      assert.deepEqual(await dimensions('#gateway'), { ...viewport, position:'fixed' });
     } finally { await page.close(); }
   }
 });
@@ -996,7 +1021,7 @@ test('The built Cloud shell discards stale frame messages and opens only the cur
   const config = join(folder, 'config.json');
   const cloudOrigin = 'https://home.example.test';
   const gatewayOrigin = 'https://home-lan.example.test:38739';
-  await writeFile(config, JSON.stringify({ cloudOrigin, gatewayOrigin }));
+  await writeFile(config, JSON.stringify({ cloudOrigin, gateways: { local: gatewayOrigin, remote: 'https://home-remote.example.test:38739' } }));
   const publicFolder = await buildCloudWeb(config, folder);
   const headers = Object.fromEntries((await readFile(join(publicFolder, '_headers'), 'utf8')).trimEnd().split('\n').slice(1)
     .map(line => line.trim().match(/^([^:]+): (.*)$/).slice(1)));
@@ -1009,6 +1034,14 @@ test('The built Cloud shell discards stale frame messages and opens only the cur
     const assets = names[path];
     return assets ? route.fulfill({ path: join(publicFolder, assets), headers }) : route.abort();
   });
+  let probes = 0;
+  await page.route(gatewayOrigin + '/homehub-probe', route => {
+    probes++;
+    assert.equal(route.request().headers().origin, cloudOrigin);
+    return route.fulfill({ contentType: 'application/json', body: '{"homehub":1,"path":"local"}',
+      headers: { 'Access-Control-Allow-Origin': cloudOrigin, Vary: 'Origin' } });
+  });
+  await page.route('https://home-remote.example.test:38739/**', route => route.abort());
   await page.route(gatewayOrigin + '/', async route => {
     loads++;
     await route.fulfill({ contentType: 'text/html', body: '<h1>שער מקומי</h1>',
@@ -1027,16 +1060,26 @@ test('The built Cloud shell discards stale frame messages and opens only the cur
   await connect.click();
   await page.getByRole('button', { name: 'התחברות לבית' }).waitFor();
   await connect.click();
+  // The frame is created after the probe answers, not by the click itself.
+  await page.waitForFunction(origin => document.querySelector('#gateway').src === origin + '/', gatewayOrigin);
   await page.evaluate(origin => window.dispatchEvent(new MessageEvent('message', {
     origin, source: window.oldGateway, data: { type: 'homehub:gateway-ready', version: 1 },
   })), gatewayOrigin);
   assert.equal(await iframe.isHidden(), true);
   const current = await (await iframe.elementHandle()).contentFrame();
   await current.waitForURL(gatewayOrigin + '/');
-  await current.evaluate(origin => parent.postMessage({ type: 'homehub:gateway-ready', version: 1 }, origin), cloudOrigin);
+  await current.evaluate(origin => parent.postMessage({ type: 'homehub:gateway-ready', version: 1, path: 'local' }, origin), cloudOrigin);
   await iframe.waitFor();
   assert.equal(await connect.isHidden(), true);
   assert.equal(loads, 2);
+  assert.equal(probes, 2);
+  assert.equal(await page.locator('#path-label').textContent(), 'מקומי');
+  assert.equal(await page.locator('#path-badge').isVisible(), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem('homehub.connectedOnce')), 'local');
+  await page.locator('#path-badge').click();
+  assert.equal(await page.getByRole('menuitem', { name: 'מעבר לחיבור מרחוק' }).isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#path-menu').isHidden(), true);
   assert.match(await iframe.getAttribute('allow'), /microphone https:\/\/home-lan\.example\.test:38739/);
   assert.doesNotMatch(await iframe.getAttribute('sandbox'), /allow-top-navigation/);
   assert.equal(await page.locator('input').count(), 0);
