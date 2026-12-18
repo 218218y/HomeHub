@@ -20,7 +20,7 @@ const selection = () => ({ request: randomUUID(), engine: randomUUID(), shortcut
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
 async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
-  loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false, station = false, mapHold = false } = {}) {
+  loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false, station = false, mapHold = false, areaPlanner = false } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
@@ -143,11 +143,12 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       assert.equal(id, device);
       const { operation, runId, epoch, version, checkpoint, total, executor, permit, event, generation, recovery } = input;
       if (operation === 'shortcut_capability') return { protocol: 2, executor: extendedExecutor };
+      if (operation === 'area_capability') return { protocol: 1, executor: areaPlanner && extendedReady ? extendedExecutor : null };
       if (operation === 'presence') { ready.set(node, generation); return null; }
       if (operation === 'unavailable') { ready.delete(node); return null; }
       if (operation === 'read') return row && (runId ? runId === row.runId : !['complete', 'cancelled'].includes(row.state))
         ? state() : null;
-      if (operation === 'prepare' || operation === 'prepare_regular_rooms' || operation === 'prepare_regular_plan' || operation === 'prepare_hold' || operation === 'prepare_shortcut_hold') {
+      if (operation === 'prepare' || operation === 'prepare_regular_rooms' || operation === 'prepare_regular_plan' || operation === 'prepare_regular_area' || operation === 'prepare_hold' || operation === 'prepare_shortcut_hold') {
         assert.equal(row, null);
         prepares.push(input);
         row = { runId, checkpoint, total, owner: node, preferred: executor, dispatcher: null, permit: null, stage: 0,
@@ -486,6 +487,21 @@ test('the admission wake queues an immutable private shortcut with a separate, i
   assert.deepEqual(executor.context.access.open(request, prepares[0].checkpoint).plan, selected);
   assert.equal(await controller.fromDashboard(selected, request, true), 'submitted');
   assert.equal(prepares.length, 1);
+});
+
+test('a coordinated regular plan carries the selected area without changing cleaning scope or passes', async t => {
+  const regular = { format: 3, id: randomUUID(), name: 'Cleaning plan', mode: 'sweepThenMop', sweepPasses: 1,
+    mopPasses: 3, mapRevision: 'fixture-map', target: { scope: 'rooms', rooms: [6,1] }, area: plan };
+  const run = await scenario(t, { extendedPlan: regular, areaPlanner: true });
+  const controller = await run.makeNode('controller');
+  const executor = await run.makeNode('executor');
+  run.setExtendedExecutor(executor.node);
+  run.setExtendedReady(true);
+  assert.equal(await controller.fromDashboard(regular), 'submitted');
+  assert.equal(run.prepares[0].operation, 'prepare_regular_area');
+  assert.equal(run.prepares[0].total, 2);
+  assert.deepEqual(executor.context.access.open(regular.id, run.prepares[0].checkpoint).plan, regular);
+  assert.deepEqual(run.motion, []);
 });
 
 test('a backup verifies an applied map after the executor fails and honors removal without motion', async t => {

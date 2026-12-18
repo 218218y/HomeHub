@@ -24,11 +24,11 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     plans: () => call(`replica/${device}/${floor}`),
     regularPlans: () => call(`pass-presets/${device}/${floor}`),
     identity: async (run: string) => jsonObject(await call(`run-identity/${device}/${run}`)).deviceProof,
-    stage: (link: Link, value: Plan['plan']) => call(`run-stage/${device}/${floor}`, { link, plan: value }),
+    stage: (link: Link, value: Plan['plan'], previousMapSignature?: string) => call(`run-stage/${device}/${floor}`, { link, plan: value, ...(previousMapSignature ? { previousMapSignature } : {}) }),
     commit: (link: Link, value: Plan['plan'], snapshotProof: string, sharedIntent = false) =>
       call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof, ...(sharedIntent ? { sharedIntent } : {}) }),
     readiness: () => call(`run-readiness/${device}/${floor}`),
-    async project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean, mapHoldReady = false, shortcutReady = false, shortcut: ShortcutGuard | null = null) {
+    async project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean, mapHoldReady = false, shortcutReady = false, shortcut: ShortcutGuard | null = null, areaReady = false) {
       const base = run && !['complete', 'cancelled'].includes(run.state)
         ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused,
           ...(run.backupStopVerified ? { stopVerified: true } : {}) } : null;
@@ -47,6 +47,13 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
           ...(run.nativeHoldControl ? { nativeHoldControl: true, mapHeld: run.mapHeld } : {}) },
           regularPlansAvailable, regularPlansReady, mapHoldReady,
           ...(run.shortcut?.admitted != null && run.shortcut.stopped == null && run.state === 'cancel_review' ? { shortcutReview: true } : {}), ...(shortcut ? { shortcut } : {}) }, 1500);
+      }
+      if (areaReady) {
+        try {
+          return await call(`run-projection/${device}`, { run: active, regularPlansAvailable, regularPlansReady, mapHoldReady, shortcutReady, regularAreaReady: true }, 1500);
+        } catch (error) {
+          if (!error || typeof error !== 'object' || !('status' in error) || error.status !== 422) throw error;
+        }
       }
       if (shortcutReady) {
         try {

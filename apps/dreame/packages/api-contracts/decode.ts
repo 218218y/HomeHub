@@ -224,6 +224,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   coordinatedPlansAvailable: optional(boolean),
   coordinatedPlansReady: optional(boolean),
   mapHoldReady: optional(boolean),
+  regularAreaReady: optional(boolean),
   mapHoldRelease: optional(boolean),
   shortcutProtocol: optional(integer), shortcutReview: optional(boolean),
   coordinationUpdatedAt: optional(timestamp),

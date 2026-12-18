@@ -9,6 +9,7 @@ export class RunLedger {
   #rpc: Rpc;
   #activeRead: Promise<Run | null> | null = null;
   #shortcut: { device: string; until: number; ready: string | null; supported: boolean } | null = null;
+  #area: { device: string; until: number; ready: string | null; supported: boolean } | null = null;
   #nativeHoldProbeAfter = 0;
   #stationProtocolProbeAfter = 0;
   #extendedProtocol: { supported: boolean; until: number; device: string } | null = null;
@@ -39,6 +40,18 @@ export class RunLedger {
     }
   }
 
+  async areaCapability(context: Context) {
+    const device = context.access.scope.device;
+    if (this.#area?.device === device && this.#area.until > performance.now()) return this.#area;
+    try {
+      const result = jsonObject(await context.api.dreameHistoryRun(device, { operation: 'area_capability' }));
+      if (result.protocol !== 1 || !(result.executor === null || isUuid(result.executor))) throw Error('Unsupported area plan protocol');
+      return this.#area = { device, until: performance.now() + 2500, ready: result.executor, supported: true };
+    } catch {
+      return this.#area = { device, until: performance.now() + 15000, ready: null, supported: false };
+    }
+  }
+
   async mapHoldAvailability(context: Context) {
     const device = context.access.scope.device;
     const cached = this.#mapHoldReadiness;
@@ -62,6 +75,8 @@ export class RunLedger {
     const target = runId ? { runId } : {};
     if ((await this.mapHoldAvailability(context)).supported) {
       if (performance.now() >= this.#nativeHoldProbeAfter) {
+        const area = await this.#rpc(context, { operation: 'read', ...target, event: 'native-hold-v3' }).catch(() => undefined);
+        if (area === null || area?.nativeHoldControl) return area;
         const current = await this.#rpc(context, { operation: 'read', ...target, event: 'native-hold-v2' }).catch(() => undefined);
         if (current === null || current?.nativeHoldControl) return current;
         const native = await this.#rpc(context, { operation: 'read', ...target, event: 'native-hold-v1' });

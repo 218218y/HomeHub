@@ -498,6 +498,9 @@ pub(super) async fn restore(
         .filter(|_| final_phase != "cancelled");
     stopped(stop)?;
     interruptible_read(stop, confirm_idle(app, robot)).await??;
+    if record.added.is_some() {
+        phase(app, device, record, "restoring")?;
+    }
     let (_, position) = interruptible_read(stop, observe(robot, record)).await??;
     match position {
         Position::Conflict => anyhow::bail!("original map changed; manual review required"),
@@ -507,9 +510,16 @@ pub(super) async fn restore(
             stopped(stop)?;
             record.writes_settled = false;
             phase(app, device, record, "restoring")?;
+            let (_, current_position) = interruptible_read(stop, observe(robot, record)).await??;
+            anyhow::ensure!(
+                current_position != Position::Conflict,
+                "map changed before restoration"
+            );
             check_lease(app, device, restore_link.as_ref())?;
-            write_group(robot, record.original.clone()).await?;
-            wait_position(robot, record, Position::Original, stop).await?;
+            if current_position == Position::Temporary {
+                write_group(robot, record.original.clone()).await?;
+                wait_position(robot, record, Position::Original, stop).await?;
+            }
             app.map_updates.send_modify(|n| *n += 1);
         }
         Position::Original => {}
@@ -556,6 +566,15 @@ pub(super) async fn restore(
         receipt["link"] = json!(link);
         receipt["evidence"] = json!(record.history_evidence);
         add_station_receipt(record, &mut receipt);
+        if final_phase == "completed" {
+            let map = interruptible_read(stop, current(robot, record.floor)).await??;
+            anyhow::ensure!(
+                classify(&group(&map)?, &record.original, record.added) == Position::Original,
+                "restored map no longer matches the stage baseline"
+            );
+            receipt["nextMapSignature"] = json!(signature(&map)?);
+            check_lease(app, device, restore_link.as_ref())?;
+        }
     }
     durable_json(
         &dir(&app.data_dir),
@@ -766,7 +785,10 @@ impl ExecutionPlan {
                 ensure_no_schedules(robot).await?;
                 let map = current(robot, floor).await?;
                 anyhow::ensure!(
-                    maps::map_revision(&map) == plan.map_revision(),
+                    maps::map_revision(&map) == plan.map_revision()
+                        || recovered_map.is_some_and(
+                            |proof| signature(&map).is_ok_and(|signature| signature == proof)
+                        ),
                     StageRefusal::MapChanged
                 );
                 match plan.target() {
@@ -781,7 +803,29 @@ impl ExecutionPlan {
                     Target::Zone { zones } => commands::check_cleaning_zones(&map, zones)?,
                     Target::All => {}
                 }
-                recovery_record(floor, plan.id(), &map, None)
+                let added = if let Some(area) = plan.area() {
+                    let rect = living_kitchen::zone_rect(&map, &area.calibration)
+                        .ok_or(StageRefusal::InvalidZone)?;
+                    anyhow::ensure!(
+                        living_kitchen::zone_rooms(&map, &area.calibration).is_some(),
+                        StageRefusal::InvalidZone
+                    );
+                    if map
+                        .restrictions
+                        .no_go
+                        .iter()
+                        .any(|existing| existing.contains_rect(&rect))
+                    {
+                        None
+                    } else {
+                        mapedit::build(&map, &Edit::AddNoGo(rect))
+                            .map_err(|_| StageRefusal::InvalidZone)?;
+                        Some(rect.to_quad())
+                    }
+                } else {
+                    None
+                };
+                recovery_record(floor, plan.id(), &map, added)
             }
         }
     }

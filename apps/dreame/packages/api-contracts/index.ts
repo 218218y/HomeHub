@@ -175,6 +175,7 @@ export type Snapshot = {
   coordinatedPlansAvailable?: boolean;
   coordinatedPlansReady?: boolean;
   mapHoldReady?: boolean;
+  regularAreaReady?: boolean;
   mapHoldRelease?: boolean;
   shortcutProtocol?: number; shortcutReview?: boolean;
   coordinationUpdatedAt?: number;
@@ -193,7 +194,7 @@ export type Snapshot = {
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' | 'locate' }
   | { kind: StationMaintenanceAction }
-  | { kind: 'coordinatedClean'; floor: string; plan: Pick<PassPreset, 'target' | 'mapRevision' | 'sweepPasses' | 'mopPasses'> & { mode: Mode } }
+  | { kind: 'coordinatedClean'; floor: string; plan: Pick<PassPreset, 'target' | 'mapRevision' | 'sweepPasses' | 'mopPasses'> & { mode: Mode; area?: SavedLivingKitchen } }
   | { kind: 'coordinatedShortcut'; floor: string; revision: string; shortcut: SavedLivingKitchen; overrides: ExclusionSettings & { passes?: 1 | 2; sweepPasses?: 1 | 2 }; mapOnly?: true; releaseAfterCleaning?: true; native?: { request: string; shortcutId: number; revision: string; stages: number } }
   | { kind: 'coordinatedPause' | 'coordinatedResume' | 'coordinatedStop' | 'removeMapHold'; run: string }
   | { kind: 'startNativeShortcut'; shortcutId: number; revision: string; mapId: string; mapRevision: string; holdRun?: string; stages?: number }

@@ -18,6 +18,7 @@ declare
     native_request uuid := gen_random_uuid();
     shortcut_request uuid;
     regular_run homehub_private.dreame_lan_runs%rowtype;
+    restored_signature uuid := gen_random_uuid();
 begin
     insert into auth.users(id) values(original_user),(successor_user);
     insert into homehub_private.homes(id) values(h);
@@ -297,6 +298,30 @@ begin
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v2',null,null);
     perform test.check(v->>'candidate'=original::text,'the ready fallback receives the run when the initiator disappears');
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cancel',1,1,null,null,null,null,null,null,null);
+    perform test.actor(successor_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,'area-plan-v1',successor_engine::text,null);
+    perform test.actor(original_user::text);
+    v := public.homehub_dreame_history_run_v2(h,1,device,null,'area_capability',null,null,null,null,null,null,null,null,null);
+    perform test.check(v->>'executor'=successor::text,'only a compatible executor can be selected for a regular area plan');
+    hold := gen_random_uuid();
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_regular_area',null,null,2,envelope,
+        successor,null,null,null,null);
+    begin
+        perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',1,1,null,null,null,null,null,original_engine::text,null);
+        raise exception 'An older executor claimed a regular area plan';
+    exception when insufficient_privilege then null; end;
+    perform test.actor(successor_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',1,1,null,null,null,null,null,successor_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'begin',2,2,null,null,null,null,null,successor_engine::text,null);
+    attempt := (v->>'permit')::uuid;
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'checkpoint',2,3,null,null,null,attempt,null,successor_engine::text,envelope);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'observe_completion',2,3,null,null,null,attempt,repeat('b',64),successor_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'witness',2,3,null,null,null,attempt,repeat('b',64),successor_engine::text,jsonb_build_object('mapSignature',restored_signature));
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm',2,(v->>'version')::bigint,null,null,null,null,repeat('b',64),successor_engine::text,null);
+    perform test.actor(original_user::text);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v3',null,null);
+    perform test.check(v->>'previousMapSignature'=restored_signature::text and v->>'stage'='1','a successor reads the verified restored map signature for the next stage');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cancel',(v->>'epoch')::bigint,(v->>'version')::bigint,null,null,null,null,null,null,null);
     perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is not null,
         'a restored map allows ordinary controls again');
     perform test.check(not has_function_privilege('anon','public.homehub_dreame_map_hold_executor(uuid,integer,uuid)','execute'),

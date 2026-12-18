@@ -787,14 +787,14 @@ async fn run(
     // Global settings must take precedence over room-specific profiles. Use
     // the normal typed setting command and require its readback, not a UI toggle.
     let custom_enabled = interruptible_read(stop, customized_cleaning(robot)).await??;
-    if let ExecutionPlan::Regular(preset) = &plan {
+    if let ExecutionPlan::Regular(_) = &plan {
         anyhow::ensure!(
             !custom_enabled,
             "disable customized cleaning before using coordinated room passes"
         );
-        let map = interruptible_read(stop, current(robot, record.floor)).await??;
+        let (_, position) = interruptible_read(stop, observe(robot, record)).await??;
         anyhow::ensure!(
-            maps::map_revision(&map) == preset.map_revision(),
+            position == Position::Original,
             "room plan map changed before execution"
         );
     }

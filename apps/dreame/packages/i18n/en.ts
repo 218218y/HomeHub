@@ -126,6 +126,7 @@ export const en: Record<keyof typeof he, string> = {
   zoneTitle: 'Temporary no-go area',
   zoneNew: 'New area', zoneEdit: 'Edit area', zoneDelete: 'Delete area',
   zoneName: 'Area name', zoneSave: 'Save area', zoneSaved: 'Area saved.',
+  zoneIncludeInPlan: 'Include in next coordinated cleaning',
   zoneInstructions: 'Mark an area on the map and save it. Apply or remove the area separately from cleaning.',
   zoneInvalidGeometry: 'The area does not fit the current map. Check the marking and clearance.',
   zoneEditConflict: 'The map or saved area changed. Reload the definition before saving.',

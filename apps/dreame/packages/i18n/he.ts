@@ -124,6 +124,7 @@ export const he = {
   zoneTitle: 'הוספת איזור אסור זמני',
   zoneNew: 'אזור חדש', zoneEdit: 'עריכת אזור', zoneDelete: 'מחיקת אזור',
   zoneName: 'שם האזור', zoneSave: 'שמירת האזור', zoneSaved: 'האזור נשמר.',
+  zoneIncludeInPlan: 'הכללה בניקוי המתואם הבא',
   zoneInstructions: 'סמנו אזור במפה ושמרו אותו. אפשר להחיל ולהסיר את האזור בנפרד מהניקוי.',
   zoneInvalidGeometry: 'האזור אינו מתאים לגבולות המפה הנוכחית. בדקו את הסימון ואת המרווח.',
   zoneEditConflict: 'המפה או הגדרת האזור השתנו. רעננו את ההגדרה לפני השמירה.',

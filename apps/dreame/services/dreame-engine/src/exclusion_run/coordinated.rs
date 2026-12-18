@@ -74,6 +74,7 @@ pub(crate) async fn disarm_coordinated(
         live.snapshot["coordinatedPlansAvailable"] = Value::Null;
         live.snapshot["coordinatedPlansReady"] = Value::Null;
         live.snapshot["mapHoldReady"] = Value::Null;
+        live.snapshot["regularAreaReady"] = Value::Null;
         live.snapshot["mapHoldRelease"] = Value::Null;
         live.snapshot["shortcutProtocol"] = Value::Null;
         live.snapshot["shortcutReview"] = Value::Null;
@@ -368,6 +369,8 @@ pub(crate) async fn remote_control(
 pub(crate) struct CoordinatedStart {
     link: StageLink,
     plan: ExecutionPlan,
+    #[serde(default)]
+    previous_map_signature: Option<Uuid>,
 }
 
 pub(super) fn replaceable_checkpoint(record: &Recovery, floor: i64, next: &StageLink) -> bool {
@@ -385,7 +388,9 @@ pub(super) fn recovered_map_for_stage(
     floor: i64,
     next: &StageLink,
 ) -> Option<String> {
-    if prior["phase"] != "restored" || prior["floor"].as_str() != Some(floor.to_string().as_str()) {
+    if !matches!(prior["phase"].as_str(), Some("restored" | "completed"))
+        || prior["floor"].as_str() != Some(floor.to_string().as_str())
+    {
         return None;
     }
     let restored: StageLink = serde_json::from_value(prior.get("link")?.clone()).ok()?;
@@ -436,7 +441,20 @@ pub(crate) async fn start_coordinated(
     }
     let prior = coordinated_receipt(&app, device, floor)
         .map_err(|_| refuse(StatusCode::CONFLICT, "localRecordUnreadable"))?;
-    let recovered_map = recovered_map_for_stage(&prior, floor, &input.link);
+    let local_map = recovered_map_for_stage(&prior, floor, &input.link);
+    let shared_map = input
+        .previous_map_signature
+        .map(|signature| signature.to_string());
+    if shared_map.is_some()
+        && (input.link.stage == 0
+            || !matches!(&input.plan, ExecutionPlan::Regular(preset) if preset.area().is_some())
+            || local_map
+                .as_ref()
+                .is_some_and(|local| shared_map.as_ref() != Some(local)))
+    {
+        return Err(refuse(StatusCode::CONFLICT, "mapRecoveryProofChanged"));
+    }
+    let recovered_map = shared_map.or(local_map);
     if !replacing
         && prior
             .get("link")
@@ -838,5 +856,7 @@ pub(crate) async fn cleanup_coordinated(
         publish_lock(&app, device);
     }
     app.map_updates.send_modify(|n| *n += 1);
-    Ok(Json(json!({"state": "restored"})))
+    Ok(Json(
+        json!({"state": "restored", "nextMapSignature": next_signature}),
+    ))
 }

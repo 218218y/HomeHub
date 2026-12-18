@@ -634,6 +634,34 @@ test('a verified map hold separates native Start and Stop from removal', async (
   await expect.poll(() => sent[3]).toEqual({ kind: 'removeMapHold', run: 'shared-hold' });
 });
 
+test('a saved area can be included in normal independent passes without private cleaning settings', async ({ page }) => {
+  const floor = { id:'main', name:'Main floor', revision:'v1' };
+  await mockBridge(page, { activeMap:floor.id, maps:[floor], phase:'docked', mode:'sweepThenMop',
+    modes:['sweep','mop','sweepThenMop'], coordinationArmed:true, coordinationUpdatedAt:Date.now(),
+    coordinatedPlansAvailable:true, coordinatedPlansReady:true, regularAreaReady:true, mapHoldReady:true,
+    deviceSettings:{customizedCleaning:false}, workActive:false });
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({json:{...demoMaps.main, revision:floor.revision, deviceId:device.id, noGo:[]}}));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({json:null}));
+  const area: SavedLivingKitchen = { format:2, id:'table-area', name:'Table', mode:'mop', sweepPasses:2,
+    settings:{route:'slow'}, baseSignature:'fixture', strategy:null,
+    calibration:{revision:'older',roomIds:[63],tableExclusion:[130,100,430,400],marginMm:20,mopPasses:2} };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans',route=>route.fulfill({json:[area]}));
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run',route=>route.fulfill({json:{phase:'idle',restriction:'inactive'}}));
+  const sent: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/commands',route=>{
+    const body=route.request().postDataJSON(); sent.push(body.command);
+    return route.fulfill({json:{id:body.id,status:'submitted'}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Separate vacuum and mop passes',exact:true}).click();
+  const choose=page.getByRole('button',{name:'Include in next coordinated cleaning'});
+  await choose.click();
+  await expect(choose).toHaveAttribute('aria-pressed','true');
+  await page.locator('.action-group').getByRole('button',{name:'Start cleaning',exact:true}).click();
+  await expect.poll(()=>sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({kind:'coordinatedClean',floor:floor.id,plan:{area,mode:'sweepThenMop',sweepPasses:1,mopPasses:2,target:{scope:'all'}}});
+});
+
 test('area editor draws and saves geometry, then applies and removes only the area', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor], phase: 'idle', workActive: false });

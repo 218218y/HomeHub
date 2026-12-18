@@ -234,6 +234,15 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                 json!({"floor": floor.to_string(), "plan": plan})
             }
             commands::Request::CoordinatedClean { plan, .. } => {
+                if let Some(area) = plan.area() {
+                    let _definitions = app.map_views.lock().unwrap();
+                    if !crate::living_kitchen::saved(&app, input.device_id, floor)?.contains(area) {
+                        return Err(IssueError(StatusCode::CONFLICT, Some("zoneEditConflict")));
+                    }
+                    if app.live.read().unwrap().snapshot["regularAreaReady"] != true {
+                        return Err(IssueError(StatusCode::CONFLICT, Some("mapHoldUnavailable")));
+                    }
+                }
                 let check = crate::exclusion_run::Preflight::Regular(plan);
                 if let Some(reason) =
                     crate::exclusion_run::preflight_coordinated(&app, floor, check).await

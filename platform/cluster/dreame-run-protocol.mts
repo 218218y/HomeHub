@@ -11,18 +11,19 @@ import { dreameEnvelope, dreamePassPreset, dreameShortcut } from './dreame-sync.
 import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
-  operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'prepare_regular_plan' | 'prepare_hold' | 'prepare_shortcut_hold' | 'shortcut_capability' | 'confirm_hold' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
+  operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'prepare_regular_plan' | 'prepare_regular_area' | 'area_capability' | 'prepare_hold' | 'prepare_shortcut_hold' | 'shortcut_capability' | 'confirm_hold' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
     'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'expire_shortcut_hold' | 'shortcut_not_dispatched' | 'shortcut_stop_verified' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
   executor?: string;
   event?: string;
   generation?: string;
   recovery?: Envelope;
+  mapSignature?: string;
 };
 
 export type Role = 'controller' | 'executor';
 export type Link = { run: string; epoch: number; stage: number; permit: string };
 type RegularPlan = Record<string, unknown> & { format: 1 | 3; id: string; sweepPasses: number; mopPasses: number;
-  mode: 'both' | 'sweepThenMop' | 'sweep' | 'mop'; target: { scope: 'all' | 'rooms' | 'zone' } };
+  mode: 'both' | 'sweepThenMop' | 'sweep' | 'mop'; target: { scope: 'all' | 'rooms' | 'zone' }; area?: ExclusionPlan };
 type ExclusionPlan = ReturnType<typeof dreameShortcut> & { format: 2; id: string };
 // `release` marks a hold made for one native shortcut run: it ends with that cleaning.
 export type ShortcutIntent = { request: string; engine: string; shortcutId: number; stages: number; revision: string; baseRevision: string; expires: number };
@@ -166,7 +167,7 @@ export function decodeLedger(input: unknown) {
     cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified,
     controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent,
     stageObservationProtocol, stageWitness, stopUnconfirmed,
-    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, nativeHoldControl, shortcutRequest, shortcutAdmitted, shortcutHeld, shortcutStopped, ...legacy } = jsonObject(input);
+    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, nativeHoldControl, shortcutRequest, shortcutAdmitted, shortcutHeld, shortcutStopped, previousMapSignature, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -202,7 +203,7 @@ export function decodeLedger(input: unknown) {
     stationProgressProtocol: stationProgressProtocol === 1, stationCleaningEnd: stationCleaningEnd ?? null,
     stationVerified: stationVerified === true,
     mapHoldProtocol: mapHoldProtocol === 1, mapHold: mapHold === true, mapHeld: mapHeld === true,
-    nativeHoldControl: nativeHoldControl === true, shortcut,
+    nativeHoldControl: nativeHoldControl === true, shortcut, previousMapSignature: isUuid(previousMapSignature) ? previousMapSignature : null,
     stopUnconfirmed: stopUnconfirmed === true,
     stageWitness: stageWitness == null ? null : dreameEnvelope(stageWitness),
     cleanupPermit, cleanupUntil, controlPaused: controlPaused === true, boundarySuccessor: boundarySuccessor ?? null,

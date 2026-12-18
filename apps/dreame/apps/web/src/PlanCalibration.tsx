@@ -11,10 +11,11 @@ import { usableZones, zoneCovered } from './nativeShortcutZone';
 type RunState = ReturnType<typeof decodeExclusionRun>;
 const runLabels: Record<RunState['phase'], TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
-export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, run, cancel }: {
+export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canChooseArea, selectedArea, chooseArea, run, cancel }: {
   device: string; map: MapData; csrf: string; t: (key: TextKey) => string;
   open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; readOnly?: boolean; snapshot: Snapshot;
   canStart: boolean; canStop: boolean; canHold: boolean; run: (command: Command) => Promise<Receipt | undefined>; cancel: () => Promise<unknown>;
+  canChooseArea: boolean; selectedArea?: SavedLivingKitchen; chooseArea: (entry?: SavedLivingKitchen) => void;
 }) {
   const base = `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(map.id)}`;
   const endpoint = `${base}/exclusion-plans`;
@@ -118,6 +119,12 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const clear = () => { setBounds(undefined); setDrawing(true); };
   const status = sharedHold === 'held' ? 'mapHoldNative' : sharedHold === 'removing' ? 'mapHoldRemoving' : sharedHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying';
   const usable = usableZones(saved, map);
+  useEffect(() => {
+    if (selectedArea && saved && !saved.some(entry => JSON.stringify(entry) === JSON.stringify(selectedArea))) {
+      chooseArea(undefined);
+      setProblem('zoneEditConflict');
+    }
+  }, [saved, selectedArea, chooseArea]);
   return <section className="control-group plan-card" aria-label={t('zoneTitle')}>
     <div className="plan-card-heading"><MapPinOff size={21} aria-hidden="true"/><h3>{t('zoneTitle')}</h3>
       <button type="button" className="icon-button" aria-label={t('zoneNew')} disabled={locked} onClick={() => choose()}><Plus size={19}/></button></div>
@@ -139,6 +146,9 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         {owns && !coordinated ? <button type="button" className="secondary-button" disabled={busy || !canStop} onClick={() => void perform(entry, 'remove')}><ShieldOff size={16}/>{t('planManualRemove')}</button>
           : <button type="button" className="secondary-button" disabled={locked || !runState || !canStart || active || held || covered || !usable.includes(entry) || coordinated && !canHold} onClick={() => void perform(entry, 'apply')}><ShieldCheck size={16}/>{t('planManualApply')}</button>}
         {!usable.includes(entry) && <small>{t('zoneInvalidGeometry')}</small>}
+        {(canChooseArea || selectedArea?.id === entry.id) && <button type="button" className="secondary-button"
+          aria-pressed={selectedArea?.id === entry.id} disabled={selectedArea?.id !== entry.id && (locked || !canChooseArea || !usable.includes(entry))}
+          onClick={() => chooseArea(selectedArea?.id === entry.id ? undefined : entry)}><ShieldCheck size={16}/>{t('zoneIncludeInPlan')}</button>}
       </article>;
     })}</div> : saved && <p className="info-copy">{t('zoneInstructions')}</p>}
     {coordinated && !canHold && !active && <p className="info-copy">{t('mapHoldUnavailable')}</p>}

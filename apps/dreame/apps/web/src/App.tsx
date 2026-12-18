@@ -10,7 +10,7 @@ import {
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
 import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt, ReceiptRecord,
-  StationAction } from '../../../packages/api-contracts';
+  SavedLivingKitchen, StationAction } from '../../../packages/api-contracts';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
 import { localizedRoom, MapView } from './MapView';
@@ -144,6 +144,7 @@ export function App() {
   }, []);
   const [zones, setZones] = useState<Bounds[]>([]);
   const [showPlanCalibration, setShowPlanCalibration] = useState(false);
+  const [areaChoice, setAreaChoice] = useState<{ view: string; floor: string; area: SavedLivingKitchen }>();
   const addZone = useCallback((bounds: Bounds) => {
     setZones(current => appendCleaningZone(current, bounds));
   }, []);
@@ -501,7 +502,9 @@ export function App() {
   function startNew() {
     if (scopeLocked) return;
     if (useCoordination) {
-      if (coordinatedCommand && inactive && !disabled) void command(coordinatedCommand);
+      if (coordinatedCommand && inactive && !disabled) void command(coordinatedCommand).then(receipt => {
+        if (receipt?.status === 'submitted' && selectedArea) setAreaChoice(choice => choice?.area === selectedArea ? undefined : choice);
+      });
       return;
     }
     if (independent) {
@@ -520,15 +523,17 @@ export function App() {
   const geniusActive = Boolean(genius && genius.level !== 'off');
   const separatePassesAvailable = snapshot.mode === 'sweepThenMop' && !geniusActive;
   const independent = separatePassesAvailable && separatePassesSelected;
+  const selectedArea = independent && areaChoice?.view === view && areaChoice.floor === mapId ? areaChoice.area : undefined;
   useEffect(() => {
     if (!separatePassesAvailable) setSeparatePasses(false);
-  }, [separatePassesAvailable]);
+    if (!independent) setAreaChoice(undefined);
+  }, [separatePassesAvailable, independent]);
   function toggleSeparatePasses() {
     if (!independent) setPasses(1);
     setSeparatePasses(!independent);
   }
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
-  const directPassCommand = independent && (demo || snapshot.independentNativePassGuard === true) && mapCurrent && onActiveMap && !mapIsStale ? directIndependentCommand({
+  const directPassCommand = independent && !selectedArea && (demo || snapshot.independentNativePassGuard === true) && mapCurrent && onActiveMap && !mapIsStale ? directIndependentCommand({
     scope, mode: snapshot.mode, sweep: sweepPasses, mop: mopPasses, mapId, mapRevision: revision,
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
   }) : undefined;
@@ -536,9 +541,10 @@ export function App() {
   const useCoordination = armed && independent && !directPassCommand;
   const coordinatedCommand: Command | undefined = useCoordination && !mapHold && snapshot.mode && mapId && revision &&
     snapshot.coordinatedPlansAvailable === true && snapshot.coordinatedPlansReady === true &&
+    (!selectedArea || snapshot.regularAreaReady === true) &&
     coordinationFresh && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
     ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
-      sweepPasses, mopPasses,
+      sweepPasses, mopPasses, ...(selectedArea ? { area: selectedArea } : {}),
       target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope } } }
     : undefined;
   const canStart = Boolean(jobAction) || (!scopeLocked && (useCoordination ? Boolean(coordinatedCommand) && inactive :
@@ -633,7 +639,7 @@ export function App() {
   const independentStatus: TextKey | undefined = !independent || jobAction ? undefined :
     scope === 'rooms' && !rooms.length ? 'independentSelectRooms' :
     scope === 'zone' && !zones.length ? 'independentSelectZone' :
-    directPassCommand ? 'independentDirect' : coordinatedCommand ? 'coordinatedStart' : useCoordination && mapHold ? 'independentHeldArea' : useCoordination ? undefined :
+    directPassCommand ? 'independentDirect' : coordinatedCommand ? 'coordinatedStart' : useCoordination && mapHold ? 'independentHeldArea' : selectedArea && snapshot.regularAreaReady !== true ? 'mapHoldUnavailable' : useCoordination ? undefined :
     demo ? 'independentDemo' : 'independentNeedsCoordination';
   const coordinationNotice = useCoordination && !jobAction && !sharedRun &&
     (!coordinationFresh ? 'coordinatedStatusStale' :
@@ -850,6 +856,8 @@ export function App() {
                       open={showPlanCalibration} setOpen={setShowPlanCalibration}
                       snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
+                      canChooseArea={independent && armed && coordinationFresh && !mapHold && inactive && snapshot.regularAreaReady === true}
+                      selectedArea={selectedArea} chooseArea={area => setAreaChoice(area ? {view, floor:mapId, area} : undefined)}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId} csrf={readOnlyAccount ? undefined : csrf}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}

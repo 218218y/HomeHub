@@ -29,6 +29,8 @@ pub(super) struct Preset {
     mop_passes: u8,
     map_revision: String,
     target: Target,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    area: Option<living_kitchen::Saved>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -102,6 +104,9 @@ impl Preset {
     pub(super) fn target(&self) -> &Target {
         &self.target
     }
+    pub(super) fn area(&self) -> Option<&living_kitchen::Saved> {
+        self.area.as_ref()
+    }
     pub(super) fn extended(&self) -> bool {
         self.format == 3
     }
@@ -114,6 +119,10 @@ impl Preset {
 
     fn valid_fields(&self) -> bool {
         !self.id.is_nil()
+            && self
+                .area
+                .as_ref()
+                .is_none_or(|area| self.format == 3 && living_kitchen::valid_replica_plan(area))
             && !self.name.is_empty()
             && self.name == self.name.trim()
             && self.name.chars().count() <= 40
