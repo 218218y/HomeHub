@@ -71,6 +71,7 @@ struct Bridge {
     publish: watch::Sender<Arc<String>>,
     commands: Arc<tokio::sync::Mutex<()>>,
     dreame_run_lease: Mutex<Option<exclusion_run::LocalLease>>,
+    stage_refusal: Mutex<Option<exclusion_run::RefusedStage>>,
     shortcut_control: Mutex<Option<exclusion_run::ShortcutControl>>,
     manual_control: manual_control::ManualControl,
     release_watch: Mutex<exclusion_run::ReleaseWatch>,
@@ -148,6 +149,7 @@ impl Bridge {
             publish,
             commands: Default::default(),
             dreame_run_lease: Default::default(),
+            stage_refusal: Default::default(),
             shortcut_control: Default::default(),
             manual_control: Default::default(),
             release_watch: Default::default(),
@@ -906,6 +908,7 @@ fn device_routes(app: App) -> Router {
         .route("/internal/dreame/run-lease/{device}", post(exclusion_run::grant_coordinated))
         .route("/internal/dreame/run-stage/{device}/{id}", get(exclusion_run::read_coordinated)
             .post(exclusion_run::start_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
+        .route("/internal/dreame/run-refusal/{device}", get(exclusion_run::read_refusal))
         .route("/internal/dreame/run-commit/{device}/{id}", post(exclusion_run::commit_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-readiness/{device}/{id}", get(exclusion_run::readiness))
         .route("/internal/dreame/run-manual/{device}", get(manual_control::pending).post(manual_control::decide))

@@ -121,6 +121,65 @@ fn a_hold_authority_without_the_marker_cannot_start_a_shortcut() {
 }
 
 #[test]
+fn a_named_refusal_survives_anyhow_and_only_a_busy_robot_is_retried() {
+    let check = |ready: bool| -> anyhow::Result<()> {
+        anyhow::ensure!(ready, StageRefusal::MapChanged);
+        Ok(())
+    };
+    let error = check(false).unwrap_err();
+    assert_eq!(StageRefusal::of(&error), Some(StageRefusal::MapChanged));
+    assert_eq!(StageRefusal::MapChanged.reason(), "shortcutMapChanged");
+    let wrapped: anyhow::Error = StageRefusal::ZoneCovered.into();
+    assert_eq!(StageRefusal::of(&wrapped), Some(StageRefusal::ZoneCovered));
+    assert_eq!(StageRefusal::of(&anyhow::anyhow!("map read failed")), None);
+    assert!(!StageRefusal::RobotBusy.permanent());
+    for refusal in [
+        StageRefusal::ScheduleEnabled,
+        StageRefusal::MapChanged,
+        StageRefusal::RoomUnavailable,
+        StageRefusal::ZoneCovered,
+        StageRefusal::InvalidZone,
+        StageRefusal::CustomizedCleaning,
+        StageRefusal::ConsentExpired,
+    ] {
+        assert!(refusal.permanent());
+    }
+}
+
+#[tokio::test]
+async fn a_refused_stage_start_names_its_reason_for_that_exact_attempt() {
+    let folder = std::env::temp_dir().join(format!("dreame-refusal-{}", Uuid::new_v4()));
+    let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), folder.clone());
+    let device = Uuid::new_v4();
+    app.reset(json!({"device":{"id":device}, "connection":"online"}));
+    assert!(matches!(
+        read_refusal(State(app.clone()), Path(device)).await,
+        Err(StatusCode::NO_CONTENT)
+    ));
+    let link = json!({"run":Uuid::new_v4(),"epoch":2,"stage":0,"permit":Uuid::new_v4()});
+    let start: CoordinatedStart =
+        serde_json::from_value(json!({"link":link,"plan":hold_document()})).unwrap();
+    // No robot is attached, so the start is refused before anything is read or sent.
+    assert!(matches!(
+        start_coordinated(State(app.clone()), Path((device, 5)), Json(start)).await,
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    ));
+    let refused = read_refusal(State(app.clone()), Path(device))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&refused.0).unwrap(),
+        json!({"link":link,"reason":"robotUnavailable","permanent":false})
+    );
+    // Another robot's coordinator never sees this refusal.
+    assert!(matches!(
+        read_refusal(State(app.clone()), Path(Uuid::new_v4())).await,
+        Err(StatusCode::NO_CONTENT)
+    ));
+    let _ = fs::remove_dir_all(folder);
+}
+
+#[test]
 fn a_regular_room_plan_preserves_both_native_pass_counts_without_an_exclusion() {
     let mut saved = json!({
         "format":1, "id":Uuid::new_v4(), "name":"Room plan", "mode":"sweepThenMop",

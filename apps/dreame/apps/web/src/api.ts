@@ -24,6 +24,12 @@ export class ApiError extends Error {
   constructor(status: number, message: TextKey, notSent = false) { super(message); this.status = status; this.notSent = notSent; }
 }
 
+// Reasons the service names for a refusal, each with its own text. A coordinated start that
+// cannot happen names the check that failed; every such check only reads the robot.
+const namedReasons: ReadonlySet<string> = new Set(['deviceMismatch', 'staleGeneration', 'coordinationUnknown',
+  'activeRunConflict', 'admissionBusy', 'mapHoldConflict', 'mapRestorePending', 'robotNotReady',
+  'shortcutMapChanged', 'zoneCovered', 'invalidZone', 'roomUnavailable', 'scheduleEnabled', 'customizedCleaningEnabled', 'requestExpired']);
+
 // An error answer is a few lines of JSON; the limit keeps a broken proxy page from filling memory.
 const errorBodyLimit = 64 * 1024;
 
@@ -41,8 +47,7 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
     const reason = response.status === 403 ? undefined : detail?.reason;
     // The HomeHub gateway names why it refused a request made through the site.
     const refused = detail?.reason === 'viewOnly' ? 'viewOnlyAccount' : detail?.reason === 'homeOnly' ? 'homeOnlyAction' : 'requestForbidden';
-    const message = reason === 'deviceMismatch' || reason === 'staleGeneration' || reason === 'coordinationUnknown' ||
-      reason === 'activeRunConflict' || reason === 'admissionBusy' || reason === 'mapHoldConflict' || reason === 'mapRestorePending' || reason === 'robotNotReady' ? reason :
+    const message = reason !== undefined && namedReasons.has(reason) ? reason as TextKey :
       response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
       response.status === 403 ? refused : response.status === 408 ? 'requestExpired' :
         response.status === 429 ? 'rateLimited' : response.status >= 500 ? 'unavailable' : 'commandError';

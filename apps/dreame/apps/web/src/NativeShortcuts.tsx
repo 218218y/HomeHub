@@ -60,10 +60,18 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     setPlansFailed(false);
     if (!open || !plansEndpoint) return;
     const controller = new AbortController();
-    read(plansEndpoint, decodeSavedLivingKitchen, 'GET', undefined, undefined, controller.signal)
-      .then(value => { if (!controller.signal.aborted) setPlans(value); })
-      .catch(() => { if (!controller.signal.aborted) setPlansFailed(true); });
-    return () => controller.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A restarting engine refuses until it has selected the robot and loaded the map,
+    // so a failed read is asked again while this dialog stays open.
+    const load = () => read(plansEndpoint, decodeSavedLivingKitchen, 'GET', undefined, undefined, controller.signal)
+      .then(value => { if (!controller.signal.aborted) { setPlans(value); setPlansFailed(false); } })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setPlansFailed(true);
+        timer = setTimeout(load, 3000);
+      });
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [open, plansEndpoint, map?.revision]);
 
   const refresh = useCallback(async (id: number | undefined): Promise<boolean> => {
@@ -197,14 +205,26 @@ ${details.shortcut.name}`)) return;
     const valid = () => !flight.aborted && !document.hidden && performance.now() < deadline;
     setReceipt('nativeZoneApplying');
     const applied = await run({ ...apply, native: { request, shortcutId: id, revision: approved.revision, stages } });
-    if (applied?.status !== 'submitted') return 'nativeZoneNotConfirmed';
+    // A refused request already shows its reason at the top of the page.
+    if (!applied) return 'nativeZoneNotApplied';
+    if (applied.status !== 'submitted') return 'nativeZoneNotConfirmed';
     const hold = applied.id;
     const ours = () => {
       const current = latest.current;
       return valid() && current.map?.id === before.id && !!current.map.revision && current.map.revision !== before.revision &&
         zoneHeld(current.snapshot, current.coordinationFresh, hold);
     };
-    if (!await waitFor(ours, 120_000, flight)) return flight.aborted ? 'nativeZoneCancelled' : 'nativeZoneNotConfirmed';
+    // The computer that runs the robot ends a hold it cannot make, so a hold that was
+    // seen and is gone again will never be confirmed.
+    let seen = false;
+    const ended = () => {
+      const current = latest.current;
+      if (!current.coordinationFresh) return false;
+      if (current.snapshot.sharedRun?.id === hold) seen = true;
+      return seen && current.snapshot.sharedRun?.id !== hold;
+    };
+    await waitFor(() => ours() || ended(), 120_000, flight);
+    if (!ours()) return flight.aborted ? 'nativeZoneCancelled' : ended() ? 'nativeZoneEnded' : 'nativeZoneNotConfirmed';
     const read = await refresh(id);
     const finalStart = () => {
       const current = latest.current;

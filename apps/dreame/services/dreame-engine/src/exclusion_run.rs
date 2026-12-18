@@ -733,6 +733,8 @@ mod map_restriction;
 pub(crate) use map_restriction::*;
 mod observation;
 pub(crate) use observation::*;
+mod refusal;
+pub(crate) use refusal::*;
 mod stage_execution;
 pub(crate) use stage_execution::*;
 mod stopping;
@@ -1198,7 +1200,10 @@ async fn prepare_record(
     plan: &living_kitchen::Saved,
     recovered_map: Option<&str>,
 ) -> anyhow::Result<Recovery> {
-    anyhow::ensure!(commands::sequence_status(robot).await?.0, "robot busy");
+    anyhow::ensure!(
+        commands::sequence_status(robot).await?.0,
+        StageRefusal::RobotBusy
+    );
     ensure_no_schedules(robot).await?;
     let map = current(robot, floor).await?;
     let current_signature = signature(&map)?;
@@ -1208,15 +1213,15 @@ async fn prepare_record(
     );
     anyhow::ensure!(
         saved_map || recovered_map == Some(current_signature.as_str()),
-        "map changed; review shortcut"
+        StageRefusal::MapChanged
     );
-    let report = living_kitchen::preview(&map, &plan.calibration)
-        .ok_or_else(|| anyhow::anyhow!("invalid exclusion"))?;
+    let report =
+        living_kitchen::preview(&map, &plan.calibration).ok_or(StageRefusal::InvalidZone)?;
     anyhow::ensure!(
         (plan.mode != PlanMode::Mop || report.mop.all_rooms)
             && (plan.mode != PlanMode::Sweep && plan.sweep_passes.is_none()
                 || report.sweep.all_rooms),
-        "selected room cannot be cleaned"
+        StageRefusal::RoomUnavailable
     );
     let [a, b, c, d] = report.exclusion;
     let added = if report.native_rooms {
@@ -1225,12 +1230,58 @@ async fn prepare_record(
         let rect = Rect::new(a.floor(), b.floor(), c.ceil(), d.ceil());
         anyhow::ensure!(
             rect.width() >= 100. && rect.height() >= 100. && map.bounds().contains_rect(&rect),
-            "invalid temporary restriction"
+            StageRefusal::InvalidZone
         );
-        mapedit::build(&map, &Edit::AddNoGo(rect))?;
+        mapedit::build(&map, &Edit::AddNoGo(rect)).map_err(|_| StageRefusal::InvalidZone)?;
         Some(rect.to_quad())
     };
     recovery_record(floor, plan.id, &map, added)
+}
+
+pub(crate) enum Preflight<'a> {
+    Shortcut {
+        plan: &'a living_kitchen::Saved,
+        map_only: bool,
+    },
+    Regular(&'a crate::pass_presets::Preset),
+}
+
+/// The read-only checks the executing computer makes before it changes the
+/// map or sends a stage, made on the computer where the person asked. A start
+/// that cannot happen is refused with its reason before a shared run exists.
+/// Only a definite refusal blocks: a failed or slow read leaves the decision
+/// to the executor, which checks again before any write.
+pub(crate) async fn preflight_coordinated(
+    app: &Bridge,
+    floor: i64,
+    plan: Preflight<'_>,
+) -> Option<&'static str> {
+    let (robot, _) = robot_context(app).ok()?;
+    let check = async {
+        match plan {
+            Preflight::Shortcut { plan, map_only } => {
+                let record = prepare_record(&robot, floor, plan, None).await?;
+                anyhow::ensure!(
+                    !map_only || record.added.is_some(),
+                    StageRefusal::ZoneCovered
+                );
+            }
+            Preflight::Regular(preset) => {
+                ExecutionPlan::Regular(preset.clone())
+                    .prepare(&robot, floor, None)
+                    .await?;
+                anyhow::ensure!(
+                    !customized_cleaning(&robot).await?,
+                    StageRefusal::CustomizedCleaning
+                );
+            }
+        }
+        anyhow::Ok(())
+    };
+    match tokio::time::timeout(Duration::from_secs(20), check).await {
+        Ok(Err(error)) => StageRefusal::of(&error).map(StageRefusal::reason),
+        _ => None,
+    }
 }
 
 fn recovery_record(

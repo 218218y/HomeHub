@@ -42,6 +42,9 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   let stationCycleObserved = false;
   let cloudDown = false;
   let robot = unit;
+  // The engine's answer for a stage it would not start: { reason, permanent } or null.
+  let refuseStages = null;
+  let refused = null;
   const state = (withPermit = false) => ({
     cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
@@ -240,6 +243,12 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           row.state = row.state === 'ready' ? 'cancelled' : 'cancel_review';
           if (mapHold) row.leaseUntil = deadline(false);
           break;
+        case 'abandon':
+          assert.equal(node, row.owner);
+          assert.equal(permit, row.permit);
+          assert.equal(row.state, 'dispatching');
+          row.state = 'review';
+          break;
         case 'stopped':
           assert.equal(row.state, 'cancel_review');
           row.state = 'cancelled';
@@ -320,6 +329,11 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
       },
       async stage(link, saved) {
         assert.deepEqual(link, grant);
+        if (refuseStages) {
+          // A refusal sends nothing to the robot and leaves no local record.
+          refused = { link, ...refuseStages };
+          return;
+        }
         assert.deepEqual(saved, mapHold ? access.open(row.runId, row.checkpoint).plan : extendedPlan ?? regularPlan ?? plan);
         local = { link, phase: 'checkpoint', snapshotProof: 'b'.repeat(64),
           snapshot: { schema: 1, link, floor: '5', plan: mapHold ? saved.shortcut.id : saved.id, planProof: 'f'.repeat(64), topology: 'fixture',
@@ -373,6 +387,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
         return { state };
       },
       async receipt() { return local; },
+      async refusal() { return refused; },
       async verify(run, hash) { return run === row.runId && history.has(hash); },
       async stop(run, stage) { stops.push([run, stage]); return true; },
     };
@@ -409,6 +424,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     legacy: active => { legacyActive = active; }, outage: down => { cloudDown = down; }, selectRobot: value => { robot = value; }, loseDisarm: () => { loseDisarm = true; },
     boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
     controlIntent: value => { row.controlIntent = value; },
+    refuse: value => { refuseStages = value; },
     expire: () => { row.leaseUntil = deadline(false); } };
 }
 
@@ -1039,6 +1055,32 @@ test('a successor requeues an unstarted stage under a new permit without repeati
   await ticks(b, 5);
   assert.deepEqual(begins, [{ node: a.node, stage: 0 }, { node: b.node, stage: 0 }]);
   assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
+});
+
+test('a stage the engine refuses for good ends the run at once and never reaches the robot', async t => {
+  const { makeNode, begins, motion, refuse } = await scenario(t);
+  const a = await makeNode('executor');
+  refuse({ reason: 'shortcutMapChanged', permanent: true });
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 6);
+  assert.deepEqual(begins, [{ node: a.node, stage: 0 }]);
+  assert.deepEqual(motion, []);
+  const status = a.worker.status();
+  assert.equal(status.run.state, 'cancelled');
+  assert.deepEqual(status.stageRefused, { run: status.run.id, stage: 0, reason: 'shortcutMapChanged', permanent: true });
+});
+
+test('a stage refused while the robot is busy is neither cancelled nor started again early', async t => {
+  const { makeNode, begins, motion, refuse } = await scenario(t);
+  const a = await makeNode('executor');
+  refuse({ reason: 'robotNotReady', permanent: false });
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 6);
+  assert.deepEqual(begins, [{ node: a.node, stage: 0 }]);
+  assert.deepEqual(motion, []);
+  const status = a.worker.status();
+  assert.equal(status.run.state, 'dispatching');
+  assert.equal(status.stageRefused.reason, 'robotNotReady');
 });
 
 test('the original executor reports durable completion after all executors reconnect', async t => {

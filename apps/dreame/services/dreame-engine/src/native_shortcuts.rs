@@ -279,6 +279,10 @@ fn detail_view(qualified_model: bool, shortcut: Shortcut, binding: &Value, raw: 
 }
 
 fn check_device(live: &Live, device: Uuid, epoch: u64) -> Result<(), StatusCode> {
+    // No robot is selected yet while the engine starts or reconnects.
+    if live.selected_device().is_none() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     if live.epoch != epoch || live.selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }

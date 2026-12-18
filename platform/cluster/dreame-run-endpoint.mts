@@ -90,6 +90,8 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     grant: (link: Link | null, expires = 0, intentProof?: string) =>
       call(`run-lease/${device}`, link && { link, expires, ...(intentProof ? { intentProof } : {}) }),
     receipt: () => call(`run-stage/${device}/${floor}`),
+    // Why the engine did not start the newest stage it was asked for. Null when nothing was refused.
+    refusal: () => call(`run-refusal/${device}`),
     verify: async (run: string, hash: string) => jsonObject(await call(`run-proof/${device}/${run}/${hash}`, undefined, 13000)).verified === true,
     observeStage: (snapshot: Snapshot, selected: Plan, intent: Record<string, unknown>, witness: Record<string, unknown>) =>
       call(`run-observe-stage/${device}/${floor}`, { snapshot: snapshot.snapshot, snapshotProof: snapshot.digest,

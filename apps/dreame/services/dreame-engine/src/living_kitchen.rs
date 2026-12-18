@@ -297,8 +297,18 @@ pub(super) fn active(
     revision: Option<&str>,
     epoch: Option<u64>,
 ) -> Result<(), StatusCode> {
+    // While the engine starts or reconnects it has not yet selected the robot or
+    // loaded the active map: that is "not ready yet", not a conflicting device.
+    let active_map = &live.snapshot["activeMap"];
+    if live.selected_device().is_none()
+        || active_map.is_null()
+        || (active_map.as_str() == Some(floor.to_string().as_str())
+            && !live.geometry.contains_key(&floor))
+    {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     if live.selected_device() != Some(device)
-        || live.snapshot["activeMap"].as_str() != Some(floor.to_string().as_str())
+        || active_map.as_str() != Some(floor.to_string().as_str())
         || epoch.is_some_and(|value| live.epoch != value)
         || !live
             .geometry

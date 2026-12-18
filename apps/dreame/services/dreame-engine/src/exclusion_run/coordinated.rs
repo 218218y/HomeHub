@@ -401,26 +401,41 @@ pub(crate) async fn start_coordinated(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(input): Json<CoordinatedStart>,
 ) -> Api<Value> {
+    let link = input.link.clone();
+    let refuse = |status: StatusCode, reason: &'static str| {
+        record_refusal(&app, device, &link, None, reason);
+        status
+    };
     let gate = app
         .commands
         .clone()
         .try_lock_owned()
-        .map_err(|_| StatusCode::CONFLICT)?;
-    let (robot, epoch) = robot_context(&app)?;
-    let local = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
+        .map_err(|_| refuse(StatusCode::CONFLICT, "engineBusy"))?;
+    let (robot, epoch) =
+        robot_context(&app).map_err(|status| refuse(status, "robotUnavailable"))?;
+    let local = load(&app.data_dir, device)
+        .map_err(|_| refuse(StatusCode::CONFLICT, "localRecordUnreadable"))?;
     let replacing = local
         .as_ref()
         .is_some_and(|record| replaceable_checkpoint(record, floor, &input.link));
     if !coordination_bound(&app.data_dir, device)
         || app.live.read().unwrap().selected_device() != Some(device)
-        || (blocked(&app.data_dir, device) && !replacing)
-        || crate::drive::MotionRecord::blocked(&app.data_dir, device)
-        || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
-        || check_lease(&app, device, Some(&input.link)).is_err()
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(refuse(StatusCode::CONFLICT, "bindingUnavailable"));
     }
-    let prior = coordinated_receipt(&app, device, floor).map_err(|_| StatusCode::CONFLICT)?;
+    if blocked(&app.data_dir, device) && !replacing {
+        return Err(refuse(StatusCode::CONFLICT, "localRecoveryPending"));
+    }
+    if crate::drive::MotionRecord::blocked(&app.data_dir, device)
+        || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
+    {
+        return Err(refuse(StatusCode::CONFLICT, "motionRecoveryPending"));
+    }
+    if check_lease(&app, device, Some(&input.link)).is_err() {
+        return Err(refuse(StatusCode::CONFLICT, "leaseExpired"));
+    }
+    let prior = coordinated_receipt(&app, device, floor)
+        .map_err(|_| refuse(StatusCode::CONFLICT, "localRecordUnreadable"))?;
     let recovered_map = recovered_map_for_stage(&prior, floor, &input.link);
     if !replacing
         && prior
@@ -429,7 +444,7 @@ pub(crate) async fn start_coordinated(
             .and_then(|value| serde_json::from_value::<StageLink>(value).ok())
             .is_some_and(|old| old.run == input.link.run && old.stage >= input.link.stage)
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(refuse(StatusCode::CONFLICT, "stageAlreadyStarted"));
     }
     let plan = input.plan;
     if !(plan.map_only() && input.link.stage == 0)
@@ -438,8 +453,11 @@ pub(crate) async fn start_coordinated(
             .and_then(|stages| stages.get(input.link.stage).copied())
             .is_none()
     {
+        // The plan itself cannot run here, so no retry can start it.
+        record_unsupported(&app, device, &link);
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
+    clear_refusal(&app, &link);
     let stop = app.stop.subscribe();
     tokio::spawn(async move {
         let _gate = gate;
@@ -457,21 +475,40 @@ pub(crate) async fn start_coordinated(
             )?;
             anyhow::ensure!(
                 !custom || !matches!(&plan, ExecutionPlan::Regular(_)),
-                "customized room cleaning is enabled"
+                StageRefusal::CustomizedCleaning
             );
             Ok::<_, anyhow::Error>((record, custom, snapshot_proof(&plan)?))
         };
-        let Ok(Ok(Ok((mut record, custom, plan_proof)))) = interruptible_read(
+        let prepared = interruptible_read(
             &stop,
             tokio::time::timeout(Duration::from_secs(35), preparation),
         )
-        .await
-        else {
-            return;
+        .await;
+        let (mut record, custom, plan_proof) = match prepared {
+            Ok(Ok(Ok(prepared))) => prepared,
+            Ok(Ok(Err(error))) => {
+                record_refusal(
+                    &app,
+                    device,
+                    &link,
+                    StageRefusal::of(&error),
+                    "robotReadFailed",
+                );
+                return;
+            }
+            Ok(Err(_)) => {
+                record_refusal(&app, device, &link, None, "robotReadTimeout");
+                return;
+            }
+            Err(_) => {
+                record_refusal(&app, device, &link, None, "stopped");
+                return;
+            }
         };
         if app.live.read().unwrap().epoch != epoch
             || check_lease(&app, device, Some(&input.link)).is_err()
         {
+            record_refusal(&app, device, &link, None, "leaseExpired");
             return;
         }
         record.phase = "checkpoint".into();

@@ -101,6 +101,9 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       const version = generation.current;
+      // A failed read is retried even while the panel is closed: the engine answers
+      // only once it has restarted and loaded the map, and nothing else asks again.
+      let failed = false;
       try {
         const value = await read(endpoint, decodeSavedLivingKitchen, 'GET', undefined, undefined, controller.signal);
         if (!controller.signal.aborted && version === generation.current && !inFlight.current) {
@@ -108,12 +111,13 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
           setProblem(old => old === 'planLoadFailed' || old === 'planBridgeUpdate' ? undefined : old);
         }
       } catch (error) {
+        failed = !(error instanceof ApiError && error.status === 404);
         if (!controller.signal.aborted && version === generation.current && !inFlight.current) {
           setSaved(undefined);
           setProblem(error instanceof ApiError && error.status === 404 ? 'planBridgeUpdate' : 'planLoadFailed');
         }
       }
-      if (expanded && !controller.signal.aborted) timer = setTimeout(refresh, 3000);
+      if ((expanded || failed) && !controller.signal.aborted) timer = setTimeout(refresh, 3000);
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };

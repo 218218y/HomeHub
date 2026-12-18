@@ -37,6 +37,9 @@ export class DreameHistoryWorker {
   #closedProbeAfter = 0;
   #activeRecoveryProbeAfter = 0;
   #localRecovery: string | null = null;
+  // The local engine's reason for not starting a stage this computer owned. A
+  // permanent reason ends the run once the stage is safely back in the queue.
+  #refusal: { run: string; stage: number; reason: string; permanent: boolean } | null = null;
   #work: Promise<unknown> | null = null;
   #operator: Promise<unknown> | null = null;
   #closed = false;
@@ -77,6 +80,7 @@ export class DreameHistoryWorker {
     return { role: this.#role, state: this.#state, pending: this.#pending?.id ?? null,
       ...(times.length ? { manualAdmission: { samples: times.length, rpcP95Ms: times[Math.ceil(times.length * 0.95) - 1] } } : {}),
       ...(this.#localRecovery ? { localRecovery: this.#localRecovery } : {}),
+      ...(this.#refusal ? { stageRefused: this.#refusal } : {}),
       run: run && { id: run.runId,
       state: run.state, stage: run.stage, total: run.total, owner: run.owner, preferred: run.preferred,
       candidate: run.candidate, controlPaused: run.controlPaused, recoveryRecorded: run.recovery !== null,
@@ -377,8 +381,14 @@ export class DreameHistoryWorker {
           return;
         }
         if (unstarted) {
-          if (await context.bridge.identity(run.runId) === selected.deviceProof)
-            this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'requeue_unstarted' });
+          if (await context.bridge.identity(run.runId) !== selected.deviceProof) return;
+          const requeued = await this.#rpc(context, { ...dreameRunFence(run), operation: 'requeue_unstarted' });
+          this.#run = requeued;
+          // The engine refused this stage for a reason no retry can change, and it never
+          // reached the robot. Ending the run tells every screen instead of retrying forever.
+          const refused = this.#refusal;
+          if (refused?.permanent && requeued?.state === 'ready' && requeued.runId === refused.run && requeued.stage === refused.stage)
+            this.#run = await this.#rpc(context, { ...dreameRunFence(requeued), operation: 'cancel' });
           return;
         }
         if (recoverable && (run.state === 'cancel_review' || !run.pendingHistory)) {
@@ -417,6 +427,7 @@ export class DreameHistoryWorker {
             next.owner !== context.node || next.epoch !== run.epoch || next.version !== run.version + 1 ||
             performance.now() - started > 2000) throw new Error('Dreame stage permit was not freshly confirmed');
         this.#run = next;
+        this.#refusal = null;
         const link = { run: next.runId, epoch: next.epoch, stage: next.stage, permit: next.permit };
         this.#active = { link, engine, phase: 'awaitingSnapshot', until: performance.now() + 55000 };
         if (this.#closed) return;
@@ -512,6 +523,13 @@ export class DreameHistoryWorker {
         active.link.epoch !== run.epoch || active.link.stage !== run.stage) return;
     const link = active.link;
     const move = dreameRunFence(run);
+    if (!same && await this.#refused(context, link) && this.#refusal?.permanent && !this.#closed) {
+      // Nothing reached the robot. Return the stage to the queue now; the next tick ends the run.
+      await context.bridge.grant(null);
+      this.#run = await this.#rpc(context, { ...move, operation: 'abandon', permit: link.permit });
+      this.#active = null;
+      return;
+    }
     if (same && receipt?.phase === 'checkpoint' && !this.#closed && performance.now() < active.until) {
       const snapshot = checkedSnapshot({ snapshot: receipt.snapshot, digest: receipt.snapshotProof }, run.runId, run.stage, context.access.scope.floor);
       if ((snapshot.snapshot.mapOnly === true) !== run.mapHold) throw new Error('Dreame map hold checkpoint changed');
@@ -585,6 +603,24 @@ export class DreameHistoryWorker {
       this.#run = await this.#rpc(context, { ...move, operation: 'abandon', permit: link.permit });
       this.#active = null;
     }
+  }
+
+  // Whether the local engine refused to start exactly this stage attempt. An engine
+  // without the refusal endpoint, or any failed read, counts as no refusal, which
+  // keeps the earlier behaviour: the stage is abandoned when its window ends.
+  async #refused(context: Context, link: Link) {
+    let refusal: Record<string, unknown>;
+    let refusedLink: Record<string, unknown>;
+    try {
+      const value = await context.bridge.refusal?.();
+      if (value === null || value === undefined) return false;
+      refusal = jsonObject(value);
+      refusedLink = jsonObject(refusal.link);
+    } catch { return false; }
+    if (refusedLink.run !== link.run || refusedLink.epoch !== link.epoch || refusedLink.stage !== link.stage ||
+        refusedLink.permit !== link.permit || typeof refusal.reason !== 'string' || !/^[A-Za-z]{1,40}$/.test(refusal.reason)) return false;
+    this.#refusal = { run: link.run, stage: link.stage, reason: refusal.reason, permanent: refusal.permanent === true };
+    return true;
   }
 
   async #confirmHold(context: Context, run: Run, selected: Plan, engine: string) {

@@ -206,6 +206,15 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                     shortcut,
                     overrides,
                 )?;
+                let check = crate::exclusion_run::Preflight::Shortcut {
+                    plan: &plan,
+                    map_only: *map_only,
+                };
+                if let Some(reason) =
+                    crate::exclusion_run::preflight_coordinated(&app, floor, check).await
+                {
+                    return Err(IssueError(StatusCode::CONFLICT, Some(reason)));
+                }
                 let plan = if *map_only {
                     let mut hold = json!({"format":4,"shortcut":plan});
                     if let Some(selection) = native {
@@ -223,6 +232,15 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                     json!(plan)
                 };
                 json!({"floor": floor.to_string(), "plan": plan})
+            }
+            commands::Request::CoordinatedClean { plan, .. } => {
+                let check = crate::exclusion_run::Preflight::Regular(plan);
+                if let Some(reason) =
+                    crate::exclusion_run::preflight_coordinated(&app, floor, check).await
+                {
+                    return Err(IssueError(StatusCode::CONFLICT, Some(reason)));
+                }
+                document
             }
             _ => document,
         };

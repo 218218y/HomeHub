@@ -86,10 +86,7 @@ pub(super) async fn ensure_no_schedules(robot: &Robot) -> anyhow::Result<()> {
     let schedules = tokio::time::timeout(Duration::from_secs(8), crate::schedules::read(robot))
         .await??
         .ok_or_else(|| anyhow::anyhow!("schedules unavailable"))?;
-    anyhow::ensure!(
-        !schedules.has_enabled(),
-        "disable scheduled cleaning during the shortcut"
-    );
+    anyhow::ensure!(!schedules.has_enabled(), StageRefusal::ScheduleEnabled);
     Ok(())
 }
 pub(super) async fn history_jobs(robot: &Robot) -> anyhow::Result<Vec<history::Job>> {
@@ -752,25 +749,25 @@ impl ExecutionPlan {
                             .native
                             .as_ref()
                             .is_some_and(|intent| intent.expires > timestamp()),
-                    "missing or expired shortcut consent"
+                    StageRefusal::ConsentExpired
                 );
                 let mut record = prepare_record(robot, floor, &plan.shortcut, None).await?;
-                anyhow::ensure!(
-                    record.added.is_some(),
-                    "temporary restriction is already covered"
-                );
+                anyhow::ensure!(record.added.is_some(), StageRefusal::ZoneCovered);
                 record.map_only = true;
                 record.release_after_cleaning = plan.release;
                 Ok(record)
             }
             Self::Exclusion(plan) => prepare_record(robot, floor, plan, recovered_map).await,
             Self::Regular(plan) => {
-                anyhow::ensure!(commands::sequence_status(robot).await?.0, "robot busy");
+                anyhow::ensure!(
+                    commands::sequence_status(robot).await?.0,
+                    StageRefusal::RobotBusy
+                );
                 ensure_no_schedules(robot).await?;
                 let map = current(robot, floor).await?;
                 anyhow::ensure!(
                     maps::map_revision(&map) == plan.map_revision(),
-                    "map changed; review room plan"
+                    StageRefusal::MapChanged
                 );
                 match plan.target() {
                     Target::Rooms { rooms } => anyhow::ensure!(
@@ -779,7 +776,7 @@ impl ExecutionPlan {
                             .get(room)
                             .and_then(|room| room.settings.as_ref())
                             .is_some_and(|values| values.len() >= 3)),
-                        "room settings unavailable"
+                        StageRefusal::RoomUnavailable
                     ),
                     Target::Zone { zones } => commands::check_cleaning_zones(&map, zones)?,
                     Target::All => {}
