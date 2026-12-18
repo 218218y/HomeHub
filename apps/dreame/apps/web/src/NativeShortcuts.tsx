@@ -209,6 +209,13 @@ ${details.shortcut.name}`)) return;
     if (!applied) return 'nativeZoneNotApplied';
     if (applied.status !== 'submitted') return 'nativeZoneNotConfirmed';
     const hold = applied.id;
+    const abandon = async (reason: TextKey): Promise<TextKey> => {
+      // The ledger decides whether the exact hold may be cancelled. If this
+      // request cannot reach the ledger, its server-side consent deadline
+      // independently triggers recovery on an available executor.
+      try { await latest.current.run({ kind: 'removeMapHold', run: hold }); } catch { /* Reconciled by the executor. */ }
+      return reason;
+    };
     const ours = () => {
       const current = latest.current;
       return valid() && current.map?.id === before.id && !!current.map.revision && current.map.revision !== before.revision &&
@@ -224,7 +231,7 @@ ${details.shortcut.name}`)) return;
       return seen && current.snapshot.sharedRun?.id !== hold;
     };
     await waitFor(() => ours() || ended(), 120_000, flight);
-    if (!ours()) return flight.aborted ? 'nativeZoneCancelled' : ended() ? 'nativeZoneEnded' : 'nativeZoneNotConfirmed';
+    if (!ours()) return ended() ? 'nativeZoneEnded' : abandon(flight.aborted ? 'nativeZoneCancelled' : 'nativeZoneNotConfirmed');
     const read = await refresh(id);
     const finalStart = () => {
       const current = latest.current;
@@ -233,11 +240,11 @@ ${details.shortcut.name}`)) return;
     };
     const ready = read && await waitFor(() => !!finalStart(), 20_000, flight);
     const start = ready && finalStart();
-    if (!start) return 'nativeZoneCancelled';
+    if (!start) return abandon('nativeZoneCancelled');
     let refused = false;
     try {
       const result = await latest.current.run({ ...start, holdRun: hold, stages }, { request, refused: () => { refused = true; } });
-      if (refused) return 'nativeZoneRefused';
+      if (refused) return abandon('nativeZoneRefused');
       return result?.status === 'verified' || result?.status === 'accepted' ? startReceipt(result) : 'nativeZoneStartUnconfirmed';
     } catch { return 'nativeZoneStartUnconfirmed'; }
   }

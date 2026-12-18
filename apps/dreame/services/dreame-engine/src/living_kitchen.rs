@@ -115,6 +115,15 @@ pub(super) struct Saved {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Change {
+    SaveZone {
+        revision: String,
+        bounds: Bounds,
+        #[serde(rename = "marginMm")]
+        margin_mm: u16,
+        previous: Option<Uuid>,
+        expected: Option<Saved>,
+        name: String,
+    },
     Preview {
         calibration: Calibration,
     },
@@ -334,6 +343,90 @@ pub(super) async fn change(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<Change>,
 ) -> Api<ResultView> {
+    if let Change::SaveZone {
+        revision,
+        bounds,
+        margin_mm,
+        previous,
+        expected,
+        name,
+    } = &change
+    {
+        let (robot, epoch) = robot_context(&app)?;
+        active(
+            &app.live.read().unwrap(),
+            device,
+            floor,
+            Some(revision),
+            Some(epoch),
+        )?;
+        let (map, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            maps::read_exclusion_target(&robot, floor, revision),
+        )
+        .await
+        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+        .map_err(|_| StatusCode::CONFLICT)?;
+        let mut calibration = Calibration {
+            revision: revision.clone(),
+            room_ids: Vec::new(),
+            table_exclusion: *bounds,
+            margin_mm: *margin_mm,
+            mop_passes: 1,
+        };
+        calibration.room_ids =
+            zone_rooms(&map, &calibration).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+        let name = checked_name(name)?;
+        let _gate = app.map_views.lock().unwrap();
+        active(
+            &app.live.read().unwrap(),
+            device,
+            floor,
+            Some(revision),
+            Some(epoch),
+        )?;
+        let mut entries = saved(&app, device, floor)?;
+        if let Some(id) = previous {
+            if expected.is_none() {
+                return Err(StatusCode::CONFLICT);
+            }
+            check_edit(&app, device, floor, &entries, *id, expected.as_ref())?;
+        }
+        if entries
+            .iter()
+            .any(|entry| Some(entry.id) != *previous && entry.name == name)
+            || previous.is_none() && entries.len() >= MAX_PLANS
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        let entry = Saved {
+            format: FORMAT,
+            id: previous.unwrap_or_else(Uuid::new_v4),
+            name,
+            mode: PlanMode::Sweep,
+            sweep_passes: None,
+            settings: PlanSettings::default(),
+            base_signature: Some(
+                crate::exclusion_run::signature(&map)
+                    .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?,
+            ),
+            strategy: None,
+            calibration,
+        };
+        if let Some(id) = previous {
+            *entries
+                .iter_mut()
+                .find(|entry| entry.id == *id)
+                .ok_or(StatusCode::CONFLICT)? = entry;
+        } else {
+            entries.insert(0, entry);
+        }
+        persist(&app, device, floor, &entries)?;
+        return Ok(Json(ResultView {
+            preview: None,
+            saved: entries,
+        }));
+    }
     if let Change::Rename { id, expected, name } = &change {
         let name = checked_name(name)?;
         let _gate = app.map_views.lock().unwrap();
@@ -379,7 +472,7 @@ pub(super) async fn change(
     }
     let calibration = match &change {
         Change::Preview { calibration } | Change::Save { calibration, .. } => calibration,
-        Change::Remove { .. } | Change::Rename { .. } => unreachable!(),
+        Change::Remove { .. } | Change::Rename { .. } | Change::SaveZone { .. } => unreachable!(),
     };
     let (robot, epoch) = robot_context(&app)?;
     active(
@@ -506,6 +599,50 @@ fn check_edit(
 
 fn overlaps(a: Bounds, b: Bounds) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// A saved zone uses the floor's world coordinates. Room membership is derived
+/// only for compatibility with the replicated format; it is not a cleaning target.
+pub(super) fn zone_rect(map: &Map, calibration: &Calibration) -> Option<dreame_map::model::Rect> {
+    let [a, b, c, d] = calibration.table_exclusion;
+    let margin = f64::from(calibration.margin_mm);
+    if ![a, b, c, d].iter().all(|v| v.is_finite()) || a >= c || b >= d {
+        return None;
+    }
+    let rect = dreame_map::model::Rect::new(
+        (a - margin).floor(),
+        (b - margin).floor(),
+        (c + margin).ceil(),
+        (d + margin).ceil(),
+    );
+    (rect.width() >= 100. && rect.height() >= 100. && map.bounds().contains_rect(&rect))
+        .then_some(rect)
+}
+
+pub(super) fn zone_rooms(map: &Map, calibration: &Calibration) -> Option<Vec<u32>> {
+    let rect = zone_rect(map, calibration)?;
+    let tf = map.grid.transform();
+    let mut rooms = HashSet::new();
+    for row in 0..map.grid.height {
+        for col in 0..map.grid.width {
+            if let PixelClass::Floor(room) = map.grid.get(col, row).class {
+                let id = u32::from(room);
+                let (x, y) = tf.grid_to_world(col as f64, row as f64);
+                if (1..=63).contains(&id)
+                    && map.rooms.get(&id).is_some_and(|r| !r.hidden)
+                    && overlaps(
+                        [x, y, x + tf.grid_size, y + tf.grid_size],
+                        [rect.x0, rect.y0, rect.x1, rect.y1],
+                    )
+                {
+                    rooms.insert(id);
+                }
+            }
+        }
+    }
+    let mut rooms: Vec<_> = rooms.into_iter().collect();
+    rooms.sort_unstable();
+    (!rooms.is_empty()).then_some(rooms)
 }
 
 fn wall_intersects(cell: Bounds, start: [f64; 2], end: [f64; 2]) -> bool {
@@ -763,6 +900,22 @@ mod tests {
             Encoding::Saved,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn saved_area_does_not_depend_on_legacy_room_selection_or_revision() {
+        let map = map();
+        let mut calibration = Calibration {
+            revision: "old".into(),
+            room_ids: vec![63],
+            table_exclusion: [10., 10., 130., 140.],
+            margin_mm: 0,
+            mop_passes: 1,
+        };
+        assert!(preview(&map, &calibration).is_none());
+        assert_eq!(zone_rooms(&map, &calibration), Some(vec![1]));
+        calibration.table_exclusion = [10., 10., 400., 140.];
+        assert!(zone_rooms(&map, &calibration).is_none());
     }
 
     #[test]

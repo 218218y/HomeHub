@@ -45,8 +45,9 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
   // The engine's answer for a stage it would not start: { reason, permanent } or null.
   let refuseStages = null;
   let refused = null;
+  let serverOffset = 0;
   const state = (withPermit = false) => ({
-    cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
+    cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date(Date.now() + serverOffset).toISOString(),
     candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
     ...(sharedStageIntent ? { controlIntentProtocol: 1, stageIntentProtocol: 1 } : {}),
     ...(observeSuccessor ? { stageObservationProtocol: 1 } : {}),
@@ -243,6 +244,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
           row.state = row.state === 'ready' ? 'cancelled' : 'cancel_review';
           if (mapHold) row.leaseUntil = deadline(false);
           break;
+        case 'expire_shortcut_hold':
+          assert.ok(row.shortcutRequest);
+          if (row.shortcutAdmitted) return null;
+          row.state = row.state === 'ready' ? 'cancelled' : 'cancel_review';
+          row.leaseUntil = deadline(false);
+          serverOffset = 0;
+          break;
         case 'abandon':
           assert.equal(node, row.owner);
           assert.equal(permit, row.permit);
@@ -420,6 +428,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [], regularPla
     admit: () => { row.shortcutAdmitted = new Date().toISOString(); },
     expireStop: () => { backupExpired = true; },
     setExtendedExecutor: node => { extendedExecutor = node; },
+    advanceServerTime: ms => { serverOffset = ms; },
     setExtendedReady: ready => { extendedReady = ready; },
     legacy: active => { legacyActive = active; }, outage: down => { cloudDown = down; }, selectRobot: value => { robot = value; }, loseDisarm: () => { loseDisarm = true; },
     boundary: (controlPaused, boundarySuccessor = null) => Object.assign(row, { controlPaused, boundarySuccessor }),
@@ -577,6 +586,22 @@ test('a hold made for a native shortcut carries its release marker and nothing e
   assert.equal(run.prepares[0].permit, native.request);
 });
 
+test('an unadmitted expired native shortcut restores the held map without looking for a cleaning job', async t => {
+  const run = await scenario(t, { mapHold: true, canRestore: true });
+  const controller = await run.makeNode('controller');
+  const executor = await run.makeNode('executor');
+  run.setExtendedExecutor(executor.node);
+  const native = selection();
+  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan, release: true, native }, randomUUID(), true), 'submitted');
+  await ticks(executor, 5);
+  assert.equal(executor.worker.status().run.mapHeld, true);
+  run.advanceServerTime(151000);
+  await ticks(executor, 6);
+  assert.deepEqual(run.mapWrites.map(write => write.action), ['apply', 'remove']);
+  assert.deepEqual(run.motion, []);
+  assert.equal(executor.worker.status().run.state, 'cancelled');
+});
+
 test('native admission unlocks an exact map proof on a controller and releases an undelivered grant', async t => {
   const { makeNode } = await scenario(t);
   const controller = await makeNode('controller');
@@ -640,6 +665,28 @@ test('a shortcut start under a hold forwards the marker of a hold that was made 
     await ticks(controller, 2);
     assert.deepEqual(delivered, { hold: { snapshot, deviceProof: unit, ...(release ? { release: true } : {}) } });
   }
+});
+
+test('a never-delivered held shortcut reports the exact admission before releasing it', async t => {
+  const { makeNode } = await scenario(t);
+  const controller = await makeNode('controller');
+  const { api, access, bridge } = controller.context;
+  const run = randomUUID();
+  const native = selection();
+  const snapshot = { schema: 1, link: { run, stage: 0, epoch: 1, permit: randomUUID() },
+    floor: '5', plan: plan.id, planProof: unit, topology: 'fixture', originalProof: unit,
+    added: [5, 10, 15, 20], restoreCustomized: false, mapOnly: true };
+  const hold = { run, checkpoint: access.seal(run, { plan: { format: 4, shortcut: plan, release: true, native }, deviceProof: unit }),
+    recovery: access.sealRecovery(run, 0, { snapshot, digest: unit }) };
+  let pending = { request: native.request, command: 'startNativeShortcut' };
+  const calls = [];
+  bridge.pendingManual = async () => pending;
+  api.dreameAdmitManual = async () => ({ request: native.request, hold, expiresAt: deadline(true), serverNow: new Date().toISOString() });
+  bridge.decideManual = async () => { pending = null; return { delivered: false }; };
+  api.dreameHistoryRun = async (_, transition) => { if (transition.operation === 'shortcut_not_dispatched') calls.push(transition); return null; };
+  api.dreameFinishManualControl = async (_, request) => { calls.push(request); return true; };
+  await ticks(controller, 2);
+  assert.deepEqual(calls, [{ operation: 'shortcut_not_dispatched', permit: native.request }, native.request]);
 });
 
 test('the read-only check distinguishes a ready executor from one that can manage a map hold', async t => {

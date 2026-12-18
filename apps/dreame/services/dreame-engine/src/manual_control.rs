@@ -33,6 +33,7 @@ struct Completed {
     device: Uuid,
     request: Uuid,
     deadline: Instant,
+    shortcut_not_dispatched: bool,
 }
 
 struct Pending {
@@ -296,7 +297,19 @@ impl ManualControl {
     }
 
     pub(super) fn finish(&self, device: Uuid, request: Uuid, permit: &Permit) {
-        if permit.settled.load(Ordering::Relaxed) && permit.deadline > Instant::now() {
+        self.finish_with_proof(device, request, permit, false);
+    }
+
+    pub(super) fn finish_with_proof(
+        &self,
+        device: Uuid,
+        request: Uuid,
+        permit: &Permit,
+        shortcut_not_dispatched: bool,
+    ) {
+        if shortcut_not_dispatched
+            || permit.settled.load(Ordering::Relaxed) && permit.deadline > Instant::now()
+        {
             let mut pending = self.0.lock().unwrap();
             pending
                 .completed
@@ -309,7 +322,12 @@ impl ManualControl {
                 pending.completed.push_back(Completed {
                     device,
                     request,
-                    deadline: permit.deadline,
+                    deadline: if shortcut_not_dispatched {
+                        Instant::now() + Duration::from_secs(150)
+                    } else {
+                        permit.deadline
+                    },
+                    shortcut_not_dispatched,
                 });
             }
             self.1.notify_waiters();
@@ -421,7 +439,13 @@ pub(super) async fn completed(State(app): State<App>, Path(device): Path<Uuid>) 
             .completed
             .iter()
             .find(|item| item.device == device && item.deadline > Instant::now())
-            .map_or(Value::Null, |item| json!({"request":item.request})),
+            .map_or(Value::Null, |item| {
+                if item.shortcut_not_dispatched {
+                    json!({"request":item.request,"shortcutNotDispatched":true})
+                } else {
+                    json!({"request":item.request})
+                }
+            }),
     ))
 }
 

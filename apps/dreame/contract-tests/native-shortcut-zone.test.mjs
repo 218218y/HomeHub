@@ -8,9 +8,10 @@ const entry = (id, patch = {}) => ({ format: 2, id, name: id, mode: 'mop', sweep
   calibration: { revision: 'rev', roomIds: [1], tableExclusion: [100, 100, 400, 400], marginMm: 20, mopPasses: 2 }, ...patch });
 const store = () => { const values = new Map(); return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), values }; };
 
-test('only shortcuts that still fit this map offer their zone', () => {
+test('the saved geometry survives routine revisions and room changes but must fit the active floor', () => {
   const stale = entry('stale', { baseSignature: undefined, calibration: { ...entry('x').calibration, revision: 'older' } });
-  assert.deepEqual(usableZones([entry('a'), stale, entry('b', { format: 1 })], map).map(item => item.id), ['a']);
+  assert.deepEqual(usableZones([entry('a'), stale, entry('b', { format: 1 })], map).map(item => item.id), ['a', 'stale']);
+  assert.deepEqual(usableZones([entry('a')], { ...map, bounds: [-100, -100, 200, 200] }), []);
   assert.deepEqual(usableZones([entry('a')], { ...map, revision: undefined }), []);
   assert.deepEqual(usableZones(undefined, map), []);
 });
@@ -87,8 +88,8 @@ test('only a zone that was asked for and can be applied adds anything; the rest 
   assert.equal(status({ preference: { enabled: true, plan: 'gone' } }), 'missing');
   assert.equal(status({ supported: false }), 'unavailable');
   assert.equal(status({ map: { ...map, noGo: [[80, 80, 420, 420]] }, supported: false }), 'covered');
-  // A zone that names a room the map no longer has is not offered.
-  assert.equal(status({ plans: [entry('a', { calibration: { ...entry('x').calibration, roomIds: [9] } })], map: { ...map, rooms: [{ id: 1 }] } }), 'none');
+  assert.equal(status({ plans: [entry('a', { calibration: { ...entry('x').calibration, roomIds: [9] } })] }), 'ready');
+  assert.equal(status({ map: { ...map, bounds: [-100, -100, 200, 200] } }), 'missing');
   // Switching the zone off wins over an unreadable list: the person decided already.
   assert.equal(status({ preference: { enabled: false }, failed: true }), 'off');
   for (const kind of ['loading', 'error', 'missing', 'unavailable']) assert.equal(zoneNeedsDecision(kind), true, kind);

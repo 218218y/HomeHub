@@ -28,8 +28,9 @@ export class ManualAdmission {
       try {
         const completed = await context.bridge.completedManual?.();
         if (completed != null && !this.#closed()) {
-          const { request } = jsonObject(completed);
+          const { request, shortcutNotDispatched } = jsonObject(completed);
           if (isUuid(request)) {
+            if (shortcutNotDispatched === true) await context.api.dreameHistoryRun(device, { operation: 'shortcut_not_dispatched', permit: request });
             await context.api.dreameFinishManualControl(device, request);
             await context.bridge.acknowledgeManual(request);
           }
@@ -99,6 +100,12 @@ export class ManualAdmission {
     const started = performance.now();
     let granted = false;
     let admissionReceived = false;
+    let guardedShortcut = false;
+    const releaseUndelivered = async () => {
+      if (guardedShortcut)
+        await context.api.dreameHistoryRun(device, { operation: 'shortcut_not_dispatched', permit: request });
+      await context.api.dreameFinishManualControl(device, request);
+    };
     try {
       const row = jsonObject(await context.api.dreameAdmitManual!(device, request, command));
       admissionReceived = true;
@@ -115,9 +122,10 @@ export class ManualAdmission {
       if (row.request !== request || typeof row.expiresAt !== 'string' || typeof row.serverNow !== 'string')
         throw new Error('Invalid Dreame dispatch authority');
       granted = true;
+      guardedShortcut = command === 'startNativeShortcut' && row.hold != null;
       const remaining = Math.floor(Date.parse(row.expiresAt) - Date.parse(row.serverNow) - elapsed - 1000);
       if (!Number.isFinite(remaining) || remaining < 1500) {
-        await context.api.dreameFinishManualControl(device, request);
+        await releaseUndelivered();
         await context.bridge.decideManual(request, null, null, { reason: 'requestExpired' });
         return true;
       }
@@ -137,7 +145,7 @@ export class ManualAdmission {
       granted = false;
       const delivered = await context.bridge.decideManual(request, Date.now() + Math.min(18000, remaining), null,
         hold ? { hold } : undefined);
-      if (delivered && jsonObject(delivered).delivered === false) await context.api.dreameFinishManualControl(device, request);
+      if (delivered && jsonObject(delivered).delivered === false) await releaseUndelivered();
       else {
         this.#admissionTimes.push(Math.round(elapsed));
         if (this.#admissionTimes.length > 128) this.#admissionTimes.shift();
@@ -147,7 +155,7 @@ export class ManualAdmission {
         this.#admissionRetryAt = performance.now() + 30_000;
         return false;
       }
-      if (granted) await context.api.dreameFinishManualControl(device, request).catch(() => {});
+      if (granted) await releaseUndelivered().catch(() => {});
       await context.bridge.decideManual(request, null, null, { reason: granted ? 'mapHoldConflict' : 'coordinationUnknown' }).catch(() => {});
     }
     return true;

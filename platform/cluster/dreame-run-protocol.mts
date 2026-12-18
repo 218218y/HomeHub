@@ -12,7 +12,7 @@ import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
   operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'prepare_regular_plan' | 'prepare_hold' | 'prepare_shortcut_hold' | 'shortcut_capability' | 'confirm_hold' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
-    'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
+    'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'expire_shortcut_hold' | 'shortcut_not_dispatched' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
   executor?: string;
   event?: string;
   generation?: string;

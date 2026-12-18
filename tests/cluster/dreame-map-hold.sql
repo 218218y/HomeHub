@@ -174,8 +174,22 @@ begin
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v1',null,null);
     perform test.check(v->>'shortcutRequest'=shortcut_request::text and v->>'shortcutAdmitted' is not null,
         'a successor receives durable uncertainty');
+    reset role;
+    update homehub_private.dreame_lan_runs set shortcut_until=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'expire_shortcut_hold',null,null,null,null,null,null,null,null,null) is null,
+        'expiry cannot cancel an admitted start');
     perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,gen_random_uuid(),'enqueue','remove_hold')='"accepted"'::jsonb,
         'the legacy removal intent alone cannot write');
+    perform test.actor(original_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'shortcut_not_dispatched',null,null,null,null,null,shortcut_request,null,null,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v1',null,null);
+    perform test.check(v->>'shortcutAdmitted' is not null, 'a different controller cannot attest to an unsent start');
+    perform test.actor(successor_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'shortcut_not_dispatched',null,null,null,null,null,shortcut_request,null,null,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v1',null,null);
+    perform test.check(v->>'state'='cancel_review' and v->>'shortcutAdmitted' is null,
+        'only the admitting controller can attest that transport never received the start');
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',2,5,null,null,null,null,null,successor_engine::text,null);
     reset role;
     update homehub_private.dreame_lan_runs set map_motion_until=clock_timestamp()-interval '1 second' where run_id=hold;
@@ -186,6 +200,38 @@ begin
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',3,6,null,null,null,null,'shortcut-cleanup-v2',successor_engine::text,null);
     cleanup := (v->>'cleanupPermit')::uuid;
     perform test.check(cleanup is not null,'a current guarded executor can request a short cleanup permit');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',3,6,null,null,null,cleanup,null,successor_engine::text,null);
+    -- Closing the browser or losing the start before admission cannot leave a
+    -- confirmed map hold permanently waiting for cleaning history.
+    hold := gen_random_uuid();
+    shortcut_request := gen_random_uuid();
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,
+        'shortcut-v2',successor_engine::text,null);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_shortcut_hold',null,null,1,envelope,
+        successor,shortcut_request,null,null,null);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',1,1,null,null,null,null,null,successor_engine::text,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'begin',2,2,null,null,null,null,null,successor_engine::text,null);
+    attempt := (v->>'permit')::uuid;
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'checkpoint',2,3,null,null,null,attempt,null,successor_engine::text,envelope);
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',2,3,null,null,null,attempt,null,successor_engine::text,null);
+    perform test.check(public.homehub_dreame_history_run_v2(h,1,device,hold,'expire_shortcut_hold',null,null,null,null,null,null,null,null,null) is null,
+        'live consent cannot expire early');
+    reset role;
+    update homehub_private.dreame_lan_runs set shortcut_until=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'expire_shortcut_hold',null,null,null,null,null,null,null,null,null);
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v1',null,null);
+    perform test.check(v->>'state'='cancel_review' and v->>'shortcutAdmitted' is null,
+        'expired unadmitted consent leaves only verified cleanup');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut')->>'reason' is not null,
+        'there is no late start after expiry');
+    perform public.homehub_dreame_history_run_v2(h,1,device,hold,'claim',2,5,null,null,null,null,null,successor_engine::text,null);
+    reset role;
+    update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second' where run_id=hold;
+    set local role authenticated;
+    v := public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup',3,6,null,null,null,null,'shortcut-cleanup-v2',successor_engine::text,null);
+    cleanup := (v->>'cleanupPermit')::uuid;
+    perform test.check(cleanup is not null,'unadmitted hold can be restored by the fenced executor');
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',3,6,null,null,null,cleanup,null,successor_engine::text,null);
     perform test.check(not has_function_privilege('authenticated',
       'homehub_private.dreame_admit_manual_040_base(uuid,integer,uuid,uuid,text)','execute'),'no bypass of one-shot admission');

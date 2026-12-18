@@ -696,7 +696,11 @@ pub(crate) async fn cleanup_coordinated(
                         .as_u64()
                         .is_some_and(|at| timestamp().abs_diff(at) < 15_000)
                     && live.shortcut_hold == Some((run, guard))
-                    && (guard.held.is_none() && guard.admitted.is_none()
+                    // Cleanup authority exists only after cancellation closed
+                    // admission. An unadmitted start cannot have been sent by
+                    // HomeHub; the fresh idle and exact map checks below still
+                    // apply before the restriction is removed.
+                    && (guard.admitted.is_none()
                         || (Activity::of(&live.snapshot) == Activity::Quiet
                             && app.release_watch.lock().unwrap().allows(
                                 run,
@@ -746,8 +750,19 @@ pub(crate) async fn cleanup_coordinated(
     };
     // Check the idle state and the exact restriction group together under
     // the command gate. The permit only covers the imminent device write.
-    let (idle_status, map) = tokio::join!(idle(), read_map());
-    if idle_status.is_err() {
+    let native_idle = async {
+        if input.shortcut.is_none() {
+            return true;
+        }
+        tokio::time::timeout(
+            Duration::from_secs(6),
+            crate::native_shortcuts::all_idle(&robot),
+        )
+        .await
+        .is_ok_and(|result| result.unwrap_or(false))
+    };
+    let (idle_status, map, shortcut_idle) = tokio::join!(idle(), read_map(), native_idle);
+    if idle_status.is_err() || !shortcut_idle {
         return Ok(Json(json!({"state": "idleUnconfirmed"})));
     }
     let Ok(map) = map else {

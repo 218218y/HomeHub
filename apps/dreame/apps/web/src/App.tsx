@@ -750,7 +750,7 @@ export function App() {
       <div className="content" data-page={page} ref={workspaceRef}>
         {readOnlyAccount && <div className="map-warning" data-note="true" role="status">{t('viewOnlyAccount')}</div>}
         {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
-        {sharedRun && mapHold && <div className="map-warning" data-note="true">
+        {sharedRun && mapHold && (page !== 'control' || !deviceId || !onActiveMap || !map || !csrf) && <div className="map-warning" data-note="true">
           <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : snapshot.shortcutReview ? 'shortcutReview' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
             mapHold === 'removing' ? 'mapHoldRemoving' : mapHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying')}</p>
           {mapHold !== 'removing' && <button type="button" className="secondary-button" disabled={stopPending || !canStop}
@@ -841,15 +841,14 @@ export function App() {
                         map={map} rooms={rooms} passes={passes} demo={demo} disabled={independent || mapIsStale || readOnlyAccount}
                         load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>
                     </div>}
-                  {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card" aria-label={t('planTitle')}>
-                    <h3>{t('planTitle')}</h3>
+                  {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card" aria-label={t('zoneTitle')}>
+                    <h3>{t('zoneTitle')}</h3>
                     <p className="info-copy">{t('planActiveMap')}</p>
                   </section>}
                   {!demo && deviceId && onActiveMap && map && csrf &&
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
-                      open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
+                      open={showPlanCalibration} setOpen={setShowPlanCalibration}
                       snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
-                      canCoordinate={coordinationFresh && snapshot.coordinatedPlansReady === true}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId} csrf={readOnlyAccount ? undefined : csrf}
