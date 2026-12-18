@@ -89,7 +89,9 @@ export function dreameShortcut(input: unknown, id: string) {
 }
 
 export function dreamePassPreset(input: unknown, id: string, extended = false) {
-  const plan = document(input, ['format', 'id', 'name', 'mode', 'sweepPasses', 'mopPasses', 'mapRevision', 'target']);
+  const fields = ['format', 'id', 'name', 'mode', 'sweepPasses', 'mopPasses', 'mapRevision', 'target'];
+  if (extended && Object.hasOwn(jsonObject(input), 'area')) fields.push('area');
+  const plan = document(input, fields);
   const { name, mode, sweepPasses, mopPasses, mapRevision } = plan;
   const target = jsonObject(plan.target);
   const knownMode = mode === 'both' || mode === 'sweepThenMop' || extended && (mode === 'sweep' || mode === 'mop');
@@ -114,6 +116,11 @@ export function dreamePassPreset(input: unknown, id: string, extended = false) {
         zone[0] >= zone[2] || zone[1] >= zone[3]) ||
         new Set(zones.map(zone => JSON.stringify(zone))).size !== zones.length) throw new Error('Invalid Dreame preset zones');
   } else throw new Error('Invalid Dreame preset selection');
+  if (fields.includes('area')) {
+    const area = jsonObject(plan.area);
+    if (!isUuid(area.id)) throw new Error('Invalid saved Dreame area');
+    dreameShortcut(area, area.id);
+  }
   return plan;
 }
 

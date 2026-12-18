@@ -307,7 +307,7 @@ export class ControlPlane {
       p_epoch: transition.epoch ?? null, p_version: transition.version ?? null, p_total: transition.total ?? null,
       p_checkpoint: transition.checkpoint ?? null, p_executor: transition.executor ?? null,
       p_permit: transition.permit ?? null, p_event: transition.event ?? null,
-      p_generation: transition.generation ?? null, p_recovery: transition.recovery ?? null }, true);
+      p_generation: transition.generation ?? null, p_recovery: transition.mapSignature ? { mapSignature: transition.mapSignature } : transition.recovery ?? null }, true);
   }
 
   #requireDreameHistoryTarget(device: string) {

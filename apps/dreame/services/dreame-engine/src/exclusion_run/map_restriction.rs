@@ -105,7 +105,13 @@ pub(super) async fn current(robot: &Robot, floor: i64) -> anyhow::Result<Map> {
 }
 pub(super) async fn observe(robot: &Robot, record: &Recovery) -> anyhow::Result<(Map, Position)> {
     let map = current(robot, record.floor).await?;
-    let position = if topology(&map) == record.topology {
+    // After a held zone or a completed/aborted stage, the occupancy grid can
+    // legitimately change. The verified floor and exact restriction group
+    // still identify the one edit to recover. Before dispatch keep the stricter
+    // topology check so room and zone targets cannot change during preparation.
+    let restoring = matches!(record.phase.as_str(), "held" | "restoring" | "recovery")
+        && record.added.is_some();
+    let position = if restoring || topology(&map) == record.topology {
         classify(&group(&map)?, &record.original, record.added)
     } else {
         Position::Conflict

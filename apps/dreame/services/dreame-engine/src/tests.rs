@@ -1063,6 +1063,7 @@ async fn switches_while_previous_robot_is_busy_and_routes_coordinator_by_device(
         let result = execute(
             &second_runtime,
             CommandRequest {
+                expected_hold: None,
                 id: Uuid::new_v4(),
                 device_id: first,
                 issued_at: timestamp(),

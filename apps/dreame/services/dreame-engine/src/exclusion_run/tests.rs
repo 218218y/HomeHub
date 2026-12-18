@@ -198,6 +198,19 @@ fn a_regular_room_plan_preserves_both_native_pass_counts_without_an_exclusion() 
 }
 
 #[test]
+fn a_regular_plan_can_attach_an_area_without_using_legacy_cleaning_settings() {
+    let area = json!({"format":2,"id":Uuid::new_v4(),"name":"Table","mode":"mop","sweepPasses":2,"settings":{},"baseSignature":Uuid::new_v4(),
+        "calibration":{"revision":"old","roomIds":[5],"tableExclusion":[100.,100.,400.,400.],"marginMm":0,"mopPasses":2}});
+    let plan: ExecutionPlan = serde_json::from_value(json!({"format":3,"id":Uuid::new_v4(),"name":"Regular","mode":"sweepThenMop",
+        "sweepPasses":1,"mopPasses":3,"mapRevision":"new","target":{"scope":"rooms","rooms":[6,1]},"area":area})).unwrap();
+    assert!(matches!(plan.target(), StageTarget::Rooms([6, 1])));
+    assert_eq!(
+        plan.coordinated_stages(),
+        Some(vec![(StageMode::Sweep, 1), (StageMode::Mop, 3)])
+    );
+}
+
+#[test]
 fn whole_home_and_zone_combined_passes_keep_the_scope_and_count() {
     use StageMode::{Both, Mop, Sweep};
     let mut saved = json!({

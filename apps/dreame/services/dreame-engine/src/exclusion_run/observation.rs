@@ -67,7 +67,7 @@ pub(crate) async fn readiness(
     Ok(Json(
         json!({"ready": ready, "reason": reason, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "stopDispatch": if stop_dispatch { Some(2) } else { None },
-        "stageIntentProtocol": 1, "mapHoldProtocol": 1, "shortcutProtocol": 2,
+        "stageIntentProtocol": 1, "mapHoldProtocol": 1, "shortcutProtocol": 2, "regularAreaProtocol": 1,
         "engine": Uuid::new_v5(&app.dreame_boot, &live.epoch.to_be_bytes())}),
     ))
 }
@@ -364,6 +364,8 @@ pub(crate) struct RunProjection {
     #[serde(default)]
     shortcut_ready: bool,
     #[serde(default)]
+    regular_area_ready: bool,
+    #[serde(default)]
     shortcut_review: bool,
     shortcut: Option<ShortcutHold>,
     #[serde(default)]
@@ -381,6 +383,7 @@ pub(crate) async fn project_run(
         regular_plans_ready,
         map_hold_ready,
         shortcut_ready,
+        regular_area_ready,
         shortcut_review,
         shortcut,
         unavailable,
@@ -433,6 +436,7 @@ pub(crate) async fn project_run(
             && live.snapshot["coordinationUnknown"] != true
             && live.snapshot["coordinatedPlansReady"] == regular_plans_ready
             && live.snapshot["mapHoldReady"] == map_hold_ready
+            && live.snapshot["regularAreaReady"] == regular_area_ready
             && live.shortcut_hold == held
             && live.snapshot["shortcutReview"] == shortcut_review
             && live.snapshot["mapHoldRelease"] == shortcut_ready
@@ -449,6 +453,7 @@ pub(crate) async fn project_run(
         live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
         live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
         live.snapshot["mapHoldReady"] = json!(map_hold_ready);
+        live.snapshot["regularAreaReady"] = json!(regular_area_ready);
         live.shortcut_hold = held;
         live.snapshot["shortcutReview"] = json!(shortcut_review);
         live.snapshot["mapHoldRelease"] = json!(shortcut_ready);

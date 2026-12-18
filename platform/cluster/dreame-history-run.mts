@@ -236,7 +236,7 @@ export class DreameHistoryWorker {
       if (!this.#pending) {
         const device = context.access.scope.device;
         const executor = payload.format === 4 ? await context.api.dreameMapHoldExecutor?.(device)
-          : await context.api.dreameReadyExtendedExecutor(device);
+          : payload.area != null ? (await this.#ledger.areaCapability(context)).ready : await context.api.dreameReadyExtendedExecutor(device);
         if (!executor) return null;
         const active = await this.#read(context);
         if (active && !['complete', 'cancelled'].includes(active.state)) return null;
@@ -266,13 +266,13 @@ export class DreameHistoryWorker {
     // Keep the same server request ID and ciphertext after a lost response.
     // A read also resolves completed runs that no longer have the active slot.
     const prior = await this.#rpc(context, { operation: 'read', runId: entry.id });
-    const plan = entry.mapHold ? context.access.open(entry.id, entry.checkpoint).plan : undefined;
+    const plan = context.access.open(entry.id, entry.checkpoint).plan;
     const intent = plan?.format === 4 ? plan.native : undefined;
     if (!prior && plan?.format === 4 && plan.release && (!intent || intent.expires <= Date.now())) {
       await this.#saveQueue(null, this.#last);
       throw Object.assign(Error('Expired shortcut consent'), { status: 409 });
     }
-    const operation = intent ? 'prepare_shortcut_hold' : entry.mapHold ? 'prepare_hold' : entry.extended ? 'prepare_regular_plan' : entry.regular ? 'prepare_regular_rooms' : 'prepare';
+    const operation = intent ? 'prepare_shortcut_hold' : entry.mapHold ? 'prepare_hold' : plan.format === 3 && plan.area ? 'prepare_regular_area' : entry.extended ? 'prepare_regular_plan' : entry.regular ? 'prepare_regular_rooms' : 'prepare';
     const result = prior ?? await this.#rpc(context, { operation, runId: entry.id,
       executor: entry.executor, total: entry.total, checkpoint: entry.checkpoint, ...(intent ? { permit: intent.request } : {}) });
     if (!result || result.runId !== entry.id || result.preferred !== entry.executor ||
@@ -347,7 +347,7 @@ export class DreameHistoryWorker {
                 link.stage === run.stage && isUuid(link.permit) &&
                 await context.bridge.identity(run.runId) === selected.deviceProof) {
               this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: restored ? 'late_witness' : 'observe_late_completion',
-                permit: link.permit, event });
+                permit: link.permit, event, ...(restored && selected.plan.format === 3 && selected.plan.area && isUuid(receipt.nextMapSignature) ? { mapSignature: receipt.nextMapSignature } : {}) });
               return;
             }
           }
@@ -438,7 +438,7 @@ export class DreameHistoryWorker {
         this.#active = { link, engine, phase: 'awaitingSnapshot', until: performance.now() + 55000 };
         if (this.#closed) return;
         await this.#grant(context, next, link, started);
-        await context.bridge.stage(link, selected.plan);
+        await context.bridge.stage(link, selected.plan, selected.plan.format === 3 && selected.plan.area ? run.previousMapSignature ?? undefined : undefined);
       } catch {
         this.#state = this.#pending ? 'submissionPending' : 'waiting';
       }
@@ -482,7 +482,8 @@ export class DreameHistoryWorker {
     const mapHold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2 &&
       (await this.#ledger.mapHoldAvailability(context)).supported;
     const guarded = mapHold && status.shortcutProtocol === 2 && (await this.#ledger.shortcutCapability(context)).supported;
-    const event = guarded ? 'shortcut-v2' : mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
+    const area = guarded && status.regularAreaProtocol === 1 && (await this.#ledger.areaCapability(context)).supported;
+    const event = area ? 'area-plan-v1' : guarded ? 'shortcut-v2' : mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
       status.regularRooms === true ? 'regular-rooms-v1' : undefined;
     await this.#rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
     this.#health = { engine, until: performance.now() + 6500, stageIntent: status.stageIntentProtocol === 1, mapHold };
@@ -599,7 +600,8 @@ export class DreameHistoryWorker {
         return;
       }
       if (receipt.phase === 'completed' && proof(event) && run.observedEnd === event) {
-        this.#run = await this.#rpc(context, { ...move, operation: 'witness', permit: link.permit, event });
+        this.#run = await this.#rpc(context, { ...move, operation: 'witness', permit: link.permit, event,
+          ...(selected.plan.format === 3 && selected.plan.area && isUuid(receipt.nextMapSignature) ? { mapSignature: receipt.nextMapSignature } : {}) });
         return;
       }
       if (receipt.phase === 'recovery') active.until = 0;
@@ -690,7 +692,8 @@ export class DreameHistoryWorker {
       this.#state = typeof result.state === 'string' ? reason.get(result.state) ?? 'cleanupPending' : 'cleanupPending';
       return;
     }
-    this.#run = await this.#rpc(context, { ...move, ...output, operation: 'cleanup_done', permit: permitted.cleanupPermit });
+    this.#run = await this.#rpc(context, { ...move, ...output, operation: 'cleanup_done', permit: permitted.cleanupPermit,
+      ...(selected.plan.format === 3 && selected.plan.area && isUuid(result.nextMapSignature) ? { mapSignature: result.nextMapSignature } : {}) });
   }
 
   async #publishView(context: Context) {
@@ -708,7 +711,8 @@ export class DreameHistoryWorker {
     const observer = run?.state === 'cancel_review' ? run.owner : run?.candidate;
     const guard = run?.shortcut && this.#role === 'executor' && observer === context.node
       ? this.#shortcutGuard(run, context.access.open(run.runId, run.checkpoint)) : null;
-    if (!this.#closed && !this.#roleChange) await context.bridge.project(run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard);
+    const areaReady = !run && (await this.#ledger.areaCapability(context)).ready !== null;
+    if (!this.#closed && !this.#roleChange) await context.bridge.project(run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard, areaReady);
   }
 
   async #read(context: Context) {
