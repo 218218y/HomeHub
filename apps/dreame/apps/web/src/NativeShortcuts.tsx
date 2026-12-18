@@ -130,6 +130,9 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   const changePreference = (next: ZonePreference) => { setPreference(next); writeZonePreference(device, next); };
   const command = nativeShortcutStartCommand(catalogue, details, selection, map);
   const permitted = !!command && !loading && !problem && canStart && !starting && !writing && !draft;
+  const nativeWork = catalogue?.shortcuts.some(item => item.activity === 'running') === true ||
+    Boolean(snapshot.sharedRun?.mapHold && snapshot.workActive);
+  const canStopShortcut = canStop && !catalogue?.writePending && (catalogue?.startBlocked || nativeWork);
   const canWrite = !!csrf && !!map?.revision && catalogue?.writeSupported === true && !catalogue.writePending
     && catalogue.status === 'online' && !catalogue.startBlocked && catalogue.shortcuts.every(item => item.activity === 'idle')
     && !loading && !problem && canStart && !starting && !writing;
@@ -250,9 +253,9 @@ ${details.shortcut.name}`)) return;
   }
 
   async function runShortcut(action: 'start' | 'stop') {
-    if (document.hidden || activeRead.current || activeStart.current || activeWrite.current) return;
+    if (document.hidden || action === 'start' && activeRead.current || activeStart.current || activeWrite.current) return;
     const request = action === 'start' ? permitted && command
-      : canStop && catalogue?.startBlocked && !catalogue.writePending && { kind: 'stop' as const };
+      : canStopShortcut && { kind: 'stop' as const };
     if (!request) return;
     // The zone was asked for (it is on by default) but cannot be applied now: the shortcut
     // starts on the map as it is only when the person says so for this start.
@@ -313,9 +316,9 @@ ${details.shortcut.name}`)) return;
       {catalogue?.writePending && <div className="native-save-confirm"><p>{t('nativeWritePending')}</p><button type="button" className="secondary-button" disabled={writing || loading || !csrf} onClick={() => void save({ operation: 'reconcile' })}>{t('nativeReconcile')}</button></div>}
       {loading && <p role="status">{t('loading')}</p>}
       {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
-      {!loading && !problem && catalogue?.startBlocked && !catalogue.writePending && <div className="native-save-confirm">
-        <p role="status">{t('nativeStartBlocked')}</p>
-        <button type="button" className="secondary-button" disabled={!canStop || writing || starting} onClick={() => void runShortcut('stop')}>{t('nativeStopAndCheck')}</button>
+      {(catalogue?.startBlocked || nativeWork) && !catalogue?.writePending && <div className="native-save-confirm">
+        {catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
+        <button type="button" className="secondary-button" disabled={!canStopShortcut || writing || starting} onClick={() => void runShortcut('stop')}>{t(catalogue?.startBlocked ? 'nativeStopAndCheck' : 'stopNativeCleaning')}</button>
       </div>}
       {!loading && !problem && !draft && catalogue?.writeSupported && !catalogue.startBlocked &&
         (!map?.revision || !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle') || catalogue.shortcuts.length >= 10) &&

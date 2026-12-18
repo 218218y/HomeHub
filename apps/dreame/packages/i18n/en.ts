@@ -9,6 +9,7 @@ export const en: Record<keyof typeof he, string> = {
   independentCountHint: 'Click to switch between ×1, ×2 and ×3',
   coordinatedCustomizedOn: 'Turn off “Room-specific cleaning” in the robot settings to run separate passes.',
   independentExpand: "Expand the controls to review the independent pass plan.",
+  independentHeldArea: 'Remove the held temporary area before starting a plan that needs separate coordinated stages.',
   coordinatedStart: 'Cleaning will be coordinated across approved computers.',
   coordinatedQueued: 'The plan was queued in the shared run ledger.',
   coordinatedStopping: 'Stop in progress',

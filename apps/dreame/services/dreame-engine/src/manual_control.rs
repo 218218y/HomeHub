@@ -33,7 +33,13 @@ struct Completed {
     device: Uuid,
     request: Uuid,
     deadline: Instant,
-    shortcut_not_dispatched: bool,
+    shortcut_proof: Option<ShortcutProof>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ShortcutProof {
+    NotDispatched,
+    StopVerified,
 }
 
 struct Pending {
@@ -297,7 +303,7 @@ impl ManualControl {
     }
 
     pub(super) fn finish(&self, device: Uuid, request: Uuid, permit: &Permit) {
-        self.finish_with_proof(device, request, permit, false);
+        self.finish_with_proof(device, request, permit, None);
     }
 
     pub(super) fn finish_with_proof(
@@ -305,9 +311,9 @@ impl ManualControl {
         device: Uuid,
         request: Uuid,
         permit: &Permit,
-        shortcut_not_dispatched: bool,
+        shortcut_proof: Option<ShortcutProof>,
     ) {
-        if shortcut_not_dispatched
+        if shortcut_proof.is_some()
             || permit.settled.load(Ordering::Relaxed) && permit.deadline > Instant::now()
         {
             let mut pending = self.0.lock().unwrap();
@@ -322,12 +328,12 @@ impl ManualControl {
                 pending.completed.push_back(Completed {
                     device,
                     request,
-                    deadline: if shortcut_not_dispatched {
+                    deadline: if shortcut_proof.is_some() {
                         Instant::now() + Duration::from_secs(150)
                     } else {
                         permit.deadline
                     },
-                    shortcut_not_dispatched,
+                    shortcut_proof,
                 });
             }
             self.1.notify_waiters();
@@ -439,12 +445,14 @@ pub(super) async fn completed(State(app): State<App>, Path(device): Path<Uuid>) 
             .completed
             .iter()
             .find(|item| item.device == device && item.deadline > Instant::now())
-            .map_or(Value::Null, |item| {
-                if item.shortcut_not_dispatched {
+            .map_or(Value::Null, |item| match item.shortcut_proof {
+                Some(ShortcutProof::NotDispatched) => {
                     json!({"request":item.request,"shortcutNotDispatched":true})
-                } else {
-                    json!({"request":item.request})
                 }
+                Some(ShortcutProof::StopVerified) => {
+                    json!({"request":item.request,"shortcutStopVerified":true})
+                }
+                None => json!({"request":item.request}),
             }),
     ))
 }

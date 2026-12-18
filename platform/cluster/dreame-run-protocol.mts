@@ -12,7 +12,7 @@ import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
   operation: 'read' | 'prepare' | 'prepare_regular_rooms' | 'prepare_regular_plan' | 'prepare_hold' | 'prepare_shortcut_hold' | 'shortcut_capability' | 'confirm_hold' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
-    'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'expire_shortcut_hold' | 'shortcut_not_dispatched' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
+    'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'expire_shortcut_hold' | 'shortcut_not_dispatched' | 'shortcut_stop_verified' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
   executor?: string;
   event?: string;
   generation?: string;
@@ -166,7 +166,7 @@ export function decodeLedger(input: unknown) {
     cleanupPermit, cleanupUntil, controlPaused, boundarySuccessor, backupStopVerified,
     controlIntentProtocol, controlIntent: intent, stageIntentProtocol, stageIntentDigest, stageIntentAt, stageIntent,
     stageObservationProtocol, stageWitness, stopUnconfirmed,
-    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, nativeHoldControl, shortcutRequest, shortcutAdmitted, shortcutHeld, ...legacy } = jsonObject(input);
+    stationProgressProtocol, stationCleaningEnd, stationVerified, mapHoldProtocol, mapHold, mapHeld, nativeHoldControl, shortcutRequest, shortcutAdmitted, shortcutHeld, shortcutStopped, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
@@ -184,7 +184,7 @@ export function decodeLedger(input: unknown) {
   };
   if (shortcutRequest !== undefined && (!isUuid(shortcutRequest) || mapHold !== true))
     throw new Error('Invalid shortcut run');
-  const shortcut = isUuid(shortcutRequest) ? { request: shortcutRequest, admitted: time(shortcutAdmitted), held: time(shortcutHeld) } : null;
+  const shortcut = isUuid(shortcutRequest) ? { request: shortcutRequest, admitted: time(shortcutAdmitted), held: time(shortcutHeld), ...(shortcutStopped != null ? { stopped: time(shortcutStopped) } : {}) } : null;
   const controlIntent = intent == null ? null : jsonObject(intent);
   if (controlIntent && (!Number.isSafeInteger(controlIntent.revision) || Number(controlIntent.revision) < 1 ||
       !['pause', 'resume'].includes(String(controlIntent.action)) ||

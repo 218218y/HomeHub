@@ -50,6 +50,8 @@ pub(crate) struct ShortcutHold {
     request: Uuid,
     pub(super) held: Option<u64>,
     pub(super) admitted: Option<u64>,
+    #[serde(default)]
+    pub(super) stopped: Option<u64>,
     stages: usize,
 }
 
@@ -464,6 +466,7 @@ mod tests {
             request: Uuid::new_v4(),
             held: Some(1_700_000_000_000),
             admitted: Some(1_700_000_100_000),
+            stopped: None,
             stages: 2,
         }
     }

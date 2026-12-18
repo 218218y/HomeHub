@@ -700,7 +700,7 @@ pub(crate) async fn cleanup_coordinated(
                     // admission. An unadmitted start cannot have been sent by
                     // HomeHub; the fresh idle and exact map checks below still
                     // apply before the restriction is removed.
-                    && (guard.admitted.is_none()
+                    && (guard.admitted.is_none() || guard.stopped.is_some()
                         || (Activity::of(&live.snapshot) == Activity::Quiet
                             && app.release_watch.lock().unwrap().allows(
                                 run,

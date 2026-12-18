@@ -28,9 +28,10 @@ export class ManualAdmission {
       try {
         const completed = await context.bridge.completedManual?.();
         if (completed != null && !this.#closed()) {
-          const { request, shortcutNotDispatched } = jsonObject(completed);
+          const { request, shortcutNotDispatched, shortcutStopVerified } = jsonObject(completed);
           if (isUuid(request)) {
             if (shortcutNotDispatched === true) await context.api.dreameHistoryRun(device, { operation: 'shortcut_not_dispatched', permit: request });
+            if (shortcutStopVerified === true) await context.api.dreameHistoryRun(device, { operation: 'shortcut_stop_verified', permit: request });
             await context.api.dreameFinishManualControl(device, request);
             await context.bridge.acknowledgeManual(request);
           }

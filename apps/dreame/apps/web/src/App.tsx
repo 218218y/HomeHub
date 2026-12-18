@@ -633,7 +633,7 @@ export function App() {
   const independentStatus: TextKey | undefined = !independent || jobAction ? undefined :
     scope === 'rooms' && !rooms.length ? 'independentSelectRooms' :
     scope === 'zone' && !zones.length ? 'independentSelectZone' :
-    directPassCommand ? 'independentDirect' : coordinatedCommand ? 'coordinatedStart' : useCoordination ? undefined :
+    directPassCommand ? 'independentDirect' : coordinatedCommand ? 'coordinatedStart' : useCoordination && mapHold ? 'independentHeldArea' : useCoordination ? undefined :
     demo ? 'independentDemo' : 'independentNeedsCoordination';
   const coordinationNotice = useCoordination && !jobAction && !sharedRun &&
     (!coordinationFresh ? 'coordinatedStatusStale' :
@@ -855,7 +855,7 @@ export function App() {
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
                     canStart={inactive && !disabled && !mapHold} canStartHeld={inactive && !disabled && heldNative}
                     snapshot={snapshot} coordinationFresh={coordinationFresh}
-                    canStop={canStop && !stopping && !mapHold} run={(data, held) => command(data, false, held)} t={t}/>}
+                    canStop={canStop && !stopping && (!mapHold || heldNativeStop)} run={(data, held) => command(data, false, held)} t={t}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">
@@ -874,14 +874,14 @@ export function App() {
                           scope === 'rooms' ? passes ? 'passesOverrideHint' : 'roomDefaultHint' : 'passes')}</p>
                         <button type="button" className="secondary-button passes-button"
                           aria-label={`${t('passes')} · ${passes ? '×' + passes : t('roomDefault')}`}
-                          title={t(passes ? 'passesOverrideHint' : 'roomDefaultHint')} disabled={independent || settingsDisabled}
+                          title={t(passes ? 'passesOverrideHint' : 'roomDefaultHint')} disabled={independent || cleaningLevelsDisabled}
                           onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
                           {passes ? <Repeat2 size={16} aria-hidden="true"/> : <LayoutGrid size={16} aria-hidden="true"/>}
                           {passes > 0 && <b aria-hidden="true" dir="ltr">×{passes}</b>}
                         </button>
                       </div>}
                       {separatePassesAvailable && <button type="button" className="secondary-button independent-toggle" aria-expanded={independent}
-                        disabled={settingsDisabled || !inactive} onClick={toggleSeparatePasses}>
+                        disabled={cleaningLevelsDisabled || !inactive} onClick={toggleSeparatePasses}>
                         <Repeat2 size={16} aria-hidden="true"/>{t(independent ? 'independentExit' : 'independentTitle')}
                       </button>}
                       {independent && <IndependentPasses sweep={sweepPasses} mop={mopPasses} setSweep={setSweepPasses} setMop={setMopPasses}

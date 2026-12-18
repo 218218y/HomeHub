@@ -689,6 +689,21 @@ test('a never-delivered held shortcut reports the exact admission before releasi
   assert.deepEqual(calls, [{ operation: 'shortcut_not_dispatched', permit: native.request }, native.request]);
 });
 
+test('a controller reports the verified native stop before releasing the exact permit', async t => {
+  const { makeNode } = await scenario(t);
+  const controller = await makeNode('controller');
+  const { api, bridge } = controller.context;
+  const request = randomUUID();
+  const calls = [];
+  let completed = { request, shortcutStopVerified: true };
+  bridge.completedManual = async () => completed;
+  bridge.acknowledgeManual = async id => { assert.equal(id,request); completed = null; };
+  api.dreameHistoryRun = async (_, transition) => { if (transition.operation === 'shortcut_stop_verified') calls.push(transition); return null; };
+  api.dreameFinishManualControl = async (_, id) => { calls.push(id); return true; };
+  await ticks(controller, 2);
+  assert.deepEqual(calls, [{ operation: 'shortcut_stop_verified', permit: request }, request]);
+});
+
 test('the read-only check distinguishes a ready executor from one that can manage a map hold', async t => {
   const { makeNode } = await scenario(t);
   const controller = await makeNode('controller');
