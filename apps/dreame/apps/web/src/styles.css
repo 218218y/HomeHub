@@ -294,7 +294,8 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .compact-controls { display: flex; flex-direction: column; }
 .compact-controls > .icon-button { margin: 13px 14px; color: var(--green); }
 .compact-controls .secondary-row { grid-auto-flow: row; }
-.control-body { padding: 13px 14px 10px; display: grid; gap: 15px; align-content: start; }
+/* Every row keeps the height of its content; a full column scrolls instead of squashing a card. */
+.control-body { padding: 13px 14px 10px; display: grid; grid-auto-rows: max-content; gap: 15px; align-content: start; }
 .control-group h3, .route-group h3 { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
 .segments { display: flex; gap: 3px; background: var(--surface-raised); border: 1px solid var(--line); padding: 3px; border-radius: 9px; }
 .segments button { flex: 1; min-width: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--control-text);
@@ -1060,8 +1061,8 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .zone-new { border-style: dashed; }
 
 /* Cleaning shortcuts: a full-width section that opens in place. */
-.shortcuts-card { gap: 0; padding: 0; overflow: hidden; }
-.shortcuts-toggle { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 46px; padding: 8px 12px; border: 0; background: transparent; font-weight: 700; font-size: 13px; text-align: start; }
+.shortcuts-card { gap: 0; padding: 0; }
+.shortcuts-toggle { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 46px; padding: 8px 12px; border: 0; border-radius: inherit; background: transparent; font-weight: 700; font-size: 13px; text-align: start; }
 .shortcuts-toggle:hover { background: var(--green-tint); }
 .shortcuts-toggle > svg:first-child { color: var(--green); }
 .shortcuts-toggle span { flex: 1; }
