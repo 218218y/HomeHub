@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { MapPinOff, Plus, PencilLine, Trash2, ShieldCheck, ShieldOff } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown, MapPinOff, Plus, PencilLine, Trash2, ShieldCheck, ShieldOff } from 'lucide-react';
 import type { Bounds, Command, MapData, Receipt, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
 import { decodeExclusionRun, decodeLivingKitchenPreview, decodeSavedLivingKitchen } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
@@ -7,6 +7,7 @@ import { ApiError, read } from './api';
 import { MapView } from './MapView';
 import { Modal } from './Modal';
 import { usableZones, zoneCovered } from './nativeShortcutZone';
+import { useZonePreference } from './useZonePreference';
 
 type RunState = ReturnType<typeof decodeExclusionRun>;
 const runLabels: Record<RunState['phase'], TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
@@ -31,6 +32,9 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<TextKey>();
   const [notice, setNotice] = useState<TextKey>();
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [preference, changePreference] = useZonePreference(device);
+  const optionsId = useId();
   const inFlight = useRef(false);
   const generation = useRef(0);
   const coordinated = snapshot.coordinationArmed === true;
@@ -126,36 +130,66 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       setProblem('zoneEditConflict');
     }
   }, [saved, selectedArea, chooseArea]);
-  return <section className="control-group plan-card" aria-label={t('zoneTitle')}>
-    <div className="plan-card-heading"><MapPinOff size={21} aria-hidden="true"/><h3>{t('zoneTitle')}</h3>
-      <button type="button" className="icon-button" aria-label={t('zoneNew')} disabled={locked} onClick={() => choose()}><Plus size={19}/></button></div>
-    {sharedHold && <><p role="status" className="plan-run-status">{t(snapshot.coordinationUnknown ? 'coordinatedStatusStale' : snapshot.shortcutReview ? 'shortcutReview' : status)}</p>
-      <button type="button" className="secondary-button" disabled={!canStop || busy || sharedHold === 'removing'} onClick={() => void run({kind:snapshot.sharedRun!.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: snapshot.sharedRun!.id})}><ShieldOff size={16}/>{t('planManualRemove')}</button>
-      {snapshot.shortcutReview && verifyShortcutStop && <button type="button" className="secondary-button" disabled={!canStop || busy}
-        onClick={() => verifyShortcutStop(snapshot.sharedRun!.id)}>{t('verifyShortcutStop')}</button>}</>}
+  // The zone the row acts on. A held zone is always the one shown, and a chosen zone
+  // that no longer exists is never replaced without the person choosing.
+  const current = saved?.find(owner) ?? (preference.plan === undefined ? usable[0] ?? saved?.[0]
+    : saved?.find(entry => entry.id === preference.plan));
+  const ownsCurrent = !!current && owner(current);
+  const applied = !!sharedHold || ownsCurrent && !coordinated;
+  const coveredCurrent = !!current && zoneCovered(current, map);
+  const toggleDisabled = sharedHold ? !canStop || busy || sharedHold === 'removing'
+    : applied ? busy || !canStop
+    : locked || !!current && (!runState || !canStart || active || held || coveredCurrent || !usable.includes(current) || coordinated && !canHold);
+  function toggle() {
+    if (sharedHold) void run({ kind: snapshot.sharedRun!.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: snapshot.sharedRun!.id });
+    else if (current && applied) void perform(current, 'remove');
+    else if (current) void perform(current, 'apply');
+    else if (saved?.length) setOptionsOpen(true);
+    else choose();
+  }
+  return <section className="control-group plan-card zone-card" aria-label={t('zoneTitle')}>
+    <div className="zone-row">
+      <button type="button" className="secondary-button zone-toggle" data-active={applied || undefined} disabled={toggleDisabled} onClick={toggle}>
+        {applied ? <ShieldOff size={17} aria-hidden="true"/> : <ShieldCheck size={17} aria-hidden="true"/>}
+        <span>{t(applied ? 'planManualRemove' : 'planManualApply')}</span>
+      </button>
+      <button type="button" className="secondary-button zone-more" aria-expanded={optionsOpen} aria-controls={optionsId}
+        aria-label={current ? `${t('zoneOptions')}: ${current.name}` : t('zoneOptions')} onClick={() => setOptionsOpen(value => !value)}>
+        <MapPinOff size={16} aria-hidden="true"/><bdi>{current?.name ?? t('zoneChooseOne')}</bdi><ChevronDown size={15} aria-hidden="true"/>
+      </button>
+    </div>
+    {sharedHold && <p role="status" className="plan-run-status">{t(snapshot.coordinationUnknown ? 'coordinatedStatusStale' : snapshot.shortcutReview ? 'shortcutReview' : status)}</p>}
+    {sharedHold && snapshot.shortcutReview && verifyShortcutStop && <button type="button" className="secondary-button" disabled={!canStop || busy}
+      onClick={() => verifyShortcutStop(snapshot.sharedRun!.id)}>{t('verifyShortcutStop')}</button>}
     {!sharedHold && runState && runState.phase !== 'idle' && <p className="plan-run-status" role="status">{t(held && runState.restriction !== 'active' ? 'planHeldUnverified' : runLabels[runState.phase])}</p>}
     {!sharedHold && localActive && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
-    {saved?.length ? <div className="plan-quick-list">{saved.map(entry => {
-      const covered = zoneCovered(entry, map);
-      const owns = owner(entry);
-      const restriction = owns ? runState?.restriction === 'active' ? 'planRestrictionOn' : 'planRestrictionUnknown'
-        : covered && sharedHold === 'held' ? 'planRestrictionOn' : covered && !sharedHold ? 'planRestrictionPermanent' : 'planRestrictionOff';
-      const editDisabled = locked || owns || Boolean(sharedHold);
-      return <article key={entry.id} className="plan-shortcut-tile">
-        <div className="plan-tile-title"><strong dir="auto">{entry.name}</strong>
-          <button type="button" className="icon-button" disabled={editDisabled} aria-label={`${t('zoneEdit')} ${entry.name}`} onClick={() => choose(entry)}><PencilLine size={16}/></button>
-          <button type="button" className="icon-button" disabled={editDisabled} aria-label={`${t('zoneDelete')} ${entry.name}`} onClick={() => { if (window.confirm(`${t('zoneDelete')} ${entry.name}?`)) void changeDefinition({action:'remove', id:entry.id, expected:entry}); }}><Trash2 size={15}/></button></div>
-        <div className="plan-restriction-state" data-state={owns || covered && sharedHold === 'held' ? 'active' : 'inactive'} role="status"><MapPinOff size={16}/>{t(restriction)}</div>
-        {owns && !coordinated ? <button type="button" className="secondary-button" disabled={busy || !canStop} onClick={() => void perform(entry, 'remove')}><ShieldOff size={16}/>{t('planManualRemove')}</button>
-          : <button type="button" className="secondary-button" disabled={locked || !runState || !canStart || active || held || covered || !usable.includes(entry) || coordinated && !canHold} onClick={() => void perform(entry, 'apply')}><ShieldCheck size={16}/>{t('planManualApply')}</button>}
-        {!usable.includes(entry) && <small>{t('zoneInvalidGeometry')}</small>}
-        {(canChooseArea || selectedArea?.id === entry.id) && <button type="button" className="secondary-button"
-          aria-pressed={selectedArea?.id === entry.id} disabled={selectedArea?.id !== entry.id && (locked || !canChooseArea || !usable.includes(entry))}
-          onClick={() => chooseArea(selectedArea?.id === entry.id ? undefined : entry)}><ShieldCheck size={16}/>{t('zoneIncludeInPlan')}</button>}
-      </article>;
-    })}</div> : saved && <p className="info-copy">{t('zoneInstructions')}</p>}
+    {coveredCurrent && !applied && <p className="info-copy">{t('planRestrictionPermanent')}</p>}
+    {current && !usable.includes(current) && <p className="info-copy">{t('zoneInvalidGeometry')}</p>}
     {coordinated && !canHold && !active && <p className="info-copy">{t('mapHoldUnavailable')}</p>}
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
+    {selectedArea && !optionsOpen && <p className="info-copy" role="status">{t('zoneIncludeInPlan')}: <bdi>{selectedArea.name}</bdi></p>}
+    {optionsOpen && <div id={optionsId} className="zone-options">
+      {saved?.length ? <ul className="plan-quick-list">{saved.map(entry => {
+        const covered = zoneCovered(entry, map);
+        const owns = owner(entry);
+        const restriction = owns ? runState?.restriction === 'active' ? 'planRestrictionOn' : 'planRestrictionUnknown'
+          : covered && sharedHold === 'held' ? 'planRestrictionOn' : covered && !sharedHold ? 'planRestrictionPermanent' : 'planRestrictionOff';
+        const editDisabled = locked || owns || Boolean(sharedHold);
+        return <li key={entry.id} className="plan-shortcut-tile">
+          <div className="plan-tile-title">
+            <label className="zone-choice"><input type="radio" name={optionsId} checked={current?.id === entry.id}
+              disabled={applied || held} onChange={() => changePreference({ ...preference, plan: entry.id })}/><strong dir="auto">{entry.name}</strong></label>
+            <button type="button" className="icon-button" disabled={editDisabled} aria-label={`${t('zoneEdit')} ${entry.name}`} onClick={() => choose(entry)}><PencilLine size={16}/></button>
+            <button type="button" className="icon-button" disabled={editDisabled} aria-label={`${t('zoneDelete')} ${entry.name}`} onClick={() => { if (window.confirm(`${t('zoneDelete')} ${entry.name}?`)) void changeDefinition({action:'remove', id:entry.id, expected:entry}); }}><Trash2 size={15}/></button>
+          </div>
+          <div className="plan-restriction-state" data-state={owns || covered && sharedHold === 'held' ? 'active' : 'inactive'} role="status"><MapPinOff size={16}/>{t(restriction)}</div>
+          {(canChooseArea || selectedArea?.id === entry.id) && <button type="button" className="secondary-button"
+            aria-pressed={selectedArea?.id === entry.id} disabled={selectedArea?.id !== entry.id && (locked || !canChooseArea || !usable.includes(entry))}
+            onClick={() => chooseArea(selectedArea?.id === entry.id ? undefined : entry)}><ShieldCheck size={16}/>{t('zoneIncludeInPlan')}</button>}
+        </li>;
+      })}</ul> : saved && <p className="info-copy">{t('zoneInstructions')}</p>}
+      <button type="button" className="secondary-button zone-new" disabled={locked} onClick={() => choose()}><Plus size={17}/>{t('zoneNew')}</button>
+    </div>}
     {!open && problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
     {!open && notice && <p role="status">{t(notice)}</p>}
     {open && <Modal title={t('zoneTitle')} closeLabel={t('close')} close={() => { if (!busy) setOpen(false); }} className="plan-calibration">

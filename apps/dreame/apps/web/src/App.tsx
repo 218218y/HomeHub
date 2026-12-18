@@ -7,7 +7,7 @@ import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3, Droplet,
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
-  Sparkles, Square, Waves, Wind, X,
+  ShieldCheck, Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
 import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt, ReceiptRecord,
   SavedLivingKitchen, StationAction } from '../../../packages/api-contracts';
@@ -854,8 +854,9 @@ export function App() {
                         map={map} rooms={rooms} passes={passes} demo={demo} disabled={independent || mapIsStale || readOnlyAccount}
                         load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>
                     </div>}
-                  {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card" aria-label={t('zoneTitle')}>
-                    <h3>{t('zoneTitle')}</h3>
+                  {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card zone-card" aria-label={t('zoneTitle')}>
+                    <div className="zone-row"><button type="button" className="secondary-button zone-toggle" disabled>
+                      <ShieldCheck size={17} aria-hidden="true"/><span>{t('planManualApply')}</span></button></div>
                     <p className="info-copy">{t('planActiveMap')}</p>
                   </section>}
                   {!demo && deviceId && onActiveMap && map && csrf &&
