@@ -4,6 +4,8 @@ export const en: Record<keyof typeof he, string> = {
   independentDirect: "This selection uses one existing native cleaning command. Use Start cleaning.",
   independentSelectZone: 'Draw a zone on the map.',
   independentNeedsCoordination: 'Different vacuum and mop pass counts run through local coordination, which is not active on this PC.',
+  independentSweepShort: "Vacuum",
+  independentMopShort: "Mop",
   independentCountHint: 'Click to switch between ×1, ×2 and ×3',
   coordinatedCustomizedOn: 'Turn off “Room-specific cleaning” in the robot settings to run separate passes.',
   independentExpand: "Expand the controls to review the independent pass plan.",

@@ -125,6 +125,8 @@ function historyContext() {
   return { ...connection, access, bridge: dreameRunEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken,
     group.active.generation, access.localDevice, access.scope.floor) };
 }
+// Actions after which an installed version may no longer be selected.
+const versionActions = new Set(['update', 'rollback', 'migrate', 'repair', 'restore']);
 /**
  * @template T
  * @param {readonly ComponentId[]} targets
@@ -137,7 +139,7 @@ function runMaintenance(targets, action, task) {
       if (await transactions.check(id)) throw rejected('Version transaction recovery is required for this component.');
     }
     return task();
-  });
+  }).finally(() => { if (versionActions.has(action)) requestCleanup(); });
 }
 const lifecycle = createLifecycle({ registry, runMaintenance, start, stop, transactions, healthState,
   isRunning: id => Boolean(alive(groups.get(id)?.app)) });
@@ -461,14 +463,23 @@ async function selectedVersions(id) {
   return current && new Set([current.active.buildId, ...(current.previous ? [current.previous.buildId] : [])]);
 }
 
+// Replaced versions are removed when this Platform starts and after a change of the
+// installed versions. Only what an open program kept in place is tried again later.
 let cleanupRunning = false;
+let cleanupDue = true;
 // Let an update that restarted this supervisor finish and close its windows first.
 let nextCleanup = Date.now() + 20000;
+function requestCleanup() {
+  cleanupDue = true;
+  nextCleanup = Math.max(nextCleanup, Date.now() + 20000);
+}
 async function scheduleCleanup() {
-  if (cleanupRunning || nextCleanup > Date.now() || coordinator.closing || coordinator.hasMaintenance) return;
+  if (!cleanupDue || cleanupRunning || nextCleanup > Date.now() || coordinator.closing || coordinator.hasMaintenance) return;
   cleanupRunning = true;
+  cleanupDue = false;
+  let pending = 0;
   try {
-    const { removed } = await cleanInstallation({
+    const { removed, pending: kept } = await cleanInstallation({
       install, components: ids, closing: () => coordinator.closing,
       async platformSelection() {
         const active = (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim();
@@ -492,11 +503,16 @@ async function scheduleCleanup() {
         return versions && new Set(await Promise.all([...versions].map(build => sha256(join(codeDir('camera', build), registry.go2rtc.entry)))));
       },
     });
+    pending = kept;
     if (removed) await event('system', 'install-cleanup', 'completed').catch(() => {});
+  } catch {
+    pending = 1;
   } finally {
     cleanupRunning = false;
-    // Another pass retries what was in use and removes what later component updates replaced.
-    nextCleanup = Date.now() + 300000;
+    if (pending) {
+      cleanupDue = true;
+      nextCleanup = Math.max(nextCleanup, Date.now() + 300000);
+    }
   }
 }
 
