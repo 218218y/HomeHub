@@ -2,6 +2,8 @@ export const he = {
   independentDirect: "הבחירה נתמכת בפקודת ניקוי רגילה אחת של השואב. השתמשו בכפתור התחל ניקיון.",
   independentSelectZone: 'סמנו אזור במפה.',
   independentNeedsCoordination: 'מספר סבבים שונה לשאיבה ולשטיפה מופעל דרך התיאום המקומי, והתיאום אינו פעיל במחשב הזה.',
+  independentSweepShort: "שאיבה",
+  independentMopShort: "שטיפה",
   independentCountHint: 'לחיצה מחליפה בין ×1, ×2 ו־×3',
   coordinatedCustomizedOn: 'כדי להריץ סבבים נפרדים כבו את ״ניקיון מותאם לחדרים״ בהגדרות השואב.',
   independentExpand: "פתחו את לוח הבקרה כדי לבדוק את תוכנית הסבבים הנפרדת.",

@@ -13,11 +13,11 @@ export function IndependentPasses({ sweep, mop, setSweep, setMop, editable, stat
 }) {
   return <div className="independent-passes">
     <div className="independent-counts">
-      {([{ label: 'planSweepPasses', value: sweep, change: setSweep, Icon: Wind },
-        { label: 'planMopPasses', value: mop, change: setMop, Icon: Droplet }] as const).map(({ label, value, change, Icon }) =>
+      {([{ label: 'planSweepPasses', short: 'independentSweepShort', value: sweep, change: setSweep, Icon: Wind },
+        { label: 'planMopPasses', short: 'independentMopShort', value: mop, change: setMop, Icon: Droplet }] as const).map(({ label, short, value, change, Icon }) =>
         <button type="button" key={label} className="secondary-button passes-button independent-count" disabled={!editable}
           aria-label={`${t(label)} · ×${value}`} title={t('independentCountHint')} onClick={() => change(next(value))}>
-          <Icon size={16} aria-hidden="true"/><span aria-hidden="true">{t(label)}</span><b aria-hidden="true" dir="ltr">×{value}</b>
+          <Icon size={16} aria-hidden="true"/><span aria-hidden="true">{t(short)}</span><b aria-hidden="true" dir="ltr">×{value}</b>
         </button>)}
     </div>
     {status && <p className="info-copy" role="status">{t(status)}</p>}
