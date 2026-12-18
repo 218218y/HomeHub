@@ -55,6 +55,21 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
       throw new Error(error.message + detail, { cause: error });
     }
   };
+  // wait-exit ends when the supervisor closes its pipe. Its host, HomeHub-Job.exe,
+  // runs from the same Platform folder and exits a moment later, and Windows
+  // refuses to rename the folder until then. Setup waits for the host the same way.
+  const programsExited = async directory => {
+    const deadline = Date.now() + 20000;
+    for (;;) {
+      const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        '$folder = $env:HOMEHUB_TEST_FOLDER.TrimEnd([char]92) + [char]92; ' +
+        '@(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) }).Count'],
+      { ...options, env: { ...env, HOMEHUB_TEST_FOLDER: directory } });
+      if (stdout.trim() === '0') return;
+      assert.ok(Date.now() < deadline, 'A program from ' + directory + ' is still running');
+      await delay(250);
+    }
+  };
   installed = true;
   await operate('--quiet', '--components=');
   await run(join(install, 'HomeHub.exe'), ['--check'], options);
@@ -114,6 +129,7 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
   await run(join(install, 'HomeHub.exe'), ['--check'], options);
   await cli('shutdown');
   await cli('wait-exit');
+  await programsExited(runtime);
   await fs.rename(runtime, runtime + '.replace-old');
   await fs.cp(runtime + '.replace-old', runtime + '.replace-new', { recursive: true });
   await run(join(install, 'HomeHub.exe'), ['--check'], options);

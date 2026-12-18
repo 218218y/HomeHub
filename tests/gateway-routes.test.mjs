@@ -61,7 +61,7 @@ const routes = {
       'GET ' + internal + 'run-stage/{device}/{id}', 'POST ' + internal + 'run-stage/{device}/{id}',
       ...['run-commit', 'run-control', 'run-classify', 'run-cleanup', 'run-reconcile-closed', 'run-observe-stage', 'run-backup-stop']
         .map(name => 'POST ' + internal + name + '/{device}/{id}'),
-      'GET ' + internal + 'run-readiness/{device}/{id}', 'GET ' + internal + 'run-manual/{device}',
+      'GET ' + internal + 'run-readiness/{device}/{id}', 'GET ' + internal + 'run-refusal/{device}', 'GET ' + internal + 'run-manual/{device}',
       'POST ' + internal + 'run-manual/{device}', 'GET ' + internal + 'run-manual-wait/{device}',
       'GET ' + internal + 'run-manual-completion/{device}', 'POST ' + internal + 'run-manual-completion/{device}',
       'GET ' + internal + 'run-proof/{device}/{id}/{proof}', 'GET ' + internal + 'run-identity/{device}/{id}',
