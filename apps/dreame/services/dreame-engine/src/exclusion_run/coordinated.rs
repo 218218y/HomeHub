@@ -352,6 +352,7 @@ pub(crate) async fn remote_control(
     let status = request_shortcut_control(
         &app,
         crate::command_api::CommandRequest {
+            expected_hold: None,
             id: input.request,
             device_id: device,
             issued_at,

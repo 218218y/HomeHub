@@ -155,6 +155,8 @@ export const en: Record<keyof typeof he, string> = {
   mapHoldHeld: 'The temporary no-go is active. You can remove it from any approved computer.',
   mapHoldNative: 'The temporary no-go is active. You can clean around it and stop cleaning while it remains in place.',
   stopNativeCleaning: 'Stop cleaning',
+  verifyShortcutStop: 'Verify Stop and restore map',
+  verifyShortcutStopConfirm: 'Stop the current Dreame shortcut and restore the temporary area once the robot and map have been verified?',
   mapHoldConflict: 'This action is unavailable under the temporary no-go. Check the map or request removal.',
   planRename: 'Rename shortcut',
   planReloadName: 'Load latest name',

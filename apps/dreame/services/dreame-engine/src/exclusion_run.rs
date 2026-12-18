@@ -599,6 +599,10 @@ impl HoldAuthority {
         self.release && self.native.is_some()
     }
 
+    pub(super) fn targets_guarded_shortcut(&self, run: Uuid) -> bool {
+        self.guarded_shortcut() && self.snapshot.link.run == run
+    }
+
     pub(super) fn consent(
         &self,
         run: Option<Uuid>,

@@ -11,11 +11,12 @@ import { usableZones, zoneCovered } from './nativeShortcutZone';
 type RunState = ReturnType<typeof decodeExclusionRun>;
 const runLabels: Record<RunState['phase'], TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
-export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canChooseArea, selectedArea, chooseArea, run, cancel }: {
+export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canChooseArea, selectedArea, chooseArea, verifyShortcutStop, run, cancel }: {
   device: string; map: MapData; csrf: string; t: (key: TextKey) => string;
   open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; readOnly?: boolean; snapshot: Snapshot;
   canStart: boolean; canStop: boolean; canHold: boolean; run: (command: Command) => Promise<Receipt | undefined>; cancel: () => Promise<unknown>;
   canChooseArea: boolean; selectedArea?: SavedLivingKitchen; chooseArea: (entry?: SavedLivingKitchen) => void;
+  verifyShortcutStop?: (run: string) => void;
 }) {
   const base = `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(map.id)}`;
   const endpoint = `${base}/exclusion-plans`;
@@ -129,7 +130,9 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     <div className="plan-card-heading"><MapPinOff size={21} aria-hidden="true"/><h3>{t('zoneTitle')}</h3>
       <button type="button" className="icon-button" aria-label={t('zoneNew')} disabled={locked} onClick={() => choose()}><Plus size={19}/></button></div>
     {sharedHold && <><p role="status" className="plan-run-status">{t(snapshot.coordinationUnknown ? 'coordinatedStatusStale' : snapshot.shortcutReview ? 'shortcutReview' : status)}</p>
-      <button type="button" className="secondary-button" disabled={!canStop || busy || sharedHold === 'removing'} onClick={() => void run({kind:snapshot.sharedRun!.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: snapshot.sharedRun!.id})}><ShieldOff size={16}/>{t('planManualRemove')}</button></>}
+      <button type="button" className="secondary-button" disabled={!canStop || busy || sharedHold === 'removing'} onClick={() => void run({kind:snapshot.sharedRun!.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: snapshot.sharedRun!.id})}><ShieldOff size={16}/>{t('planManualRemove')}</button>
+      {snapshot.shortcutReview && verifyShortcutStop && <button type="button" className="secondary-button" disabled={!canStop || busy}
+        onClick={() => verifyShortcutStop(snapshot.sharedRun!.id)}>{t('verifyShortcutStop')}</button>}</>}
     {!sharedHold && runState && runState.phase !== 'idle' && <p className="plan-run-status" role="status">{t(held && runState.restriction !== 'active' ? 'planHeldUnverified' : runLabels[runState.phase])}</p>}
     {!sharedHold && localActive && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {saved?.length ? <div className="plan-quick-list">{saved.map(entry => {

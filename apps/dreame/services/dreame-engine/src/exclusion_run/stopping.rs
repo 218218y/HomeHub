@@ -277,6 +277,7 @@ pub(crate) async fn stop_coordinated(
     let _ = crate::command_api::execute(
         &app,
         crate::command_api::CommandRequest {
+            expected_hold: None,
             id: Uuid::new_v5(
                 &run_id,
                 format!("homehub-coordinated-stop-v2-{stage}").as_bytes(),

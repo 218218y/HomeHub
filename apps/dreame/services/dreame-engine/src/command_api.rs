@@ -36,6 +36,8 @@ pub(super) struct CommandRequest {
     pub(super) issued_at: u64,
     #[serde(default)]
     pub(super) interrupt: bool,
+    #[serde(default)]
+    pub(super) expected_hold: Option<Uuid>,
     pub(super) command: commands::Request,
 }
 
@@ -83,6 +85,18 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     );
     let in_shortcut = app.shortcut_control.lock().unwrap().is_some();
     let coordinated = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
+    if let Some(run) = input.expected_hold
+        && (!coordinated
+            || input.interrupt
+            || !matches!(input.command, commands::Request::Stop)
+            || app.live.read().unwrap().snapshot["sharedRun"]["id"].as_str()
+                != Some(run.to_string().as_str()))
+    {
+        return Ok(Json(Receipt {
+            id: input.id,
+            status: commands::Outcome::RunChanged,
+        }));
+    }
     let (request_epoch, request_stop_generation) = {
         let live = app.live.read().unwrap();
         (live.epoch, *app.stop.borrow())
@@ -300,14 +314,18 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         if app.live.read().unwrap().selected_device() != Some(input.device_id) {
             return Err(StatusCode::CONFLICT.into());
         }
-        let action = (!input.interrupt)
+        // A recovery Stop targets one map hold. Never give a legacy control
+        // queue permission to stop whatever run happens to be active now.
+        let action = (!input.interrupt && input.expected_hold.is_none())
             .then_some(input.command.kind())
             .filter(|kind| matches!(*kind, "pause" | "resume" | "stop"));
-        let budget = command_budget(&input)?.min(Duration::from_secs(if action == Some("stop") {
-            8
-        } else {
-            5
-        }));
+        let budget = command_budget(&input)?.min(Duration::from_secs(
+            if action == Some("stop") || input.expected_hold.is_some() {
+                8
+            } else {
+                5
+            },
+        ));
         let command = if input.interrupt {
             "interrupt"
         } else {
@@ -340,6 +358,12 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         match decision {
             crate::manual_control::DecisionResult::Manual(permit) => Some(*permit),
             crate::manual_control::DecisionResult::Controlled(status) => {
+                if input.expected_hold.is_some() {
+                    return Ok(Json(Receipt {
+                        id: input.id,
+                        status: commands::Outcome::RunChanged,
+                    }));
+                }
                 if action == Some("stop") && matches!(status, commands::Outcome::Verified) {
                     let _ = tokio::time::timeout(
                         Duration::from_secs(3),
@@ -376,6 +400,20 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     );
     let held_stop = matches!(input.command, commands::Request::Stop);
     tokio::spawn(async move {
+        if let Some(run) = input.expected_hold
+            && !permit
+                .as_ref()
+                .and_then(|permit| permit.hold.as_ref())
+                .is_some_and(|hold| hold.targets_guarded_shortcut(run))
+        {
+            if let Some(permit) = permit.as_ref() {
+                guard.manual_control.finish(device, request, permit);
+            }
+            return Ok(Json(Receipt {
+                id: request,
+                status: commands::Outcome::RunChanged,
+            }));
+        }
         let result = execute_with_permit(
             &guard,
             input,
@@ -1181,6 +1219,7 @@ mod admission_tests {
         let device = Uuid::new_v4();
         let epoch = app.reset(json!({"device":{"id":device}, "connection":"online"}));
         let input = || CommandRequest {
+            expected_hold: None,
             id: Uuid::new_v4(),
             device_id: device,
             issued_at: timestamp(),

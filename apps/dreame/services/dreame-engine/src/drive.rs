@@ -1390,6 +1390,7 @@ mod tests {
         let restarted = Bridge::new("127.0.0.1:0".into(), PathBuf::new(), root.clone());
         restarted.live.write().unwrap().snapshot["device"] = json!({ "id": selected });
         let input = |command| CommandRequest {
+            expected_hold: None,
             id: Uuid::new_v4(),
             device_id: selected,
             issued_at: timestamp(),

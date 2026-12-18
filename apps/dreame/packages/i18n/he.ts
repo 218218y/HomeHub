@@ -153,6 +153,8 @@ export const he = {
   mapHoldHeld: 'האזור האסור הזמני פעיל. אפשר להסיר אותו מכל מחשב מאושר.',
   mapHoldNative: 'האזור הזמני פעיל. אפשר לנקות סביבו ולעצור את הניקוי בלי להסיר אותו.',
   stopNativeCleaning: 'עצירת ניקוי',
+  verifyShortcutStop: 'אימות עצירה ושחזור המפה',
+  verifyShortcutStopConfirm: 'לעצור את קיצור Dreame הנוכחי ולבקש שחזור של האזור הזמני לאחר שהשואב והמפה אומתו?',
   mapHoldConflict: 'לא ניתן לבצע את הפעולה תחת האזור הזמני. בדקו את המפה או בקשו להסיר את האזור.',
   planRename: 'שינוי שם קיצור',
   planReloadName: 'טעינת השם העדכני',

@@ -606,10 +606,12 @@ test('a verified map hold separates native Start and Stop from removal', async (
     return route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true } });
   });
   const sent: unknown[] = [];
+  const recoveryTargets: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
     const body = route.request().postDataJSON();
     sent.push(body.command);
+    if (body.expectedHold) recoveryTargets.push(body.expectedHold);
     return route.fulfill({ json: { id: body.id, status: body.command.mapOnly ? 'submitted' : 'accepted' } });
   });
   await page.goto('/');
@@ -632,6 +634,11 @@ test('a verified map hold separates native Start and Stop from removal', async (
   await expect.poll(() => sent[2]).toEqual({ kind: 'stop' });
   await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
   await expect.poll(() => sent[3]).toEqual({ kind: 'removeMapHold', run: 'shared-hold' });
+  await publish({ ...held, shortcutReview:true, sharedRun:{ ...held.sharedRun!, state:'cancel_review', mapHold:'removing' } });
+  page.once('dialog', dialog => void dialog.accept());
+  await page.getByRole('button', { name:'Verify Stop and restore map' }).click();
+  await expect.poll(() => recoveryTargets).toEqual(['shared-hold']);
+  expect(sent[4]).toEqual({ kind:'stop' });
 });
 
 test('a saved area can be included in normal independent passes without private cleaning settings', async ({ page }) => {

@@ -384,7 +384,7 @@ export function App() {
   function bindStop(data: Command): Command {
     return data.kind === 'stop' && sharedRun && !mapHold ? { kind: 'coordinatedStop', run: sharedRun.id } : data;
   }
-  async function command(request: Command, interrupt = false, held?: { request: string; refused: () => void }): Promise<Receipt | undefined> {
+  async function command(request: Command, interrupt = false, held?: { request: string; refused: () => void }, expectedHold?: string): Promise<Receipt | undefined> {
     const data = bindStop(request);
     const stop = data.kind === 'stop' || data.kind === 'coordinatedStop';
     const remove = data.kind === 'removeMapHold';
@@ -427,7 +427,7 @@ export function App() {
         ...data, plan: { ...data.plan, format: 3, id, name: 'Cleaning plan' },
       } : data;
       const receipt = await read(runtimePath('/commands', snapshot), decodeReceipt, 'POST', {
-        id, deviceId, issuedAt: Date.now(), command: outgoing, ...(interrupt ? { interrupt } : {}),
+        id, deviceId, issuedAt: Date.now(), command: outgoing, ...(interrupt ? { interrupt } : {}), ...(expectedHold ? { expectedHold } : {}),
       }, csrf);
       if (!isReceipt(receipt, id)) throw new Error('invalid command receipt');
       return show(receipt);
@@ -460,6 +460,11 @@ export function App() {
       flight[action] = false;
       if (!flight.pending && !flight.stopping) commandFlights.current.delete(view);
       refreshCommands(value => value + 1);
+    }
+  }
+  function verifyShortcutStop(run: string) {
+    if (snapshot.shortcutReview && sharedRun?.id === run && window.confirm(t('verifyShortcutStopConfirm'))) {
+      void command({ kind: 'stop' }, false, undefined, run);
     }
   }
   function openJournal() {
@@ -761,6 +766,8 @@ export function App() {
             mapHold === 'removing' ? 'mapHoldRemoving' : mapHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying')}</p>
           {mapHold !== 'removing' && <button type="button" className="secondary-button" disabled={stopPending || !canStop}
             onClick={() => void command({ kind: sharedRun.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: sharedRun.id })}>{t('planManualRemove')}</button>}
+          {snapshot.shortcutReview && heldNativeStop && <button type="button" className="secondary-button" disabled={stopPending}
+            onClick={() => verifyShortcutStop(sharedRun.id)}>{t('verifyShortcutStop')}</button>}
         </div>}
         {!sharedRun && snapshot.coordinationArmed && snapshot.coordinationUnknown &&
           <div className="map-warning" data-note="true"><span role="status">{t('coordinationUnknown')}</span>
@@ -856,6 +863,7 @@ export function App() {
                       open={showPlanCalibration} setOpen={setShowPlanCalibration}
                       snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
+                      verifyShortcutStop={heldNativeStop ? verifyShortcutStop : undefined}
                       canChooseArea={independent && armed && coordinationFresh && !mapHold && inactive && snapshot.regularAreaReady === true}
                       selectedArea={selectedArea} chooseArea={area => setAreaChoice(area ? {view, floor:mapId, area} : undefined)}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
