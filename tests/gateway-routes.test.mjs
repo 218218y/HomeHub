@@ -45,11 +45,12 @@ const routes = {
     view: ['GET /health', 'GET /api/v1/session', 'GET /api/v1/events', 'GET /api/v1/maps/{id}', 'GET /api/v1/maps/{id}/profiles',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(name => 'GET ' + dreameMap + name),
       'GET /api/v1/devices/{device}/native-shortcuts', 'GET /api/v1/devices/{device}/native-shortcuts/{id}',
+      'GET /api/v1/devices/{device}/shortcut-aliases',
       'GET /api/v1/history', 'GET /api/v1/history/{id}/map', 'GET /api/v1/schedules', 'GET /api/v1/obstacles',
       'GET /api/v1/obstacles/{id}/photo', 'GET /api/v1/drive', 'GET /api/v1/commands', 'GET /api/v1/commands/{id}'],
     control: ['POST /api/v1/device', 'POST /api/v1/drive', 'POST /api/v1/commands', 'POST /api/v1/commands/{id}',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(name => 'POST ' + dreameMap + name),
-      'POST /api/v1/devices/{device}/native-shortcuts'],
+      'POST /api/v1/devices/{device}/native-shortcuts', 'POST /api/v1/devices/{device}/shortcut-aliases'],
     // Account sign-in, diagnostics, voice packages and the coordination and
     // replication endpoints between this computer's own services.
     local: ['POST /api/v1/login', 'POST /api/v1/logout', 'POST /api/v1/schedules',

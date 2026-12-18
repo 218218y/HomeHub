@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, ShieldCheck, Trash2, Type, Wind } from 'lucide-react';
-import type { Bounds, Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
-import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeSavedLivingKitchen } from '../../../packages/api-contracts/decode';
+import { ChevronDown, Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, ShieldCheck, Tag, Trash2, Type, Wind } from 'lucide-react';
+import type { Bounds, Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt, SavedLivingKitchen, ShortcutAlias, Snapshot } from '../../../packages/api-contracts';
+import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeSavedLivingKitchen, decodeShortcutAliases } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
 import { localizedRoom } from './MapView';
@@ -11,7 +11,8 @@ import { shortcutDraft, type NativeDraft } from './nativeShortcutDraft';
 import { nativeShortcutCanStart, nativeShortcutObservationMatches, nativeShortcutStartCommand } from './nativeShortcutObservation';
 import { RouteIcon, SuctionIcon } from './CleaningChoiceIcons';
 import { ShortcutMapPreview } from './ShortcutMapPreview';
-import { readZonePreference, waitFor, writeZonePreference, zoneBounds, zoneCommand, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported, type ZonePreference, type ZoneStatus } from './nativeShortcutZone';
+import { shortcutZonePreference, waitFor, zoneBounds, zoneCommand, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported, type ZoneStatus } from './nativeShortcutZone';
+import { useZonePreference } from './useZonePreference';
 
 const NativeShortcutEditor = lazyComponent(async () => (await import('./NativeShortcutEditor')).NativeShortcutEditor);
 
@@ -21,7 +22,15 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   canStartHeld: boolean; snapshot: Snapshot; coordinationFresh: boolean;
   run: (command: Command, held?: { request: string; refused: () => void }) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  // The shortcut whose start is waiting for the person's approval.
+  const [confirming, setConfirming] = useState<number>();
+  const [aliases, setAliases] = useState<ShortcutAlias[]>();
+  const [aliasDraft, setAliasDraft] = useState<string>();
+  const [aliasBusy, setAliasBusy] = useState(false);
+  const [aliasFailed, setAliasFailed] = useState(false);
+  const panelId = useId();
   const [selection, setSelection] = useState<number>();
   const [catalogue, setCatalogue] = useState<NativeShortcutList>();
   const [selected, setSelected] = useState<NativeShortcutDetail>();
@@ -41,7 +50,10 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   const [plansFailed, setPlansFailed] = useState(false);
   // The one start flow that may be waiting for a hold; closed when this page goes away.
   const startFlight = useRef<AbortController | undefined>(undefined);
-  const [preference, setPreference] = useState<ZonePreference>(() => readZonePreference(device));
+  const [preference, changePreference] = useZonePreference(device);
+  // Robot and zone reads run only while something on the page shows them.
+  const visible = expanded || editorOpen || confirming !== undefined || starting;
+  const aliasEndpoint = `/devices/${encodeURIComponent(device)}/shortcut-aliases`;
   // What a flow that waits for the hold to appear must see: the newest props and reads.
   const latest = useRef<{ snapshot: Snapshot; coordinationFresh: boolean; canStartHeld: boolean; map?: MapData;
     run: typeof run; catalogue?: NativeShortcutList; details?: NativeShortcutDetail; loading: boolean; problem?: TextKey }>(
@@ -58,7 +70,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     // Plans of another map or an earlier read are never shown while a new read is under way.
     setPlans(undefined);
     setPlansFailed(false);
-    if (!open || !plansEndpoint) return;
+    if (!visible || !plansEndpoint) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A restarting engine refuses until it has selected the robot and loaded the map,
@@ -72,7 +84,21 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
       });
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [open, plansEndpoint, map?.revision]);
+  }, [visible, plansEndpoint, map?.revision]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => read(aliasEndpoint, decodeShortcutAliases, 'GET', undefined, undefined, controller.signal)
+      .then(value => { if (!controller.signal.aborted) setAliases(value); })
+      // An older engine has no nicknames; the page then shows the robot's names only.
+      .catch(error => {
+        if (!controller.signal.aborted && !(error instanceof ApiError && error.status === 404)) timer = setTimeout(load, 3000);
+      });
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [visible, aliasEndpoint]);
 
   const refresh = useCallback(async (id: number | undefined): Promise<boolean> => {
     activeRead.current?.abort();
@@ -108,7 +134,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   }, [endpoint]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!visible) return;
     const visibility = () => {
       if (document.hidden) {
         startFlight.current?.abort();
@@ -121,13 +147,19 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     };
     document.addEventListener('visibilitychange', visibility);
     return () => document.removeEventListener('visibilitychange', visibility);
-  }, [open, selection, refresh]);
+  }, [visible, selection, refresh]);
 
   const details = selected?.shortcut.id === selection ? selected : undefined;
   const mapMatches = Boolean(map?.revision && map.id === details?.mapId);
   latest.current = { snapshot, coordinationFresh, canStartHeld, run, map, catalogue, details, loading, problem };
-  const { status: zoneNow, zones, zone } = zoneStatus({ preference, plans, failed: plansFailed, map, supported: zoneSupported(snapshot, coordinationFresh) });
-  const changePreference = (next: ZonePreference) => { setPreference(next); writeZonePreference(device, next); };
+  const chosen = selection === undefined ? preference : shortcutZonePreference(preference, selection);
+  const { status: zoneNow, zones, zone } = zoneStatus({ preference: chosen, plans, failed: plansFailed, map, supported: zoneSupported(snapshot, coordinationFresh) });
+  const zoneOn = (id: number) => shortcutZonePreference(preference, id).enabled;
+  const toggleZone = (id: number) => changePreference({ ...preference, shortcuts: { ...preference.shortcuts, [id]: !zoneOn(id) } });
+  // A nickname belongs to the robot name it was given to: another name under the
+  // same number may be a different shortcut.
+  const aliasOf = (item: { id: number; name: string }) => aliases?.find(entry => entry.id === item.id && entry.name === item.name)?.alias;
+  const label = (item: { id: number; name: string }) => aliasOf(item) ?? item.name;
   const command = nativeShortcutStartCommand(catalogue, details, selection, map);
   const permitted = !!command && !loading && !problem && canStart && !starting && !writing && !draft;
   const nativeWork = catalogue?.shortcuts.some(item => item.activity === 'running') === true ||
@@ -138,7 +170,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     && !loading && !problem && canStart && !starting && !writing;
   const canRename = canWrite && mapMatches && !!details && details.shortcut.id >= 26 && details.shortcut.id <= 128;
   const canDelete = canRename && catalogue?.deleteSupported === true;
-  const exclusion = preference.enabled && zone && (zoneNow === 'ready' || zoneNow === 'covered') ? zoneBounds(zone) : undefined;
+  const exclusion = chosen.enabled && zone && (zoneNow === 'ready' || zoneNow === 'covered') ? zoneBounds(zone) : undefined;
   const canEdit = canRename && !!details?.tasks && details.tasks.length <= 6;
   const canCreate = canWrite && !!catalogue?.catalogueRevision && catalogue.shortcuts.length < 10;
   const draftStale = !!draft && !loading && !problem && (draft.kind === 'create'
@@ -149,6 +181,19 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     if (!map || !catalogue || !(kind === 'create' ? canCreate : kind === 'rename' ? canRename : canEdit)) return;
     setWriteNotice(undefined);
     setDraft(shortcutDraft(kind, map, catalogue, details));
+  }
+
+  async function saveAlias(id: number, name: string, alias: string | null): Promise<boolean> {
+    if (!csrf) return false;
+    setAliasBusy(true);
+    setAliasFailed(false);
+    try {
+      setAliases(await read(aliasEndpoint, decodeShortcutAliases, 'POST', { id, name, alias }, csrf));
+      return true;
+    } catch {
+      setAliasFailed(true);
+      return false;
+    } finally { setAliasBusy(false); }
   }
 
   function deleteShortcut() {
@@ -164,6 +209,9 @@ ${details.shortcut.name}`)) return;
     setWriting(true);
     setWriteNotice(undefined);
     let next = selection;
+    const named = edit.operation === 'rename' || edit.operation === 'delete'
+      ? catalogue?.shortcuts.find(item => item.id === edit.id) : undefined;
+    const nickname = named && aliasOf(named);
     try {
       const result = await read(endpoint, decodeNativeShortcutWrite, 'POST', edit, csrf);
       if (result.status === 'verified') {
@@ -172,6 +220,9 @@ ${details.shortcut.name}`)) return;
         setSelected(undefined);
         setDraft(undefined);
         setWriteNotice(result.deleted === true ? 'nativeDeleted' : 'nativeSaved');
+        // The nickname follows a rename made here and goes with a deleted shortcut.
+        if (nickname && edit.operation === 'rename') await saveAlias(edit.id, edit.name, nickname);
+        if (nickname && edit.operation === 'delete') await saveAlias(edit.id, named.name, null);
       } else {
         setDraft(undefined);
         setWriteNotice('nativeWritePending');
@@ -259,9 +310,9 @@ ${details.shortcut.name}`)) return;
     if (!request) return;
     // The zone was asked for (it is on by default) but cannot be applied now: the shortcut
     // starts on the map as it is only when the person says so for this start.
-    const askedButNotReady = action === 'start' && zoneNeedsDecision(zoneNow);
+    // A start is approved in the confirmation dialog, which states what happens to the zone.
     const underZone = action === 'start' && zoneNow === 'ready' ? zone : undefined;
-    if (!window.confirm(t(action === 'stop' ? 'nativeStopConfirm' : underZone ? 'nativeStartZoneConfirm' : askedButNotReady ? 'nativeZoneSkipConfirm' : 'nativeStartConfirm'))) return;
+    if (action === 'stop' && !window.confirm(t('nativeStopConfirm'))) return;
     activeStart.current = true;
     setStarting(true);
     setReceipt(action === 'start' ? 'nativeSending' : 'stopRequested');
@@ -286,23 +337,86 @@ ${details.shortcut.name}`)) return;
     if (selection === id || activeRead.current || activeWrite.current || activeStart.current || draft) return;
     setSelected(undefined);
     setSelection(id);
+    setAliasDraft(undefined);
     void refresh(id);
+  }
+
+  // Every start goes through this dialog, with a fresh read of what will run.
+  function ask(id: number) {
+    if (activeWrite.current || activeStart.current || draft) return;
+    if (selection !== id) {
+      setSelected(undefined);
+      setSelection(id);
+      setAliasDraft(undefined);
+    }
+    setReceipt(undefined);
+    setConfirming(id);
+    void refresh(id);
+  }
+
+  function confirmStart() {
+    setConfirming(undefined);
+    void runShortcut('start');
+  }
+
+  function toggleExpanded() {
+    if (!expanded) void refresh(selection);
+    setExpanded(value => !value);
+  }
+
+  function openEditor() {
+    setEditorOpen(true);
+    void refresh(selection);
   }
 
   function close() {
     if (activeWrite.current || activeStart.current) return;
     setDraft(undefined);
+    setAliasDraft(undefined);
     activeRead.current?.abort();
     activeRead.current = undefined;
-    setOpen(false);
+    setEditorOpen(false);
     setLoading(false);
   }
 
-  return <section className="control-group">
-    <button type="button" className="secondary-button" onClick={() => { setOpen(true); void refresh(selection); }}>
-      <ListOrdered size={16} aria-hidden="true"/>{t('nativeTitle')}
+  const zonesExist = !!plans?.length;
+  const zoneButton = (item: { id: number; name: string }) => <button type="button" className="icon-button shortcut-zone"
+    aria-pressed={zoneOn(item.id)} aria-label={`${t('nativeZoneToggle')}: ${label(item)}`} title={t('nativeZoneToggle')}
+    disabled={starting} onClick={() => toggleZone(item.id)}><ShieldCheck size={18} aria-hidden="true"/></button>;
+  const unresolved = (catalogue?.startBlocked || nativeWork) && !catalogue?.writePending && <div className="native-save-confirm">
+    {catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
+    <button type="button" className="secondary-button" disabled={!canStopShortcut || writing || starting} onClick={() => void runShortcut('stop')}>{t(catalogue?.startBlocked ? 'nativeStopAndCheck' : 'stopNativeCleaning')}</button>
+  </div>;
+  const asked = confirming === undefined ? undefined : catalogue?.shortcuts.find(item => item.id === confirming);
+  const askedDetails = asked && details?.shortcut.id === asked.id ? details : undefined;
+
+  return <section className="control-group plan-card shortcuts-card" aria-label={t('nativeShortcutsTitle')}>
+    <button type="button" className="shortcuts-toggle" aria-expanded={expanded} aria-controls={panelId} onClick={toggleExpanded}>
+      <ListOrdered size={18} aria-hidden="true"/><span>{t('nativeShortcutsTitle')}</span><ChevronDown size={17} aria-hidden="true"/>
     </button>
-    {open && <Modal title={t('nativeTitle')} closeLabel={t('close')} close={close} className="native-shortcuts-modal">
+    {expanded && <div id={panelId} className="shortcuts-panel">
+      {loading && !catalogue && <p role="status">{t('loading')}</p>}
+      {problem && !editorOpen && <p role="alert" className="dialog-error">{t(problem)}</p>}
+      {catalogue?.status === 'unsupported' && <p role="status">{t('nativeUnavailable')}</p>}
+      {catalogue?.status === 'online' && catalogue.shortcuts.length === 0 && <p role="status" className="info-copy">{t('nativeEmpty')}</p>}
+      {!!catalogue?.shortcuts.length && <ul className="shortcut-run-list">
+        {catalogue.shortcuts.map(item => <li key={item.id}>
+          <button type="button" className="secondary-button shortcut-run" disabled={writing || starting || !!draft} onClick={() => ask(item.id)}>
+            <Play size={15} aria-hidden="true"/><span className="native-card-copy"><strong dir="auto">{label(item)}</strong>
+              {item.activity !== 'idle' && <small>{t(item.activity === 'running' ? 'nativeRunning' : 'nativeUnknownActivity')}</small>}</span>
+          </button>
+          {zonesExist && zoneButton(item)}
+        </li>)}
+      </ul>}
+      {!editorOpen && unresolved}
+      {!editorOpen && receipt && <p role="status">{t(receipt)}</p>}
+      <div className="shortcuts-footer">
+        <button type="button" className="secondary-button" onClick={openEditor}><Pencil size={16} aria-hidden="true"/>{t('nativeEditShortcuts')}</button>
+        <button type="button" className="icon-button" aria-label={t('nativeRefresh')} title={t('nativeRefresh')} disabled={loading || writing || starting}
+          onClick={() => void refresh(selection)}><RefreshCw size={16} aria-hidden="true"/></button>
+      </div>
+    </div>}
+    {editorOpen && <Modal title={t('nativeTitle')} closeLabel={t('close')} close={close} className="native-shortcuts-modal">
       {!draft && <><div className="native-shortcuts-toolbar">
         {catalogue?.status === 'online' && <p className="info-copy">{t(catalogue.writeSupported ? 'nativeManageIntro' : 'nativeEditInApp')}</p>}
         {catalogue?.writeSupported && <button type="button" className="primary-button" disabled={!canCreate || !!draft} onClick={() => beginDraft('create')}><Plus size={16}/>{t('nativeCreate')}</button>}
@@ -316,10 +430,7 @@ ${details.shortcut.name}`)) return;
       {catalogue?.writePending && <div className="native-save-confirm"><p>{t('nativeWritePending')}</p><button type="button" className="secondary-button" disabled={writing || loading || !csrf} onClick={() => void save({ operation: 'reconcile' })}>{t('nativeReconcile')}</button></div>}
       {loading && <p role="status">{t('loading')}</p>}
       {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
-      {(catalogue?.startBlocked || nativeWork) && !catalogue?.writePending && <div className="native-save-confirm">
-        {catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
-        <button type="button" className="secondary-button" disabled={!canStopShortcut || writing || starting} onClick={() => void runShortcut('stop')}>{t(catalogue?.startBlocked ? 'nativeStopAndCheck' : 'stopNativeCleaning')}</button>
-      </div>}
+      {unresolved}
       {!loading && !problem && !draft && catalogue?.writeSupported && !catalogue.startBlocked &&
         (!map?.revision || !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle') || catalogue.shortcuts.length >= 10) &&
         <p role="status">{t(!map?.revision ? 'nativeMapNeeded' : !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle')
@@ -329,28 +440,50 @@ ${details.shortcut.name}`)) return;
       {!draft && !!catalogue?.shortcuts.length && <ul className="native-shortcut-list">
         {catalogue.shortcuts.map(item => <li key={item.id}>
           <button type="button" className="secondary-button" aria-pressed={selection === item.id} disabled={loading || writing || starting || !!draft} onClick={() => select(item.id)}>
-            <ListOrdered size={19} aria-hidden="true"/><span className="native-card-copy"><strong dir="auto">{item.name}</strong>
+            <ListOrdered size={19} aria-hidden="true"/><span className="native-card-copy"><strong dir="auto">{label(item)}</strong>
+            {aliasOf(item) && <small dir="auto">{item.name}</small>}
             {item.activity !== 'idle' && <small>{t(item.activity === 'running' ? 'nativeRunning' : 'nativeUnknownActivity')}</small>}</span>
           </button>
         </li>)}
       </ul>}
       {draft && map && <LazySection t={t}><NativeShortcutEditor initial={draft} map={map} disabled={!canWrite} writing={writing} stale={draftStale} save={edit => void save(edit)} cancel={() => setDraft(undefined)} t={t}/></LazySection>}
       {draft && !map && <div><p role="alert">{t('nativeDraftStale')}</p><button type="button" className="secondary-button" disabled={writing} onClick={() => setDraft(undefined)}>{t('nativeCancelEdit')}</button></div>}
-      {details && !draft && <section className="native-shortcut-detail" aria-label={details.shortcut.name} aria-busy={loading}>
+      {details && !draft && <section className="native-shortcut-detail" aria-label={label(details.shortcut)} aria-busy={loading}>
         <div className="native-detail-header">
           <div>
-            <h3 dir="auto">{details.shortcut.name}</h3>
+            <h3 dir="auto">{label(details.shortcut)}</h3>
+            {aliasOf(details.shortcut) && <p className="info-copy">{t('nativeRobotName')} <bdi>{details.shortcut.name}</bdi></p>}
             <p className="info-copy">{details.mapId ? `${t('map')} · ${mapMatches ? map?.name : details.mapId}` : t('nativeMapUnknown')}</p>
           </div>
           {details.tasks && <span className="native-stage-count"><bdi dir="ltr">{details.tasks.length}</bdi> {t('nativeStages')}</span>}
         </div>
+        {csrf && aliases && (aliasDraft === undefined
+          ? <button type="button" className="secondary-button native-alias-open" onClick={() => { setAliasFailed(false); setAliasDraft(aliasOf(details.shortcut) ?? ''); }}>
+              <Tag size={15} aria-hidden="true"/>{t(aliasOf(details.shortcut) ? 'nativeAliasEdit' : 'nativeAliasAdd')}</button>
+          : <form className="native-alias-form" onSubmit={event => {
+              event.preventDefault();
+              const { id, name } = details.shortcut;
+              if (aliasDraft.trim()) void saveAlias(id, name, aliasDraft.trim()).then(saved => { if (saved) setAliasDraft(undefined); });
+            }}>
+              <label>{t('nativeAlias')}<input autoFocus maxLength={40} dir="auto" value={aliasDraft} disabled={aliasBusy} onChange={event => setAliasDraft(event.target.value)}/></label>
+              <div>
+                <button type="submit" className="primary-button" disabled={aliasBusy || !aliasDraft.trim()}>{t('nativeAliasSave')}</button>
+                {aliasOf(details.shortcut) && <button type="button" className="secondary-button" disabled={aliasBusy} onClick={() => {
+                  const { id, name } = details.shortcut;
+                  void saveAlias(id, name, null).then(saved => { if (saved) setAliasDraft(undefined); });
+                }}>{t('nativeAliasRemove')}</button>}
+                <button type="button" className="secondary-button" disabled={aliasBusy} onClick={() => setAliasDraft(undefined)}>{t('cancelEdit')}</button>
+              </div>
+              <p className="info-copy">{t('nativeAliasHint')}</p>
+              {aliasFailed && <p role="alert" className="dialog-error">{t('nativeAliasFailed')}</p>}
+            </form>)}
         <div className="native-detail-actions">
-          {nativeShortcutCanStart(details) && <button type="button" className="primary-button" disabled={!permitted} onClick={() => void runShortcut('start')}>
+          {nativeShortcutCanStart(details) && <button type="button" className="primary-button" disabled={!permitted} onClick={() => ask(details.shortcut.id)}>
             <Play size={16} aria-hidden="true"/>{t('nativeStart')}
           </button>}
           {nativeShortcutCanStart(details) && mapMatches && zoneNow !== 'none' && <button type="button" className="secondary-button native-zone-toggle"
-            aria-pressed={preference.enabled} disabled={starting || writing}
-            onClick={() => changePreference({ ...preference, enabled: !preference.enabled })}>
+            aria-pressed={chosen.enabled} disabled={starting || writing}
+            onClick={() => toggleZone(details.shortcut.id)}>
             <ShieldCheck size={16} aria-hidden="true"/>{t('nativeZoneToggle')}
           </button>}
           {catalogue?.writeSupported && <>
@@ -363,7 +496,7 @@ ${details.shortcut.name}`)) return;
         </div>
         {nativeShortcutCanStart(details) && mapMatches && <div className="native-zone-choice">
           {(zones.length > 1 || zoneNow === 'missing') && <label>{t('nativeZoneChoose')}
-            <select value={zone?.id ?? ''} disabled={!preference.enabled || starting} onChange={event => changePreference({ ...preference, plan: event.target.value })}>
+            <select value={zone?.id ?? ''} disabled={!chosen.enabled || starting} onChange={event => changePreference({ ...preference, plan: event.target.value })}>
               {!zone && <option value="" disabled>{t('nativeZoneChoose')}</option>}
               {zones.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select>
@@ -380,10 +513,45 @@ ${details.shortcut.name}`)) return;
       </section>}
       {receipt && <p role="status">{t(receipt)}</p>}
     </Modal>}
+    {asked && <Modal title={t('nativeStartTitle')} closeLabel={t('close')} close={() => setConfirming(undefined)} className="shortcut-confirm">
+      <div className="shortcut-confirm-name">
+        <strong dir="auto">{label(asked)}</strong>
+        {aliasOf(asked) && <span className="info-copy">{t('nativeRobotName')} <bdi>{asked.name}</bdi></span>}
+      </div>
+      {loading && <p role="status">{t('loading')}</p>}
+      {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
+      {askedDetails && !mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
+      {askedDetails && !nativeShortcutCanStart(askedDetails) && <p role="status">{t('nativeStartUnsupported')}</p>}
+      {askedDetails && nativeShortcutCanStart(askedDetails) && mapMatches && <p className="shortcut-confirm-zone" data-state={zoneNow} role="status">
+        <ShieldCheck size={17} aria-hidden="true"/><span>{zoneNotice(zoneNow, zone, snapshot.coordinationArmed === true && coordinationFresh && !snapshot.sharedRun, t, false)}
+          {zoneNeedsDecision(zoneNow) && <strong> {t('nativeZoneSkipConfirm')}</strong>}</span>
+      </p>}
+      {askedDetails?.tasks?.map((stage, index) => <article key={index} className="shortcut-confirm-stage">
+        <ShortcutMapPreview map={mapMatches ? map : undefined} deviceId={device} rooms={stage.map(task => task.roomId)} exclusion={exclusion} t={t}/>
+        <div>
+          <h4>{t('nativeStage')} {index + 1}</h4>
+          <ul>{stage.map(task => <li key={task.roomId}><bdi>{roomName(map, task.roomId, t)}</bdi> <small>{t(task.mode)} · <bdi dir="ltr">×{task.passes}</bdi></small></li>)}</ul>
+        </div>
+      </article>)}
+      {askedDetails && !canStart && <p role="status" className="info-copy">{t('nativeRobotBusy')}</p>}
+      {catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
+      <div className="shortcut-confirm-actions">
+        <button type="button" className="secondary-button" onClick={() => setConfirming(undefined)}>{t('cancelEdit')}</button>
+        <button type="button" className="primary-button" disabled={!permitted || askedDetails === undefined} onClick={confirmStart}>
+          <Play size={16} aria-hidden="true"/>{t(zoneNeedsDecision(zoneNow) ? 'nativeStartWithoutZone' : 'nativeStartAction')}
+        </button>
+      </div>
+    </Modal>}
   </section>;
 }
 
-function zoneNotice(status: ZoneStatus, zone: SavedLivingKitchen | undefined, executorOnly: boolean, t: (key: TextKey) => string): ReactNode {
+function roomName(map: MapData | undefined, id: number, t: (key: TextKey) => string) {
+  const room = map?.rooms.find(item => item.id === id);
+  return room ? localizedRoom(room, false, t) : `#${id}`;
+}
+
+// `asksLater` adds that a start will ask; the approval dialog is itself that question.
+function zoneNotice(status: ZoneStatus, zone: SavedLivingKitchen | undefined, executorOnly: boolean, t: (key: TextKey) => string, asksLater = true): ReactNode {
   switch (status) {
     case 'ready': return <>{t('nativeZoneOn')} <bdi dir="auto">{zone?.name}</bdi></>;
     case 'off': return t('nativeZoneOff');
@@ -392,7 +560,7 @@ function zoneNotice(status: ZoneStatus, zone: SavedLivingKitchen | undefined, ex
     case 'loading': return t('nativeZoneLoading');
     case 'error': return t('nativeZoneReadFailed');
     case 'missing': return t('nativeZoneMissing');
-    case 'unavailable': return `${t(executorOnly ? 'mapHoldExecutorUpdate' : 'mapHoldUnavailable')} ${t('nativeZoneAsksFirst')}`;
+    case 'unavailable': return `${t(executorOnly ? 'mapHoldExecutorUpdate' : 'mapHoldUnavailable')}${asksLater ? ` ${t('nativeZoneAsksFirst')}` : ''}`;
   }
 }
 
@@ -421,11 +589,9 @@ function StageCard({ stage, stageIndex, map, device, exclusion, t }: {
 }
 
 function RoomPlanCard({ task, map, order, t }: { task: NativeShortcutTask; map?: MapData; order: number; t: (key: TextKey) => string }) {
-  const room = map?.rooms.find(item => item.id === task.roomId);
-  const roomName = room ? localizedRoom(room, false, t) : `#${task.roomId}`;
   return <div className="native-plan-room-card">
     <div className="native-plan-room-heading">
-      <strong dir="auto">{roomName}</strong>
+      <strong dir="auto">{roomName(map, task.roomId, t)}</strong>
       <span className="native-plan-order">{order}</span>
     </div>
     <div className="native-plan-choices" role="list">

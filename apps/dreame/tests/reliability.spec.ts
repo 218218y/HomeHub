@@ -24,6 +24,20 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, engineVe
   } }));
 }
 
+// The full shortcut screen is opened from the cleaning shortcuts section.
+async function openShortcutEditor(page: Page) {
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  await page.getByRole('button', { name: 'Edit shortcuts' }).click();
+  return page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+}
+
+// Every start is approved in its own dialog.
+const approval = (page: Page) => page.getByRole('dialog', { name: 'Start this shortcut?' });
+async function startShortcut(page: Page, button = 'Start') {
+  await page.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await approval(page).getByRole('button', { name: button, exact: true }).click();
+}
+
 // Tests of individual settings explicitly open all available groups. The
 // dedicated group-navigation test below exercises the default compact view.
 async function expandRobotSettings(page: Page) {
@@ -61,8 +75,7 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
     detailUnavailable ? route.fulfill({ status: 503 }) : route.fulfill({ json: conflictingDetail
       ? { ...detail, shortcut: { ...detail.shortcut, name: 'Changed between reads' } } : detail }));
   await page.goto('/');
-  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  const dialog = await openShortcutEditor(page);
   await dialog.getByRole('button', { name: 'TRY' }).click();
   // The redesigned preview uses stage articles, room cards and individual
   // setting chips. Verify their association, not a concatenated text string.
@@ -152,8 +165,7 @@ for (const rotation of [0, 90, 180, 270]) {
     const mainMap = page.locator('.map-stage');
     await expect(mainMap.locator('[data-room-shape="4"]')).toBeVisible();
     const main = await Promise.all(rooms.map(id => center(mainMap, id)));
-    await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+    const dialog = await openShortcutEditor(page);
     await dialog.getByRole('button', { name: 'TRY' }).click();
     const preview = dialog.locator('.shortcut-map-preview');
     await expect(preview.locator('[data-room-shape="4"]')).toBeVisible();
@@ -197,20 +209,20 @@ test('native shortcut starts a combined room program without a trial toggle and 
     else blocked = true;
     return route.fulfill({ json: { id, status: command.kind === 'stop' ? 'verified' : 'accepted' } });
   });
+  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-plans', route => route.fulfill({ json: [] }));
   page.on('dialog', dialog => dialog.accept());
   await page.goto('/');
-  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  const dialog = await openShortcutEditor(page);
   await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
   const start = dialog.getByRole('button', { name: 'Start shortcut', exact: true });
-  await start.click();
+  await startShortcut(page);
   await expect(start).toBeDisabled();
   await dialog.getByRole('button', { name: 'Stop and check', exact: true }).click();
   await expect(start).toBeEnabled();
   await expect(dialog.getByRole('button', { name: 'Create shortcut' })).toBeEnabled();
   const requested = { kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision };
   expect(sent).toEqual([requested, { kind: 'stop' }]);
-  await start.click();
+  await startShortcut(page);
   await expect(dialog.getByRole('button', { name: 'Stop and check', exact: true })).toBeVisible();
   expect(sent).toEqual([requested, { kind: 'stop' }, requested]);
 });
@@ -234,8 +246,7 @@ test('deleting a native shortcut requires confirmation and refreshes the verifie
   });
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
   await page.goto('/');
-  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
-  const panel = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  const panel = await openShortcutEditor(page);
   await panel.getByRole('button', { name: 'Kitchen', exact: true }).click();
   const remove = panel.getByRole('button', { name: 'Delete shortcut' });
   page.once('dialog', dialog => dialog.dismiss());
@@ -250,7 +261,7 @@ test('deleting a native shortcut requires confirmation and refreshes the verifie
 
 // The private shortcut whose exclusion zone a cloud shortcut can clean around.
 async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; lostStart?: boolean; noGo?: [number, number, number, number][];
-  plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string }; decline?: boolean } = {}) {
+  plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string } } = {}) {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   let revision = floor.revision;
   const base: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id, maps: [floor],
@@ -274,7 +285,6 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
   const sent: Record<string, unknown>[] = [];
   const ids: string[] = [];
-  const dialogs: string[] = [];
   await page.route('**/api/v1/commands', route => {
     const { id, command } = route.request().postDataJSON();
     sent.push(command);
@@ -283,7 +293,6 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
     if (options.rejectStart && command.kind === 'startNativeShortcut') return route.fulfill({ status: 409, headers: { 'X-HomeHub-Dispatch': 'none' }, json: { reason: 'mapHoldConflict' } });
     return route.fulfill({ json: { id, status: command.mapOnly ? 'submitted' : 'accepted' } });
   });
-  page.on('dialog', dialog => { dialogs.push(dialog.message()); void (options.decline ? dialog.dismiss() : dialog.accept()); });
   // The hold is published under the id of the request that made it, unless a test says otherwise.
   const publishHeld = (held: boolean, run = ids[0]) => {
     revision = held ? 'native-map-held' : floor.revision;
@@ -295,22 +304,23 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
   };
   const open = async () => {
     await page.goto('/');
-    await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+    const dialog = await openShortcutEditor(page);
     await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
     return dialog;
   };
-  return { detail, floor, sent, ids, dialogs, publishHeld, open, zone };
+  return { detail, floor, sent, ids, publishHeld, open, zone };
 }
 
 test('a cloud shortcut adds the private shortcut zone first and starts only on the confirmed map', async ({ page }) => {
-  const { detail, floor, sent, ids, dialogs, publishHeld, open, zone } = await zoneFixture(page);
+  const { detail, floor, sent, ids, publishHeld, open, zone } = await zoneFixture(page);
   const dialog = await open();
   const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByText('once it has evidence the cleaning ended', { exact: false })).toContainText(zone.name);
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
-  expect(dialogs[0]).toContain('temporary exclusion zone');
+  await expect(approval(page)).toContainText(zone.name);
+  await expect(approval(page).locator('.native-zone-preview')).toHaveCount(1);
+  await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
     overrides: {}, mapOnly: true, releaseAfterCleaning: true,
     native: { request: expect.any(String), shortcutId: 32, stages: 1, revision: detail.revision } }]);
@@ -331,7 +341,7 @@ test('lost start reply under a temporary zone never requests removal or repeats 
   const { sent, ids, publishHeld, open } = await zoneFixture(page, { lostStart: true });
   await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 503, json: {} }));
   const dialog = await open();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true);
   await expect(dialog.getByText('The shortcut start was not confirmed', { exact: false })).toBeVisible();
@@ -342,7 +352,7 @@ test('lost start reply under a temporary zone never requests removal or repeats 
 test('a proven refusal after applying the zone requests cleanup of that exact hold', async ({ page }) => {
   const { sent, ids, publishHeld, open } = await zoneFixture(page, { rejectStart: true });
   const dialog = await open();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true);
   await expect(dialog.getByText('The shortcut was not sent', { exact: false })).toBeVisible();
@@ -354,7 +364,7 @@ test('a proven refusal after applying the zone requests cleanup of that exact ho
 test('hiding the page invalidates consent even if the same hold is later confirmed', async ({ page }) => {
   const { sent, publishHeld, open } = await zoneFixture(page);
   const dialog = await open();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent.length).toBe(1);
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   await publishHeld(true);
@@ -372,7 +382,7 @@ test('the zone can be turned off for a start and the choice is remembered', asyn
   await expect(dialog.locator('.native-zone-preview')).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(dialog.getByText('The shortcut starts on the map as it is.')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
   const reopened = await open();
   await expect(reopened.getByRole('button', { name: 'Temporary exclusion zone', exact: true })).toHaveAttribute('aria-pressed', 'false');
@@ -384,7 +394,7 @@ const plainStart = (detail: NativeShortcutDetail, floor: { id: string; revision:
 test('another hold is never taken for the one this start asked for', async ({ page }) => {
   const { sent, publishHeld, open } = await zoneFixture(page);
   const dialog = await open();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true, 'someone-elses-hold');
   await page.waitForTimeout(1500);
@@ -392,70 +402,109 @@ test('another hold is never taken for the one this start asked for', async ({ pa
 });
 
 test('without a computer that can release the zone, a start asks before going on without it', async ({ page }) => {
-  const { detail, floor, sent, dialogs, open } = await zoneFixture(page, { supported: false });
+  const { detail, floor, sent, open } = await zoneFixture(page, { supported: false });
   const dialog = await open();
   const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
   await expect(toggle).toBeEnabled();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByText('Update Platform and Dreame on that computer', { exact: false })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
-  expect(dialogs[0]).toContain('cannot be applied now');
+  await startShortcut(page, 'Start without the zone');
   await expect.poll(() => sent).toEqual(plainStart(detail, floor));
 });
 
 test('declining the question about going on without the zone sends nothing', async ({ page }) => {
-  const { sent, dialogs, open } = await zoneFixture(page, { supported: false, decline: true });
+  const { sent, open } = await zoneFixture(page, { supported: false });
   const dialog = await open();
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
-  await expect.poll(() => dialogs.length).toBe(1);
+  await approval(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(approval(page)).toHaveCount(0);
   await page.waitForTimeout(600);
   expect(sent).toEqual([]);
 });
 
 test('turning the zone off starts without the question even when no computer could apply it', async ({ page }) => {
-  const { detail, floor, sent, dialogs, open } = await zoneFixture(page, { supported: false, remembered: { enabled: false } });
+  const { detail, floor, sent, open } = await zoneFixture(page, { supported: false, remembered: { enabled: false } });
   const dialog = await open();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent).toEqual(plainStart(detail, floor));
-  expect(dialogs[0]).not.toContain('cannot be applied now');
 });
 
 test('when the private shortcuts cannot be read the zone is not guessed at', async ({ page }) => {
-  const { detail, floor, sent, dialogs, open } = await zoneFixture(page, { plans: 'error' });
+  const { detail, floor, sent, open } = await zoneFixture(page, { plans: 'error' });
   const dialog = await open();
   await expect(dialog.getByText('could not be read', { exact: false })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
-  expect(dialogs[0]).toContain('cannot be applied now');
+  await startShortcut(page, 'Start without the zone');
   await expect.poll(() => sent).toEqual(plainStart(detail, floor));
 });
 
 test('a remembered zone that no longer exists is not replaced by another one', async ({ page }) => {
-  const { sent, dialogs, open } = await zoneFixture(page, { remembered: { enabled: true, plan: 'deleted-zone' }, decline: true });
+  const { sent, open } = await zoneFixture(page, { remembered: { enabled: true, plan: 'deleted-zone' } });
   const dialog = await open();
   await expect(dialog.getByText('no longer exists', { exact: false })).toBeVisible();
   await expect(dialog.getByRole('combobox')).toHaveValue('');
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
-  await expect.poll(() => dialogs.length).toBe(1);
+  await expect(approval(page).getByRole('button', { name: 'Start without the zone' })).toBeVisible();
+  await approval(page).getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.waitForTimeout(600);
   expect(sent).toEqual([]);
 });
 
 test('with no private shortcut zone for the map, the shortcut starts as it is and says so', async ({ page }) => {
-  const { detail, floor, sent, dialogs, open } = await zoneFixture(page, { plans: 'none' });
+  const { detail, floor, sent, open } = await zoneFixture(page, { plans: 'none' });
   const dialog = await open();
   await expect(dialog.getByText('Save a temporary no-go area', { exact: false })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent).toEqual(plainStart(detail, floor));
-  expect(dialogs[0]).not.toContain('cannot be applied now');
 });
 
 test('a zone that a permanent no-go already covers changes nothing on the map', async ({ page }) => {
   const { detail, floor, sent, open } = await zoneFixture(page, { noGo: [[0, 0, 1000, 1000]] });
   const dialog = await open();
   await expect(dialog.getByText('already excluded by a permanent no-go zone', { exact: false })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await startShortcut(page);
   await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
+});
+
+test('the shortcut list starts a shortcut after approval, with its own zone switch', async ({ page }) => {
+  const { detail, floor, sent } = await zoneFixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  const zoneSwitch = page.getByRole('button', { name: 'Temporary exclusion zone: Kitchen' });
+  await expect(zoneSwitch).toHaveAttribute('aria-pressed', 'true');
+  await zoneSwitch.click();
+  await expect(zoneSwitch).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await expect(approval(page)).toContainText('The shortcut starts on the map as it is.');
+  await expect(approval(page).locator('.shortcut-confirm-stage .shortcut-map-preview')).toHaveCount(1);
+  await expect(approval(page).locator('.native-zone-preview')).toHaveCount(0);
+  expect(sent).toEqual([]);
+  await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
+  await expect.poll(() => sent).toEqual(plainStart(detail, floor));
+});
+
+test('a nickname is kept by HomeHub and shown instead of the robot name', async ({ page }) => {
+  await zoneFixture(page);
+  let aliases: { id: number; name: string; alias: string }[] = [];
+  const writes: unknown[] = [];
+  await page.route('**/api/v1/devices/test-robot/shortcut-aliases', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      aliases = body.alias === null ? [] : [body];
+    }
+    return route.fulfill({ json: aliases });
+  });
+  await page.goto('/');
+  const dialog = await openShortcutEditor(page);
+  await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add nickname' }).click();
+  await dialog.getByRole('textbox', { name: 'Nickname' }).fill('Dinner table');
+  await dialog.getByRole('button', { name: 'Save nickname' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Dinner table' })).toBeVisible();
+  expect(writes).toEqual([{ id: 32, name: 'Kitchen', alias: 'Dinner table' }]);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('button', { name: 'Dinner table', exact: true })).toBeVisible();
 });
 
 // A refused save is called a rejection only when the answer proves nothing was sent.
@@ -468,8 +517,7 @@ async function refusedShortcutSave(page: Page, headers: Record<string, string>) 
     : route.fulfill({ json: { status: 'online', shortcuts: [], startBlocked: false, writeSupported: true, trialEnabled: false,
       writePending: false, catalogueRevision: 'b'.repeat(64) } }));
   await page.goto('/');
-  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  const dialog = await openShortcutEditor(page);
   await dialog.getByRole('button', { name: 'Create shortcut' }).click();
   await dialog.getByLabel('Shortcut name').fill('Kitchen plan');
   await dialog.locator('.native-editor-stage').nth(0).getByRole('button', { name: 'Kitchen', exact: true }).click();
@@ -507,8 +555,7 @@ test('native shortcut studio creates and edits ordered room stages only after ex
   });
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
   await page.goto('/');
-  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  const dialog = await openShortcutEditor(page);
   await dialog.getByRole('button', { name: 'Create shortcut' }).click();
   await dialog.getByLabel('Shortcut name').fill('Kitchen plan');
   const first = dialog.locator('.native-editor-stage').nth(0);
@@ -581,10 +628,13 @@ test('a saved area has no private cleaning controls and uses the shared map ledg
   await page.goto('/');
   const panel = page.getByRole('region', { name: 'Temporary no-go area' });
   const tile = panel.locator('.plan-shortcut-tile');
+  // One row by default: the switch, and the chosen area that opens its options.
+  await expect(tile).toHaveCount(0);
+  await panel.getByRole('button', { name: `Temporary area options: ${area.name}` }).click();
   await expect(tile).toContainText(area.name);
-  await expect(tile.getByRole('button', { name: 'Start cleaning' })).toHaveCount(0);
-  await expect(tile.getByRole('combobox')).toHaveCount(0);
-  await tile.getByRole('button', { name: 'Add temporary no-go' }).click();
+  await expect(panel.getByRole('button', { name: 'Start cleaning' })).toHaveCount(0);
+  await expect(panel.getByRole('combobox')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Add temporary no-go' }).click();
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: 'main', revision: 'v2', shortcut: area, overrides: {}, mapOnly: true }]);
 });
 
@@ -661,6 +711,7 @@ test('a saved area can be included in normal independent passes without private 
   });
   await page.goto('/');
   await page.getByRole('button',{name:'Separate vacuum and mop passes',exact:true}).click();
+  await page.getByRole('button',{name:'Temporary area options'}).click();
   const choose=page.getByRole('button',{name:'Include in next coordinated cleaning'});
   await choose.click();
   await expect(choose).toHaveAttribute('aria-pressed','true');
@@ -697,7 +748,8 @@ test('area editor draws and saves geometry, then applies and removes only the ar
     return route.fulfill({ json: { phase, restriction, floor: 'main', plan: 'saved-plan' } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'New area' }).click();
+  // With no saved area, the switch opens the editor to define one.
+  await page.getByRole('button', { name: 'Add temporary no-go' }).click();
   const dialog = page.getByRole('dialog', { name: 'Temporary no-go area' });
   await dialog.getByLabel('Area name').fill('Table');
   await dialog.getByLabel('Extra clearance around exclusion (mm)').fill('20');
@@ -716,11 +768,12 @@ test('area editor draws and saves geometry, then applies and removes only the ar
   await expect(dialog).not.toBeVisible();
   expect(writes).toHaveLength(1);
   expect(starts).toEqual([]);
+  await page.getByRole('button', { name: 'Temporary area options' }).click();
   const tile = page.locator('.plan-shortcut-tile');
   await expect(tile).toContainText('Table');
-  await tile.getByRole('button', { name: 'Add temporary no-go' }).click();
+  await page.getByRole('button', { name: 'Add temporary no-go' }).click();
   await expect(tile).toContainText('Temporary exclusion active');
-  await tile.getByRole('button', { name: 'Remove temporary no-go' }).click();
+  await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
   await expect(tile).toContainText('Temporary exclusion inactive');
   expect(starts).toEqual([{ id:'saved-plan', action:'apply', expected:saved[0] }, { id:'saved-plan', action:'remove' }]);
 });
@@ -752,7 +805,7 @@ test('verified shortcut cancellation unlocks controls after restoration without 
   }, { ...emptySnapshot, connection: 'online', device, ...snapshot, exclusionBusy });
   await page.goto('/');
   const tile = page.locator('.plan-shortcut-tile');
-  const start = tile.getByRole('button', {name:'Add temporary no-go', exact:true});
+  const start = page.getByRole('button', {name:'Add temporary no-go', exact:true});
   await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
   await publishLock(true);
   await expect(page.getByText('A cleaning shortcut is running or its map is being restored.', {exact:false})).toBeVisible();
@@ -765,6 +818,7 @@ test('verified shortcut cancellation unlocks controls after restoration without 
   await publishLock(false);
   await expect(page.locator('.plan-run-status')).toContainText('Plan interrupted; original restrictions verified');
   await expect(start).toBeEnabled();
+  await page.getByRole('button', {name:'Temporary area options'}).click();
   await expect(tile.getByRole('button', {name:'Edit area Rooms minus table', exact:true})).toBeEnabled();
   await expect(page.locator('.action-group .primary-button')).toBeEnabled();
   expect(commands).toEqual([{kind:'stop'}]);

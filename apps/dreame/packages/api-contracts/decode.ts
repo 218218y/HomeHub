@@ -3,7 +3,7 @@
 // Decode only known fields so no unchecked value is published to application state.
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
-  PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
+  PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, ShortcutAlias, Snapshot, ObstaclePhoto } from './index.ts';
 import { isClockTime, mopPressures, mopTemperatures, batteryChargeLimits, waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
@@ -62,6 +62,12 @@ export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape(
   writeSupported: optional(boolean), deleteSupported: optional(boolean), trialEnabled: optional(boolean), writePending: optional(boolean),
   catalogueRevision: optional(checked(string, value => /^[a-f0-9]{64}$/.test(value))),
 }), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
+const shortcutAlias = shape({
+  id: positiveInteger,
+  name: checked(string, value => value.length > 0 && [...value].length <= 200),
+  alias: checked(string, value => value.length > 0 && [...value].length <= 40),
+});
+export const decodeShortcutAliases: Decoder<ShortcutAlias[]> = checked(unique(list(shortcutAlias), item => item.id), entries => entries.length <= 128);
 export const decodeNativeShortcutWrite = shape({ status: choice('verified', 'pending'), deleted: optional(boolean), id: checked(positiveInteger, id => id <= 128) });
 const nativeTask = shape({
   roomId: checked(positiveInteger, id => id <= 63),

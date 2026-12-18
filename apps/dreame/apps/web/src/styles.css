@@ -1041,3 +1041,60 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
   .native-detail-header { grid-template-columns: 1fr; display: grid; }
   .native-plan-stage-card-body { grid-template-columns: 1fr; }
 }
+
+/* The temporary zone: one row holding the switch and the chosen zone. */
+.zone-card { gap: 7px; padding: 8px; }
+.zone-row { display: flex; gap: 6px; align-items: stretch; min-width: 0; }
+.zone-row > .zone-toggle { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+.zone-toggle[data-active] { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.secondary-button.zone-toggle[data-active]:not(:disabled):hover { background: var(--primary-hover); }
+.zone-row > .zone-more { flex: 0 1 auto; max-width: 48%; min-height: 40px; gap: 5px; }
+.zone-more bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.zone-more > svg:last-child, .shortcuts-toggle > svg:last-child { transition: transform .18s ease; }
+.zone-more[aria-expanded="true"] > svg:last-child, .shortcuts-toggle[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.zone-options { display: grid; gap: 7px; padding-top: 7px; border-top: 1px solid var(--line); }
+.zone-options .plan-quick-list { list-style: none; margin: 0; padding: 0; }
+.zone-options .plan-shortcut-tile { display: grid; gap: 6px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.zone-choice { flex: 1; display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 34px; }
+.zone-choice input { width: 17px; height: 17px; margin: 0; accent-color: var(--primary); }
+.zone-new { border-style: dashed; }
+
+/* Cleaning shortcuts: a full-width section that opens in place. */
+.shortcuts-card { gap: 0; padding: 0; overflow: hidden; }
+.shortcuts-toggle { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 46px; padding: 8px 12px; border: 0; background: transparent; font-weight: 700; font-size: 13px; text-align: start; }
+.shortcuts-toggle:hover { background: var(--green-tint); }
+.shortcuts-toggle > svg:first-child { color: var(--green); }
+.shortcuts-toggle span { flex: 1; }
+.shortcuts-panel { display: grid; gap: 8px; padding: 8px; border-top: 1px solid var(--line); }
+.shortcut-run-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.shortcut-run-list li { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.shortcut-run-list .shortcut-run { flex: 1 1 auto; justify-content: flex-start; gap: 9px; min-width: 0; min-height: 44px; text-align: start; overflow-wrap: anywhere; }
+.shortcut-run > svg { color: var(--green); }
+.shortcut-zone.icon-button { width: 44px; height: auto; min-height: 44px; color: var(--muted); }
+.shortcut-zone.icon-button[aria-pressed="true"] { color: var(--primary-text); background: var(--primary); border-color: var(--primary); box-shadow: inset 0 2px 5px #0003; }
+.shortcuts-footer { display: flex; gap: 6px; }
+.shortcuts-footer > .secondary-button { flex: 1; }
+.shortcuts-footer > .icon-button { height: auto; width: 40px; }
+
+/* Approval of a shortcut start. */
+.shortcut-confirm { width: min(520px, calc(100vw - 24px)); }
+.shortcut-confirm > * + * { margin-top: 10px; }
+.shortcut-confirm > .modal-header { margin-top: 0; }
+.shortcut-confirm-name { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.shortcut-confirm-name strong { font-size: 17px; }
+.shortcut-confirm-zone { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); font-size: 12px; line-height: 1.5; }
+.shortcut-confirm-zone[data-state="ready"] { border-color: var(--selected-line); background: var(--green-tint); }
+.shortcut-confirm-zone[data-state="loading"], .shortcut-confirm-zone[data-state="error"], .shortcut-confirm-zone[data-state="missing"], .shortcut-confirm-zone[data-state="unavailable"] { border-color: var(--warning-line); background: var(--warning-bg); color: var(--warning-text); }
+.shortcut-confirm-stage { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
+.shortcut-confirm-stage h4 { margin: 0 0 5px; font-size: 13px; }
+.shortcut-confirm-stage ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.shortcut-confirm-stage small { color: var(--muted); }
+.shortcut-confirm-stage .shortcut-map-preview { min-height: 120px; max-height: 200px; }
+.shortcut-confirm-actions { position: sticky; bottom: -18px; display: flex; justify-content: flex-end; gap: 8px; padding-block: 10px; background: var(--surface); }
+.shortcut-confirm-actions > .primary-button { min-height: 42px; min-width: 140px; }
+
+.native-alias-open { justify-self: start; }
+.native-alias-form { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); }
+.native-alias-form label { display: grid; gap: 4px; max-width: 360px; font-size: .85rem; color: var(--muted); }
+.native-alias-form > div { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 480px) { .shortcut-confirm-stage { grid-template-columns: 1fr; } }

@@ -5,7 +5,9 @@ import { containsExclusion } from './livingKitchenPlan.ts';
 // cloud-shortcut run. The zone is added first, the cloud shortcut then cleans on
 // the changed map, and the engine removes the zone when the cleaning has ended.
 
-export type ZonePreference = { enabled: boolean; plan?: string };
+// `plan` is the chosen zone. `enabled` is the default for a shortcut that has no
+// choice of its own in `shortcuts`, keyed by the robot's shortcut number.
+export type ZonePreference = { enabled: boolean; plan?: string; shortcuts?: Record<string, boolean> };
 
 const preferenceKey = (device: string) => `dreame.nativeZone.${device}`;
 
@@ -13,9 +15,21 @@ export function readZonePreference(device: string, storage: Pick<Storage, 'getIt
   try {
     const value = JSON.parse(storage?.getItem(preferenceKey(device)) ?? 'null');
     if (value && typeof value === 'object' && !Array.isArray(value))
-      return { enabled: value.enabled !== false, ...(typeof value.plan === 'string' ? { plan: value.plan } : {}) };
+      return { enabled: value.enabled !== false, ...(typeof value.plan === 'string' ? { plan: value.plan } : {}),
+        ...shortcutChoices(value.shortcuts) };
   } catch { /* A damaged note means the default. */ }
   return { enabled: true };
+}
+
+function shortcutChoices(value: unknown): Pick<ZonePreference, 'shortcuts'> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const entries = Object.entries(value).filter(([id, enabled]) => /^[1-9]\d{0,9}$/.test(id) && typeof enabled === 'boolean');
+  return entries.length ? { shortcuts: Object.fromEntries(entries) as Record<string, boolean> } : {};
+}
+
+/** The preference a start of this shortcut follows. */
+export function shortcutZonePreference(preference: ZonePreference, id: number): ZonePreference {
+  return { ...preference, enabled: preference.shortcuts?.[id] ?? preference.enabled };
 }
 
 export function writeZonePreference(device: string, preference: ZonePreference,

@@ -20,6 +20,7 @@ mod pass_presets;
 mod recovery;
 mod runtime_router;
 mod schedules;
+mod shortcut_aliases;
 mod telemetry;
 mod vault;
 mod views;
@@ -928,6 +929,7 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
         .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list).post(native_shortcuts::editor::save).layer(DefaultBodyLimit::max(64 * 1024)).layer(middleware::map_response(mark_native_write_refusals)))
         .route("/api/v1/devices/{device}/native-shortcuts/{id}", get(native_shortcuts::detail))
+        .route("/api/v1/devices/{device}/shortcut-aliases", get(shortcut_aliases::list).post(shortcut_aliases::change).layer(DefaultBodyLimit::max(4 * 1024)))
         .route("/api/v1/history", get(history_api::get_history))
         .route("/api/v1/history/{id}/map", get(history_api::get_history_map))
         .route(
