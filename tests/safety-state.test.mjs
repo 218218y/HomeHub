@@ -246,14 +246,17 @@ test('safety state across Platform data transitions', async t => {
     });
   }
 
-  await t.test('the Camera power journal is part of updates and backups', async () => {
+  await t.test('the Camera power journal and label acknowledgements are part of updates and backups', async () => {
     const source = join(workspace, 'camera-' + id());
     const target = join(workspace, 'camera-copy-' + id());
     const journal = JSON.stringify({ ['a'.repeat(64)]: 'verify' });
+    const projection = '{"format":1,"scope":"test-home","items":{},"processed":{}}';
     await fs.mkdir(source);
-    await put(source, { 'go2rtc.yaml': 'streams: {}\n', 'camera-power-state.json': journal, 'camera-catalog-cache.json': '{}' });
+    await put(source, { 'go2rtc.yaml': 'streams: {}\n', 'camera-power-state.json': journal, 'camera-catalog-cache.json': '{}',
+      'camera-presentation-cloud.json': projection });
     await snapshotData(dataLayout(registry.apps.camera, 1), source, target);
     assert.equal(await text(target, 'camera-power-state.json'), journal);
+    assert.equal(await text(target, 'camera-presentation-cloud.json'), projection);
     assert.equal(await text(target, 'camera-catalog-cache.json'), null);
   });
 });
@@ -270,7 +273,7 @@ test('every data entry a component names is classified against the storage contr
       pattern: /\b(?:data_dir|data|root)\s*\.join\(\s*"([^"]+)"\s*\)/g,
     },
     camera: {
-      persistent: ['camera-addresses.json', 'camera-address-recovery.json', 'camera-presentation.json',
+      persistent: ['camera-addresses.json', 'camera-address-recovery.json', 'camera-presentation.json', 'camera-presentation-cloud.json',
         'camera-power-state.json', 'camera-power-unverified.json', 'camera-xiaomi.dpapi'],
       // Rebuilt from the cameras, or (recordings) placed by Platform outside the generation.
       runtime: ['camera-catalog-cache.json', 'recording-catalog-cache.json', 'archive-cache/', 'live-recordings/'],

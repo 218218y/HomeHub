@@ -1308,7 +1308,6 @@ async function exerciseContinuous(browser) {
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, fullPlayback), true);
     assert.equal(await archivePicture.evaluate(video => video.currentTime), fullTime);
     assert.equal(media.length, fullRequests);
-    await page.keyboard.press('Escape');
     await page.locator('.camera-card.viewer-fullscreen').waitFor({ state: 'detached' });
     items[1].features.recordings = true;
     await page.locator('#refresh').click();
@@ -1324,7 +1323,6 @@ async function exerciseContinuous(browser) {
     items[1].features.recordings = false;
     await page.locator('#refresh').click();
     await peer.locator('.archive-timeline-trigger').waitFor({ state: 'hidden' });
-    await clickControl('fullscreen');
     await trigger.hover();
     await dock.waitFor();
     await tile.locator('.camera-archive-return').click();

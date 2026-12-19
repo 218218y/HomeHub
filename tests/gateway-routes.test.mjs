@@ -22,7 +22,7 @@ const xiaomi = '/api/xiaomi/{flow}';
 const routes = {
   camera: {
     view: ['GET /cameras/', 'GET /cameras/recordings/', 'GET /favicon.svg', 'GET /health', 'GET /assets/runtime.js',
-      'GET /api/cameras', 'GET /api/device-capabilities', 'WS /stream',
+      'GET /api/cameras', 'GET /api/cameras/presentation', 'GET /api/device-capabilities', 'WS /stream',
       'GET ' + cameraDevice + 'session', 'GET ' + cameraDevice + 'events', 'GET ' + cameraDevice + 'event-image',
       'GET ' + cameraDevice + 'archive', 'GET ' + cameraDevice + 'archive/{clip}', 'POST ' + cameraDevice + 'archive/{clip}'],
     control: ['step', 'control', 'quality', 'talk', 'power'].map(action => 'POST ' + cameraDevice + action).concat(
@@ -50,7 +50,8 @@ const routes = {
       'GET /api/v1/obstacles/{id}/photo', 'GET /api/v1/drive', 'GET /api/v1/commands', 'GET /api/v1/commands/{id}'],
     control: ['POST /api/v1/device', 'POST /api/v1/drive', 'POST /api/v1/commands', 'POST /api/v1/commands/{id}',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(name => 'POST ' + dreameMap + name),
-      'POST /api/v1/devices/{device}/native-shortcuts', 'POST /api/v1/devices/{device}/shortcut-aliases'],
+      'POST /api/v1/devices/{device}/native-shortcuts', 'POST /api/v1/devices/{device}/shortcut-aliases',
+      'POST /api/v1/devices/{device}/map-refresh'],
     // Account sign-in, diagnostics, voice packages and the coordination and
     // replication endpoints between this computer's own services.
     local: ['POST /api/v1/login', 'POST /api/v1/logout', 'POST /api/v1/schedules',
