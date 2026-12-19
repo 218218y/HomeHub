@@ -11,12 +11,12 @@ export function LiveWorkspace() {
         <CameraIcon name="home" />
       </a>
       <div className="toolbar" role="group" aria-label="בקרי מצלמות">
-        <a className="button" id="open-recordings" href="recordings/" aria-label="הקלטות" title="הקלטות"><CameraIcon name="sd-card" /><span>הקלטות</span></a>
-        <button type="button" className="button primary" id="start-all" aria-label="נגן הכול" title="הפעל את כל הערוצים הזמינים" disabled>
-          <CameraIcon name="play" /><span>נגן הכול</span>
+        <a className="icon-button toolbar-icon" id="open-recordings" href="recordings/" aria-label="הקלטות" title="הקלטות"><CameraIcon name="sd-card" /></a>
+        <button type="button" className="icon-button toolbar-icon" id="start-all" aria-label="נגן הכול" title="הפעל את כל הערוצים הזמינים" disabled>
+          <CameraIcon name="play" />
         </button>
-        <button type="button" className="button" id="stop-all" aria-label="עצור הכול" title="עצור הכול" disabled>
-          <CameraIcon name="stop" /><span>עצור הכול</span>
+        <button type="button" className="icon-button toolbar-icon" id="stop-all" aria-label="עצור הכול" title="עצור הכול" disabled>
+          <CameraIcon name="stop" />
         </button>
         <span className="toolbar-divider" aria-hidden="true"></span>
         <div id="camera-columns-controls" className="settings-slot"><CameraColumns value="auto" /></div>
@@ -26,6 +26,7 @@ export function LiveWorkspace() {
         <div id="camera-settings-controls" className="settings-slot"><CameraSettings /></div>
         <ThemeSlot />
       </div>
+      <nav id="camera-room-filter" className="camera-rooms" aria-label="חדרי מצלמות" hidden />
     </div>
   </header>
   <main className="cameras-main">

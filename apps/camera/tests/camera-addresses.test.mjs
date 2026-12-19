@@ -176,9 +176,12 @@ test('presentation edits preserve invalid neighboring records and unknown fields
   assert.equal((await cameraPresentation(folder)).issue, 'presentationInvalid');
   await saveCameraPresentation(healthy, { alias: 'new', room: 'room' }, folder);
   await assert.rejects(saveCameraPresentation(unknown, { alias: 'new', room: 'room' }, folder), SyntaxError);
-  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
-    [unknown]: original[unknown], [healthy]: { alias: 'new', room: 'room', extra: 7 },
-  });
+  const updated = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(updated[unknown], original[unknown]);
+  const { editId, editScope, baseRevision, priorEdit, ...labels } = updated[healthy];
+  assert.match(editId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ editScope, baseRevision, priorEdit }, { editScope: null, baseRevision: 0, priorEdit: null });
+  assert.deepEqual(labels, { alias: 'new', room: 'room', extra: 7 });
   await writeFile(file, '{broken');
   await assert.rejects(saveCameraPresentation(healthy, { alias: 'new', room: 'room' }, folder), SyntaxError);
   assert.equal(await readFile(file, 'utf8'), '{broken');

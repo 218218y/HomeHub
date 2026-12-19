@@ -51,6 +51,15 @@ pub(super) async fn get_map(
     Ok(Json(map))
 }
 
+pub(super) async fn refresh_map(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
+    let live = app.live.read().unwrap();
+    if live.selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    app.map_updates.send_modify(|n| *n += 1);
+    Ok(Json(serde_json::json!({ "queued": true })))
+}
+
 pub(super) async fn get_room_profiles(
     State(app): State<App>,
     Path(id): Path<i64>,

@@ -333,8 +333,9 @@ pub(super) async fn get(
     State(app): State<App>,
     Path((device, floor)): Path<(Uuid, i64)>,
 ) -> Api<Vec<Saved>> {
-    let live = app.live.read().unwrap();
-    active(&live, device, floor, None, None)?;
+    if app.live.read().unwrap().selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
     saved(&app, device, floor).map(Json)
 }
 

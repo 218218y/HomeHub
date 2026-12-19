@@ -90,6 +90,12 @@ Use the `stagedSha256` returned by staging. If the push times out, retry with th
 
 The view command decrypts definitions locally and prints the shortcut data to the terminal. It leaves the engine's active shortcuts alone. Dreame's own cloud shortcuts and robot execution use separate mechanisms.
 
+### Synchronize camera names and rooms
+
+Update Platform and Camera on the approved Windows installations enrolled in the same home. The camera room bar starts on **All** and adds rooms as you assign them in the camera name editor. The installations match cameras by the camera layout ID. Locally configured go2rtc channels need the same stream identifier on each installation.
+
+The Camera application saves edits locally and Platform publishes the alias and room through the approved node session. Existing local labels are imported when the camera has no shared labels. If two editors change the same camera at the same revision, the accepted cloud revision is displayed and the other editor can reopen the camera to apply the intended change. Clearing both fields is a shared edit. The camera inventory, account credentials and recordings stay on their existing paths.
+
 ### Synchronize Dreame shortcuts between Windows installations
 
 Install a Platform and Dreame build containing the replica endpoint on each target PC. Use one of the project's separate node accounts per PC. Use the same home UUID, shared device UUID, floor ID and 32-byte sync key at every installation. The local device UUID comes from its own Dreame data folder and can differ between PCs. The shared device UUID is usually taken from the installation that originally saved the shortcuts. For a floor with no published data, configure the original PC first.

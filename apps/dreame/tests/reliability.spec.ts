@@ -74,7 +74,9 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route =>
     detailUnavailable ? route.fulfill({ status: 503 }) : route.fulfill({ json: conflictingDetail
       ? { ...detail, shortcut: { ...detail.shortcut, name: 'Changed between reads' } } : detail }));
+  const preload = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/test-robot/native-shortcuts'));
   await page.goto('/');
+  expect((await preload).ok()).toBe(true);
   const dialog = await openShortcutEditor(page);
   await dialog.getByRole('button', { name: 'TRY' }).click();
   // The redesigned preview uses stage articles, room cards and individual
@@ -703,6 +705,38 @@ test('a saved area has no private cleaning controls and uses the shared map ledg
   await expect(panel.getByRole('combobox')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Add temporary no-go' }).click();
   await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: 'main', revision: 'v2', shortcut: area, overrides: {}, mapOnly: true }]);
+});
+
+test('the saved area remains visible while the active floor is being reverified', async ({ page }) => {
+  const floor = { id: 'main', name: 'Main floor', revision: 'live-map' };
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id,
+    maps: [floor], modes: ['sweep'], mode: 'sweep' };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }));
+  const area: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
+    settings: { route: 'slow', wetness: 22 }, baseSignature: 'fixture-map', strategy: null,
+    calibration: { revision: 'live-map', roomIds: [1], tableExclusion: [130,100,430,400], marginMm: 20, mopPasses: 2 } };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [area] }));
+  await page.route('**/api/v1/devices/test-robot/map-refresh', route => route.fulfill({ json: { queued: true } }));
+  await page.goto('/');
+  const panel = page.getByRole('region', { name: 'Temporary no-go area' });
+  const options = panel.getByRole('button', { name: 'Temporary area options: Table' });
+  await options.click();
+  const publish = (next: Snapshot) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify(value),
+  })), next);
+  await publish({ ...snapshot, activeMap: null, maps: [] });
+  const refresh = page.getByRole('button', { name: 'Refresh map from robot', exact: true });
+  await expect(refresh).toBeVisible();
+  await expect(options).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
+  const request = page.waitForRequest('**/api/v1/devices/test-robot/map-refresh');
+  await refresh.click();
+  expect((await request).method()).toBe('POST');
+  await expect(refresh).toHaveCount(0);
+  await expect(options).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('a verified map hold separates native Start and Stop from removal', async ({ page }) => {

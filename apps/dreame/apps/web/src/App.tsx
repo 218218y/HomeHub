@@ -226,6 +226,26 @@ export function App() {
     (geometryTime !== undefined && clock - geometryTime > 240_000) ||
     (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
+  const [lastActiveFloor, setLastActiveFloor] = useState<{ view: string; id: string }>();
+  const activeFloor = selectedMaps.active?.id;
+  useEffect(() => {
+    if (activeFloor) setLastActiveFloor({ view, id: activeFloor });
+  }, [activeFloor, view]);
+  const calibrationFloor = activeFloor ?? (lastActiveFloor?.view === view ? lastActiveFloor.id : undefined);
+  const [refreshingMap, setRefreshingMap] = useState(false);
+  async function refreshRobotMap() {
+    if (!deviceId || !csrf || refreshingMap) return;
+    setRefreshingMap(true);
+    try {
+      await read(scopedPath(`/devices/${encodeURIComponent(deviceId)}/map-refresh`), value => value, 'POST', {}, csrf);
+      refreshSession();
+      mapResource.retry();
+    } catch {
+      setNotice('mapLoadFailed');
+    } finally {
+      setRefreshingMap(false);
+    }
+  }
   const sharedRun = !demo && snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
   const mapHold = sharedRun?.mapHold;
   const coordinationFresh = snapshot.coordinationUnknown !== true && snapshot.coordinationUpdatedAt !== undefined &&
@@ -799,7 +819,7 @@ export function App() {
               csrf={csrf}
               mapState={!demo && mapId ? mapResource.error ? 'failed' : !mapCurrent ? 'loading'
                 : mapIsStale ? 'stale' : undefined : undefined}
-              retryMap={mapResource.retry}
+              retryMap={csrf && !readOnlyAccount ? () => void refreshRobotMap() : mapResource.retry}
               warning={!demo && (!available && !faults.length ?
                 <div className="map-warning" role="status">{t('unavailable')}</div> :
                 <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
@@ -846,7 +866,10 @@ export function App() {
                     {!(reportedScope === 'rooms' ? displayedRooms.length : displayedZones.length) && `${t('jobTargetsUnknown')} · `}
                     {t('jobPassesUnknown')}</p>}
                   {scopeLocked && snapshot.deviceSettings?.customizedCleaning && <p className="info-copy">{t('jobCustomizedSettings')}</p>}
-                  {!scopeLocked && scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
+                  {!scopeLocked && scope !== 'all' && !demo && (!onActiveMap || !mapCurrent || mapIsStale) &&
+                    <p className="info-copy" role="status">{t(onActiveMap ? 'mapNeedsRefresh' : 'mapWarning')}</p>}
+                  {!demo && deviceId && csrf && !readOnlyAccount && (!onActiveMap || !mapCurrent || mapIsStale) &&
+                    <button type="button" className="text-button" disabled={refreshingMap} onClick={() => void refreshRobotMap()}>{t('refreshRobotMap')}</button>}
                   {!scopeLocked && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
                     <div className="room-tools">
                       {!demo && <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
@@ -855,21 +878,22 @@ export function App() {
                         map={map} rooms={rooms} passes={passes} demo={demo} disabled={independent || mapIsStale || readOnlyAccount}
                         load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>
                     </div>}
-                  {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card zone-card" aria-label={t('zoneTitle')}>
+                  {!demo && deviceId && (!calibrationFloor || !csrf) && <section className="control-group plan-card zone-card" aria-label={t('zoneTitle')}>
                     <div className="zone-row"><button type="button" className="secondary-button zone-toggle" disabled>
                       <ShieldCheck size={17} aria-hidden="true"/><span>{t('planManualApply')}</span></button></div>
                     <p className="info-copy">{t('planActiveMap')}</p>
                   </section>}
-                  {!demo && deviceId && onActiveMap && map && csrf &&
-                    <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
+                  {!demo && deviceId && calibrationFloor && csrf &&
+                    <PlanCalibration key={`exclusion:${view}:${calibrationFloor}`} device={deviceId} floor={calibrationFloor}
+                      map={map?.id === calibrationFloor ? map : undefined} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration}
-                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
+                      snapshot={snapshot} mapReady={onActiveMap && mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       verifyShortcutStop={heldNativeStop ? verifyShortcutStop : undefined}
                       canChooseArea={independent && armed && coordinationFresh && !mapHold && inactive && snapshot.regularAreaReady === true}
                       selectedArea={selectedArea} chooseArea={area => setAreaChoice(area ? {view, floor:mapId, area} : undefined)}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
-                  {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId} csrf={readOnlyAccount ? undefined : csrf}
+                  {!demo && deviceId && <NativeShortcuts key={`native:${view}`} device={deviceId} csrf={readOnlyAccount ? undefined : csrf}
                     map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
                     canStart={inactive && !disabled && !mapHold} canStartHeld={inactive && !disabled && heldNative}
                     snapshot={snapshot} coordinationFresh={coordinationFresh}

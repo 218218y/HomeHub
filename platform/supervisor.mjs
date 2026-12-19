@@ -42,6 +42,7 @@ import { LightingPilot } from './cluster/lighting-pilot.mts';
 import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.mts';
 import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
 import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
+import { syncCameraPresentation } from './cluster/camera-presentation-replica.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
 
@@ -719,6 +720,7 @@ const pilotTimer = setInterval(() => {
 pilotTimer.unref();
 const dreameManualTimer = setInterval(() => dreameHistory.wakeManual(historyContext), 200);
 dreameManualTimer.unref();
+let cameraSyncAfter = 0;
 while (true) {
   if (!coordinator.closing) {
     void lan.tick();
@@ -731,12 +733,21 @@ while (true) {
       if (!coordinator.closing) void dreamePilot.tick(() => agent.dreameCloudPilotContext())?.catch(() => {});
       if (!coordinator.closing) void dreameHistory.tick(historyContext())?.catch(() => {});
       if (!coordinator.closing && coordinator.canReconcile('dreame')) void coordinator.run(['dreame'], 'reconcile', async () =>
-        dreameReplica.tick(scope => agent.dreameApi(scope), (device, floor, collection) => {
+        dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
           const group = groups.get('dreame');
           return alive(group?.app) && group.dreameReplicaToken && group.active
             ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
             : null;
         })).catch(() => {});
+      const camera = groups.get('camera');
+      if (!coordinator.closing && performance.now() >= cameraSyncAfter && alive(camera?.app) && camera && coordinator.canReconcile('camera')) {
+        const api = agent.replicaApi();
+        if (api) {
+          cameraSyncAfter = performance.now() + 5000;
+          void coordinator.run(['camera'], 'reconcile', () => syncCameraPresentation(camera.dataDir, api))
+            .catch(() => { cameraSyncAfter = performance.now() + 15_000; });
+        }
+      }
       if (!coordinator.closing && !agent.shadow && lan.status().listening) webUi.tick();
       if (restoreState.report.status === 'clear') void scheduleBackup();
       void scheduleCleanup().catch(() => {});

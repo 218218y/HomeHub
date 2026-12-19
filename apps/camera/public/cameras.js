@@ -67,6 +67,7 @@ if (shortcut) {
   Object.assign(preferences, { columns: '1', order: [], large: new Set(), groupRooms: false, resumeSelection: false, selected: new Set(), audioByDefault: false, policy: 'economy' });
 }
 let order = [];
+let roomFilter = '';
 let focusId;
 let focusRequest;
 const liveTab = crypto.randomUUID();
@@ -435,17 +436,18 @@ function updateToolbar() {
   byId('start-all').disabled = !all.some(camera => !camera.wanted && engineChoice(camera).available);
   byId('stop-all').disabled = !cardReview?.engaged && !all.some(camera => camera.wanted);
   byId('refresh').disabled = refreshing;
-  byId('reorder').disabled = !all.some(camera => !camera.catalogPending) || !!focusId;
-  const index = order.indexOf(focusId);
+  byId('reorder').disabled = !all.some(camera => !camera.catalogPending) || !!focusId || !!roomFilter;
+  const visible = roomOrder();
+  const index = visible.indexOf(focusId);
   byId('focus-previous').disabled = index <= 0;
-  byId('focus-next').disabled = index < 0 || index >= order.length - 1;
+  byId('focus-next').disabled = index < 0 || index >= visible.length - 1;
   const focused = devices.get(focusId);
   byId('retry-direct').hidden = !(focused && !focused.catalogPending && wantsNative(focused) && focused.nativeFailed);
 }
 
 function isPlaybackContextActive(camera) {
   const soloId = fullscreenId || focusId;
-  return !document.hidden && (!soloId || soloId === camera.id);
+  return !document.hidden && (soloId ? soloId === camera.id : matchesRoom(camera));
 }
 
 function isDisplayed(camera) {
@@ -1091,8 +1093,7 @@ function setFocus(id) {
   byId('focus-bar').hidden = !id;
   byId('reorder-hint').hidden = !editing || !!id;
   grid.classList.toggle('is-focused', !!id);
-  for (const camera of devices.values()) camera.card.hidden = Boolean(id && camera.id !== id);
-  if (id && cardReview && cardReview.camera.id !== id) closeCardReview();
+  paintOrder(order);
   syncCardReviewFullscreen();
   syncPresentation();
   if (id) {
@@ -1151,8 +1152,7 @@ function openCardReview(camera, fullscreen, { passive = false } = {}) {
 
 function syncCardReviewFullscreen() {
   const camera = devices.get(fullscreenId);
-  if (camera) openCardReview(camera, true);
-  else cardReview?.setFullscreen(false);
+  if (!camera || !openCardReview(camera, true, { passive: true })) cardReview?.setFullscreen(false);
 }
 
 const cardReviewHost = {
@@ -1215,6 +1215,9 @@ function editPresentation(camera) {
   editor.open({ id: camera.id, alias: camera.alias, name: camera.sourceName, room: camera.room, rooms });
 }
 
+let presentationRevision = 0;
+const presentationConflict = 'שם המצלמה או החדר שונו במחשב אחר. ההגדרה המסונכרנת מוצגת כעת. לפתיחת עריכה מחדש, לחצו על שם המצלמה.';
+
 async function savePresentation(id, fields) {
   const camera = devices.get(id);
   if (!camera || camera.catalogPending) return 'לא ניתן לשמור עד לאימות המצלמה.';
@@ -1227,6 +1230,7 @@ async function savePresentation(id, fields) {
       signal,
     }));
     const presentation = decodePresentation(await readJson(response, signal, 64 * 1024));
+    presentationRevision++;
     if (devices.get(id) === camera) {
       setPresentation(camera, presentation);
       updateTile(camera);
@@ -1234,9 +1238,38 @@ async function savePresentation(id, fields) {
       updateShortcutChoices();
     }
   } catch (error) {
+    if (error.code === 'presentationConflict') return presentationConflict;
     return error.code === 'presentationInvalid' ? 'הגדרות המצלמה פגומות. הקובץ המקורי נשמר.' : 'השמירה נכשלה. נסו שוב.';
   }
 }
+
+async function refreshPresentation() {
+  if (!pageActive || document.hidden || !devices.size || refreshing) return;
+  const before = presentationRevision;
+  try {
+    const signal = AbortSignal.timeout(3500);
+    const response = await checked(fetch(mount + '/api/cameras/presentation', { cache: 'no-store', signal }));
+    const { labels, issue } = await readJson(response, signal, 768 * 1024);
+    if (!pageActive || before !== presentationRevision || !labels || Array.isArray(labels) || typeof labels !== 'object') return;
+    const updates = [...devices.values()].map(camera => [camera, decodePresentation(labels[camera.layoutId] ?? { alias: '', room: '' })]);
+    if (issue === 'presentationConflict') reportCatalogIssue(presentationConflict);
+    if (issue === 'presentationInvalid' || issue === 'presentationUnreadable') return;
+    let changed = false;
+    for (const [camera, value] of updates) {
+      if (camera.alias === value.alias && camera.room === value.room) continue;
+      changed = true;
+      setPresentation(camera, value);
+      updateTile(camera);
+    }
+    if (changed) {
+      renderOrder();
+      updateShortcutChoices();
+      syncPresentation();
+    }
+  } catch { /* The catalogue and current playback are kept until the next successful read. */ }
+}
+
+setInterval(refreshPresentation, 5000);
 
 function buildCard(id, name, layoutId, presentation) {
   const card = template.content.firstElementChild.cloneNode(true);
@@ -1411,7 +1444,7 @@ const cameraLayout = bindCameraLayout(grid, () => {
 });
 const roomHeadings = new Map();
 const reorder = bindCameraReorder(grid, {
-  enabled: () => pageActive && !focusId && !fullscreenId && order.length > 1 && (window.visualViewport?.scale ?? 1) <= 1.001,
+  enabled: () => pageActive && !focusId && !fullscreenId && !roomFilter && order.length > 1 && (window.visualViewport?.scale ?? 1) <= 1.001,
   commit(ids, id, grouped) {
     if (!grouped || editing) {
       preferences.groupRooms = false;
@@ -1421,24 +1454,59 @@ const reorder = bindCameraReorder(grid, {
   },
 });
 
+const matchesRoom = camera => !roomFilter || camera.room === roomFilter;
+const roomOrder = () => order.filter(id => matchesRoom(devices.get(id)));
+const roomNavigation = byId('camera-room-filter');
+
+function renderRoomNavigation() {
+  const rooms = [...new Set(order.map(id => devices.get(id).room).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'he'));
+  if (!rooms.includes(roomFilter)) roomFilter = '';
+  roomNavigation.hidden = !!shortcut || !order.length;
+  const buttons = new Map([...roomNavigation.children].map(button => [button.dataset.room, button]));
+  const choices = ['', ...rooms];
+  for (const [name, button] of buttons) if (!choices.includes(name)) button.remove();
+  choices.forEach((name, index) => {
+    const button = buttons.get(name) ?? document.createElement('button');
+    button.type = 'button';
+    button.className = 'button';
+    button.dataset.room = name;
+    button.textContent = name || 'הכל';
+    button.dir = 'auto';
+    button.setAttribute('aria-pressed', String(roomFilter === name));
+    if (roomNavigation.children[index] !== button) roomNavigation.insertBefore(button, roomNavigation.children[index] ?? null);
+  });
+}
+
+roomNavigation.addEventListener('click', event => {
+  const room = event.target.closest('button[data-room]')?.dataset.room;
+  if (room === undefined || room === roomFilter) return;
+  roomFilter = room;
+  focusRequest?.abort();
+  if (focusId) setFocus(undefined);
+  renderOrder();
+  syncPresentation();
+});
+
 function renderOrder() {
   reorder.cancel();
+  renderRoomNavigation();
   paintOrder(order);
 }
 
 function paintOrder(ids, groupRooms = preferences.groupRooms && !editing) {
   const rooms = new Map();
-  groupRooms &&= ids.some(id => devices.get(id).room);
+  groupRooms &&= !focusId && !roomFilter && ids.some(id => devices.get(id).room);
   const rows = [];
   ids.forEach((id, index) => {
     const camera = devices.get(id);
-    camera.card.hidden = Boolean(focusId && id !== focusId);
+    camera.card.hidden = focusId ? id !== focusId : !matchesRoom(camera);
     if (groupRooms) {
       if (!rooms.has(camera.room)) rooms.set(camera.room, []);
       rooms.get(camera.room).push(camera.card);
     } else rows.push(camera.card);
-    camera.buttons.previous.disabled = index === 0 || camera.catalogPending;
-    camera.buttons.next.disabled = index === ids.length - 1 || camera.catalogPending;
+    camera.buttons.previous.disabled = !!roomFilter || index === 0 || camera.catalogPending;
+    camera.buttons.next.disabled = !!roomFilter || index === ids.length - 1 || camera.catalogPending;
   });
   for (const [room, heading] of roomHeadings) {
     if (!rooms.has(room)) {
@@ -1624,7 +1692,9 @@ async function refreshCatalog() {
       }
       syncCardReviewFullscreen();
       syncPresentation();
-      reportCatalogIssue(presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
+      presentationRevision++;
+      reportCatalogIssue(presentationIssue === 'presentationConflict' ? presentationConflict
+        : presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
         : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
           : !go2rtcAvailable ? 'go2rtc אינו זמין כרגע.' : !inventoryAvailable ? 'פרטי חיבור Xiaomi אינם זמינים כרגע.' : '');
       if (focusId && !devices.has(focusId)) setFocus(undefined);
@@ -1962,8 +2032,8 @@ byId('stop-all').addEventListener('click', () => {
   reconcile();
 });
 byId('leave-focus').addEventListener('click', () => { focusRequest?.abort(); setFocus(undefined); });
-byId('focus-previous').addEventListener('click', () => void requestFocus(order[order.indexOf(focusId) - 1]));
-byId('focus-next').addEventListener('click', () => void requestFocus(order[order.indexOf(focusId) + 1]));
+byId('focus-previous').addEventListener('click', () => { const ids = roomOrder(); void requestFocus(ids[ids.indexOf(focusId) - 1]); });
+byId('focus-next').addEventListener('click', () => { const ids = roomOrder(); void requestFocus(ids[ids.indexOf(focusId) + 1]); });
 byId('retry-direct').addEventListener('click', () => {
   const camera = devices.get(focusId);
   if (!camera) return;

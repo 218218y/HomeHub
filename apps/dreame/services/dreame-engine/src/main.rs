@@ -897,6 +897,7 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/device", post(account::select_device))
         .route("/api/v1/maps/{id}", get(map_api::get_map))
         .route("/api/v1/maps/{id}/profiles", get(map_api::get_room_profiles))
+        .route("/api/v1/devices/{device}/map-refresh", post(map_api::refresh_map))
         .route("/api/v1/devices/{device}/maps/{id}/view", get(map_api::get_view).post(map_api::save_view))
         .route("/api/v1/devices/{device}/maps/{id}/shortcuts", get(map_api::get_shortcuts).post(map_api::save_shortcuts))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-plans", get(living_kitchen::get).post(living_kitchen::change))

@@ -23,7 +23,7 @@ const policy = {
   camera: {
     page: '/cameras/',
     read: [route('/cameras/(?:recordings/)?|/favicon\\.svg|/health|' + file),
-      route('/api/(?:cameras|device-capabilities)'),
+      route('/api/(?:cameras(?:/presentation)?|device-capabilities)'),
       route('/api/devices/' + cameraId + '/(?:session|events|event-image|archive(?:/\\d{1,10})?)'),
       route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST')],
     control: [route('/api/devices/' + cameraId + '/(?:step|control|quality|talk|power)', 'POST'),
@@ -39,7 +39,7 @@ const policy = {
       route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))'), route(dreamePlans, 'GET HEAD', dreameFloor),
       route(dreameNativeShortcuts, 'GET HEAD', match => !match[1] || Number(match[1]) <= 0xffffffff), route(dreameAliases)],
     control: [route('/api/v1/(?:device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreamePlans, 'POST', dreameFloor), route(dreameNativeShortcuts, 'POST', match => !match[1]),
-      route(dreameAliases, 'POST')],
+      route(dreameAliases, 'POST'), route('/api/v1/devices/' + segment + '/map-refresh', 'POST')],
   },
   climate: {
     page: '/', cookie: 'tadiran_climate_session', socket: '/api/events', headers: ['x-climate-client'],

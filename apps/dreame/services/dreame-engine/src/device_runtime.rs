@@ -111,6 +111,7 @@ pub(super) async fn run_worker(
     let mut last_floor_read: Option<Instant> = None;
     let mut requested_maps = app.map_updates.subscribe();
     let mut map_refresh_pending = false;
+    let mut map_retries = 0;
     let mut events = robot.events().ok();
     loop {
         let (current_job, current_scope, moving_cleaner, returning) = {
@@ -161,6 +162,7 @@ pub(super) async fn run_worker(
             }
             Ok(()) = requested_maps.changed() => {
                 map_refresh_pending = true;
+                map_retries = 0;
                 maps_tick.reset_immediately();
                 refresh_tick.reset_immediately();
             }
@@ -172,9 +174,9 @@ pub(super) async fn run_worker(
                     let send = floor_sender.clone();
                     let generation = floor_generation;
                     pending_map = Some(ScopedJob(tokio::spawn(async move {
-                        if let Ok(Ok(floors)) = tokio::time::timeout(Duration::from_secs(20), maps::read_floors(&robot)).await {
-                            let _ = send.send((generation, floors)).await;
-                        }
+                        let floors = tokio::time::timeout(Duration::from_secs(20), maps::read_floors(&robot))
+                            .await.ok().and_then(Result::ok);
+                        let _ = send.send((generation, floors)).await;
                     })));
                 } else if map_refresh_pending {
                     maps_tick.reset_after(Duration::from_secs(1));
@@ -323,6 +325,15 @@ pub(super) async fn run_worker(
                 if generation != floor_generation {
                     continue;
                 }
+                if floors.as_ref().is_some_and(|floors| floors.active.is_some()) {
+                    map_retries = 0;
+                } else if !map_refresh_pending && map_retries < 2 {
+                    // Firmware can publish the map catalogue before the active floor again.
+                    // Recover quickly without guessing its ID or polling indefinitely.
+                    map_retries += 1;
+                    maps_tick.reset_after(Duration::from_secs(2 * map_retries));
+                }
+                let Some(floors) = floors else { continue };
                 // Track live pose against the resolved navigation floor even
                 // when the firmware omits curid. Keep activeMap explicit for
                 // cleaning, map editing and room settings.

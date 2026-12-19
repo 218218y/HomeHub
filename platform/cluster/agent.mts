@@ -102,11 +102,11 @@ export class ShadowAgent {
       publishableKey: settings.publishableKey, accessToken: session.accessToken } };
   }
 
-  dreameApi(scope: DreameScope) {
+  replicaApi(scope?: Pick<DreameScope, 'origin' | 'home'>) {
     const settings = this.#settings;
     const session = this.#session;
     if (!settings || !session || !this.#freshSnapshot() || this.#closing ||
-        performance.now() >= session.refreshAt || settings.origin !== scope.origin || settings.home !== scope.home) return null;
+        performance.now() >= session.refreshAt || scope && (settings.origin !== scope.origin || settings.home !== scope.home)) return null;
     return new ControlPlane({ ...settings, accessToken: session.accessToken });
   }
 
