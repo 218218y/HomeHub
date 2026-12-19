@@ -1316,7 +1316,7 @@ async function exerciseContinuous(browser) {
     await peer.hover({ position: { x: 12, y: 8 } });
     await peer.locator('[data-action="fullscreen"]').click();
     await page.locator('.camera-card.viewer-fullscreen[data-id="' + peerId + '"]').waitFor();
-    await page.keyboard.press('Escape');
+    await clickTransient(page, peer.locator('[data-action="fullscreen"]'));
     await page.locator('.camera-card.viewer-fullscreen').waitFor({ state: 'detached' });
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, fullPlayback), true);
     assert.equal(await archivePicture.evaluate(video => video.currentTime), fullTime);
