@@ -1322,6 +1322,11 @@ async function exerciseContinuous(browser) {
     assert.equal(await archivePicture.evaluate(video => video.currentTime), fullTime);
     assert.equal(media.length, fullRequests, 'switching fullscreen cameras does not reopen the recording');
     items[1].features.recordings = false;
+    await page.locator('#refresh').click();
+    await peer.locator('.archive-timeline-trigger').waitFor({ state: 'hidden' });
+    await clickControl('fullscreen');
+    await trigger.hover();
+    await dock.waitFor();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
 
