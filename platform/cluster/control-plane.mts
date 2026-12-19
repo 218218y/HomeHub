@@ -102,6 +102,15 @@ export class ControlPlane {
     await this.#rpc('request_pairing', { p_node: proof.nodeId, p_key: proof.publicKey, p_code: proof.code });
   }
 
+  cameraPresentation() {
+    return this.#rpc('camera_presentation_read', {}, true, 768 * 1024);
+  }
+
+  changeCameraPresentation(id: string, value: { alias: string; room: string }, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc('camera_presentation_mutate', { p_id: id, p_alias: value.alias, p_room: value.room,
+      p_expected: expected, p_mutation: mutation, p_previous: previous }, true);
+  }
+
   async approve(proof: PairingProof) {
     await this.#rpc('approve_node', { p_node: proof.nodeId, p_key: proof.publicKey, p_code: proof.code });
   }

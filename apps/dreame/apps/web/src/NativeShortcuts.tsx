@@ -52,15 +52,19 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   // The one start flow that may be waiting for a hold; closed when this page goes away.
   const startFlight = useRef<AbortController | undefined>(undefined);
   const [preference, changePreference] = useZonePreference(device);
-  // Robot and zone reads run only while something on the page shows them.
   const visible = expanded || editorOpen || confirming !== undefined || starting;
+  const online = snapshot.connection === 'online';
   const aliasEndpoint = `/devices/${encodeURIComponent(device)}/shortcut-aliases`;
   // What a flow that waits for the hold to appear must see: the newest props and reads.
   const latest = useRef<{ snapshot: Snapshot; coordinationFresh: boolean; canStartHeld: boolean; map?: MapData;
     run: typeof run; catalogue?: NativeShortcutList; details?: NativeShortcutDetail; loading: boolean; problem?: TextKey }>(
     { snapshot, coordinationFresh, canStartHeld, run, loading: false });
 
-  useEffect(() => () => { activeRead.current?.abort(); }, [endpoint]);
+  useEffect(() => () => {
+    const read = activeRead.current;
+    activeRead.current = undefined;
+    read?.abort();
+  }, [endpoint]);
   useEffect(() => {
     const cancel = () => startFlight.current?.abort();
     window.addEventListener('pagehide', cancel);
@@ -88,7 +92,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   }, [visible, plansEndpoint, map?.revision]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!online) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () => read(aliasEndpoint, decodeShortcutAliases, 'GET', undefined, undefined, controller.signal)
@@ -99,7 +103,7 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
       });
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [visible, aliasEndpoint]);
+  }, [online, aliasEndpoint]);
 
   const refresh = useCallback(async (id: number | undefined): Promise<boolean> => {
     activeRead.current?.abort();
@@ -133,6 +137,10 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
     }
     return false;
   }, [endpoint]);
+
+  useEffect(() => {
+    if (online && !activeRead.current) void refresh(undefined);
+  }, [online, refresh]);
 
   useEffect(() => {
     if (!visible) return;
@@ -364,7 +372,7 @@ ${details.shortcut.name}`)) return;
   }
 
   function toggleExpanded() {
-    if (!expanded) void refresh(selection);
+    if (!expanded && !activeRead.current && !catalogue) void refresh(selection);
     setExpanded(value => !value);
   }
 

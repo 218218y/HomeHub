@@ -263,11 +263,12 @@ const server = createServer(async (req, res) => {
       try { await saveCameraPresentation(camera.layoutId, value); }
       catch (error) {
         const invalid = error instanceof SyntaxError;
-        return send(res, invalid ? 409 : 503, 'application/json', JSON.stringify({
-          error: invalid ? 'presentationInvalid' : 'presentationUnreadable',
+        const conflict = error.code === 'presentationConflict';
+        return send(res, invalid || conflict ? 409 : 503, 'application/json', JSON.stringify({
+          error: conflict ? error.code : invalid ? 'presentationInvalid' : 'presentationUnreadable',
         }));
       }
-      return send(res, 200, 'application/json', JSON.stringify(value));
+      return send(res, 200, 'application/json', JSON.stringify({ alias: value.alias, room: value.room }));
     }
     if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
     if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
@@ -289,6 +290,10 @@ const server = createServer(async (req, res) => {
     if (path === '/cameras/recordings') {
       res.writeHead(308, { ...securityHeaders, Location: '/cameras/recordings/' + url.search }).end();
       return;
+    }
+    if (path === '/api/cameras/presentation') {
+      const { labels, issue } = await cameraPresentation();
+      return send(res, 200, 'application/json', JSON.stringify({ labels: Object.fromEntries(labels), issue }));
     }
     if (path === '/api/cameras') {
       const [shortcut, ...duplicates] = url.searchParams.getAll('homeShortcut');

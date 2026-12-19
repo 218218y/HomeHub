@@ -18,6 +18,9 @@ async function exerciseCameraSettings(browser, origin) {
     cameras: ids.map((id, index) => ({ id, name: 'Camera ' + (index + 1), alias: index ? '' : alias, room: 'כניסה' })),
     inventoryAvailable: true, go2rtcAvailable: true,
   } }));
+  await page.route('**/api/cameras/presentation', route => route.fulfill({ json: {
+    labels: Object.fromEntries(ids.map((id, index) => [id, { alias: index ? '' : alias, room: 'כניסה' }])), issue: null,
+  } }));
   await page.route('**/health', route => healthy ? route.fulfill({ json: {
     go2rtc: { available: true, streamsReadable: true, version: '1.2.3' }, device: { sessions: 0, processes: 0 },
   } }) : route.fulfill({ status: 503 }));
@@ -25,7 +28,7 @@ async function exerciseCameraSettings(browser, origin) {
     assert.equal(route.request().method(), 'PATCH');
     assert.equal(route.request().headers()['x-camera-action'], 'presentation');
     const fields = route.request().postDataJSON();
-    assert.deepEqual(fields, { alias: 'Front door', room: 'כניסה' });
+    assert.deepEqual(fields, { alias: 'Front door', room: 'כניסה', expected: { alias: '', room: 'כניסה' } });
     await editorReply.promise;
     alias = fields.alias;
     await route.fulfill({ json: fields });

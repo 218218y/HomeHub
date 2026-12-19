@@ -56,7 +56,7 @@ const defaults: Settings = {
 };
 
 export function CameraColumns({ value, change, icon }: { value: Preferences['columns']; change?: Actions['columns']; icon?: string }) {
-  return <label className="layout-select" title="מספר מצלמות בשורה">
+  return <label className="layout-select icon-button toolbar-icon" title="מספר מצלמות בשורה">
     {icon ? <svg aria-hidden="true"><use href={icon + '#grid'} /></svg> : <CameraIcon name="grid" />}
     <select id="columns" aria-label="מצלמות בשורה" value={value} onChange={event => change?.(event.currentTarget.value as Preferences['columns'])} disabled={!change}>
       <option value="auto">אוטומטי</option>

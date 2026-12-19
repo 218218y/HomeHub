@@ -7,6 +7,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .brand-mark {
@@ -20,10 +21,14 @@
 .cameras-main { max-width: 1640px; margin-inline: auto; padding: 24px clamp(14px, 3.9vw, 54px) 44px; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 .settings-slot { display: contents; }
-.layout-select { padding-inline-start: 9px; gap: 4px; }
+.layout-select { position: relative; padding: 0; }
 .layout-select svg { color: var(--muted); }
-.layout-select select { min-height: 36px; padding-inline: 4px 8px; background: transparent; border: 0; font-size: 13px; }
-.layout-select option { background: #252a2f; }
+.layout-select select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.layout-select option { color: CanvasText; background: Canvas; }
+.layout-select:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.camera-rooms { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px; }
+.camera-rooms button { flex: none; min-height: 32px; padding: 3px 12px; }
+.camera-rooms button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .workspace-note { margin-block: 0 12px; color: var(--muted); font-size: 13px; }
 .focus-bar { margin-block-end: 12px; }
 .focus-bar:not([hidden]) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

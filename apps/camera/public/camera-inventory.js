@@ -6,7 +6,7 @@ import { checked } from './camera-http.js';
 /** @typedef {'recordings'|'move'|'direct'|'locate'|'power'|'powerPending'|'poweredOff'|'eventMetadata'|'liveQuality'|'originalHighProfile'|'catalogWarmup'|'catalogLiveTrial'|'liveRecording'|'go2rtcRecording'|'archiveRecording'|'sharedLive'|'talk'|'talkWideband'|'talkPCMA'|'missingFromAccount'|'archiveLocalPilot'} Capability */
 /** @typedef {Partial<Record<Capability, boolean>> & {id?:string, group?:string, displayName?:string, addressStatus?:'unknown'|'recovering'|'ready'}} Features */
 /** @typedef {{id:string, name:string, layoutId:string, alias?:string, room?:string, membership?:Source[], features?:Features, go2rtcAvailable?:boolean, go2rtcConfigured?:boolean}} CameraRow */
-/** @typedef {{cameras:CameraRow[], inventoryAvailable:boolean, go2rtcAvailable:boolean, sources?:Record<Source, SourceState>, revision?:string, presentationIssue?:'presentationInvalid'|'presentationUnreadable'|null}} Inventory */
+/** @typedef {{cameras:CameraRow[], inventoryAvailable:boolean, go2rtcAvailable:boolean, sources?:Record<Source, SourceState>, revision?:string, presentationIssue?:'presentationInvalid'|'presentationUnreadable'|'presentationConflict'|null}} Inventory */
 
 const invalid = () => new Error('רשימת המצלמות שהתקבלה אינה תקינה. נסו לרענן.');
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -115,8 +115,9 @@ export function decodeInventory(value) {
     result.revision = value.revision;
   }
   if (value.presentationIssue !== undefined) {
-    if (value.presentationIssue !== null && value.presentationIssue !== 'presentationInvalid' && value.presentationIssue !== 'presentationUnreadable') throw invalid();
-    result.presentationIssue = value.presentationIssue;
+    const issue = value.presentationIssue;
+    if (issue !== null && issue !== 'presentationInvalid' && issue !== 'presentationUnreadable' && issue !== 'presentationConflict') throw invalid();
+    result.presentationIssue = issue;
   }
   // Unverified native inventory is never a source of capabilities.
   if (!result.inventoryAvailable) for (const row of result.cameras) delete row.features;

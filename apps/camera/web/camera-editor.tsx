@@ -31,7 +31,7 @@ function Editor({ dialog, edit, busy, submit, close }: {
   </dialog>;
 }
 
-export function mountCameraEditor(element: HTMLElement, save: (id: string, fields: Fields) => Promise<string | undefined>) {
+export function mountCameraEditor(element: HTMLElement, save: (id: string, fields: Fields & { expected: Fields }) => Promise<string | undefined>) {
   const root = createRoot(element);
   const dialog = { current: null as HTMLDialogElement | null };
   let current: Edit | undefined;
@@ -51,7 +51,7 @@ export function mountCameraEditor(element: HTMLElement, save: (id: string, field
     edit.status = '';
     render();
     try {
-      const error = await save(edit.draft.id, fields);
+      const error = await save(edit.draft.id, { ...fields, expected: { alias: edit.draft.alias, room: edit.draft.room } });
       if (current !== edit) return;
       if (error) edit.status = error;
       else close();

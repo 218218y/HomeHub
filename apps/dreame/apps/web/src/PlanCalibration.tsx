@@ -12,14 +12,14 @@ import { useZonePreference } from './useZonePreference';
 type RunState = ReturnType<typeof decodeExclusionRun>;
 const runLabels: Record<RunState['phase'], TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
-export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canChooseArea, selectedArea, chooseArea, verifyShortcutStop, run, cancel }: {
-  device: string; map: MapData; csrf: string; t: (key: TextKey) => string;
+export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canChooseArea, selectedArea, chooseArea, verifyShortcutStop, run, cancel }: {
+  device: string; floor: string; map?: MapData; csrf: string; t: (key: TextKey) => string;
   open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; readOnly?: boolean; snapshot: Snapshot;
   canStart: boolean; canStop: boolean; canHold: boolean; run: (command: Command) => Promise<Receipt | undefined>; cancel: () => Promise<unknown>;
   canChooseArea: boolean; selectedArea?: SavedLivingKitchen; chooseArea: (entry?: SavedLivingKitchen) => void;
   verifyShortcutStop?: (run: string) => void;
 }) {
-  const base = `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(map.id)}`;
+  const base = `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(floor)}`;
   const endpoint = `${base}/exclusion-plans`;
   const runEndpoint = `${base}/exclusion-run`;
   const [saved, setSaved] = useState<SavedLivingKitchen[]>();
@@ -42,8 +42,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const held = runState?.phase === 'held';
   const localActive = !!runState && !['idle', 'completed', 'interrupted', 'held'].includes(runState.phase);
   const active = Boolean(snapshot.sharedRun || snapshot.exclusionBusy || localActive);
-  const locked = busy || readOnly || !mapReady || saved === undefined;
-  const owner = (entry: SavedLivingKitchen) => held && runState?.plan === entry.id && runState.floor === map.id;
+  const locked = busy || readOnly || !map || !mapReady || saved === undefined;
+  const owner = (entry: SavedLivingKitchen) => held && runState?.plan === entry.id && runState.floor === floor;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -101,12 +101,12 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     } finally { generation.current++; inFlight.current = false; setBusy(false); }
   }
   async function perform(entry: SavedLivingKitchen, action: 'apply' | 'remove') {
-    if (inFlight.current || readOnly || (action === 'apply' && (!canStart || active || held || !mapReady || !runState || coordinated && !canHold)) ||
+    if (inFlight.current || readOnly || (action === 'apply' && (!canStart || active || held || !map?.revision || !mapReady || !runState || coordinated && !canHold)) ||
       (action === 'remove' && (!owner(entry) || !canStop))) return;
     inFlight.current = true; generation.current++; setBusy(true); setProblem(undefined); setNotice(undefined);
     try {
-      if (coordinated && action === 'apply') {
-        await run({ kind: 'coordinatedShortcut', floor: map.id, revision: map.revision!, shortcut: entry, overrides: {}, mapOnly: true });
+      if (coordinated && action === 'apply' && map?.revision) {
+        await run({ kind: 'coordinatedShortcut', floor, revision: map.revision, shortcut: entry, overrides: {}, mapOnly: true });
       } else {
         const state = await read(runEndpoint, decodeExclusionRun, 'POST', { id: entry.id, action, ...(action === 'apply' ? { expected: entry } : {}) }, csrf);
         setRunState(state);
@@ -117,9 +117,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const clearance = margin === '' ? NaN : Number(margin);
   const marginValid = Number.isInteger(clearance) && clearance >= 0 && clearance <= 65535;
   const expanded: Bounds | undefined = bounds && marginValid ? [bounds[0]-clearance, bounds[1]-clearance, bounds[2]+clearance, bounds[3]+clearance] : undefined;
-  const fits = !!expanded && expanded[2]-expanded[0] >= 100 && expanded[3]-expanded[1] >= 100 &&
+  const fits = !!map && !!expanded && expanded[2]-expanded[0] >= 100 && expanded[3]-expanded[1] >= 100 &&
     expanded[0] >= map.bounds[0] && expanded[1] >= map.bounds[1] && expanded[2] <= map.bounds[2] && expanded[3] <= map.bounds[3];
-  const limits: Bounds = marginValid ? [map.bounds[0]+clearance, map.bounds[1]+clearance, map.bounds[2]-clearance, map.bounds[3]-clearance] : map.bounds;
   const editLocked = locked || Boolean(editing && (owner(editing) || sharedHold));
   const clear = () => { setBounds(undefined); setDrawing(true); };
   const status = sharedHold === 'held' ? 'mapHoldNative' : sharedHold === 'removing' ? 'mapHoldRemoving' : sharedHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying';
@@ -136,7 +135,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     : saved?.find(entry => entry.id === preference.plan));
   const ownsCurrent = !!current && owner(current);
   const applied = !!sharedHold || ownsCurrent && !coordinated;
-  const coveredCurrent = !!current && zoneCovered(current, map);
+  const coveredCurrent = !!current && !!map && zoneCovered(current, map);
   const toggleDisabled = sharedHold ? !canStop || busy || sharedHold === 'removing'
     : applied ? busy || !canStop
     : locked || !!current && (!runState || !canStart || active || held || coveredCurrent || !usable.includes(current) || coordinated && !canHold);
@@ -164,13 +163,13 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     {!sharedHold && runState && runState.phase !== 'idle' && <p className="plan-run-status" role="status">{t(held && runState.restriction !== 'active' ? 'planHeldUnverified' : runLabels[runState.phase])}</p>}
     {!sharedHold && localActive && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {coveredCurrent && !applied && <p className="info-copy">{t('planRestrictionPermanent')}</p>}
-    {current && !usable.includes(current) && <p className="info-copy">{t('zoneInvalidGeometry')}</p>}
+    {mapReady && current && !usable.includes(current) && <p className="info-copy">{t('zoneInvalidGeometry')}</p>}
     {coordinated && !canHold && !active && <p className="info-copy">{t('mapHoldUnavailable')}</p>}
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
     {selectedArea && !optionsOpen && <p className="info-copy" role="status">{t('zoneIncludeInPlan')}: <bdi>{selectedArea.name}</bdi></p>}
     {optionsOpen && <div id={optionsId} className="zone-options">
       {saved?.length ? <ul className="plan-quick-list">{saved.map(entry => {
-        const covered = zoneCovered(entry, map);
+        const covered = !!map && zoneCovered(entry, map);
         const owns = owner(entry);
         const restriction = owns ? runState?.restriction === 'active' ? 'planRestrictionOn' : 'planRestrictionUnknown'
           : covered && sharedHold === 'held' ? 'planRestrictionOn' : covered && !sharedHold ? 'planRestrictionPermanent' : 'planRestrictionOff';
@@ -194,7 +193,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     {!open && notice && <p role="status">{t(notice)}</p>}
     {open && <Modal title={t('zoneTitle')} closeLabel={t('close')} close={() => { if (!busy) setOpen(false); }} className="plan-calibration">
       <p className="info-copy">{t('zoneInstructions')}</p>
-      <form onSubmit={event => { event.preventDefault(); if (fits && !editLocked && !drawing && name.trim()) void changeDefinition({action:'saveZone', revision:map.revision, bounds, marginMm:clearance, previous:editing?.id ?? null, expected:editing, name:name.trim()}); }}>
+      {map && <form onSubmit={event => { event.preventDefault(); if (fits && !editLocked && !drawing && name.trim()) void changeDefinition({action:'saveZone', revision:map.revision, bounds, marginMm:clearance, previous:editing?.id ?? null, expected:editing, name:name.trim()}); }}>
         <div className="plan-fields"><label>{t('zoneName')}<input maxLength={40} value={name} onChange={event => setName(event.target.value)} disabled={editLocked}/></label>
           <label>{t('planMargin')}<input type="number" min={0} max={65535} step={1} value={margin} onChange={event => setMargin(event.target.value)} disabled={editLocked}/></label></div>
         <div className="plan-actions"><button type="button" className="secondary-button" aria-pressed={drawing} disabled={editLocked} onClick={() => setDrawing(value => !value)}>{t('planDraw')}</button>
@@ -202,11 +201,14 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         {drawing && <p role="status">{t('planDrawHint')}</p>}
         <MapView map={map} deviceId={`plan-${device}`} demo={false} scope="zone" scopeLocked={editLocked} rooms={[]} toggleRoom={() => undefined} maps={[]} mapId={map.id} setMapId={() => undefined}
           canEdit={false} canSave={false} saveEdit={async () => undefined} t={t}
-          planArea={{exclusion: expanded ?? bounds, resize: !editLocked && !drawing && bounds ? { bounds, limits, onChange:setBounds, onRemove:clear } : undefined,
+          planArea={{exclusion: expanded ?? bounds, resize: !editLocked && !drawing && bounds ? { bounds,
+            limits: marginValid ? [map.bounds[0]+clearance, map.bounds[1]+clearance, map.bounds[2]-clearance, map.bounds[3]-clearance] : map.bounds,
+            onChange:setBounds, onRemove:clear } : undefined,
             onMark: !editLocked && drawing ? area => {setBounds(area); setDrawing(false);} : undefined}}/>
         <button type="submit" className="primary-button" disabled={editLocked || drawing || !fits || !name.trim()}>{t('zoneSave')}</button>
         {busy && <p role="status">{t('loading')}</p>}{problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
-      </form>
+      </form>}
+      {!mapReady && <p role="status">{t('mapNeedsRefresh')}</p>}
     </Modal>}
   </section>;
 }

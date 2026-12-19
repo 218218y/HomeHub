@@ -426,6 +426,7 @@ pub(crate) async fn project_run(
         .map(|(run, guard)| (run.id, guard));
     let snapshot = json!(run);
     let updated_at = timestamp();
+    let mut refresh_map = false;
     let epoch = {
         let live = app.live.read().unwrap();
         if live.selected_device() != Some(device) {
@@ -449,6 +450,8 @@ pub(crate) async fn project_run(
         live.epoch
     };
     if !app.update(epoch, |live| {
+        let previous = &live.snapshot["sharedRun"];
+        refresh_map = !previous["mapHold"].is_null() && previous["id"] != snapshot["id"];
         live.snapshot["sharedRun"] = snapshot;
         live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
         live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
@@ -462,6 +465,9 @@ pub(crate) async fn project_run(
         live.snapshot["coordinationUpdatedAt"] = json!(updated_at);
     }) {
         return Err(StatusCode::CONFLICT);
+    }
+    if refresh_map {
+        app.map_updates.send_modify(|n| *n += 1);
     }
     Ok(StatusCode::NO_CONTENT)
 }

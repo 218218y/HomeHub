@@ -844,6 +844,7 @@ async function exerciseContinuous(browser) {
   const turned = new Promise(resolve => { releaseCatalog = resolve; });
   const items = [cameraId, peerId].map((id, index) => ({
     id, layoutId: id, name: 'מצלמת בדיקה ' + index,
+    room: index ? 'חצר' : 'כניסה',
     features: { recordings: index === 0, direct: index === 0, eventMetadata: index === 0, archiveRecording: index === 0,
       group: index ? '2'.repeat(24) : group },
     go2rtcAvailable: true, go2rtcConfigured: true,
@@ -865,10 +866,13 @@ async function exerciseContinuous(browser) {
       });
       return Promise.resolve(new Response(body));
     };
-    if (window === top) localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep' }));
+    if (window === top) localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep', groupRooms: false }));
   });
   await page.route('**/api/cameras', route => route.fulfill({ json: {
     cameras: items, engineAvailable: true, inventoryAvailable: true, go2rtcAvailable: true,
+  } }));
+  await page.route('**/api/cameras/presentation', route => route.fulfill({ json: {
+    labels: Object.fromEntries(items.map(({ layoutId, room }) => [layoutId, { alias: '', room }])), issue: null,
   } }));
   await page.route('**/events?*', route => {
     const query = new URL(route.request().url()).searchParams;
@@ -1102,6 +1106,13 @@ async function exerciseContinuous(browser) {
     await page.goto(origin + '/cameras/');
     const tile = page.locator('.camera-card[data-id="' + cameraId + '"]');
     const peer = page.locator('.camera-card[data-id="' + peerId + '"]');
+    const rooms = page.getByRole('navigation', { name: 'חדרי מצלמות' });
+    assert.equal(await rooms.getByRole('button', { name: 'הכל', exact: true }).getAttribute('aria-pressed'), 'true');
+    await rooms.getByRole('button', { name: 'חצר', exact: true }).click();
+    assert.equal(await tile.isVisible(), false);
+    assert.equal(await peer.isVisible(), true);
+    await rooms.getByRole('button', { name: 'הכל', exact: true }).click();
+    assert.equal(await page.locator('#start-all, #stop-all, #open-recordings').allTextContents().then(strs => strs.join('').trim()), '');
     const clickControl = async name => {
       // Reveal the controls at the top of the picture, above the timeline.
       await tile.hover({ position: { x: 12, y: 8 } });
@@ -1297,6 +1308,23 @@ async function exerciseContinuous(browser) {
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, fullPlayback), true);
     assert.equal(await archivePicture.evaluate(video => video.currentTime), fullTime);
     assert.equal(media.length, fullRequests);
+    await page.locator('.camera-card.viewer-fullscreen').waitFor({ state: 'detached' });
+    items[1].features.recordings = true;
+    await page.locator('#refresh').click();
+    await peer.locator('.archive-timeline-trigger').waitFor();
+    await peer.hover({ position: { x: 12, y: 8 } });
+    await peer.locator('[data-action="fullscreen"]').click();
+    await page.locator('.camera-card.viewer-fullscreen[data-id="' + peerId + '"]').waitFor();
+    await clickTransient(page, peer.locator('[data-action="fullscreen"]'));
+    await page.locator('.camera-card.viewer-fullscreen').waitFor({ state: 'detached' });
+    assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, fullPlayback), true);
+    assert.equal(await archivePicture.evaluate(video => video.currentTime), fullTime);
+    assert.equal(media.length, fullRequests, 'switching fullscreen cameras does not reopen the recording');
+    items[1].features.recordings = false;
+    await page.locator('#refresh').click();
+    await peer.locator('.archive-timeline-trigger').waitFor({ state: 'hidden' });
+    await trigger.hover();
+    await dock.waitFor();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
 
