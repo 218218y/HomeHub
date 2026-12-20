@@ -2051,8 +2051,12 @@ test('a delayed remote view keeps a measured warm map fixed until explicitly app
   });
   try {
     await page.goto('/');
+    // Freeze the viewport for this preference test. Font and dashboard layout
+    // can legitimately resize the canvas while the delayed read is outstanding.
+    await page.addStyleTag({ content: '.dashboard .map-stage { flex: none; height: 640px; }' });
     await expect(page.locator('.orientation')).toContainText('90°');
     const projection = page.locator('.map-canvas > g[transform]').first();
+    await expect(projection).toHaveAttribute('transform', /^translate\([\d.]+ 319\) rotate\(90\)/);
     const original = await projection.getAttribute('transform');
     delayed.resolve();
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.test-robot.1')!).changedAt)).toBe(20);
