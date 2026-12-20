@@ -19,7 +19,8 @@ const screens = [
   ['switcher', '/', 'switcher-theme', 'light', '#f3f5ed'],
   ['aircare', '/', 'aircare-theme', 'light', '#edf4f3'],
   ['climate', '/', 'climate.display-theme', 'dark', '#101c1b'],
-  ['dreame', '/', 'dreame.lang', 'en', '#f5f7f4'],
+  // Dreame opens the real vacuum unless this browser chose the demonstration; the demonstration map is measured here.
+  ['dreame', '/', 'dreame.lang', 'en', '#f5f7f4', { 'dreame.mode': 'demo' }],
 ];
 const readiness = {
   'hub/': '#home-apps > a',
@@ -60,7 +61,7 @@ test('Saved presentation and home links are available with application scripts h
   const report = process.env.HOMEHUB_DISPLAY_REPORT;
   if (report) await mkdir(report, { recursive: true });
   const baseline = process.env.HOMEHUB_DISPLAY_BASELINE === '1';
-  for (const [id, path, key, value, color] of screens) {
+  for (const [id, path, key, value, color, seed = {}] of screens) {
     await t.test(id + path, async t => {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: 'light' });
       const name = id + path.replaceAll('/', '-');
@@ -79,8 +80,9 @@ test('Saved presentation and home links are available with application scripts h
       if (report) {
         await page.context().tracing.start({ screenshots: true, snapshots: true });
       }
-      await page.addInitScript(({ key, value }) => {
+      await page.addInitScript(({ key, value, seed }) => {
         localStorage.setItem(key, value);
+        for (const [name, item] of Object.entries(seed)) localStorage.setItem(name, item);
         window.shifts = [];
         window.frames = [];
         function record(time) {
@@ -105,7 +107,7 @@ test('Saved presentation and home links are available with application scripts h
             });
           }).observe({ type: 'layout-shift', buffered: true });
         }
-      }, { key, value });
+      }, { key, value, seed });
       const gate = Promise.withResolvers();
       t.after(gate.resolve);
       await page.route(url => /\/(home-client|manage-client|client|main|app)\.tsx$|\/assets\/(cameras|recordings)\.js$/.test(url.pathname), async route => {

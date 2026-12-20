@@ -89,14 +89,15 @@ test('configured installations and a shared-origin portal are isolated; blocked 
   const b = browser(), home = b.open('hub'), dev = b.open('hub', { port: 39732, members: [39732,39737] });
   const devCamera = b.open('camera', { port: 39737 });
   const camera = b.open('camera');
-  home.ui.set('light'); b.tick(); assert.equal(camera.ui.resolvedTheme, 'light'); assert.equal(devCamera.ui.resolvedTheme, 'dark');
-  dev.ui.set('light'); b.tick(); assert.equal(devCamera.ui.resolvedTheme, 'light');
-  home.ui.set('dark'); b.tick(); assert.equal(devCamera.ui.resolvedTheme, 'light');
+  // Every installation opens light; a choice on one is not carried to another.
+  home.ui.set('dark'); b.tick(); assert.equal(camera.ui.resolvedTheme, 'dark'); assert.equal(devCamera.ui.resolvedTheme, 'light');
+  dev.ui.set('dark'); b.tick(); assert.equal(devCamera.ui.resolvedTheme, 'dark');
+  home.ui.set('light'); b.tick(); assert.equal(devCamera.ui.resolvedTheme, 'dark');
   const portal = b.open('portal', { port: 443, members: [] }), remote = b.open('camera', { port: 443 });
   portal.ui.set('dark'); b.tick(); remote.ui.set('light'); assert.equal(portal.ui.resolvedTheme, 'dark');
   portal.ui.set('light'); portal.ui.set('dark'); b.tick(); assert.equal(remote.ui.resolvedTheme, 'dark');
-  const blocked = browser().open('hub', { blocked: true }); blocked.ui.set('light'); blocked.emit('focus');
-  assert.equal(blocked.ui.resolvedTheme, 'light');
+  const blocked = browser().open('hub', { blocked: true }); blocked.ui.set('dark'); blocked.emit('focus');
+  assert.equal(blocked.ui.resolvedTheme, 'dark');
   const blockedApp = browser().open('climate', { blocked: true }); blockedApp.ui.set('dark'); blockedApp.emit('focus');
   assert.equal(blockedApp.ui.resolvedTheme, 'dark');
 });
