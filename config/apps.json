@@ -7,7 +7,7 @@
     "camera": { "label": "מצלמות", "adapter": "node", "entry": "server.mjs", "page": "/cameras/", "health": "/health", "liveness": "/health/live", "service": "camera-hub", "ready": "ready", "dataSchema": 1, "persistent": ["camera-addresses.json", "camera-address-recovery.json", "camera-presentation.json", "camera-presentation-cloud.json", "camera-xiaomi.dpapi", "camera-power-state.json", "camera-power-unverified.json", "go2rtc.yaml"], "requiredPersistent": ["go2rtc.yaml"],
       "gateway": true, "home": { "summary": "צפייה ישירה", "icon": "camera", "art": "camera" } },
     "dreame": { "label": "Dreame", "adapter": "rust", "entry": "DreameBridge.exe", "page": "/", "health": "/health", "service": "dreame-bridge", "dataSchema": 2,
-      "persistent": ["session.dpapi", "session.dpapi.revoked", "device", "default-device.json", "default-device-cloud.json", "command-receipts", "voice-attempts", "map-views", "maintenance", "room-shortcuts", "living-kitchen", "shortcut-aliases", "attention"],
+      "persistent": ["session.dpapi", "session.dpapi.revoked", "device", "default-device.json", "default-device-cloud.json", "command-receipts", "voice-attempts", "map-views", "maintenance", "room-shortcuts", "living-kitchen", "shortcut-aliases", "shortcut-alias-sync", "attention"],
       "historicalData": { "1": { "persistent": ["session.dpapi", "device", "command-receipts", "map-views", "maintenance", "room-shortcuts"] } },
       "gateway": true, "home": { "summary": "שליטה בשואב הרובוטי", "icon": "robot", "art": "vacuum", "ltr": true } },
     "climate": { "label": "מזגנים", "adapter": "python", "entry": "TadiranClimate.exe", "page": "/", "health": "/health/homehub", "service": "tadiran-climate", "ready": "running", "dataSchema": 1, "database": "climate.sqlite3",
@@ -20,6 +20,7 @@
       "build": { "script": "Build.ps1", "versionModule": "application" },
       "gateway": true, "home": { "summary": "מתגים חכמים ותזמונים", "icon": "switcher", "art": "switcher", "ltr": true } },
     "aircare": { "label": "מטהרי אוויר", "adapter": "python", "entry": "AirCare.exe", "page": "/", "health": "/health", "service": "aircare", "ready": "running", "dataSchema": 1, "database": "aircare.sqlite3",
+      "persistent": ["aircare-schedule-edits.json", "aircare-schedule-cloud.json"],
       "build": { "script": "Build.ps1", "versionModule": "application" }, "installDefault": false,
       "gateway": true, "home": { "summary": "איכות אוויר ושליטה במטהרים", "icon": "aircare", "art": "aircare" } }
   },

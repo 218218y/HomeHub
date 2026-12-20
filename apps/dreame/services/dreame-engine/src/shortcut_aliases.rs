@@ -4,10 +4,10 @@
 
 use crate::{Api, App, views};
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path as FilePath, path::PathBuf};
+use std::{collections::BTreeMap, fs, io, path::Path as FilePath, path::PathBuf};
 use uuid::Uuid;
 
 const MAX_ALIASES: usize = 128;
@@ -55,6 +55,14 @@ pub(super) struct Change {
     alias: Option<String>,
     #[serde(default)]
     marks: Vec<Mark>,
+    #[serde(default)]
+    expected: Option<Expected>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Expected {
+    value: Option<Alias>,
 }
 
 /// One icon per mode, each with one to three passes.
@@ -82,7 +90,7 @@ fn folder(root: &FilePath) -> PathBuf {
     root.join("shortcut-aliases")
 }
 
-fn read(root: &FilePath, device: Uuid) -> io::Result<Vec<Alias>> {
+fn legacy(root: &FilePath, device: Uuid) -> io::Result<Vec<Alias>> {
     match fs::read(folder(root).join(format!("{device}.json"))) {
         Ok(bytes) if bytes.len() <= MAX_FILE => {
             serde_json::from_slice(&bytes).map_err(io::Error::other)
@@ -93,27 +101,167 @@ fn read(root: &FilePath, device: Uuid) -> io::Result<Vec<Alias>> {
     }
 }
 
-fn apply(root: &FilePath, device: Uuid, change: Change) -> io::Result<Vec<Alias>> {
-    let mut entries = read(root, device)?;
-    entries.retain(|entry| entry.id != change.id);
-    if change.alias.is_some() || !change.marks.is_empty() {
-        if entries.len() >= MAX_ALIASES {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput));
-        }
-        entries.push(Alias {
-            id: change.id,
-            name: change.name,
-            alias: change.alias.unwrap_or_default(),
-            marks: change.marks,
-        });
-        entries.sort_by_key(|entry| entry.id);
-    }
-    let dir = folder(root);
-    fs::create_dir_all(&dir)?;
-    views::write_json(&dir, &format!("{device}.json"), &entries)?;
-    Ok(entries)
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Edit {
+    value: Option<Alias>,
+    edit_id: Uuid,
+    edit_scope: Option<String>,
+    base_revision: u32,
+    prior_edit: Option<Uuid>,
 }
 
+#[derive(Deserialize)]
+struct Shared {
+    value: Option<Alias>,
+    revision: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Processed {
+    edit_id: Uuid,
+    conflict: bool,
+}
+
+#[derive(Default, Deserialize)]
+struct Cloud {
+    scope: Option<String>,
+    #[serde(default)]
+    items: BTreeMap<i64, Shared>,
+    #[serde(default)]
+    processed: BTreeMap<i64, Processed>,
+}
+
+fn sync_folder(root: &FilePath) -> PathBuf {
+    root.join("shortcut-alias-sync")
+}
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: PathBuf) -> io::Result<T> {
+    match fs::read(path) {
+        Ok(bytes) if bytes.len() <= 1024 * 1024 => {
+            serde_json::from_slice(&bytes).map_err(io::Error::other)
+        }
+        Ok(_) => Err(io::Error::other("alias synchronization file too large")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error),
+    }
+}
+
+fn state(root: &FilePath, device: Uuid) -> io::Result<(BTreeMap<i64, Edit>, Cloud)> {
+    let dir = sync_folder(root);
+    Ok((
+        read_json(dir.join(format!("{device}.edits.json")))?,
+        read_json(dir.join(format!("{device}.cloud.json")))?,
+    ))
+}
+
+fn pending(edit: &Edit, cloud: &Cloud, id: i64) -> bool {
+    (edit.edit_scope.is_none() || edit.edit_scope == cloud.scope)
+        && cloud
+            .processed
+            .get(&id)
+            .is_none_or(|receipt| receipt.edit_id != edit.edit_id)
+}
+
+fn projected(
+    root: &FilePath,
+    device: Uuid,
+    edits: &BTreeMap<i64, Edit>,
+    cloud: &Cloud,
+) -> io::Result<Vec<Alias>> {
+    let mut entries: BTreeMap<_, _> = legacy(root, device)?
+        .into_iter()
+        .map(|entry| (entry.id, entry))
+        .collect();
+    for (id, row) in &cloud.items {
+        entries.remove(id);
+        if let Some(value) = row.value.as_ref().filter(|value| value.id == *id) {
+            entries.insert(*id, value.clone());
+        }
+    }
+    for (id, edit) in edits {
+        if pending(edit, cloud, *id) || (cloud.scope.is_none() && edit.edit_scope.is_none()) {
+            entries.remove(id);
+            if let Some(value) = &edit.value {
+                entries.insert(*id, value.clone());
+            }
+        }
+    }
+    Ok(entries.into_values().collect())
+}
+
+fn read(root: &FilePath, device: Uuid) -> io::Result<Vec<Alias>> {
+    let (edits, cloud) = state(root, device)?;
+    projected(root, device, &edits, &cloud)
+}
+
+fn apply(root: &FilePath, device: Uuid, change: Change) -> io::Result<Vec<Alias>> {
+    let (mut edits, cloud) = state(root, device)?;
+    let value = (change.alias.is_some() || !change.marks.is_empty()).then(|| Alias {
+        id: change.id,
+        name: change.name,
+        alias: change.alias.unwrap_or_default(),
+        marks: change.marks,
+    });
+    let mut entries = projected(root, device, &edits, &cloud)?;
+    if change.expected.as_ref().is_some_and(|expected| {
+        entries.iter().find(|entry| entry.id == change.id) != expected.value.as_ref()
+    }) {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    entries.retain(|entry| entry.id != change.id);
+    if value.is_some() && entries.len() >= MAX_ALIASES {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    if !edits.contains_key(&change.id) && edits.len() >= 512 {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let prior_edit = edits
+        .get(&change.id)
+        .filter(|edit| pending(edit, &cloud, change.id))
+        .map(|edit| edit.edit_id);
+    edits.insert(
+        change.id,
+        Edit {
+            value,
+            edit_id: Uuid::new_v4(),
+            edit_scope: cloud.scope.clone(),
+            base_revision: cloud.items.get(&change.id).map_or(0, |row| row.revision),
+            prior_edit,
+        },
+    );
+    let dir = sync_folder(root);
+    fs::create_dir_all(&dir)?;
+    views::write_json(&dir, &format!("{device}.edits.json"), &edits)?;
+    projected(root, device, &edits, &cloud)
+}
+
+#[derive(Deserialize)]
+pub(super) struct ReadOptions {
+    #[serde(default)]
+    shared: bool,
+}
+
+fn report(root: &FilePath, device: Uuid) -> io::Result<serde_json::Value> {
+    let (edits, cloud) = state(root, device)?;
+    let conflicts = edits
+        .iter()
+        .filter_map(|(id, edit)| {
+            cloud
+                .processed
+                .get(id)
+                .filter(|receipt| receipt.edit_id == edit.edit_id && receipt.conflict)
+                .map(|_| *id)
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::json!({
+        "aliases": projected(root, device, &edits, &cloud)?,
+        "conflicts": conflicts,
+        "pending": edits.iter().any(|(id, edit)| pending(edit, &cloud, *id)),
+        "shared": cloud.scope.is_some(),
+    }))
+}
 /// The names belong to one robot, so only the selected robot's can be read or written.
 fn selected(app: &App, device: Uuid) -> Result<(), StatusCode> {
     match app.live.read().unwrap().selected_device() {
@@ -126,6 +274,8 @@ fn selected(app: &App, device: Uuid) -> Result<(), StatusCode> {
 fn storage_error(error: io::Error) -> StatusCode {
     if error.kind() == io::ErrorKind::InvalidInput {
         StatusCode::UNPROCESSABLE_ENTITY
+    } else if error.kind() == io::ErrorKind::AlreadyExists {
+        StatusCode::CONFLICT
     } else {
         eprintln!(
             "Shortcut alias storage failed: {:?}, OS code {:?}",
@@ -136,10 +286,21 @@ fn storage_error(error: io::Error) -> StatusCode {
     }
 }
 
-pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Vec<Alias>> {
+pub(super) async fn list(
+    State(app): State<App>,
+    Path(device): Path<Uuid>,
+    Query(options): Query<ReadOptions>,
+) -> Api<serde_json::Value> {
     let _gate = app.map_views.lock().unwrap();
     selected(&app, device)?;
-    read(&app.data_dir, device).map(Json).map_err(storage_error)
+    if options.shared {
+        report(&app.data_dir, device)
+    } else {
+        read(&app.data_dir, device)
+            .and_then(|entries| serde_json::to_value(entries).map_err(io::Error::other))
+    }
+    .map(Json)
+    .map_err(storage_error)
 }
 
 pub(super) async fn change(
@@ -180,6 +341,7 @@ mod tests {
                     name: "Robot name".into(),
                     alias: alias.map(Into::into),
                     marks: Vec::new(),
+                    expected: None,
                 },
             )
             .unwrap()
@@ -238,6 +400,49 @@ mod tests {
         assert!(!marked(&[mark(Mode::Mop, 0)]));
         assert!(!marked(&[mark(Mode::Mop, 4)]));
         assert!(!marked(&[mark(Mode::Both, 1), mark(Mode::Both, 2)]));
+    }
+
+    #[test]
+    fn a_cloud_tombstone_overrides_legacy_and_conflicts_retain_the_shared_value() {
+        let root = std::env::temp_dir().join(format!("dreame-alias-{}", Uuid::new_v4()));
+        let device = Uuid::new_v4();
+        fs::create_dir_all(folder(&root)).unwrap();
+        views::write_json(
+            &folder(&root),
+            &format!("{device}.json"),
+            &serde_json::json!([
+                {"id": 32, "name": "TRY", "alias": "Legacy"}
+            ]),
+        )
+        .unwrap();
+        fs::create_dir_all(sync_folder(&root)).unwrap();
+        let cloud_file = format!("{device}.cloud.json");
+        views::write_json(
+            &sync_folder(&root),
+            &cloud_file,
+            &serde_json::json!({
+                "scope": "home", "items": {"32": {"value": null, "revision": 2}}, "processed": {}
+            }),
+        )
+        .unwrap();
+        assert!(read(&root, device).unwrap().is_empty());
+        let edit =
+            serde_json::json!({"id":32,"name":"TRY","alias":"Local","expected":{"value":null}});
+        assert_eq!(
+            apply(&root, device, serde_json::from_value(edit).unwrap()).unwrap()[0].alias,
+            "Local"
+        );
+        let (edits, _) = state(&root, device).unwrap();
+        views::write_json(&sync_folder(&root), &cloud_file, &serde_json::json!({
+            "scope":"home", "items":{"32":{"value":{"id":32,"name":"TRY","alias":"Remote"},"revision":3}},
+            "processed":{"32":{"editId":edits[&32].edit_id,"conflict":true}}
+        })).unwrap();
+        assert_eq!(read(&root, device).unwrap()[0].alias, "Remote");
+        assert_eq!(
+            report(&root, device).unwrap()["conflicts"],
+            serde_json::json!([32])
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

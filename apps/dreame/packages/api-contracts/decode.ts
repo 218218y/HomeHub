@@ -71,6 +71,9 @@ const shortcutAlias = checked(shape({
   marks: optional(unique(list(shortcutMark), mark => mark.mode)),
 }), entry => entry.alias.length > 0 || !!entry.marks?.length);
 export const decodeShortcutAliases: Decoder<ShortcutAlias[]> = checked(unique(list(shortcutAlias), item => item.id), entries => entries.length <= 128);
+export const decodeShortcutAliasReport = (input: unknown) => Array.isArray(input)
+  ? { aliases: decodeShortcutAliases(input), conflicts: [] as number[], pending: false, shared: false }
+  : shape({ aliases: decodeShortcutAliases, conflicts: list(positiveInteger), pending: boolean, shared: boolean })(input);
 export const decodeNativeShortcutWrite = shape({ status: choice('verified', 'pending'), deleted: optional(boolean), id: checked(positiveInteger, id => id <= 128) });
 const nativeTask = shape({
   roomId: checked(positiveInteger, id => id <= 63),
@@ -228,6 +231,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   device: optional(decodeDevice), devices: optional(decodeDevices), runtimeGeneration: optional(nonempty),
   phase, battery: optional(percent), charging: optional(boolean),
   area: optional(number), minutes: optional(number), updatedAt: optional(timestamp), warning: maybeNull(integer),
+  cleaningProgress: maybeNull(checked(integer, n => n >= 0 && n <= 100)),
   faults: optional(list(faultAlert)),
   attention: optional(unique(list(attentionNotice), value => value.id)),
   pauseReason: maybeNull(choice('docking')),

@@ -23,7 +23,7 @@ type Props = {
   addZone?: (bounds: Bounds) => void; updateZone?: (index: number, expected: Bounds, next: Bounds) => void; removeZone?: (index: number) => void; clearZones?: () => void;
   planArea?: { exclusion?: Bounds; path?: string; onMark?: (bounds: Bounds) => void; resize?: { bounds: Bounds; limits: Bounds; onChange: (bounds: Bounds) => void; onRemove: () => void } };
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
-  connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
+  connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; progress?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
   driveTarget?: DriveTarget;
   mapState?: 'loading' | 'failed' | 'stale'; retryMap?: () => void;
   csrf?: string;
@@ -631,6 +631,7 @@ export function MapView(props: Props) {
       </div>
       {props.headerAction}
     </div>
+    {props.progress}
     {props.warning}
     {props.liveProgressStale && <p className="map-warning" data-note="true" role="status">{t('mapProgressStale')}</p>}
     {editTool && map && <div className="map-editor">

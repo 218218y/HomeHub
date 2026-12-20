@@ -16,6 +16,8 @@ import './style.css';
 const availability = { waiting: 'ממתין לקריאה', online: 'מחובר', offline: 'המטהר אינו זמין', needsAuthorization: 'נדרש חיבור מחדש',
   identityMismatch: 'נמצא מכשיר אחר בכתובת', unverified: 'תוצאת הפקודה לא אומתה', pendingVerification: 'ממתין לאימות מקומי', stale: 'המדידה אינה עדכנית' };
 const messages: Record<string, string> = { invalidInput: 'בדקו את הכתובת, האסימון ושם המטהר.', sessionExpired: 'רעננו את הדף ונסו שוב.',
+  scheduleNotConfigured: 'טרם התקבל חיבור לסנכרון התזמונים.', scheduleConflict: 'התזמון השתנה במחשב אחר. רעננו וערכו שוב.',
+  scheduleLimit: 'הגעתם למכסת התזמונים.',
   authorizationUnverified: 'המטהר לא החזיר תשובה מאומתת. בדקו את החיבור ואת האסימון של המטהר הזה.',
   alreadyRegistered: 'המטהר נמצא כבר ב־AirCare. אפשר לעדכן את החיבור מכרטיס המכשיר.', notFound: 'המטהר לא נמצא.',
   identityMismatch: 'המכשיר בכתובת הזו אינו המטהר שנבחר.', addressInUse: 'הכתובת משויכת למטהר אחר.',
@@ -75,6 +77,73 @@ function History({ id }: { id: string }) {
   return <section className="panel history"><div className="section-head"><h2>איכות האוויר היום</h2>
     <span className="muted">{graph.freshness === 'stale' ? 'מידע ישן' : graph.freshness === 'refreshing' ? freshnessLabel(graph) : '24 שעות אחרונות'}</span></div>
     {graph.value ? <Graph samples={graph.value.samples} /> : <p className="empty-chart">{freshnessLabel(graph)}</p>}
+  </section>;
+}
+
+type ScheduleValue = {device:string; model:string; name:string; minute:number; days:number; power:boolean; enabled:boolean};
+type ScheduleRow = {id:string; value:ScheduleValue|null; revision:number; editId:string|null; pending:boolean; conflict:boolean; rejectedValue?:ScheduleValue|null; last?:{at:number;outcome:string}|null};
+type ScheduleState = {configured:boolean; fresh:boolean; schedules:ScheduleRow[]};
+const scheduleValue = (v:unknown):v is ScheduleValue => object(v) && str(v.device) && str(v.model) && str(v.name) &&
+  num(v.minute) && Number.isInteger(v.minute) && v.minute>=0 && v.minute<1440 && num(v.days) && Number.isInteger(v.days) && v.days>=1 && v.days<=127 &&
+  bool(v.power) && bool(v.enabled);
+const scheduleRow = (v:unknown):v is ScheduleRow => object(v) && str(v.id) && (v.value===null || scheduleValue(v.value)) &&
+  num(v.revision) && (v.editId===null || str(v.editId)) && bool(v.pending) && bool(v.conflict) &&
+  (v.rejectedValue==null || scheduleValue(v.rejectedValue)) &&
+  (v.last==null || object(v.last) && num(v.last.at) && str(v.last.outcome));
+const scheduleState = (v:unknown) => decode<ScheduleState>(v,object(v) && bool(v.configured) && bool(v.fresh) && array(v.schedules,scheduleRow));
+const weekdays = ['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳'];
+const scheduleTime = (minute:number) => String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0');
+
+function Schedules({device, control}:{device:Device; control:boolean}) {
+  const [epoch,setEpoch]=useState(0);
+  const [draft,setDraft]=useState<{row?:ScheduleRow; value:ScheduleValue}>();
+  const operation=useOperation();
+  const load=useCallback((signal:AbortSignal)=>api('/schedules',scheduleState,'GET',undefined,signal),[epoch]);
+  const status=usePolling(load,3500);
+  const state=status.value;
+  const rows=state?.schedules.filter(item=>(item.value ?? item.rejectedValue)?.device===device.id) ?? [];
+  const change=(row:ScheduleRow|undefined,value:ScheduleValue|null) => operation.perform(async()=>{
+    const result=await api('/schedules',scheduleState,'POST',{id:row?.id??crypto.randomUUID(),value,
+      revision:row?.revision??0,editId:row?.editId??null});
+    setDraft(undefined);
+    setEpoch(v=>v+1);
+    return result;
+  });
+  return <section className="panel aircare-schedules"><div className="section-head"><h2>תזמונים</h2>
+    <span className="muted">{state?.fresh?'מסונכרן':state?.configured?'ממתין לסנכרון':'ממתין לחיבור'}</span></div>
+    <p className="muted">הפעלה וכיבוי לפי שעון ישראל. מחשב מצומד עם גישה למטהר מבצע את התזמון פעם אחת. אם אף מחשב אינו זמין במועד, הפעולה לא תבוצע באיחור.</p>
+    {!state?.configured && <p className="mode-note">תזמונים זמינים לאחר חיבור המחשב לסנכרון הבית.</p>}
+    {state?.schedules.some(item=>item.conflict) && <p role="alert">שינוי בתזמון נתקל בהתנגשות עם תזמון אחר או עריכה ממחשב אחר. הערך המשותף מופיע ברשימה.</p>}
+    {state?.schedules.some(item=>item.pending && item.value===null) && <p role="status">הסרת תזמון ממתינה לאישור בענן.</p>}
+    {rows.length===0 && state?.configured && <p className="muted">אין תזמונים שמורים למטהר זה.</p>}
+    {rows.map(row=>row.value && <div className="schedule-row" key={row.id}>
+      <div><strong dir="auto">{row.value.name}</strong><p className="muted"><bdi>{scheduleTime(row.value.minute)}</bdi> · {row.value.power?'הפעלה':'כיבוי'} · {weekdays.filter((_,i)=>row.value!.days & (1<<i)).join(' ')}
+      {row.value.enabled?'':' · מושבת'}{row.pending?' · ממתין לאישור':''}</p>
+      {row.last && <small>{new Date(row.last.at).toLocaleString('he-IL')} · {row.last.outcome==='verified'?'בוצע ואומת':row.last.outcome==='rejected'?'לא בוצע':'תוצאה לא אומתה'}</small>}</div>
+      {control && <div className="schedule-buttons">
+        <button disabled={operation.busy} onClick={()=>setDraft({row,value:{...row.value!}})}>עריכה</button>
+        <button disabled={operation.busy} onClick={()=>{if(window.confirm('להסיר את התזמון?')) void change(row,null);}}>הסרה</button>
+      </div>}
+    </div>)}
+    {rows.filter(row=>!row.value && row.conflict && row.rejectedValue).map(row=><div className="schedule-row" key={row.id}>
+      <span>{row.rejectedValue!.name} · השינוי נדחה</span>
+      {control && <button disabled={operation.busy} onClick={()=>setDraft({row,value:{...row.rejectedValue!}})}>ערוך מחדש</button>}
+    </div>)}
+    {control && state?.configured && !draft && <button className="primary" onClick={()=>setDraft({value:{device:device.id,model:device.model,name:'הפעלת מטהר',minute:480,days:127,power:true,enabled:true}})}>הוסף תזמון</button>}
+    {draft && <form onSubmit={event=>{event.preventDefault();void change(draft.row,draft.value);}}>
+      <label>שם<input value={draft.value.name} required maxLength={64} onChange={e=>setDraft({...draft,value:{...draft.value,name:e.target.value}})}/></label>
+      <label>שעה<input type="time" dir="ltr" required value={scheduleTime(draft.value.minute)} onChange={e=>{
+        const [h,m]=e.target.value.split(':').map(Number);
+        if(Number.isFinite(h)&&Number.isFinite(m)) setDraft({...draft,value:{...draft.value,minute:h!*60+m!}});
+      }}/></label>
+      <div className="schedule-days" role="group" aria-label="ימי השבוע">{weekdays.map((day,i)=><button type="button" key={day} aria-pressed={Boolean(draft.value.days & (1<<i))}
+        onClick={()=>setDraft({...draft,value:{...draft.value,days:draft.value.days^(1<<i)}})}>{day}</button>)}</div>
+      <label>פעולה<select value={draft.value.power?'on':'off'} onChange={e=>setDraft({...draft,value:{...draft.value,power:e.target.value==='on'}})}><option value="on">הפעלה</option><option value="off">כיבוי</option></select></label>
+      <label className="schedule-enabled"><input type="checkbox" checked={draft.value.enabled} onChange={e=>setDraft({...draft,value:{...draft.value,enabled:e.target.checked}})}/>פעיל</label>
+      <div className="schedule-buttons"><button className="primary" disabled={operation.busy||!draft.value.days||!draft.value.name.trim()}>שמור תזמון</button>
+        <button type="button" disabled={operation.busy} onClick={()=>setDraft(undefined)}>ביטול</button></div>
+    </form>}
+    {operation.notice && <p role="alert">{operation.notice}</p>}
   </section>;
 }
 
@@ -280,6 +349,7 @@ export function App() {
               .filter(item => bool(values[item.key])).map(item => <Toggle key={item.key} title={item.name} checked={Boolean(values[item.key])} disabled={disabled(item.key)} change={() => command(item.key, !values[item.key])}/>)}
             {selectors.filter(item => num(values[item.key])).map(item => <Segments key={item.key} title={item.title} value={Number(values[item.key])} options={item.options} names={item.names} disabled={disabled(item.key)} change={value => command(item.key, value)}/>)}
           </section>}
+          <Schedules key={'schedules-'+device.id} device={device} control={mountedControl}/>
           <section className="panel actions"><button disabled={!mountedControl || operation.busy} onClick={() => void perform(device.name, async () => {
             const item = await api('/devices/' + id + '/refresh', single, 'POST'); reload(); return item;
           }, item => ({ message: availability[item.availability], tone: item.availability === 'online' ? 'success' : 'warning' }))}>רענון מצב</button>

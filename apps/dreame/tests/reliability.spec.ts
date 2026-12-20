@@ -508,7 +508,7 @@ test('a nickname is kept by HomeHub and shown instead of the robot name', async 
   await zoneFixture(page);
   let aliases: { id: number; name: string; alias: string }[] = [];
   const writes: unknown[] = [];
-  await page.route('**/api/v1/devices/test-robot/shortcut-aliases', route => {
+  await page.route('**/api/v1/devices/test-robot/shortcut-aliases*', route => {
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON();
       writes.push(body);
@@ -523,7 +523,7 @@ test('a nickname is kept by HomeHub and shown instead of the robot name', async 
   await dialog.getByRole('textbox', { name: 'Nickname' }).fill('Dinner table');
   await dialog.getByRole('button', { name: 'Save nickname' }).click();
   await expect(dialog.getByRole('heading', { name: 'Dinner table' })).toBeVisible();
-  expect(writes).toEqual([{ id: 32, name: 'Kitchen', alias: 'Dinner table', marks: [] }]);
+  expect(writes).toEqual([{ id: 32, name: 'Kitchen', alias: 'Dinner table', marks: [], expected: { value: null } }]);
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('button', { name: 'Dinner table', exact: true })).toBeVisible();
 });
@@ -532,7 +532,7 @@ test('icons with a number of passes can mark a shortcut, with or without a nickn
   await zoneFixture(page);
   let aliases: { id: number; name: string; alias: string; marks?: unknown[] }[] = [];
   const writes: unknown[] = [];
-  await page.route('**/api/v1/devices/test-robot/shortcut-aliases', route => {
+  await page.route('**/api/v1/devices/test-robot/shortcut-aliases*', route => {
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON();
       writes.push(body);
@@ -553,7 +553,7 @@ test('icons with a number of passes can mark a shortcut, with or without a nickn
   await dialog.getByRole('button', { name: 'Vacuum & mop ×3', exact: true }).click();
   await dialog.getByRole('button', { name: 'Save nickname' }).click();
   await expect.poll(() => writes).toEqual([{ id: 32, name: 'Kitchen', alias: null,
-    marks: [{ mode: 'sweep', passes: 1 }, { mode: 'mop', passes: 2 }] }]);
+    marks: [{ mode: 'sweep', passes: 1 }, { mode: 'mop', passes: 2 }], expected: { value: null } }]);
   await dialog.getByRole('button', { name: 'Close' }).click();
   const row = page.locator('.shortcut-run');
   await expect(row).toContainText('Kitchen');
@@ -1794,6 +1794,24 @@ test('a saved position is not presented as a live robot location in the drive pr
   await expect(dialog.locator('.map-canvas')).toBeVisible();
   await expect(dialog.locator('.robot-marker')).toHaveCount(0);
   await expect(dialog.locator('.drive-position')).toContainText('No reported robot position yet');
+});
+
+test('cleaning progress uses current robot reports and verified completed stages', async ({page}) => {
+  const snapshot: Snapshot = {...emptySnapshot, device, connection: 'online', phase: 'cleaning', cleaningJob: true,
+    mode:'mop', cleaningProgress: 42, coordinationArmed: true, coordinationUpdatedAt: Date.now(),
+    sharedRun: {id:'run',state:'dispatching',stage:1,total:3,controlPaused:false}};
+  await mockBridge(page,snapshot);
+  await page.goto('/');
+  const stage = page.getByRole('progressbar',{name:'Robot-reported cleaning progress'});
+  const program = page.getByRole('progressbar',{name:'Verified stages completed'});
+  await expect(stage).toHaveAttribute('value','42');
+  await expect(program).toHaveAttribute('value','1');
+  await expect(program).toHaveAttribute('max','3');
+  snapshot.cleaningProgress = null;
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot',{data:JSON.stringify(value)})),snapshot);
+  await expect(stage).toHaveCount(0);
+  await expect(page.getByText('Waiting for a current progress report')).toBeVisible();
+  await expect(program).toHaveAttribute('value','1');
 });
 
 test('stop stays available with stale robot data and waits for verification', async ({ page }) => {

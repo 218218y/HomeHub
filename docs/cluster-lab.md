@@ -1,5 +1,90 @@
 # HomeHub cluster lab
 
+## Household settings and local preferences
+
+On paired production computers, camera names and room membership, the default
+Dreame robot, native shortcut nicknames/icons, temporary no-go definitions and
+saved independent-pass plans are household data. Native robot schedules and
+device-side settings are read from their manufacturer instead of duplicating
+the underlying configuration. Home shortcuts, camera layout/order, playback
+cursor, map zoom, last selected robot, browser theme and LAN credentials remain
+local. Nickname synchronization is scoped to the physical robot UUID and
+shortcut ID, with the original native name retained to avoid applying a
+nickname to an unrelated reused shortcut ID. Older local nickname files are
+imported only into previously absent records. Deletion retains a revision.
+
+AirCare weekly power schedules are shared among approved nodes. The database
+admits a single physical device and civil-time minute on the Israel calendar.
+A currently available computer with an authenticated local purifier binding
+can execute the occurrence. A lost admission response consumes the occurrence,
+and a lost command response retains an unknown receipt. If no computer can
+claim within the first 12 seconds of the minute, the occurrence is missed.
+Editing a schedule is separate from dispatch. New and changed schedules
+become eligible from the next minute, after the shared revision is confirmed.
+The cloud does not contact the purifier directly. This feature requires
+migrations `20261220090000`, `20261220100000` and `20261220100100` and current
+Platform, Dreame and AirCare packages. No vendor schedule write is inferred
+from Xiaomi authentication.
+
+### Scope still requiring integration
+
+| Data | Present implementation | Required before enabling shared execution |
+| --- | --- | --- |
+| Climate groups, device labels and local schedules | SQLite and shared-definition lab contracts; standalone scheduler owns dispatch | Verified stable catalog bindings, live definition editing/projection, atomic occurrence admission at the scheduler's actual command boundary, and migration of existing rules without duplicate execution |
+| Lighting profiles and local schedules | Shared canonical plan and a limited main-power pilot | Complete the device/action capability matrix, use the canonical claim for all supported local schedule operations, preserve overrides/skip, and disable legacy local duplicate execution during activation |
+| Dreame saved room selections | Local room-shortcuts data | Share the room definition only after preserving matching floor identity and map revision semantics |
+| Switcher device schedules, Dreame native schedules | Device-owned slots | Read back from the device; no second execution scheduler |
+| AirCare/Switcher/Lighting/Climate display labels and room membership | Local registration or lab catalog | Reuse verified device identity and shared catalog projection; never replicate IPs, tokens or connection objects |
+
+Preferences for household approval: whether to share the map's display angle
+(currently local), favorite profiles and favorite device lists, and
+the local default cleaning presets that are not explicitly saved as plans.
+Camera privacy settings and recording policies belong to the physical camera
+or its manufacturer profile. Reading them from the camera avoids a second
+configuration authority. A change to surveillance should be visible on the
+other clients through readback after the operation.
+
+### Xiaomi camera setting feasibility
+
+The pinned Xiaomi bridge already provides cancellable MIoT property reads
+and writes with readback (see Camera's `power_lab.go`). Device specification
+tables establish candidate properties by model. They do not establish what
+an installed camera's firmware accepts or whether the Home Surveillance
+Assistant switch in Xiaomi Home uses exactly the same setting.
+
+| Model | Motion detection candidate | Tracking candidate |
+| --- | --- | --- |
+| isa.camera.hlc7, isa.camera.hlc9a | service 5, property 1 | not established |
+| chuangmi.camera.046c04 | 5.1 | motion 2.8 |
+| chuangmi.camera.061a03 | 5.1 | human 2.11 |
+| mxiang.camera.c301 | 5.1 | motion 2.8 |
+| mxiang.camera.c500os | 5.1 | motion 2.8, human 2.9 |
+| mxiang.camera.moc006 | 5.1 | human 2.9 |
+
+Night vision, watermark, recording mode, indicator light and sensitivity are
+also model-dependent. In particular, the HLC7 and C500 Dual recording
+enumerations and sensitivity values differ. A production settings endpoint
+requires read-only discovery on each actual model, then user-approved
+write/readback and comparison against Xiaomi Home. It must expose a fixed
+allowlist per model rather than arbitrary service/property IDs.
+References: [HLC7](https://home.miot-spec.com/spec/isa.camera.hlc7),
+[AW200](https://home.miot-spec.com/en/spec/isa.camera.hlc9a),
+[SE+](https://home.miot-spec.com/en/spec/chuangmi.camera.046c04),
+[C500 Pro](https://home.miot-spec.com/en/spec/chuangmi.camera.061a03),
+[C301](https://home.miot-spec.com/en/spec/mxiang.camera.c301),
+[C500 Dual](https://home.miot-spec.com/en/spec/mxiang.camera.c500os),
+[CW300](https://home.miot-spec.com/en/spec/mxiang.camera.moc006).
+Neither [Purifier 4](https://home.miot-spec.com/en/spec/zhimi.airp.mb5) nor
+[Purifier 4 mb5a](https://home.miot-spec.com/en/spec/zhimi.airp.mb5a) lists a
+native weekly schedule property. Xiaomi cloud automation creation is not
+verified by HomeHub's current account integration.
+
+The Dreame map displays a current device-reported progress percentage
+from notification property 4.63 when received, and verified completed stage
+counts for a coordinated plan. Neither estimated time remaining nor an
+area-derived percentage is inferred when the device provides no progress
+notification. The measured area and elapsed minutes remain available.
+
 Use synthetic homes, profiles and devices in the lab. The installed Platform can run the read-only shadow agent. The source tools below remain separate from the installed package.
 
 ## Installed shadow pilot

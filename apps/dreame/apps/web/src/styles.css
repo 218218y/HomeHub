@@ -188,6 +188,11 @@ h1 { font-size: clamp(28px, 3.08vw, 47px); letter-spacing: -.047em; line-height:
 .map-card:fullscreen { width: 100%; height: 100%; padding: 10px; border-radius: 0; background: var(--surface); overflow: auto; }
 .map-stale { color: var(--warning-text); }
 .map-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; }
+.cleaning-progress { display: grid; gap: 7px; margin: 0 16px 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.cleaning-progress-line { display: grid; grid-template-columns: minmax(0, auto) minmax(40px, 1fr) auto; align-items: center; gap: 9px; font-size: .8rem; }
+.cleaning-progress-line progress { width: 100%; height: 6px; accent-color: var(--accent); border: 0; }
+.cleaning-progress-line small { grid-column: 2 / -1; color: var(--muted); }
+.cleaning-progress-line bdi { font-variant-numeric: tabular-nums; }
 .map-status { display: grid; gap: 3px; }
 .map-status-caption { color: var(--muted); font-size: 10px; font-weight: 630; }
 .map-status .control-state { min-height: 29px; }

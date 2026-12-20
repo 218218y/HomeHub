@@ -170,6 +170,7 @@ export type Snapshot = {
     robot?: string; httpData?: string; mqttData?: string; geometry?: string; progress?: string; stationSettingsStale?: boolean };
   device?: Device; devices?: Device[]; runtimeGeneration?: string; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
+  cleaningProgress?: number | null;
   attention?: AttentionNotice[]; pauseReason?: 'docking' | null;
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
   maximumSuctionActive?: boolean | null; maximumSuctionAvailable?: boolean;

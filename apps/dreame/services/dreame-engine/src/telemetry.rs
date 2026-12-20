@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 const STATE: PropId = PropId::new(2, 1);
 const STATION: PropId = PropId::new(4, 25);
 pub(crate) const TASK: PropId = PropId::new(4, 7);
+pub(crate) const CLEANING_PROGRESS: PropId = PropId::new(4, 63);
 pub const ROBOT_MAX_AGE: Duration = Duration::from_secs(90);
 
 #[derive(Default)]
@@ -42,6 +43,20 @@ impl Telemetry {
         if self.status.ctx != report.ctx {
             self.status = Status::from_values(self.status.raw.iter(), report.ctx);
         }
+        // Progress is a notification belonging to the current physical task,
+        // not a persistent counter. Invalidate it at task/mode transitions.
+        let task_fields = [STATE, TASK, crate::commands::MODE];
+        if task_fields.iter().any(|id| {
+            changed.is_none_or(|ids| ids.contains(id))
+                && self.observed.get(id).is_none_or(|last| *last <= observed)
+                && report
+                    .raw
+                    .get(id)
+                    .is_some_and(|value| self.status.raw.get(id) != Some(value))
+        }) {
+            self.observed.remove(&CLEANING_PROGRESS);
+            self.status.raw.remove(&CLEANING_PROGRESS);
+        }
         // A new station cycle must not inherit progress from its predecessor.
         // Reject late station observations just as we do below for each field.
         if changed.is_none_or(|ids| ids.contains(&STATION))
@@ -57,6 +72,16 @@ impl Telemetry {
             self.status.raw.remove(&progress);
         }
         for (id, value) in &report.raw {
+            if *id == CLEANING_PROGRESS
+                && (changed.is_none()
+                    || task_fields.iter().any(|field| {
+                        self.observed
+                            .get(field)
+                            .is_some_and(|last| *last > observed)
+                    }))
+            {
+                continue;
+            }
             if *id == crate::commands::DRYING_PROGRESS
                 && (changed.is_none()
                     || self
@@ -84,6 +109,7 @@ impl Telemetry {
             if [
                 crate::commands::DRYING_PROGRESS,
                 crate::commands::DRAINAGE_STATUS,
+                CLEANING_PROGRESS,
             ]
             .contains(&property.id)
                 || device_settings::requires_direct_observation(property.id)
@@ -104,11 +130,26 @@ impl Telemetry {
             {
                 continue;
             }
+            if [STATE, TASK, crate::commands::MODE].contains(&property.id)
+                && self.status.raw.get(&property.id) != Some(&property.value)
+            {
+                self.observed.remove(&CLEANING_PROGRESS);
+                self.status.raw.remove(&CLEANING_PROGRESS);
+            }
             self.status.update(property.id, &property.value);
             if let Some(at) = at {
                 self.observed.insert(property.id, at);
             }
         }
+    }
+
+    pub fn cleaning_progress(&self) -> Option<i64> {
+        if self.is_stale(CLEANING_PROGRESS) || self.is_stale(TASK) {
+            return None;
+        }
+        self.status
+            .cleaning_progress
+            .filter(|value| (0..=100).contains(value))
     }
 
     pub fn observe_robot(&mut self, at: Instant) -> bool {
@@ -368,6 +409,35 @@ mod tests {
         report.update(progress, &RawValue::Int(0));
         telemetry.merge(&report, Instant::now(), Some(&[progress]));
         assert_eq!(crate::commands::drying_progress(&telemetry.status), Some(0));
+    }
+
+    #[test]
+    fn cleaning_progress_requires_a_current_notification_for_the_current_task() {
+        let mut telemetry = Telemetry::default();
+        let mut report = Status::default();
+        let progress = CLEANING_PROGRESS;
+        report.update(TASK, &RawValue::Int(1));
+        report.update(progress, &RawValue::Int(48));
+        let before_transition = Instant::now() - Duration::from_secs(1);
+        telemetry.merge(&report, before_transition, Some(&[TASK, progress]));
+        assert_eq!(telemetry.cleaning_progress(), Some(48));
+        report.update(TASK, &RawValue::Int(2));
+        telemetry.merge(&report, Instant::now(), Some(&[TASK]));
+        assert_eq!(telemetry.cleaning_progress(), None);
+        telemetry.merge(&report, before_transition, Some(&[progress]));
+        assert_eq!(telemetry.cleaning_progress(), None);
+        telemetry.merge_cache(
+            &[CachedProp {
+                id: progress,
+                value: RawValue::Int(99),
+                updated_ms: Some(crate::timestamp() as i64),
+            }],
+            Instant::now(),
+        );
+        assert_eq!(telemetry.cleaning_progress(), None);
+        report.update(progress, &RawValue::Int(0));
+        telemetry.merge(&report, Instant::now(), Some(&[progress]));
+        assert_eq!(telemetry.cleaning_progress(), Some(0));
     }
 
     #[test]

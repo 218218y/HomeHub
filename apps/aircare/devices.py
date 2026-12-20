@@ -489,7 +489,7 @@ class Devices:
             tasks = list(active.values()) + ([pending_task] if pending_task is not None else [])
             await cancel_tasks(tasks)
 
-    async def command(self, identity, field, value):
+    async def command(self, identity, field, value, *, budget_ms=None):
         if self.stopping:
             return command_outcome("busy")
         self.entry(identity)
@@ -499,7 +499,8 @@ class Devices:
         if identity in self.commanding:
             return command_outcome("busy")
         abandoned = asyncio.Event()
-        task = asyncio.create_task(self._command(identity, field, value, abandoned),
+        deadline = monotonic() + budget_ms / 1000 if budget_ms is not None else None
+        task = asyncio.create_task(self._command(identity, field, value, abandoned, deadline),
                                    name=f"aircare:command:{identity}")
         self.commanding[identity] = task
         task.add_done_callback(lambda done: self._command_finished(identity, done))
@@ -533,9 +534,12 @@ class Devices:
                                       "lastMode": observed.get("mode", reading.get("lastMode"))}
         self.last_poll.pop(identity, None)
 
-    async def _command(self, identity, field, value, abandoned):
+    async def _command(self, identity, field, value, abandoned, deadline=None):
+        def canceled():
+            return self.stopping or abandoned.is_set() or (deadline is not None and monotonic() >= deadline)
+
         async with self.lock(identity):
-            if self.stopping or abandoned.is_set():
+            if canceled():
                 return command_outcome("canceled")
             row = self.entry(identity)
             token = self.vault.get(row["credential"])
@@ -552,7 +556,7 @@ class Devices:
                 self.unavailable(identity, "offline")
                 return command_outcome("offline")
             try:
-                if self.stopping or abandoned.is_set():
+                if canceled():
                     return command_outcome("canceled")
                 fields = list(MODE_FIELDS) if field in MODE_FIELDS else [field]
                 required_mode = REQUIRED_MODE.get(field)
@@ -577,7 +581,7 @@ class Devices:
                 if before.get(field) == value:
                     self.record_readback(identity, fields, before)
                     return command_outcome("verified")
-                if self.stopping or abandoned.is_set():
+                if canceled():
                     return command_outcome("canceled")
                 attempt = CommandAttempt()
                 async def write():

@@ -274,7 +274,7 @@ test('every data entry a component names is classified against the storage contr
   const contracts = {
     dreame: {
       persistent: ['session.dpapi', 'device', 'default-device.json', 'default-device-cloud.json', 'command-receipts', 'map-views',
-        'room-shortcuts', 'living-kitchen', 'voice-attempts', 'shortcut-aliases', 'attention'],
+        'room-shortcuts', 'living-kitchen', 'voice-attempts', 'shortcut-aliases', 'shortcut-alias-sync', 'attention'],
       // Recreated by the running process; meaningless in another generation.
       runtime: ['bridge.lock', 'supervisor-heartbeat'],
       sources: await files(join(root, 'apps/dreame/services/dreame-engine/src'), /\.rs$/, true),

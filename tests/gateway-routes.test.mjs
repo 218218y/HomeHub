@@ -104,8 +104,8 @@ const routes = {
       'GET /api/diagnostics', 'GET /api/schema'],
   },
   aircare: {
-    view: ['GET /', 'GET /assets/{file}', 'GET /health', 'GET /api/devices', 'GET /api/devices/{aircare}/history'],
-    control: ['POST /api/devices/{aircare}/refresh', 'POST /api/devices/{aircare}/command'],
+    view: ['GET /', 'GET /assets/{file}', 'GET /health', 'GET /api/devices', 'GET /api/devices/{aircare}/history', 'GET /api/schedules'],
+    control: ['POST /api/devices/{aircare}/refresh', 'POST /api/devices/{aircare}/command', 'POST /api/schedules'],
     local: ['GET /home', 'HEAD /home', 'POST /api/devices', 'PATCH /api/devices/{aircare}',
       'DELETE /api/devices/{aircare}', 'GET /api/xiaomi', 'POST /api/xiaomi', 'POST /api/xiaomi/password',
       'GET ' + xiaomi + '/captcha/{challenge}', 'POST ' + xiaomi + '/captcha', 'POST ' + xiaomi + '/email/send',
