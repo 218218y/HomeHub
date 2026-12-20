@@ -3,11 +3,14 @@
 ## Household settings and local preferences
 
 On paired production computers, camera names and room membership, the default
-Dreame robot, native shortcut nicknames/icons, temporary no-go definitions and
-saved independent-pass plans are household data. Native robot schedules and
+Dreame robot, native shortcut nicknames/icons, temporary no-go definitions,
+saved independent-pass plans and cleaning defaults are household data. Cleaning
+defaults are saved per robot in Dreame settings and can be applied from the
+cleaning controls. Saving them never changes a running plan. Native robot schedules and
 device-side settings are read from their manufacturer instead of duplicating
 the underlying configuration. Home shortcuts, camera layout/order, playback
-cursor, map zoom, last selected robot, browser theme and LAN credentials remain
+cursor, map angle and zoom, favorite profiles and device lists, last selected robot,
+browser theme and LAN credentials remain
 local. Nickname synchronization is scoped to the physical robot UUID and
 shortcut ID, with the original native name retained to avoid applying a
 nickname to an unrelated reused shortcut ID. Older local nickname files are
@@ -36,9 +39,6 @@ from Xiaomi authentication.
 | Switcher device schedules, Dreame native schedules | Device-owned slots | Read back from the device; no second execution scheduler |
 | AirCare/Switcher/Lighting/Climate display labels and room membership | Local registration or lab catalog | Reuse verified device identity and shared catalog projection; never replicate IPs, tokens or connection objects |
 
-Preferences for household approval: whether to share the map's display angle
-(currently local), favorite profiles and favorite device lists, and
-the local default cleaning presets that are not explicitly saved as plans.
 Camera privacy settings and recording policies belong to the physical camera
 or its manufacturer profile. Reading them from the camera avoids a second
 configuration authority. A change to surveillance should be visible on the
@@ -46,27 +46,27 @@ other clients through readback after the operation.
 
 ### Xiaomi camera setting feasibility
 
-The pinned Xiaomi bridge already provides cancellable MIoT property reads
-and writes with readback (see Camera's `power_lab.go`). Device specification
-tables establish candidate properties by model. They do not establish what
-an installed camera's firmware accepts or whether the Home Surveillance
-Assistant switch in Xiaomi Home uses exactly the same setting.
+Open a camera tile's action menu and choose Settings. The dialog reads the
+camera's current values through Xiaomi and uses the same power confirmation
+and verified readback as the earlier tile control. Both channels on a C500
+Dual refer to one physical camera. Home Surveillance and available tracking
+switches are read on demand. A write compares the value originally read,
+sends one MIoT request and reads the result back. Settings are sourced from
+the camera rather than copied to Supabase.
 
-| Model | Motion detection candidate | Tracking candidate |
+| Model | Home Surveillance read/write | Tracking read/write |
 | --- | --- | --- |
-| isa.camera.hlc7, isa.camera.hlc9a | service 5, property 1 | not established |
+| isa.camera.hlc7, isa.camera.hlc9a | service 5, property 1 | unavailable |
 | chuangmi.camera.046c04 | 5.1 | motion 2.8 |
 | chuangmi.camera.061a03 | 5.1 | human 2.11 |
 | mxiang.camera.c301 | 5.1 | motion 2.8 |
-| mxiang.camera.c500os | 5.1 | motion 2.8, human 2.9 |
+| mxiang.camera.c500os | 5.1 | human 2.9, motion 2.8 read-only |
 | mxiang.camera.moc006 | 5.1 | human 2.9 |
 
-Night vision, watermark, recording mode, indicator light and sensitivity are
-also model-dependent. In particular, the HLC7 and C500 Dual recording
-enumerations and sensitivity values differ. A production settings endpoint
-requires read-only discovery on each actual model, then user-approved
-write/readback and comparison against Xiaomi Home. It must expose a fixed
-allowlist per model rather than arbitrary service/property IDs.
+These property changes were checked on the installed models and restored to
+the original values. C500 Dual firmware reported motion tracking 2.8 but did
+not confirm a change to it. Night vision, recording policy, sensitivity and
+notification schedules remain outside the settings dialog.
 References: [HLC7](https://home.miot-spec.com/spec/isa.camera.hlc7),
 [AW200](https://home.miot-spec.com/en/spec/isa.camera.hlc9a),
 [SE+](https://home.miot-spec.com/en/spec/chuangmi.camera.046c04),

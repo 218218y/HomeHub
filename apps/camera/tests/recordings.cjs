@@ -688,6 +688,19 @@ async function exerciseRecordingControl(browser, mount = '') {
     });
     let powered = true;
     const powerCommands = [];
+    let tracking = false;
+    const settingCommands = [];
+    await page.route('**/api/devices/' + id + '/settings', route => {
+      assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/settings');
+      if (route.request().method() === 'POST') {
+        assert.equal(route.request().headers()['x-camera-action'], 'settings');
+        const change = route.request().postDataJSON();
+        assert.deepEqual(change, { setting: 'humanTracking', expected: tracking, on: !tracking });
+        settingCommands.push(change);
+        tracking = change.on;
+      }
+      return route.fulfill({ json: { values: { humanTracking: tracking, motionTracking: false }, writable: ['humanTracking'] } });
+    });
     await page.route('**/api/devices/' + id + '/power', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/power');
       if (route.request().method() === 'POST') {
@@ -718,7 +731,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     await record.waitFor();
     assert.equal(await record.isDisabled(), true);
     const actions = await panel.locator('button:visible').evaluateAll(buttons => buttons.map(button => [button.dataset.action, button.getBoundingClientRect().left]));
-    assert.deepEqual(actions.map(([name]) => name), ['power', 'size', 'record']);
+    assert.deepEqual(actions.map(([name]) => name), ['settings', 'size', 'record']);
     assert.ok(actions[0][1] < actions[1][1] && actions[1][1] < actions[2][1]);
     await tile.locator('[data-action=play]').click();
     await page.waitForFunction(() => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false');
@@ -785,28 +798,36 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.equal(saved, true);
     assert.equal(request.audio, true);
     assert.equal(tickets, 1);
-    const power = tile.locator('[data-action=power]');
+    const deviceSettings = page.locator('#camera-device-settings');
+    const power = deviceSettings.locator('#camera-device-settings-power');
     await openActions();
+    await tile.locator('[data-action=settings]').click();
+    const trackingSwitch = deviceSettings.getByRole('checkbox', { name: 'מעקב אחר אנשים' });
+    await trackingSwitch.click();
+    await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields input')?.checked === true);
+    assert.equal(settingCommands.length, 1);
+    assert.equal(await deviceSettings.getByRole('checkbox', { name: /Home Surveillance/ }).count(), 0);
+    assert.equal(await deviceSettings.getByRole('checkbox', { name: 'מעקב אחר תנועה · לקריאה בלבד' }).isDisabled(), true);
     await power.click();
     await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
     await power.waitFor({ state: 'attached' });
-    await page.waitForFunction(() => !document.querySelector('[data-action=power]').disabled);
+    await page.waitForFunction(() => !document.querySelector('#camera-device-settings-power').disabled);
     assert.deepEqual(powerCommands, []);
     for (const expected of [false, true]) {
-      await openActions();
       await power.click();
       await page.locator('#camera-power-confirm[open] button[value=confirm]').click();
       await page.waitForFunction(expected => {
-        const button = document.querySelector('[data-action=power]');
-        return !button.disabled && button.hasAttribute('data-off') === !expected;
+        const button = document.querySelector('#camera-device-settings-power');
+        return !button.disabled && button.textContent === (expected ? 'כבה מצלמה' : 'הפעל מצלמה');
       }, expected);
     }
     assert.deepEqual(powerCommands, [false, true]);
+    await deviceSettings.getByRole('button', { name: 'סגירה' }).click();
     if (mount) {
       role = 'view';
       await page.reload();
       await tile.waitFor();
-      await page.waitForFunction(() => document.querySelector('[data-action=power]').hidden &&
+      await page.waitForFunction(() => document.querySelector('[data-action=settings]').hidden &&
         document.querySelector('[data-action=talk]').hidden && document.querySelector('[data-action=record]').hidden &&
         document.querySelector('.tile-quality-choice').hidden && document.querySelector('.quality-setting').hidden);
       assert.equal(await page.locator('.quality-setting').evaluate(node => node.hidden), true);

@@ -60,6 +60,17 @@ export function LiveWorkspace() {
   </template>
   <div id="camera-account-controls" />
   <div id="camera-edit-controls" />
+  <dialog className="camera-edit" id="camera-device-settings" aria-labelledby="camera-device-settings-title">
+    <h2 id="camera-device-settings-title">הגדרות מצלמה</h2>
+    <p id="camera-device-settings-name" dir="auto" />
+    <p id="camera-device-settings-status" role="status" />
+    <div id="camera-device-settings-fields" className="camera-device-settings-fields" />
+    <button type="button" className="button" id="camera-device-settings-power" hidden />
+    <form method="dialog" className="camera-edit-actions">
+      <button type="button" className="button" id="camera-device-settings-refresh">רענון</button>
+      <button type="submit" className="button primary">סגירה</button>
+    </form>
+  </dialog>
   <dialog className="camera-edit" id="camera-power-confirm" aria-labelledby="camera-power-heading" aria-describedby="camera-power-message">
     <form method="dialog">
       <h2 id="camera-power-heading">שינוי מצב המצלמה</h2>
@@ -130,7 +141,7 @@ export function LiveWorkspace() {
         <div className="tile-action-stack" data-no-reorder>
           <button type="button" className="tile-button action-more" data-action="more" aria-expanded="false"><CameraIcon name="more-vertical" /></button>
           <div className="tile-actions" role="group" aria-label="פעולות מצלמה" hidden>
-            <span className="tile-power-slot" />
+            <button type="button" className="tile-button" data-action="settings" aria-haspopup="dialog" hidden><CameraIcon name="settings" /></button>
             <button type="button" className="tile-button action-size" data-action="size"><CameraIcon name="widen" /></button>
             <button type="button" className="tile-button action-record" data-action="record" aria-label="הקלט שידור חי" aria-pressed="false" hidden><span className="record-glyph" aria-hidden="true" /></button>
           </div>

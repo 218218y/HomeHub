@@ -2,6 +2,7 @@
 
 mod account;
 mod attention;
+mod cleaning_defaults;
 mod command_api;
 mod commands;
 mod default_device;
@@ -917,6 +918,7 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/logout", post(account::logout))
         .route("/api/v1/device", post(account::select_device))
         .route("/api/v1/default-device", post(default_device::change))
+        .route("/api/v1/devices/{device}/cleaning-defaults", get(cleaning_defaults::get).post(cleaning_defaults::change))
         .route("/api/v1/maps/{id}", get(map_api::get_map))
         .route("/api/v1/maps/{id}/profiles", get(map_api::get_room_profiles))
         .route("/api/v1/devices/{device}/map-refresh", post(map_api::refresh_map))

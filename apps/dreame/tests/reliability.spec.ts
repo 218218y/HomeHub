@@ -3406,8 +3406,7 @@ test('settings groups are capability-driven, searchable and keep the previous ex
   await expect(general).toHaveAttribute('aria-expanded', 'true');
   await expect(carpets).toHaveAttribute('aria-expanded', 'false');
   await expect(drying).toHaveAttribute('aria-expanded', 'false');
-  await carpets.focus();
-  await page.keyboard.press('Enter');
+  await carpets.press('Enter');
   await expect(carpets).toHaveAttribute('aria-expanded', 'true');
   const search = panel.getByRole('textbox', { name: 'Search robot settings' });
   await search.fill('PAD drying duration');

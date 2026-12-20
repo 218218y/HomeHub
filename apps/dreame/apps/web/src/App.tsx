@@ -18,6 +18,7 @@ import type { Scope } from './MapView';
 import { PlanCalibration } from './PlanCalibration';
 import { modeIcons } from './modeIcons';
 import { NativeShortcuts } from './NativeShortcuts';
+import { CleaningDefaults, useCleaningDefaults } from './CleaningDefaults';
 import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
@@ -187,6 +188,7 @@ export function App() {
   const mapId = selectedMaps.dashboard?.id ?? '';
   const revision = selectedMaps.dashboard?.revision ?? '';
   const deviceId = snapshot.device?.id;
+  const cleaningDefaults = useCleaningDefaults(demo || !available ? undefined : deviceId, csrf);
   const runtimeGeneration = snapshot.runtimeGeneration;
   const scopedPath = useCallback((path: string) => runtimePath(path, snapshot), [deviceId, runtimeGeneration]);
   const loadHistoryMap = useCallback((id: string, signal: AbortSignal) =>
@@ -607,6 +609,19 @@ export function App() {
   const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
   const settingsDisabled = disabled || Boolean(mapHold) || (!inactive && !canCancel);
   const cleaningLevelsDisabled = disabled || (mapHold ? !inactive : !inactive && !canCancel);
+  async function applyCleaningDefaults() {
+    const defaults = cleaningDefaults.current?.value;
+    if (!defaults || active || pending || cleaningLevelsDisabled || (defaults.mode && !snapshot.modes.includes(defaults.mode))) return;
+    const mode = defaults.mode ?? snapshot.mode;
+    if (defaults.mode && (defaults.mode !== snapshot.mode || geniusActive)) {
+      const receipt = await command({ kind: 'mode', value: defaults.mode });
+      if (receipt?.status !== 'verified' || currentView.current !== view) return;
+    }
+    setPasses(defaults.passes);
+    setSweepPasses(defaults.sweepPasses);
+    setMopPasses(defaults.mopPasses);
+    setSeparatePasses(mode === 'sweepThenMop' && defaults.separate);
+  }
   const stopPending = !canStop || stopping;
   const scopeNeedsStop = scopeLocked || (demo && Boolean(jobAction));
   const scopeChangeAvailable = !disabled && canCancel && canStop;
@@ -937,6 +952,9 @@ export function App() {
                     canStop={canStop && !stopping && (!mapHold || heldNativeStop)} run={(data, held) => command(data, false, held)} t={t}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
+                    {cleaningDefaults.current?.value && <button type="button" className="secondary-button" disabled={active || pending || cleaningLevelsDisabled ||
+                      Boolean(cleaningDefaults.current.value.mode && !snapshot.modes.includes(cleaningDefaults.current.value.mode))}
+                      onClick={() => void applyCleaningDefaults()}>{t('cleaningDefaultsApply')}</button>}
                     <div className="segments mode-segments">
                       {snapshot.modes.length ? snapshot.modes.map(value => {
                         const Icon = modeIcons[value];
@@ -1098,6 +1116,8 @@ export function App() {
               </label>}
               {!demo && devices.length > 1 && defaultDevice && csrf && <DefaultRobot devices={devices} value={defaultDevice} csrf={csrf}
                 disabled={readOnlyAccount || !available} t={t} onChange={setDefaultDevice} onNotice={setNotice}/>}
+              {!demo && deviceId && <CleaningDefaults key={deviceId} model={cleaningDefaults} supported={snapshot.modes}
+                disabled={readOnlyAccount || !available || !csrf} t={t}/>}
               <dl>
               <dt>{t('model')}</dt><dd dir="auto">{snapshot.device?.model || '—'}</dd>
               <dt>{t('version')}</dt><dd dir="auto">{snapshot.device?.firmware || '—'}</dd>

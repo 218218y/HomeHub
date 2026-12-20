@@ -45,6 +45,7 @@ import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
 import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
 import { syncCameraPresentation } from './cluster/camera-presentation-replica.mts';
 import { syncDreameDefaultDevice } from './cluster/dreame-default-device-replica.mts';
+import { syncDreameCleaningDefaults } from './cluster/dreame-cleaning-defaults.mts';
 import { syncDreameAliases } from './cluster/dreame-alias-replica.mts';
 import { aircareScheduleEndpoint, syncAircareSchedules } from './cluster/aircare-schedules.mts';
 
@@ -741,6 +742,7 @@ dreameManualTimer.unref();
 let cameraSyncAfter = 0;
 let dreameDefaultAfter = 0;
 let dreameAliasesAfter = 0;
+let dreameCleaningDefaultsAfter = 0;
 let aircareSchedulesAfter = 0;
 while (true) {
   if (!coordinator.closing) {
@@ -759,6 +761,8 @@ while (true) {
         if (defaultApi) dreameDefaultAfter = performance.now() + 5000;
         const aliasesApi = performance.now() >= dreameAliasesAfter && alive(dreameGroup?.app) && dreameGroup ? agent.replicaApi() : null;
         if (aliasesApi) dreameAliasesAfter = performance.now() + 5000;
+        const cleaningApi = performance.now() >= dreameCleaningDefaultsAfter && alive(dreameGroup?.app) && dreameGroup ? agent.replicaApi() : null;
+        if (cleaningApi) dreameCleaningDefaultsAfter = performance.now() + 5000;
         // One reconcile owns the Dreame data folder at a time, so the home's
         // default robot is projected in the same turn as the shortcut replica.
         void coordinator.run(['dreame'], 'reconcile', () => Promise.allSettled([
@@ -772,6 +776,8 @@ while (true) {
             .catch(() => { dreameDefaultAfter = performance.now() + 15_000; }),
           aliasesApi && dreameGroup && syncDreameAliases(dreameGroup.dataDir, aliasesApi)
             .catch(() => { dreameAliasesAfter = performance.now() + 15_000; }),
+          cleaningApi && dreameGroup && syncDreameCleaningDefaults(dreameGroup.dataDir, cleaningApi)
+            .catch(() => { dreameCleaningDefaultsAfter = performance.now() + 15_000; }),
         ])).catch(() => {});
       }
       const camera = groups.get('camera');

@@ -149,7 +149,8 @@
 .tile-action-stack:not(:has(.tile-actions button:not([hidden]))) .action-more { display: none; }
 .tile-action-stack:not(:has(.tile-actions button:not([hidden]))) .action-fullscreen { grid-area: 1 / 1; }
 .tile-actions { grid-area: 1 / 2; display: flex; align-items: center; gap: 5px; }
-.tile-power-slot { display: contents; }
+.camera-device-settings-fields { display: grid; gap: .65rem; margin-block: .75rem; }
+.camera-device-settings-fields label { display: flex; align-items: center; gap: .6rem; }
 .action-more[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4c; }
 .camera-card:has(.tile-actions .action-record[aria-pressed="true"]) .action-more::after {
   content: ''; position: absolute; inset: 1px auto auto calc(var(--tile-key) - 7px); width: 7px; height: 7px;
