@@ -525,12 +525,15 @@
 .archive-selected .camera-archive-mode { color: #ffedd5; }
 .archive-selected .camera-archive-mode::before { background: #e8b576; }
 .archive-handoff :is(.tile-name, .tile-screen-status, .ptz-controls, .tile-stack, .playback, .open-camera, .tile-recovery, .tile-screen > .zoom-reset) { visibility: hidden; }
-/* Leave the compact archive's left-side transport clear even when it appears
-   between pointerdown and pointerup on one of the camera controls. */
-.camera-card.archive-handoff:not(.viewer-fullscreen) .tile-action-stack {
-  left: calc(var(--viewer-gutter) + var(--transport-key) + 6px);
-  z-index: 7;
+.camera-card.archive-handoff:not(.viewer-fullscreen) {
+  --archive-action-key: clamp(21px, 7.5cqw, 32px);
+  --transport-key: clamp(20px, 8.5cqw, 32px);
 }
+.camera-card.archive-handoff:not(.viewer-fullscreen) .tile-action-stack {
+  --tile-key: var(--archive-action-key);
+  display: flex; gap: 3px; z-index: 7;
+}
+.camera-card.archive-handoff:not(.viewer-fullscreen) .tile-actions { order: 1; gap: 3px; }
 /* A viewport-sized picture for both native fullscreen and browser fallback. */
 :is(.camera-card, .review-video, .archive-playback).viewer-fullscreen {
   position: fixed; inset: 0; z-index: 1000;
@@ -629,20 +632,22 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .camera-card:not(.viewer-fullscreen) > .recording-controls .recording-speed { font-size: 11px; }
 .camera-card:not(.viewer-fullscreen) > .recording-controls .recording-volume { left: calc(var(--transport-key) + var(--viewer-gutter)); }
 
-/* An open compact timeline and its transport share the width of the picture. */
+/* Keep the upper action row clear while the compact transport sits beside the ruler. */
 .camera-card.timeline-open:not(.viewer-fullscreen):has(> .recording-controls:not([hidden])) > .archive-overlay {
   left: calc(2 * var(--viewer-gutter) + var(--transport-key));
   border-top-left-radius: 10px;
 }
-.camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls {
-  z-index: 8; inset-block: 4px; right: auto; width: var(--transport-key);
-  flex-direction: column; justify-content: center; gap: 3px;
+.camera-card.archive-handoff.timeline-open:not(.viewer-fullscreen) > .recording-controls {
+  z-index: 8; inset-block: calc(var(--tile-inset) + var(--archive-action-key) + 4px) 4px; right: auto; width: var(--transport-key);
+  display: grid; grid-auto-rows: minmax(0, var(--transport-key)); align-content: end; gap: 3px;
 }
-.camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-side-controls { gap: inherit; }
+.camera-card.archive-handoff.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-side-controls { display: contents; }
+.camera-card.archive-handoff.timeline-open:not(.viewer-fullscreen) > .recording-controls .icon-button { height: 100%; }
 .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-play { position: static; transform: none; }
 .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-volume { top: 0; bottom: auto; }
 @container (max-width: 360px) {
   .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-volume { height: 14px; padding: 0; }
+  .camera-card.archive-handoff:not(.timeline-open, .viewer-fullscreen) > .recording-controls .recording-side-controls { flex-direction: row; gap: 3px; }
 }
 
 /* Embedded SD-card dock. Only the ruler and one compact command row occupy the picture.

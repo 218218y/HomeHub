@@ -177,6 +177,12 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(await same(tile, original), false);
   await screen.hover();
   const pad = tile.locator('.ptz-arrows');
+  const restingPad = await pad.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { image: style.backgroundImage, alpha: Number(style.backgroundColor.split(',').at(-1)?.trim().replace(')', '')) };
+  });
+  assert.equal(restingPad.image, 'none');
+  assert.ok(restingPad.alpha > 0 && restingPad.alpha < .45);
   const { x, y, width, height } = await pad.boundingBox();
   for (const [direction, dx, dy] of [['up', .68, .14], ['left', .14, .68], ['right', .86, .32], ['down', .32, .86]]) {
     const point = { x: x + width * dx, y: y + height * dy };
@@ -184,6 +190,8 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
     assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.dataset.direction, point), direction);
     const sector = pad.locator(`[data-direction="${direction}"]`);
     assert.notEqual(await sector.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.ok(await pad.locator(`button:not([data-direction="${direction}"])`).evaluateAll(buttons =>
+      buttons.every(button => getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)')));
     await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
       page.mouse.click(point.x, point.y)]);
     await tile.locator('.ptz-controls:not([aria-busy])').waitFor();

@@ -75,8 +75,10 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 }
 
 /* Live and archive picture controls shared by Camera and its Home shortcuts. */
-.tile-screen {
+.camera-card, .tile-screen {
   --tile-inset: clamp(6px, 3cqw, 16px);
+}
+.tile-screen {
   --tile-key: clamp(26px, 8.5cqw, 42px);
   --tile-play-key: clamp(36px, 11cqw, 54px);
   --tile-surface: #202932d9;
@@ -194,8 +196,8 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   --key: clamp(29px, 4vw, 44px);
   position: relative; width: calc(3 * var(--key)); aspect-ratio: 1; overflow: hidden;
   border: 1px solid #f5f7f899; border-radius: 50%;
-  background: repeating-conic-gradient(from 45deg, #ffffff48 0deg 1deg, transparent 1deg 90deg), #0a111880;
-  box-shadow: 0 3px 16px #090e1440; backdrop-filter: blur(3px);
+  background: #0a111854;
+  box-shadow: 0 3px 16px #090e1440; backdrop-filter: blur(2px);
 }
 .ptz-arrows button { position: absolute; display: grid; place-items: center; min-height: 0; padding: 0; color: #fff; border: 0; border-radius: 0; background: transparent; }
 .ptz-arrows button:enabled:is(:hover, :focus-visible) { background: #ffffff40; }
