@@ -1,0 +1,45 @@
+begin;
+do $$
+declare
+    h uuid:=gen_random_uuid();
+    a uuid:=gen_random_uuid();
+    b uuid:=gen_random_uuid();
+    id uuid:=gen_random_uuid();
+    mutation uuid:=gen_random_uuid();
+    stamp timestamptz:=clock_timestamp()-interval '1 second';
+    rule jsonb;
+    accepted jsonb;
+    revision bigint;
+begin
+    insert into homehub_private.homes(id) values(h);
+    insert into auth.users(id) values(a),(b);
+    insert into homehub_private.principals(home_id,user_id,role) values(h,a,'node'),(h,b,'node');
+    insert into homehub_private.nodes(home_id,node_id,principal_id,public_key,approved_at) values
+        (h,gen_random_uuid(),a,decode(repeat('03',32),'hex'),clock_timestamp()),
+        (h,gen_random_uuid(),b,decode(repeat('04',32),'hex'),clock_timestamp());
+    set local role authenticated;
+    perform test.actor(a::text);
+    rule:=jsonb_build_object('name','Fixture','devices',jsonb_build_array('0x1234'),'cadence','once',
+        'days','[]'::jsonb,'time',null,'end',null,'at',to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'action','{"main_power":true}'::jsonb,'profile',null,'enabled',true,'pausedUntil',null,'skipUtc',null);
+    accepted:=public.homehub_household_schedule_mutate(h,1,'lighting',id,rule,0,mutation,null);
+    perform test.check(accepted->>'conflict'='false' and accepted->'row'->'value'=rule,'new schedule published');
+    perform test.check(public.homehub_household_schedule_mutate(h,1,'lighting',id,rule,0,mutation,null)=accepted,'idempotent edit');
+    revision:=(public.homehub_household_schedule_read(h,1,'lighting')->>'revision')::bigint;
+    perform test.actor(b::text);
+    perform test.check(public.homehub_household_schedule_read(h,1,'lighting')->'items'->id::text->'value'=rule,'second computer reads schedule');
+    perform test.check(public.homehub_household_schedule_mutate(h,1,'lighting',id,rule||'{"enabled":false}',0,gen_random_uuid(),null)->>'conflict'='true','stale edit rejected');
+    perform test.check(public.homehub_household_schedule_claim(h,1,'lighting','0x1234',revision,extract(epoch from stamp)::double precision,'{"main_power":false}') is null,'wrong action rejected');
+    accepted:=public.homehub_household_schedule_claim(h,1,'lighting','0x1234',revision,extract(epoch from stamp)::double precision,'{"main_power":true}');
+    perform test.check(accepted->>'permit' is not null,'one computer admitted');
+    perform test.actor(a::text);
+    perform test.check(public.homehub_household_schedule_claim(h,1,'lighting','0x1234',revision,extract(epoch from stamp)::double precision,'{"main_power":true}') is null,'no duplicate admission');
+    perform test.actor(b::text);
+    perform public.homehub_household_schedule_finish(h,1,(accepted->>'permit')::uuid,'verified');
+    rule:=rule||'{"devices":["aabbccddeeff"],"action":{"power":0},"enabled":false}';
+    accepted:=public.homehub_household_schedule_mutate(h,1,'climate',gen_random_uuid(),rule,0,gen_random_uuid(),null);
+    perform test.check(accepted->'row'->'value'=rule,'climate schedule published independently');
+    perform test.check(not has_function_privilege('anon','public.homehub_household_schedule_read(uuid,integer,text)','execute'),'anon denied');
+end;
+$$;
+rollback;

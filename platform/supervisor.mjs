@@ -48,6 +48,7 @@ import { syncDreameDefaultDevice } from './cluster/dreame-default-device-replica
 import { syncDreameCleaningDefaults } from './cluster/dreame-cleaning-defaults.mts';
 import { syncDreameAliases } from './cluster/dreame-alias-replica.mts';
 import { aircareScheduleEndpoint, syncAircareSchedules } from './cluster/aircare-schedules.mts';
+import { householdScheduleRequests, syncHouseholdSchedules } from './cluster/household-schedules.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
 
@@ -375,7 +376,18 @@ async function supervisorTick() {
       })());
       continue;
     }
-    if (!coordinator.canReconcile(id)) continue;
+    if (!coordinator.canReconcile(id)) {
+      // Cloud replica work can own reconcile for several consecutive ticks.
+      // Keep independent read-only health samples current in that interval.
+      const group = groups.get(id);
+      if (group && alive(group.app) && !coordinator.blocksRouting(id)) online.push((async () => {
+        const owners = await (rows ??= listeners().catch(() => null));
+        if (!owners) return;
+        const result = await health(id, registry, group, owners);
+        if (groups.get(id) === group && !coordinator.blocksRouting(id)) healthState.record(id,result);
+      })());
+      continue;
+    }
     void coordinator.run([id], 'reconcile', async () => {
       await transactions.check(id);
       if (transactions.blocksRuntime(id)) {
@@ -744,6 +756,7 @@ let dreameDefaultAfter = 0;
 let dreameAliasesAfter = 0;
 let dreameCleaningDefaultsAfter = 0;
 let aircareSchedulesAfter = 0;
+const householdAfter = new Map();
 while (true) {
   if (!coordinator.closing) {
     void lan.tick();
@@ -782,6 +795,21 @@ while (true) {
       }
       const camera = groups.get('camera');
       const aircare = groups.get('aircare');
+      for (const adapter of /** @type {const} */ (['climate','lighting'])) {
+        const group = groups.get(adapter);
+        if (!coordinator.closing && !agent.shadow && group && alive(group.app) &&
+            (householdAfter.get(adapter) ?? 0) <= performance.now() && coordinator.canReconcile(adapter)) {
+          const api = agent.replicaApi();
+          if (api) {
+            householdAfter.set(adapter,performance.now()+2000);
+            void coordinator.run([adapter],'reconcile',async () => {
+              await householdScheduleRequests(group.dataDir,adapter,api);
+              await syncHouseholdSchedules(group.dataDir,adapter,api);
+              await householdScheduleRequests(group.dataDir,adapter,api);
+            }).catch(() => householdAfter.set(adapter,performance.now()+2000));
+          }
+        }
+      }
       if (!coordinator.closing && !agent.shadow && performance.now() >= aircareSchedulesAfter && alive(aircare?.app) && aircare && coordinator.canReconcile('aircare')) {
         const api = agent.replicaApi();
         if (api) {

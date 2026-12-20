@@ -151,6 +151,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   delete env.HOMEHUB_STOP_FILE;
   delete env.HOMEHUB_PREFLIGHT;
   delete env.HOMEHUB_DREAME_REPLICA_TOKEN;
+  delete env.HOMEHUB_CLUSTER_STATE;
   delete env.HOMEHUB_SWITCHER_TEST;
   delete env.CAMERA_GO2RTC_FIREWALL_RULE;
   if (group.offline) env.HOMEHUB_PREFLIGHT = '1';
@@ -199,6 +200,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
       HOMEHUB_WEB_TOKEN: preflight ? '' : hubToken, HOMEHUB_APP_PORTS: JSON.stringify(ports),
     });
   } else {
+    if ((id === 'climate' || id === 'lighting') && !preflight) env.HOMEHUB_CLUSTER_STATE = join(data, 'state');
     let location = dataDir;
     if (id === 'lighting') {
       const database = requireDataSchema(spec, release).database;

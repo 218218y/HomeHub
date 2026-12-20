@@ -8,7 +8,7 @@ export type LampState = Action & { ambient_mode?: number; power?: boolean };
 export type Profile = { id: string; name: string; icon: string; favorite: boolean; action: Action };
 export type Rule = { name: string; kind: 'once' | 'weekly' | 'range'; action: Action | null; profile: string | null;
   time: string | null; end: string | null; at: string | null; days: number[]; enabled: boolean; paused_until: string | null };
-export type Schedule = Rule & { id: string; next: number | null; skipping: boolean };
+export type Schedule = Rule & { id: string; next: number | null; skipping: boolean; source?: 'local' | 'shared' | 'pending' | 'conflict' };
 type Device = { id: string; model: string; firmware: string; ip: string; commands: string[] };
 type History = { id: string; name: string; time: number; status: string; schedule?: string };
 export type Overview = { name: string; online: boolean; pending: boolean; seen: number | null;

@@ -33,8 +33,8 @@ from Xiaomi authentication.
 
 | Data | Present implementation | Required before enabling shared execution |
 | --- | --- | --- |
-| Climate groups, device labels and local schedules | SQLite and shared-definition lab contracts; standalone scheduler owns dispatch | Verified stable catalog bindings, live definition editing/projection, atomic occurrence admission at the scheduler's actual command boundary, and migration of existing rules without duplicate execution |
-| Lighting profiles and local schedules | Shared canonical plan and a limited main-power pilot | Complete the device/action capability matrix, use the canonical claim for all supported local schedule operations, preserve overrides/skip, and disable legacy local duplicate execution during activation |
+| Climate groups and device labels | Local preferences and shared-definition lab contracts | Verified catalog projection for groups and labels |
+| Lighting and Climate schedules | Household schedule replication and cloud admission via the existing canonical definitions | All participating computers need current Platform and component packages. Verify scheduled dispatch with the installed devices before depending on it. |
 | Dreame saved room selections | Local room-shortcuts data | Share the room definition only after preserving matching floor identity and map revision semantics |
 | Switcher device schedules, Dreame native schedules | Device-owned slots | Read back from the device; no second execution scheduler |
 | AirCare/Switcher/Lighting/Climate display labels and room membership | Local registration or lab catalog | Reuse verified device identity and shared catalog projection; never replicate IPs, tokens or connection objects |
@@ -43,6 +43,33 @@ Camera privacy settings and recording policies belong to the physical camera
 or its manufacturer profile. Reading them from the camera avoids a second
 configuration authority. A change to surveillance should be visible on the
 other clients through readback after the operation.
+
+### Household schedules
+
+Create, pause, edit or delete schedules in the ordinary Lighting or Climate
+screen on a paired installation. The local scheduler projects revisions through
+Platform, using stable device identities from the schedule. Lighting schedules
+that reference local profiles synchronize the resolved action; personal profile
+lists and favorites stay local. A concurrent edit is resolved by revision
+comparison; the rejected local proposal is retained in the local sync state.
+
+The cloud uses the existing definition and catalog validators. A newly
+registered device ID is bound to the household without its IP or credentials.
+A shared scheduled action is admitted at most once per physical device and UTC
+minute, after checking the current canonical definition revision, exact time,
+merged action and caller approval. A lost permit reply or a lost physical reply
+is not retried. The regular scheduler remains responsible for local device
+readiness, overrides, DST and verified command results. After a computer loses
+the cloud connection, it can edit and view schedules; due shared actions wait
+for a valid cloud admission. Any other approved, online computer can claim
+the occurrence. If none is available within the grace window, it is missed.
+
+Migration `20261220100300_household_schedules.sql` must be installed first.
+Update every computer before creating enabled shared schedules. The earlier
+Lighting shadow pilot and owner-only definition experiments remain separate
+and must not operate on the same device. Existing unsynchronized definitions
+should be reviewed before initial convergence, especially if identical rules
+were created independently on multiple old installations.
 
 ### Xiaomi camera setting feasibility
 

@@ -4,6 +4,7 @@ from time import time
 from uuid import uuid4
 
 from local_home.scheduler import next_run, overlapping
+from local_home.household_schedules import schedule_source
 from pydantic import Field
 
 from control import Model, Profile, Schedule, TITLES, actions_conflict, schedule_record
@@ -70,14 +71,13 @@ class Library:
             raise Conflict("יש להעביר או למחוק את התזמונים שמשתמשים בפרופיל")
         self._erase("profiles", identity)
 
-    @staticmethod
-    def schedule_view(identity, item):
+    def schedule_view(self, identity, item):
         upcoming = next_run(item, max(time(), item["cursor"]))
         skipping = bool(upcoming and upcoming[0] == item.get("skip"))
         if skipping:
             upcoming = next_run(item, upcoming[0])
         return {"id": identity, **item["form"], "next": upcoming[0] if upcoming else None,
-                "skipping": skipping, "source": "local"}
+                "skipping": skipping, "source": schedule_source(self.store(), identity)}
 
     def schedules(self):
         items = [self.schedule_view(identity, item) for identity, item in self.store().all("schedules").items()]
