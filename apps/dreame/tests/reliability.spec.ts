@@ -1749,22 +1749,37 @@ test('the new driving console follows the selected palette, including held and s
   }
 });
 
-test('a docked robot is drawn on the dock on the active floor only', async ({ page }) => {
-  await mockBridge(page, { phase: 'docked', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }, { id: 'upper', name: 'Upper floor', revision: 'v1' }],
-    live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] } });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
-  await page.route('**/api/v1/maps/upper?*', route => route.fulfill({ json: { ...demoMaps.upper, deviceId: device.id, revision: 'v1', dock: { x: 500, y: 100, angle: 90 } } }));
+test('a charging robot is drawn at the verified dock on the active floor only', async ({ page }) => {
+  const main = { id: 'main', name: 'Main floor', revision: 'v1' };
+  const upper = { id: 'upper', name: 'Upper floor', revision: 'v1' };
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', device, phase: 'docked', charging: true,
+    activeMap: main.id, maps: [main, upper],
+    live: { id: main.id, robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] } };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: main.revision } }));
+  await page.route('**/api/v1/maps/upper?*', route => route.fulfill({ json: { ...demoMaps.upper, deviceId: device.id, revision: upper.revision, dock: { x: 500, y: 100, angle: 90 } } }));
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.goto('/');
   const dock = page.locator('.dock-marker');
   const robot = page.locator('.robot-marker');
-  await expect(dock).toBeVisible();
-  await expect.poll(async () => {
-    const pose = await dock.getAttribute('transform');
-    return pose !== null && pose === await robot.getAttribute('transform');
-  }).toBe(true);
-  await page.getByRole('combobox', { name: 'Main floor' }).selectOption('upper');
-  await expect(dock).toBeVisible();
+  await expect(dock).toHaveAttribute('data-source', 'saved');
+  await expect(robot).toBeVisible();
+  const savedPosition = (await dock.getAttribute('transform'))!;
+  const reportedPosition = (await robot.getAttribute('transform'))!;
+  expect(reportedPosition).not.toBe(savedPosition);
+
+  snapshot.liveDock = { id: main.id, revision: main.revision, pose: { x: 410, y: 140, angle: 90 }, observedAt: Date.now() };
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify(value),
+  })), snapshot);
+  await expect(dock).toHaveAttribute('data-source', 'live');
+  const confirmedPosition = (await dock.getAttribute('transform'))!;
+  expect(confirmedPosition).not.toBe(savedPosition);
+  expect(confirmedPosition).not.toBe(reportedPosition);
+  await expect(robot).toHaveAttribute('transform', confirmedPosition);
+
+  await page.getByRole('combobox', { name: 'Main floor' }).selectOption(upper.id);
+  await expect(dock).toHaveAttribute('data-source', 'saved');
   await expect(robot).toHaveCount(0);
 });
 
