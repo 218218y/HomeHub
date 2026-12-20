@@ -338,7 +338,7 @@ export function App() {
           preview={startPreview} />}
       </section>}
       {tab === 'schedules' && <section className="screen">
-        <article className="panel"><div className="section-head"><div><h2 data-page-entry>תזמונים</h2><p>שעון ישראל · בבית מסונכרן נדרש מחשב HomeHub מאושר וזמין.</p></div>
+        <article className="panel"><div className="section-head"><div><h2 data-page-entry>תזמונים</h2><p>שעון ישראל · דורש שרת HomeHub פעיל. בבית מסונכרן מספיק מחשב מאושר אחד עם גישה למנורה.</p></div>
           <button className="primary" disabled={editDisabled} onClick={() => setSchedule(null)}>תזמון חדש</button></div>
           <div className="schedule-week">{[6, 0, 1, 2, 3, 4, 5].map(index => <button key={index} aria-pressed={day === index}
             onClick={() => setDay(day === index ? undefined : index)}>{weekdays[index]} · {data?.schedules.filter(item =>
