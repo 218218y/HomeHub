@@ -435,7 +435,7 @@ export function App() {
   function bindStop(data: Command): Command {
     return data.kind === 'stop' && sharedRun && !mapHold ? { kind: 'coordinatedStop', run: sharedRun.id } : data;
   }
-  async function command(request: Command, interrupt = false, held?: { request: string; refused: () => void }, expectedHold?: string): Promise<Receipt | undefined> {
+  async function command(request: Command, interrupt = false, held?: { request: string; refused: (reason?: TextKey) => void }, expectedHold?: string): Promise<Receipt | undefined> {
     const data = bindStop(request);
     const stop = data.kind === 'stop' || data.kind === 'coordinatedStop';
     const remove = data.kind === 'removeMapHold';
@@ -496,13 +496,13 @@ export function App() {
         catch (lookup) { absent = lookup instanceof ApiError && lookup.status === 404; }
       }
       if (isReceipt(prior, id)) return show(prior);
-      if (refusal?.notSent || prior?.status === 'notDispatched') held?.refused();
+      if (refusal?.notSent || prior?.status === 'notDispatched') held?.refused(refusal?.message as TextKey | undefined);
       if (!refusal || !(unsentProof || absent || prior?.status === 'rejected' || prior?.status === 'notDispatched')) {
         if (sequence === noticeSequence.current) setNotice(prior?.status === 'rejected' ? 'commandError' :
           prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');
         return;
       }
-      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(refusal.status) || refusal.message === 'coordinationUnknown' ? refusal.message as TextKey :
+      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(refusal.status) || ['coordinationUnknown', 'nativeStartCheckFailed', 'nativeShortcutNotReady'].includes(refusal.message) ? refusal.message as TextKey :
         data.kind === 'zone' ? 'zoneRejected' :
         data.kind === 'editMap' ? data.edit.kind === 'splitRoom' ? 'splitRoomRejected'
           : data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError'

@@ -128,11 +128,9 @@ pub(super) async fn prepare(
             *stages,
         )
         .await?;
-        let status = fresh(robot, &motion_readiness_properties()).await?;
-        anyhow::ensure!(
-            navigation_status_safe(&status, &robot.cloud_link().device.model),
-            "robot is not ready"
-        );
+        if !super::shortcut_qualification_ready(robot).await? {
+            return Err(super::Failure(axum::http::StatusCode::LOCKED).into());
+        }
         return Ok((command, Verify::NativeShortcut(*shortcut_id)));
     }
     // Native point navigation is distinct from cleaning a zone. Validate the

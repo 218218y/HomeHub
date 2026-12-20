@@ -907,9 +907,15 @@ pub(crate) fn motion_readiness_properties() -> Vec<PropId> {
     properties
 }
 
+pub(crate) fn shortcut_readiness_properties() -> Vec<PropId> {
+    let mut properties = motion_readiness_properties();
+    properties.push(PropId::new(4, 18));
+    properties
+}
+
 // Native navigation is allowed from an explicitly idle dock or from the floor.
 // Do not reuse the manual-drive phase exception for RemoteControl here.
-pub(super) fn navigation_status_safe(status: &Status, model: &str) -> bool {
+fn idle_motion_ready(status: &Status) -> bool {
     (is_docked_for_drive_recovery(status) || (drive_phase_ready(status, false) && !at_dock(status)))
         && !active_work(status)
         && status.battery.is_some_and(|value| value >= 20)
@@ -921,7 +927,23 @@ pub(super) fn navigation_status_safe(status: &Status, model: &str) -> bool {
             Some(RawValue::Bool(false) | RawValue::Int(0))
         )
         && station_state(status) == Some(SelfWashBaseStatus::Idle)
-        && visible_faults(status, model, true).is_empty()
+}
+
+pub(super) fn navigation_status_safe(status: &Status, model: &str) -> bool {
+    idle_motion_ready(status) && visible_faults(status, model, true).is_empty()
+}
+
+// The vendor's CleanMopPad (114) is the post-mopping maintenance reminder
+// displayed as an informational notice in HomeHub. On a positively confirmed
+// idle robot it does not prevent a new cleaning job. Other faults, including
+// a simultaneous fault in 4.18, still prevent dispatch. Error state never
+// qualifies as idle, even if 114 is the only reported code.
+pub(super) fn shortcut_status_safe(status: &Status, model: &str) -> bool {
+    idle_motion_ready(status)
+        && (!status.raw.contains_key(&PropId::new(4, 18)) || status.faults.is_some())
+        && visible_faults(status, model, true)
+            .iter()
+            .all(|fault| fault.meaning == 114)
 }
 
 pub(crate) async fn drive_qualification_status(
@@ -1313,6 +1335,47 @@ mod tests {
         }
         status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
         assert!(!navigation_status_safe(&status, model));
+    }
+
+    #[test]
+    fn native_shortcut_accepts_the_l20_post_mopping_notice_with_confirmed_idle_state() {
+        let model = "dreame.vacuum.r2253w";
+        let primary = PropId::new(2, 2);
+        let extended = PropId::new(4, 18);
+        let battery = PropId::new(3, 1);
+        let mut observed = Status::default();
+        // Fresh read of the actual docked L20 that rejected the shortcut.
+        for (id, value) in [
+            (STATE, 13),
+            (TASK, 0),
+            (CLEANING_PAUSED, 0),
+            (CHARGING, 1),
+            (STATION, 0),
+            (primary, 114),
+            (battery, 100),
+        ] {
+            observed.update(id, &RawValue::Int(value));
+        }
+        assert!(shortcut_status_safe(&observed, model));
+        assert!(!navigation_status_safe(&observed, model));
+        assert_eq!(visible_faults(&observed, model, true)[0].meaning, 114);
+        observed.update(extended, &RawValue::Str("114,12".into()));
+        assert!(!shortcut_status_safe(&observed, model));
+        observed.update(extended, &RawValue::Str("114".into()));
+        assert!(shortcut_status_safe(&observed, model));
+        for (property, unsafe_value, restored) in [
+            (primary, 12, 114),
+            (STATE, State::Error.code(), 13),
+            (TASK, TaskStatus::AutoCleaning.code(), 0),
+            (CLEANING_PAUSED, 1, 0),
+            (STATION, SelfWashBaseStatus::Washing.code(), 0),
+            (battery, 19, 100),
+        ] {
+            observed.update(property, &RawValue::Int(unsafe_value));
+            assert!(!shortcut_status_safe(&observed, model), "{property:?}");
+            observed.update(property, &RawValue::Int(restored));
+        }
+        assert!(shortcut_status_safe(&observed, model));
     }
 
     #[test]

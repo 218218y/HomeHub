@@ -28,7 +28,8 @@ export class ApiError extends Error {
 // cannot happen names the check that failed; every such check only reads the robot.
 const namedReasons: ReadonlySet<string> = new Set(['deviceMismatch', 'staleGeneration', 'coordinationUnknown',
   'activeRunConflict', 'admissionBusy', 'mapHoldConflict', 'mapRestorePending', 'robotNotReady',
-  'shortcutMapChanged', 'zoneCovered', 'invalidZone', 'roomUnavailable', 'scheduleEnabled', 'customizedCleaningEnabled', 'requestExpired']);
+  'shortcutMapChanged', 'zoneCovered', 'invalidZone', 'roomUnavailable', 'scheduleEnabled', 'customizedCleaningEnabled', 'requestExpired',
+  'nativeShortcutNotReady', 'nativeStartCheckFailed']);
 
 // An error answer is a few lines of JSON; the limit keeps a broken proxy page from filling memory.
 const errorBodyLimit = 64 * 1024;
