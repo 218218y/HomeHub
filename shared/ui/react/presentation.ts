@@ -18,9 +18,9 @@ export function subscribePresentation(listener: () => void) {
 }
 
 export function resolvedTheme(): ResolvedTheme {
-  return window.homeHubPresentation?.resolvedTheme ?? 'dark';
+  return window.homeHubPresentation?.resolvedTheme ?? 'light';
 }
 
 export function themePreference(): ThemePreference {
-  return window.homeHubPresentation?.preference ?? 'system';
+  return window.homeHubPresentation?.preference ?? 'light';
 }

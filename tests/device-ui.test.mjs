@@ -984,8 +984,9 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.goto(cameraPage + '?fixture-role=control');
   const assetUrl = async selector => page.locator(selector).evaluate(node => new URL(node.getAttribute('href'), document.baseURI).pathname);
   assert.equal(await assetUrl('link[rel=icon]'), mount + '/favicon.svg');
-  await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+  // Light is the default of every application.
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
   const cards = page.locator('#camera-grid > [data-id]');
   await cards.nth(10).waitFor();
   assert.equal(await cards.locator('[data-action=archive]').count(), 0);

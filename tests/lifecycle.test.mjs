@@ -396,6 +396,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.locator('.app-camera .home-status').getByText('פעיל').waitFor();
       assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
       await assertNoHorizontalOverflow(page);
+      // An explicit light choice (Home opens light by default) is handed to the other applications.
+      await page.getByRole('button', { name: 'מעבר למצב כהה' }).click();
       await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
       await page.getByRole('link', { name: 'ניהול מערכת' }).click();
       await page.locator('#services [data-app="camera"]').waitFor();
@@ -598,12 +600,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         const layout = await recordDisplay(page, 'portal-' + name, 'main, .sidebar');
         assert.ok(layout.rect.width > 0, name);
         if (name === 'camera') {
-          const toggle = page.getByRole('button', { name: 'מעבר למצב בהיר' });
+          const toggle = page.getByRole('button', { name: 'מעבר למצב כהה' });
           await toggle.click();
-          await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+          await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
           await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
           await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
-          await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
+          await page.getByRole('button', { name: 'מעבר למצב בהיר' }).waitFor();
           await page.getByRole('link', { name: 'מצלמות', exact: true }).click();
           await page.getByRole('button', { name: 'נגן הכול' }).waitFor({ state: 'visible' });
         } else {

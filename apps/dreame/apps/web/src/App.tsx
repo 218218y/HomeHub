@@ -75,8 +75,9 @@ function readPreference(key: string) {
 function savePreference(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* Keep the current choice for this page. */ }
 }
-const savedMode = readPreference('dreame.mode');
-const initialDemo = savedMode !== undefined && savedMode !== 'live';
+// The demonstration opens only when this browser chose it. A browser or origin
+// without a saved choice (localStorage returns null) starts with the real vacuum.
+const initialDemo = readPreference('dreame.mode') === 'demo';
 const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'coordinatedQueued', 'editSaved', 'editAccepted']);
 
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
