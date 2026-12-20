@@ -273,6 +273,9 @@ select { color: inherit; }
 .map-edit-actions { display: inline-flex; align-items: center; gap: 6px; }
 .map-edit-actions:empty { display: none; }
 .map-footer :is(.edit-map-button, .connect-button) { min-height: 31px; padding: 4px 8px; }
+.map-view-notice { position: absolute; z-index: 2; inset: auto 52px 12px; width: fit-content; max-width: calc(100% - 104px);
+  margin-inline: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; padding: 7px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--control-text); font-size: 11px; }
 .edit-map-button { background: var(--surface-raised) !important; }
 .map-editor { display: grid; gap: 8px; padding: 10px; margin: 0 9px 8px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 11px; }
 .map-editor-top, .map-editor-fields, .edit-confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }

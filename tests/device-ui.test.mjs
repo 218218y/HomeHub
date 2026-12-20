@@ -904,21 +904,25 @@ test('the Camera React shell preserves the live workspace, recording navigation 
       }
       await route.fulfill({ json: { on } });
     });
+    await powerPage.route(`**${mount}/api/devices/${deviceId}/settings`, route => route.fulfill({ json: { values: {}, writable: [] } }));
     await powerPage.goto(cameraPage + '?fixture-role=control');
     const tile = powerPage.locator(`.camera-card[data-id="${deviceId}"]`);
-    const power = tile.locator('[data-action=power]');
+    const settingsDialog = powerPage.getByRole('dialog', { name: 'הגדרות מצלמה' });
+    const power = settingsDialog.locator('#camera-device-settings-power');
     const confirm = powerPage.getByRole('dialog', { name: 'שינוי מצב המצלמה' });
-    await clickCameraControl(tile, 'power');
+    await clickCameraControl(tile, 'settings');
+    await power.click();
     await confirm.getByRole('button', { name: 'ביטול', exact: true }).click();
     assert.deepEqual(powerWrites, []);
-    await clickCameraControl(tile, 'power');
+    await power.click();
     await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
-    await tile.locator('[data-action=power][data-off]').waitFor({ state: 'attached' });
+    await settingsDialog.getByRole('button', { name: 'הפעל מצלמה', exact: true }).waitFor();
     assert.equal(await tile.locator('[data-action=play]').isDisabled(), true);
-    await clickCameraControl(tile, 'power');
+    await power.click();
     await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
+    await settingsDialog.getByRole('button', { name: 'כבה מצלמה', exact: true }).waitFor();
+    await settingsDialog.getByRole('button', { name: 'סגירה', exact: true }).click();
     await tile.locator('[data-action=play]:enabled').waitFor();
-    assert.equal(await power.getAttribute('data-off'), null);
     assert.deepEqual(powerWrites, [false, true]);
   } finally { await powerPage.close(); }
   const touchContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 840 } });
@@ -936,7 +940,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const firstTouchTile = touchCards.first();
   await firstTouchTile.waitFor();
   const touchId = await firstTouchTile.getAttribute('data-id');
-  assert.equal(await touchCards.locator('[data-action=power]:visible').count(), 0);
+  assert.equal(await touchCards.locator('[data-action=settings]:visible').count(), 0);
   assert.equal(await firstTouchTile.locator('[data-action=edit]').isDisabled(), true);
   const firstBounds = await firstTouchTile.boundingBox();
   const secondBounds = await touchCards.nth(1).boundingBox();

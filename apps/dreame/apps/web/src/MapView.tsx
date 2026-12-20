@@ -771,19 +771,19 @@ export function MapView(props: Props) {
             fullscreen ? Minimize2 : Maximize2, toggleFullscreen)}</div>}
         </div>
       </>}
+      {!props.readOnly && newerView && <div className="map-view-notice">
+        <span role="status">{t(newerView.conflict ? 'viewConflict' : 'viewNewer')}</span>
+        <button type="button" className="text-button" onClick={() => {
+          updateView(newerView.value, false);
+          dismissView();
+        }}>{t('applyNewerView')}</button>
+        {newerView.conflict && <button type="button" className="text-button"
+          onClick={() => updateView(view)}>{t('saveCurrentView')}</button>}
+      </div>}
     </div>
     {!props.readOnly && <div className="map-footer">
       <div className="map-footer-info">
         {savingView === mapKey && <span role="status">{t('viewSaving')}</span>}
-        {newerView && <>
-          <span role="status">{t(newerView.conflict ? 'viewConflict' : 'viewNewer')}</span>
-          <button type="button" className="text-button" onClick={() => {
-            updateView(newerView.value, false);
-            dismissView();
-          }}>{t('applyNewerView')}</button>
-          {newerView.conflict && <button type="button" className="text-button"
-            onClick={() => updateView(view)}>{t('saveCurrentView')}</button>}
-        </>}
         {saveFailure?.key === mapKey && <button type="button" className="text-button"
           title={saveFailure.status === undefined ? t('mapPreferenceUnconfirmed') : `${t('mapPreferenceRejected')} (HTTP ${saveFailure.status})`}
           onClick={() => updateView(view, true, true)}>{t('retryMapPreference')}{saveFailure.status !== undefined && <bdi> (HTTP {saveFailure.status})</bdi>}</button>}
