@@ -418,6 +418,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .settings-page { display: grid; grid-template-columns: minmax(0,1.65fr) minmax(270px,1fr); gap: 14px; align-items: start; }
 .settings-page > .secondary-content { grid-template-columns: minmax(0,1fr); }
 .device-picker { display: grid; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 630; }
+.device-picker small { font-size: 12px; font-weight: 500; line-height: 1.4; }
 .device-picker select { width: 100%; min-height: 36px; padding: 4px 8px; border: 1px solid var(--line);
   border-radius: 8px; background: var(--surface-raised); color: var(--text); font-weight: 680; }
 .robot-settings-title { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }

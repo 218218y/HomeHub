@@ -96,6 +96,12 @@ Update Platform and Camera on the approved Windows installations enrolled in the
 
 The Camera application saves edits locally and Platform publishes the alias and room through the approved node session. Existing local labels are imported when the camera has no shared labels. If two editors change the same camera at the same revision, the accepted cloud revision is displayed and the other editor can reopen the camera to apply the intended change. Clearing both fields is a shared edit. The camera inventory, account credentials and recordings stay on their existing paths.
 
+### Synchronize the home's default Dreame robot
+
+Apply migration `20261220090000_dreame_default_device.sql`, then update Platform and Dreame on the approved Windows installations enrolled in the same home. Choose **Home default robot** once under **Settings › Account and robot** on any of them. A browser tab that has no robot of its own and no robot chosen earlier in that browser opens this robot. A robot has the same ID on every installation because the ID is derived from its Dreame device ID.
+
+The Dreame engine saves the choice in its data folder, and Platform publishes it through the approved node session and writes the home's value back for the engine. A choice made while disconnected is published when the connection returns. If two computers change the default from the same revision, the first accepted change is kept and the other computer explains that its choice was not kept. Choosing the default sends nothing to a robot and does not switch the robot a page shows.
+
 ### Synchronize Dreame shortcuts between Windows installations
 
 Install a Platform and Dreame build containing the replica endpoint on each target PC. Use one of the project's separate node accounts per PC. Use the same home UUID, shared device UUID, floor ID and 32-byte sync key at every installation. The local device UUID comes from its own Dreame data folder and can differ between PCs. The shared device UUID is usually taken from the installation that originally saved the shortcuts. For a floor with no published data, configure the original PC first.

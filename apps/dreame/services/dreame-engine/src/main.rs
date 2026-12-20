@@ -3,6 +3,7 @@
 mod account;
 mod command_api;
 mod commands;
+mod default_device;
 mod device_runtime;
 mod device_settings;
 mod drive;
@@ -455,7 +456,8 @@ async fn session(State(app): State<App>, uri: axum::http::Uri) -> Response {
     );
     let mut response = Json(
         json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot,
-            "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1, "deviceRouting": true }),
+            "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1, "deviceRouting": true,
+            "defaultDevice": default_device::current(&app.data_dir) }),
     )
     .into_response();
     let cookie = format!(
@@ -897,6 +899,7 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/login", post(account::login))
         .route("/api/v1/logout", post(account::logout))
         .route("/api/v1/device", post(account::select_device))
+        .route("/api/v1/default-device", post(default_device::change))
         .route("/api/v1/maps/{id}", get(map_api::get_map))
         .route("/api/v1/maps/{id}/profiles", get(map_api::get_room_profiles))
         .route("/api/v1/devices/{device}/map-refresh", post(map_api::refresh_map))

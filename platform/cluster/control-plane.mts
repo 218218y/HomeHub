@@ -111,6 +111,15 @@ export class ControlPlane {
       p_expected: expected, p_mutation: mutation, p_previous: previous }, true);
   }
 
+  dreameDefaultDevice() {
+    return this.#rpc('dreame_default_device_read', {}, true, 1024);
+  }
+
+  changeDreameDefaultDevice(device: string | null, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc('dreame_default_device_mutate', { p_device: device, p_expected: expected,
+      p_mutation: mutation, p_previous: previous }, true, 1024);
+  }
+
   async approve(proof: PairingProof) {
     await this.#rpc('approve_node', { p_node: proof.nodeId, p_key: proof.publicKey, p_code: proof.code });
   }

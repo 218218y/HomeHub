@@ -253,9 +253,15 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   consumables: list(shape({ id: integer, name: string, percent: maybeNull(percent), hours: optionalNullNumber, canReset: boolean })),
   autoEmptyFrequency: optionalNullNumber,
 });
-export type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number; deviceRouting?: boolean };
+// The home's default robot, shared by its computers. conflict: another computer
+// changed it first, so this computer's latest choice was not kept.
+export type DefaultDevice = { id: string | null; conflict: boolean };
+export const decodeDefaultDevice: Decoder<DefaultDevice> = shape({ id: nullable(nonempty), conflict: boolean });
+export type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number; deviceRouting?: boolean;
+  defaultDevice?: DefaultDevice };
 export const decodeBootstrap: Decoder<Bootstrap> = shape({ csrf: nonempty, snapshot: decodeSnapshot, devices: decodeDevices,
-  engineVersion: optional(string), apiVersion: optional(checked(integer, n => n === 1)), deviceRouting: optional(boolean) });
+  engineVersion: optional(string), apiVersion: optional(checked(integer, n => n === 1)), deviceRouting: optional(boolean),
+  defaultDevice: optional(decodeDefaultDevice) });
 export const decodeLogout = shape({ disconnected: checked(boolean, value => value), vaultIssue: optional(choice(...vaultIssues)) });
 export const decodeReceipt: Decoder<Receipt> = shape({ id: nonempty, status: choice(...receiptStatuses) });
 export const decodeReceiptRecord: Decoder<ReceiptRecord> = shape({ id: nonempty, deviceId: optional(nonempty), status: choice(...receiptRecordStatuses),

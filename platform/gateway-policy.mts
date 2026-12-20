@@ -39,7 +39,7 @@ const policy = {
     read: [route('/|/health|/favicon\\.svg|' + file),
       route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))'), route(dreamePlans, 'GET HEAD', dreameFloor),
       route(dreameNativeShortcuts, 'GET HEAD', match => !match[1] || Number(match[1]) <= 0xffffffff), route(dreameAliases)],
-    control: [route('/api/v1/(?:device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreamePlans, 'POST', dreameFloor), route(dreameNativeShortcuts, 'POST', match => !match[1]),
+    control: [route('/api/v1/(?:device|default-device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreamePlans, 'POST', dreameFloor), route(dreameNativeShortcuts, 'POST', match => !match[1]),
       route(dreameAliases, 'POST'), route(dreameMapRefresh, 'POST')],
   },
   climate: {

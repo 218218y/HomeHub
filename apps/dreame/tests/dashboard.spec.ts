@@ -755,6 +755,109 @@ test('two tabs pin their own robots and a lost reply is looked up on the origina
   await start.click();
 });
 
+test('a new tab opens the robot last chosen in this browser, then the home default, skipping robots that are gone', async ({ page, context }) => {
+  const robot = (id: string, name: string, model: string) => ({ id, name, model, firmware: '1' });
+  const first = robot('3f1c9a52-7d0b-4c8e-9a61-2f4e8b7d5c10', 'First robot', 'L20');
+  const second = robot('6a2d8e14-93c5-4f7a-b0d2-8c1e5f9a3b27', 'Second robot', 'X40');
+  const third = robot('9b4e7c36-1a8f-4d2b-8e5c-3d7f0a6b2c48', 'Third robot', 'S10');
+  const gone = '0c5d2f87-4e1a-4b9c-a3d6-7f8e2b1c9d05';
+  const devices = [first, second, third];
+  const live = (device: typeof first) => ({
+    ...emptySnapshot, connection: 'online', phase: 'docked', device, devices, runtimeGeneration: device.id.replace(/^./, 'e'),
+  });
+  let defaultDevice = { id: second.id, conflict: false };
+  let refuseDefault = false;
+  const selections: unknown[] = [];
+  const defaults: unknown[] = [];
+  await context.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      constructor(url: string) {
+        document.documentElement.dataset.fixtureDeviceStream = new URL(url, location.href).searchParams.get('runtimeDevice') ?? '';
+      }
+      close() {}
+    } as unknown as typeof EventSource;
+  });
+  // The engine on this computer shows the first robot.
+  await context.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'fixture', devices, deviceRouting: true, snapshot: live(first), defaultDevice,
+  } }));
+  await context.route('**/api/v1/device', route => {
+    const selection = route.request().postDataJSON();
+    selections.push(selection);
+    return route.fulfill({ json: live(devices.find(device => device.id === selection.id)!) });
+  });
+  await context.route('**/api/v1/default-device', route => {
+    const choice = route.request().postDataJSON();
+    defaults.push(choice);
+    if (refuseDefault) {
+      // Another computer changed the default first.
+      defaultDevice = { id: third.id, conflict: true };
+      return route.fulfill({ status: 409, json: {} });
+    }
+    defaultDevice = { id: choice.id, conflict: false };
+    return route.fulfill({ json: defaultDevice });
+  });
+  const stream = (tab: typeof page) => tab.locator('html');
+  const settings = (tab: typeof page) => tab.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  const homeDefault = page.getByLabel('שואב ברירת מחדל לבית');
+
+  // Nothing was chosen in this browser yet: the home default opens, not the engine's robot.
+  await page.goto('/');
+  await expect(stream(page)).toHaveAttribute('data-fixture-device-stream', second.id);
+  expect(selections).toEqual([{ id: second.id, viewOnly: true }]);
+  // A robot last chosen here that is no longer listed is skipped.
+  await page.evaluate(id => localStorage.setItem('dreame.device.last', id), gone);
+  const skipped = await context.newPage();
+  await skipped.goto('/');
+  await expect(stream(skipped)).toHaveAttribute('data-fixture-device-stream', second.id);
+  await skipped.close();
+
+  // An explicit choice is remembered for the next tab of this browser, ahead of the home default.
+  await settings(page);
+  await page.getByLabel('מעבר בין השואבים').selectOption(third.id);
+  await expect(page.getByLabel('מעבר בין השואבים')).toHaveValue(third.id);
+  expect(await page.evaluate(() => localStorage.getItem('dreame.device.last'))).toBe(third.id);
+  const next = await context.newPage();
+  await next.goto('/');
+  await expect(stream(next)).toHaveAttribute('data-fixture-device-stream', third.id);
+  // The tab keeps its own robot after a reload even when the browser's last choice changes.
+  await page.evaluate(id => localStorage.setItem('dreame.device.last', id), first.id);
+  await next.reload();
+  await expect(stream(next)).toHaveAttribute('data-fixture-device-stream', third.id);
+  await next.close();
+
+  // Changing the home default switches nothing here and sends the default the page showed.
+  await expect(homeDefault).toHaveValue(second.id);
+  const before = selections.length;
+  await homeDefault.selectOption(first.id);
+  await expect(homeDefault).toHaveValue(first.id);
+  expect(defaults).toEqual([{ id: first.id, expected: second.id }]);
+  expect(selections).toHaveLength(before);
+  await expect(page.getByLabel('מעבר בין השואבים')).toHaveValue(third.id);
+  // A default changed meanwhile on another computer is shown, with why the choice was not kept.
+  refuseDefault = true;
+  await homeDefault.selectOption('');
+  await expect(homeDefault).toHaveValue(third.id);
+  await expect(page.getByText('במחשב אחר נבחרה ברירת מחדל אחרת באותו זמן, ולכן נשמרה הבחירה שלו.')).toBeVisible();
+  await expect(page.locator('.dreame-notices')).toContainText('ברירת המחדל לא נשמרה');
+  expect(defaults.at(-1)).toEqual({ id: null, expected: first.id });
+
+  // A view-only account follows the engine's robot and cannot change the default.
+  const viewer = await context.newPage();
+  await viewer.route(url => url.pathname === '/', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('</head>', '<meta name="homehub-gateway-role" content="view"></head>');
+    await route.fulfill({ response, body });
+  });
+  const writes = selections.length;
+  await viewer.goto('/');
+  await expect(stream(viewer)).toHaveAttribute('data-fixture-device-stream', first.id);
+  await settings(viewer);
+  await expect(viewer.getByLabel('שואב ברירת מחדל לבית')).toBeDisabled();
+  expect(selections).toHaveLength(writes);
+});
+
 test('Asia Pacific sends SG and a sign-in completed in another tab opens the device picker', async ({ page }) => {
   let authenticated = false;
   const device = { id: 'test-robot', name: 'Test robot', model: 'test.vacuum', firmware: '1.0' };
