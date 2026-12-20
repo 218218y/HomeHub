@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Cache;
+using System.Net.Security;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -236,6 +239,84 @@ internal static class Runtime
     }
 }
 
+// What the shortcut and Start.cmd open. Platform names the cloud site or this computer's
+// HomeHub (open-target.mts); only those two exact addresses ever reach the shell, and the
+// site, unless pinned, only after it answers over HTTPS within three seconds.
+internal static class OpenTarget
+{
+    private const int CheckMilliseconds = 3000;
+
+    internal static Uri Choose(string reply)
+    {
+        Dictionary<string, object> fields;
+        try { fields = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reply); }
+        catch (ArgumentException) { throw Invalid(); }
+        catch (InvalidOperationException) { throw Invalid(); }
+        object url, local, site, check;
+        if (fields == null || !fields.TryGetValue("url", out url) || !fields.TryGetValue("local", out local) ||
+            !fields.TryGetValue("site", out site) || !fields.TryGetValue("check", out check) || !(check is bool)) throw Invalid();
+        var home = Address(local, "http");
+        if (home.Host != "127.0.0.1" || home.IsDefaultPort) throw Invalid();
+        var cloud = site == null ? null : Address(site, "https");
+        if (cloud != null && (cloud.HostNameType != UriHostNameType.Dns || !cloud.IsDefaultPort || cloud.Host.IndexOf('.') < 0))
+            throw Invalid();
+        if (Equals(url, home.AbsoluteUri)) return home;
+        if (cloud == null || !Equals(url, cloud.AbsoluteUri)) throw Invalid();
+        return (bool)check && !Answers(cloud) ? home : cloud;
+    }
+
+    // An origin and nothing else: the scheme asked for, no user name, path, query or fragment,
+    // and written exactly as Windows reads it back.
+    private static Uri Address(object value, string scheme)
+    {
+        var text = value as string;
+        Uri uri;
+        if (text == null || text.Length > 2048 || !Uri.TryCreate(text, UriKind.Absolute, out uri) || uri.Scheme != scheme ||
+            uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            !String.Equals(uri.AbsoluteUri, text, StringComparison.Ordinal)) throw Invalid();
+        return uri;
+    }
+
+    private static InvalidOperationException Invalid()
+    {
+        return new InvalidOperationException("Invalid HomeHub address.");
+    }
+
+    // Any answer in the 2xx range over a connection whose certificate chains to a root Windows
+    // trusts and names the site. A redirect, an error page, a refused certificate, or no
+    // answer within the time limit (name lookup included) means the site is not opened.
+    private static bool Answers(Uri site)
+    {
+        // Built without a declared target framework, .NET keeps the TLS versions of 4.0 and refuses the
+        // system default. These switches, set before the first connection, let Windows choose the
+        // versions, as it does for the browser.
+        AppContext.SetSwitch("Switch.System.Net.DontEnableSystemDefaultTlsVersions", false);
+        AppContext.SetSwitch("Switch.System.Net.DontEnableSchUseStrongCrypto", false);
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.SystemDefault;
+        var request = (HttpWebRequest)WebRequest.Create(site);
+        request.Method = "HEAD";
+        request.AllowAutoRedirect = false;
+        request.Timeout = CheckMilliseconds;
+        request.ReadWriteTimeout = CheckMilliseconds;
+        request.CachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
+        request.UserAgent = "HomeHub";
+        request.ServerCertificateValidationCallback = (sender, certificate, chain, errors) => errors == SslPolicyErrors.None;
+        var answer = Task.Run(() =>
+        {
+            try
+            {
+                using (var response = (HttpWebResponse)request.GetResponse())
+                    return (int)response.StatusCode >= 200 && (int)response.StatusCode < 300;
+            }
+            catch (WebException) { return false; }
+        });
+        try { if (answer.Wait(CheckMilliseconds)) return answer.Result; }
+        catch (AggregateException) { return false; }
+        request.Abort();
+        return false;
+    }
+}
+
 internal static class Launcher
 {
     [STAThread]
@@ -268,13 +349,18 @@ internal static class Launcher
             if (!File.Exists(host)) host = Path.Combine(Runtime.Install, "HomeHub.exe");
             try { Runtime.Call("ping"); }
             catch (InvalidOperationException) { using (Process.Start(Runtime.Hidden(host, platform, "--supervise"))) { } }
-            var url = new Uri(Runtime.Call("wait-hub"));
-            if (url.Scheme != "http" || url.Host != "127.0.0.1" || url.AbsolutePath != "/")
-                throw new InvalidOperationException("Invalid HomeHub address.");
+            var url = OpenTarget.Choose(Runtime.Call("open-target"));
+            // --check names what the shortcut would open, without opening it.
             if (args.Length == 0) using (Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })) { }
+            else Console.Out.Write(url.AbsoluteUri);
             return 0;
         }
-        catch (Exception error) { if (args.Length == 0) Runtime.Report(error); return 1; }
+        catch (Exception error)
+        {
+            if (args.Length == 0) Runtime.Report(error);
+            else Console.Error.Write(error.Message);
+            return 1;
+        }
     }
 
     private static int Supervise(Process owner = null)

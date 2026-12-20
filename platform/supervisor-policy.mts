@@ -40,6 +40,8 @@ export const commandPolicies = {
   'cluster-power-preflight': { group: 'cluster', arity: [3] },
   'cluster-plan': { group: 'cluster', arity: [1, 3] },
   'lan-status': { group: 'gateway', arity: [0], trial: true },
+  'open-target': { group: 'query', arity: [0], trial: true },
+  'open-target-pin': { group: 'gateway', arity: [1] },
   'lan-account': { group: 'gateway', arity: [1, 2, 3, 4], shadow: 'deny' },
   'web-ui': { group: 'gateway', arity: [1, 2, 4, 5], shadow: 'deny', argumentHelp: webUiHelp },
   operations: { group: 'maintenance', arity: [0, 1], web: 'allowed' },

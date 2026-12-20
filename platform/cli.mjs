@@ -166,18 +166,20 @@ try {
     finally { input.fill(0); }
   } else {
     const secret = await token();
-    if (command === 'wait' || command === 'wait-hub' || command === 'wait-exit') {
+    // open-target, like wait-hub, answers once the Hub is ready: the shortcut opens nothing before.
+    if (command === 'wait' || command === 'wait-hub' || command === 'wait-exit' || (command === 'open-target' && args.length === 0)) {
       let failure;
       const until = Date.now() + (command === 'wait-exit' ? 20000 : 75000);
       while (Date.now() < until) {
         try {
-          const result = await rpc(pipe, secret, command === 'wait-hub' ? 'status' : 'ping', [], 2500);
+          const result = await rpc(pipe, secret, command === 'wait-hub' ? 'status' : command === 'open-target' ? command : 'ping', [], 2500);
           if (command === 'wait') { output = result; break; }
-          if (command === 'wait-hub') {
-            const hub = /** @type {StatusReply} */ (result).apps.find(item => item.id === 'hub');
-            if (hub?.status === 'ready') { output = hub.url; break; }
-            if (hub?.status && ['missing', 'stopped', 'conflict'].includes(hub.status)) {
-              throw Object.assign(new Error('Hub is ' + hub.status + '. Check Manage.cmd doctor.'), { hubState: true });
+          if (command === 'wait-hub' || command === 'open-target') {
+            const hub = command === 'wait-hub' ? /** @type {StatusReply} */ (result).apps.find(item => item.id === 'hub') : undefined;
+            const hubStatus = command === 'wait-hub' ? hub?.status : /** @type {{ hub?: string }} */ (result).hub;
+            if (hubStatus === 'ready') { output = command === 'wait-hub' ? hub?.url : result; break; }
+            if (hubStatus && ['missing', 'stopped', 'conflict'].includes(hubStatus)) {
+              throw Object.assign(new Error('Hub is ' + hubStatus + '. Check Manage.cmd doctor.'), { hubState: true });
             }
           }
         } catch (error) {

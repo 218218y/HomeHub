@@ -24,6 +24,7 @@ import { withNativeLock } from './native-lock.mts';
 import { requireDataSchema, requireGeneration } from './data-schema.mts';
 import { createLifecycle, startupReason } from './lifecycle.mts';
 import { dreameShortcuts } from './dreame-maintenance.mjs';
+import { chooseOpenTarget, readOpenPin, saveOpenPin } from './open-target.mts';
 import { recoverDirectory } from './directory-replacement.mjs';
 import { sha256 } from './integrity.mjs';
 import { recoverRestore, restoreRecord } from './restore-journal.mjs';
@@ -244,6 +245,18 @@ async function support() {
     processes: await processEvents(),
     faults: (await faults().catch(() => [])).slice(-40),
   };
+}
+
+const openPinFile = join(stateDir, 'open-target.json');
+/** What the desktop shortcut opens now (see open-target.mts), with the Hub state that CLI open-target waits for. */
+async function openTarget() {
+  const [hub, pin, gateways] = await Promise.all([
+    listeners().catch(() => null).then(rows => describe('hub', rows)),
+    readOpenPin(openPinFile),
+    agent.shadow ? noGateway : readGatewayConfiguration(data, Object.values(registry.ports)).catch(() => noGateway),
+  ]);
+  const listening = new Set(lan.status().listeners.filter(listener => listener.listening).map(listener => listener.id));
+  return { hub: hub.status, ...chooseOpenTarget(pin, hub.url, gateways, listening) };
 }
 
 const webUi = gatewayWebUi(data);
@@ -654,6 +667,8 @@ const dispatch = createSupervisorDispatcher({
   ...clusterCommands({ agent, dreame: dreameReplica, dreamePilot, dreameHistory, historyContext, pilot: lightingPilot, pilotStatus: lightingPilotStatus, ids, runMaintenance,
     ensureEnrollmentReady, shutdownGateway: () => lan.shutdown(), executable: clusterComponent }),
   'lan-status': () => lan.status(),
+  'open-target': openTarget,
+  'open-target-pin': async args => { await saveOpenPin(openPinFile, argument(args, 0)); return openTarget(); },
   'lan-account': lanAccount,
   'web-ui': args => webUi.command(args).catch(error => {
     if (error?.expose) throw error;

@@ -686,6 +686,22 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const { stdout, stderr } = await exec(join(install, 'HomeHub.exe'), ['--check'], { cwd: workspace, env, windowsHide: true });
     assert.equal(stdout, '');
     assert.equal(stderr, '');
+    // The Platform launcher behind the entry program names what the shortcut would open.
+    const runtime = await platform();
+    const checked = await exec(join(runtime, 'HomeHub.exe'), ['--check'], { cwd: runtime, env, windowsHide: true });
+    assert.deepEqual({ stdout: checked.stdout, stderr: checked.stderr }, { stdout: url + '/', stderr: '' });
+  });
+
+  await t.test('without a site the shortcut opens this computer, and its pin is kept per computer', async () => {
+    const home = { hub: 'ready', pin: 'auto', target: 'local', url: url + '/', local: url + '/', site: null, check: false, reason: 'noSite' };
+    assert.deepEqual(await cli('open-target'), home);
+    await ps('Manage', ['open-target', 'site']);
+    assert.deepEqual(await state('open-target'), { pin: 'site' });
+    assert.deepEqual(await cli('open-target'), { ...home, pin: 'site' });
+    await assert.rejects(ps('Manage', ['open-target', 'remote']), /Use open-target, or open-target local, site or auto/);
+    await assert.rejects(cli('open-target-pin', 'Site'), /Use open-target local, site or auto/);
+    assert.deepEqual(JSON.parse((await ps('Manage', ['open-target', 'auto'])).stdout), home);
+    await assert.rejects(fs.access(join(data, 'state', 'open-target.json')), { code: 'ENOENT' });
   });
 
   await t.test('recover a crash without restarting other services', async () => {

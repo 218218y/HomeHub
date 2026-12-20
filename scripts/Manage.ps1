@@ -129,9 +129,26 @@ if ($Operation -eq 'server-startup') {
 if ($Operation -eq 'camera-network') { EnableHomeHubCameraNetwork; return }
 if ($Operation -eq 'switcher-network') { EnableHomeHubSwitcherNetwork; return }
 if ($Operation -eq 'open') {
+    # Start.cmd is the desktop shortcut: the same launcher starts HomeHub, chooses the address,
+    # checks the site and opens it. Only the launcher is awaited, not the supervisor or browser it starts.
+    $launcher = @((Join-Path $InstallRoot 'HomeHub.exe'), (Join-Path $Platform 'HomeHub.exe')) |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$launcher) { throw 'HomeHub platform is missing. Run Install.cmd.' }
+    $info = New-Object Diagnostics.ProcessStartInfo $launcher
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = Split-Path -Parent $launcher
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $process.WaitForExit()
+        if ($process.ExitCode) { exit $process.ExitCode }
+    } finally { $process.Dispose() }
+    return
+}
+if ($Operation -eq 'open-target') {
+    $pin = @($Arguments | Where-Object { $null -ne $_ })
+    if ($pin.Count -gt 1 -or ($pin.Count -eq 1 -and $pin[0] -cnotin 'local','site','auto')) { throw 'Use open-target, or open-target local, site or auto.' }
     StartHomeHubSupervisor
-    $url = InvokeHomeHub 'wait-hub'
-    Start-Process $url
+    if ($pin.Count) { InvokeHomeHub 'open-target-pin' $pin } else { InvokeHomeHub 'open-target' }
     return
 }
 if ($Operation -eq 'supervise') {

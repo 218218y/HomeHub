@@ -12,7 +12,7 @@ import { testWorkspace } from './workspace.mjs';
 const backup = 'a'.repeat(32);
 const queries = ['status', 'support', 'events', 'cluster-configuration', 'operations', 'queue-operation', 'queue-operation-keyed', 'queue-operation-clock', 'backups'];
 const actions = ['backup', 'restore', 'start', 'stop', 'restart', 'rollback'];
-const trialCommands = ['ping', 'status', 'support', 'lan-status', 'shutdown'];
+const trialCommands = ['ping', 'status', 'support', 'lan-status', 'open-target', 'shutdown'];
 const shadowDenied = ['lan-account', 'web-ui', 'dev-lighting-prepare', 'dreame-shortcuts', 'cluster-dreame-run', 'transfer-apply', 'restore', 'restore-portable', 'restore-disaster', 'migrate'];
 const shadowHubOnly = ['install', 'update', 'repair', 'start', 'restart', 'rollback'];
 function argsFor(command) {
