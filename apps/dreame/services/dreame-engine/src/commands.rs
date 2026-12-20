@@ -93,8 +93,12 @@ pub(crate) use status::{
 };
 pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
-    let fresh = fresh(robot, &status::motion_readiness_properties()).await?;
-    Ok(status::navigation_status_safe(
+    let fresh = fresh(robot, &status::shortcut_readiness_properties()).await?;
+    let faults = PropId::new(4, 18);
+    if robot.status().raw.contains_key(&faults) && !fresh.raw.contains_key(&faults) {
+        return Ok(false);
+    }
+    Ok(status::shortcut_status_safe(
         &fresh,
         &robot.cloud_link().device.model,
     ))

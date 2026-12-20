@@ -711,6 +711,7 @@ mod tests {
                 std::env::var("DREAME_MAP_QUALIFICATION_SHORTCUT_ID"),
                 std::env::var("DREAME_MAP_QUALIFICATION_SHORTCUT_REVISION"),
             ) {
+                let begin = std::time::Instant::now();
                 crate::native_shortcuts::prepare_start(
                     &robot,
                     id.parse()?,
@@ -720,7 +721,16 @@ mod tests {
                     None,
                 )
                 .await?;
-                println!("native shortcut command prepared successfully (not sent)");
+                println!(
+                    "native shortcut definition and map prepared in {:?} (not sent)",
+                    begin.elapsed()
+                );
+                let ready = crate::commands::shortcut_qualification_ready(&robot).await?;
+                println!(
+                    "native shortcut motion readiness: {ready}, total {:?}",
+                    begin.elapsed()
+                );
+                anyhow::ensure!(ready, "native shortcut motion readiness rejected");
             }
         }
         Ok(())

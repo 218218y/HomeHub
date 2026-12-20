@@ -262,7 +262,7 @@ test('deleting a native shortcut requires confirmation and refreshes the verifie
 });
 
 // The private shortcut whose exclusion zone a cloud shortcut can clean around.
-async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; lostStart?: boolean; noGo?: [number, number, number, number][];
+async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; failedPreparation?: boolean; lostStart?: boolean; noGo?: [number, number, number, number][];
   plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string }; snapshot?: Partial<Snapshot> } = {}) {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   let revision = floor.revision;
@@ -293,6 +293,7 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
     ids.push(id);
     if (options.lostStart && command.kind === 'startNativeShortcut') return route.abort('connectionreset');
     if (options.rejectStart && command.kind === 'startNativeShortcut') return route.fulfill({ status: 409, headers: { 'X-HomeHub-Dispatch': 'none' }, json: { reason: 'mapHoldConflict' } });
+    if (options.failedPreparation && command.kind === 'startNativeShortcut') return route.fulfill({ status: 422, json: { reason: 'nativeStartCheckFailed' } });
     return route.fulfill({ json: { id, status: command.mapOnly ? 'submitted' : 'accepted' } });
   });
   // The hold is published under the id of the request that made it, unless a test says otherwise.
@@ -383,8 +384,23 @@ test('a proven refusal after applying the zone requests cleanup of that exact ho
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true);
   await expect(dialog.getByText('The shortcut was not sent', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('This action is unavailable under the temporary no-go', { exact: false })).toBeVisible();
   expect(sent.map(command => command.kind)).toEqual(['coordinatedShortcut', 'startNativeShortcut', 'removeMapHold']);
   expect(sent[1].holdRun).toBe(ids[0]);
+  expect(sent[2].run).toBe(ids[0]);
+});
+
+test('a native preparation failure retains its reason after the unsent receipt and cleanup', async ({ page }) => {
+  const { sent, ids, publishHeld, open } = await zoneFixture(page, { failedPreparation: true });
+  await page.route('**/api/v1/commands/*', route => route.fulfill({ json: {
+    id: ids[1], status: 'notDispatched', kind: 'startNativeShortcut',
+  } }));
+  const dialog = await open();
+  await startShortcut(page);
+  await expect.poll(() => sent.length).toBe(1);
+  await publishHeld(true);
+  await expect(dialog.getByText('The shortcut, map or robot state could not be verified', { exact: false })).toBeVisible();
+  expect(sent.map(command => command.kind)).toEqual(['coordinatedShortcut', 'startNativeShortcut', 'removeMapHold']);
   expect(sent[2].run).toBe(ids[0]);
 });
 

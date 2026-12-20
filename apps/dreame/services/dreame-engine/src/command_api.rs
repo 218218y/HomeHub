@@ -224,6 +224,50 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
                     plan: &plan,
                     map_only: *map_only,
                 };
+                // For a hold made solely for a native cleaning job, check
+                // the same native admission as the eventual Start before
+                // allowing any map write. The actual Start checks again.
+                if let Some(selection) = native {
+                    let (robot, _) = robot_context(&app)?;
+                    let (ready, prepared) = tokio::time::timeout(Duration::from_secs(12), async {
+                        tokio::join!(
+                            commands::shortcut_qualification_ready(&robot),
+                            crate::native_shortcuts::prepare_start(
+                                &robot,
+                                selection.shortcut_id,
+                                floor,
+                                revision,
+                                &selection.revision,
+                                Some(selection.stages),
+                            ),
+                        )
+                    })
+                    .await
+                    .map_err(|_| {
+                        IssueError(StatusCode::REQUEST_TIMEOUT, Some("nativeStartCheckFailed"))
+                    })?;
+                    match ready {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            return Err(IssueError(
+                                StatusCode::CONFLICT,
+                                Some("nativeShortcutNotReady"),
+                            ));
+                        }
+                        Err(_) => {
+                            return Err(IssueError(
+                                StatusCode::CONFLICT,
+                                Some("nativeStartCheckFailed"),
+                            ));
+                        }
+                    }
+                    if prepared.is_err() {
+                        return Err(IssueError(
+                            StatusCode::CONFLICT,
+                            Some("nativeStartCheckFailed"),
+                        ));
+                    }
+                }
                 if let Some(reason) =
                     crate::exclusion_run::preflight_coordinated(&app, floor, check).await
                 {
@@ -399,6 +443,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         }
     );
     let held_stop = matches!(input.command, commands::Request::Stop);
+    let native_start = matches!(input.command, commands::Request::StartNativeShortcut { .. });
     tokio::spawn(async move {
         if let Some(run) = input.expected_hold
             && !permit
@@ -455,6 +500,10 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     .map_err(|status| {
         if status == StatusCode::PRECONDITION_FAILED {
             IssueError(StatusCode::CONFLICT, Some("mapHoldConflict"))
+        } else if native_start && status == StatusCode::LOCKED {
+            IssueError(StatusCode::CONFLICT, Some("nativeShortcutNotReady"))
+        } else if native_start && status == StatusCode::UNPROCESSABLE_ENTITY {
+            IssueError(status, Some("nativeStartCheckFailed"))
         } else {
             status.into()
         }

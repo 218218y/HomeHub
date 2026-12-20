@@ -21,7 +21,7 @@ export function NativeShortcuts({ device, map, mapReady, csrf, canStart, canStar
   device: string; map?: MapData; mapReady: boolean; csrf?: string; canStart: boolean; canStop: boolean;
   // The robot can take a start while the shortcut's own temporary zone is held.
   canStartHeld: boolean; snapshot: Snapshot; coordinationFresh: boolean;
-  run: (command: Command, held?: { request: string; refused: () => void }) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
+  run: (command: Command, held?: { request: string; refused: (reason?: TextKey) => void }) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -39,6 +39,7 @@ export function NativeShortcuts({ device, map, mapReady, csrf, canStart, canStar
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState<TextKey>();
   const [receipt, setReceipt] = useState<TextKey>();
+  const [receiptReason, setReceiptReason] = useState<TextKey>();
   const activeStart = useRef(false);
   const [starting, setStarting] = useState(false);
   const [draft, setDraft] = useState<NativeDraft>();
@@ -316,7 +317,7 @@ ${details.shortcut.name}`)) return;
     if (!start) return abandon('nativeZoneCancelled');
     let refused = false;
     try {
-      const result = await latest.current.run({ ...start, holdRun: hold, stages }, { request, refused: () => { refused = true; } });
+      const result = await latest.current.run({ ...start, holdRun: hold, stages }, { request, refused: reason => { refused = true; setReceiptReason(reason); } });
       if (refused) return abandon('nativeZoneRefused');
       return result?.status === 'verified' || result?.status === 'accepted' ? startReceipt(result) : 'nativeZoneStartUnconfirmed';
     } catch { return 'nativeZoneStartUnconfirmed'; }
@@ -334,6 +335,7 @@ ${details.shortcut.name}`)) return;
     if (action === 'stop' && !window.confirm(t('nativeStopConfirm'))) return;
     activeStart.current = true;
     setStarting(true);
+    setReceiptReason(undefined);
     setReceipt(action === 'start' ? 'nativeSending' : 'stopRequested');
     const flight = new AbortController();
     startFlight.current = flight;
@@ -369,6 +371,7 @@ ${details.shortcut.name}`)) return;
       setAliasDraft(undefined);
     }
     setReceipt(undefined);
+    setReceiptReason(undefined);
     setConfirming(id);
     void refresh(id);
   }
@@ -429,7 +432,7 @@ ${details.shortcut.name}`)) return;
         </li>)}
       </ul>}
       {!editorOpen && unresolved}
-      {!editorOpen && receipt && <p role="status">{t(receipt)}</p>}
+      {!editorOpen && receipt && <p role="status">{t(receipt)}{receiptReason && ` ${t(receiptReason)}`}</p>}
       <div className="shortcuts-footer">
         <button type="button" className="secondary-button" onClick={openEditor}><Pencil size={16} aria-hidden="true"/>{t('nativeEditShortcuts')}</button>
         <button type="button" className="icon-button" aria-label={t('nativeRefresh')} title={t('nativeRefresh')} disabled={loading || writing || starting}
@@ -542,7 +545,7 @@ ${details.shortcut.name}`)) return;
           {details.tasks.map((stage, index) => <StageCard key={index} stage={stage} stageIndex={index} map={mapMatches ? map : undefined} device={device} exclusion={exclusion} t={t}/>)}
         </div> : <p role="status">{t('nativeUnknownTasks')}</p>}
       </section>}
-      {receipt && <p role="status">{t(receipt)}</p>}
+      {receipt && <p role="status">{t(receipt)}{receiptReason && ` ${t(receiptReason)}`}</p>}
     </Modal>}
     {asked && <Modal title={t('nativeStartTitle')} closeLabel={t('close')} close={() => setConfirming(undefined)} className="shortcut-confirm">
       <div className="shortcut-confirm-name">

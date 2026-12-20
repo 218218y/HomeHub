@@ -105,6 +105,8 @@ export const en: Record<keyof typeof he, string> = {
   nativeZoneStartUnconfirmed: 'The shortcut start was not confirmed. Cleaning may have started. The zone is retained for review. Check command and cleaning history before acting again.',
   nativeZoneCancelled: 'Cancelled before dispatch. The engine checks when any applied zone can be removed.',
   nativeZoneRefused: 'The shortcut was not sent. The engine is checking the zone.',
+  nativeShortcutNotReady: 'The robot has not confirmed it is idle, free of an active fault and sufficiently charged to run the shortcut.',
+  nativeStartCheckFailed: 'The shortcut, map or robot state could not be verified. Refresh and try again after recovery is complete.',
   nativeZoneEnded: 'The computer that runs the robot did not add the zone and cancelled the request. Nothing was sent to the robot and the shortcut was not started.',
   shortcutMapChanged: 'The robot map changed during preparation. Refresh the map and try again once the state is verified.',
   zoneCovered: 'A permanent no-go zone on the map already covers this zone, so there is nothing to add.',

@@ -195,10 +195,9 @@ impl Permit {
     }
 
     pub(super) fn check(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            Instant::now() < self.deadline,
-            "manual Dreame authority expired"
-        );
+        if Instant::now() >= self.deadline {
+            return Err(crate::commands::Failure(StatusCode::REQUEST_TIMEOUT).into());
+        }
         Ok(())
     }
 }
