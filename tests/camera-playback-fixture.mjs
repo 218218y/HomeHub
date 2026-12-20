@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 export async function clickCameraControl(card, name) {
   await card.locator('.tile-screen').hover();
-  if (['size', 'power', 'record'].includes(name)) {
+  if (['size', 'settings', 'record'].includes(name)) {
     const more = card.locator('[data-action=more]');
     if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
   }
