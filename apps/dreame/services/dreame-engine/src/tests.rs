@@ -948,6 +948,40 @@ async fn switches_while_previous_robot_is_busy_and_routes_coordinator_by_device(
             .body(Body::empty())
             .unwrap()
     };
+    assert!(first_runtime.account.lock().await.devices.is_empty());
+    let defaults_path = format!("/api/v1/devices/{first}/cleaning-defaults");
+    let defaults = service
+        .clone()
+        .oneshot(get(defaults_path.clone()))
+        .await
+        .unwrap();
+    assert_eq!(defaults.status(), StatusCode::OK);
+    let saved = service.clone().oneshot(
+        Request::builder()
+            .uri(&defaults_path)
+            .method(Method::POST)
+            .header(header::HOST, app.addr.as_str())
+            .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+            .header(header::ORIGIN, format!("http://{}", app.addr))
+            .header("x-dreame-csrf", &app.csrf)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"revision":0,"editId":null,"value":{"mode":"sweep","passes":2,"sweepPasses":1,"mopPasses":2,"separate":false}}"#))
+            .unwrap(),
+    ).await.unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    let response: Value =
+        serde_json::from_slice(&axum::body::to_bytes(saved.into_body(), 8192).await.unwrap())
+            .unwrap();
+    assert_eq!(response["value"]["passes"], 2);
+    let unknown = service
+        .clone()
+        .oneshot(get(format!(
+            "/api/v1/devices/{}/cleaning-defaults",
+            Uuid::new_v4()
+        )))
+        .await
+        .unwrap();
+    assert!(!unknown.status().is_success());
     let fixed = service
         .clone()
         .oneshot(get(scoped("/api/v1/events", first, first_generation)))
