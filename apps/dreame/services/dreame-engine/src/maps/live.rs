@@ -5,6 +5,31 @@ use dreame_map::merge::{MapState, PushOutcome};
 use dreame_map::model::WorldPose;
 use serde_json::{Value, json};
 
+/// An omitted charger in a delta is distinct from a report of no charger.
+pub(crate) fn dock_pose(frame: &Frame) -> Option<Option<WorldPose>> {
+    if super::unusable_live_map(frame)
+        || !matches!(frame.header.frame_type, FrameType::I | FrameType::P)
+    {
+        return None;
+    }
+    if frame.trailer.nc == Some(1) {
+        return Some(None);
+    }
+    if let Some(charger) = frame.header.charger.present() {
+        return Some(Some(WorldPose {
+            x: charger.x.into(),
+            y: charger.y.into(),
+            angle: charger.angle.into(),
+        }));
+    }
+    let coords = &frame.trailer.charger.as_ref()?.value;
+    Some(Some(WorldPose {
+        x: *coords.first()? as f64,
+        y: *coords.get(1)? as f64,
+        angle: coords.get(2).copied().unwrap_or(0) as f64,
+    }))
+}
+
 pub struct LiveMap {
     merged: MapState,
     needs_full_frame: bool,
@@ -150,6 +175,35 @@ pub(crate) fn active_zones(data: &Value) -> Vec<[f64; 4]> {
 mod tests {
     use super::*;
     use dreame_map::{Trailer, header::Header};
+
+    #[test]
+    fn dock_pose_uses_the_live_charger_and_ignores_history_and_temporary_frames() {
+        let frame = |trailer| Frame {
+            header: Header {
+                frame_type: FrameType::I,
+                charger: Pose::ABSENT,
+                ..Header::default()
+            },
+            pixels: vec![],
+            trailer: Trailer::from_value(trailer).unwrap(),
+            aes: None,
+        };
+        let reported = dock_pose(&frame(json!({"charger":[50,-75,180]})))
+            .unwrap()
+            .unwrap();
+        assert_eq!((reported.x, reported.y, reported.angle), (50., -75., 180.));
+        assert!(matches!(
+            dock_pose(&frame(json!({"nc":1,"charger":[50,-75,180]}))),
+            Some(None)
+        ));
+        for trailer in [
+            json!({}),
+            json!({"suw":5,"charger":[50,-75,180]}),
+            json!({"iscleanlog":true,"charger":[50,-75,180]}),
+        ] {
+            assert!(dock_pose(&frame(trailer)).is_none());
+        }
+    }
 
     #[test]
     fn active_zone_coordinates_are_only_read_from_reported_areas() {

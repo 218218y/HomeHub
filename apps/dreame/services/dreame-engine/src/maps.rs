@@ -5,6 +5,8 @@ mod projection;
 pub use edits::{CheckEdit, MapEdit, VerifyEdit, prepare_edit, room_profiles, verify_edit};
 pub use live::LiveMap;
 pub(crate) use live::active_zones;
+pub(super) use live::dock_pose;
+pub(super) use projection::pose;
 pub use projection::{coverage, geometry, listing, path_svg};
 
 use dreame::Robot;
@@ -14,7 +16,7 @@ use dreame_map::model::CarpetShape;
 use dreame_map::{Frame, Map};
 use serde_json::json;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Floor {
     pub id: i64,
@@ -26,7 +28,22 @@ pub struct Floors {
     pub active: Option<i64>,
     pub navigation: Option<i64>,
     pub entries: Vec<Floor>,
-    pub current: Option<Frame>,
+    pub current: Option<LiveFrame>,
+}
+
+pub(super) struct LiveFrame {
+    pub frame: Frame,
+    // A cached pointer can refer to an older position even when read today.
+    pub requested_at: Option<Instant>,
+}
+
+impl LiveFrame {
+    pub fn cached(frame: Frame) -> Self {
+        Self {
+            frame,
+            requested_at: None,
+        }
+    }
 }
 
 pub fn map_version(robot: &Robot) -> u8 {
@@ -67,9 +84,10 @@ pub(super) async fn live_frame(robot: &Robot) -> anyhow::Result<Frame> {
     )?)
 }
 
-pub async fn refresh_live_frame(robot: &Robot) -> anyhow::Result<Frame> {
+pub(super) async fn refresh_live_frame(robot: &Robot) -> anyhow::Result<LiveFrame> {
     // The map request reads the full live frame, including work done before
     // this client opened. It does not start or change a cleaning task.
+    let at = Instant::now();
     let command = dreame_model::commands::request_map_with(json!({
         "req_type": 1, "frame_type": "I", "force_type": 1
     }));
@@ -91,16 +109,22 @@ pub async fn refresh_live_frame(robot: &Robot) -> anyhow::Result<Frame> {
         if let Some(text) = inline
             && let Ok(frame) = Frame::decode(text, None, None)
         {
-            return Ok(frame);
+            return Ok(LiveFrame {
+                frame,
+                requested_at: Some(at),
+            });
         }
         if let Some(pointer) = object
             && let Ok(text) = robot.cloud_link().live_envelope(pointer).await
             && let Ok(frame) = Frame::decode(&text, None, None)
         {
-            return Ok(frame);
+            return Ok(LiveFrame {
+                frame,
+                requested_at: Some(at),
+            });
         }
     }
-    live_frame(robot).await
+    live_frame(robot).await.map(LiveFrame::cached)
 }
 
 // The raw saved catalog matters: a second undecodable floor must not turn
@@ -156,7 +180,7 @@ async fn resolve_live_frame(
     live: Option<Frame>,
     request_full: bool,
     force_full: bool,
-) -> Option<Frame> {
+) -> Option<LiveFrame> {
     if request_full
         && !saved.maps.is_empty()
         && (force_full
@@ -169,7 +193,7 @@ async fn resolve_live_frame(
     {
         return Some(frame);
     }
-    live
+    live.map(LiveFrame::cached)
 }
 
 pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
@@ -196,18 +220,19 @@ pub(super) async fn read_floors_with_refresh(
     .await;
     let reported = live
         .as_ref()
-        .and_then(|f| f.trailer.curid.as_ref().map(|id| id.value));
+        .and_then(|f| f.frame.trailer.curid.as_ref().map(|id| id.value));
     let saved_current = saved.current;
     let raw_ids: Vec<_> = saved.maps.iter().map(|map| map.map_id).collect();
     let mut active = live
         .as_ref()
-        .and_then(|frame| active_floor_id(&saved, frame));
+        .and_then(|frame| active_floor_id(&saved, &frame.frame));
     let mut navigation = navigation_floor_id(
         reported,
         saved_current,
         &raw_ids,
         live.is_some(),
-        live.as_ref().is_some_and(unusable_live_map),
+        live.as_ref()
+            .is_some_and(|read| unusable_live_map(&read.frame)),
     );
     let version = map_version(robot);
     let entries: Vec<_> = saved
@@ -329,7 +354,8 @@ async fn read_active_current_impl(
     let saved = saved?;
     let live = resolve_live_frame(robot, &saved, live.ok().and_then(Result::ok), true, false)
         .await
-        .ok_or_else(|| anyhow::anyhow!("live map unavailable"))?;
+        .ok_or_else(|| anyhow::anyhow!("live map unavailable"))?
+        .frame;
     anyhow::ensure!(
         active_floor_id(&saved, &live) == Some(id),
         "map is not active"

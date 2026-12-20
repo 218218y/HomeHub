@@ -905,7 +905,7 @@ mod tests {
 
     #[test]
     fn saved_area_does_not_depend_on_legacy_room_selection_or_revision() {
-        let map = map();
+        let mut map = map();
         let mut calibration = Calibration {
             revision: "old".into(),
             room_ids: vec![63],
@@ -914,6 +914,14 @@ mod tests {
             mop_passes: 1,
         };
         assert!(preview(&map, &calibration).is_none());
+        assert_eq!(zone_rooms(&map, &calibration), Some(vec![1]));
+        let revision = maps::map_revision(&map);
+        map.dock = Some(dreame_map::model::WorldPose {
+            x: 75.,
+            y: 120.,
+            angle: 180.,
+        });
+        assert_ne!(maps::map_revision(&map), revision);
         assert_eq!(zone_rooms(&map, &calibration), Some(vec![1]));
         calibration.table_exclusion = [10., 10., 400., 140.];
         assert!(zone_rooms(&map, &calibration).is_none());

@@ -410,6 +410,16 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     assert.equal(calls.at(-1).headers['x-dreame-csrf'], 'csrf-proof');
     assert.equal(calls.at(-1).headers.origin, local);
   }
+  const acknowledge = mapBase.split('/maps/')[0] + '/attention/2fa90ea6-9657-41b2-b659-51f609290e1d/acknowledge';
+  const beforeAcknowledge = calls.length;
+  assert.equal((await send(acknowledge, { method: 'POST', headers: { Origin: settings.origin }, body: '{}' })).status, 401);
+  assert.equal((await send(acknowledge, { method: 'POST', headers: withSession(readOnly), body: '{}' })).status, 403);
+  assert.equal((await send(acknowledge, { headers: withSession(control) })).status, 403);
+  assert.equal((await send(acknowledge.replace('/acknowledge', '/unknown'), { method: 'POST', headers: withSession(control), body: '{}' })).status, 403);
+  assert.equal(calls.length, beforeAcknowledge);
+  assert.equal((await send(acknowledge, { method: 'POST', headers: { ...withSession(control), 'X-Dreame-CSRF': 'csrf-proof' }, body: '{}' })).status, 200);
+  assert.equal(calls.at(-1).url, acknowledge.slice('/apps/dreame'.length));
+  assert.equal(calls.at(-1).headers['x-dreame-csrf'], 'csrf-proof');
   // Voice installation intentionally remains host-local, including status.
   const voice = mapBase.split('/maps/')[0] + '/voice';
   assert.equal((await send(voice, { headers: withSession(control) })).status, 403);

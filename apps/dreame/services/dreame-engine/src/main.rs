@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 mod account;
+mod attention;
 mod command_api;
 mod commands;
 mod default_device;
@@ -106,8 +107,10 @@ struct Live {
     epoch: u64,
     snapshot: Value,
     geometry: HashMap<i64, Value>,
+    dock_observed_at: Option<Instant>,
     robot: Option<Arc<Robot>>,
     telemetry: telemetry::Telemetry,
+    attention: attention::Attention,
     history: HashMap<Uuid, history::Job>,
     obstacle_photos: HashMap<Uuid, dreame_map::obstacle::PhotoRef>,
 }
@@ -144,8 +147,10 @@ impl Bridge {
                 epoch: 0,
                 snapshot,
                 geometry: HashMap::new(),
+                dock_observed_at: None,
                 robot: None,
                 telemetry: Default::default(),
+                attention: Default::default(),
                 history: HashMap::new(),
                 obstacle_photos: HashMap::new(),
             }),
@@ -257,10 +262,18 @@ impl Bridge {
             snapshot["runtimeGeneration"] = json!(self.runtime_generation(live.epoch));
         }
         live.geometry.clear();
+        live.dock_observed_at = None;
         live.history.clear();
         live.obstacle_photos.clear();
         live.robot = None;
         live.telemetry = Default::default();
+        live.attention = snapshot["device"]["id"]
+            .as_str()
+            .and_then(|value| value.parse().ok())
+            .map_or_else(attention::Attention::default, |device| {
+                attention::Attention::load(&self.data_dir, device)
+            });
+        snapshot["attention"] = live.attention.visible();
         self.publish.send_replace(Arc::new(snapshot.to_string()));
         live.shortcut_hold = None;
         live.snapshot = snapshot;
@@ -574,6 +587,10 @@ async fn diagnostics(State(app): State<App>) -> Json<Value> {
         "rawCleanTank": live.telemetry.status.station.clean_water_tank.map(|value| value.code()),
         "rawFaultCode": live.telemetry.status.error.map(|code| code.code()),
         "faults": status["faults"],
+        "phase": status["phase"], "pauseReason": status["pauseReason"],
+        "charging": status["charging"], "stationStatus": status["stationStatus"],
+        "rawTaskCode": (!live.telemetry.is_stale(telemetry::TASK)).then(|| live.telemetry.status.task_status.map(|task| task.code())).flatten(),
+        "attention": status["attention"],
         "routeProbe": live.robot.as_ref().map(|_| commands::route_probe(&live.telemetry.status)),
         "dndProbe": live.robot.as_ref().map(|robot| device_settings::dnd_probe(&live.telemetry.status, |id| live.telemetry.is_stale(id), device_settings::known_task_dnd(robot))),
         "dndPresentation": dnd_presentation(status),
@@ -903,6 +920,7 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/maps/{id}", get(map_api::get_map))
         .route("/api/v1/maps/{id}/profiles", get(map_api::get_room_profiles))
         .route("/api/v1/devices/{device}/map-refresh", post(map_api::refresh_map))
+        .route("/api/v1/devices/{device}/attention/{id}/acknowledge", post(attention::acknowledge))
         .route("/api/v1/devices/{device}/maps/{id}/view", get(map_api::get_view).post(map_api::save_view))
         .route("/api/v1/devices/{device}/maps/{id}/shortcuts", get(map_api::get_shortcuts).post(map_api::save_shortcuts))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-plans", get(living_kitchen::get).post(living_kitchen::change))

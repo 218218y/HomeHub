@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-pub(super) fn pose(p: WorldPose) -> Value {
+pub(crate) fn pose(p: WorldPose) -> Value {
     json!({ "x": p.x, "y": p.y, "angle": p.angle })
 }
 

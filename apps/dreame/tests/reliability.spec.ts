@@ -742,12 +742,97 @@ test('the saved area remains visible while the active floor is being reverified'
   await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
   confirmMap = true;
   await refresh.click();
-  await expect(refresh).toHaveCount(0);
+  await expect(page.getByText('The active map was confirmed.', { exact: true })).toBeVisible();
+  await expect(refresh).toBeEnabled();
   await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeEnabled();
   await publish({ ...snapshot, activeMap: null, maps: [] });
   await expect(refresh).toBeVisible();
   await expect(options).toHaveAttribute('aria-expanded', 'true');
   await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
+});
+
+test('paused cleaning retains its map and dock evidence while important alerts await acknowledgement', async ({ page, context }) => {
+  const now = Date.now();
+  const floor = { id: 'main', name: 'Main floor', revision: 'floor-geometry' };
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'paused', device,
+    maps: [floor], activeMap: floor.id, workActive: true, cleaningJob: true, cleaningScope: 'all',
+    mode: 'both', modes: ['both'], coordinationArmed: true, mapHoldReady: false,
+    freshness: { http: 'online', mqtt: 'online', geometryAt: now - 15_000, progressAt: now - 150_000 },
+    live: { id: floor.id, activeRooms: [] }, attention: [] };
+  const area: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
+    settings: { route: 'slow' }, baseSignature: 'fixture-map', strategy: null,
+    calibration: { revision: 'prior-revision', roomIds: [1], tableExclusion: [130,100,430,400], marginMm: 20, mopPasses: 2 } };
+  const warning = { id: 'warning-one', since: now, kind: 'dockingInterrupted' } as const;
+  const message = 'Return to the dock was interrupted. Charging has not been confirmed.';
+  let rejectAck = true;
+  let commandWrites = 0;
+  const publish = (client: Page) => client.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify(value),
+  })), snapshot);
+  async function open(client: Page) {
+    await mockBridge(client, snapshot);
+    await client.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
+      ...demoMaps.main, revision: floor.revision, deviceId: device.id, dock: { x: 200, y: 200, angle: 0 },
+    } }));
+    await client.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+    await client.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [area] }));
+    await client.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }));
+    await client.route('**/api/v1/devices/test-robot/map-refresh', route => {
+      snapshot.freshness!.geometryAt = Date.now();
+      return route.fulfill({ json: { status: 'confirmed', floor: floor.id } });
+    });
+    await client.route('**/api/v1/devices/test-robot/attention/warning-one/acknowledge', route => {
+      expect(route.request().method()).toBe('POST');
+      if (rejectAck) return route.fulfill({ status: 500 });
+      snapshot.attention = [];
+      return route.fulfill({ json: { acknowledged: true } });
+    });
+    await client.route('**/api/v1/commands', route => {
+      if (route.request().method() === 'POST') commandWrites++;
+      return route.fulfill({ json: [] });
+    });
+    await client.goto('/');
+  }
+  await open(page);
+  const marker = page.locator('.dock-marker');
+  await expect(marker).toHaveAttribute('data-source', 'saved');
+  const savedPosition = await marker.getAttribute('transform');
+  const panel = page.getByRole('region', { name: 'Temporary no-go area' });
+  await expect(panel.getByRole('button', { name: 'Temporary area options: Table' })).toBeVisible();
+  await expect(panel.getByText('You can apply the temporary area after the robot finishes its current activity.')).toBeVisible();
+  await expect(panel.getByText('Setup and start require the current active map.')).toHaveCount(0);
+  await expect(page.getByText('Cleaning is paused. The robot did not report the reason.')).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh map from robot', exact: true }).click();
+  await expect(page.getByText('The active map was confirmed.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Last reported cleaning path. The robot has not sent a newer path.')).toBeVisible();
+
+  snapshot.liveDock = { id: floor.id, revision: 'obsolete-map', pose: {x: 600, y: 300, angle: 180}, observedAt: now };
+  await publish(page);
+  await expect(marker).toHaveAttribute('data-source', 'saved');
+  snapshot.liveDock.revision = floor.revision;
+  snapshot.pauseReason = 'docking';
+  snapshot.attention = [warning];
+  await publish(page);
+  await expect(marker).toHaveAttribute('data-source', 'live');
+  await expect(marker).not.toHaveAttribute('transform', savedPosition!);
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+
+  const second = await context.newPage();
+  await open(second);
+  await expect(second.getByText(message, { exact: true })).toBeVisible();
+  snapshot.faults = [];
+  await publish(page);
+  const acknowledge = page.getByRole('button', { name: `Acknowledge alert · ${message}`, exact: true });
+  await acknowledge.click();
+  await expect(page.getByText('Could not save the acknowledgement. Try again.')).toBeVisible();
+  await expect(page.getByText(message, { exact: true })).toBeVisible();
+  rejectAck = false;
+  await acknowledge.click();
+  await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+  await second.reload();
+  await expect(second.getByRole('region', { name: 'Temporary no-go area' })).toBeVisible();
+  await expect(second.getByText(message, { exact: true })).toHaveCount(0);
+  expect(commandWrites).toBe(0);
 });
 
 test('a verified map hold separates native Start and Stop from removal', async ({ page }) => {

@@ -19,6 +19,19 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
+    pub fn accepted_report(
+        &self,
+        report: &Status,
+        at: Instant,
+        changed: Option<&[PropId]>,
+        id: PropId,
+    ) -> bool {
+        at.elapsed() < ROBOT_MAX_AGE
+            && self.observed.get(&id) == Some(&at)
+            && changed.is_none_or(|ids| ids.contains(&id))
+            && report.raw.contains_key(&id)
+    }
+
     pub fn is_stale(&self, id: PropId) -> bool {
         self.observed
             .get(&id)

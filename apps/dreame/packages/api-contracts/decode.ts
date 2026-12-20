@@ -171,6 +171,12 @@ const route = choice('quick', 'standard', 'intensive', 'slow');
 const station = choice('wash', 'dry', 'empty', 'stopWash', 'stopDry');
 const phase = choice('idle', 'docked', 'cleaning', 'paused', 'returning', 'error', 'stationBusy', 'unknown');
 const timestamp = checked(integer, n => n >= 0 && n <= 8_640_000_000_000_000);
+const faultAlert = shape({ code: integer, meaning: integer });
+const attentionNotice = (input: unknown) => {
+  const base = shape({ id: nonempty, since: timestamp, kind: choice('fault', 'dockingInterrupted') })(input);
+  return base.kind === 'fault' ? { ...base, kind: 'fault' as const, ...shape({ fault: faultAlert })(input) } :
+    { ...base, kind: 'dockingInterrupted' as const };
+};
 const percent = checked(number, n => n >= 0 && n <= 100);
 function maybeNull<T>(parse: Decoder<T>): Decoder<T | null | undefined> {
   return input => input === undefined ? undefined : nullable(parse)(input);
@@ -222,12 +228,15 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   device: optional(decodeDevice), devices: optional(decodeDevices), runtimeGeneration: optional(nonempty),
   phase, battery: optional(percent), charging: optional(boolean),
   area: optional(number), minutes: optional(number), updatedAt: optional(timestamp), warning: maybeNull(integer),
-  faults: optional(list(shape({ code: integer, meaning: integer }))),
+  faults: optional(list(faultAlert)),
+  attention: optional(unique(list(attentionNotice), value => value.id)),
+  pauseReason: maybeNull(choice('docking')),
   mode: optional(mode), modes: list(mode), suction: optional(suction), suctionLevels: list(suction),
   maximumSuctionActive: maybeNull(boolean), maximumSuctionAvailable: optional(boolean),
   cleanGenius: maybeNull(shape({ level: choice('off', 'routine', 'deep'), mode: maybeNull(choice('both', 'sweepThenMop')) })),
   water: maybeNull(water), waterLevels: optional(list(water)), wetness: optionalNullNumber, route: optional(route), routes: list(route), vacuumRoutes: optional(unique(list(choice('standard', 'quick')), value => value)),
   maps: unique(list(floor), value => value.id), activeMap: maybeNull(nonempty), navigationMap: maybeNull(nonempty), live: optional(live),
+  liveDock: maybeNull(shape({ id: nonempty, revision: nonempty, pose: nullable(pose), observedAt: timestamp })),
   exclusionBusy: optional(boolean), exclusionCanPause: optional(boolean), independentNativePassGuard: optional(boolean),
   coordinationArmed: optional(boolean),
   coordinatedPlansAvailable: optional(boolean),
