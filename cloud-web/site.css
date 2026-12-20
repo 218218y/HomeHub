@@ -1,21 +1,23 @@
 /* Only style HomeHub's own elements. Other frames and controls (including
    browser/network-provider UI) must keep their own size and positioning. */
 body.homehub-cloud-page { margin: 0; }
+/* The shell is light, like every HomeHub application by default; the gateway's own pages
+   in the frame keep the light or dark choice made there. */
 #homehub-shell {
-  color-scheme: light dark;
+  color-scheme: light;
   font: 16px system-ui;
-  --bg: light-dark(#f5f3ee, #111417);
-  --surface: light-dark(#fffdf9, #181c20);
-  --border: light-dark(#d6d0c6, #45505a);
-  --accent: light-dark(#895021, #efc391);
-  --accent-ink: light-dark(#fffaf3, #231a13);
+  --bg: #f5f3ee;
+  --surface: #fffdf9;
+  --border: #d6d0c6;
+  --accent: #895021;
+  --accent-ink: #fffaf3;
   background: var(--bg);
   color: CanvasText;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
 }
-#homehub-shell, #connection-header, #welcome, #gateway, #connect, #path-badge, #path-menu, #lost-banner { box-sizing: border-box; }
+#homehub-shell, #connection-header, #starting, #welcome, #gateway, #connect, #path-badge, #path-note, #path-menu, #lost-banner { box-sizing: border-box; }
 #homehub-shell > #connection-header {
   display: flex;
   align-items: center;
@@ -28,11 +30,55 @@ body.homehub-cloud-page { margin: 0; }
 }
 #connection-header > h1 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.35rem; }
 #connection-header > .actions { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
-#connect, #direct { font: inherit; color: inherit; }
+#connect, #direct, #try-other, #starting-cancel { font: inherit; color: inherit; }
 #connect { border: 1px solid transparent; background: var(--accent); color: var(--accent-ink); min-height: 44px; padding: .55rem .9rem; border-radius: .65rem; cursor: pointer; font-weight: 650; }
 #direct { text-underline-offset: 3px; }
 #connect:disabled { opacity: .6; cursor: default; }
 #homehub-shell > #homehub-content { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+/* The opening screen: shown while the page loads and while it connects by itself. */
+#homehub-content > #starting {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1.5rem;
+  background: var(--bg);
+  text-align: center;
+}
+#starting > #starting-text { margin: 0; font-size: 1.15rem; font-weight: 600; }
+#starting > .starting-progress {
+  width: 2rem;
+  height: 2rem;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: homehub-spin 1s linear infinite;
+}
+#starting > #starting-cancel { min-height: 44px; padding: .45rem 1rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); cursor: pointer; }
+@keyframes homehub-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { #starting > .starting-progress { animation-duration: 3s; } }
+/* Until site.js decides, the welcome is not shown. If the script never runs, a timed animation
+   (no inline script or style, as the CSP requires) reveals it after 4 seconds: with a step-end
+   timing the "from" value holds for the whole duration and the "to" value stays afterwards. */
+#homehub-shell[data-phase="starting"] > #connection-header,
+#homehub-shell[data-phase="starting"] > #homehub-content > #welcome { animation: homehub-late-reveal 4s step-end both; }
+#homehub-shell[data-phase="starting"] > #homehub-content > #starting { animation: homehub-late-conceal 4s step-end both; }
+@keyframes homehub-late-reveal { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes homehub-late-conceal { from { visibility: visible; } to { visibility: hidden; } }
+#homehub-shell[data-phase="starting"] #starting-cancel,
+#homehub-shell[data-phase="connecting"] > #connection-header,
+#homehub-shell[data-phase="connecting"] > #homehub-content > #welcome,
+#homehub-shell[data-phase="landing"] > #homehub-content > #starting,
+#homehub-shell[data-phase="connected"] > #homehub-content > #starting { display: none; }
+/* A browser without scripts shows the welcome, with its explanation, at once. */
+@media (scripting: none) {
+  #homehub-shell[data-phase="starting"] > #connection-header,
+  #homehub-shell[data-phase="starting"] > #homehub-content > #welcome { animation: none; }
+  #homehub-shell[data-phase="starting"] > #homehub-content > #starting { display: none; }
+}
 #homehub-content > #welcome {
   width: min(42rem, calc(100% - 2rem));
   margin: clamp(1.5rem, 6vw, 4rem) auto;
@@ -49,6 +95,8 @@ body.homehub-cloud-page { margin: 0; }
 #diagnostics > #diagnostics-title { margin: 0 0 .4rem; font-size: 1rem; }
 #diagnostics > #diagnostic-list { margin: 0; padding-inline-start: 1.2rem; }
 #diagnostic-list > li + li { margin-top: .4rem; }
+#diagnostics > #local-home { margin: .8rem 0 0; }
+#welcome > #try-other { min-height: 44px; padding: .45rem .9rem; border: 1px solid var(--accent); border-radius: .65rem; background: none; cursor: pointer; }
 /* Only the authenticated local gateway occupies the viewport. Do not use
    a generic iframe selector or raise the z-index above external UI. */
 #homehub-content > #gateway {
@@ -79,10 +127,25 @@ body.homehub-cloud-page { margin: 0; }
   cursor: pointer;
   opacity: .92;
 }
-#path-badge > .path-dot { width: .7rem; height: .7rem; border-radius: 50%; background: light-dark(#2f7d4f, #7fd49f); flex: none; }
-#path-badge[data-path="remote"] > .path-dot { background: light-dark(#2d5f9a, #8fb9ef); }
+#path-badge > .path-dot { width: .7rem; height: .7rem; border-radius: 50%; background: #2f7d4f; flex: none; }
+#path-badge[data-path="remote"] > .path-dot { background: #2d5f9a; }
 #homehub-content > #path-badge[data-collapsed] { padding: 0; justify-content: center; opacity: .75; }
 #path-badge[data-collapsed] > #path-label { display: none; }
+/* A short confirmation beside the badge, such as "saved for this device". */
+#homehub-content > #path-note {
+  position: fixed;
+  inset-block-end: calc(max(.75rem, env(safe-area-inset-bottom)) + 52px);
+  inset-inline-start: .75rem;
+  max-width: calc(100vw - 1.5rem);
+  margin: 0;
+  padding: .45rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  background: var(--surface);
+  color: CanvasText;
+  font: 14px system-ui;
+  box-shadow: 0 4px 16px rgb(0 0 0 / .18);
+}
 #homehub-content > #path-menu {
   position: fixed;
   inset-block-end: calc(max(.75rem, env(safe-area-inset-bottom)) + 52px);
@@ -91,6 +154,8 @@ body.homehub-cloud-page { margin: 0; }
   flex-direction: column;
   min-width: 13rem;
   max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
   padding: .35rem;
   border: 1px solid var(--border);
   border-radius: .75rem;
@@ -103,6 +168,7 @@ body.homehub-cloud-page { margin: 0; }
 #path-menu button, #path-menu a { display: block; min-height: 40px; padding: .5rem .7rem; border: 0; border-radius: .5rem; background: none; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
 #path-menu button:hover, #path-menu a:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 #path-menu [aria-checked="true"]::after { content: " \2713"; }
+#path-menu #via-note { max-width: 16rem; margin: .3rem .7rem; font-size: 13px; }
 #homehub-content > #lost-banner {
   position: fixed;
   inset-block-end: max(.75rem, env(safe-area-inset-bottom));
@@ -120,5 +186,5 @@ body.homehub-cloud-page { margin: 0; }
 }
 #lost-banner > #lost-text { flex: 1 1 12rem; }
 #lost-banner > button { min-height: 40px; padding: .4rem .8rem; border: 1px solid var(--border); border-radius: .5rem; background: none; color: inherit; font: inherit; cursor: pointer; }
-#connection-header[hidden], #welcome[hidden], #gateway[hidden], #direct[hidden], #diagnostics[hidden], #path-badge[hidden], #path-menu[hidden], #lost-banner[hidden], #lost-switch[hidden], #menu-switch[hidden], #via-local[hidden], #via-remote[hidden] { display: none !important; }
-#connect:focus-visible, #direct:focus-visible, #path-badge:focus-visible, #path-menu :focus-visible, #lost-banner > button:focus-visible { outline: 2px solid #b78753; outline-offset: 3px; }
+#connection-header[hidden], #welcome[hidden], #gateway[hidden], #direct[hidden], #diagnostics[hidden], #local-home[hidden], #try-other[hidden], #path-badge[hidden], #path-note[hidden], #path-menu[hidden], #via-note[hidden], #lost-banner[hidden], #lost-switch[hidden], #menu-switch[hidden], #via-remote-first[hidden], #via-local-first[hidden], #via-local[hidden], #via-remote[hidden] { display: none !important; }
+#connect:focus-visible, #direct:focus-visible, #try-other:focus-visible, #starting-cancel:focus-visible, #local-home-link:focus-visible, #path-badge:focus-visible, #path-menu :focus-visible, #lost-banner > button:focus-visible { outline: 2px solid #b78753; outline-offset: 3px; }

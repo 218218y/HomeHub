@@ -7,15 +7,20 @@ import { cloudAssets as assets, cloudSources as sources, gatewayPaths, publicFil
 export { gatewayPaths, publicFiles } from './cloud-web-artifact.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-// {cloudOrigin, gateways: {local, remote}}: the site tries "local" (this computer) first,
-// then "remote" (the home computer over Tailscale). The earlier {cloudOrigin, gatewayOrigin}
-// is still accepted and means a local gateway only.
+// {cloudOrigin, gateways: {local, remote}, preferredOrder?, localHome?}: "local" is the gateway on
+// this computer, "remote" the home computer over Tailscale. preferredOrder is the site's default
+// order of the two (each browser may choose its own); without it local comes first. localHome is
+// the local HomeHub address offered on a failure screen, by default the Hub on this computer.
+// The earlier {cloudOrigin, gatewayOrigin} is still accepted and means a local gateway only.
+const optionalKeys = ['preferredOrder', 'localHome'];
 export async function readCloudConfig(configPath) {
   const config = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
-  const keys = plain(config) ? Object.keys(config).sort().join(',') : '';
-  const requested = keys === 'cloudOrigin,gatewayOrigin' ? { local: config.gatewayOrigin } : keys === 'cloudOrigin,gateways' ? config.gateways : null;
+  const keys = plain(config) ? Object.keys(config) : [];
+  const required = keys.includes('gateways') ? ['cloudOrigin', 'gateways'] : ['cloudOrigin', 'gatewayOrigin'];
+  const shaped = required.every(key => keys.includes(key)) && keys.every(key => required.includes(key) || optionalKeys.includes(key));
+  const requested = !shaped ? null : keys.includes('gateways') ? config.gateways : { local: config.gatewayOrigin };
   if (!plain(requested) || !Object.keys(requested).length || Object.keys(requested).some(path => !gatewayPaths.includes(path))) {
-    throw new Error('Invalid cloud web configuration: use {"cloudOrigin": ..., "gateways": {"local": ..., "remote": ...}}');
+    throw new Error('Invalid cloud web configuration: use {"cloudOrigin": ..., "gateways": {"local": ..., "remote": ...}, "preferredOrder": [...]}');
   }
   const registry = JSON.parse(await readFile(join(root, 'config/apps.json'), 'utf8'));
   let cloudOrigin;
@@ -28,11 +33,31 @@ export async function readCloudConfig(configPath) {
   }
   const hosts = Object.values(gateways).map(origin => new URL(origin).hostname);
   if (new Set(hosts).size !== hosts.length) throw new Error('Each gateway path needs its own hostname');
-  return { cloudOrigin, gateways: Object.freeze(gateways) };
+  const configured = gatewayPaths.filter(path => Object.hasOwn(gateways, path));
+  let preferredOrder = configured;
+  if (Object.hasOwn(config, 'preferredOrder')) {
+    const listed = config.preferredOrder;
+    if (!Array.isArray(listed) || !listed.length || listed.some(path => !configured.includes(path)) || new Set(listed).size !== listed.length) {
+      throw new Error('preferredOrder lists configured gateway paths ("local", "remote"), each at most once');
+    }
+    // A configured path that is not listed keeps its place after the listed ones.
+    preferredOrder = [...listed, ...configured.filter(path => !listed.includes(path))];
+  }
+  let localHome = `http://127.0.0.1:${registry.ports.hub}/`;
+  if (Object.hasOwn(config, 'localHome')) {
+    const value = config.localHome;
+    const url = typeof value === 'string' && URL.canParse(value) ? new URL(value) : null;
+    // A plain navigation to this computer's Hub; the site never frames or fetches it.
+    if (!url || url.href !== value || url.href !== url.origin + '/' || url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname) || !url.port) {
+      throw new Error('localHome is the local Hub address, such as http://127.0.0.1:' + registry.ports.hub + '/');
+    }
+    localHome = url.href;
+  }
+  return { cloudOrigin, gateways: Object.freeze(gateways), preferredOrder: Object.freeze(preferredOrder), localHome };
 }
 
 export async function buildCloudWeb(configPath, workspacePath = root, afterPublish) {
-  const { cloudOrigin, gateways } = await readCloudConfig(configPath);
+  const site = await readCloudConfig(configPath);
   await mkdir(workspacePath, { recursive: true });
   if ((await lstat(workspacePath)).isSymbolicLink()) throw new Error('Workspace directory must not be a link');
   const workspace = await realpath(workspacePath);
@@ -44,9 +69,8 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
     stage = await mkdtemp(join(workspace, '.cloud-web-stage-'));
     for (const name of sources) await copyFile(join(root, 'cloud-web', name), join(stage, name));
     for (const name of assets) await copyFile(join(root, 'shared/ui', name), join(stage, name));
-    const origins = { cloudOrigin, gateways };
-    for (const [name, content] of Object.entries(cloudGeneratedFiles(origins))) await writeFile(join(stage, name), content);
-    const receipt = await verifyCloudArtifact(stage, origins);
+    for (const [name, content] of Object.entries(cloudGeneratedFiles(site))) await writeFile(join(stage, name), content);
+    const receipt = await verifyCloudArtifact(stage, site);
     const existing = await lstat(destination).catch(error => { if (error.code !== 'ENOENT') throw error; });
     if (existing) {
       if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error('Unsafe cloud-web output directory');
@@ -60,7 +84,7 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
     }
     try { await rename(stage, destination); published = true; }
     catch (error) { if (previous) await rename(previous, destination); throw error; }
-    if (afterPublish) await afterPublish(destination, origins, receipt);
+    if (afterPublish) await afterPublish(destination, site, receipt);
     return destination;
   } finally {
     if (stage && !published) await rm(stage, { recursive: true, force: true });

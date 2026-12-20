@@ -3,5 +3,9 @@
   "gateways": {
     "local": "https://home-lan.bargig-furniture.com:38739",
     "remote": "https://home-remote.bargig-furniture.com:38739"
-  }
+  },
+  "preferredOrder": [
+    "remote",
+    "local"
+  ]
 }

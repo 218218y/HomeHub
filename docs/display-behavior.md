@@ -11,6 +11,7 @@ Every application opens light in a browser or origin where nothing was chosen ye
 | Climate | A light or dark theme stored by the service (cached in the browser), then light. The service's stored "system" is the historical default and is not treated as a choice. | The service is authoritative. A pending selection applies immediately to the current page. The cache changes only on accepted data, and a rejected write restores the confirmed theme. |
 | Dreame | Local language and direction, with the light palette. | Language changes apply to the document and are saved when storage is available. |
 | LAN portal | Light, unless a palette was chosen in the portal. | Its application list is populated after authentication. |
+| Cloud site shell | Always light, including the opening screen and the installed app's splash (`homehub.webmanifest`). | The gateway pages in its frame keep the theme chosen there; the shell does not follow them. |
 
 In a fresh Camera profile opened directly, an old Home-origin preference can become available after first paint. The current document keeps its starting theme. A normal navigation or reload uses the imported preference. Navigation from a hydrated Home page carries only the two supported palette values.
 
