@@ -232,6 +232,7 @@ export const he = {
   reconnectingNetwork: 'ממתין לחיבור רשת', reconnectingCloud: 'מנסה לחדש את חיבור הענן',
   mapLoading: 'טוען מפה…', mapLoadFailed: 'טעינת המפה נכשלה', mapStale: 'מפה שמורה · ייתכן שאינה מעודכנת',
   refreshRobotMap: 'רענן מפה מהשואב', mapNeedsRefresh: 'ממתינים לאימות המפה העדכנית מהשואב.',
+  mapRefreshUnconfirmed: 'המפות השמורות זמינות. השואב עדיין לא אישר איזו מפה פעילה.',
   driveMapUnconfirmed: 'המפה השמורה מוצגת · הקומה הפעילה טרם אומתה; שליחה לנקודה חסומה.',
   driveSingleMap: 'מפה יחידה זוהתה · אפשר לבחור יעד.',
   resetZoom: 'איפוס זום ומיקום', resetAngle: 'איפוס זווית',

@@ -38,6 +38,33 @@ function upstreamHeaders(req, target) {
   return headers;
 }
 
+/** @param {import('node:http').IncomingHttpHeaders} source @param {string | undefined} name */
+function applicationCookie(source, name) {
+  for (const item of source['set-cookie'] || []) {
+    const equal = item.indexOf('=');
+    const value = item.slice(equal + 1).split(';')[0] ?? '';
+    if (equal > 0 && item.slice(0, equal) === name && sessionValue.test(value)) return name + '=' + value;
+  }
+}
+
+/** @param {string} cookie @param {Target} target */
+function scopedCookie(cookie, target) {
+  return '__Secure-hh-' + cookie + '; Path=' + lanPath(target.id) + '/; Secure; HttpOnly; SameSite=Strict';
+}
+
+/** @param {Target} target @param {AbortSignal} signal */
+function openApplicationSession(target, signal) {
+  return new Promise(/** @param {(value: string | undefined) => void} resolve */ resolve => {
+    const upstream = request(target.origin + '/', { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) }, response => {
+      const cookie = response.statusCode === 200 ? applicationCookie(response.headers, target.spec.cookie) : undefined;
+      response.destroy();
+      resolve(cookie);
+    });
+    upstream.on('error', () => resolve(undefined));
+    upstream.end();
+  });
+}
+
 /**
  * @param {import('node:http').IncomingHttpHeaders} source
  * @param {Target} target
@@ -59,15 +86,8 @@ function responseHeaders(source, target, settings) {
       headers.location = lanPath(target.id) + destination.pathname + destination.search + destination.hash;
     } else throw new Error('Unexpected upstream redirect');
   }
-  for (const item of source['set-cookie'] || []) {
-    const equal = item.indexOf('=');
-    const name = item.slice(0, equal);
-    const value = item.slice(equal + 1).split(';')[0] ?? '';
-    if (name === target.spec.cookie && sessionValue.test(value)) {
-      headers['set-cookie'] = '__Secure-hh-' + name + '=' + value +
-        '; Path=' + lanPath(target.id) + '/; Secure; HttpOnly; SameSite=Strict';
-    }
-  }
+  const cookie = applicationCookie(source, target.spec.cookie);
+  if (cookie) headers['set-cookie'] = scopedCookie(cookie, target);
   if (headers['content-security-policy']) {
     headers['content-security-policy'] = headers['content-security-policy'].split(';').map(directive => {
       const pieces = directive.trim().split(/\s+/).map(value =>
@@ -133,56 +153,86 @@ async function readText(response, limit) {
  * @param {Target} target
  * @param {ProxySettings} settings
  * @param {{ account: { role: string } }} session
- * @param {Fail} fail
+ * @param {(status: 401 | 502) => void} fail
+ * @param {() => boolean} stillCurrent
  */
-export function forwardHttp(req, res, target, settings, session, fail) {
-  const upstream = request(target.origin + target.upstream + target.search, {
-    method: req.method, headers: upstreamHeaders(req, target),
-  });
-  res.once('close', () => upstream.destroy());
-  upstream.setTimeout(65000, () => upstream.destroy(new Error('Upstream timed out')));
-  upstream.on('error', () => fail(502));
-  upstream.on('response', async response => {
-    try {
-      const headers = responseHeaders(response.headers, target, settings);
-      const html = /^text\/html\b/i.test(headers['content-type'] || '');
-      const query = new URLSearchParams(target.search);
-      const compact = html && req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-origin' &&
-        query.getAll('homeShortcut').length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(query.get('homeShortcut') || '') &&
-        query.getAll('shortcutParent').length === 1 && query.get('shortcutParent') === settings.origin;
-      if (html && (settings.cloudOrigin || compact)) {
-        delete headers['x-frame-options'];
-        if (headers['content-security-policy']) headers['content-security-policy'] =
-          cloudFramePolicy(headers['content-security-policy'], settings.cloudOrigin, compact);
-        else if (compact && !settings.cloudOrigin) res.setHeader('Content-Security-Policy', cloudFramePolicy(String(res.getHeader('Content-Security-Policy')), undefined, true));
-        res.removeHeader('X-Frame-Options');
-        // If upstream has no CSP, retain the gateway's already-set policy.
-      }
-      const css = response.statusCode === 200 && /^text\/css\b/i.test(headers['content-type'] || '') &&
-        /^\/assets\/[A-Za-z0-9_.-]+\.css$/.test(target.upstream);
-      delete headers['content-length'];
-      if (!html && !css && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
-      if (html && req.method !== 'HEAD') {
-        let body = mountedHtml(await readText(response, 384 * 1024), target.id, settings.homeOrigin);
-        // Mounted controls receive a non-secret role hint. The server-side
-        // allowlist remains the security boundary for every request.
-        body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
-          (session.account.role === 'control' ? 'control' : 'view') + '"></head>');
-        res.writeHead(response.statusCode ?? 502, headers).end(body);
-      } else if (css && req.method !== 'HEAD') {
-        const body = mountedCss(await readText(response, 2 * 1024 * 1024), target.id);
-        res.writeHead(response.statusCode ?? 502, headers).end(body);
-      } else {
-        res.writeHead(response.statusCode ?? 502, headers);
-        // Archive sessions can acknowledge control ownership before sending
-        // any body bytes. Send that acknowledgement without waiting for media.
-        res.flushHeaders();
-        await pipeline(response, res);
-      }
-    } catch { fail(502); }
-  });
-  req.on('error', () => upstream.destroy());
-  req.pipe(upstream);
+export async function forwardHttp(req, res, target, settings, session, fail, stillCurrent) {
+  const forwardedHeaders = upstreamHeaders(req, target);
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  const renew = read && (target.id === 'climate' || target.id === 'lighting') && target.upstream.startsWith('/api/');
+  const controller = new AbortController();
+  res.once('close', () => controller.abort());
+  /** @type {string | undefined} */
+  let cookie;
+  if (renew && !forwardedHeaders.cookie) {
+    cookie = await openApplicationSession(target, controller.signal);
+    if (cookie) forwardedHeaders.cookie = cookie;
+  }
+
+  /** @param {boolean} mayRenew */
+  function send(mayRenew) {
+    if (controller.signal.aborted) return;
+    if (!stillCurrent()) return fail(401);
+    const upstream = request(target.origin + target.upstream + target.search, {
+      method: req.method, headers: forwardedHeaders, signal: controller.signal,
+    });
+    upstream.setTimeout(65000, () => upstream.destroy(new Error('Upstream timed out')));
+    upstream.on('error', () => { if (!controller.signal.aborted) fail(502); });
+    upstream.on('response', async response => {
+      try {
+        if (response.statusCode === 401 && mayRenew) {
+          cookie = await openApplicationSession(target, controller.signal);
+          if (cookie) {
+            response.resume();
+            forwardedHeaders.cookie = cookie;
+            return send(false);
+          }
+        }
+        const headers = responseHeaders(response.headers, target, settings);
+        if (cookie && !headers['set-cookie'] && response.statusCode !== 401) headers['set-cookie'] = scopedCookie(cookie, target);
+        const html = /^text\/html\b/i.test(headers['content-type'] || '');
+        const query = new URLSearchParams(target.search);
+        const compact = html && req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-origin' &&
+          query.getAll('homeShortcut').length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(query.get('homeShortcut') || '') &&
+          query.getAll('shortcutParent').length === 1 && query.get('shortcutParent') === settings.origin;
+        if (html && (settings.cloudOrigin || compact)) {
+          delete headers['x-frame-options'];
+          if (headers['content-security-policy']) headers['content-security-policy'] =
+            cloudFramePolicy(headers['content-security-policy'], settings.cloudOrigin, compact);
+          else if (compact && !settings.cloudOrigin) res.setHeader('Content-Security-Policy', cloudFramePolicy(String(res.getHeader('Content-Security-Policy')), undefined, true));
+          res.removeHeader('X-Frame-Options');
+          // If upstream has no CSP, retain the gateway's already-set policy.
+        }
+        const css = response.statusCode === 200 && /^text\/css\b/i.test(headers['content-type'] || '') &&
+          /^\/assets\/[A-Za-z0-9_.-]+\.css$/.test(target.upstream);
+        delete headers['content-length'];
+        if (!html && !css && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
+        if (html && req.method !== 'HEAD') {
+          let body = mountedHtml(await readText(response, 384 * 1024), target.id, settings.homeOrigin);
+          // Mounted controls receive a non-secret role hint. The server-side
+          // allowlist remains the security boundary for every request.
+          body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
+            (session.account.role === 'control' ? 'control' : 'view') + '"></head>');
+          res.writeHead(response.statusCode ?? 502, headers).end(body);
+        } else if (css && req.method !== 'HEAD') {
+          const body = mountedCss(await readText(response, 2 * 1024 * 1024), target.id);
+          res.writeHead(response.statusCode ?? 502, headers).end(body);
+        } else {
+          res.writeHead(response.statusCode ?? 502, headers);
+          // Archive sessions can acknowledge control ownership before sending
+          // any body bytes. Send that acknowledgement without waiting for media.
+          res.flushHeaders();
+          await pipeline(response, res);
+        }
+      } catch { if (!controller.signal.aborted) fail(502); }
+    });
+    if (read) upstream.end();
+    else {
+      req.on('error', () => upstream.destroy());
+      req.pipe(upstream);
+    }
+  }
+  send(renew && !cookie && Boolean(forwardedHeaders.cookie));
 }
 
 /**

@@ -117,7 +117,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const ca = await testCertificate(directory);
   access = await gatewayAccess(directory);
   const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
-  const operator = await access.update('set', 'operator', 'control', 'switcher,dreame,camera');
+  const operator = await access.update('set', 'operator', 'control', 'switcher,dreame,camera,lighting');
   const calls = [];
   const archiveSessionReleased = Promise.withResolvers();
   upstream = createServer((req, res) => {
@@ -132,9 +132,14 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<html><head></head><body>Camera</body></html>');
     }
     if (req.url === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['tadiran_climate_session=abc_123; Path=/', 'alien=token'] });
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['tadiran_climate_session=abc_123; Path=/', 'yeelight_diagnostics=lighting_2; Path=/', 'alien=token'] });
       return res.end('<html><head></head><body><a href="/assets/app.js">Go</a></body></html>');
     }
+    if (req.url === '/api/overview' || req.url === '/api/lighting/overview') {
+      const expected = req.url === '/api/overview' ? 'tadiran_climate_session=abc_123' : 'yeelight_diagnostics=lighting_2';
+      if (req.headers.cookie !== expected) return res.writeHead(401).end();
+    }
+    if (req.url === '/api/lighting/devices/fixture/state') return res.writeHead(401).end();
     if (req.url === '/assets/dreame.css') {
       const body = '@font-face{src:url(/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2)}';
       return res.writeHead(200, { 'Content-Type': 'text/css', 'Content-Length': Buffer.byteLength(body) }).end(body);
@@ -441,6 +446,29 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const html = await send('/apps/climate/', { headers: withSession(session) });
   assert.match(html.body, /href="\/apps\/climate\/assets\/app.js"/);
   assert.deepEqual(html.headers['set-cookie'], ['__Secure-hh-tadiran_climate_session=abc_123; Path=/apps/climate/; Secure; HttpOnly; SameSite=Strict']);
+  for (const [mount, path, name, value, authorized] of [
+    ['climate', '/api/overview', 'tadiran_climate_session', 'abc_123', session],
+    ['lighting', '/api/lighting/overview', 'yeelight_diagnostics', 'lighting_2', control],
+  ]) {
+    const endpoint = '/apps/' + mount + path;
+    calls.length = 0;
+    assert.equal((await send(endpoint)).status, 401);
+    assert.equal(calls.length, 0);
+    const read = await send(endpoint, { headers: withSession(authorized) });
+    assert.equal(read.status, 200);
+    const scoped = '__Secure-hh-' + name;
+    assert.deepEqual(read.headers['set-cookie'], [scoped + '=' + value + '; Path=/apps/' + mount + '/; Secure; HttpOnly; SameSite=Strict']);
+    assert.deepEqual(calls.map(call => [call.url, call.headers.cookie]), [['/', undefined], [path, name + '=' + value]]);
+    calls.length = 0;
+    const stale = await send(endpoint, { headers: withSession(authorized + '; ' + scoped + '=old') });
+    assert.equal(stale.status, 200);
+    assert.deepEqual(calls.map(call => [call.url, call.headers.cookie]), [[path, name + '=old'], ['/', undefined], [path, name + '=' + value]]);
+  }
+  calls.length = 0;
+  assert.equal((await send('/apps/lighting/api/lighting/devices/fixture/state', {
+    method: 'PATCH', headers: withSession(control + '; __Secure-hh-yeelight_diagnostics=old'), body: '{}',
+  })).status, 401);
+  assert.deepEqual(calls.map(call => [call.method, call.url]), [['PATCH', '/api/lighting/devices/fixture/state']]);
   const range = await send(media, { headers: { ...withSession(session), Range: 'bytes=4-7' } });
   assert.equal(range.status, 206);
   assert.equal(range.headers['content-range'], 'bytes 4-7/8');

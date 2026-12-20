@@ -709,7 +709,7 @@ test('a saved area has no private cleaning controls and uses the shared map ledg
 
 test('the saved area remains visible while the active floor is being reverified', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'live-map' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id,
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: null,
     maps: [floor], modes: ['sweep'], mode: 'sweep' };
   await mockBridge(page, snapshot);
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id } }));
@@ -719,7 +719,12 @@ test('the saved area remains visible while the active floor is being reverified'
     settings: { route: 'slow', wetness: 22 }, baseSignature: 'fixture-map', strategy: null,
     calibration: { revision: 'live-map', roomIds: [1], tableExclusion: [130,100,430,400], marginMm: 20, mopPasses: 2 } };
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [area] }));
-  await page.route('**/api/v1/devices/test-robot/map-refresh', route => route.fulfill({ json: { queued: true } }));
+  let confirmMap = false;
+  await page.route('**/api/v1/devices/test-robot/map-refresh', route => {
+    expect(route.request().method()).toBe('POST');
+    if (confirmMap) snapshot.activeMap = floor.id;
+    return route.fulfill({ json: { status: confirmMap ? 'confirmed' : 'unconfirmed' } });
+  });
   await page.goto('/');
   const panel = page.getByRole('region', { name: 'Temporary no-go area' });
   const options = panel.getByRole('button', { name: 'Temporary area options: Table' });
@@ -727,16 +732,22 @@ test('the saved area remains visible while the active floor is being reverified'
   const publish = (next: Snapshot) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
     data: JSON.stringify(value),
   })), next);
-  await publish({ ...snapshot, activeMap: null, maps: [] });
   const refresh = page.getByRole('button', { name: 'Refresh map from robot', exact: true });
   await expect(refresh).toBeVisible();
   await expect(options).toHaveAttribute('aria-expanded', 'true');
   await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
-  const request = page.waitForRequest('**/api/v1/devices/test-robot/map-refresh');
   await refresh.click();
-  expect((await request).method()).toBe('POST');
-  await expect(refresh).toHaveCount(0);
+  await expect(page.getByText('Saved maps are available. The robot has not yet confirmed which map is active.', { exact: true })).toBeVisible();
   await expect(options).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
+  confirmMap = true;
+  await refresh.click();
+  await expect(refresh).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeEnabled();
+  await publish({ ...snapshot, activeMap: null, maps: [] });
+  await expect(refresh).toBeVisible();
+  await expect(options).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
 });
 
 test('a verified map hold separates native Start and Stop from removal', async ({ page }) => {

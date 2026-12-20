@@ -253,7 +253,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (!stillCurrent(req, session)) return fail(401);
       if (!origin) return fail(503);
       forwarding = true;
-      forwardHttp(req, res, { ...match, origin, search: url.search }, settings, session, fail);
+      await forwardHttp(req, res, { ...match, origin, search: url.search }, settings, session, fail, () => stillCurrent(req, session));
     } catch { fail(400); }
   });
   server.maxConnections = 160;

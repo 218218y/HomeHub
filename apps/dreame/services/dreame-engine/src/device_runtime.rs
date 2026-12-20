@@ -100,6 +100,7 @@ pub(super) async fn run_worker(
     let mut floor_generation = 0;
     let mut last_frame: Option<Instant> = None;
     let mut cleaning_job = false;
+    let mut was_working = false;
     let mut job_scope: Option<String> = None;
     let mut job_generation = 0;
     let mut pending_map: Option<ScopedJob> = None;
@@ -111,10 +112,12 @@ pub(super) async fn run_worker(
     let mut last_floor_read: Option<Instant> = None;
     let mut requested_maps = app.map_updates.subscribe();
     let mut map_refresh_pending = false;
+    let mut last_map_request = 0;
+    let mut refresh_after_work = false;
     let mut map_retries = 0;
     let mut events = robot.events().ok();
     loop {
-        let (current_job, current_scope, moving_cleaner, returning) = {
+        let (current_job, current_scope, moving_cleaner, returning, working) = {
             let live = app.live.read().unwrap();
             if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
                 break;
@@ -124,8 +127,15 @@ pub(super) async fn run_worker(
                 live.snapshot["cleaningScope"].as_str().map(str::to_owned),
                 live.snapshot["phase"] == "cleaning",
                 returning_to_dock(&live.snapshot),
+                live.snapshot["workActive"] == true,
             )
         };
+        if was_working && !working {
+            map_retries = 0;
+            refresh_after_work = true;
+            maps_tick.reset_immediately();
+        }
+        was_working = working;
         let changed_scope = current_scope
             .as_ref()
             .zip(job_scope.as_ref())
@@ -168,17 +178,26 @@ pub(super) async fn run_worker(
             }
             _ = maps_tick.tick() => {
                 if pending_map.as_ref().is_none_or(|job| job.0.is_finished()) {
+                    let request = *requested_maps.borrow();
+                    let force = request > last_map_request || refresh_after_work;
                     map_refresh_pending = false;
+                    refresh_after_work = false;
                     last_floor_read = Some(Instant::now());
                     let robot = Arc::clone(&robot);
                     let send = floor_sender.clone();
                     let generation = floor_generation;
+                    let steering = app.drive.tracking_pose(id, epoch)
+                        || crate::drive::NavigationRecord::blocked(&app.data_dir, id);
+                    let full = !steering && (force || last_full_request.is_none_or(|time| time.elapsed() >= Duration::from_secs(12)));
+                    if full && (force || active_id.is_none()) {
+                        last_full_request = Some(Instant::now());
+                    }
                     pending_map = Some(ScopedJob(tokio::spawn(async move {
-                        let floors = tokio::time::timeout(Duration::from_secs(20), maps::read_floors(&robot))
+                        let floors = tokio::time::timeout(Duration::from_secs(20), maps::read_floors_with_refresh(&robot, full, full && force))
                             .await.ok().and_then(Result::ok);
-                        let _ = send.send((generation, floors)).await;
+                        let _ = send.send((generation, request, floors)).await;
                     })));
-                } else if map_refresh_pending {
+                } else if map_refresh_pending || refresh_after_work {
                     maps_tick.reset_after(Duration::from_secs(1));
                 }
             }
@@ -321,10 +340,11 @@ pub(super) async fn run_worker(
                     refresh_tick.reset_immediately();
                 }
             }
-            Some((generation, floors)) = floor_receiver.recv() => {
+            Some((generation, request, floors)) = floor_receiver.recv() => {
                 if generation != floor_generation {
                     continue;
                 }
+                last_map_request = request;
                 if floors.as_ref().is_some_and(|floors| floors.active.is_some()) {
                     map_retries = 0;
                 } else if !map_refresh_pending && map_retries < 2 {
@@ -333,7 +353,12 @@ pub(super) async fn run_worker(
                     map_retries += 1;
                     maps_tick.reset_after(Duration::from_secs(2 * map_retries));
                 }
-                let Some(floors) = floors else { continue };
+                let Some(floors) = floors else {
+                    app.map_refresh_result.send_replace(Some(crate::map_api::RefreshResult {
+                        epoch, request, status: "unavailable",
+                    }));
+                    continue
+                };
                 // Track live pose against the resolved navigation floor even
                 // when the firmware omits curid. Keep activeMap explicit for
                 // cleaning, map editing and room settings.
@@ -377,6 +402,9 @@ pub(super) async fn run_worker(
                     live.snapshot["activeMap"] = json!(id);
                     live.snapshot["navigationMap"] = json!(navigation.map(|n| n.to_string()));
                 }) { break }
+                app.map_refresh_result.send_replace(Some(crate::map_api::RefreshResult {
+                    epoch, request, status: if confirmed.is_some() { "confirmed" } else { "unconfirmed" },
+                }));
             }
             Some((floor, generation, frame)) = progress_receiver.recv() => {
                 if generation == job_generation && active_id == Some(floor) && !maps::temporary_map(&frame) && tracker.push(floor, frame, true) {
@@ -393,12 +421,8 @@ pub(super) async fn run_worker(
                 },
                 Some(Event::MapFrame(frame)) => {
                     if frame.trailer.iscleanlog == Some(true) { continue; }
-                    if maps::temporary_map(&frame) {
-                        app.update(epoch, |live| { live.snapshot["navigationMap"] = Value::Null; });
-                        maps_tick.reset_immediately();
-                        continue;
-                    }
-                    if active_id.is_some() && frame.trailer.curid.as_ref().is_some_and(|id| Some(id.value) != active_id)
+                    let temporary = maps::temporary_map(&frame);
+                    if active_id.is_some() && (temporary || frame.trailer.curid.as_ref().is_some_and(|id| Some(id.value) != active_id))
                     {
                         active_id = None;
                         floor_generation += 1;
@@ -414,6 +438,7 @@ pub(super) async fn run_worker(
                             live.snapshot["freshness"]["progressAt"] = Value::Null;
                         });
                     }
+                    if temporary { continue; }
                     if active_id.is_none() && frame.trailer.curid.is_some()
                         && (pending_map.is_none() || last_floor_read.is_none_or(|time| time.elapsed() > Duration::from_secs(12)))
                     {
