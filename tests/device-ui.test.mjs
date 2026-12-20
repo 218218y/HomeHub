@@ -547,7 +547,10 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           await summary.getByRole('button', { name: 'הכול' }).click();
           await name.waitFor();
         }
+        // Both directions of the header toggle; the rest of the test runs in the light default.
         await themeButton.click();
+        assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+        await header.getByRole('button', { name: 'מצב בהיר' }).click();
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
         if (!https) {
           const action = page.getByRole('button', { name: app === 'lighting' ? 'כיבוי הכול' : '⏻ הפעלה', exact: true });
