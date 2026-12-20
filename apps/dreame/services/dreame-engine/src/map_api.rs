@@ -51,13 +51,46 @@ pub(super) async fn get_map(
     Ok(Json(map))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct RefreshResult {
+    pub epoch: u64,
+    pub request: u64,
+    pub status: &'static str,
+}
+
 pub(super) async fn refresh_map(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
+    let mut results = app.map_refresh_result.subscribe();
+    let (epoch, request) = {
+        let live = app.live.read().unwrap();
+        if live.selected_device() != Some(device) {
+            return Err(StatusCode::CONFLICT);
+        }
+        if live.robot.is_none() {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let mut request = 0;
+        app.map_updates.send_modify(|n| {
+            *n += 1;
+            request = *n;
+        });
+        (live.epoch, request)
+    };
+    let result = tokio::time::timeout(
+        Duration::from_secs(43),
+        results.wait_for(|result| {
+            result.is_some_and(|result| result.epoch == epoch && result.request >= request)
+        }),
+    )
+    .await;
     let live = app.live.read().unwrap();
-    if live.selected_device() != Some(device) {
+    if live.epoch != epoch || live.selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
-    app.map_updates.send_modify(|n| *n += 1);
-    Ok(Json(serde_json::json!({ "queued": true })))
+    let status = match result {
+        Ok(Ok(result)) => result.expect("matched refresh result").status,
+        _ => "unavailable",
+    };
+    Ok(Json(serde_json::json!({ "status": status })))
 }
 
 pub(super) async fn get_room_profiles(

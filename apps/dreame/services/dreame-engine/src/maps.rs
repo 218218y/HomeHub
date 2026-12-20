@@ -9,10 +9,12 @@ pub use projection::{coverage, geometry, listing, path_svg};
 
 use dreame::Robot;
 use dreame::mapedit::{self, MapAccess};
+use dreame::maplist::SavedMaps;
 use dreame_map::model::CarpetShape;
 use dreame_map::{Frame, Map};
 use serde_json::json;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Duration;
 
 pub struct Floor {
     pub id: i64,
@@ -125,22 +127,87 @@ pub(super) fn temporary_map(frame: &Frame) -> bool {
     frame.trailer.fsm.is_none() && matches!(frame.trailer.suw, Some(5 | 6))
 }
 
+fn unusable_live_map(frame: &Frame) -> bool {
+    temporary_map(frame) || frame.trailer.iscleanlog == Some(true)
+}
+
+fn active_floor_id(saved: &SavedMaps, frame: &Frame) -> Option<i64> {
+    if unusable_live_map(frame) {
+        return None;
+    }
+    // current_map() in the vendor library substitutes the first map for a
+    // missing or invalid curr_id. That is suitable for display, not dispatch.
+    let explicit = frame
+        .trailer
+        .curid
+        .as_ref()
+        .map(|id| id.value)
+        .or(saved.current);
+    let id = explicit.or_else(|| match saved.maps.as_slice() {
+        [only] if frame.trailer.ris == Some(2) => Some(only.map_id),
+        _ => None,
+    })?;
+    saved.by_id(id).map(|entry| entry.map_id)
+}
+
+async fn resolve_live_frame(
+    robot: &Robot,
+    saved: &SavedMaps,
+    live: Option<Frame>,
+    request_full: bool,
+    force_full: bool,
+) -> Option<Frame> {
+    if request_full
+        && !saved.maps.is_empty()
+        && (force_full
+            || live
+                .as_ref()
+                .and_then(|frame| active_floor_id(saved, frame))
+                .is_none())
+        && let Ok(Ok(frame)) =
+            tokio::time::timeout(Duration::from_secs(8), refresh_live_frame(robot)).await
+    {
+        return Some(frame);
+    }
+    live
+}
+
 pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
-    let (saved, live) = tokio::join!(robot.saved_maps(), live_frame(robot));
+    read_floors_with_refresh(robot, false, false).await
+}
+
+pub(super) async fn read_floors_with_refresh(
+    robot: &Robot,
+    request_full: bool,
+    force_full: bool,
+) -> anyhow::Result<Floors> {
+    let (saved, live) = tokio::join!(
+        robot.saved_maps(),
+        tokio::time::timeout(Duration::from_secs(5), live_frame(robot))
+    );
     let saved = saved?;
-    let live = live.ok();
+    let live = resolve_live_frame(
+        robot,
+        &saved,
+        live.ok().and_then(Result::ok),
+        request_full,
+        force_full,
+    )
+    .await;
     let reported = live
         .as_ref()
         .and_then(|f| f.trailer.curid.as_ref().map(|id| id.value));
-    let saved_current = saved.current_map().map(|map| map.map_id);
+    let saved_current = saved.current;
     let raw_ids: Vec<_> = saved.maps.iter().map(|map| map.map_id).collect();
-    let mut active = reported.or(saved_current);
+    let mut active = live
+        .as_ref()
+        .and_then(|frame| active_floor_id(&saved, frame));
     let mut navigation = navigation_floor_id(
         reported,
         saved_current,
         &raw_ids,
         live.is_some(),
-        live.as_ref().is_some_and(temporary_map),
+        live.as_ref().is_some_and(unusable_live_map),
     );
     let version = map_version(robot);
     let entries: Vec<_> = saved
@@ -214,10 +281,10 @@ pub async fn read_navigation_target(robot: &Robot, id: i64, revision: &str) -> a
         .and_then(|frame| frame.trailer.curid.as_ref().map(|v| v.value));
     let active = navigation_floor_id(
         reported,
-        saved.current_map().map(|map| map.map_id),
+        saved.current,
         &raw_ids,
         live.is_some(),
-        live.as_ref().is_some_and(temporary_map),
+        live.as_ref().is_some_and(unusable_live_map),
     );
     anyhow::ensure!(active == Some(id), "navigation map is not identified");
     let entry = saved
@@ -255,17 +322,17 @@ async fn read_active_current_impl(
     id: i64,
     strict: bool,
 ) -> anyhow::Result<(Map, Frame)> {
-    let (saved, live) = tokio::try_join!(robot.saved_maps(), live_frame(robot))?;
-    let active = live
-        .trailer
-        .curid
-        .as_ref()
-        .map(|v| v.value)
-        .or_else(|| saved.current_map().map(|map| map.map_id));
-    anyhow::ensure!(active == Some(id), "map is not active");
+    let (saved, live) = tokio::join!(
+        robot.saved_maps(),
+        tokio::time::timeout(Duration::from_secs(5), live_frame(robot))
+    );
+    let saved = saved?;
+    let live = resolve_live_frame(robot, &saved, live.ok().and_then(Result::ok), true, false)
+        .await
+        .ok_or_else(|| anyhow::anyhow!("live map unavailable"))?;
     anyhow::ensure!(
-        live.trailer.fsm.is_some() || !matches!(live.trailer.suw, Some(5 | 6)),
-        "temporary map"
+        active_floor_id(&saved, &live) == Some(id),
+        "map is not active"
     );
     let entry = saved
         .by_id(id)
@@ -345,6 +412,56 @@ pub(crate) fn map_revision(map: &Map) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dreame::maplist::SavedMap;
+    use dreame_map::trailer::Trailer;
+
+    #[test]
+    fn active_map_requires_a_current_live_frame_and_does_not_guess_a_floor() {
+        let saved_map = |map_id| SavedMap {
+            map_id,
+            name: String::new(),
+            angle: 0,
+            envelope: String::new(),
+        };
+        let mut saved = SavedMaps {
+            current: None,
+            maps: vec![saved_map(5)],
+        };
+        let frame = |trailer| Frame {
+            header: Default::default(),
+            pixels: vec![],
+            trailer: Trailer::from_value(trailer).unwrap(),
+            aes: None,
+        };
+        assert_eq!(active_floor_id(&saved, &frame(json!({}))), None);
+        assert_eq!(active_floor_id(&saved, &frame(json!({"ris": 2}))), Some(5));
+        assert_eq!(
+            active_floor_id(&saved, &frame(json!({"curid": 6, "ris": 2}))),
+            None
+        );
+        assert_eq!(
+            active_floor_id(&saved, &frame(json!({"curid": 5, "suw": 6}))),
+            None
+        );
+        assert_eq!(
+            active_floor_id(&saved, &frame(json!({"curid": 5, "iscleanlog": true}))),
+            None
+        );
+        assert_eq!(
+            active_floor_id(&saved, &frame(json!({"curid": 5}))),
+            Some(5)
+        );
+        saved.maps.push(saved_map(6));
+        assert_eq!(active_floor_id(&saved, &frame(json!({"ris": 2}))), None);
+        saved.current = Some(5);
+        assert_eq!(active_floor_id(&saved, &frame(json!({}))), Some(5));
+        assert_eq!(
+            active_floor_id(&saved, &frame(json!({"curid": 6}))),
+            Some(6)
+        );
+        saved.current = Some(7);
+        assert_eq!(active_floor_id(&saved, &frame(json!({}))), None);
+    }
 
     #[test]
     fn point_navigation_resolves_only_an_unambiguous_raw_catalog() {

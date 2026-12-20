@@ -234,6 +234,7 @@ export const en: Record<keyof typeof he, string> = {
   reconnectingNetwork: 'Waiting for the network', reconnectingCloud: 'Reconnecting to the cloud',
   mapLoading: 'Loading map…', mapLoadFailed: 'Could not load the map', mapStale: 'Last saved map · may be out of date',
   refreshRobotMap: 'Refresh map from robot', mapNeedsRefresh: 'Waiting for the robot to confirm the current map.',
+  mapRefreshUnconfirmed: 'Saved maps are available. The robot has not yet confirmed which map is active.',
   driveMapUnconfirmed: 'Saved map shown · active floor not confirmed; point navigation is disabled.',
   driveSingleMap: 'Single saved floor identified · select a target.',
   resetZoom: 'Reset zoom and position', resetAngle: 'Reset rotation',

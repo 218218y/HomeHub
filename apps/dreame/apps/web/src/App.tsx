@@ -231,15 +231,20 @@ export function App() {
   useEffect(() => {
     if (activeFloor) setLastActiveFloor({ view, id: activeFloor });
   }, [activeFloor, view]);
-  const calibrationFloor = activeFloor ?? (lastActiveFloor?.view === view ? lastActiveFloor.id : undefined);
+  const calibrationFloor = activeFloor ?? (lastActiveFloor?.view === view ? lastActiveFloor.id : undefined) ?? selectedMaps.dashboard?.id;
   const [refreshingMap, setRefreshingMap] = useState(false);
   async function refreshRobotMap() {
     if (!deviceId || !csrf || refreshingMap) return;
     setRefreshingMap(true);
     try {
-      await read(scopedPath(`/devices/${encodeURIComponent(deviceId)}/map-refresh`), value => value, 'POST', {}, csrf);
+      setNotice();
+      const status = await read(scopedPath(`/devices/${encodeURIComponent(deviceId)}/map-refresh`),
+        value => typeof value === 'object' && value && 'status' in value ? value.status : undefined, 'POST', {}, csrf);
+      if (currentView.current !== view) return;
       refreshSession();
       mapResource.retry();
+      if (status === 'unconfirmed') setNotice('mapRefreshUnconfirmed');
+      if (status === 'unavailable') setNotice('mapLoadFailed');
     } catch {
       setNotice('mapLoadFailed');
     } finally {
@@ -782,7 +787,7 @@ export function App() {
       <div className="content" data-page={page} ref={workspaceRef}>
         {readOnlyAccount && <div className="map-warning" data-note="true" role="status">{t('viewOnlyAccount')}</div>}
         {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
-        {sharedRun && mapHold && (page !== 'control' || !deviceId || !onActiveMap || !map || !csrf) && <div className="map-warning" data-note="true">
+        {sharedRun && mapHold && (page !== 'control' || !deviceId || !calibrationFloor || !csrf) && <div className="map-warning" data-note="true">
           <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : snapshot.shortcutReview ? 'shortcutReview' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
             mapHold === 'removing' ? 'mapHoldRemoving' : mapHold === 'review' ? 'mapHoldReview' : 'mapHoldApplying')}</p>
           {mapHold !== 'removing' && <button type="button" className="secondary-button" disabled={stopPending || !canStop}
@@ -869,7 +874,7 @@ export function App() {
                   {!scopeLocked && scope !== 'all' && !demo && (!onActiveMap || !mapCurrent || mapIsStale) &&
                     <p className="info-copy" role="status">{t(onActiveMap ? 'mapNeedsRefresh' : 'mapWarning')}</p>}
                   {!demo && deviceId && csrf && !readOnlyAccount && (!onActiveMap || !mapCurrent || mapIsStale) &&
-                    <button type="button" className="text-button" disabled={refreshingMap} onClick={() => void refreshRobotMap()}>{t('refreshRobotMap')}</button>}
+                    <button type="button" className="text-button" disabled={refreshingMap} onClick={() => void refreshRobotMap()}>{t(refreshingMap ? 'mapLoading' : 'refreshRobotMap')}</button>}
                   {!scopeLocked && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
                     <div className="room-tools">
                       {!demo && <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
