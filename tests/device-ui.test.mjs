@@ -498,7 +498,8 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         const header = page.locator('.app-header');
         const homeLink = header.getByRole('link', { name: 'דף הבית' });
-        const themeButton = header.getByRole('button', { name: 'מצב בהיר' });
+        // Every application opens light; the header offers the dark mode.
+        const themeButton = header.getByRole('button', { name: 'מצב כהה' });
         assert.equal(await homeLink.getAttribute('href'), https ? '/' : '/home');
         assert.equal(await homeLink.locator('svg').count(), 1);
         assert.equal(await themeButton.locator('svg').count(), 1);
@@ -516,8 +517,8 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           const power = page.getByRole('button', { name: 'הדלקת הכול', exact: true });
           const profiles = header.getByRole('button', { name: 'פרופילים', exact: true });
           const control = header.getByRole('button', { name: 'שליטה', exact: true });
-          for (const theme of ['dark', 'light']) {
-            if (theme === 'light') await themeButton.click();
+          for (const theme of ['light', 'dark']) {
+            if (theme === 'dark') await themeButton.click();
             await assertPrimaryContrast(page, power);
             await profiles.click();
             const newProfile = page.getByRole('button', { name: 'פרופיל חדש', exact: true });
@@ -526,7 +527,7 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
             else assert.equal(await newProfile.isDisabled(), true);
             await control.click();
           }
-          await header.getByRole('button', { name: 'מצב כהה' }).click();
+          await header.getByRole('button', { name: 'מצב בהיר' }).click();
           assert.equal(actions.length, initialActions, 'style tests must not send device commands');
         } else {
           const search = header.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });

@@ -133,7 +133,8 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
   const header = page.locator('.app-header');
   const homeLink = header.getByRole('link', { name: 'דף הבית' });
   const addButton = header.getByRole('button', { name: 'הוספת מטהר' });
-  const themeButton = header.getByRole('button', { name: 'מצב בהיר' });
+  // AirCare opens light like every application; the header offers the dark mode.
+  const themeButton = header.getByRole('button', { name: 'מצב כהה' });
   await header.getByRole('heading', { name: 'מטהר אוויר', exact: true }).waitFor();
   assert.equal(await homeLink.getAttribute('href'), '/home');
   assert.equal(await homeLink.locator('svg').count(), 1);
@@ -337,6 +338,8 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
   assert.equal(await secondPurifier.getAttribute('aria-pressed'), 'true');
   await firstPurifier.click();
   await page.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'מצב כהה' }).click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   await page.getByRole('button', { name: 'מצב בהיר' }).click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   await page.getByRole('button', { name: 'רענון מצב' }).click();
