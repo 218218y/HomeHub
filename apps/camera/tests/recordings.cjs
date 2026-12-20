@@ -1357,6 +1357,8 @@ async function exerciseContinuous(browser) {
     await trigger.click();
     await dock.waitFor();
     assert.ok((await tile.boundingBox()).width < 270);
+    const actionStack = tile.locator('.tile-action-stack');
+    const actionLeft = (await actionStack.boundingBox()).x;
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
     await archivePicture.waitFor();
     await page.waitForFunction(video => !video.paused && video.currentTime > 0, await archivePicture.elementHandle());
@@ -1383,12 +1385,19 @@ async function exerciseContinuous(browser) {
     await page.waitForFunction(card => getComputedStyle(card.querySelector('.recording-controls')).opacity === '1', await tile.elementHandle());
     assert.equal(await tile.evaluate(card => {
       const timeline = card.querySelector('.archive-overlay').getBoundingClientRect();
+      const more = card.querySelector('.action-more');
+      const fullscreen = card.querySelector('.action-fullscreen');
+      const upper = [more, fullscreen].map(button => button.getBoundingClientRect());
       const buttons = [...card.querySelectorAll('.recording-controls .icon-button:not([hidden])')];
-      return buttons.length === 4 && buttons.every(button => {
+      return upper[0].width > 0 && upper[1].left >= upper[0].right && upper[0].top === upper[1].top &&
+        upper.every(({ left, top, width, height }, index) =>
+          [more, fullscreen][index].contains(document.elementFromPoint(left + width / 2, top + height / 2))) &&
+        buttons.length === 4 && buttons.every(button => {
         const { left, right, top, height, width } = button.getBoundingClientRect();
-        return right <= timeline.left && button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        return top >= upper[0].bottom && right <= timeline.left && button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
       });
-    }), true, 'the compact timeline should leave all four transport buttons clickable');
+    }), true, 'the top action row and all four transport buttons should be clickable without overlapping');
+    assert.equal((await actionStack.boundingBox()).x, actionLeft, 'the recording should keep the action row at the live left inset');
     await clickTransient(page, cardSpeed);
     await cardSpeedMenu.waitFor();
     assert.deepEqual(await cardSpeedMenu.getByRole('button').allTextContents(), ['0.5×', '1×', '4×', '16×']);
