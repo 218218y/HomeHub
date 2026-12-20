@@ -95,9 +95,8 @@ pub(super) async fn current(robot: &Robot, floor: i64) -> anyhow::Result<Map> {
     )
     .await??;
     anyhow::ensure!(
-        live.trailer
-            .vw
-            .as_ref()
+        live.as_ref()
+            .and_then(|frame| frame.trailer.vw.as_ref())
             .is_none_or(|v| map.stored_vw.as_ref() == Some(v)),
         "live restrictions differ from saved map"
     );

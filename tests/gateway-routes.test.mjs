@@ -25,8 +25,8 @@ const routes = {
       'GET /api/cameras', 'GET /api/cameras/presentation', 'GET /api/device-capabilities', 'WS /stream',
       'GET ' + cameraDevice + 'session', 'GET ' + cameraDevice + 'events', 'GET ' + cameraDevice + 'event-image',
       'GET ' + cameraDevice + 'archive', 'GET ' + cameraDevice + 'archive/{clip}', 'POST ' + cameraDevice + 'archive/{clip}'],
-    control: ['step', 'control', 'quality', 'talk', 'power'].map(action => 'POST ' + cameraDevice + action).concat(
-      'GET ' + cameraDevice + 'power', 'PATCH /api/cameras/{camera}/presentation',
+    control: ['step', 'control', 'quality', 'talk', 'power', 'settings'].map(action => 'POST ' + cameraDevice + action).concat(
+      'GET ' + cameraDevice + 'power', 'GET ' + cameraDevice + 'settings', 'PATCH /api/cameras/{camera}/presentation',
       ['start', 'stop', 'status', 'ticket'].map(action => 'POST /api/live-recordings/{camera}/' + action),
       'GET /api/live-recordings/download/{ticket}'),
     // Address recovery, catalogue warm-up and viewing capture run only on the
@@ -45,12 +45,12 @@ const routes = {
     view: ['GET /health', 'GET /api/v1/session', 'GET /api/v1/events', 'GET /api/v1/maps/{id}', 'GET /api/v1/maps/{id}/profiles',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(name => 'GET ' + dreameMap + name),
       'GET /api/v1/devices/{device}/native-shortcuts', 'GET /api/v1/devices/{device}/native-shortcuts/{id}',
-      'GET /api/v1/devices/{device}/shortcut-aliases',
+      'GET /api/v1/devices/{device}/shortcut-aliases', 'GET /api/v1/devices/{device}/cleaning-defaults',
       'GET /api/v1/history', 'GET /api/v1/history/{id}/map', 'GET /api/v1/schedules', 'GET /api/v1/obstacles',
       'GET /api/v1/obstacles/{id}/photo', 'GET /api/v1/drive', 'GET /api/v1/commands', 'GET /api/v1/commands/{id}'],
     control: ['POST /api/v1/device', 'POST /api/v1/default-device', 'POST /api/v1/drive', 'POST /api/v1/commands', 'POST /api/v1/commands/{id}',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(name => 'POST ' + dreameMap + name),
-      'POST /api/v1/devices/{device}/native-shortcuts', 'POST /api/v1/devices/{device}/shortcut-aliases',
+      'POST /api/v1/devices/{device}/native-shortcuts', 'POST /api/v1/devices/{device}/shortcut-aliases', 'POST /api/v1/devices/{device}/cleaning-defaults',
       'POST /api/v1/devices/{device}/map-refresh', 'POST /api/v1/devices/{device}/attention/{notice}/acknowledge'],
     // Account sign-in, diagnostics, voice packages and the coordination and
     // replication endpoints between this computer's own services.

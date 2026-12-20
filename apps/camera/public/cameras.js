@@ -22,6 +22,7 @@ import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-ta
 import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
 import { bindCameraLayout } from './camera-layout.js';
+import { cameraDeviceSettings } from './camera-device-settings.js';
 import { mountLivePlayback, mountLiveQuality, mountCameraSettings, mountCameraEditor, mountCameraAccount } from './camera-shell.js';
 
 const byId = id => document.getElementById(id);
@@ -32,6 +33,7 @@ if (mount && canControl) watchControl(() => {
   canControl = false;
   const confirmation = byId('camera-power-confirm');
   if (confirmation.open) confirmation.close('cancel');
+  deviceSettings.close();
   byId('edit-camera-guide').hidden = true;
   settings.update({ canControl: false });
   for (const camera of devices.values()) {
@@ -44,6 +46,9 @@ const grid = byId('camera-grid');
 const template = byId('camera-template');
 const devices = new Map();
 const cameraPower = new Map();
+const deviceSettings = cameraDeviceSettings(byId('camera-device-settings'), mount,
+  camera => Boolean(camera && canControl && pageActive && devices.get(camera.id) === camera &&
+    canUseNativeActions(camera) && camera.features?.power), toggleCameraPower);
 const selectedLenses = new Map();
 const xiaomiGroups = new Map();
 const streamTimeout = 22000;
@@ -344,9 +349,7 @@ function updateTile(camera) {
   const power = cameraPower.get(camera.features?.group);
   const off = power?.on === false || (!power && camera.features?.poweredOff === true);
   const powerPending = power?.on === null || (!power && camera.features?.powerPending);
-  const powerLabel = canControl && canUseNativeActions(camera) && camera.features?.power
-    ? (power?.busy ? 'בודק מצב הפעלה…' : off ? 'הפעל מצלמה' : powerPending ? 'בדוק מצב הפעלה' : 'מצב הפעלת מצלמה')
-    : undefined;
+  buttons.settings.hidden = !(canControl && canUseNativeActions(camera) && camera.features?.power);
   const choice = engineChoice(camera);
   const pausedLens = alternateLens(camera);
   const groupBlocked = choice.reason === 'groupGo2rtc';
@@ -400,7 +403,6 @@ function updateTile(camera) {
     retry, groupEngine,
     sound: !live ? undefined : hasSound ? 'on' : camera.audioBlocked ? 'blocked' : 'off',
     soundDisabled: (camera.catalogPending ? !hasSound : !live) || talkSoundId !== undefined,
-    powerLabel, powerBusy: Boolean(power?.busy), poweredOff: off,
     movement: showPad ? { ...camera.moveState, disabled: !canMoveCamera(camera) } : undefined,
   });
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
@@ -1232,6 +1234,7 @@ function setPresentation(camera, { alias = '', room = '' }) {
   label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
   label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
   label(camera.buttons.more, 'פעולות מצלמה', camera.name);
+  label(camera.buttons.settings, 'הגדרות', camera.name);
 }
 
 function editPresentation(camera) {
@@ -1321,6 +1324,10 @@ function buildCard(id, name, layoutId, presentation) {
       camera.buttons.more.setAttribute('aria-expanded', 'true');
     }
   });
+  camera.buttons.settings.addEventListener('click', () => {
+    closeTileActions(true);
+    deviceSettings.open(camera);
+  });
   const movement = cameraMovement(camera, () => canMoveCamera(camera), next => {
     camera.moveState = next;
     if (!camera.controlsLifetime.signal.aborted) updateTile(camera);
@@ -1334,7 +1341,6 @@ function buildCard(id, name, layoutId, presentation) {
       syncPresentation();
     },
     switchEngine: () => switchGroupEngine(camera),
-    togglePower: () => void toggleCameraPower(camera),
     move: direction => void movement.move(direction),
     toggleSound() {
       if (talkSoundId !== undefined || (camera.catalogPending && !liveSound(camera, talkSoundId))) return;
@@ -2101,6 +2107,7 @@ document.addEventListener('keydown', event => {
 window.addEventListener('pagehide', () => {
   pageActive = false;
   closeTileActions();
+  deviceSettings.close();
   editor?.close();
   settings.close();
   serviceCheck.cancel();

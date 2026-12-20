@@ -193,6 +193,9 @@ pub(super) async fn observed_stage(
     mode: StageMode,
 ) -> anyhow::Result<bool> {
     let (_, frame) = maps::read_active_current(robot, floor).await?;
+    let Some(frame) = frame else {
+        return Ok(false);
+    };
     let mode = match mode {
         StageMode::Sweep => CleaningMode::Sweeping,
         StageMode::Mop => CleaningMode::Mopping,

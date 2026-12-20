@@ -20,9 +20,6 @@ type PlaybackView = {
   groupEngine?: string;
   sound?: 'on' | 'off' | 'blocked';
   soundDisabled: boolean;
-  powerLabel?: string;
-  powerBusy: boolean;
-  poweredOff: boolean;
   movement?: Movement;
 };
 
@@ -31,7 +28,6 @@ type PlaybackActions = {
   retry: () => void;
   switchEngine: () => void;
   toggleSound: () => void;
-  togglePower: () => void;
   move: (direction: Direction) => void;
 };
 
@@ -42,9 +38,8 @@ export function mountLivePlayback(card: HTMLElement, actions: PlaybackActions) {
   const status = card.querySelector('.tile-screen-status');
   const recovery = card.querySelector('.tile-recovery');
   const sound = card.querySelector('.tile-stack');
-  const power = card.querySelector('.tile-power-slot');
   const screen = card.querySelector('.tile-screen');
-  if (!playback || !status || !recovery || !sound || !power || !screen) throw new Error('Missing live Camera playback controls');
+  if (!playback || !status || !recovery || !sound || !screen) throw new Error('Missing live Camera playback controls');
   const root = createRoot(playback);
   let view: PlaybackView | undefined;
   let disposed = false;
@@ -57,7 +52,6 @@ export function mountLivePlayback(card: HTMLElement, actions: PlaybackActions) {
           view.playing === next.playing && view.playDisabled === next.playDisabled &&
           view.retry === next.retry && view.groupEngine === next.groupEngine &&
           view.sound === next.sound && view.soundDisabled === next.soundDisabled &&
-          view.powerLabel === next.powerLabel && view.powerBusy === next.powerBusy && view.poweredOff === next.poweredOff &&
           view.movement?.disabled === next.movement?.disabled && view.movement?.busy === next.movement?.busy &&
           view.movement?.status === next.movement?.status) return;
       const initial = !view;
@@ -89,11 +83,6 @@ export function mountLivePlayback(card: HTMLElement, actions: PlaybackActions) {
           hidden={!next.sound} disabled={next.soundDisabled} onClick={() => {
             if (view?.sound && !view.soundDisabled) actions.toggleSound();
           }}><svg aria-hidden="true"><use href={icons + (unmuted ? '#volume' : '#mute')} /></svg></button>, sound)}
-        {createPortal(<button type="button" className="tile-button action-power" data-action="power" title={next.powerLabel}
-          aria-label={next.powerLabel && `${next.powerLabel} – ${next.name}`} hidden={!next.powerLabel}
-          disabled={next.powerBusy} data-off={next.poweredOff ? '' : undefined}
-          onClick={() => { if (view?.powerLabel && !view.powerBusy) actions.togglePower(); }}>
-          <svg aria-hidden="true"><use href={icons + '#power'} /></svg></button>, power)}
         {next.movement && createPortal(<div role="group" aria-label="כיוון המצלמה" className="ptz-controls tile-controls"
           data-no-reorder="" aria-busy={next.movement.busy || undefined} onKeyDown={event => {
             const direction = directions.find(([, , , key]) => key === event.key)?.[0];

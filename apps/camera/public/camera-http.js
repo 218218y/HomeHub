@@ -3,6 +3,8 @@ import { readJson } from './bounded-json.js';
 export const cameraErrors = Object.freeze({
   cameraOff: 'המצלמה כבויה. אפשר להפעיל אותה מהאריח.',
   powerUnverified: 'מצב ההפעלה לא אומת. בדקו שוב את מצב המצלמה.',
+  cameraSettingsUnverified: 'השינוי לא אומת במצלמה. רעננו את ההגדרות כדי לבדוק את המצב הנוכחי.',
+  cameraSettingRejected: 'המצלמה דחתה את השינוי.',
   cameraEventsUnavailable: 'סיווג האירועים מ־Xiaomi אינו זמין כרגע.',
   cameraBusy: 'המצלמה מטפלת בבקשה נוספת. נסו שוב בעוד רגע.',
   cameraInUse: 'המצלמה פתוחה במקום נוסף. השהו אותה שם ונסו שוב.',

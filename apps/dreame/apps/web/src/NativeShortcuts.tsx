@@ -17,8 +17,8 @@ import { useZonePreference } from './useZonePreference';
 
 const NativeShortcutEditor = lazyComponent(async () => (await import('./NativeShortcutEditor')).NativeShortcutEditor);
 
-export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, canStop, snapshot, coordinationFresh, run, t }: {
-  device: string; map?: MapData; csrf?: string; canStart: boolean; canStop: boolean;
+export function NativeShortcuts({ device, map, mapReady, csrf, canStart, canStartHeld, canStop, snapshot, coordinationFresh, run, t }: {
+  device: string; map?: MapData; mapReady: boolean; csrf?: string; canStart: boolean; canStop: boolean;
   // The robot can take a start while the shortcut's own temporary zone is held.
   canStartHeld: boolean; snapshot: Snapshot; coordinationFresh: boolean;
   run: (command: Command, held?: { request: string; refused: () => void }) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
@@ -57,9 +57,9 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   const online = snapshot.connection === 'online';
   const aliasEndpoint = `/devices/${encodeURIComponent(device)}/shortcut-aliases`;
   // What a flow that waits for the hold to appear must see: the newest props and reads.
-  const latest = useRef<{ snapshot: Snapshot; coordinationFresh: boolean; canStartHeld: boolean; map?: MapData;
+  const latest = useRef<{ snapshot: Snapshot; coordinationFresh: boolean; canStartHeld: boolean; map?: MapData; mapReady: boolean;
     run: typeof run; catalogue?: NativeShortcutList; details?: NativeShortcutDetail; loading: boolean; problem?: TextKey }>(
-    { snapshot, coordinationFresh, canStartHeld, run, loading: false });
+    { snapshot, coordinationFresh, canStartHeld, mapReady, run, loading: false });
 
   useEffect(() => () => {
     const read = activeRead.current;
@@ -166,9 +166,9 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
 
   const details = selected?.shortcut.id === selection ? selected : undefined;
   const mapMatches = Boolean(map?.revision && map.id === details?.mapId);
-  latest.current = { snapshot, coordinationFresh, canStartHeld, run, map, catalogue, details, loading, problem };
+  latest.current = { snapshot, coordinationFresh, canStartHeld, run, map, mapReady, catalogue, details, loading, problem };
   const chosen = selection === undefined ? preference : shortcutZonePreference(preference, selection);
-  const { status: zoneNow, zones, zone } = zoneStatus({ preference: chosen, plans, failed: plansFailed, map, supported: zoneSupported(snapshot, coordinationFresh) });
+  const { status: zoneNow, zones, zone } = zoneStatus({ preference: chosen, plans, failed: plansFailed, map: details && !mapMatches ? undefined : map, supported: mapReady && zoneSupported(snapshot, coordinationFresh) });
   const zoneOn = (id: number) => shortcutZonePreference(preference, id).enabled;
   const toggleZone = (id: number) => changePreference({ ...preference, shortcuts: { ...preference.shortcuts, [id]: !zoneOn(id) } });
   // A nickname belongs to the robot name it was given to: another name under the
@@ -177,12 +177,12 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   const aliasOf = (item: { id: number; name: string }) => entryOf(item)?.alias || undefined;
   const marksOf = (item: { id: number; name: string }) => entryOf(item)?.marks ?? [];
   const label = (item: { id: number; name: string }) => aliasOf(item) ?? item.name;
-  const command = nativeShortcutStartCommand(catalogue, details, selection, map);
+  const command = mapReady ? nativeShortcutStartCommand(catalogue, details, selection, map) : undefined;
   const permitted = !!command && !loading && !problem && canStart && !starting && !writing && !draft;
   const nativeWork = catalogue?.shortcuts.some(item => item.activity === 'running') === true ||
     Boolean(snapshot.sharedRun?.mapHold && snapshot.workActive);
   const canStopShortcut = canStop && !catalogue?.writePending && (catalogue?.startBlocked || nativeWork);
-  const canWrite = !!csrf && !!map?.revision && catalogue?.writeSupported === true && !catalogue.writePending
+  const canWrite = !!csrf && mapReady && !!map?.revision && catalogue?.writeSupported === true && !catalogue.writePending
     && catalogue.status === 'online' && !catalogue.startBlocked && catalogue.shortcuts.every(item => item.activity === 'idle')
     && !loading && !problem && canStart && !starting && !writing;
   const canRename = canWrite && mapMatches && !!details && details.shortcut.id >= 26 && details.shortcut.id <= 128;
@@ -291,7 +291,7 @@ ${details.shortcut.name}`)) return;
     };
     const ours = () => {
       const current = latest.current;
-      return valid() && current.map?.id === before.id && !!current.map.revision && current.map.revision !== before.revision &&
+      return valid() && current.mapReady && current.map?.id === before.id && !!current.map.revision && current.map.revision !== before.revision &&
         zoneHeld(current.snapshot, current.coordinationFresh, hold);
     };
     // The computer that runs the robot ends a hold it cannot make, so a hold that was
@@ -452,8 +452,8 @@ ${details.shortcut.name}`)) return;
       {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
       {unresolved}
       {!loading && !problem && !draft && catalogue?.writeSupported && !catalogue.startBlocked &&
-        (!map?.revision || !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle') || catalogue.shortcuts.length >= 10) &&
-        <p role="status">{t(!map?.revision ? 'nativeMapNeeded' : !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle')
+        (!mapReady || !map?.revision || !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle') || catalogue.shortcuts.length >= 10) &&
+        <p role="status">{t(!mapReady || !map?.revision ? 'nativeMapNeeded' : !canStart || catalogue.shortcuts.some(item => item.activity !== 'idle')
           ? 'nativeRobotBusy' : 'nativeCatalogueFull')}</p>}
       {catalogue?.status === 'unsupported' && <p role="status">{t('nativeUnavailable')}</p>}
       {!draft && catalogue?.status === 'online' && catalogue.shortcuts.length === 0 && <p role="status">{t('nativeEmpty')}</p>}
@@ -534,7 +534,7 @@ ${details.shortcut.name}`)) return;
           </label>}
           <p className="info-copy" role="status">{zoneNotice(zoneNow, zone, snapshot.coordinationArmed === true && coordinationFresh && !snapshot.sharedRun, t)}</p>
         </div>}
-        {!mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
+        {(!mapMatches || !mapReady) && <p role="status">{t(mapMatches ? 'nativeMapAwaitingVerification' : 'nativeActiveMap')}</p>}
         {!nativeShortcutCanStart(details) && <p role="status" className="info-copy">{t(
           details.startSupported === undefined && catalogue?.trialEnabled === false && catalogue.writeSupported ? 'nativeUpdateBridge' : 'nativeStartUnsupported'
         )}</p>}
@@ -552,25 +552,25 @@ ${details.shortcut.name}`)) return;
       </div>
       {loading && <p role="status">{t('loading')}</p>}
       {problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
-      {askedDetails && !mapMatches && <p role="status">{t('nativeActiveMap')}</p>}
+      {askedDetails && (!mapMatches || !mapReady) && <p role="status">{t(mapMatches ? 'nativeMapAwaitingVerification' : 'nativeActiveMap')}</p>}
       {askedDetails && !nativeShortcutCanStart(askedDetails) && <p role="status">{t('nativeStartUnsupported')}</p>}
       {askedDetails && nativeShortcutCanStart(askedDetails) && mapMatches && <p className="shortcut-confirm-zone" data-state={zoneNow} role="status">
         <ShieldCheck size={17} aria-hidden="true"/><span>{zoneNotice(zoneNow, zone, snapshot.coordinationArmed === true && coordinationFresh && !snapshot.sharedRun, t, false)}
-          {zoneNeedsDecision(zoneNow) && <strong> {t('nativeZoneSkipConfirm')}</strong>}</span>
+          {mapReady && zoneNeedsDecision(zoneNow) && <strong> {t('nativeZoneSkipConfirm')}</strong>}</span>
       </p>}
       {askedDetails?.tasks?.map((stage, index) => <article key={index} className="shortcut-confirm-stage">
         <ShortcutMapPreview map={mapMatches ? map : undefined} deviceId={device} rooms={stage.map(task => task.roomId)} exclusion={exclusion} t={t}/>
         <div>
           <h4>{t('nativeStage')} {index + 1}</h4>
-          <ul>{stage.map(task => <li key={task.roomId}><bdi>{roomName(map, task.roomId, t)}</bdi> <small>{t(task.mode)} · <bdi dir="ltr">×{task.passes}</bdi></small></li>)}</ul>
+          <ul>{stage.map(task => <li key={task.roomId}><bdi>{roomName(mapMatches ? map : undefined, task.roomId, t)}</bdi> <small>{t(task.mode)} · <bdi dir="ltr">×{task.passes}</bdi></small></li>)}</ul>
         </div>
       </article>)}
-      {askedDetails && !canStart && <p role="status" className="info-copy">{t('nativeRobotBusy')}</p>}
+      {askedDetails && mapReady && !canStart && <p role="status" className="info-copy">{t('nativeRobotBusy')}</p>}
       {catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
       <div className="shortcut-confirm-actions">
         <button type="button" className="secondary-button" onClick={() => setConfirming(undefined)}>{t('cancelEdit')}</button>
         <button type="button" className="primary-button" disabled={!permitted || askedDetails === undefined} onClick={confirmStart}>
-          <Play size={16} aria-hidden="true"/>{t(zoneNeedsDecision(zoneNow) ? 'nativeStartWithoutZone' : 'nativeStartAction')}
+          <Play size={16} aria-hidden="true"/>{t(mapReady && mapMatches && zoneNeedsDecision(zoneNow) ? 'nativeStartWithoutZone' : 'nativeStartAction')}
         </button>
       </div>
     </Modal>}

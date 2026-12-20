@@ -37,6 +37,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const controls = new Map();
   const shared = new Map();
   const power = createCameraPower({ journal: cameraPowerState(dataDirectory), runTool });
+  const settingWrites = new Set();
+  const cameraSettingNames = new Set(['surveillance', 'motionTracking', 'humanTracking']);
+  async function changeSetting(target, work) {
+    if (settingWrites.has(target.group)) throw new DeviceError('cameraBusy', 409);
+    settingWrites.add(target.group);
+    try { return await work(); }
+    finally { settingWrites.delete(target.group); }
+  }
   const events = createCameraEvents({ secret: groupKey, runTool,
     currentRevision: async () => (await cameraInventory({ cachedOnly: true })).revision });
   function liveFor(did, configured) {
@@ -435,7 +443,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   async function handle(req, res, url) {
     if (await recordingRoutes.handle(req, res, url)) return true;
-    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|events|event-image|catalog-warmup|catalog-live|quality)(?:\/(\d{1,10}))?)$/);
+    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|settings|events|event-image|catalog-warmup|catalog-live|quality)(?:\/(\d{1,10}))?)$/);
     if (!handler) return false;
     const abort = new AbortController();
     res.once('close', () => abort.abort());
@@ -461,7 +469,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
       if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
           !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
-      if (['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live', 'quality'].includes(action) || action === 'power' && req.method === 'POST') {
+      if (['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live', 'quality'].includes(action) || ['power', 'settings'].includes(action) && req.method === 'POST') {
         if (req.method !== 'POST' || req.headers.origin !== origin ||
             req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
       } else if (prepare) {
@@ -508,8 +516,31 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           const request = await input(req);
           if (!request || Object.keys(request).length !== 2 || typeof request.on !== 'boolean' ||
               typeof request.expected !== 'boolean') throw new DeviceError('invalidRequest', 400);
-          json(await power.changePower(target, request, abort.signal,
-            (device, change, signal) => preparePowerChange(device, configured, change, signal)));
+          json(await changeSetting(target, () => power.changePower(target, request, abort.signal,
+            (device, change, signal) => preparePowerChange(device, configured, change, signal))));
+        } else throw new DeviceError('invalidRequest', 405);
+        return true;
+      }
+      if (action === 'settings') {
+        if (!canSwitchPower(target)) throw new DeviceError('unsupported', 404);
+        if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
+        const read = async (settings, signal) => {
+          const result = JSON.parse(await runTool(target, 'cameraSettings', settings ? { settings } : {}, signal));
+          if (!result?.values || typeof result.values !== 'object' || Array.isArray(result.values) ||
+              Object.entries(result.values).some(([key, value]) => !cameraSettingNames.has(key) || typeof value !== 'boolean') ||
+              !Array.isArray(result.writable) || result.writable.some(key => !cameraSettingNames.has(key) || !Object.hasOwn(result.values, key))) {
+            throw new DeviceError('cameraSettingsUnverified', 502);
+          }
+          return result;
+        };
+        if (req.method === 'GET') json(await read(undefined, abort.signal));
+        else if (req.method === 'POST') {
+          const request = await input(req);
+          if (!request || Object.keys(request).length !== 3 || !cameraSettingNames.has(request.setting) ||
+              typeof request.expected !== 'boolean' || typeof request.on !== 'boolean') throw new DeviceError('invalidRequest', 400);
+          abort.signal.throwIfAborted();
+          // Once the write begins, complete readback even if the browser closes.
+          json(await changeSetting(target, () => read(request, AbortSignal.timeout(26000))));
         } else throw new DeviceError('invalidRequest', 405);
         return true;
       }

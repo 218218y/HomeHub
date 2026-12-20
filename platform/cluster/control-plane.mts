@@ -124,6 +124,15 @@ export class ControlPlane {
     return this.#rpc('dreame_alias_read', {}, true, 4 * 1024 * 1024);
   }
 
+  dreameCleaningDefaults() {
+    return this.#rpc('dreame_cleaning_defaults_read', {}, true, 65536);
+  }
+
+  changeDreameCleaningDefaults(device: string, value: unknown, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc('dreame_cleaning_defaults_mutate', { p_device: device, p_value: value,
+      p_expected: expected, p_mutation: mutation, p_previous: previous }, true, 4096);
+  }
+
   changeDreameAlias(device: string, shortcut: number, value: unknown, expected: number, mutation: string, previous: string | null) {
     return this.#rpc('dreame_alias_mutate', { p_device: device, p_shortcut: shortcut, p_value: value,
       p_expected: expected, p_mutation: mutation, p_previous: previous }, true, 4096);

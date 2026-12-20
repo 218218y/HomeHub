@@ -18,30 +18,31 @@ import (
 )
 
 type request struct {
-	Operation     string             `json:"operation"`
-	DID           string             `json:"did"`
-	Model         string             `json:"model"`
-	Lens          string             `json:"lens"`
-	Host          string             `json:"host"`
-	Connect       string             `json:"connect"`
-	Direction     string             `json:"direction"`
-	Review        bool               `json:"review"`
-	Single        bool               `json:"single"`
-	Managed       bool               `json:"managed"`
-	Talk          bool               `json:"talk,omitempty"`
-	TimeoutMS     int                `json:"timeoutMs"`
-	ArchiveLab    *archiveLabOptions `json:"archiveLab,omitempty"`
-	DualEarly     bool               `json:"dualEarly,omitempty"`
-	DualWindowMS  int                `json:"dualWindowMs,omitempty"`
-	XiaomiRecord  string             `json:"xiaomiRecord,omitempty"`
-	XiaomiAccount string             `json:"xiaomiAccount,omitempty"`
-	Enrollment    *enrollmentInput   `json:"enrollment,omitempty"`
-	PowerLab      *powerLabOptions   `json:"powerLab,omitempty"`
-	QualityLab    *qualityLabOptions `json:"qualityLab,omitempty"`
-	EventImage    *cameraEventImage  `json:"eventImage,omitempty"`
-	EventWindow   *cameraEventWindow `json:"eventWindow,omitempty"`
-	LiveQuality   string             `json:"liveQuality,omitempty"`
-	EventProbeAt  int64              `json:"eventProbeAt,omitempty"`
+	Operation     string               `json:"operation"`
+	DID           string               `json:"did"`
+	Model         string               `json:"model"`
+	Lens          string               `json:"lens"`
+	Host          string               `json:"host"`
+	Connect       string               `json:"connect"`
+	Direction     string               `json:"direction"`
+	Review        bool                 `json:"review"`
+	Single        bool                 `json:"single"`
+	Managed       bool                 `json:"managed"`
+	Talk          bool                 `json:"talk,omitempty"`
+	TimeoutMS     int                  `json:"timeoutMs"`
+	ArchiveLab    *archiveLabOptions   `json:"archiveLab,omitempty"`
+	DualEarly     bool                 `json:"dualEarly,omitempty"`
+	DualWindowMS  int                  `json:"dualWindowMs,omitempty"`
+	XiaomiRecord  string               `json:"xiaomiRecord,omitempty"`
+	XiaomiAccount string               `json:"xiaomiAccount,omitempty"`
+	Enrollment    *enrollmentInput     `json:"enrollment,omitempty"`
+	PowerLab      *powerLabOptions     `json:"powerLab,omitempty"`
+	Settings      *cameraSettingChange `json:"settings,omitempty"`
+	QualityLab    *qualityLabOptions   `json:"qualityLab,omitempty"`
+	EventImage    *cameraEventImage    `json:"eventImage,omitempty"`
+	EventWindow   *cameraEventWindow   `json:"eventWindow,omitempty"`
+	LiveQuality   string               `json:"liveQuality,omitempty"`
+	EventProbeAt  int64                `json:"eventProbeAt,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -192,6 +193,8 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 		limit = 30000 + 4*req.DualWindowMS
 	case "powerLab", "cameraPower":
 		limit = 20000
+	case "cameraSettings":
+		limit = 25000
 	case "cameraEvents", "cameraEventImage":
 		limit = 14000
 	case "qualityLab":
@@ -261,7 +264,7 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "powerLab", "cameraPower", "cameraEvents", "cameraEventImage", "eventIndexLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		"dualLab", "powerLab", "cameraPower", "cameraSettings", "cameraEvents", "cameraEventImage", "eventIndexLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
@@ -270,6 +273,9 @@ func main() {
 			stop("invalidRequest")
 		}
 	} else if req.PowerLab != nil {
+		stop("invalidRequest")
+	}
+	if (req.Operation == "cameraSettings" && !validCameraSettings(req)) || (req.Operation != "cameraSettings" && req.Settings != nil) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "qualityLab" {
@@ -376,7 +382,7 @@ func main() {
 	lens := cameraMediaChannel(req.Lens)
 	motor := map[string]int{"left": miss.MotorPanPlus, "right": miss.MotorPanMinus, "up": miss.MotorTiltMinus, "down": miss.MotorTiltPlus}
 	switch req.Operation {
-	case "locate":
+	case "locate", "cameraSettings":
 	case "sharedLive":
 		if !req.Managed ||
 			req.Model != dualLabModel || (req.Lens != "0" && req.Lens != "1") || req.Review || req.Single || req.Talk {
@@ -434,6 +440,18 @@ func main() {
 			stop(openingIssue(opening, err, "powerUnverified"))
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(report)
+		return
+	}
+	if req.Operation == "cameraSettings" {
+		cancelCloud()
+		settings, err := runCameraSettings(opening, account, req.DID, req.Model, req.Settings)
+		if errors.Is(err, errSettingRejected) {
+			stop("cameraSettingRejected")
+		}
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraSettingsUnverified"))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(cameraSettingsResponse(req.Model, settings))
 		return
 	}
 	if req.Operation == "cameraEvents" {

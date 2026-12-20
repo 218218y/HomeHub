@@ -99,6 +99,7 @@ pub(super) async fn run_worker(
     let mut version = maps::map_version(&robot);
     let mut tracker = maps::LiveMap::new(version);
     let mut active_id = None;
+    let mut active_authority = None;
     let mut floor_generation = 0;
     let mut last_frame: Option<Instant> = None;
     let mut cleaning_job = false;
@@ -371,7 +372,7 @@ pub(super) async fn run_worker(
                 // when the firmware omits curid. Keep activeMap explicit for
                 // cleaning, map editing and room settings.
                 let tracking_floor = floors.active.or(floors.navigation);
-                let changed_floor = active_id != tracking_floor;
+                let changed_floor = active_id != tracking_floor || active_authority != floors.authority;
                 if changed_floor {
                     floor_generation += 1;
                     tracker = maps::LiveMap::new(version);
@@ -380,7 +381,9 @@ pub(super) async fn run_worker(
                     progress_tick.reset_immediately();
                 }
                 active_id = tracking_floor;
+                active_authority = floors.authority;
                 let confirmed = floors.active;
+                let authority = floors.authority;
                 let navigation = floors.navigation;
                 let listing = maps::listing(&floors);
                 let dock = floors.current.as_ref().and_then(|read| {
@@ -418,6 +421,7 @@ pub(super) async fn run_worker(
                         live.snapshot["freshness"]["progressAt"] = if applied { json!(timestamp()) } else { Value::Null };
                     }
                     live.snapshot["activeMap"] = json!(id);
+                    live.snapshot["activeMapSource"] = json!(authority);
                     live.snapshot["navigationMap"] = json!(navigation.map(|n| n.to_string()));
                     if changed_dock_context || confirmed.is_none() {
                         live.snapshot["liveDock"] = Value::Null;
@@ -433,6 +437,11 @@ pub(super) async fn run_worker(
             }
             Some((floor, generation, read)) = progress_receiver.recv() => {
                 if generation != (job_generation, floor_generation) || active_id != Some(floor) || maps::temporary_map(&read.frame) {
+                    continue;
+                }
+                if active_authority == Some(maps::FloorAuthority::SavedCatalogue)
+                    && read.frame.trailer.curid.as_ref().is_none_or(|id| id.value != floor)
+                {
                     continue;
                 }
                 let dock = read.requested_at.zip(maps::dock_pose(&read.frame)).filter(|_| {
@@ -460,6 +469,7 @@ pub(super) async fn run_worker(
                     if active_id.is_some() && (temporary || frame.trailer.curid.as_ref().is_some_and(|id| Some(id.value) != active_id))
                     {
                         active_id = None;
+                        active_authority = None;
                         floor_generation += 1;
                         tracker = maps::LiveMap::new(version);
                         last_frame = None;
@@ -468,6 +478,7 @@ pub(super) async fn run_worker(
                         maps_tick.reset_immediately();
                         app.update(epoch, |live| {
                             live.snapshot["activeMap"] = Value::Null;
+                            live.snapshot["activeMapSource"] = Value::Null;
                             live.snapshot["navigationMap"] = Value::Null;
                             live.snapshot["live"] = Value::Null;
                             live.snapshot["liveDock"] = Value::Null;
@@ -476,6 +487,11 @@ pub(super) async fn run_worker(
                         });
                     }
                     if temporary { continue; }
+                    if active_authority == Some(maps::FloorAuthority::SavedCatalogue)
+                        && frame.trailer.curid.as_ref().is_none_or(|id| Some(id.value) != active_id)
+                    {
+                        continue;
+                    }
                     if active_id.is_none() && frame.trailer.curid.is_some()
                         && (pending_map.is_none() || last_floor_read.is_none_or(|time| time.elapsed() > Duration::from_secs(12)))
                     {

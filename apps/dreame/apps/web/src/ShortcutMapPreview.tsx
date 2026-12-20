@@ -34,7 +34,7 @@ export function ShortcutMapPreview({ map, deviceId, rooms, exclusion, t }: {
   const transform = useMemo(() => bounds && size ? mapTransform(bounds, angle, size, 1, [0, 0], true) : undefined,
     [bounds, angle, size]);
   if (!map || !bounds) {
-    return <div className="shortcut-map-preview shortcut-map-preview-empty"><span>{t('nativeMapUnknown')}</span></div>;
+    return <div className="shortcut-map-preview shortcut-map-preview-empty"><span>{t('nativeMapPreviewUnavailable')}</span></div>;
   }
   const [x0, y0, x1, y1] = bounds;
   const quarterTurn = angle % 180 !== 0;
