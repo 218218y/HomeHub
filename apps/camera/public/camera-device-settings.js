@@ -11,9 +11,10 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
   const [name, status, fields, power, refresh] = ['name', 'status', 'fields', 'power', 'refresh']
     .map(suffix => dialog.querySelector('#camera-device-settings-' + suffix));
   let current;
-  async function request(camera, action, change, signal) {
+  async function request(camera, action, change, lifetime) {
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(28000)]);
     const response = await checked(fetch(`${mount}/api/devices/${camera.id}/${action}`, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(28000)]), cache: 'no-store',
+      signal, cache: 'no-store',
       ...(change && { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': action }, body: JSON.stringify(change) }),
     }));
     return readJson(response, signal, 8192);
@@ -39,6 +40,7 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
         const row = document.createElement('label');
         const input = document.createElement('input');
         input.type = 'checkbox';
+        input.name = key;
         input.checked = value;
         const writable = settings.value.writable?.includes(key) === true;
         input.disabled = !writable;
@@ -68,7 +70,10 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     if (!valid(state)) return;
     state.busy = false;
     await load(state);
-    if (valid(state) && message) status.textContent = message;
+    if (valid(state)) {
+      if (message) status.textContent = message;
+      (fields.querySelector(`input[name="${setting}"]:enabled`) ?? refresh).focus({ preventScroll: true });
+    }
   }
   refresh.addEventListener('click', () => { if (current) void load(current); });
   power.addEventListener('click', async () => {

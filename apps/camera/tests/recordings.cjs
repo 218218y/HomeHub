@@ -804,7 +804,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     await tile.locator('[data-action=settings]').click();
     const trackingSwitch = deviceSettings.getByRole('checkbox', { name: 'מעקב אחר אנשים' });
     await trackingSwitch.click();
-    await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields input')?.checked === true);
+    await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields input:enabled')?.checked === true);
     assert.equal(settingCommands.length, 1);
     assert.equal(await deviceSettings.getByRole('checkbox', { name: /Home Surveillance/ }).count(), 0);
     assert.equal(await deviceSettings.getByRole('checkbox', { name: 'מעקב אחר תנועה · לקריאה בלבד' }).isDisabled(), true);

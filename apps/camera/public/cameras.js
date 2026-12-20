@@ -2107,6 +2107,7 @@ document.addEventListener('keydown', event => {
 window.addEventListener('pagehide', () => {
   pageActive = false;
   closeTileActions();
+  deviceSettings.close();
   editor?.close();
   settings.close();
   serviceCheck.cancel();
