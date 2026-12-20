@@ -71,6 +71,7 @@ foreach ($id in $targets) {
                     "$root/tests/cluster/camera-presentation.test.mjs", "$root/tests/cluster/dreame-default-device.test.mjs",
                     "$root/tests/cluster/dreame-alias.test.mjs", "$root/tests/cluster/aircare-schedules.test.mjs",
                     "$root/tests/cluster/dreame-cleaning-defaults.test.mjs",
+                    "$root/tests/cluster/household-schedules.test.mjs",
                     "$root/tests/cluster/dreame-replica.test.mjs", "$root/tests/cluster/dreame-lan.test.mjs", "$root/tests/cluster/dreame-cloud-pilot.test.mjs",
                     "$root/tests/cluster/dreame-history-run.test.mjs",
                     "$root/tests/cluster/lighting-dispatch.test.mjs", "$root/tests/cluster/lighting-pilot.test.mjs",

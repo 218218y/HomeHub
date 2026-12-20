@@ -128,6 +128,22 @@ export class ControlPlane {
     return this.#rpc('dreame_cleaning_defaults_read', {}, true, 65536);
   }
 
+  householdSchedules(adapter: 'climate' | 'lighting') {
+    return this.#rpc('household_schedule_read', {p_adapter:adapter}, true, 512 * 1024);
+  }
+
+  changeHouseholdSchedule(adapter: 'climate' | 'lighting', id: string, value: unknown, expected: number, editId: string, prior: string | null) {
+    return this.#rpc('household_schedule_mutate', {p_adapter:adapter,p_id:id,p_value:value,p_expected:expected,p_mutation:editId,p_previous:prior}, true, 32768);
+  }
+
+  claimHouseholdSchedule(adapter: 'climate' | 'lighting', device: string, revision: number, stamp: number, action: unknown) {
+    return this.#rpc('household_schedule_claim', {p_adapter:adapter,p_vendor:device,p_revision:revision,p_stamp:stamp,p_action:action}, true, 1024);
+  }
+
+  finishHouseholdSchedule(permit: string, outcome: string) {
+    return this.#rpc('household_schedule_finish', {p_permit:permit,p_outcome:outcome});
+  }
+
   changeDreameCleaningDefaults(device: string, value: unknown, expected: number, mutation: string, previous: string | null) {
     return this.#rpc('dreame_cleaning_defaults_mutate', { p_device: device, p_value: value,
       p_expected: expected, p_mutation: mutation, p_previous: previous }, true, 4096);

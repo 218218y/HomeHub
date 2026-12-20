@@ -8,11 +8,12 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from local_home.command_state import CommandState, command_outcome
 from local_home.scheduler import Scheduler
+from local_home.household_schedules import HouseholdSchedules
 from local_home.supervision import Worker, service_health, stop_workers
 from pydantic import Field
 
 import lan
-from control import Action, Controller, Model, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal, is_shutdown
+from control import Action, Controller, Model, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal, is_shutdown, schedule_definition
 from errors import Conflict, Invalid, NotFound
 from library import Backup, Library
 
@@ -40,8 +41,10 @@ def service_lifespan(data, *, preflight=False, controller_factory=Controller, ha
                 app.state.store = store
                 app.state.controller = controller
                 if not preflight:
+                    household = HouseholdSchedules(data.parent, store, controller, "lighting",
+                        lambda form, devices: schedule_definition(Schedule(**form), devices[0]), controller.resolve_action)
                     engine = Scheduler(store, controller, actions_conflict, is_shutdown=is_shutdown,
-                                       resolve_action=controller.resolve_action)
+                                       resolve_action=controller.resolve_action, household=household)
                     app.state.workers.append(Worker("scheduler", engine.run, 5, controller.changed))
                     app.state.workers.append(Worker("device_monitor", controller.loop, 45, controller.changed))
                 yield

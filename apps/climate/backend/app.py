@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
+from local_home.household_schedules import HouseholdSchedules
 from local_home.supervision import Worker, service_health, stop_workers
 from starlette.websockets import WebSocketDisconnect
 
@@ -58,7 +59,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
             services.schedules = Schedules(services.store, services.controller)
             services.groups = Groups(services.store, services.controller)
             services.store.prune(time() - 90 * 86400)
-            engine = scheduler.Scheduler(services.store, services.controller)
+            household = HouseholdSchedules(data.parent, services.store, services.controller, "climate",
+                lambda form, devices: scheduler.normalize(Schedule(**form)))
+            engine = scheduler.Scheduler(services.store, services.controller, household)
             if not preflight:
                 workers.append(Worker("scheduler", engine.run, 5, services.controller.changed))
                 workers.append(Worker("discovery", services.controller.discovery_loop, 90, services.controller.changed))

@@ -128,11 +128,12 @@ def next_run(item, after):
 
 
 class Scheduler:
-    def __init__(self, store, controller, actions_conflict, *, is_shutdown, resolve_action=dict):
+    def __init__(self, store, controller, actions_conflict, *, is_shutdown, resolve_action=dict, household=None):
         self.store, self.controller = store, controller
         self.actions_conflict = actions_conflict
         self.is_shutdown = is_shutdown
         self.resolve_action = resolve_action
+        self.household = household
         self.active = set()
         self.latest = {}
         self.failure = None
@@ -145,6 +146,8 @@ class Scheduler:
             while True:
                 if self.failure is not None:
                     raise self.failure
+                if self.household:
+                    self.household.reconcile()
                 self.tick(time())
                 beat()
                 await asyncio.sleep(1)
@@ -275,6 +278,23 @@ class Scheduler:
                     nonlocal matches
                     matches = predicate
 
+                if self.household and self.household.enabled:
+                    permit = await self.household.claim(device, stamp, action, relevant)
+                    if permit is None:
+                        outcome = "canceled"
+                    else:
+                        identity, until = permit
+                        outcome = "unknown"
+                        try:
+                            outcome = await self.controller.command(device, action,
+                                guard=lambda: monotonic() < until and guard(), report=report)
+                        finally:
+                            self.household.finish(identity, outcome)
+                    # A shared permit is consumed before sending; another
+                    # computer may already have it even if we got no reply.
+                    for receipt, _, fields in relevant:
+                        results[receipt["id"]] = "verified" if matches and matches(fields) else outcome
+                    break
                 outcome = await self.controller.command(device, action, guard=guard, report=report)
                 for receipt, _, fields in relevant:
                     results[receipt["id"]] = "verified" if matches and matches(fields) else outcome
@@ -285,7 +305,7 @@ class Scheduler:
                     break
                 relevant = remaining
             # Only outcomes that establish no write was sent can be retried.
-            if not retryable_before_dispatch(outcome) or superseded():
+            if (self.household and self.household.enabled) or not retryable_before_dispatch(outcome) or superseded():
                 break
 
         with self.store.transaction():

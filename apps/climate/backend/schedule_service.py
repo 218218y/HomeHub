@@ -2,6 +2,7 @@
 
 from time import time
 from uuid import uuid4
+from local_home.household_schedules import schedule_source
 
 from . import scheduler
 from .errors import Conflict, Invalid, NotFound
@@ -20,7 +21,7 @@ class Schedules:
         if upcoming and upcoming[0] == item.get("skip"):
             upcoming = scheduler.next_run(item, upcoming[0])
         clean = {k: v for k, v in item.items() if k not in PRIVATE}
-        return {"id": id, "source": "local", **clean,
+        return {"id": id, "source": schedule_source(self.store, id), **clean,
                 "next": upcoming[0] if upcoming else None, "next_action": upcoming[1] if upcoming else None,
                 "skipping": bool(item.get("skip"))}
 

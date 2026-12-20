@@ -113,7 +113,7 @@ export function Schedules({ rows, history, devices, selected, select, edit, muta
     <div className="section-heading"><div><h1 data-page-entry>מרכז התזמונים</h1><p>{byDevice.filter(s => s.enabled && s.next).length} פעילים · {byDevice.filter(s => !s.enabled).length} מושהים</p></div>
       {!readOnly && <button className="primary" onClick={() => edit({})} disabled={!devices.length}><Plus size={18} />תזמון חדש</button>}</div>
     {readOnly && <p className="muted">עריכת תזמונים זמינה בממשק המקומי ב־Windows.</p>}
-    <div className="notice"><CalendarClock size={21} /><div><strong>תזמוני EWPE Smart אינם נגישים</strong><p>כאן מוצגים תזמונים מקומיים. בדקו באפליקציית EWPE לפני הוספת תזמון חופף. התזמונים המקומיים פועלים כל עוד המחשב והשירות פעילים.</p></div></div>
+    <div className="notice"><CalendarClock size={21} /><div><strong>תזמוני HomeHub</strong><p>בבית מחובר לסנכרון, תזמונים מסונכרנים בין המחשבים המאושרים. נדרש מחשב מחובר וזמין בזמן הביצוע. בדקו באפליקציית EWPE לפני הוספת תזמון חופף.</p></div></div>
     {failed.length > 0 && <a className="notice alert-notice" href="#schedule-history" onClick={e => {
       e.preventDefault(); document.getElementById('schedule-history')?.scrollIntoView({ block: 'start' });
     }}><strong>{failed.length} ביצועי תזמון אחרונים דורשים בדיקה</strong><span>פתיחת היומן</span></a>}
@@ -135,7 +135,7 @@ export function Schedules({ rows, history, devices, selected, select, edit, muta
         const last = history.find(h => h.schedule === s.id && h.status !== 'sending');
         const paused = !s.enabled || (s.paused_until && s.paused_until > wallInput(new Date()));
         return <article className="schedule-row" key={s.id}>
-          <div className="run-time"><bdi>{s.time?.slice(0, 5) || (s.at && localMoment(s.at).slice(11, 16)) || '—'}</bdi><small>{paused ? 'מושהה' : 'מקומי'}</small></div>
+          <div className="run-time"><bdi>{s.time?.slice(0, 5) || (s.at && localMoment(s.at).slice(11, 16)) || '—'}</bdi><small>{paused ? 'מושהה' : s.source === 'shared' ? 'מסונכרן' : s.source === 'pending' ? 'ממתין לסנכרון' : s.source === 'conflict' ? 'התנגשות עריכה' : 'מקומי'}</small></div>
           <div className="schedule-copy"><strong>{s.name}</strong><p>{actionLabel(s.action)}{s.end && ` עד ${s.end.slice(0, 5)}`} · {names(s.devices)}</p>
             <small>{s.next ? `הבא ${clock(s.next, true)}` : 'אין ביצוע עתידי'}{s.skipping && ' · הביצוע הקרוב ידולג'}
               {last && ` · אחרון ${clock(last.time, true)} · ${status[last.status] ?? last.status}`}</small></div>

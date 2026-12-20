@@ -338,7 +338,7 @@ export function App() {
           preview={startPreview} />}
       </section>}
       {tab === 'schedules' && <section className="screen">
-        <article className="panel"><div className="section-head"><div><h2 data-page-entry>תזמונים</h2><p>שעון ישראל · דורש שרת HomeHub פעיל.</p></div>
+        <article className="panel"><div className="section-head"><div><h2 data-page-entry>תזמונים</h2><p>שעון ישראל · דורש שרת HomeHub פעיל. בבית מסונכרן מספיק מחשב מאושר אחד עם גישה למנורה.</p></div>
           <button className="primary" disabled={editDisabled} onClick={() => setSchedule(null)}>תזמון חדש</button></div>
           <div className="schedule-week">{[6, 0, 1, 2, 3, 4, 5].map(index => <button key={index} aria-pressed={day === index}
             onClick={() => setDay(day === index ? undefined : index)}>{weekdays[index]} · {data?.schedules.filter(item =>
@@ -346,7 +346,8 @@ export function App() {
           <div className="rows">{data?.schedules.filter(item => day === undefined || (item.kind !== 'once' && item.days.includes(day))).map(item =>
             <div className="row" key={item.id}><div><strong>{item.name}</strong><p>{item.kind !== 'once' && item.days.map(index => weekdays[index]).join(' ') + ' · '}
               {item.enabled ? item.next ? clock.format(item.next * 1000) : 'ללא מועד קרוב' : 'מושהה'}
-              {item.profile && ' · ' + (data.profiles.find(p => p.id === item.profile)?.name ?? '')}</p></div>
+              {item.profile && ' · ' + (data.profiles.find(p => p.id === item.profile)?.name ?? '')}
+              {item.source === 'shared' ? ' · מסונכרן' : item.source === 'pending' ? ' · ממתין לסנכרון' : item.source === 'conflict' ? ' · התנגשות עריכה' : ''}</p></div>
               <div className="row-actions"><button disabled={editDisabled} onClick={() => setSchedule(item)}>ערוך</button>
                 <button disabled={editDisabled} onClick={() => setSchedule({ ...item, id: '', name: item.name.slice(0, 69) + ' · עותק' })}>שכפל</button>
                 <button disabled={editDisabled} onClick={() => void mutate('/schedules/' + item.id, 'PATCH',

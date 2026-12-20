@@ -12,7 +12,7 @@ export type Rule = {
   time: string | null; end: string | null; at: string | null; days: number[];
   enabled: boolean; paused_until: string | null;
 };
-export type Schedule = Rule & { id: string; next: number | null; next_action: Action | null; skipping: boolean };
+export type Schedule = Rule & { id: string; next: number | null; next_action: Action | null; skipping: boolean; source?: 'local' | 'shared' | 'pending' | 'conflict' };
 export type Group = { id: string; name: string; actions: Record<string, Action>; revision?: string };
 export type Display = {
   theme: 'system' | 'dark' | 'light'; layout: 'cards' | 'list'; size: 'normal' | 'small' | 'large';
