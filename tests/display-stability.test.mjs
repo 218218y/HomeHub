@@ -154,7 +154,7 @@ test('Saved presentation and home links are available with application scripts h
 
   await t.test('Camera imports a missing preference without replacing a choice made during transfer', { timeout: 15000 }, async t => {
     for (const mode of ['missing', 'choice', 'invalid']) {
-      const chooseLight = mode === 'choice';
+      const chooseDark = mode === 'choice';
       const page = await browser.newPage();
       t.after(() => page.close());
       if (mode === 'invalid') await page.addInitScript(() => {
@@ -171,7 +171,7 @@ test('Saved presentation and home links are available with application scripts h
         await gate.promise;
         await route.fulfill({ contentType: 'text/html', body: `<!doctype html><script>
           addEventListener('message', event => parent.postMessage({ type: 'homehub-camera-preferences', values: {
-            'camera-hub.theme': ${JSON.stringify(chooseLight ? 'dark' : 'light')},
+            'camera-hub.theme': ${JSON.stringify(chooseDark ? 'light' : 'dark')},
             'camera-hub.layout.v1': '{"columns":"3"}',
           } }, event.origin));
         </script>` });
@@ -181,18 +181,18 @@ test('Saved presentation and home links are available with application scripts h
       await Promise.race([requested.promise, new Promise((_, reject) =>
         requestTimeout.addEventListener('abort', () => reject(new Error('Migration was not requested')), { once: true }))]);
       assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.theme')), mode === 'invalid' ? 'invalid' : null);
-      if (chooseLight) {
-        await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
-        await page.waitForFunction(() => localStorage.getItem('camera-hub.theme') === 'light');
+      if (chooseDark) {
+        await page.getByRole('button', { name: 'מעבר למצב כהה' }).click();
+        await page.waitForFunction(() => localStorage.getItem('camera-hub.theme') === 'dark');
       }
       gate.resolve();
       await page.waitForFunction(() => localStorage.getItem('camera-hub.layout.v1') === '{"columns":"3"}');
       assert.deepEqual(await page.evaluate(() => [
         localStorage.getItem('camera-hub.theme'), document.documentElement.dataset.theme,
         document.querySelector('meta[name=theme-color]').content,
-      ]), ['light', chooseLight ? 'light' : 'dark', chooseLight ? '#f5f3ee' : '#111417']);
+      ]), ['dark', chooseDark ? 'dark' : 'light', chooseDark ? '#111417' : '#f5f3ee']);
       await page.reload();
-      assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
       await page.close();
     }
   });
@@ -268,6 +268,7 @@ test('Saved presentation and home links are available with application scripts h
       pages.set(id, page);
       await page.evaluate(() => window.homeHubPresentation.set('dark'));
     }
+    await home.getByRole('button', { name: 'מעבר למצב כהה' }).click();
     await home.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
     for (const page of pages.values()) await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
     for (const [id, page] of pages) {
@@ -326,8 +327,9 @@ test('Saved presentation and home links are available with application scripts h
     await page.goto(components.hub.origin);
     assert.equal(await page.locator('#home-apps a').count(), 6);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    await page.getByRole('button', { name: 'מעבר למצב כהה' }).click();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     await page.getByRole('link', { name: 'ניהול מערכת' }).click();
     await page.getByRole('heading', { name: 'רכיבים' }).waitFor();
     await page.goBack();

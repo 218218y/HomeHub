@@ -2,13 +2,15 @@
 
 ## Theme authority
 
+Every application opens light in a browser or origin where nothing was chosen yet (a new device, the cloud site, the remote gateway). A choice on Home applies to every application; a choice inside one application applies to it until the next choice on Home.
+
 | Page | Startup | While the page is open |
 | --- | --- | --- |
-| Home, management, Lighting, Switcher, AirCare | Valid preference in that application's browser storage, then dark. | An explicit user choice updates the controls, document and theme color. Changes from another tab apply within the same origin. |
-| Camera and recordings | Camera's own valid preference, then the light/dark fragment from Home, then dark. The fragment is removed after reading. | The old Home-origin preference is validated and saved for the next visit. An existing valid preference or an explicit choice on the current page wins. A late import keeps the color already shown. |
-| Climate | Last accepted service theme from the browser cache, then system preference. | The service is authoritative. A pending selection applies immediately to the current page. The cache changes only on accepted data, and a rejected write restores the confirmed theme. |
+| Home, management, Lighting, Switcher, AirCare | Valid preference in that application's browser storage, then light. | An explicit user choice updates the controls, document and theme color. Changes from another tab apply within the same origin. |
+| Camera and recordings | Camera's own valid preference, then the light/dark fragment from Home, then light. The fragment is removed after reading. | The old Home-origin preference is validated and saved for the next visit. An existing valid preference or an explicit choice on the current page wins. A late import keeps the color already shown. |
+| Climate | A light or dark theme stored by the service (cached in the browser), then light. The service's stored "system" is the historical default and is not treated as a choice. | The service is authoritative. A pending selection applies immediately to the current page. The cache changes only on accepted data, and a rejected write restores the confirmed theme. |
 | Dreame | Local language and direction, with the light palette. | Language changes apply to the document and are saved when storage is available. |
-| LAN portal | System palette. | The portal follows the OS. Its application list is populated after authentication. |
+| LAN portal | Light, unless a palette was chosen in the portal. | Its application list is populated after authentication. |
 
 In a fresh Camera profile opened directly, an old Home-origin preference can become available after first paint. The current document keeps its starting theme. A normal navigation or reload uses the imported preference. Navigation from a hydrated Home page carries only the two supported palette values.
 

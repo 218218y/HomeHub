@@ -60,9 +60,10 @@ async function consumerCounts(names) {
     assert.equal(await page.locator('.home-title, .sitebar').count(), 0);
     assert.ok((await page.locator('.app-camera').boundingBox()).y < 40);
     assert.equal(await page.locator('.app-vacuum').getAttribute('href'), '/apps/dreame');
-    await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
-    await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    await page.getByRole('button', { name: 'מעבר למצב כהה' }).click();
+    await page.reload();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
       await page.waitForFunction(() => document.querySelector('.app-camera .home-status').textContent.length > 0);
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-home.png') });

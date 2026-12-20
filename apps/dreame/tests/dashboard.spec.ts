@@ -36,6 +36,20 @@ test('compact drive fit increases the map scale without clipping or changing wor
   }
 });
 
+test.describe('a browser without a saved mode', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  for (const saved of [null, 'unknown']) {
+    test('opens the real vacuum, not the demonstration (' + (saved ?? 'nothing saved') + ')', async ({ page }) => {
+      if (saved) await page.addInitScript(value => localStorage.setItem('dreame.mode', value), saved);
+      await page.goto('/');
+      await expect(page.getByRole('heading', { name: 'מפת הבית' })).toBeVisible();
+      await expect(page.locator('.map-label')).toBeVisible();
+      await expect(page.locator('.map-label')).not.toHaveText('מצב הדגמה');
+      expect(await page.evaluate(() => localStorage.getItem('dreame.mode'))).toBe(saved);
+    });
+  }
+});
+
 test('Hebrew demo switches routes without changing water, and drives the cleaning controls', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');

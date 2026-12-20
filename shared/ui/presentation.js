@@ -11,7 +11,8 @@
     climate: 'climate.display-theme', dreame: 'dreame.theme',
   }[app];
   if (!key) return;
-  const fallback = dreame ? 'light' : climate || app === 'portal' ? 'system' : 'dark';
+  // Every application opens light until the person chooses otherwise (globally on Home or per app).
+  const fallback = 'light';
   const normalize = value => value === 'light' || value === 'dark' || value === 'system' && (climate || app === 'portal') ? value : fallback;
   const valid = value => value === 'light' || value === 'dark' || value === 'system' && (climate || app === 'portal');
   const media = matchMedia('(prefers-color-scheme: dark)');
@@ -124,8 +125,10 @@
     },
     cache(value) {
       // Climate's existing server preference is a migration/default source only;
-      // a delayed overview must never replace a browser's explicit choice.
-      if (!climate || !valid(value)) return;
+      // a delayed overview must never replace a browser's explicit choice. Its
+      // stored 'system' is the historical default, saved along with unrelated
+      // display changes, so it is not a choice and leaves the light default.
+      if (!climate || !valid(value) || value === 'system') return;
       const current = readGlobal();
       if (current?.revision !== globalChoice?.revision) restore();
       if (globalChoice || localChoice || explicitChoice) return;
