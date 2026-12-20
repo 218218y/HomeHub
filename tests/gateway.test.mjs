@@ -689,16 +689,21 @@ test('Cloud framing is opt-in, bound to one sibling origin and does not authoriz
 
 
 // Runs the exact cloud-web/site.js with a fake DOM, fake timers, fake fetch and fake permissions.
-async function loadCloudSite({ origin = 'https://homehub.example.test', search = '', stored = {}, permissions = {}, gateways = {
+// `queued` preloads probe replies per path ('ok', an HTTP status, or a reply function) for a page
+// that connects by itself while it loads.
+async function loadCloudSite({ origin = 'https://homehub.example.test', search = '', stored = {}, permissions = {}, blocked = false, queued = {},
+  userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', preferredOrder, localHome = 'http://127.0.0.1:38732/', gateways = {
   local: 'https://lan.example.test:38739', remote: 'https://remote.example.test:38739' } } = {}) {
   const code = await fs.readFile(new URL('../cloud-web/site.js', import.meta.url), 'utf8');
   const timers = new Map();
   let nextTimer = 0;
   const calls = [];
   const replies = { local: [], remote: [] };
+  const phases = [];
   const element = (id, hidden = false) => ({
-    id, hidden, disabled: id === 'connect', textContent: '', attributes: {}, listeners: {}, children: [],
-    setAttribute(name, value) { this.attributes[name] = String(value); }, removeAttribute(name) { delete this.attributes[name]; },
+    id, hidden, disabled: id === 'connect', textContent: '', attributes: {}, listeners: {}, children: [], dataset: {},
+    setAttribute(name, value) { this.attributes[name] = String(value); if (name === 'data-phase') phases.push(String(value)); },
+    removeAttribute(name) { delete this.attributes[name]; },
     getAttribute(name) { return this.attributes[name] ?? null; }, addEventListener(name, fn) { this.listeners[name] = fn; },
     focus() { env.document.activeElement = this; }, contains: () => false,
     replaceChildren(...items) { this.children = items; }, append(...items) { this.children.push(...items); },
@@ -710,14 +715,19 @@ async function loadCloudSite({ origin = 'https://homehub.example.test', search =
     replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
     focus() { this.focused = true; },
   });
-  const elements = Object.fromEntries(['connect', 'connection-header', 'direct', 'welcome', 'status', 'diagnostics', 'diagnostic-list', 'path-badge',
-    'path-label', 'path-menu', 'menu-switch', 'menu-reconnect', 'menu-direct', 'via-auto', 'via-local', 'via-remote', 'lost-banner', 'lost-text',
-    'lost-reconnect', 'lost-switch'].map(id => [id, element(id, ['direct', 'diagnostics', 'path-badge', 'path-menu', 'lost-banner'].includes(id))]));
+  const ids = ['homehub-shell', 'connect', 'connection-header', 'direct', 'welcome', 'status', 'starting-text', 'starting-cancel', 'diagnostics',
+    'diagnostic-list', 'local-home', 'local-home-link', 'try-other', 'path-badge', 'path-label', 'path-note', 'path-menu', 'menu-switch',
+    'menu-reconnect', 'menu-direct', 'via-auto', 'via-remote-first', 'via-local-first', 'via-local', 'via-remote', 'via-note', 'lost-banner',
+    'lost-text', 'lost-reconnect', 'lost-switch'];
+  const initiallyHidden = ['direct', 'diagnostics', 'local-home', 'try-other', 'path-badge', 'path-note', 'path-menu', 'via-note', 'lost-banner'];
+  const elements = Object.fromEntries(ids.map(id => [id, element(id, initiallyHidden.includes(id))]));
+  elements['homehub-shell'].attributes['data-phase'] = 'starting';
   elements.gateway = frameFrom();
   const storage = new Map(Object.entries(stored));
+  const refuse = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); };
   const window = { listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
   const env = {
-    elements, calls, replies, storage, window, timers,
+    elements, calls, replies, storage, window, timers, phases,
     document: { activeElement: null, visibilityState: 'visible', listeners: {}, querySelector: selector => elements[selector.slice(1)],
       createElement: tag => element(tag), addEventListener(name, fn) { this.listeners[name] = fn; } },
     /** Run the pending timers of one delay, as if that much time passed. */
@@ -726,18 +736,37 @@ async function loadCloudSite({ origin = 'https://homehub.example.test', search =
       await env.settle();
     },
     delays: () => [...timers.values()].map(timer => timer.delay).sort((a, b) => a - b),
-    async settle() { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); },
+    async settle() { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); },
     ready(path, data = { type: 'homehub:gateway-ready', version: 1, path }) {
       window.listeners.message({ origin: gateways[path], source: elements.gateway.contentWindow, data });
+    },
+    phase: () => elements['homehub-shell'].getAttribute('data-phase'),
+    memory: () => JSON.parse(storage.get('homehub.paths') ?? 'null'),
+    probes: () => calls.map(call => Object.keys(gateways).find(key => call.url === gateways[key] + '/homehub-probe')),
+    /** A probe reply that waits for the test, and rejects like fetch when its request is aborted. */
+    pending() {
+      const control = {};
+      control.reply = options => new Promise((resolve, reject) => {
+        control.resolve = resolve;
+        control.reject = reject;
+        options.signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+      });
+      return control;
     },
   };
   const answer = path => ({ status: 200, ok: true, json: async () => ({ homehub: 1, path }) });
   env.answer = answer;
-  runInNewContext(code.replace("import { cloudOrigin, gateways } from './site-config.js';", ''), {
-    cloudOrigin: 'https://homehub.example.test', gateways: Object.freeze(gateways), location: { origin, search },
+  for (const [path, list] of Object.entries(queued)) {
+    for (const item of list) replies[path].push(typeof item === 'function' ? item : item === 'ok' ? async () => answer(path)
+      : async () => ({ status: item, ok: false, json: async () => ({}) }));
+  }
+  runInNewContext(code.replace("import { cloudOrigin, gateways, preferredOrder, localHome } from './site-config.js';", ''), {
+    cloudOrigin: 'https://homehub.example.test', gateways: Object.freeze(gateways), localHome,
+    preferredOrder: Object.freeze(preferredOrder ?? ['local', 'remote'].filter(path => gateways[path])), location: { origin, search },
     document: env.document, window, URLSearchParams, AbortController,
-    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
-    navigator: { permissions: { query: async ({ name }) => {
+    localStorage: blocked ? { getItem: refuse, setItem: refuse, removeItem: refuse }
+      : { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) },
+    navigator: { userAgent, permissions: { query: async ({ name }) => {
       if (!(name in permissions)) throw new TypeError('unknown permission');
       return { state: permissions[name] };
     } } },
@@ -754,12 +783,14 @@ async function loadCloudSite({ origin = 'https://homehub.example.test', search =
   return env;
 }
 
-test('Cloud site probes the local gateway first, then the remote one, and frames only the gateway that answered', async () => {
+test('Cloud site probes both gateways together in the site order and frames only the gateway that answered', async () => {
   const site = await loadCloudSite();
   const { elements, calls, replies } = site;
   const local = 'https://lan.example.test:38739', remote = 'https://remote.example.test:38739';
+  assert.deepEqual(site.phases, ['landing'], 'a first visit shows the welcome as soon as the script runs');
   assert.equal(elements.connect.disabled, false);
   assert.equal(elements.direct.href, local + '/');
+  assert.equal(elements['via-auto'].textContent, 'אוטומטי (מקומי קודם)');
   assert.equal(calls.length, 0, 'nothing is requested before a click on a first visit');
   replies.remote.push(async () => site.answer('remote'));
   elements.connect.click();
@@ -778,6 +809,7 @@ test('Cloud site probes the local gateway first, then the remote one, and frames
   site.ready('remote', { type: 'homehub:gateway-ready', version: 2, path: 'remote' });
   assert.equal(elements.welcome.hidden, false);
   site.ready('remote');
+  assert.equal(site.phase(), 'connected');
   assert.equal(elements.welcome.hidden, true);
   assert.equal(elements['connection-header'].hidden, true);
   assert.equal(frame.hidden, false);
@@ -785,6 +817,12 @@ test('Cloud site probes the local gateway first, then the remote one, and frames
   assert.equal(elements['path-label'].textContent, 'מרחוק');
   assert.equal(elements['path-badge'].getAttribute('data-path'), 'remote');
   assert.equal(site.storage.get('homehub.connectedOnce'), 'remote');
+  // Each path's last result is kept for this browser; only a path that connected has okAt.
+  const memory = site.memory();
+  assert.equal(memory.local.result, 'network');
+  assert.equal(memory.local.okAt, undefined);
+  assert.equal(memory.remote.result, 'ok');
+  assert.equal(typeof memory.remote.okAt, 'number');
   assert.equal(elements['menu-direct'].href, remote + '/');
   assert.equal(elements['menu-switch'].hidden, false);
   assert.equal(elements['menu-switch'].textContent, 'מעבר לחיבור המקומי');
@@ -802,34 +840,88 @@ test('Cloud site probes the local gateway first, then the remote one, and frames
   replies.remote.push(async () => site.answer('remote'));
   await site.fire(30000);
   assert.equal(elements['lost-banner'].hidden, true);
-  // An explicit switch opens a fresh frame on the other path.
+  // An explicit switch opens a fresh frame on the other path and becomes this device's choice,
+  // as "that path first", so the other one remains a fallback on later visits.
   replies.local.push(async () => site.answer('local'));
   elements['path-badge'].click();
   assert.equal(elements['path-menu'].hidden, false);
   elements['menu-switch'].click();
   await site.settle();
+  assert.equal(site.storage.get('homehub.via'), 'local-first');
+  assert.equal(elements['via-local-first'].getAttribute('aria-checked'), 'true');
+  assert.equal(elements['path-note'].hidden, false);
+  assert.equal(elements['path-note'].textContent, 'נשמר למכשיר זה: מקומי קודם');
   assert.notEqual(elements.gateway, frame);
   assert.equal(elements.gateway.src, local + '/');
   assert.equal(elements['path-menu'].hidden, true);
+  assert.deepEqual(site.probes().slice(-1), ['local'], 'a switch connects to the chosen path only');
   site.ready('local');
   assert.equal(elements['path-label'].textContent, 'מקומי');
   assert.equal(site.storage.get('homehub.connectedOnce'), 'local');
+  await site.fire(4000);
+  assert.equal(elements['path-note'].hidden, true);
+});
+
+test('Cloud site prefers the configured order and waits only briefly for the preferred path', async () => {
+  const local = 'https://lan.example.test:38739', remote = 'https://remote.example.test:38739';
+  const remoteFirst = { preferredOrder: ['remote', 'local'] };
+  // The preferred path answers after the other one, within the grace period: it is used.
+  let site = await loadCloudSite(remoteFirst);
+  assert.equal(site.elements['via-auto'].textContent, 'אוטומטי (מרחוק קודם)');
+  assert.equal(site.elements.direct.href, remote + '/');
+  const slow = site.pending();
+  site.replies.remote.push(slow.reply);
+  site.replies.local.push(async () => site.answer('local'));
+  site.elements.connect.click();
+  await site.settle();
+  assert.deepEqual(site.probes(), ['remote', 'local'], 'both probes go out together, the preferred first');
+  assert.equal(site.elements.gateway.src, undefined, 'the other path waits for the preferred one');
+  assert.deepEqual(site.delays(), [1500, 6000]);
+  slow.resolve(site.answer('remote'));
+  await site.settle();
+  assert.equal(site.elements.gateway.src, remote + '/');
+  assert.deepEqual(site.delays(), [25000], 'the grace period ends with the choice');
+  // The preferred path is silent for the grace period: the other path is used, and the
+  // cancelled probe leaves no result behind.
+  site = await loadCloudSite(remoteFirst);
+  const silent = site.pending();
+  site.replies.remote.push(silent.reply);
+  site.replies.local.push(async () => site.answer('local'));
+  site.elements.connect.click();
+  await site.settle();
+  await site.fire(1500);
+  assert.equal(site.elements.gateway.src, local + '/');
+  assert.equal(site.memory().remote, undefined);
+  assert.equal(site.memory().local.result, 'ok');
+  // The preferred path fails: the other one is used at once, without waiting.
+  site = await loadCloudSite(remoteFirst);
+  site.replies.local.push(async () => site.answer('local'));
+  site.elements.connect.click();
+  await site.settle();
+  assert.equal(site.elements.gateway.src, local + '/');
+  assert.ok(!site.delays().includes(1500));
+  // A choice saved on this device comes before the site's order.
+  site = await loadCloudSite({ ...remoteFirst, stored: { 'homehub.via': 'local-first' } });
+  assert.equal(site.elements['via-local-first'].getAttribute('aria-checked'), 'true');
+  site.elements.connect.click();
+  await site.settle();
+  assert.deepEqual(site.probes(), ['local', 'remote']);
 });
 
 test('Cloud site explains each failed path, waits for a permission prompt and falls back only on the first connection', async () => {
   const site = await loadCloudSite({ permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' } });
   const { elements, replies } = site;
   const local = 'https://lan.example.test:38739', remote = 'https://remote.example.test:38739';
-  let release;
-  replies.local.push(() => new Promise((_resolve, reject) => { release = reject; }));
+  const prompt = site.pending();
+  replies.local.push(prompt.reply);
+  replies.remote.push(async () => ({ status: 403, ok: false, json: async () => ({}) }));
   elements.connect.click();
   await site.settle();
   // A pending permission prompt is not cut short by the normal 1.5 second probe limit.
   assert.ok(site.delays().includes(60000));
   assert.ok(!site.delays().includes(1500));
   assert.match(elements.status.textContent, /אשרו/);
-  release(new TypeError('Failed to fetch'));
-  replies.remote.push(async () => ({ status: 403, ok: false, json: async () => ({}) }));
+  prompt.reject(new TypeError('Failed to fetch'));
   await site.settle();
   assert.equal(elements.gateway.src, undefined);
   assert.equal(elements.diagnostics.hidden, false);
@@ -838,10 +930,16 @@ test('Cloud site explains each failed path, waits for a permission prompt and fa
   assert.match(advice[0], /^החיבור המקומי: .*HomeHub/);
   assert.match(advice[1], /^החיבור מרחוק: .*המורשים/);
   assert.deepEqual(elements['diagnostic-list'].children.map(item => item.children[0].href), [local + '/', remote + '/']);
+  assert.equal(elements['try-other'].hidden, true, 'both paths were tried');
+  // On Windows the failure screen also offers this computer's own HomeHub, as a plain link.
+  assert.equal(elements['local-home'].hidden, false);
+  assert.equal(elements['local-home-link'].href, 'http://127.0.0.1:38732/');
   assert.equal(elements.connect.textContent, 'התחברות לבית');
-  // The first connection of a visit continues to the remote path when the local frame never becomes ready.
+  assert.equal(site.memory().remote.result, 'refused');
+  // The first connection of a visit continues to the other path when the chosen frame never
+  // becomes ready. A permission question on screen is awaited even after the other path answered.
   replies.local.push(async () => site.answer('local'));
-  replies.remote.push(async () => site.answer('remote'));
+  replies.remote.push(async () => site.answer('remote'), async () => site.answer('remote'));
   elements.connect.click();
   await site.settle();
   assert.equal(elements.diagnostics.hidden, true);
@@ -861,45 +959,120 @@ test('Cloud site explains each failed path, waits for a permission prompt and fa
   await site.fire(25000);
   assert.equal(elements.gateway.src, undefined);
   assert.match(elements['diagnostic-list'].children[0].textContent, /לא נטען בזמן/);
+  assert.equal(site.memory().remote.result, 'notReady');
   // Cancelling a pending attempt removes its frame and its late answer.
-  let late;
-  replies.local.push(() => new Promise(resolve => { late = resolve; }));
+  const late = site.pending();
+  replies.local.push(late.reply);
   elements.connect.click();
   await site.settle();
   elements.connect.click();
-  late(site.answer('local'));
+  late.resolve(site.answer('local'));
   await site.settle();
   assert.equal(elements.gateway.src, undefined);
   assert.match(elements.status.textContent, /בוטל/);
 });
 
-test('Cloud site connects by itself only when it connected before and no permission prompt is pending, and honors a fixed path', async () => {
-  const remote = 'https://remote.example.test:38739';
-  const prompt = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'remote' }, permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' } });
-  assert.equal(prompt.calls.length, 0);
+test('Cloud site connects by itself along every path that needs no prompt and remembers refusals for a day', async () => {
+  const local = 'https://lan.example.test:38739', remote = 'https://remote.example.test:38739';
+  const hour = 3600000;
+  // A tablet: the local name does not exist there, so its permission stays 'prompt'. The remote
+  // path that connected before is used without a click, and the welcome is never shown.
+  const tablet = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'remote' }, queued: { remote: ['ok'] },
+    permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' } });
+  assert.deepEqual(tablet.probes(), ['remote']);
+  assert.deepEqual(tablet.phases, ['connecting']);
+  assert.equal(tablet.elements.gateway.src, remote + '/');
+  assert.equal(tablet.elements['starting-text'].textContent, 'פותח את החיבור מרחוק…');
+  tablet.ready('remote');
+  assert.deepEqual(tablet.phases, ['connecting', 'connected']);
+  // Without these permission names, a path that never connected and could not be reached is skipped.
+  const remembered = await loadCloudSite({ queued: { remote: ['ok'] }, stored: { 'homehub.paths': JSON.stringify({
+    local: { result: 'network', at: Date.now() - hour }, remote: { result: 'ok', at: Date.now() - hour, okAt: Date.now() - hour } }) } });
+  assert.deepEqual(remembered.probes(), ['remote']);
+  // The home computer is refused by its own remote gateway; for a day only the local path is tried.
+  const home = { preferredOrder: ['remote', 'local'], queued: { remote: [403], local: ['ok'] } };
+  const refused = at => ({ 'homehub.connectedOnce': 'local', 'homehub.paths': JSON.stringify({ remote: { result: 'refused', at } }) });
+  const today = await loadCloudSite({ ...home, stored: refused(Date.now() - hour) });
+  assert.deepEqual(today.probes(), ['local']);
+  assert.equal(today.elements.gateway.src, local + '/');
+  const tomorrow = await loadCloudSite({ ...home, stored: refused(Date.now() - 25 * hour) });
+  assert.deepEqual(tomorrow.probes(), ['remote', 'local']);
+  assert.equal(tomorrow.elements.gateway.src, local + '/', 'a refusal does not wait for the grace period');
+  assert.ok(tomorrow.memory().remote.at > Date.now() - hour, 'the refusal is remembered again');
+  // A blocked path is still tried, so a failed connection explains it.
+  const denied = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'local' }, permissions: { 'loopback-network': 'denied', 'local-network': 'granted' } });
+  assert.deepEqual(denied.probes(), ['local', 'remote']);
+  assert.deepEqual(denied.phases, ['connecting', 'landing']);
+  assert.match(denied.elements.status.textContent, /החיבור האוטומטי לא הצליח/);
+  assert.match(denied.elements['diagnostic-list'].children[0].textContent, /חוסם גישה לרשת המקומית/);
+  // Nothing left to try without a prompt: the welcome waits for a click.
+  const prompts = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'local' }, permissions: { 'loopback-network': 'prompt', 'local-network': 'prompt' } });
+  assert.equal(prompts.calls.length, 0);
+  assert.deepEqual(prompts.phases, ['landing']);
   const granted = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'remote' }, permissions: { 'loopback-network': 'granted', 'local-network': 'granted' } });
-  assert.equal(granted.calls.length, 2);
+  assert.deepEqual(granted.probes(), ['local', 'remote']);
   const unsupported = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'local' } });
-  assert.equal(unsupported.calls[0]?.url, 'https://lan.example.test:38739/homehub-probe', 'a browser without these permissions never prompts');
-  // A fixed path skips the other one, for this visit (?via) or as the saved choice.
+  assert.equal(unsupported.calls[0]?.url, local + '/homehub-probe', 'a browser without these permissions never prompts');
+  // The opening screen can be cancelled; the welcome then waits for a click.
+  const pending = await loadCloudSite({ stored: { 'homehub.connectedOnce': 'local' }, queued: { local: [options => new Promise((_resolve, reject) =>
+    options.signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError'))))] } });
+  assert.equal(pending.phase(), 'connecting');
+  pending.elements['starting-cancel'].click();
+  await pending.settle();
+  assert.equal(pending.phase(), 'landing');
+  assert.match(pending.elements.status.textContent, /בוטל/);
+  assert.equal(pending.elements.diagnostics.hidden, true);
+});
+
+test('Cloud site honors a fixed path, keeps choices for the visit without storage and offers the other path once', async () => {
+  const local = 'https://lan.example.test:38739', remote = 'https://remote.example.test:38739';
   const fixed = await loadCloudSite({ stored: { 'homehub.via': 'remote' } });
   assert.equal(fixed.elements.direct.href, remote + '/');
   assert.equal(fixed.elements['via-remote'].getAttribute('aria-checked'), 'true');
   fixed.elements.connect.click();
   await fixed.settle();
-  assert.deepEqual(fixed.calls.map(call => call.url), [remote + '/homehub-probe']);
-  const visit = await loadCloudSite({ search: '?via=remote' });
+  assert.deepEqual(fixed.probes(), ['remote']);
+  // "Always" means no fallback; the failure screen offers the other path for this attempt only.
+  assert.equal(fixed.elements['try-other'].hidden, false);
+  assert.equal(fixed.elements['try-other'].textContent, 'ניסיון חד־פעמי דרך החיבור המקומי');
+  fixed.replies.local.push(async () => fixed.answer('local'));
+  fixed.elements['try-other'].click();
+  await fixed.settle();
+  assert.equal(fixed.elements.gateway.src, local + '/');
+  assert.equal(fixed.storage.get('homehub.via'), 'remote');
+  const visit = await loadCloudSite({ search: '?via=remote-first' });
+  assert.equal(visit.elements['via-remote-first'].getAttribute('aria-checked'), 'true');
   visit.elements.connect.click();
   await visit.settle();
-  assert.deepEqual(visit.calls.map(call => call.url), [remote + '/homehub-probe']);
-  assert.equal(visit.storage.get('homehub.via'), undefined);
+  assert.deepEqual(visit.probes(), ['remote', 'local']);
+  assert.equal(visit.storage.get('homehub.via'), undefined, '?via applies to this visit only');
   visit.elements['via-local'].click();
   assert.equal(visit.storage.get('homehub.via'), 'local');
   assert.equal(visit.elements['via-local'].getAttribute('aria-checked'), 'true');
+  assert.equal(visit.elements['path-note'].textContent, 'נשמר למכשיר זה');
+  assert.equal(visit.elements['via-note'].hidden, true);
+  // Blocked storage (private browsing): a choice lasts for this visit, and the menu says so.
+  const unsaved = await loadCloudSite({ blocked: true });
+  assert.deepEqual(unsaved.phases, ['landing']);
+  assert.equal(unsaved.elements['via-note'].hidden, false);
+  unsaved.elements['via-remote'].click();
+  assert.equal(unsaved.elements['via-remote'].getAttribute('aria-checked'), 'true');
+  assert.equal(unsaved.elements['path-note'].textContent, 'הבחירה תחול עד סגירת הדף');
+  assert.equal(unsaved.elements.direct.href, remote + '/');
+  unsaved.elements.connect.click();
+  await unsaved.settle();
+  assert.deepEqual(unsaved.probes(), ['remote']);
+  // A phone or tablet is not offered this computer's local HomeHub.
+  const phone = await loadCloudSite({ userAgent: 'Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' });
+  phone.elements.connect.click();
+  await phone.settle();
+  assert.equal(phone.elements.diagnostics.hidden, false);
+  assert.equal(phone.elements['local-home'].hidden, true);
   const single = await loadCloudSite({ gateways: { local: 'https://lan.example.test:38739' } });
-  assert.equal(single.elements['via-remote'].hidden, true);
+  for (const via of ['via-remote', 'via-remote-first', 'via-local-first']) assert.equal(single.elements[via].hidden, true);
   const foreign = await loadCloudSite({ origin: 'https://other.example.test' });
   assert.equal(foreign.elements.connect.disabled, true);
+  assert.deepEqual(foreign.phases, ['landing']);
   foreign.elements.connect.click();
   assert.equal(foreign.calls.length, 0);
 });
@@ -1099,7 +1272,41 @@ test('Default cloud site configuration is present in source and matches the depl
   const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
   const config = await readCloudConfig(new URL('../config/cloud-web.example.json', import.meta.url));
   assert.deepEqual(config, { cloudOrigin:'https://home.bargig-furniture.com', gateways: {
-    local:'https://home-lan.bargig-furniture.com:38739', remote:'https://home-remote.bargig-furniture.com:38739' } });
+    local:'https://home-lan.bargig-furniture.com:38739', remote:'https://home-remote.bargig-furniture.com:38739' },
+    preferredOrder: ['remote', 'local'], localHome: 'http://127.0.0.1:38732/' });
+});
+
+test('Cloud build validates the preferred path order and the local Hub address and publishes them to the site', async t => {
+  const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
+  const folder = await testWorkspace(t, 'cloud-order');
+  const config = join(folder, 'config.json');
+  const gateways = { local: 'https://home-lan.example.test:38739', remote: 'https://home-remote.example.test:38739' };
+  const read = async value => { await fs.writeFile(config, JSON.stringify(value)); return readCloudConfig(config); };
+  const base = { cloudOrigin: 'https://home.example.test', gateways };
+  // Without the field the earlier order stays: local first.
+  assert.deepEqual((await read(base)).preferredOrder, ['local', 'remote']);
+  assert.deepEqual((await read({ ...base, preferredOrder: ['remote', 'local'] })).preferredOrder, ['remote', 'local']);
+  assert.deepEqual((await read({ ...base, preferredOrder: ['remote'] })).preferredOrder, ['remote', 'local'], 'an unlisted path comes last');
+  assert.deepEqual((await read({ cloudOrigin: base.cloudOrigin, gatewayOrigin: gateways.local, localHome: 'http://localhost:39732/' })),
+    { cloudOrigin: base.cloudOrigin, gateways: { local: gateways.local }, preferredOrder: ['local'], localHome: 'http://localhost:39732/' });
+  for (const preferredOrder of [[], ['remote', 'remote'], ['local', 'tailnet'], 'remote', [1], null]) {
+    await assert.rejects(read({ ...base, preferredOrder }), /preferredOrder/);
+  }
+  await assert.rejects(read({ cloudOrigin: base.cloudOrigin, gateways: { local: gateways.local }, preferredOrder: ['remote', 'local'] }), /preferredOrder/);
+  for (const localHome of ['https://127.0.0.1:38732/', 'http://192.168.1.20:38732/', 'http://127.0.0.1/', 'http://127.0.0.1:38732/home',
+    'http://127.0.0.1:38732', 'http://user@127.0.0.1:38732/', 'http://127.0.0.1:38732/?x=1', 38732]) {
+    await assert.rejects(read({ ...base, localHome }), /localHome/);
+  }
+  await assert.rejects(read({ ...base, extra: true }), /Invalid cloud web configuration/);
+  await assert.rejects(read({ ...base, gatewayOrigin: gateways.local }), /Invalid cloud web configuration/);
+  await fs.writeFile(config, JSON.stringify({ ...base, preferredOrder: ['remote', 'local'] }));
+  const output = await buildCloudWeb(config, folder);
+  const published = await fs.readFile(join(output, 'site-config.js'), 'utf8');
+  assert.match(published, /export const preferredOrder = Object\.freeze\(\["remote","local"\]\);/);
+  assert.match(published, /export const localHome = "http:\/\/127\.0\.0\.1:38732\/";/);
+  // The local Hub is reached by a plain link: it is neither probed nor framed by the site.
+  const headers = await fs.readFile(join(output, '_headers'), 'utf8');
+  assert.doesNotMatch(headers, /127\.0\.0\.1|localhost/);
 });
 
 
@@ -1489,10 +1696,12 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
   const { verifyCloudArtifact } = await import('../scripts/cloud-web-artifact.mjs');
   const folder = await testWorkspace(t, 'cloud-artifact');
   const config = join(folder, 'config.json');
-  const origins = {cloudOrigin:'https://home.example.test',gateways:{local:'https://home-lan.example.test:38739',remote:'https://home-remote.example.test:38739'}};
-  await fs.writeFile(config, JSON.stringify(origins));
+  await fs.writeFile(config, JSON.stringify({cloudOrigin:'https://home.example.test',gateways:{local:'https://home-lan.example.test:38739',remote:'https://home-remote.example.test:38739'}}));
+  const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
+  const origins = await readCloudConfig(config);
   const output = await buildCloudWeb(config, folder);
   const receipt = await verifyCloudArtifact(output, origins);
+  await assert.rejects(verifyCloudArtifact(output, {...origins,preferredOrder:['remote','local']}), /configuration mismatch/);
   await assert.rejects(verifyCloudArtifact(output, {...origins,gateways:{local:origins.gateways.local}}), /configuration mismatch/);
   assert.equal(Object.keys(receipt).length, 9);
   const edits = [

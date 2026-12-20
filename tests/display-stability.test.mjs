@@ -958,7 +958,8 @@ test('Cloud shell full-screen layout is isolated from independently inserted fra
   const html = await readFile(new URL('../cloud-web/index.html', import.meta.url), 'utf8');
   const css = await readFile(new URL('../cloud-web/site.css', import.meta.url), 'utf8');
   for (const viewport of [{width:1200,height:800}, {width:390,height:844}, {width:360,height:740}, {width:1920,height:1080}]) {
-    const page = await browser.newPage({ viewport });
+    // A dark system preference does not change the shell: it is light, like every application by default.
+    const page = await browser.newPage({ viewport, colorScheme: 'dark' });
     try {
       // Test the actual static shell without any external network requests or
       // real provider code. The separate gateway readiness test covers JS.
@@ -979,8 +980,18 @@ test('Cloud shell full-screen layout is isolated from independently inserted fra
       const toolbar = await dimensions('#fixture-external-toolbar');
       assert.ok(toolbar.width < 100 && toolbar.height < 150, 'External frame must keep its own dimensions');
       assert.equal(toolbar.position, 'absolute');
+      assert.equal(await page.locator('#homehub-shell').evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(245, 243, 238)');
+      // Until site.js decides, only the opening screen shows. If it never runs, the welcome
+      // appears after 4 seconds, through a CSS animation (the CSP allows no inline script).
+      const shown = id => page.locator(id).evaluate(e => e.checkVisibility({ visibilityProperty: true }));
+      assert.deepEqual([await shown('#starting'), await shown('#welcome'), await shown('#connect')], [true, false, false]);
+      await page.evaluate(() => { for (const animation of document.getAnimations()) animation.currentTime = 3900; });
+      assert.deepEqual([await shown('#starting'), await shown('#welcome')], [true, false]);
+      await page.evaluate(() => { for (const animation of document.getAnimations()) animation.currentTime = 4000; });
+      assert.deepEqual([await shown('#starting'), await shown('#welcome'), await shown('#connect')], [false, true, true]);
       assert.equal(await page.locator('#gateway').isHidden(), true);
       await page.evaluate(() => {
+        document.querySelector('#homehub-shell').dataset.phase = 'connected';
         document.querySelector('#gateway').hidden = false;
         document.querySelector('#connection-header').hidden = true;
         document.querySelector('#welcome').hidden = true;
@@ -1087,4 +1098,120 @@ test('The built Cloud shell discards stale frame messages and opens only the cur
   assert.match(await iframe.getAttribute('allow'), /microphone https:\/\/home-lan\.example\.test:38739/);
   assert.doesNotMatch(await iframe.getAttribute('sandbox'), /allow-top-navigation/);
   assert.equal(await page.locator('input').count(), 0);
+});
+
+test('Cloud shell without scripts shows the welcome and its explanation at once', { timeout: 30000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const cloudOrigin = 'https://home.example.test';
+  const files = { '/': ['index.html', 'text/html'], '/site.css': ['site.css', 'text/css'] };
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.route(cloudOrigin + '/**', async route => {
+    const [name, contentType] = files[new URL(route.request().url()).pathname] ?? [];
+    if (!name) return route.abort();
+    return route.fulfill({ contentType, body: await readFile(new URL('../cloud-web/' + name, import.meta.url), 'utf8') });
+  });
+  await page.goto(cloudOrigin + '/');
+  // Playwright's text locators skip <noscript>, so the explanation is located by its place.
+  const explanation = page.locator('#welcome noscript p');
+  assert.equal(await explanation.isVisible(), true);
+  assert.match(await explanation.textContent(), /יש לאפשר JavaScript/);
+  assert.equal(await page.locator('#welcome').isVisible(), true);
+  assert.equal(await page.locator('#starting').isVisible(), false);
+});
+
+/**
+ * Opens a built Cloud shell whose gateways are served from routes. `answers` names the gateways
+ * whose probe and page answer; `permissions` replaces the browser's answer for those permission
+ * names; `stored` is this browser's earlier localStorage. Every data-phase of the shell, and
+ * whether the welcome was ever visible, are recorded from the first frame.
+ */
+async function openCloudShell(t, browser, { preferredOrder, permissions = {}, stored = {}, answers = [] }) {
+  const folder = await testWorkspace(t, 'cloud-shell');
+  const config = join(folder, 'config.json');
+  const cloudOrigin = 'https://home.example.test';
+  const gateways = { local: 'https://home-lan.example.test:38739', remote: 'https://home-remote.example.test:38739' };
+  await writeFile(config, JSON.stringify({ cloudOrigin, gateways, ...preferredOrder && { preferredOrder } }));
+  const publicFolder = await buildCloudWeb(config, folder);
+  const headers = Object.fromEntries((await readFile(join(publicFolder, '_headers'), 'utf8')).trimEnd().split('\n').slice(1)
+    .map(line => line.trim().match(/^([^:]+): (.*)$/).slice(1)));
+  const page = await browser.newPage({ viewport: { width: 800, height: 1000 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(8000);
+  const names = { '/': 'index.html', '/site.css': 'site.css', '/site.js': 'site.js', '/site-config.js': 'site-config.js', '/favicon.svg': 'favicon.svg' };
+  await page.route(cloudOrigin + '/**', route => {
+    const name = names[new URL(route.request().url()).pathname];
+    return name ? route.fulfill({ path: join(publicFolder, name), headers }) : route.abort();
+  });
+  const probes = { local: 0, remote: 0 };
+  for (const [path, origin] of Object.entries(gateways)) {
+    await page.route(origin + '/**', route => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === '/homehub-probe') probes[path]++;
+      // A gateway that does not answer looks like a name that does not exist.
+      if (!answers.includes(path)) return route.abort('namenotresolved');
+      if (pathname === '/homehub-probe') {
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ homehub: 1, path }),
+          headers: { 'Access-Control-Allow-Origin': cloudOrigin, Vary: 'Origin' } });
+      }
+      return route.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': 'frame-ancestors ' + cloudOrigin },
+        body: `<h1>${path}</h1><script>parent.postMessage({ type: 'homehub:gateway-ready', version: 1, path: '${path}' }, '${cloudOrigin}')</script>` });
+    });
+  }
+  await page.addInitScript(({ permissions, stored, cloudOrigin }) => {
+    if (location.origin !== cloudOrigin) return;
+    for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value);
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = async descriptor => Object.hasOwn(permissions, descriptor.name) ? { state: permissions[descriptor.name] } : query(descriptor);
+    const record = window.shellRecord = { phases: [], welcomeShown: false };
+    new MutationObserver(changes => { for (const change of changes) record.phases.push(change.oldValue); })
+      .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-phase'], attributeOldValue: true });
+    const look = () => {
+      if (document.getElementById('welcome')?.checkVisibility({ visibilityProperty: true })) record.welcomeShown = true;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }, { permissions, stored, cloudOrigin });
+  await page.goto(cloudOrigin);
+  const record = () => page.evaluate(() => ({ ...window.shellRecord,
+    phases: [...window.shellRecord.phases, document.getElementById('homehub-shell').dataset.phase] }));
+  return { page, probes, record };
+}
+
+test('The built Cloud shell connects a tablet to the remote gateway by itself without showing the welcome', { timeout: 30000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  // The local name does not exist on a tablet, so its permission stays 'prompt'; the remote path connected before.
+  const { page, probes, record } = await openCloudShell(t, browser, { preferredOrder: ['remote', 'local'], answers: ['remote'],
+    permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' }, stored: { 'homehub.connectedOnce': 'remote' } });
+  await page.locator('#gateway').waitFor();
+  await page.frameLocator('#gateway').getByRole('heading', { name: 'remote' }).waitFor();
+  assert.deepEqual(probes, { local: 0, remote: 1 }, 'no permission prompt is opened without a click');
+  const seen = await record();
+  assert.deepEqual(seen.phases, ['starting', 'connecting', 'connected']);
+  assert.equal(seen.welcomeShown, false);
+  assert.equal(await page.locator('#path-label').textContent(), 'מרחוק');
+  const memory = JSON.parse(await page.evaluate(() => localStorage.getItem('homehub.paths')));
+  assert.equal(typeof memory.remote.okAt, 'number');
+});
+
+test('The built Cloud shell explains a blocked path after a failed automatic connection and waits for a click on a first visit', { timeout: 30000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const blocked = await openCloudShell(t, browser, { permissions: { 'loopback-network': 'denied', 'local-network': 'granted' },
+    stored: { 'homehub.connectedOnce': 'local' } });
+  await blocked.page.locator('#status', { hasText: 'החיבור האוטומטי לא הצליח' }).waitFor();
+  assert.equal(await blocked.page.getByText('הדפדפן חוסם גישה לרשת המקומית', { exact: false }).isVisible(), true);
+  assert.deepEqual(blocked.probes, { local: 1, remote: 1 });
+  assert.deepEqual((await blocked.record()).phases, ['starting', 'connecting', 'landing']);
+  const local = blocked.page.getByRole('link', { name: 'פתיחת HomeHub המקומי במחשב זה' });
+  if (process.platform === 'win32') assert.equal(await local.getAttribute('href'), 'http://127.0.0.1:38732/');
+  const first = await openCloudShell(t, browser, { answers: ['local', 'remote'] });
+  await first.page.getByRole('button', { name: 'התחברות לבית' }).waitFor();
+  assert.deepEqual(first.probes, { local: 0, remote: 0 });
+  assert.deepEqual((await first.record()).phases, ['starting', 'landing']);
 });

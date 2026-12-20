@@ -5,12 +5,15 @@ import { join } from 'node:path';
 export const cloudAssets = Object.freeze(['favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png']);
 export const cloudSources = Object.freeze(['index.html', 'site.css', 'site.js']);
 export const publicFiles = Object.freeze([...cloudSources, ...cloudAssets, 'site-config.js', '_headers']);
-/** The order in which the site tries its gateways. */
+/** The gateway paths a site may have; this is also their order when the configuration gives none. */
 export const gatewayPaths = Object.freeze(['local', 'remote']);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-export function cloudGeneratedFiles({ cloudOrigin, gateways }) {
+/** The site's generated files for a configuration read by readCloudConfig. */
+export function cloudGeneratedFiles({ cloudOrigin, gateways, preferredOrder, localHome }) {
   const paths = gatewayPaths.filter(path => gateways[path]);
+  if (!Array.isArray(preferredOrder) || typeof localHome !== 'string') throw new Error('Cloud configuration is incomplete; read it with readCloudConfig');
+  const order = [...new Set([...preferredOrder, ...paths])].filter(path => paths.includes(path));
   const origins = paths.map(path => gateways[path]);
   // Each gateway may be probed (connect-src), framed (frame-src) and delegated the
   // features its pages use; no other origin is named.
@@ -20,7 +23,8 @@ export function cloudGeneratedFiles({ cloudOrigin, gateways }) {
   const permissions = ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network'].map(delegated).join(', ');
   const config = Object.fromEntries(paths.map(path => [path, gateways[path]]));
   return {
-    'site-config.js': `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gateways = Object.freeze(${JSON.stringify(config)});\n`,
+    'site-config.js': `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gateways = Object.freeze(${JSON.stringify(config)});\n` +
+      `export const preferredOrder = Object.freeze(${JSON.stringify(order)});\nexport const localHome = ${JSON.stringify(localHome)};\n`,
     '_headers': `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: ${permissions}\n  Cache-Control: no-store\n`,
   };
 }
