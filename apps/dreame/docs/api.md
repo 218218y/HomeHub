@@ -14,7 +14,7 @@
 | `GET /maps/{id}?deviceId=…&revision=…` | גאומטריה של מפה שמורה, עם `deviceId`, `id` ו־`revision`. שני פרמטרי הזהות נדרשים. אי התאמה לשואב הנבחר או לגרסת המפה מחזירה 409. מפה חסרה בשואב הנבחר מחזירה 404 |
 | `GET /maps/{id}/profiles?deviceId=…&revision=…` | פרופילי ניקיון שדווחו במפה הפעילה, טווח מים או רטיבות וגרסת הפרופילים |
 | `POST /devices/{device}/map-refresh` | מבקש קריאה מלאה של המפה ומחזיר `{status,floor}`. `confirmed` מאשר את הקומה הפעילה. `unconfirmed` מציין שקריאת המפות לא זיהתה קומה פעילה, ו־`unavailable` מציין שלא התקבלה קריאה תקינה בזמן. הרענון יכול לאמת גאומטריה גם בזמן שמסלול הניקיון ממתין לעדכון. |
-| `POST /devices/{device}/attention/{id}/acknowledge` | מאשר התראה של השואב במופע HomeHub הזה ומחזיר `{acknowledged:true}`. הבקשה מסירה את ההתראה מהתצוגה ואינה משנה את מצב השואב. |
+| `POST /devices/{device}/attention/{notice}/acknowledge` | מאשר התראה של השואב במופע HomeHub הזה ומחזיר `{acknowledged:true}`. הבקשה מסירה את ההתראה מהתצוגה ואינה משנה את מצב השואב. |
 | `GET/POST /devices/{device}/maps/{id}/view` | קריאה או שמירה של `zoom`, `rotation`, `offset` וחותמת עריכה `changedAt` במיקרו־שניות. קריאה בהיעדר העדפה מחזירה `null`. שינוי מיושן מחזיר 409 ואת התצוגה העדכנית |
 | `GET/POST /devices/{device}/maps/{id}/shortcuts` | רשימת קיצורים מקומית לפי שואב ומפה. כתיבה באמצעות `{kind:"save",shortcut}`, ייבוא באמצעות `{kind:"import",shortcut}`, ומחיקה באמצעות `{kind:"remove",id}` |
 | `GET /devices/{device}/native-shortcuts` | רשימת קיצורי Dreame מקוריים של השואב הפעיל, כולל שם ומצב מדווח. |
