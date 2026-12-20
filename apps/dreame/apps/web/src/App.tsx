@@ -79,7 +79,7 @@ function savePreference(key: string, value: string) {
 // The demonstration opens only when this browser chose it. A browser or origin
 // without a saved choice (localStorage returns null) starts with the real vacuum.
 const initialDemo = readPreference('dreame.mode') === 'demo';
-const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'coordinatedQueued', 'editSaved', 'editAccepted']);
+const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'coordinatedQueued', 'editSaved', 'editAccepted', 'mapRefreshConfirmed']);
 
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
 const noDemoPhotos = async () => [];
@@ -226,9 +226,13 @@ export function App() {
   const mapTime = demo ? snapshot.updatedAt : mapCurrent
     ? Math.max(geometryTime ?? 0, progressTime ?? 0) || snapshot.updatedAt : undefined;
   const mapIsStale = !demo && (snapshot.connection === 'stale' || streamLost || !available ||
-    (geometryTime !== undefined && clock - geometryTime > 240_000) ||
-    (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
+    (geometryTime !== undefined && clock - geometryTime > 240_000));
+  const liveProgressStale = !demo && Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000);
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
+  const dockReading = !demo && !mapIsStale && snapshot.liveDock &&
+    snapshot.liveDock.id === snapshot.activeMap && Math.abs(clock - snapshot.liveDock.observedAt) <= 240_000
+    ? snapshot.liveDock : undefined;
+  const liveDock = mapCurrent && dockReading?.id === mapId && dockReading.revision === revision ? dockReading : undefined;
   const [lastActiveFloor, setLastActiveFloor] = useState<{ view: string; id: string }>();
   const activeFloor = selectedMaps.active?.id;
   useEffect(() => {
@@ -246,6 +250,7 @@ export function App() {
       if (currentView.current !== view) return;
       refreshSession();
       mapResource.retry();
+      if (status === 'confirmed') setNotice('mapRefreshConfirmed');
       if (status === 'unconfirmed') setNotice('mapRefreshUnconfirmed');
       if (status === 'unavailable') setNotice('mapLoadFailed');
     } catch {
@@ -283,11 +288,23 @@ export function App() {
   const scopeLocked = !demo && (snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused'));
   const reportedScope = snapshot.cleaningScope;
   const displayedScope = scopeLocked ? reportedScope : scope;
-  const jobLive = !mapIsStale && onActiveMap ? live : undefined;
+  const jobLive = !mapIsStale && !liveProgressStale && onActiveMap ? live : undefined;
   const displayedRooms = scopeLocked ? (reportedScope === 'rooms' ? jobLive?.activeRooms ?? [] : []) : rooms;
   const displayedZones = scopeLocked && reportedScope === 'zone' ? jobLive?.activeZones ?? [] : [];
   const inactive = !active && (phase === 'docked' || phase === 'idle');
-  const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
+  const telemetryFaults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
+  const faults = snapshot.attention === undefined ? telemetryFaults :
+    telemetryFaults.filter(fault => phase !== 'error' && [68, 114].includes(fault.meaning));
+  const pausedWithoutReason = !demo && scopeLocked && phase === 'paused' && !sharedRun &&
+    snapshot.pauseReason !== 'docking' && !snapshot.attention?.length && !faults.length;
+  async function acknowledgeNotice(id: string) {
+    if (!deviceId || !csrf || readOnlyAccount) return;
+    await read(scopedPath(`/devices/${encodeURIComponent(deviceId)}/attention/${encodeURIComponent(id)}/acknowledge`), value => {
+      if (typeof value !== 'object' || !value || !('acknowledged' in value) || value.acknowledged !== true) throw new Error('acknowledgement unavailable');
+      return value;
+    }, 'POST', {}, csrf);
+    if (currentView.current === view) refreshSession();
+  }
 
   useEffect(() => { if (!shortcut) savePreference('dreame.controls.collapsed', collapsed ? 'yes' : 'no'); }, [collapsed, shortcut]);
   useEffect(() => {
@@ -713,7 +730,9 @@ export function App() {
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}
     canDock={!disabled && !active && phase === 'idle'} returningToDock={phase === 'returning'} atDock={phase === 'docked'} dock={() => command({ kind: 'dock' })}
     map={({ headerAction, targetSelection }) => <>
-      <MapView headerAction={headerAction} driveTarget={targetSelection} map={driveGeometry.map} live={driveLive} deviceId={deviceId} demo={false} scope="all" rooms={[]}
+      <MapView headerAction={headerAction} driveTarget={targetSelection} map={driveGeometry.map} live={driveLive}
+        liveDock={driveGeometry.current && dockReading?.id === driveMapId && dockReading.revision === driveRevision ? dockReading : undefined}
+        deviceId={deviceId} demo={false} scope="all" rooms={[]}
         toggleRoom={() => {}} maps={[]} mapId={driveMapId} setMapId={() => {}} t={t}
         readOnly drivePreview canEdit={false} canSave={false} saveEdit={async () => undefined}
         mapState={driveGeometry.error ? 'failed' : driveMapId && !driveGeometry.current ? 'loading' : undefined}
@@ -819,8 +838,8 @@ export function App() {
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
             style={controlsWidth ? { '--controls-width': `${controlsWidth}px` } as CSSProperties : undefined}>
-            <MapView map={map} live={live}
-              dockedOnMap={onActiveMap && mapCurrent && !mapIsStale && snapshot.connection === 'online' && phase === 'docked'}
+            <MapView map={map} live={live} liveDock={liveDock} liveProgressStale={liveProgressStale}
+              dockedOnMap={onActiveMap && mapCurrent && !mapIsStale && snapshot.connection === 'online' && phase === 'docked' && snapshot.charging === true}
               deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={displayedScope ?? 'all'} rooms={displayedRooms} scopeLocked={scopeLocked} activeZones={displayedZones}
               cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}
               zones={scopeLocked ? [] : zones} toggleRoom={toggleRoom}
@@ -830,9 +849,12 @@ export function App() {
               mapState={!demo && mapId ? mapResource.error ? 'failed' : !mapCurrent ? 'loading'
                 : mapIsStale ? 'stale' : undefined : undefined}
               retryMap={csrf && !readOnlyAccount ? () => void refreshRobotMap() : mapResource.retry}
-              warning={!demo && (!available && !faults.length ?
-                <div className="map-warning" role="status">{t('unavailable')}</div> :
-                <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
+              warning={!demo && <>
+                <FaultAlerts key={deviceId} faults={faults} attention={snapshot.attention} lang={lang} t={t}
+                  acknowledge={deviceId && csrf && !readOnlyAccount ? acknowledgeNotice : undefined}/>
+                {!available && !faults.length && !snapshot.attention?.length && <div className="map-warning" role="status">{t('unavailable')}</div>}
+                {pausedWithoutReason && <div className="map-warning" data-note="true" role="status">{t('pausedWithoutReason')}</div>}
+              </>}
               headerAction={<div className="map-header-controls">
                 {!demo && !readOnlyAccount && deviceId && csrf && <div className="drive-station-host" ref={setStationHost}/>}
                 {statusControl}
@@ -878,7 +900,7 @@ export function App() {
                   {scopeLocked && snapshot.deviceSettings?.customizedCleaning && <p className="info-copy">{t('jobCustomizedSettings')}</p>}
                   {!scopeLocked && scope !== 'all' && !demo && (!onActiveMap || !mapCurrent || mapIsStale) &&
                     <p className="info-copy" role="status">{t(onActiveMap ? 'mapNeedsRefresh' : 'mapWarning')}</p>}
-                  {!demo && deviceId && csrf && !readOnlyAccount && (!onActiveMap || !mapCurrent || mapIsStale) &&
+                  {!demo && deviceId && csrf && !readOnlyAccount &&
                     <button type="button" className="text-button" disabled={refreshingMap} onClick={() => void refreshRobotMap()}>{t(refreshingMap ? 'mapLoading' : 'refreshRobotMap')}</button>}
                   {!scopeLocked && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
                     <div className="room-tools">
@@ -897,7 +919,7 @@ export function App() {
                     <PlanCalibration key={`exclusion:${view}:${calibrationFloor}`} device={deviceId} floor={calibrationFloor}
                       map={map?.id === calibrationFloor ? map : undefined} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration}
-                      snapshot={snapshot} mapReady={onActiveMap && mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
+                      snapshot={snapshot} mapReady={onActiveMap && mapId === calibrationFloor && mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       verifyShortcutStop={heldNativeStop ? verifyShortcutStop : undefined}
                       canChooseArea={independent && armed && coordinationFresh && !mapHold && inactive && snapshot.regularAreaReady === true}
@@ -1116,7 +1138,7 @@ export function App() {
         close={() => setConfirmation(undefined)} confirm={() => void confirmWork()}/>}
       <NoticeStack className="dreame-notices">
         <FloatingNotice message={notice && !sharedRunNotice ? t(notice) : undefined}
-          kind={notice === 'verified' ? 'success' : notice && transientNotices.has(notice) ? 'info' : 'warning'}
+          kind={notice === 'verified' || notice === 'mapRefreshConfirmed' ? 'success' : notice && transientNotices.has(notice) ? 'info' : 'warning'}
           ackLabel={t('acknowledgeNotice')} closeLabel={t('close')}
           action={!demo && notice && ['accepted', 'submitted', 'unknownReceipt', 'stopUnconfirmed', 'partial', 'settingsChanged', 'scheduleBlocked'].includes(notice)
             ? { label: t('commandJournal'), run: openJournal } : undefined}

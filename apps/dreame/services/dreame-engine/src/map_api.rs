@@ -90,7 +90,15 @@ pub(super) async fn refresh_map(State(app): State<App>, Path(device): Path<Uuid>
         Ok(Ok(result)) => result.expect("matched refresh result").status,
         _ => "unavailable",
     };
-    Ok(Json(serde_json::json!({ "status": status })))
+    let floor = live.snapshot["activeMap"].as_str();
+    let status = if status == "confirmed" && floor.is_none() {
+        "unconfirmed"
+    } else {
+        status
+    };
+    Ok(Json(
+        serde_json::json!({ "status": status, "floor": if status == "confirmed" { floor } else { None } }),
+    ))
 }
 
 pub(super) async fn get_room_profiles(

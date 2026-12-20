@@ -459,10 +459,10 @@ fn visible_faults(status: &Status, model: &str, self_wash_base: bool) -> Vec<Fau
         .map(|error| error.code())
         .filter(|code| *code > 0);
     if let Some(code) = primary {
-        // Normally 2.2 is only a fallback for an empty active fault list. An
-        // explicit error 68 must not disappear behind unrelated 4.18 warnings.
-        if faults.is_empty()
-            || (in_error && code == 68 && !faults.iter().any(|fault| fault.code == code))
+        // An explicit primary failure can be unrelated to the warning list.
+        // Keep routine post-cleaning notices secondary.
+        if (faults.is_empty() || in_error || !matches!(code, 68 | 114))
+            && !faults.iter().any(|fault| fault.code == code)
         {
             faults.extend(visible(code));
         }

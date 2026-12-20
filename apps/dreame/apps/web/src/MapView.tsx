@@ -5,7 +5,7 @@ import { maxCleaningZones } from '../../../packages/api-contracts';
 import type { Receipt } from '../../../packages/api-contracts';
 import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed, Maximize2, Minimize2,
   Map as MapIcon, Minus, PencilLine, Plus, RotateCcw, RotateCw, ScanLine, Soup, Undo2, Utensils, X } from 'lucide-react';
-import type { Bounds, MapData, MapEdit, MapLive, MapPreference as View, Point, RestrictionKind } from '../../../packages/api-contracts';
+import type { Bounds, LiveDock, MapData, MapEdit, MapLive, MapPreference as View, Point, RestrictionKind } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { mapTransform, normalize, orderedBounds } from '../../../packages/map-renderer/transform';
 import { demoRoomKeys } from './demo';
@@ -18,7 +18,7 @@ export type DriveTarget = { selecting: boolean; point?: Point; onPick: (point?: 
 export type Scope = 'all' | 'rooms' | 'zone';
 type CanvasEdit = Exclude<MapEdit, { kind: 'roomProfile' }>;
 type Props = {
-  map?: MapData; live?: MapLive; dockedOnMap?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
+  map?: MapData; live?: MapLive; liveDock?: LiveDock; dockedOnMap?: boolean; liveProgressStale?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
   rooms: number[]; zones?: Bounds[]; toggleRoom: (id: number) => void;
   addZone?: (bounds: Bounds) => void; updateZone?: (index: number, expected: Bounds, next: Bounds) => void; removeZone?: (index: number) => void; clearZones?: () => void;
   planArea?: { exclusion?: Bounds; path?: string; onMark?: (bounds: Bounds) => void; resize?: { bounds: Bounds; limits: Bounds; onChange: (bounds: Bounds) => void; onRemove: () => void } };
@@ -610,9 +610,10 @@ export function MapView(props: Props) {
 
   const tool = (key: TextKey, Icon: typeof Plus, onClick: () => void) =>
     <button type="button" className="icon-button" title={t(key)} aria-label={t(key)} onClick={onClick}><Icon size={toolSize}/></button>;
-  const dock = map?.dock;
-  const robot = props.dockedOnMap && !props.readOnly && !props.drivePreview && dock
-    ? dock : live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
+  const dock = props.liveDock ? props.liveDock.pose : map?.dock;
+  const dockSource = props.liveDock ? 'dockPositionLive' : 'dockPositionSaved';
+  const robot = props.dockedOnMap && !props.readOnly && !props.drivePreview && props.liveDock?.pose
+    ? props.liveDock.pose : props.liveProgressStale ? undefined : live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
   const exclusionEditing = rectangleDraft?.id === 'exclusion';
   const displayedZones = zones.map((bounds, index) => rectangleDraft?.id === `zone-${index}` ? rectangleDraft.bounds : bounds);
   const area = drawing ? draft ?? (editTool ? editMark : undefined) : undefined;
@@ -625,11 +626,13 @@ export function MapView(props: Props) {
   return <section ref={panel} className={`map-card panel ${props.drivePreview ? 'drive-preview-map' : props.readOnly ? 'history-map' : ''}`} aria-label={t(heading)}>
     <div className="map-header">
       <div className="map-title"><span className="small-icon"><MapIcon size={18}/></span>
-        <div><h2>{t(heading)}</h2>{props.connection && <span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span>}</div>
+        <div><h2>{t(heading)}</h2>{props.connection && <span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span>}
+          {dock && !demo && !props.readOnly && props.connection && <span className="map-label">{t(dockSource)}</span>}</div>
       </div>
       {props.headerAction}
     </div>
     {props.warning}
+    {props.liveProgressStale && <p className="map-warning" data-note="true" role="status">{t('mapProgressStale')}</p>}
     {editTool && map && <div className="map-editor">
       <div className="map-editor-top">
         <div className="segments" role="group" aria-label={t('editTools')}>
@@ -736,7 +739,7 @@ export function MapView(props: Props) {
                 {order > 0 && <g transform="translate(0 24)"><circle r="8"/><text y="3.5" textAnchor="middle">{order}</text></g>}
               </g>;
             })}
-            {dock && <g transform={`translate(${place([dock.x, dock.y]).join(' ')}) rotate(${angle + 90 - dock.angle})`} className="dock-marker"><rect x="-13" y="-5" width="26" height="13" rx="4"/><path d="M-4 3H4"/></g>}
+            {dock && <g transform={`translate(${place([dock.x, dock.y]).join(' ')}) rotate(${angle + 90 - dock.angle})`} data-source={props.liveDock ? 'live' : 'saved'} className="dock-marker"><title>{t(dockSource)}</title><rect x="-13" y="-5" width="26" height="13" rx="4"/><path d="M-4 3H4"/></g>}
             {props.driveTarget?.point && <g className="drive-target-marker" transform={`translate(${place(props.driveTarget.point).join(' ')})`}>
               <circle r="11"/><path d="M-16 0H-7M7 0H16M0 -16V-7M0 7V16"/><circle r="3"/>
             </g>}

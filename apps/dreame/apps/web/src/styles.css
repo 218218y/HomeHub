@@ -173,7 +173,9 @@ h1 { font-size: clamp(28px, 3.08vw, 47px); letter-spacing: -.047em; line-height:
 .map-warning[data-note] { border-color: var(--info-line); background: var(--info-bg); color: var(--info-text); }
 .map-alerts { max-height: min(28dvh, 150px); overflow-y: auto; }
 .fault-banner { display: flex; align-items: center; gap: 8px; }
-.fault-banner > .text-button { margin-inline-start: auto; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.fault-banner > svg { flex: none; }
+.fault-actions { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-inline-start: auto; }
+.fault-actions > .text-button { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .fault-help { display: grid; gap: 6px; font-size: 14px; }
 .fault-help p { color: var(--muted); }
 .dashboard { --controls-size: min(var(--controls-width, 332px), 46%); position: relative; display: grid; grid-template-columns: minmax(0,1fr) var(--controls-size); gap: 14px; align-items: start; }

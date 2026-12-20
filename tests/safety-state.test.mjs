@@ -83,6 +83,13 @@ test('safety state across Platform data transitions', async t => {
     assert.equal(await text(updated, mark), null);
   });
 
+  await t.test('a Dreame update carries active and acknowledged notices into the new data generation', async () => {
+    const noticePath = `attention/${robot}.json`;
+    const notices = JSON.stringify([{ code: 19, acknowledged: false }, { code: 12, acknowledged: true }]);
+    const active = await generationWith({ [noticePath]: notices });
+    assert.equal(await text(await transition(active, active.directory), noticePath), notices);
+  });
+
   await t.test('an unreadable journal record is carried as it is, for the engine to distrust', async () => {
     const active = await generationWith({ [attempt]: '{' });
     assert.equal(await text(await transition(active, active.directory), attempt), '{');
@@ -267,7 +274,7 @@ test('every data entry a component names is classified against the storage contr
   const contracts = {
     dreame: {
       persistent: ['session.dpapi', 'device', 'default-device.json', 'default-device-cloud.json', 'command-receipts', 'map-views',
-        'room-shortcuts', 'living-kitchen', 'voice-attempts', 'shortcut-aliases'],
+        'room-shortcuts', 'living-kitchen', 'voice-attempts', 'shortcut-aliases', 'attention'],
       // Recreated by the running process; meaningless in another generation.
       runtime: ['bridge.lock', 'supervisor-heartbeat'],
       sources: await files(join(root, 'apps/dreame/services/dreame-engine/src'), /\.rs$/, true),

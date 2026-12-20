@@ -8,6 +8,7 @@ const dreamePlans = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}
 const dreameNativeShortcuts = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/native-shortcuts(?:/([1-9][0-9]{0,9}))?';
 const dreameAliases = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/shortcut-aliases';
 const dreameMapRefresh = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/map-refresh';
+const dreameAttention = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/attention/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/acknowledge';
 const dreameFloor = (match: RegExpExecArray) => {
   const floor = BigInt(match[1]!); // the route already matched the decimal capture
   return floor >= -(1n << 63n) && floor < (1n << 63n);
@@ -40,7 +41,7 @@ const policy = {
       route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))'), route(dreamePlans, 'GET HEAD', dreameFloor),
       route(dreameNativeShortcuts, 'GET HEAD', match => !match[1] || Number(match[1]) <= 0xffffffff), route(dreameAliases)],
     control: [route('/api/v1/(?:device|default-device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreamePlans, 'POST', dreameFloor), route(dreameNativeShortcuts, 'POST', match => !match[1]),
-      route(dreameAliases, 'POST'), route(dreameMapRefresh, 'POST')],
+      route(dreameAliases, 'POST'), route(dreameMapRefresh, 'POST'), route(dreameAttention, 'POST')],
   },
   climate: {
     page: '/', cookie: 'tadiran_climate_session', socket: '/api/events', headers: ['x-climate-client'],

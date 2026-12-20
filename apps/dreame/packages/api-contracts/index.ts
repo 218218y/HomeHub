@@ -73,6 +73,10 @@ export type LivingKitchenPreview = {
   nativeRooms: boolean;
 };
 export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[]; activeZones?: Bounds[] };
+export type LiveDock = { id: string; revision: string; pose: Pose | null; observedAt: number };
+export type AttentionNotice =
+  | { id: string; since: number; kind: 'fault'; fault: FaultAlert }
+  | { id: string; since: number; kind: 'dockingInterrupted' };
 export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
 export type CleaningScope = 'all' | 'rooms' | 'zone';
 export type Mode = 'sweep' | 'mop' | 'both' | 'sweepThenMop';
@@ -166,11 +170,13 @@ export type Snapshot = {
     robot?: string; httpData?: string; mqttData?: string; geometry?: string; progress?: string; stationSettingsStale?: boolean };
   device?: Device; devices?: Device[]; runtimeGeneration?: string; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
+  attention?: AttentionNotice[]; pauseReason?: 'docking' | null;
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
   maximumSuctionActive?: boolean | null; maximumSuctionAvailable?: boolean;
   cleanGenius?: { level: GeniusLevel; mode?: GeniusMode | null } | null;
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[]; vacuumRoutes?: VacuumRoute[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string | null; navigationMap?: string | null; live?: MapLive;
+  liveDock?: LiveDock | null;
   station: StationAction[]; stationAfterCancel?: StationAction[];
   exclusionBusy?: boolean;
   exclusionCanPause?: boolean;

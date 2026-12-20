@@ -164,7 +164,8 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
     {!sharedHold && localActive && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {coveredCurrent && !applied && <p className="info-copy">{t('planRestrictionPermanent')}</p>}
     {mapReady && current && !usable.includes(current) && <p className="info-copy">{t('zoneInvalidGeometry')}</p>}
-    {coordinated && !canHold && !active && <p className="info-copy">{t('mapHoldUnavailable')}</p>}
+    {!active && snapshot.workActive === true && <p className="info-copy">{t('zoneRobotBusy')}</p>}
+    {coordinated && !canHold && !active && snapshot.workActive !== true && mapReady && <p className="info-copy">{t('mapHoldUnavailable')}</p>}
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
     {selectedArea && !optionsOpen && <p className="info-copy" role="status">{t('zoneIncludeInPlan')}: <bdi>{selectedArea.name}</bdi></p>}
     {optionsOpen && <div id={optionsId} className="zone-options">

@@ -5,6 +5,8 @@ use crate::{
 use dreame::robot::ConnectionState;
 use dreame::{Event, Robot};
 use dreame_cloud::{CachedProp, CloudClient, DeviceInfo, PropId};
+use dreame_map::model::WorldPose;
+use dreame_model::enums::ChargingStatus;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, atomic::Ordering};
@@ -101,6 +103,8 @@ pub(super) async fn run_worker(
     let mut last_frame: Option<Instant> = None;
     let mut cleaning_job = false;
     let mut was_working = false;
+    let mut was_charging = false;
+    let mut was_paused = false;
     let mut job_scope: Option<String> = None;
     let mut job_generation = 0;
     let mut pending_map: Option<ScopedJob> = None;
@@ -113,11 +117,11 @@ pub(super) async fn run_worker(
     let mut requested_maps = app.map_updates.subscribe();
     let mut map_refresh_pending = false;
     let mut last_map_request = 0;
-    let mut refresh_after_work = false;
+    let mut refresh_after_transition = false;
     let mut map_retries = 0;
     let mut events = robot.events().ok();
     loop {
-        let (current_job, current_scope, moving_cleaner, returning, working) = {
+        let (current_job, current_scope, moving_cleaner, returning, working, charging, paused) = {
             let live = app.live.read().unwrap();
             if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
                 break;
@@ -128,14 +132,18 @@ pub(super) async fn run_worker(
                 live.snapshot["phase"] == "cleaning",
                 returning_to_dock(&live.snapshot),
                 live.snapshot["workActive"] == true,
+                live.snapshot["charging"] == true,
+                live.snapshot["phase"] == "paused",
             )
         };
-        if was_working && !working {
+        if was_working && !working || !was_charging && charging || !was_paused && paused {
             map_retries = 0;
-            refresh_after_work = true;
+            refresh_after_transition = true;
             maps_tick.reset_immediately();
         }
         was_working = working;
+        was_charging = charging;
+        was_paused = paused;
         let changed_scope = current_scope
             .as_ref()
             .zip(job_scope.as_ref())
@@ -179,9 +187,9 @@ pub(super) async fn run_worker(
             _ = maps_tick.tick() => {
                 if pending_map.as_ref().is_none_or(|job| job.0.is_finished()) {
                     let request = *requested_maps.borrow();
-                    let force = request > last_map_request || refresh_after_work;
+                    let force = request > last_map_request || refresh_after_transition || last_floor_read.is_none();
                     map_refresh_pending = false;
-                    refresh_after_work = false;
+                    refresh_after_transition = false;
                     last_floor_read = Some(Instant::now());
                     let robot = Arc::clone(&robot);
                     let send = floor_sender.clone();
@@ -197,7 +205,7 @@ pub(super) async fn run_worker(
                             .await.ok().and_then(Result::ok);
                         let _ = send.send((generation, request, floors)).await;
                     })));
-                } else if map_refresh_pending || refresh_after_work {
+                } else if map_refresh_pending || refresh_after_transition {
                     maps_tick.reset_after(Duration::from_secs(1));
                 }
             }
@@ -209,10 +217,10 @@ pub(super) async fn run_worker(
                 {
                     let robot = Arc::clone(&robot);
                     let send = progress_sender.clone();
-                    let generation = job_generation;
+                    let generation = (job_generation, floor_generation);
                     pending_progress = Some(ScopedJob(tokio::spawn(async move {
                         if let Ok(Ok(frame)) = tokio::time::timeout(Duration::from_secs(4), maps::live_frame(&robot)).await {
-                            let _ = send.send((floor, generation, frame)).await;
+                            let _ = send.send((floor, generation, maps::LiveFrame::cached(frame))).await;
                         }
                     })));
                 }
@@ -235,12 +243,12 @@ pub(super) async fn run_worker(
                     }
                     let robot = Arc::clone(&robot);
                     let send = progress_sender.clone();
-                    let generation = job_generation;
+                    let generation = (job_generation, floor_generation);
                     pending_progress = Some(ScopedJob(tokio::spawn(async move {
                         let frame = if full {
                             tokio::time::timeout(Duration::from_secs(8), maps::refresh_live_frame(&robot)).await
                         } else {
-                            tokio::time::timeout(Duration::from_secs(4), maps::live_frame(&robot)).await
+                            tokio::time::timeout(Duration::from_secs(4), async { maps::live_frame(&robot).await.map(maps::LiveFrame::cached) }).await
                         };
                         if let Ok(Ok(frame)) = frame {
                             let _ = send.send((floor, generation, frame)).await;
@@ -249,14 +257,14 @@ pub(super) async fn run_worker(
                 }
             }
             _ = progress_tick.tick() => {
-                if let Some(floor) = active_id.filter(|_| cleaning_job || returning)
+                if let Some(floor) = active_id.filter(|_| moving_cleaner || returning)
                     && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
                     && (tracker.needs_full_frame() || last_frame.is_none_or(|time| time.elapsed() > Duration::from_secs(45)))
                 {
                     last_full_request = Some(Instant::now());
                     let robot = Arc::clone(&robot);
                     let send = progress_sender.clone();
-                    let generation = job_generation;
+                    let generation = (job_generation, floor_generation);
                     pending_progress = Some(ScopedJob(tokio::spawn(async move {
                         if let Ok(Ok(frame)) = tokio::time::timeout(Duration::from_secs(14), maps::refresh_live_frame(&robot)).await {
                             let _ = send.send((floor, generation, frame)).await;
@@ -365,6 +373,7 @@ pub(super) async fn run_worker(
                 let tracking_floor = floors.active.or(floors.navigation);
                 let changed_floor = active_id != tracking_floor;
                 if changed_floor {
+                    floor_generation += 1;
                     tracker = maps::LiveMap::new(version);
                     last_frame = None;
                     pending_progress = None;
@@ -374,10 +383,14 @@ pub(super) async fn run_worker(
                 let confirmed = floors.active;
                 let navigation = floors.navigation;
                 let listing = maps::listing(&floors);
-                let applied = active_id.zip(floors.current).is_some_and(|(id, frame)| !maps::temporary_map(&frame) && tracker.push(id, frame, true));
+                let dock = floors.current.as_ref().and_then(|read| {
+                    Some((confirmed?, read.requested_at?, maps::dock_pose(&read.frame)?))
+                });
+                let applied = active_id.zip(floors.current).is_some_and(|(id, read)| !maps::temporary_map(&read.frame) && tracker.push(id, read.frame, true));
                 if applied { last_frame = Some(Instant::now()); }
                 let current = active_id.and_then(|id| tracker.view(id));
                 let mut changed = HashMap::new();
+                let mut changed_dock_context = changed_floor;
                 {
                     let live = app.live.read().unwrap();
                     for (floor, item) in floors.entries.into_iter().zip(&listing) {
@@ -386,9 +399,14 @@ pub(super) async fn run_worker(
                         }) {
                             changed.insert(floor.id, saved.clone());
                         } else {
+                            changed_dock_context |= confirmed == Some(floor.id);
                             changed.insert(floor.id, maps::geometry(floor));
                         }
                     }
+                }
+                if changed_dock_context && !changed_floor {
+                    floor_generation += 1;
+                    pending_progress = None;
                 }
                 if !app.update(epoch, |live| {
                     live.geometry = changed;
@@ -401,19 +419,36 @@ pub(super) async fn run_worker(
                     }
                     live.snapshot["activeMap"] = json!(id);
                     live.snapshot["navigationMap"] = json!(navigation.map(|n| n.to_string()));
+                    if changed_dock_context || confirmed.is_none() {
+                        live.snapshot["liveDock"] = Value::Null;
+                        live.dock_observed_at = None;
+                    }
+                    if let Some((floor, at, dock)) = dock {
+                        project_dock(live, floor, at, dock);
+                    }
                 }) { break }
                 app.map_refresh_result.send_replace(Some(crate::map_api::RefreshResult {
                     epoch, request, status: if confirmed.is_some() { "confirmed" } else { "unconfirmed" },
                 }));
             }
-            Some((floor, generation, frame)) = progress_receiver.recv() => {
-                if generation == job_generation && active_id == Some(floor) && !maps::temporary_map(&frame) && tracker.push(floor, frame, true) {
-                    last_frame = Some(Instant::now());
-                    app.update(epoch, |live| {
+            Some((floor, generation, read)) = progress_receiver.recv() => {
+                if generation != (job_generation, floor_generation) || active_id != Some(floor) || maps::temporary_map(&read.frame) {
+                    continue;
+                }
+                let dock = read.requested_at.zip(maps::dock_pose(&read.frame)).filter(|_| {
+                    read.frame.trailer.curid.as_ref().is_some_and(|id| id.value == floor)
+                });
+                let applied = tracker.push(floor, read.frame, true);
+                if applied { last_frame = Some(Instant::now()); }
+                app.update(epoch, |live| {
+                    if applied {
                         live.snapshot["live"] = json!(tracker.view(floor));
                         live.snapshot["freshness"]["progressAt"] = json!(timestamp());
-                    });
-                }
+                    }
+                    if let Some((at, dock)) = dock {
+                        project_dock(live, floor, at, dock);
+                    }
+                });
             }
             event = next_event(&mut events) => match event {
                 Some(Event::Status { status, changed }) => {
@@ -435,6 +470,8 @@ pub(super) async fn run_worker(
                             live.snapshot["activeMap"] = Value::Null;
                             live.snapshot["navigationMap"] = Value::Null;
                             live.snapshot["live"] = Value::Null;
+                            live.snapshot["liveDock"] = Value::Null;
+                            live.dock_observed_at = None;
                             live.snapshot["freshness"]["progressAt"] = Value::Null;
                         });
                     }
@@ -444,11 +481,15 @@ pub(super) async fn run_worker(
                     {
                         maps_tick.reset_immediately();
                     }
+                    let dock = maps::dock_pose(&frame);
                     if let Some(id) = active_id && tracker.push(id, *frame, false) {
                         last_frame = Some(Instant::now());
                         app.update(epoch, |live| {
                             live.snapshot["live"] = json!(tracker.view(id));
                             live.snapshot["freshness"]["progressAt"] = json!(timestamp());
+                            if let Some(dock) = dock {
+                                project_dock(live, id, Instant::now(), dock);
+                            }
                         });
                     }
                 }
@@ -467,6 +508,25 @@ pub(super) async fn run_worker(
             },
         }
     }
+}
+
+fn project_dock(live: &mut Live, floor: i64, at: Instant, dock: Option<WorldPose>) {
+    let id = floor.to_string();
+    if live.snapshot["activeMap"] != id || live.dock_observed_at.is_some_and(|newer| newer >= at) {
+        return;
+    }
+    let Some(revision) = live
+        .geometry
+        .get(&floor)
+        .and_then(|map| map["revision"].as_str())
+    else {
+        return;
+    };
+    live.dock_observed_at = Some(at);
+    live.snapshot["liveDock"] = json!({
+        "id": id, "revision": revision, "pose": dock.map(maps::pose),
+        "observedAt": timestamp().saturating_sub(at.elapsed().as_millis() as u64),
+    });
 }
 
 /// The robot is driving back to its dock. That is not a cleaning job, so it
@@ -637,13 +697,95 @@ pub(super) fn publish_status(
             live.snapshot["connection"] = json!("online");
         }
         update_freshness(live);
+        if let Some(device) = live.selected_device() {
+            // A malformed MQTT update can leave a previous typed value in
+            // the vendor snapshot. Decode only the accepted raw observations.
+            let mut evidence = dreame_model::Status::new(status.ctx);
+            for id in [
+                PropId::new(2, 1),
+                PropId::new(2, 2),
+                PropId::new(3, 2),
+                telemetry::TASK,
+                PropId::new(4, 18),
+            ] {
+                if live
+                    .telemetry
+                    .accepted_report(status, observed, changed, id)
+                {
+                    evidence.update(id, &status.raw[&id]);
+                }
+            }
+            let phase = live.snapshot["phase"].as_str().unwrap_or("unknown");
+            let state_reported = evidence.state.is_some_and(|state| state.known().is_some());
+            let task = evidence.task_status.and_then(|value| value.known());
+            let charging = evidence
+                .charging
+                .and_then(|value| value.known())
+                .map(|value| {
+                    matches!(
+                        value,
+                        ChargingStatus::Charging | ChargingStatus::ChargingCompleted
+                    )
+                });
+            let primary = evidence.error.map(|value| value.code());
+            let extended = evidence.faults.as_ref().map(|value| value.codes.as_slice());
+            live.attention.record(
+                &app.data_dir,
+                device,
+                crate::attention::Observation {
+                    at: observed,
+                    phase,
+                    state_reported,
+                    task,
+                    charging,
+                    primary,
+                    extended,
+                    visible: &live.snapshot["faults"],
+                },
+            );
+            let pause = if phase == "paused" && live.attention.docking_paused() {
+                json!("docking")
+            } else {
+                Value::Null
+            };
+            live.snapshot["attention"] = live.attention.visible();
+            live.snapshot["pauseReason"] = pause;
+        }
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::returning_to_dock;
+    use super::*;
     use serde_json::json;
+
+    #[test]
+    fn relocated_dock_overlay_is_scoped_to_the_confirmed_floor_and_does_not_replace_geometry() {
+        let app = crate::Bridge::new(
+            "127.0.0.1:38731".into(),
+            Default::default(),
+            std::env::temp_dir(),
+        );
+        let mut live = app.live.write().unwrap();
+        live.snapshot["activeMap"] = json!("5");
+        let saved = json!({"revision":"floor-geometry", "dock":{"x":10,"y":20,"angle":0}});
+        live.geometry.insert(5, saved.clone());
+        let old = Instant::now() - Duration::from_secs(1);
+        let new = Instant::now();
+        let pose = WorldPose {
+            x: 100.,
+            y: 200.,
+            angle: 90.,
+        };
+        project_dock(&mut live, 7, new, Some(pose));
+        assert!(live.snapshot["liveDock"].is_null());
+        project_dock(&mut live, 5, new, Some(pose));
+        assert_eq!(live.snapshot["liveDock"]["revision"], saved["revision"]);
+        assert_eq!(live.snapshot["liveDock"]["pose"]["x"], 100.);
+        project_dock(&mut live, 5, old, None);
+        assert_eq!(live.snapshot["liveDock"]["pose"]["x"], 100.);
+        assert_eq!(live.geometry[&5], saved);
+    }
 
     #[test]
     fn position_is_followed_while_the_robot_returns_to_the_dock() {

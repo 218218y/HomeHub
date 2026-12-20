@@ -51,7 +51,7 @@ const routes = {
     control: ['POST /api/v1/device', 'POST /api/v1/default-device', 'POST /api/v1/drive', 'POST /api/v1/commands', 'POST /api/v1/commands/{id}',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(name => 'POST ' + dreameMap + name),
       'POST /api/v1/devices/{device}/native-shortcuts', 'POST /api/v1/devices/{device}/shortcut-aliases',
-      'POST /api/v1/devices/{device}/map-refresh'],
+      'POST /api/v1/devices/{device}/map-refresh', 'POST /api/v1/devices/{device}/attention/{notice}/acknowledge'],
     // Account sign-in, diagnostics, voice packages and the coordination and
     // replication endpoints between this computer's own services.
     local: ['POST /api/v1/login', 'POST /api/v1/logout', 'POST /api/v1/schedules',
@@ -116,7 +116,7 @@ const routes = {
 
 const uuid = '11111111-2222-4333-8444-555555555555';
 const samples = {
-  camera: 'a'.repeat(24), aircare: '0123abcd', device: uuid, ticket: uuid, run: uuid, proof: uuid,
+  camera: 'a'.repeat(24), aircare: '0123abcd', device: uuid, ticket: uuid, run: uuid, proof: uuid, notice: uuid,
   secret: 'b'.repeat(64), clip: '1700000000', id: '3', stage: '1', uid: 'ab12cd', flow: uuid,
   challenge: '1', token: 'token1', slot: '2', event: 'offline', file: 'app.js',
 };
