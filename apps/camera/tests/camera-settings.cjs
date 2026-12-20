@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 async function exerciseCameraSettings(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 820 } });
   page.setDefaultTimeout(8000);
-  const ids = ['4'.repeat(24), '5'.repeat(24)];
+  const ids = ['4'.repeat(24), '5'.repeat(24), '6'.repeat(24)];
+  const roomFor = index => index === 1 ? 'חצר' : 'כניסה';
   const account = 'a'.repeat(64);
   const key = 'fixture-challenge';
   const errors = [];
@@ -15,11 +16,11 @@ async function exerciseCameraSettings(browser, origin) {
   let alias = '';
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/cameras', route => route.fulfill({ json: {
-    cameras: ids.map((id, index) => ({ id, name: 'Camera ' + (index + 1), alias: index ? '' : alias, room: 'כניסה' })),
+    cameras: ids.map((id, index) => ({ id, name: 'Camera ' + (index + 1), alias: index ? '' : alias, room: roomFor(index) })),
     inventoryAvailable: true, go2rtcAvailable: true,
   } }));
   await page.route('**/api/cameras/presentation', route => route.fulfill({ json: {
-    labels: Object.fromEntries(ids.map((id, index) => [id, { alias: index ? '' : alias, room: 'כניסה' }])), issue: null,
+    labels: Object.fromEntries(ids.map((id, index) => [id, { alias: index ? '' : alias, room: roomFor(index) }])), issue: null,
   } }));
   await page.route('**/health', route => healthy ? route.fulfill({ json: {
     go2rtc: { available: true, streamsReadable: true, version: '1.2.3' }, device: { sessions: 0, processes: 0 },
@@ -59,7 +60,49 @@ async function exerciseCameraSettings(browser, origin) {
   try {
     await page.goto(origin + '/cameras/');
     const cards = page.locator('.camera-card');
-    await cards.nth(1).waitFor();
+    await cards.nth(2).waitFor();
+    const visible = page.locator('.camera-card:visible');
+    const order = () => visible.evaluateAll(items => items.map(item => item.dataset.id));
+    const rooms = page.getByRole('navigation', { name: 'חדרי מצלמות' });
+    const all = rooms.getByRole('button', { name: 'הכל', exact: true });
+    const entrance = rooms.getByRole('button', { name: 'כניסה', exact: true });
+    const yard = rooms.getByRole('button', { name: 'חצר', exact: true });
+    const centreY = box => box.y + box.height / 2;
+    const homeY = centreY(await page.locator('.brand-mark').boundingBox());
+    for (const target of [all, yard, page.locator('#start-all'), menu]) {
+      assert.ok(Math.abs(centreY(await target.boundingBox()) - homeY) <= 1, 'room tabs and toolbar share a row');
+    }
+    assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await order(), ids);
+    assert.equal(await page.locator('.camera-room-heading').count(), 0);
+    const top = (await visible.first().boundingBox()).y;
+    await yard.click();
+    assert.equal(await yard.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await order(), [ids[1]]);
+    assert.equal((await visible.first().boundingBox()).y, top);
+    await entrance.click();
+    assert.deepEqual(await order(), [ids[0], ids[2]]);
+    await menu.click();
+    await page.locator('#reorder').click();
+    await visible.first().locator('[data-action=next]').click();
+    assert.deepEqual(await order(), [ids[2], ids[0]]);
+    await all.click();
+    assert.deepEqual(await order(), ids);
+    await page.reload();
+    await visible.nth(2).waitFor();
+    assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    await entrance.click();
+    assert.deepEqual(await order(), [ids[2], ids[0]]);
+    const [first, second] = await Promise.all([visible.first().boundingBox(), visible.nth(1).boundingBox()]);
+    await page.mouse.move(first.x + first.width * .34, first.y + first.height * .36);
+    await page.mouse.down();
+    await page.locator('.camera-drag-preview').waitFor();
+    await page.mouse.move(second.x + second.width * .34, second.y + second.height * .36);
+    await page.locator('.reorder-target').waitFor();
+    await page.mouse.up();
+    assert.deepEqual(await order(), [ids[0], ids[2]]);
+    await all.click();
+    assert.deepEqual(await order(), ids);
     await page.locator('#columns').selectOption('2');
     await menu.click();
     const name = page.locator('#layout-name');

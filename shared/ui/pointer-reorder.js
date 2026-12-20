@@ -92,7 +92,7 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     if (inside(x, y) && (x !== current.hitX || y !== current.hitY || scroll.scrollTop !== current.hitScroll)) {
       Object.assign(current, { hitX: x, hitY: y, hitScroll: scroll.scrollTop });
       const hit = document.elementFromPoint(x, y)?.closest(cardSelector);
-      const target = hit?.parentElement === grid && hit !== card ? hit : undefined;
+      const target = hit?.parentElement === grid && !hit.hidden && hit !== card ? hit : undefined;
       if (deferPreview) deferredTarget(current, target, x, y);
       else if (target) proposal(current, target);
     } else if (deferPreview && !inside(x, y)) deferredTarget(current, undefined, x, y);
@@ -128,7 +128,7 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     const current = gesture = { pointer, card, x, y, listeners, grouped: true };
     current.timer = setTimeout(() => {
       if (card.parentElement !== grid || !enabled(card, origin)) { finish(); return; }
-      current.start = [...grid.children].filter(item => item.dataset.id).map(item => item.dataset.id);
+      current.start = [...grid.children].filter(item => !item.hidden && item.dataset.id).map(item => item.dataset.id);
       const { preview, bounds, targetIndicator } = floatingPreview(card);
       Object.assign(current, { preview, targetIndicator, dx: x - bounds.left, dy: y - bounds.top });
       grid.setPointerCapture(pointer);

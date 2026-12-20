@@ -64,10 +64,12 @@ if (shortcut) {
   let stopSizing = observeShortcutSize(surface);
   window.addEventListener('pagehide', () => stopSizing());
   window.addEventListener('pageshow', event => { if (event.persisted) stopSizing = observeShortcutSize(surface); });
-  Object.assign(preferences, { columns: '1', order: [], large: new Set(), groupRooms: false, resumeSelection: false, selected: new Set(), audioByDefault: false, policy: 'economy' });
+  Object.assign(preferences, { columns: '1', order: [], large: new Set(), roomOrders: {}, resumeSelection: false, selected: new Set(), audioByDefault: false, policy: 'economy' });
 }
 let order = [];
 let roomFilter = '';
+let tileActionsCamera;
+const compactCameraGrid = matchMedia('(max-width: 560px)');
 let focusId;
 let focusRequest;
 const liveTab = crypto.randomUUID();
@@ -404,6 +406,7 @@ function updateTile(camera) {
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
   buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
+  updateSizeAvailability(camera);
   buttons.focus.hidden = actualEngine === 'xiaomi' || focusId === camera.id;
   buttons.focus.disabled = camera.catalogPending;
   label(buttons.focus, 'פתח מצלמה עם שליטה', name);
@@ -422,6 +425,24 @@ function updateTile(camera) {
   }
 }
 
+function updateSizeAvailability(camera) {
+  camera.buttons.size.hidden = !!shortcut || preferences.columns === '1' || compactCameraGrid.matches ||
+    focusId === camera.id || fullscreenId === camera.id;
+}
+
+compactCameraGrid.addEventListener('change', () => {
+  for (const camera of devices.values()) updateSizeAvailability(camera);
+});
+
+function closeTileActions(restoreFocus = false) {
+  const camera = tileActionsCamera;
+  if (!camera) return;
+  tileActionsCamera = undefined;
+  camera.actionPanel.hidden = true;
+  camera.buttons.more.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) camera.buttons.more.focus({ preventScroll: true });
+}
+
 function canUseNativeActions(camera) {
   return !camera.catalogPending && inventoryAvailable;
 }
@@ -436,8 +457,8 @@ function updateToolbar() {
   byId('start-all').disabled = !all.some(camera => !camera.wanted && engineChoice(camera).available);
   byId('stop-all').disabled = !cardReview?.engaged && !all.some(camera => camera.wanted);
   byId('refresh').disabled = refreshing;
-  byId('reorder').disabled = !all.some(camera => !camera.catalogPending) || !!focusId || !!roomFilter;
   const visible = roomOrder();
+  byId('reorder').disabled = !visible.some(id => !devices.get(id).catalogPending) || !!focusId;
   const index = visible.indexOf(focusId);
   byId('focus-previous').disabled = index <= 0;
   byId('focus-next').disabled = index < 0 || index >= visible.length - 1;
@@ -1077,6 +1098,7 @@ function setFocus(id) {
   const previous = focusId;
   const leaving = devices.get(previous);
   if (previous !== id) {
+    closeTileActions();
     releaseControl(leaving);
     leaving?.controlOpening?.abort();
   }
@@ -1085,15 +1107,17 @@ function setFocus(id) {
     setWanted(leaving, false);
   }
   focusId = id;
+  if (leaving) updateSizeAvailability(leaving);
   if (id) {
     const camera = devices.get(id);
+    updateSizeAvailability(camera);
     if (!camera.wanted) camera.focusAutoplay = true;
     setWanted(camera, true, previous !== id && (camera.nativeFailed || camera.recoveryBlocked));
   }
   byId('focus-bar').hidden = !id;
   byId('reorder-hint').hidden = !editing || !!id;
   grid.classList.toggle('is-focused', !!id);
-  paintOrder(order);
+  paintOrder();
   syncCardReviewFullscreen();
   syncPresentation();
   if (id) {
@@ -1207,6 +1231,7 @@ function setPresentation(camera, { alias = '', room = '' }) {
   if (canControl) label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
   label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
   label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
+  label(camera.buttons.more, 'פעולות מצלמה', camera.name);
 }
 
 function editPresentation(camera) {
@@ -1279,11 +1304,23 @@ function buildCard(id, name, layoutId, presentation) {
     owner: crypto.randomUUID(), desiredNative: false,
     layer: card.querySelector('.video-layer'),
     timeline: card.querySelector('.archive-timeline-trigger'),
+    actionPanel: card.querySelector('.tile-actions'),
     controlsLifetime: new AbortController(),
     moveState: { busy: false, status: '' },
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
+  camera.actionPanel.id = 'camera-actions-' + id;
+  camera.buttons.more.setAttribute('aria-controls', camera.actionPanel.id);
+  camera.buttons.more.addEventListener('click', () => {
+    const wasOpen = tileActionsCamera === camera;
+    closeTileActions();
+    if (!wasOpen) {
+      tileActionsCamera = camera;
+      camera.actionPanel.hidden = false;
+      camera.buttons.more.setAttribute('aria-expanded', 'true');
+    }
+  });
   const movement = cameraMovement(camera, () => canMoveCamera(camera), next => {
     camera.moveState = next;
     if (!camera.controlsLifetime.signal.aborted) updateTile(camera);
@@ -1368,6 +1405,8 @@ function buildCard(id, name, layoutId, presentation) {
   });
   camera.fullscreen = bindFullscreen(card, buttons.fullscreen, active => {
     fullscreenId = active ? id : undefined;
+    closeTileActions();
+    updateSizeAvailability(camera);
     if (!pageActive) return;
     if (active && !camera.wanted && !camera.review?.engaged) setWanted(camera, true);
     syncCardReviewFullscreen();
@@ -1395,8 +1434,8 @@ function buildCard(id, name, layoutId, presentation) {
     void requestFocus(id);
   });
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
-  buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
-  buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
+  buttons.previous.addEventListener('click', () => moveCamera(id, -1));
+  buttons.next.addEventListener('click', () => moveCamera(id, 1));
   observer.observe(card);
   return camera;
 }
@@ -1440,22 +1479,21 @@ function togglePlayback(camera) {
 
 const cameraLayout = bindCameraLayout(grid, () => {
   const byLayout = new Map([...devices.values()].map(camera => [camera.layoutId, camera.card]));
-  return [...preferences.large].map(id => byLayout.get(id));
+  const priority = [...new Set([...savedRoomOrder(), ...preferences.large])];
+  return priority.map(id => byLayout.get(id));
 });
-const roomHeadings = new Map();
 const reorder = bindCameraReorder(grid, {
-  enabled: () => pageActive && !focusId && !fullscreenId && !roomFilter && order.length > 1 && (window.visualViewport?.scale ?? 1) <= 1.001,
-  commit(ids, id, grouped) {
-    if (!grouped || editing) {
-      preferences.groupRooms = false;
-      settings.update({ groupRooms: false });
-    }
-    commitOrder(ids, id);
-  },
+  enabled: () => pageActive && !focusId && !fullscreenId && roomOrder().length > 1 && (window.visualViewport?.scale ?? 1) <= 1.001,
+  commit: commitOrder,
 });
 
 const matchesRoom = camera => !roomFilter || camera.room === roomFilter;
-const roomOrder = () => order.filter(id => matchesRoom(devices.get(id)));
+const savedRoomOrder = () => roomFilter && Object.hasOwn(preferences.roomOrders, roomFilter) ? preferences.roomOrders[roomFilter] : [];
+function roomOrder() {
+  if (!roomFilter) return order;
+  const ids = order.filter(id => matchesRoom(devices.get(id)));
+  return orderCameraInventory(ids.map(id => devices.get(id)), savedRoomOrder(), ids);
+}
 const roomNavigation = byId('camera-room-filter');
 
 function renderRoomNavigation() {
@@ -1469,7 +1507,7 @@ function renderRoomNavigation() {
   choices.forEach((name, index) => {
     const button = buttons.get(name) ?? document.createElement('button');
     button.type = 'button';
-    button.className = 'button';
+    button.className = 'camera-room-tab';
     button.dataset.room = name;
     button.textContent = name || 'הכל';
     button.dir = 'auto';
@@ -1491,50 +1529,28 @@ roomNavigation.addEventListener('click', event => {
 function renderOrder() {
   reorder.cancel();
   renderRoomNavigation();
-  paintOrder(order);
+  paintOrder();
 }
 
-function paintOrder(ids, groupRooms = preferences.groupRooms && !editing) {
-  const rooms = new Map();
-  groupRooms &&= !focusId && !roomFilter && ids.some(id => devices.get(id).room);
-  const rows = [];
-  ids.forEach((id, index) => {
-    const camera = devices.get(id);
-    camera.card.hidden = focusId ? id !== focusId : !matchesRoom(camera);
-    if (groupRooms) {
-      if (!rooms.has(camera.room)) rooms.set(camera.room, []);
-      rooms.get(camera.room).push(camera.card);
-    } else rows.push(camera.card);
-    camera.buttons.previous.disabled = !!roomFilter || index === 0 || camera.catalogPending;
-    camera.buttons.next.disabled = !!roomFilter || index === ids.length - 1 || camera.catalogPending;
-  });
-  for (const [room, heading] of roomHeadings) {
-    if (!rooms.has(room)) {
-      heading.remove();
-      roomHeadings.delete(room);
-    }
+function paintOrder() {
+  const ids = focusId ? [focusId] : roomOrder();
+  const positions = new Map(ids.map((id, index) => [id, index]));
+  for (const camera of devices.values()) {
+    const index = positions.get(camera.id);
+    camera.card.hidden = index === undefined;
+    camera.buttons.previous.disabled = index === undefined || index === 0 || camera.catalogPending;
+    camera.buttons.next.disabled = index === undefined || index === ids.length - 1 || camera.catalogPending;
   }
-  for (const [room, cards] of rooms) {
-    let heading = roomHeadings.get(room);
-    if (!heading) {
-      heading = document.createElement('h2');
-      heading.className = 'camera-room-heading';
-      heading.dir = 'auto';
-      heading.textContent = room || 'ללא חדר';
-      roomHeadings.set(room, heading);
-    }
-    rows.push(heading, ...cards);
+  if (tileActionsCamera?.card.hidden) closeTileActions();
+  let reference = grid.firstElementChild;
+  for (const id of ids) {
+    const card = devices.get(id)?.card;
+    if (!card) continue;
+    while (reference?.hidden) reference = reference.nextElementSibling;
+    if (card === reference) reference = reference.nextElementSibling;
+    else if (card.parentElement === grid && typeof grid.moveBefore === 'function') grid.moveBefore(card, reference);
+    else grid.insertBefore(card, reference);
   }
-  rows.forEach((card, index) => {
-    const reference = grid.children[index] || null;
-    if (card !== reference) {
-      if (card.parentElement === grid && typeof grid.moveBefore === 'function') {
-        grid.moveBefore(card, reference);
-      } else {
-        grid.insertBefore(card, reference);
-      }
-    }
-  });
   cameraLayout.update();
 }
 
@@ -1550,6 +1566,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
   for (const id of changes.pending) setCatalogPending(devices.get(id), true);
   for (const id of changes.removed) {
     const camera = devices.get(id);
+    if (tileActionsCamera === camera) closeTileActions();
     observer.unobserve(camera.card);
     camera.locating?.abort();
     camera.controlOpening?.abort();
@@ -1625,30 +1642,33 @@ function setCatalogPending(camera, pending) {
   updateTile(camera);
 }
 
-function moveCamera(id, targetId) {
-  if (!devices.has(id) || !devices.has(targetId) || id === targetId) return;
-  const next = order.filter(other => other !== id);
-  const destination = order.indexOf(targetId);
+function moveCamera(id, offset) {
+  const ids = roomOrder();
+  const index = ids.indexOf(id);
+  const destination = index + offset;
+  if (index < 0 || destination < 0 || destination >= ids.length) return;
+  const next = ids.filter(other => other !== id);
   next.splice(destination, 0, id);
-  preferences.groupRooms = false;
-  settings.update({ groupRooms: false });
   commitOrder(next, id);
 }
 
 function commitOrder(ids, id) {
   const activeControl = document.activeElement;
-  order = ids;
-  // An explicit reorder establishes a new placement priority. Subsequent size
-  // changes append to it, so growing another tile preserves existing large tiles.
-  const large = preferences.large;
-  preferences.large = new Set([...ids.map(id => devices.get(id).layoutId).filter(id => large.has(id)), ...large]);
+  const keys = ids.map(id => devices.get(id).layoutId);
+  if (roomFilter) {
+    preferences.roomOrders = { ...preferences.roomOrders, [roomFilter]: [...new Set([...keys, ...savedRoomOrder()])] };
+  } else {
+    order = ids;
+    const large = preferences.large;
+    preferences.large = new Set([...keys.filter(key => large.has(key)), ...large]);
+  }
   savePreferences();
   renderOrder();
   if (activeControl instanceof HTMLButtonElement && activeControl.disabled) {
     const { previous, next } = devices.get(id).buttons;
     (activeControl === previous ? next : previous).focus();
   }
-  byId('layout-announcement').textContent = devices.get(id).name + ' · מיקום ' + (order.indexOf(id) + 1);
+  byId('layout-announcement').textContent = devices.get(id).name + ' · מיקום ' + (ids.indexOf(id) + 1);
 }
 
 function reportCatalogIssue(message) {
@@ -1806,13 +1826,14 @@ if (!canControl) byId('edit-camera-guide').hidden = true;
 const settings = mountCameraSettings(byId('camera-settings-controls'), byId('camera-columns-controls'), {
   columns: preferences.columns, engine: preferences.engine, policy: preferences.policy, audioByDefault: preferences.audioByDefault,
   volume: preferences.volume, dualView: preferences.dualView, resumeSelection: preferences.resumeSelection,
-  groupRooms: preferences.groupRooms, layouts: preferences.layouts, quality: liveQualityPreference.defaultValue,
+  layouts: preferences.layouts, quality: liveQualityPreference.defaultValue,
   canControl, localAccount: !!account,
 }, {
   columns(value) {
     reorder.cancel();
     preferences.columns = grid.dataset.columns = value;
     settings.update({ columns: value });
+    for (const camera of devices.values()) updateSizeAvailability(camera);
     cameraLayout.update();
     savePreferences();
   },
@@ -1872,17 +1893,11 @@ const settings = mountCameraSettings(byId('camera-settings-controls'), byId('cam
     savePreferences();
     syncVisibility();
   },
-  groupRooms(value) {
-    preferences.groupRooms = value;
-    settings.update({ groupRooms: value });
-    renderOrder();
-    savePreferences();
-  },
   resetLayout() {
     preferences.columns = grid.dataset.columns = 'auto';
     preferences.large.clear();
-    preferences.groupRooms = true;
-    settings.update({ columns: 'auto', groupRooms: true });
+    preferences.roomOrders = {};
+    settings.update({ columns: 'auto' });
     order = orderCameraInventory([...devices.values()], [], catalogOrder);
     renderOrder();
     for (const camera of devices.values()) updateTile(camera);
@@ -1904,8 +1919,8 @@ const settings = mountCameraSettings(byId('camera-settings-controls'), byId('cam
     order = orderCameraInventory([...devices.values()], layout.order, catalogOrder);
     preferences.columns = grid.dataset.columns = layout.columns;
     preferences.large = new Set(layout.large);
-    preferences.groupRooms = layout.groupRooms !== false;
-    settings.update({ columns: layout.columns, groupRooms: preferences.groupRooms });
+    if (layout.roomOrders) preferences.roomOrders = layout.roomOrders;
+    settings.update({ columns: layout.columns });
     renderOrder();
     for (const camera of devices.values()) updateTile(camera);
     cameraLayout.update();
@@ -1918,7 +1933,7 @@ const settings = mountCameraSettings(byId('camera-settings-controls'), byId('cam
     if (preferences.layouts.length >= layoutLimit) return 'אפשר לשמור עד שש פריסות. מחקו פריסה כדי לשמור אחת חדשה.';
     if (preferences.layouts.some(layout => layout.name === name)) return 'כבר קיימת פריסה בשם הזה.';
     const layout = { name, columns: preferences.columns, order: order.map(id => devices.get(id).layoutId),
-      large: [...preferences.large], groupRooms: preferences.groupRooms };
+      large: [...preferences.large], roomOrders: preferences.roomOrders };
     preferences.layouts = [...preferences.layouts, layout];
     settings.update({ layouts: preferences.layouts });
     savePreferences();
@@ -2043,7 +2058,10 @@ byId('retry-direct').addEventListener('click', () => {
 byId('refresh').addEventListener('click', refreshCatalog);
 byId('try-again').addEventListener('click', refreshCatalog);
 function syncVisibility() {
-  if (document.hidden) reorder.cancel();
+  if (document.hidden) {
+    reorder.cancel();
+    closeTileActions();
+  }
   clearTimeout(hiddenTimer);
   backgroundPaused = false;
   if (preferences.policy === 'economy' && document.hidden) {
@@ -2068,12 +2086,21 @@ window.addEventListener('focus', () => {
     if (isDisplayed(camera) && !camera.archivePaused) camera.player?.resume?.();
   }
 });
+for (const type of ['pointerdown', 'focusin']) document.addEventListener(type, event => {
+  if (tileActionsCamera && event.target instanceof Element &&
+      event.target.closest('.tile-action-stack') !== tileActionsCamera.actionPanel.parentElement) closeTileActions();
+});
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.defaultPrevented && tileActionsCamera) {
+    event.preventDefault();
+    closeTileActions(true);
+  }
   if (event.key === 'Escape' && !event.defaultPrevented && focusId && !fullscreenId && !archive.active &&
       !document.querySelector('dialog[open]')) setFocus(undefined);
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;
+  closeTileActions();
   editor?.close();
   settings.close();
   serviceCheck.cancel();

@@ -6,10 +6,11 @@ import { CameraIcon } from './page-assets.tsx';
 export function LiveWorkspace() {
   return <>
   <header className="sitebar">
-    <div className="sitebar-inner">
+    <div className="sitebar-inner camera-sitebar">
       <a className="brand-mark" href="/" aria-label="דף הבית" title="דף הבית">
         <CameraIcon name="home" />
       </a>
+      <nav id="camera-room-filter" className="camera-rooms" aria-label="חדרי מצלמות" hidden />
       <div className="toolbar" role="group" aria-label="בקרי מצלמות">
         <a className="icon-button toolbar-icon" id="open-recordings" href="recordings/" aria-label="הקלטות" title="הקלטות"><CameraIcon name="sd-card" /></a>
         <button type="button" className="icon-button toolbar-icon" id="start-all" aria-label="נגן הכול" title="הפעל את כל הערוצים הזמינים" disabled>
@@ -26,7 +27,6 @@ export function LiveWorkspace() {
         <div id="camera-settings-controls" className="settings-slot"><CameraSettings /></div>
         <ThemeSlot />
       </div>
-      <nav id="camera-room-filter" className="camera-rooms" aria-label="חדרי מצלמות" hidden />
     </div>
   </header>
   <main className="cameras-main">
@@ -127,16 +127,20 @@ export function LiveWorkspace() {
         <div className="video-layer"></div>
         <h2 className="tile-name"><button type="button" data-action="edit" aria-haspopup="dialog" dir="auto" /></h2>
         <div className="tile-quality" data-no-reorder hidden />
-        <div className="tile-corners tile-controls" role="group" aria-label="גודל תצוגה">
+        <div className="tile-action-stack" data-no-reorder>
+          <button type="button" className="tile-button action-more" data-action="more" aria-expanded="false"><CameraIcon name="more-vertical" /></button>
+          <div className="tile-actions" role="group" aria-label="פעולות מצלמה" hidden>
+            <span className="tile-power-slot" />
+            <button type="button" className="tile-button action-size" data-action="size"><CameraIcon name="widen" /></button>
+            <button type="button" className="tile-button action-record" data-action="record" aria-label="הקלט שידור חי" aria-pressed="false" hidden><span className="record-glyph" aria-hidden="true" /></button>
+          </div>
           <button type="button" className="tile-button action-fullscreen" data-action="fullscreen"><CameraIcon name="expand-diagonal" /></button>
-          <button type="button" className="tile-button action-size" data-action="size"><CameraIcon name="widen" /></button>
         </div>
         <div className="order-actions" role="group" aria-label="סידור מצלמה">
           <button type="button" className="tile-button" data-action="previous"><CameraIcon name="up" /></button>
           <button type="button" className="tile-button" data-action="next"><CameraIcon name="down" /></button>
         </div>
-        <div className="tile-stack tile-controls" role="group" aria-label="הקלטות ושמע">
-          <button type="button" className="tile-button action-record" data-action="record" aria-label="הקלט שידור חי" aria-pressed="false" hidden><span className="record-glyph" aria-hidden="true" /></button>
+        <div className="tile-stack tile-controls" role="group" aria-label="שמע ודיבור">
           <button type="button" className="tile-button action-talk" data-action="talk" aria-label="פתח דיבור דו־צדדי" aria-pressed="false" hidden><CameraIcon name="microphone" /></button>
         </div>
         <div className="live-recording" hidden>

@@ -10,7 +10,7 @@ type Quality = 'auto' | 'high' | 'low';
 type TalkProbe = 'off' | '20' | '40';
 type Shortcut = { id: string; name: string };
 type Settings = Pick<Preferences, 'columns' | 'engine' | 'dualView' | 'policy' | 'audioByDefault' | 'volume' |
-  'resumeSelection' | 'groupRooms' | 'layouts'> & {
+  'resumeSelection' | 'layouts'> & {
   quality: Quality;
   qualityMessage: string;
   canControl: boolean;
@@ -36,7 +36,6 @@ type Actions = {
   volume: (value: number) => void;
   saveVolume: () => void;
   resume: (value: boolean) => void;
-  groupRooms: (value: boolean) => void;
   resetLayout: () => void;
   reorder: () => void;
   loadLayout: (name: string) => void;
@@ -230,7 +229,6 @@ export function CameraSettings({ state = defaults, actions, dialog, shortcuts = 
       <input ref={volume} id="live-volume" type="range" min="0" max="100" value={state.volume}
         onInput={event => actions?.volume(event.currentTarget.valueAsNumber)} />
       <SettingSwitch inputId="resume-selection" title="הפעל את המצלמות שבחרתי בפתיחה הבאה" detail="זכור את בחירת המצלמות" checked={state.resumeSelection} change={actions?.resume} />
-      <SettingSwitch inputId="group-rooms" title="קבץ מצלמות לפי חדר" detail="סדר את התצוגה לפי חדרים" checked={state.groupRooms} change={actions?.groupRooms} />
       <button type="button" className="button" id="reorder" aria-pressed={state.editing} onClick={actions?.reorder}>
         {state.editing ? 'סיום עריכת מצלמות' : state.canControl ? 'עריכת שמות וסדר מצלמות' : 'עריכת סדר מצלמות'}
       </button>

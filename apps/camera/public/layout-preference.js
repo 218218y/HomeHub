@@ -6,8 +6,9 @@ const storageLimit = 65536;
 /** @typedef {'auto'|'1'|'2'|'3'|'4'} Columns */
 /** @typedef {'keep'|'balanced'|'economy'} Policy */
 /** @typedef {'xiaomi'|'go2rtc'} Engine */
-/** @typedef {{name:string,columns:Columns,order:string[],large:string[],groupRooms:boolean}} SavedLayout */
-/** @typedef {{columns:Columns,order:string[],large:Set<string>,policy:Policy,engine:Engine,volume:number,audioByDefault:boolean,dualView:boolean,groupRooms:boolean,resumeSelection:boolean,selected:Set<string>,layouts:SavedLayout[]}} Preferences */
+/** @typedef {Record<string,string[]>} RoomOrders */
+/** @typedef {{name:string,columns:Columns,order:string[],large:string[],roomOrders?:RoomOrders}} SavedLayout */
+/** @typedef {{columns:Columns,order:string[],large:Set<string>,roomOrders:RoomOrders,policy:Policy,engine:Engine,volume:number,audioByDefault:boolean,dualView:boolean,resumeSelection:boolean,selected:Set<string>,layouts:SavedLayout[]}} Preferences */
 /** @typedef {Record<string,unknown>} JsonRecord */
 
 /** @param {unknown} value @returns {value is JsonRecord} */
@@ -22,6 +23,12 @@ function volume(value) { return typeof value === 'number' && Number.isInteger(va
 function ids(value) { return Array.isArray(value) && value.every(id => typeof id === 'string'); }
 /** @param {unknown} value @returns {string[]} */
 function uniqueIds(value) { return Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string'))] : []; }
+
+/** @param {unknown} value @returns {RoomOrders} */
+function roomOrders(value) {
+  return Object.fromEntries(record(value) ? Object.entries(value).flatMap(([room, items]) =>
+    room.trim() && room.length <= 80 && ids(items) && items.length ? [[room, uniqueIds(items)]] : []) : []);
+}
 
 /** @param {unknown} raw @returns {JsonRecord|null} */
 export function parseLayout(raw) {
@@ -64,7 +71,8 @@ function savedLayouts(value) {
     if (!record(item) || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 32 || names.has(item.name) ||
         !column(item.columns) || !ids(item.order) || !ids(item.large)) continue;
     names.add(item.name);
-    result.push({ name: item.name, columns: item.columns, order: uniqueIds(item.order), large: uniqueIds(item.large), groupRooms: item.groupRooms !== false });
+    result.push({ name: item.name, columns: item.columns, order: uniqueIds(item.order), large: uniqueIds(item.large),
+      ...(record(item.roomOrders) && { roomOrders: roomOrders(item.roomOrders) }) });
     if (result.length === layoutLimit) break;
   }
   return result;
@@ -80,6 +88,7 @@ export function validLayout(raw) {
     ids(layout.selected) || (Array.isArray(layout.layouts) && (!layout.layouts.length || savedLayouts(layout.layouts).length > 0)) ||
     policy(layout.policy) || layout.engine === 'xiaomi' || layout.engine === 'go2rtc' ||
     typeof layout.audioByDefault === 'boolean' || typeof layout.dualView === 'boolean' || typeof layout.groupRooms === 'boolean' || typeof layout.resumeSelection === 'boolean' ||
+    Object.keys(roomOrders(layout.roomOrders)).length > 0 ||
     volume(layout.volume));
 }
 
@@ -88,9 +97,9 @@ export function decodeCameraPreferences(raw) {
   const layout = parseLayout(raw);
   return {
     columns: column(layout?.columns) ? layout.columns : 'auto',
-    order: uniqueIds(layout?.order), large: new Set(uniqueIds(layout?.large)),
+    order: uniqueIds(layout?.order), large: new Set(uniqueIds(layout?.large)), roomOrders: roomOrders(layout?.roomOrders),
     policy: savedStreamPolicy(layout), engine: savedLiveEngine(layout), audioByDefault: defaultCameraAudio(layout),
-    dualView: savedDualView(layout), groupRooms: layout?.groupRooms !== false,
+    dualView: savedDualView(layout),
     volume: volume(layout?.volume) ? layout.volume : 100,
     resumeSelection: layout?.resumeSelection === true, selected: new Set(uniqueIds(layout?.selected)),
     layouts: savedLayouts(layout?.layouts),
@@ -106,9 +115,9 @@ export function readCameraPreferences(storage) {
 /** @param {Preferences} preferences @param {string[]} order */
 export function encodeCameraPreferences(preferences, order) {
   const serialized = JSON.stringify({
-    columns: preferences.columns, order: uniqueIds(order), large: [...preferences.large],
+    columns: preferences.columns, order: uniqueIds(order), large: [...preferences.large], roomOrders: preferences.roomOrders,
     policy: preferences.policy, policyVersion: 1, engine: preferences.engine, enginePreferenceVersion: 1,
-    audioByDefault: preferences.audioByDefault, dualView: preferences.dualView, groupRooms: preferences.groupRooms,
+    audioByDefault: preferences.audioByDefault, dualView: preferences.dualView,
     volume: preferences.volume, resumeSelection: preferences.resumeSelection, selected: [...preferences.selected], layouts: preferences.layouts,
   });
   if (serialized.length > storageLimit) throw new RangeError('Camera preferences exceed storage limit');

@@ -3,6 +3,10 @@ import { readFile } from 'node:fs/promises';
 
 export async function clickCameraControl(card, name) {
   await card.locator('.tile-screen').hover();
+  if (['size', 'power', 'record'].includes(name)) {
+    const more = card.locator('[data-action=more]');
+    if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+  }
   await card.locator(`[data-action="${name}"]`).click();
 }
 
@@ -10,7 +14,11 @@ export async function clickCameraControl(card, name) {
 // portal may still be hidden until its next commit. Wait for each actual
 // control, then keep the original size and containment requirements.
 export async function assertRecoveredPlaybackControls(tile) {
-  for (const name of ['sound', 'size', 'fullscreen']) {
+  for (const name of ['sound', 'more', 'fullscreen', 'size']) {
+    if (name === 'size') {
+      const more = tile.locator('[data-action=more]');
+      if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+    }
     const button = tile.locator(`[data-action="${name}"]`);
     await button.waitFor({ state: 'visible' }).catch(error => {
       throw new Error(`Camera ${name} control did not become visible after playback recovery`, { cause: error });
@@ -23,6 +31,7 @@ export async function assertRecoveredPlaybackControls(tile) {
       return rect.left >= card.left && rect.right <= card.right;
     }), true, `${name} stays within the camera tile`);
   }
+  await tile.locator('[data-action=more]').click();
 }
 
 export async function installMockLiveTransport(page, mount = '', recordingSource, sourceModule = false) {
@@ -66,11 +75,10 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
     return route.fulfill({ json: release ? {} : { ticket: 'a'.repeat(48) } });
   });
   await installMockLiveTransport(page, mount);
-  let moves = 0;
+  const moves = [];
   await page.route(url => url.pathname === `${mount}/api/devices/${id}/step`, async route => {
-    assert.equal(route.request().postDataJSON().direction, 'up');
+    moves.push(route.request().postDataJSON().direction);
     assert.ok(new URL(route.request().url()).searchParams.get('view'));
-    moves++;
     await route.fulfill({ json: { sent: true } });
   });
   await page.setViewportSize({ width: 1280, height: 850 });
@@ -168,12 +176,22 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await assertCentredPlayback();
   assert.equal(await same(tile, original), false);
   await screen.hover();
-  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
-    tile.locator('[data-direction="up"]').click()]);
-  assert.equal(moves, 1);
+  const pad = tile.locator('.ptz-arrows');
+  const { x, y, width, height } = await pad.boundingBox();
+  for (const [direction, dx, dy] of [['up', .68, .14], ['left', .14, .68], ['right', .86, .32], ['down', .32, .86]]) {
+    const point = { x: x + width * dx, y: y + height * dy };
+    await page.mouse.move(point.x, point.y);
+    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.dataset.direction, point), direction);
+    const sector = pad.locator(`[data-direction="${direction}"]`);
+    assert.notEqual(await sector.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
+      page.mouse.click(point.x, point.y)]);
+    await tile.locator('.ptz-controls:not([aria-busy])').waitFor();
+  }
+  assert.deepEqual(moves, ['up', 'left', 'right', 'down']);
   await tile.locator('[data-direction="up"]').focus();
   await tile.locator('[data-direction="up"]').dispatchEvent('keydown', { key: 'ArrowUp', repeat: true });
-  assert.equal(moves, 1, 'holding an arrow does not repeat a movement');
+  assert.equal(moves.length, 4, 'holding an arrow does not repeat a movement');
   await page.locator('#leave-focus').click();
   await live(id, 'go2rtc');
   assert.equal(await same(peer, peerVideo), true);
@@ -290,7 +308,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await screen.hover();
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
     tile.locator('[data-direction="up"]').press('ArrowUp')]);
-  assert.equal(moves, 2);
+  assert.deepEqual(moves, ['up', 'left', 'right', 'down', 'up']);
   const steady = await tile.locator('.video-layer video').elementHandle();
   const frozen = await peer.locator('.video-layer video').elementHandle();
   await page.evaluate(peerId => {
