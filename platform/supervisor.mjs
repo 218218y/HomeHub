@@ -43,6 +43,7 @@ import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.m
 import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
 import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
 import { syncCameraPresentation } from './cluster/camera-presentation-replica.mts';
+import { syncDreameDefaultDevice } from './cluster/dreame-default-device-replica.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
 
@@ -721,6 +722,7 @@ pilotTimer.unref();
 const dreameManualTimer = setInterval(() => dreameHistory.wakeManual(historyContext), 200);
 dreameManualTimer.unref();
 let cameraSyncAfter = 0;
+let dreameDefaultAfter = 0;
 while (true) {
   if (!coordinator.closing) {
     void lan.tick();
@@ -732,13 +734,23 @@ while (true) {
       if (!coordinator.closing) void agent.tick()?.catch(() => {});
       if (!coordinator.closing) void dreamePilot.tick(() => agent.dreameCloudPilotContext())?.catch(() => {});
       if (!coordinator.closing) void dreameHistory.tick(historyContext())?.catch(() => {});
-      if (!coordinator.closing && coordinator.canReconcile('dreame')) void coordinator.run(['dreame'], 'reconcile', async () =>
-        dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
-          const group = groups.get('dreame');
-          return alive(group?.app) && group.dreameReplicaToken && group.active
-            ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
-            : null;
-        })).catch(() => {});
+      if (!coordinator.closing && coordinator.canReconcile('dreame')) {
+        const dreameGroup = groups.get('dreame');
+        const defaultApi = performance.now() >= dreameDefaultAfter && alive(dreameGroup?.app) && dreameGroup ? agent.replicaApi() : null;
+        if (defaultApi) dreameDefaultAfter = performance.now() + 5000;
+        // One reconcile owns the Dreame data folder at a time, so the home's
+        // default robot is projected in the same turn as the shortcut replica.
+        void coordinator.run(['dreame'], 'reconcile', () => Promise.allSettled([
+          (async () => dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
+            const group = groups.get('dreame');
+            return alive(group?.app) && group.dreameReplicaToken && group.active
+              ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
+              : null;
+          }))(),
+          defaultApi && dreameGroup && syncDreameDefaultDevice(dreameGroup.dataDir, defaultApi)
+            .catch(() => { dreameDefaultAfter = performance.now() + 15_000; }),
+        ])).catch(() => {});
+      }
       const camera = groups.get('camera');
       if (!coordinator.closing && performance.now() >= cameraSyncAfter && alive(camera?.app) && camera && coordinator.canReconcile('camera')) {
         const api = agent.replicaApi();

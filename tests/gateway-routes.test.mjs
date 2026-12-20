@@ -48,7 +48,7 @@ const routes = {
       'GET /api/v1/devices/{device}/shortcut-aliases',
       'GET /api/v1/history', 'GET /api/v1/history/{id}/map', 'GET /api/v1/schedules', 'GET /api/v1/obstacles',
       'GET /api/v1/obstacles/{id}/photo', 'GET /api/v1/drive', 'GET /api/v1/commands', 'GET /api/v1/commands/{id}'],
-    control: ['POST /api/v1/device', 'POST /api/v1/drive', 'POST /api/v1/commands', 'POST /api/v1/commands/{id}',
+    control: ['POST /api/v1/device', 'POST /api/v1/default-device', 'POST /api/v1/drive', 'POST /api/v1/commands', 'POST /api/v1/commands/{id}',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(name => 'POST ' + dreameMap + name),
       'POST /api/v1/devices/{device}/native-shortcuts', 'POST /api/v1/devices/{device}/shortcut-aliases',
       'POST /api/v1/devices/{device}/map-refresh'],

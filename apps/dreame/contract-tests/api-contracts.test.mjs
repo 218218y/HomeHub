@@ -213,6 +213,15 @@ test('bootstrap validates protocol version, csrf and all devices', () => {
   rejects(d.decodeBootstrap, [{ ...value, apiVersion: 2 }, { ...value, csrf: '' }, { ...value, devices: [null] }]);
   assert.equal(d.decodeBootstrap({ ...value, apiVersion: undefined }).apiVersion, undefined);
 });
+test('the home default robot is one robot or none, with whether this computer lost a race for it', () => {
+  const value = { csrf: 'token', devices: [device], snapshot, apiVersion: 1, deviceRouting: true };
+  assert.equal(d.decodeBootstrap(value).defaultDevice, undefined);
+  assert.deepEqual(d.decodeBootstrap({ ...value, defaultDevice: { id: device.id, conflict: false } }).defaultDevice,
+    { id: device.id, conflict: false });
+  assert.deepEqual(d.decodeDefaultDevice({ id: null, conflict: true }), { id: null, conflict: true });
+  rejects(d.decodeDefaultDevice, [null, {}, { id: '', conflict: false }, { id: device.id }, { id: null, conflict: 'false' }, { conflict: false }]);
+  rejects(d.decodeBootstrap, [{ ...value, defaultDevice: { id: 7, conflict: false } }]);
+});
 test('map geometry validates finite ordered bounds, room identities and all nested coordinates', () => {
   const parsed = d.decodeMap(map);
   assert.equal(parsed.dock, undefined);

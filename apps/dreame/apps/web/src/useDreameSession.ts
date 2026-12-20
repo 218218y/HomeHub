@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { emptySnapshot, type Device, type Snapshot } from '../../../packages/api-contracts';
-import { decodeBootstrap, decodeSnapshot, type Bootstrap } from '../../../packages/api-contracts/decode';
+import { decodeBootstrap, decodeSnapshot, type Bootstrap, type DefaultDevice } from '../../../packages/api-contracts/decode';
 import { viewOnlyPage } from '../../../../../shared/ui/react/device-client.ts';
 import { prefix, read, runtimePath } from './api';
 
 const tabDevice = 'dreame.tab.device';
+// The robot last chosen explicitly in this browser, for a tab that has none.
+const lastDevice = 'dreame.device.last';
 
 function getTabDevice() {
   try { return window.sessionStorage.getItem(tabDevice); }
@@ -18,11 +20,22 @@ function rememberTabDevice(id?: string) {
   } catch { /* Browsers can disable session storage. */ }
 }
 
+function getLastDevice() {
+  try { return window.localStorage.getItem(lastDevice); }
+  catch { return null; }
+}
+
+export function rememberChosenDevice(id: string) {
+  try { window.localStorage.setItem(lastDevice, id); }
+  catch { /* Browsers can disable local storage; the tab still keeps its robot. */ }
+}
+
 export function useDreameSession() {
   const [realState, setRealState] = useState<Snapshot>(emptySnapshot);
   const [available, setAvailable] = useState(true);
   const [engineVersion, setEngineVersion] = useState<string>();
   const [devices, setDevices] = useState<Device[]>([]);
+  const [defaultDevice, setDefaultDevice] = useState<DefaultDevice>();
   const [csrf, setCsrf] = useState('');
   const [streamLost, setStreamLost] = useState(false);
   const scopedView = useRef<Snapshot | null>(null);
@@ -42,6 +55,7 @@ export function useDreameSession() {
     setEngineVersion(session.engineVersion);
     setRealState(session.snapshot);
     setDevices(session.devices);
+    setDefaultDevice(session.defaultDevice);
     setAvailable(true);
   }, []);
 
@@ -121,12 +135,15 @@ export function useDreameSession() {
       try {
         const body = await read('/session', decodeBootstrap, 'GET', undefined, undefined, controller.signal);
         if (!current()) return;
-        const preferred = scopedView.current?.device?.id ?? getTabDevice();
+        // This tab's robot, then the one last chosen in this browser, then the
+        // home's default. A robot that is no longer listed is skipped, and with
+        // none of them the tab shows the robot this computer's engine selected.
+        const preferred = [scopedView.current?.device?.id, getTabDevice(), getLastDevice(), body.defaultDevice?.id]
+          .find(id => id && body.devices.some(device => device.id === id));
         let snapshot = body.snapshot;
         // Opening another robot's view is a gateway write. A view-only account
         // follows the robot the home selected instead of retrying a refusal.
-        if (body.deviceRouting && !viewOnlyPage() && preferred && preferred !== snapshot.device?.id &&
-            body.devices.some(device => device.id === preferred)) {
+        if (body.deviceRouting && !viewOnlyPage() && preferred && preferred !== snapshot.device?.id) {
           snapshot = await read('/device', decodeSnapshot, 'POST', { id: preferred, viewOnly: true }, body.csrf, controller.signal);
           if (snapshot.device?.id !== preferred || !snapshot.runtimeGeneration) throw new Error('invalid robot view');
         }
@@ -155,5 +172,6 @@ export function useDreameSession() {
       controller.abort(); stream?.close(); window.clearTimeout(retry); window.clearTimeout(watchdog);
     };
   }, [applySession, showDevice]);
-  return { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession, setMapVisible };
+  return { realState, available, engineVersion, devices, setDevices, defaultDevice, setDefaultDevice, csrf, streamLost, applySession, showDevice,
+    clearDevice, refreshSession, setMapVisible };
 }

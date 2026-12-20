@@ -737,6 +737,106 @@ async fn local_session_and_command_boundary() {
 }
 
 #[tokio::test]
+async fn the_home_default_robot_is_a_protected_choice_that_switches_nothing() {
+    let address = "127.0.0.1:38731";
+    let dir = std::env::temp_dir().join(format!("dreame-home-default-{}", Uuid::new_v4()));
+    let app = Bridge::new(address.into(), PathBuf::new(), dir.clone());
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    app.account.lock().await.devices = vec![
+        (
+            first,
+            DeviceInfo {
+                did: "first".into(),
+                ..Default::default()
+            },
+        ),
+        (
+            second,
+            DeviceInfo {
+                did: "second".into(),
+                ..Default::default()
+            },
+        ),
+    ];
+    let service = routes(app.clone());
+    let session = || async {
+        let reply = service
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/session")
+                    .header(header::HOST, address)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = reply.headers()[header::SET_COOKIE].to_str().unwrap();
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        let body = axum::body::to_bytes(reply.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        (cookie, serde_json::from_slice::<Value>(&body).unwrap())
+    };
+    let (cookie, body) = session().await;
+    assert_eq!(
+        body["defaultDevice"],
+        json!({ "id": null, "conflict": false })
+    );
+    let choose = |choice: Value, csrf: &str| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/default-device")
+            .header(header::HOST, address)
+            .header(header::ORIGIN, format!("http://{address}"))
+            .header(header::COOKIE, &cookie)
+            .header("x-dreame-csrf", csrf)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(choice.to_string()))
+            .unwrap()
+    };
+    for (choice, csrf, expected) in [
+        (
+            json!({ "id": first, "expected": null }),
+            "missing",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({ "id": Uuid::new_v4(), "expected": null }),
+            app.csrf.as_str(),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            json!({ "id": first, "expected": null, "device": first }),
+            app.csrf.as_str(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({ "id": first, "expected": null }),
+            app.csrf.as_str(),
+            StatusCode::OK,
+        ),
+        (
+            json!({ "id": second, "expected": null }),
+            app.csrf.as_str(),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        let reply = service.clone().oneshot(choose(choice, csrf)).await.unwrap();
+        assert_eq!(reply.status(), expected);
+    }
+    assert_eq!(
+        session().await.1["defaultDevice"],
+        json!({ "id": first, "conflict": false })
+    );
+    // A display preference: no robot was opened, selected or remembered here.
+    assert!(app.runtimes.read().unwrap().is_empty());
+    assert!(app.visible_snapshot()["device"].is_null());
+    assert!(!dir.join("device").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn switches_while_previous_robot_is_busy_and_routes_coordinator_by_device() {
     use dreame_cloud::http::BoxFuture;
     use dreame_cloud::{HttpRequest, HttpResponse, HttpTransport};

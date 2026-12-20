@@ -26,7 +26,8 @@ import { Maintenance } from './Maintenance';
 import { FaultAlerts } from './FaultAlerts';
 import { CleaningLevels } from './CleaningLevels';
 import { useLiveMap } from './useLiveMap';
-import { useDreameSession } from './useDreameSession';
+import { rememberChosenDevice, useDreameSession } from './useDreameSession';
+import { DefaultRobot } from './DefaultRobot';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
 import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from './cleaningZones';
@@ -103,7 +104,8 @@ export function App() {
   const [demo, setDemo] = useState(() => shortcut ? false : initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
-  const { realState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession, showDevice, clearDevice, refreshSession, setMapVisible } = useDreameSession();
+  const { realState, available, engineVersion, devices, setDevices, defaultDevice, setDefaultDevice, csrf, streamLost, applySession, showDevice,
+    clearDevice, refreshSession, setMapVisible } = useDreameSession();
   const [page, setPage] = useState<Page>('control');
   const workspaceRef = useRef<HTMLDivElement>(null);
   const pageEntryTarget = useRef<'journal' | undefined>(undefined);
@@ -381,6 +383,7 @@ export function App() {
       const result = await read('/device', decodeSnapshot, 'POST', { id }, csrf);
       if (result.device?.id !== id) throw new Error('invalid robot selection');
       showDevice(result);
+      rememberChosenDevice(id);
       changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
     } catch (error) {
       // Selection may have committed before an HTTP response was lost. Read
@@ -390,6 +393,7 @@ export function App() {
         if (current?.snapshot.device?.id === id) {
           applySession(current);
           showDevice(current.snapshot);
+          rememberChosenDevice(id);
           changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
           return;
         }
@@ -1065,6 +1069,8 @@ export function App() {
                   {devices.map(device => <option key={device.id} value={device.id} dir="auto">{device.name}</option>)}
                 </select>
               </label>}
+              {!demo && devices.length > 1 && defaultDevice && csrf && <DefaultRobot devices={devices} value={defaultDevice} csrf={csrf}
+                disabled={readOnlyAccount || !available} t={t} onChange={setDefaultDevice} onNotice={setNotice}/>}
               <dl>
               <dt>{t('model')}</dt><dd dir="auto">{snapshot.device?.model || '—'}</dd>
               <dt>{t('version')}</dt><dd dir="auto">{snapshot.device?.firmware || '—'}</dd>
