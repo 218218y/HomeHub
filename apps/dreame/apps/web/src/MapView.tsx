@@ -18,7 +18,7 @@ export type DriveTarget = { selecting: boolean; point?: Point; onPick: (point?: 
 export type Scope = 'all' | 'rooms' | 'zone';
 type CanvasEdit = Exclude<MapEdit, { kind: 'roomProfile' }>;
 type Props = {
-  map?: MapData; live?: MapLive; liveDock?: LiveDock; dockedOnMap?: boolean; liveProgressStale?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
+  map?: MapData; live?: MapLive; liveDock?: LiveDock; dockedOnMap?: boolean; liveProgressStale?: boolean; savedCatalogue?: boolean; hideSavedRobot?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
   rooms: number[]; zones?: Bounds[]; toggleRoom: (id: number) => void;
   addZone?: (bounds: Bounds) => void; updateZone?: (index: number, expected: Bounds, next: Bounds) => void; removeZone?: (index: number) => void; clearZones?: () => void;
   planArea?: { exclusion?: Bounds; path?: string; onMark?: (bounds: Bounds) => void; resize?: { bounds: Bounds; limits: Bounds; onChange: (bounds: Bounds) => void; onRemove: () => void } };
@@ -613,7 +613,7 @@ export function MapView(props: Props) {
   const dock = props.liveDock ? props.liveDock.pose : map?.dock;
   const dockSource = props.liveDock ? 'dockPositionLive' : 'dockPositionSaved';
   const robot = props.dockedOnMap && !props.readOnly && !props.drivePreview && props.liveDock?.pose
-    ? props.liveDock.pose : props.liveProgressStale ? undefined : live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
+    ? props.liveDock.pose : props.liveProgressStale ? undefined : live?.robot ?? (props.drivePreview || props.hideSavedRobot ? undefined : map?.savedRobot);
   const exclusionEditing = rectangleDraft?.id === 'exclusion';
   const displayedZones = zones.map((bounds, index) => rectangleDraft?.id === `zone-${index}` ? rectangleDraft.bounds : bounds);
   const area = drawing ? draft ?? (editTool ? editMark : undefined) : undefined;
@@ -627,7 +627,8 @@ export function MapView(props: Props) {
     <div className="map-header">
       <div className="map-title"><span className="small-icon"><MapIcon size={18}/></span>
         <div><h2>{t(heading)}</h2>{props.connection && <span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span>}
-          {dock && !demo && !props.readOnly && props.connection && <span className="map-label">{t(dockSource)}</span>}</div>
+          {dock && !demo && !props.readOnly && props.connection && <span className="map-label">{t(dockSource)}</span>}
+          {props.savedCatalogue && <span className="map-label">{t('mapCatalogueVerified')}</span>}</div>
       </div>
       {props.headerAction}
     </div>

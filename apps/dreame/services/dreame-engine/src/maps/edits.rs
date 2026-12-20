@@ -1,4 +1,4 @@
-use super::{attach_profiles, live_frame, map_version, read_active};
+use super::{attach_profiles, map_version, read_active};
 use dreame::Robot;
 use dreame::mapedit::{self, Edit, MapAccess};
 use dreame_cloud::ActionId;
@@ -135,7 +135,10 @@ impl CheckEdit {
     pub async fn observe(&self, robot: &Robot, map_id: i64) -> anyhow::Result<Option<bool>> {
         match self {
             Self::Profiles { revision } => {
-                let frame = live_frame(robot).await?;
+                let (_, frame) = super::read_active_current(robot, map_id).await?;
+                let Some(frame) = frame else {
+                    return Ok(None);
+                };
                 if frame.trailer.curid.as_ref().map(|value| value.value) != Some(map_id) {
                     return Ok(None);
                 }
@@ -308,6 +311,9 @@ fn water_bounds(robot: &Robot, status: &dreame_model::Status) -> (i64, i64) {
 
 pub async fn room_profiles(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<Value> {
     let (mut map, live) = read_active(robot, id, revision).await?;
+    let Some(live) = live else {
+        return Ok(json!({ "profiles": [] }));
+    };
     if !has_matching_profiles(&map, &live) {
         return Ok(json!({ "profiles": [] }));
     }
@@ -425,14 +431,23 @@ pub async fn prepare_edit(
     change: &MapEdit,
 ) -> anyhow::Result<(Command, VerifyEdit)> {
     let (mut map, live) = read_active(robot, id, revision).await?;
+    if matches!(
+        change,
+        MapEdit::MergeRooms { .. } | MapEdit::SplitRoom { .. }
+    ) {
+        anyhow::ensure!(live.is_some(), "current room topology settings unavailable");
+    }
     let (edit, profile_verification) = if let MapEdit::RoomProfile {
         room_id,
         profile_revision,
         values,
     } = change
     {
-        anyhow::ensure!(has_matching_profiles(&map, &live), "unknown room profile");
-        attach_profiles(&mut map, &live);
+        let live = live
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("current room settings unavailable"))?;
+        anyhow::ensure!(has_matching_profiles(&map, live), "unknown room profile");
+        attach_profiles(&mut map, live);
         let status = profile_capabilities(robot).await?;
         let (edit, verify) =
             apply_profile(robot, &status, &map, *room_id, profile_revision, values)?;
@@ -450,10 +465,11 @@ pub async fn prepare_edit(
         // The upstream command resends the whole restriction group. Refuse if the live map
         // contains a different group so that a cached floor cannot wipe a newer edit.
         anyhow::ensure!(
-            live.trailer
-                .vw
-                .as_ref()
-                .is_none_or(|walls| map.stored_vw.as_ref() == Some(walls)),
+            (live.is_some() || map.stored_vw.is_some())
+                && live
+                    .as_ref()
+                    .and_then(|frame| frame.trailer.vw.as_ref())
+                    .is_none_or(|walls| map.stored_vw.as_ref() == Some(walls)),
             "map restrictions changed"
         );
         anyhow::ensure!(!edit_is_present(&map, &edit), "restriction already exists");
@@ -534,7 +550,10 @@ fn edit_is_present(map: &Map, edit: &Edit) -> bool {
 
 pub async fn verify_edit(robot: &Robot, id: i64, edit: &VerifyEdit) -> anyhow::Result<bool> {
     if let VerifyEdit::Profiles(expected) = edit {
-        let frame = live_frame(robot).await?;
+        let (_, frame) = super::read_active_current(robot, id).await?;
+        let Some(frame) = frame else {
+            return Ok(false);
+        };
         if frame
             .trailer
             .curid

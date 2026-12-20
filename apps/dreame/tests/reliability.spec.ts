@@ -313,6 +313,31 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
   return { detail, floor, sent, ids, publishHeld, open, zone };
 }
 
+test('a saved native shortcut retains its map and zone while active-floor verification recovers', async ({ page }) => {
+  const { floor, sent } = await zoneFixture(page, { snapshot: { activeMap: null, charging: true } });
+  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }));
+  await page.goto('/');
+  const area = page.getByRole('region', { name: 'Temporary no-go area' });
+  await area.getByRole('button', { name: 'Temporary area options: Table' }).click();
+  await expect(area.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  await page.locator('.shortcut-run').filter({ hasText: 'Kitchen' }).click();
+  const dialog = approval(page);
+  await expect(dialog.getByText('The linked map is shown. Waiting to verify it is active before starting.')).toBeVisible();
+  await expect(dialog.locator('.shortcut-map-preview:not(.shortcut-map-preview-empty)')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeDisabled();
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id,
+    activeMapSource: 'savedCatalogue', navigationMap: floor.id, maps: [floor], charging: true, coordinationArmed: true,
+    mapHoldReady: true, mapHoldRelease: true, shortcutProtocol: 2, coordinationUpdatedAt: Date.now() };
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })), snapshot);
+  await expect(dialog.locator('.native-zone-preview')).toHaveCount(1);
+  await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(area.getByRole('button', { name: 'Add temporary no-go' })).toBeEnabled();
+  await expect(page.getByText('Active map verified from the robot catalogue', { exact: true })).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
 test('a cloud shortcut adds the private shortcut zone first and starts only on the confirmed map', async ({ page }) => {
   const { detail, floor, sent, ids, publishHeld, open, zone } = await zoneFixture(page);
   const dialog = await open();

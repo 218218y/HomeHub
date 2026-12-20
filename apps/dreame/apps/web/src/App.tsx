@@ -840,6 +840,8 @@ export function App() {
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
             style={controlsWidth ? { '--controls-width': `${controlsWidth}px` } as CSSProperties : undefined}>
             <MapView map={map} live={live} liveDock={liveDock} liveProgressStale={liveProgressStale}
+              savedCatalogue={onActiveMap && snapshot.activeMapSource === 'savedCatalogue'}
+              hideSavedRobot={!demo && (snapshot.activeMapSource === 'savedCatalogue' || !onActiveMap)}
               progress={!demo && <CleaningProgress snapshot={snapshot} coordinatedFresh={coordinationFresh} t={t}/>}
               dockedOnMap={onActiveMap && mapCurrent && !mapIsStale && snapshot.connection === 'online' && phase === 'docked' && snapshot.charging === true}
               deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={displayedScope ?? 'all'} rooms={displayedRooms} scopeLocked={scopeLocked} activeZones={displayedZones}
@@ -928,7 +930,8 @@ export function App() {
                       selectedArea={selectedArea} chooseArea={area => setAreaChoice(area ? {view, floor:mapId, area} : undefined)}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${view}`} device={deviceId} csrf={readOnlyAccount ? undefined : csrf}
-                    map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
+                    map={mapCurrent ? map : undefined}
+                    mapReady={onActiveMap && mapCurrent && !mapIsStale}
                     canStart={inactive && !disabled && !mapHold} canStartHeld={inactive && !disabled && heldNative}
                     snapshot={snapshot} coordinationFresh={coordinationFresh}
                     canStop={canStop && !stopping && (!mapHold || heldNativeStop)} run={(data, held) => command(data, false, held)} t={t}/>}

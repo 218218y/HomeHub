@@ -214,10 +214,7 @@ pub(super) async fn prepare(
         setting.validate_robot(robot)?;
         if setting.requires_saved_map() {
             let floors = maps::read_floors(robot).await?;
-            anyhow::ensure!(
-                floors.current.is_some() && floors.navigation.is_some(),
-                "saved map unavailable"
-            );
+            anyhow::ensure!(floors.active.is_some(), "saved map unavailable");
         }
     }
     let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
@@ -373,32 +370,39 @@ pub(super) async fn prepare(
                 "invalid rooms"
             );
             let map = maps::read_target(robot, map_id.0, revision).await?;
-            if expected_mode.is_some() {
-                anyhow::ensure!(!after_cancel, "independent plan cannot replace work");
-                let observed = fresh(
-                    robot,
-                    &[ACTIVITY, &[MODE, ROUTE, PropId::new(4, 26)]].concat(),
-                )
-                .await?;
-                independent_mode_guard(&observed, expected_mode.as_deref(), *passes, true)?;
-            }
-            anyhow::ensure!(
-                rooms.iter().all(|id| map
-                    .rooms
+            let profiles_available = rooms.iter().all(|id| {
+                map.rooms
                     .get(id)
                     .and_then(|room| room.settings.as_ref())
-                    .is_some_and(|s| s.len() >= 3)),
-                "missing per-room settings"
-            );
+                    .is_some_and(|settings| settings.len() >= 3)
+            });
+            let mut options = CleanOptions {
+                passes: *passes,
+                ..Default::default()
+            };
+            if expected_mode.is_some() || !profiles_available {
+                if expected_mode.is_some() {
+                    anyhow::ensure!(!after_cancel, "independent plan cannot replace work");
+                }
+                let observed = fresh(
+                    robot,
+                    &[
+                        ACTIVITY,
+                        &[MODE, ROUTE, CUSTOMIZED_CLEANING, SUCTION, WATER, WETNESS],
+                    ]
+                    .concat(),
+                )
+                .await?;
+                if expected_mode.is_some() {
+                    independent_mode_guard(&observed, expected_mode.as_deref(), *passes, true)?;
+                }
+                if !profiles_available {
+                    options =
+                        global_room_options(&observed, wetness_level(robot, &observed), *passes)?;
+                }
+            }
             (
-                control::clean_rooms(
-                    &map,
-                    rooms,
-                    CleanOptions {
-                        passes: *passes,
-                        ..Default::default()
-                    },
-                )?,
+                control::clean_rooms(&map, rooms, options)?,
                 Verify::State("cleaning"),
             )
         }
@@ -515,11 +519,12 @@ pub(super) async fn prepare(
                     "disable customized cleaning first"
                 );
                 anyhow::ensure!(
-                    calibration.room_ids.iter().all(|id| map
-                        .rooms
-                        .get(id)
-                        .and_then(|r| r.settings.as_ref())
-                        .is_some_and(|s| s.len() >= 3)),
+                    (options.suction.is_some() && options.water.is_some())
+                        || calibration.room_ids.iter().all(|id| map
+                            .rooms
+                            .get(id)
+                            .and_then(|r| r.settings.as_ref())
+                            .is_some_and(|s| s.len() >= 3)),
                     "missing room settings"
                 );
                 (
@@ -789,6 +794,42 @@ fn zone_water(status: &Status, wetness: Option<u8>) -> Option<WaterVolume> {
     })
 }
 
+/// When the robot only returns a cleaning-log frame, never copy the
+/// previous run's room settings. With customized cleaning explicitly off,
+/// the current global settings are the intended inputs to the native room
+/// command. If any setting is unreadable, require a current room profile.
+fn global_room_options(
+    status: &Status,
+    wetness: Option<u8>,
+    passes: Option<u32>,
+) -> anyhow::Result<CleanOptions> {
+    anyhow::ensure!(
+        free_for_work(status)
+            && genius(status).is_none_or(|code| code == 0)
+            && status
+                .raw
+                .get(&CUSTOMIZED_CLEANING)
+                .and_then(RawValue::as_i64)
+                == Some(0)
+            && mode(status).is_some(),
+        "current room settings unavailable for customized cleaning"
+    );
+    let suction = status
+        .suction
+        .and_then(|value| value.known())
+        .map(|value| value.code());
+    let water = zone_water(status, wetness).map(|value| value.code());
+    anyhow::ensure!(
+        suction.is_some() && water.is_some(),
+        "current global cleaning settings unavailable"
+    );
+    Ok(CleanOptions {
+        passes: Some(passes.unwrap_or(1)),
+        suction,
+        water,
+    })
+}
+
 pub(super) fn station_command(robot: &Robot, operation: StationOp) -> Command {
     let build = robot.capabilities().and_then(|c| c.fw_build).or_else(|| {
         robot
@@ -843,6 +884,38 @@ pub(super) fn genius_write(code: i64) -> Command {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn global_room_options_require_explicit_current_settings_and_no_customization() {
+        use super::*;
+        use dreame_model::enums::{ChargingStatus, State, TaskStatus};
+        let mut status = Status::default();
+        for (id, value) in [
+            (PropId::new(2, 1), State::Charging.code()),
+            (PropId::new(3, 2), ChargingStatus::Charging.code()),
+            (PropId::new(4, 7), TaskStatus::Completed.code()),
+            (PropId::new(4, 17), 0),
+            (PropId::new(4, 25), SelfWashBaseStatus::Idle.code()),
+            (MODE, CleaningMode::Sweeping.code()),
+            (SUCTION, 1),
+            (WATER, WaterVolume::Medium.code()),
+        ] {
+            status.update(id, &RawValue::Int(value));
+        }
+        assert!(global_room_options(&status, Some(17), Some(2)).is_err());
+        status.update(CUSTOMIZED_CLEANING, &RawValue::Int(0));
+        let options = global_room_options(&status, Some(17), Some(2)).unwrap();
+        assert_eq!(
+            options,
+            CleanOptions {
+                passes: Some(2),
+                suction: Some(1),
+                water: Some(WaterVolume::Medium.code())
+            }
+        );
+        status.update(CUSTOMIZED_CLEANING, &RawValue::Int(1));
+        assert!(global_room_options(&status, Some(17), Some(2)).is_err());
+    }
+
     #[test]
     fn setting_preflight_keeps_dependencies_and_route_verification_context() {
         use crate::device_settings::DeviceSetting;

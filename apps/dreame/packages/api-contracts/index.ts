@@ -177,6 +177,7 @@ export type Snapshot = {
   cleanGenius?: { level: GeniusLevel; mode?: GeniusMode | null } | null;
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[]; vacuumRoutes?: VacuumRoute[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string | null; navigationMap?: string | null; live?: MapLive;
+  activeMapSource?: 'liveFrame' | 'savedCatalogue' | null;
   liveDock?: LiveDock | null;
   station: StationAction[]; stationAfterCancel?: StationAction[];
   exclusionBusy?: boolean;
