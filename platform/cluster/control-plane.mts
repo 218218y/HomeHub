@@ -120,6 +120,31 @@ export class ControlPlane {
       p_mutation: mutation, p_previous: previous }, true, 1024);
   }
 
+  dreameAliases() {
+    return this.#rpc('dreame_alias_read', {}, true, 4 * 1024 * 1024);
+  }
+
+  changeDreameAlias(device: string, shortcut: number, value: unknown, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc('dreame_alias_mutate', { p_device: device, p_shortcut: shortcut, p_value: value,
+      p_expected: expected, p_mutation: mutation, p_previous: previous }, true, 4096);
+  }
+
+  aircareSchedules() {
+    return this.#rpc('aircare_schedule_read', {}, true, 512 * 1024);
+  }
+
+  changeAircareSchedule(id: string, value: unknown, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc('aircare_schedule_mutate', {p_id:id,p_value:value,p_expected:expected,p_mutation:mutation,p_previous:previous},true,4096);
+  }
+
+  claimAircareSchedule(id: string, revision: number, device: string, model: string) {
+    return this.#rpc('aircare_schedule_claim', {p_id:id,p_revision:revision,p_device:device,p_model:model},true,4096);
+  }
+
+  finishAircareSchedule(permit: string, outcome: string) {
+    return this.#rpc('aircare_schedule_finish', {p_permit:permit,p_outcome:outcome});
+  }
+
   async approve(proof: PairingProof) {
     await this.#rpc('approve_node', { p_node: proof.nodeId, p_key: proof.publicKey, p_code: proof.code });
   }

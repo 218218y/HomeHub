@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Droplets, ListOrdered, Pencil, Play, RefreshCw, Plus, Repeat2, ShieldCheck, Tag, Trash2, Type, Wind } from 'lucide-react';
 import type { Bounds, Command, MapData, NativeShortcutDetail, NativeShortcutEdit, NativeShortcutList, NativeShortcutTask, Receipt, SavedLivingKitchen, ShortcutAlias, ShortcutMark, Snapshot } from '../../../packages/api-contracts';
-import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeSavedLivingKitchen, decodeShortcutAliases } from '../../../packages/api-contracts/decode';
+import { decodeNativeShortcut, decodeNativeShortcuts, decodeNativeShortcutWrite, decodeSavedLivingKitchen, decodeShortcutAliases, decodeShortcutAliasReport } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
 import { localizedRoom } from './MapView';
@@ -28,7 +28,8 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   // The shortcut whose start is waiting for the person's approval.
   const [confirming, setConfirming] = useState<number>();
   const [aliases, setAliases] = useState<ShortcutAlias[]>();
-  const [aliasDraft, setAliasDraft] = useState<{ text: string; marks: ShortcutMark[] }>();
+  const [aliasSync, setAliasSync] = useState<{ conflicts: number[]; pending: boolean; shared: boolean }>();
+  const [aliasDraft, setAliasDraft] = useState<{ text: string; marks: ShortcutMark[]; expected: ShortcutAlias | null }>();
   const [aliasBusy, setAliasBusy] = useState(false);
   const [aliasFailed, setAliasFailed] = useState(false);
   const panelId = useId();
@@ -92,18 +93,23 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   }, [visible, plansEndpoint, map?.revision]);
 
   useEffect(() => {
-    if (!online) return;
+    if (!online || aliasBusy) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => read(aliasEndpoint, decodeShortcutAliases, 'GET', undefined, undefined, controller.signal)
-      .then(value => { if (!controller.signal.aborted) setAliases(value); })
+    const load = () => read(aliasEndpoint + '?shared=true', decodeShortcutAliasReport, 'GET', undefined, undefined, controller.signal)
+      .then(value => {
+        if (controller.signal.aborted) return;
+        setAliases(value.aliases);
+        setAliasSync(value);
+        timer = setTimeout(load, 5000);
+      })
       // An older engine has no nicknames; the page then shows the robot's names only.
       .catch(error => {
         if (!controller.signal.aborted && !(error instanceof ApiError && error.status === 404)) timer = setTimeout(load, 3000);
       });
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [online, aliasEndpoint]);
+  }, [online, aliasEndpoint, aliasBusy]);
 
   const refresh = useCallback(async (id: number | undefined): Promise<boolean> => {
     activeRead.current?.abort();
@@ -195,12 +201,13 @@ export function NativeShortcuts({ device, map, csrf, canStart, canStartHeld, can
   }
 
   // No alias and no marks removes the entry.
-  async function saveAlias(id: number, name: string, alias: string | null, marks: readonly ShortcutMark[]): Promise<boolean> {
+  async function saveAlias(id: number, name: string, alias: string | null, marks: readonly ShortcutMark[],
+    expected: ShortcutAlias | null = aliases?.find(entry => entry.id === id) ?? null): Promise<boolean> {
     if (!csrf) return false;
     setAliasBusy(true);
     setAliasFailed(false);
     try {
-      setAliases(await read(aliasEndpoint, decodeShortcutAliases, 'POST', { id, name, alias, marks }, csrf));
+      setAliases(await read(aliasEndpoint, decodeShortcutAliases, 'POST', { id, name, alias, marks, expected: { value: expected } }, csrf));
       return true;
     } catch {
       setAliasFailed(true);
@@ -472,17 +479,20 @@ ${details.shortcut.name}`)) return;
           </div>
           {details.tasks && <span className="native-stage-count"><bdi dir="ltr">{details.tasks.length}</bdi> {t('nativeStages')}</span>}
         </div>
+        {aliasSync?.conflicts.length ? <p role="alert" className="dialog-error">{t('nativeAliasConflict')}</p> : null}
+        {aliasSync?.shared && aliasSync.pending && <p className="info-copy" role="status">{t('nativeAliasPending')}</p>}
         {csrf && aliases && (aliasDraft === undefined
           ? <button type="button" className="secondary-button native-alias-open" onClick={() => {
               setAliasFailed(false);
-              setAliasDraft({ text: aliasOf(details.shortcut) ?? '', marks: marksOf(details.shortcut) });
+              setAliasDraft({ text: aliasOf(details.shortcut) ?? '', marks: marksOf(details.shortcut),
+                expected: aliases.find(entry => entry.id === details.shortcut.id) ?? null });
             }}>
               <Tag size={15} aria-hidden="true"/>{t(entryOf(details.shortcut) ? 'nativeAliasEdit' : 'nativeAliasAdd')}</button>
           : <form className="native-alias-form" onSubmit={event => {
               event.preventDefault();
               const { id, name } = details.shortcut;
               const text = aliasDraft.text.trim();
-              if (text || aliasDraft.marks.length) void saveAlias(id, name, text || null, aliasDraft.marks).then(saved => { if (saved) setAliasDraft(undefined); });
+              if (text || aliasDraft.marks.length) void saveAlias(id, name, text || null, aliasDraft.marks, aliasDraft.expected).then(saved => { if (saved) setAliasDraft(undefined); });
             }}>
               <label>{t('nativeAlias')}<input autoFocus maxLength={40} dir="auto" value={aliasDraft.text} disabled={aliasBusy}
                 onChange={event => setAliasDraft({ ...aliasDraft, text: event.target.value })}/></label>
@@ -491,7 +501,7 @@ ${details.shortcut.name}`)) return;
                 <button type="submit" className="primary-button" disabled={aliasBusy || !(aliasDraft.text.trim() || aliasDraft.marks.length)}>{t('nativeAliasSave')}</button>
                 {entryOf(details.shortcut) && <button type="button" className="secondary-button" disabled={aliasBusy} onClick={() => {
                   const { id, name } = details.shortcut;
-                  void saveAlias(id, name, null, []).then(saved => { if (saved) setAliasDraft(undefined); });
+                  void saveAlias(id, name, null, [], aliasDraft.expected).then(saved => { if (saved) setAliasDraft(undefined); });
                 }}>{t('nativeAliasRemove')}</button>}
                 <button type="button" className="secondary-button" disabled={aliasBusy} onClick={() => setAliasDraft(undefined)}>{t('cancelEdit')}</button>
               </div>

@@ -24,6 +24,7 @@ import { WorkConfirmation } from './WorkConfirmation';
 import releaseManifest from '../../../package.json' with { type: 'json' };
 import { Maintenance } from './Maintenance';
 import { FaultAlerts } from './FaultAlerts';
+import { CleaningProgress } from './CleaningProgress';
 import { CleaningLevels } from './CleaningLevels';
 import { useLiveMap } from './useLiveMap';
 import { rememberChosenDevice, useDreameSession } from './useDreameSession';
@@ -839,6 +840,7 @@ export function App() {
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
             style={controlsWidth ? { '--controls-width': `${controlsWidth}px` } as CSSProperties : undefined}>
             <MapView map={map} live={live} liveDock={liveDock} liveProgressStale={liveProgressStale}
+              progress={!demo && <CleaningProgress snapshot={snapshot} coordinatedFresh={coordinationFresh} t={t}/>}
               dockedOnMap={onActiveMap && mapCurrent && !mapIsStale && snapshot.connection === 'online' && phase === 'docked' && snapshot.charging === true}
               deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={displayedScope ?? 'all'} rooms={displayedRooms} scopeLocked={scopeLocked} activeZones={displayedZones}
               cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}

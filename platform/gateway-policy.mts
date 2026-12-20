@@ -64,8 +64,8 @@ const policy = {
   },
   aircare: {
     page: '/', cookie: 'homehub_aircare', headers: ['x-aircare-client'],
-    read: [route('/|/health|' + file), route('/api/devices(?:/[a-f0-9]{8}/history)?')],
-    control: [route('/api/devices/[a-f0-9]{8}/(?:refresh|command)', 'POST')],
+    read: [route('/|/health|' + file), route('/api/devices(?:/[a-f0-9]{8}/history)?|/api/schedules')],
+    control: [route('/api/devices/[a-f0-9]{8}/(?:refresh|command)', 'POST'), route('/api/schedules', 'POST')],
   },
 } satisfies Record<string, AppPolicy>;
 

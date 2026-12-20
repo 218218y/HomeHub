@@ -45,6 +45,8 @@ import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
 import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
 import { syncCameraPresentation } from './cluster/camera-presentation-replica.mts';
 import { syncDreameDefaultDevice } from './cluster/dreame-default-device-replica.mts';
+import { syncDreameAliases } from './cluster/dreame-alias-replica.mts';
+import { aircareScheduleEndpoint, syncAircareSchedules } from './cluster/aircare-schedules.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
 
@@ -738,6 +740,8 @@ const dreameManualTimer = setInterval(() => dreameHistory.wakeManual(historyCont
 dreameManualTimer.unref();
 let cameraSyncAfter = 0;
 let dreameDefaultAfter = 0;
+let dreameAliasesAfter = 0;
+let aircareSchedulesAfter = 0;
 while (true) {
   if (!coordinator.closing) {
     void lan.tick();
@@ -753,6 +757,8 @@ while (true) {
         const dreameGroup = groups.get('dreame');
         const defaultApi = performance.now() >= dreameDefaultAfter && alive(dreameGroup?.app) && dreameGroup ? agent.replicaApi() : null;
         if (defaultApi) dreameDefaultAfter = performance.now() + 5000;
+        const aliasesApi = performance.now() >= dreameAliasesAfter && alive(dreameGroup?.app) && dreameGroup ? agent.replicaApi() : null;
+        if (aliasesApi) dreameAliasesAfter = performance.now() + 5000;
         // One reconcile owns the Dreame data folder at a time, so the home's
         // default robot is projected in the same turn as the shortcut replica.
         void coordinator.run(['dreame'], 'reconcile', () => Promise.allSettled([
@@ -764,9 +770,21 @@ while (true) {
           }))(),
           defaultApi && dreameGroup && syncDreameDefaultDevice(dreameGroup.dataDir, defaultApi)
             .catch(() => { dreameDefaultAfter = performance.now() + 15_000; }),
+          aliasesApi && dreameGroup && syncDreameAliases(dreameGroup.dataDir, aliasesApi)
+            .catch(() => { dreameAliasesAfter = performance.now() + 15_000; }),
         ])).catch(() => {});
       }
       const camera = groups.get('camera');
+      const aircare = groups.get('aircare');
+      if (!coordinator.closing && !agent.shadow && performance.now() >= aircareSchedulesAfter && alive(aircare?.app) && aircare && coordinator.canReconcile('aircare')) {
+        const api = agent.replicaApi();
+        if (api) {
+          aircareSchedulesAfter = performance.now() + 2500;
+          void coordinator.run(['aircare'], 'reconcile', () => syncAircareSchedules(aircare.dataDir, api,
+            aircareScheduleEndpoint(componentPort(registry, 'aircare'))))
+            .catch(() => { aircareSchedulesAfter = performance.now() + 3000; });
+        }
+      }
       if (!coordinator.closing && performance.now() >= cameraSyncAfter && alive(camera?.app) && camera && coordinator.canReconcile('camera')) {
         const api = agent.replicaApi();
         if (api) {

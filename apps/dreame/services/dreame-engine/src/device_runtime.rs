@@ -564,6 +564,15 @@ pub(super) fn update_freshness(live: &mut Live) {
     } else {
         json!(commands::cleaning_scope(&live.telemetry.status))
     };
+    live.snapshot["cleaningProgress"] = if !stale
+        && live.snapshot["connection"] == "online"
+        && live.snapshot["cleaningJob"] == true
+        && matches!(live.snapshot["phase"].as_str(), Some("cleaning" | "paused"))
+    {
+        json!(live.telemetry.cleaning_progress())
+    } else {
+        Value::Null
+    };
     if let Some(settings) = live.snapshot.get_mut("deviceSettings") {
         let telemetry = &live.telemetry;
         device_settings::retain_fresh_dnd(settings, |id| telemetry.is_stale(id));
