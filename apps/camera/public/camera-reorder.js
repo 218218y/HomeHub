@@ -41,6 +41,5 @@ export function bindCameraReorder(grid, { enabled, ...callbacks }) {
     deferPreview: true,
     enabled: (card, origin) => enabled() && origin.closest('.tile-screen') && !card.hasAttribute('data-catalog-pending'),
     floatingPreview,
-    sameGroup: (card, target) => card.dataset.room === target.dataset.room,
   });
 }

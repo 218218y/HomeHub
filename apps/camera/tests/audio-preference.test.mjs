@@ -59,7 +59,8 @@ test('malformed saved-layout arrays do not prevent migration of camera preferenc
 test('camera preferences normalize one typed model and preserve versioned choices and saved layouts', () => {
   const layout = { name: 'תצוגה קודמת', columns: '3', order: ['a','b','a'], large: ['a','a'] };
   const raw = JSON.stringify({ columns: '2', order: ['a','a',null,'b'], large: [42,'a'], selected: ['b','b'],
-    volume: 45, audioByDefault: false, dualView: false, groupRooms: false, resumeSelection: true,
+    volume: 45, audioByDefault: false, dualView: false, groupRooms: true, resumeSelection: true,
+    roomOrders: { 'חצר': ['b','b','a'], 'כניסה': [null] },
     policy: 'balanced', engine: 'go2rtc', layouts: [null, layout, { ...layout, order: ['b'] }] });
   const prefs = decodeCameraPreferences(raw);
   assert.equal(prefs.policy, 'keep');
@@ -69,7 +70,8 @@ test('camera preferences normalize one typed model and preserve versioned choice
   assert.deepEqual([...prefs.selected], ['b']);
   assert.equal(prefs.volume, 45);
   assert.equal(prefs.audioByDefault, false);
-  assert.deepEqual(prefs.layouts, [{ ...layout, order: ['a','b'], large: ['a'], groupRooms: true }]);
+  assert.deepEqual(prefs.layouts, [{ ...layout, order: ['a','b'], large: ['a'] }]);
+  assert.deepEqual(prefs.roomOrders, { 'חצר': ['b','a'] });
   prefs.policy = 'balanced'; prefs.engine = 'go2rtc';
   const stored = encodeCameraPreferences(prefs, ['b','a','b']);
   assert.deepEqual(decodeCameraPreferences(stored), { ...prefs, order: ['b','a'] });

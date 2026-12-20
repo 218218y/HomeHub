@@ -817,7 +817,8 @@ test('camera recovery waits for a delayed control commit without accepting missi
   const render = (width = 32, extra = '') => page.setContent(`
     <style>.camera-card{position:relative;width:300px;height:140px}button{width:${width}px;height:32px}${extra}</style>
     <article class="camera-card" data-state="live"><button data-action="sound" hidden>sound</button>
-    <button data-action="size">size</button><button data-action="fullscreen">full</button></article>`);
+    <button data-action="more" aria-expanded="false" onclick="this.nextElementSibling.hidden = this.getAttribute('aria-expanded') === 'true'; this.setAttribute('aria-expanded', String(!this.nextElementSibling.hidden))">more</button>
+    <span hidden><button data-action="size">size</button></span><button data-action="fullscreen">full</button></article>`);
   const tile = page.locator('.camera-card');
   const sound = tile.locator('[data-action="sound"]');
   await render();
@@ -908,7 +909,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     assert.deepEqual(powerWrites, []);
     await clickCameraControl(tile, 'power');
     await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
-    await tile.locator('[data-action=power][data-off]').waitFor();
+    await tile.locator('[data-action=power][data-off]').waitFor({ state: 'attached' });
     assert.equal(await tile.locator('[data-action=play]').isDisabled(), true);
     await clickCameraControl(tile, 'power');
     await confirm.getByRole('button', { name: 'אישור', exact: true }).click();

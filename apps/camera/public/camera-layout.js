@@ -99,7 +99,7 @@ export function bindCameraLayout(grid, enlargementOrder = () => []) {
     const { columns, width, gap } = measurement;
     if (!Number.isInteger(columns) || columns < 1 || columns > 4 || !Number.isFinite(gap) || width <= 0) return;
     previousMetrics = measurement;
-    const children = [...grid.children];
+    const children = [...grid.children].filter(child => !child.hidden);
     const { rows, placements } = planCameraGrid(children.map(child =>
       child.classList.contains('camera-room-heading') ? 'heading' : child.dataset.size), columns,
       enlargementOrder().map(card => children.indexOf(card)).filter(index => index >= 0));

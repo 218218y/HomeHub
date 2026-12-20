@@ -10,6 +10,9 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+.camera-sitebar { --header-key: 38px; flex-wrap: nowrap; }
+.camera-sitebar .brand-mark { width: var(--header-key); height: var(--header-key); }
+.camera-sitebar .toolbar { flex: none; flex-wrap: nowrap; margin-inline-start: auto; }
 .brand-mark {
   flex: none; display: grid; place-items: center; width: 36px; height: 36px;
   border: 1px solid #574638; border-radius: 11px; color: var(--accent);
@@ -26,9 +29,18 @@
 .layout-select select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .layout-select option { color: CanvasText; background: Canvas; }
 .layout-select:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
-.camera-rooms { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px; }
-.camera-rooms button { flex: none; min-height: 32px; padding: 3px 12px; }
-.camera-rooms button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.camera-rooms {
+  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 4px;
+  overflow-x: auto; scrollbar-width: none; overscroll-behavior-inline: contain;
+}
+.camera-room-tab {
+  flex: none; min-width: 44px; max-width: 22ch; height: var(--header-key); padding-inline: 12px;
+  border: 1px solid transparent; border-radius: 11px; background: transparent; color: var(--muted);
+  font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.camera-room-tab:hover { background: var(--control-hover); color: var(--text); }
+.camera-room-tab[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.camera-room-tab:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
 .workspace-note { margin-block: 0 12px; color: var(--muted); font-size: 13px; }
 .focus-bar { margin-block-end: 12px; }
 .focus-bar:not([hidden]) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -82,7 +94,6 @@
 
 .camera-grid { --columns: 3; display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 12px; align-items: start; }
 .camera-grid[data-columns="1"] { --columns: 1; }
-.camera-grid[data-columns="1"] .action-size { display: none; }
 .camera-grid[data-columns="2"] { --columns: 2; }
 .camera-grid[data-columns="4"] { --columns: 4; }
 .camera-card {
@@ -129,6 +140,21 @@
 .order-actions { display: none; top: calc(var(--tile-inset) + 36px); right: var(--tile-inset); }
 .is-editing:not(.is-focused) .camera-card:not(.viewer-fullscreen) .order-actions { display: flex; }
 .open-camera { position: absolute; z-index: 4; bottom: var(--tile-inset); right: var(--tile-inset); }
+.tile-action-stack {
+  position: absolute; z-index: 5; top: var(--tile-inset); left: var(--tile-inset); direction: ltr;
+  display: grid; grid-template-columns: var(--tile-key) auto; gap: 5px; align-items: center;
+}
+.tile-action-stack .action-more { grid-area: 1 / 1; border-radius: 12px; }
+.tile-action-stack .action-fullscreen { grid-area: 2 / 1; }
+.tile-action-stack:not(:has(.tile-actions button:not([hidden]))) .action-more { display: none; }
+.tile-action-stack:not(:has(.tile-actions button:not([hidden]))) .action-fullscreen { grid-area: 1 / 1; }
+.tile-actions { grid-area: 1 / 2; display: flex; align-items: center; gap: 5px; }
+.tile-power-slot { display: contents; }
+.action-more[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4c; }
+.camera-card:has(.tile-actions .action-record[aria-pressed="true"]) .action-more::after {
+  content: ''; position: absolute; inset: 1px auto auto calc(var(--tile-key) - 7px); width: 7px; height: 7px;
+  border-radius: 50%; background: #ff829d; box-shadow: 0 0 0 2px #1a1920;
+}
 .tile-screen-status, .talk-status {
   position: absolute; z-index: 4; pointer-events: none; margin: 0;
   border-radius: 9px; padding: 4px 8px; background: #111820eb; color: #e2ebf2;
@@ -181,7 +207,6 @@
 .camera-grid.is-focused { display: block; }
 .camera-grid.is-focused .camera-room-heading { display: none; }
 .camera-grid.is-focused .camera-card:not(.viewer-fullscreen) { max-width: min(100%, max(450px, calc((100dvh - 248px) * 16 / 9))); margin-inline: auto; }
-.camera-grid.is-focused .action-size, .camera-card.is-expanded .action-size { display: none; }
 .empty-state { text-align: center; border: 1px solid var(--edge); border-radius: 16px; background: var(--surface); padding: 38px 20px; }
 .empty-state h2 { margin: 13px 0 7px; font-size: 20px; }
 .empty-state p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
@@ -452,7 +477,6 @@
 }
 :root[data-theme="light"] :is(.archive-event-nav .button, .archive-events svg) { color: var(--muted); }
 :root[data-theme="light"] .archive-screen:has(video[hidden]) { background: var(--raised); border-color: var(--edge); }
-:root[data-theme="light"] .ptz-arrows .icon-button { background: transparent; border-color: transparent; color: white; }
 @media (max-width: 710px) {
   .archive-header { padding: 12px; }
   .archive-body { grid-template-columns: minmax(0, 1fr); flex: none; gap: 12px; padding: 10px 12px 14px; }
@@ -476,25 +500,15 @@
 @media (max-width: 560px) {
   .camera-grid[data-columns] { --columns: 1; gap: 10px; }
   .toolbar-divider { display: none; }
-  .action-size { display: none; }
 }
 @media (max-width: 440px) {
-  .sitebar-inner { gap: 6px; }
-  .toolbar { gap: 4px; }
-  .toolbar .button { padding-inline: 6px; gap: 3px; font-size: 12px; }
-  .toolbar .button svg { display: none; }
-  #start-all, #stop-all { width: 34px; }
-  #start-all span, #stop-all span { display: none; }
-  #start-all svg, #stop-all svg { display: block; }
-  .toolbar-icon { width: 34px; }
-  .layout-select { position: relative; width: 34px; padding: 0; }
-  .layout-select select { position: absolute; inset: 0; width: 100%; opacity: 0; }
-  .layout-select:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .camera-sitebar { --header-key: 32px; gap: 4px; padding-inline: 6px; }
+  .camera-sitebar .toolbar { gap: 2px; }
+  .camera-sitebar .toolbar .icon-button { width: 28px; min-height: var(--header-key); }
+  .camera-room-tab { min-width: 36px; padding-inline: 7px; font-size: 12px; }
 }
-@media (max-width: 400px) {
-  #open-recordings { width: 34px; }
-  #open-recordings span { display: none; }
-  #open-recordings svg { display: block; }
+@media (max-width: 320px) {
+  .camera-sitebar .toolbar .icon-button { width: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
@@ -511,6 +525,12 @@
 .archive-selected .camera-archive-mode { color: #ffedd5; }
 .archive-selected .camera-archive-mode::before { background: #e8b576; }
 .archive-handoff :is(.tile-name, .tile-screen-status, .ptz-controls, .tile-stack, .playback, .open-camera, .tile-recovery, .tile-screen > .zoom-reset) { visibility: hidden; }
+/* Leave the compact archive's left-side transport clear even when it appears
+   between pointerdown and pointerup on one of the camera controls. */
+.camera-card.archive-handoff:not(.viewer-fullscreen) .tile-action-stack {
+  left: calc(var(--viewer-gutter) + var(--transport-key) + 6px);
+  z-index: 7;
+}
 /* A viewport-sized picture for both native fullscreen and browser fallback. */
 :is(.camera-card, .review-video, .archive-playback).viewer-fullscreen {
   position: fixed; inset: 0; z-index: 1000;
@@ -537,7 +557,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .viewer-fullscreen:has(> .archive-timeline-trigger:not([hidden])) {
   --viewer-controls-offset: max(var(--viewer-handle), var(--viewer-timeline-height, 0px));
 }
-.viewer-fullscreen :is(.tile-corners, .archive-fullscreen) { top: max(12px, env(safe-area-inset-top)); left: var(--viewer-gutter); }
+.viewer-fullscreen :is(.tile-action-stack, .archive-fullscreen) { top: max(12px, env(safe-area-inset-top)); left: var(--viewer-gutter); }
 .viewer-fullscreen .tile-screen { --tile-inset: var(--viewer-gutter); }
 .viewer-fullscreen .tile-name { display: none; }
 .viewer-fullscreen .tile-screen > :is(.tile-stack, .ptz-controls, .open-camera, .tile-recovery) {
@@ -840,7 +860,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .shortcut-choice-mark { display:grid; place-items:center; width:22px; height:22px; flex:none; border:1px solid var(--pin-line); border-radius:7px; color:var(--pin-surface); }
 .shortcut-choice input:checked ~ .shortcut-choice-mark { background:var(--pin-accent); border-color:var(--pin-accent); }
 .shortcut-choice input:checked ~ .shortcut-choice-mark::after { content:''; width:6px; height:10px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) translate(-1px,-1px); }
-[data-home-shortcut] .sitebar, [data-home-shortcut] .action-size, [data-home-shortcut] .action-fullscreen,
+[data-home-shortcut] .sitebar, [data-home-shortcut] .tile-action-stack,
 [data-home-shortcut] .open-camera, [data-home-shortcut] .archive-timeline-trigger,
 [data-home-shortcut] .action-record, [data-home-shortcut] .action-talk, [data-home-shortcut] .action-power { display:none !important; }
 [data-home-shortcut] .cameras-main { margin:0; padding:6px; max-width:none; }
