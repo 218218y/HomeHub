@@ -129,20 +129,18 @@ pub(super) struct Change {
     edit_id: Option<Uuid>,
 }
 
-async fn known(app: &App, device: Uuid) -> Result<(), StatusCode> {
-    let account = tokio::time::timeout(std::time::Duration::from_secs(2), app.account.lock())
-        .await
-        .map_err(|_| StatusCode::CONFLICT)?;
-    account
-        .devices
-        .iter()
-        .any(|(id, _)| *id == device)
-        .then_some(())
-        .ok_or(StatusCode::NOT_FOUND)
+fn selected(app: &App, device: Uuid) -> Result<(), StatusCode> {
+    // The public path is routed to the robot runtime. Only the root bridge
+    // owns the account's device list.
+    match app.live.read().unwrap().selected_device() {
+        Some(id) if id == device => Ok(()),
+        Some(_) => Err(StatusCode::CONFLICT),
+        None => Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
 }
 
 pub(super) async fn get(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
-    known(&app, device).await?;
+    selected(&app, device)?;
     let cloud = read::<Cloud>(&app.data_dir, "cleaning-defaults-cloud.json")?;
     let edits = read(&app.data_dir, EDITS)?.unwrap_or_default();
     Ok(view(
@@ -156,7 +154,7 @@ pub(super) async fn change(
     Path(device): Path<Uuid>,
     Json(change): Json<Change>,
 ) -> Api<Value> {
-    known(&app, device).await?;
+    selected(&app, device)?;
     if !change.value.valid() {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
