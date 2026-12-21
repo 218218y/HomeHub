@@ -908,7 +908,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     await powerPage.goto(cameraPage + '?fixture-role=control');
     const tile = powerPage.locator(`.camera-card[data-id="${deviceId}"]`);
     const settingsDialog = powerPage.getByRole('dialog', { name: 'הגדרות מצלמה' });
-    const power = settingsDialog.locator('#camera-device-settings-power');
+    const power = settingsDialog.getByRole('switch', { name: 'מצלמה פעילה', exact: true });
     const confirm = powerPage.getByRole('dialog', { name: 'שינוי מצב המצלמה' });
     await clickCameraControl(tile, 'settings');
     await power.click();
@@ -916,11 +916,11 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     assert.deepEqual(powerWrites, []);
     await power.click();
     await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
-    await settingsDialog.getByRole('button', { name: 'הפעל מצלמה', exact: true }).waitFor();
+    await settingsDialog.getByRole('switch', { name: 'מצלמה פעילה', checked: false }).and(powerPage.locator(':enabled')).waitFor();
     assert.equal(await tile.locator('[data-action=play]').isDisabled(), true);
     await power.click();
     await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
-    await settingsDialog.getByRole('button', { name: 'כבה מצלמה', exact: true }).waitFor();
+    await settingsDialog.getByRole('switch', { name: 'מצלמה פעילה', checked: true }).and(powerPage.locator(':enabled')).waitFor();
     await settingsDialog.getByRole('button', { name: 'סגירה', exact: true }).click();
     await tile.locator('[data-action=play]:enabled').waitFor();
     assert.deepEqual(powerWrites, [false, true]);

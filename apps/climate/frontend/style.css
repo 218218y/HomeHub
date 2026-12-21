@@ -398,6 +398,8 @@ legend { font-weight: 680; padding-inline: 4px; }
   .climate-control .feature-tiles button { padding-inline: 6px; gap: 5px; }
 }
 .editor { display: grid; gap: 13px; }
+.schedule-action { display: grid; gap: 12px; }
+.schedule-options summary { cursor: pointer; margin-block-end: 8px; font-weight: 600; }
 .editor > button, .device-edit > button { justify-self: start; }
 .choices { display: flex; gap: 8px; flex-wrap: wrap; }
 .choices label, .check-label { display: inline-flex; align-items: center; gap: 5px; padding-inline: 5px; }

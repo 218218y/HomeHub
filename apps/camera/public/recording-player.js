@@ -74,7 +74,9 @@ function playbackSpeed(controls, change, signal) {
 }
 
 export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false,
-  onStopped = () => {}, onFrame = () => {}, onReady = () => {}, onFailure = () => {}, onTogglePlayback = undefined, signal, iconBase = '', iconAsset = iconBase + '/assets/icons.svg', fetcher = fetch }) {
+  onStopped = () => {}, onFrame = () => {}, onReady = () => {}, onFailure = () => {}, onReadStalled = () => false,
+  onTogglePlayback = undefined, signal, iconBase = '', iconAsset = iconBase + '/assets/icons.svg', fetcher = fetch,
+  firstFrameDeadlineMs = 18000 }) {
   const lifetime = new AbortController();
   const listen = (target, name, listener) => target.addEventListener(name, listener, { signal: lifetime.signal });
   const video = screen.querySelector('video');
@@ -101,6 +103,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   let readyToPlay = false;
   let reportedReady = false, held = false, sharedRate = false, sharedPlaying;
   let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery, lastAutomaticRecovery;
+  let firstFrameTimer, firstFrameTarget, firstFrameProgress, firstFrameHardDeadline;
   let captureSource, captureEnd, captureHint;
   const captureButton = controls.querySelector('.recording-capture');
   const capturePanel = screen.querySelector('.archive-capture-status');
@@ -207,9 +210,40 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       if (request !== current || lifetime.signal.aborted) return;
     }
     if (!reportedReady) {
+      clearTimeout(firstFrameTimer);
       reportedReady = true;
       onReady();
     }
+  }
+
+  function recoverRead(controller, at, reason) {
+    if (controller !== request || controller.signal.aborted) return;
+    playbackDiagnostic(reason);
+    retryAt = at;
+    controller.abort();
+    readyToPlay = false;
+    pauseVideo();
+    if (onReadStalled(at)) return;
+    wantsPlay = false;
+    renderIntent();
+    status.textContent = 'ההקלטה לא התקדמה. לחצו על נגן כדי לנסות שוב מאותה נקודה.';
+    placeholder.querySelector('p').textContent = status.textContent;
+    onFailure(status.textContent);
+  }
+
+  function waitForFirstFrame(controller, at, extending = false) {
+    clearTimeout(firstFrameTimer);
+    if (!extending) {
+      firstFrameTarget = at;
+      firstFrameProgress = 0;
+      firstFrameHardDeadline = performance.now() + firstFrameDeadlineMs +
+        Math.min(90000, Math.max(0, at - clip.start) * 1000);
+    }
+    firstFrameTimer = setTimeout(() => {
+      if (controller !== request || controller.signal.aborted || reportedReady) return;
+      if (document.hidden) waitForFirstFrame(controller, at);
+      else recoverRead(controller, at, 'first-frame-timeout');
+    }, Math.min(firstFrameDeadlineMs, Math.max(0, firstFrameHardDeadline - performance.now())));
   }
 
   function playbackDiagnostic(reason, detail = {}) {
@@ -281,13 +315,31 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       playVideo();
       return;
     }
+    // When native seeking falls back to an earlier timestamp, the camera
+    // may deliver the verified prefix at its natural recording rate. Keep
+    // waiting only while that prefix demonstrably grows towards the target.
+    const bufferedEnd = video.buffered.length ? video.buffered.end(video.buffered.length - 1) * mediaSpeed : 0;
+    if (!streamFinished && bufferedEnd > firstFrameProgress + 0.5 && bufferedEnd < pendingSeek - startOffset &&
+        performance.now() < firstFrameHardDeadline) {
+      firstFrameProgress = bufferedEnd;
+      waitForFirstFrame(request, firstFrameTarget, true);
+      const remaining = Math.ceil(pendingSeek - startOffset - bufferedEnd);
+      if (remaining > 2) {
+        status.textContent = `טוען עד נקודת הזמן שנבחרה · נותרו ${remaining} שניות הקלטה`;
+        placeholder.querySelector('p').textContent = status.textContent;
+      }
+    }
   }
 
   function rejectUncoveredSeek() {
     // MSE can finish an append before the video element has processed metadata.
     if (!streamFinished || pendingSeek === undefined || video.readyState < HTMLMediaElement.HAVE_METADATA ||
-        !video.buffered.length || request?.signal.aborted || rejectedSeek) return;
+        request?.signal.aborted || rejectedSeek) return;
     rejectedSeek = true;
+    clearTimeout(firstFrameTimer);
+    retryAt = clip.start + pendingSeek;
+    wantsPlay = false;
+    renderIntent();
     status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
     onFailure(status.textContent);
   }
@@ -298,6 +350,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     captureHint = undefined;
     recording?.render();
     clearTimeout(waitingTimer);
+    clearTimeout(firstFrameTimer);
     clearTimeout(decoderRecovery?.timer);
     request?.abort();
     request = clip = pendingSeek = completed = streamFinished = rejectedSeek = undefined;
@@ -357,6 +410,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     pendingSeek = offset;
     startOffset = 0;
     wantsPlay = intent;
+    waitForFirstFrame(controller, next.start + offset);
+    controller.signal.addEventListener('abort', () => {
+      if (request === controller) clearTimeout(firstFrameTimer);
+    }, { once: true });
     renderIntent();
     const url = new URL(path, location.href);
     continuous = url.searchParams.get('continuous') === '1';
@@ -750,6 +807,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     scanRefilling = false;
     readyToPlay = false;
     reportedReady = false;
+    waitForFirstFrame(request, clip.start + offset);
     invalidatePresentedFrame();
     if (!covered) pauseVideo();
     status.textContent = 'טוען את נקודת הזמן…';
@@ -964,6 +1022,14 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         pauseVideo();
         refreshDecoderRecovery();
         tryDecoderRecovery();
+        return;
+      }
+      // A stalled read with no subsequent buffer range can otherwise remain
+      // in "waiting" for the entire multi-minute producer deadline.
+      if (now - lastFrame.wall >= firstFrameDeadlineMs &&
+          !streamFinished && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA &&
+          !Array.from({ length: video.buffered.length }, (_, i) => video.buffered.start(i)).some(start => start > at + boundaryTolerance)) {
+        recoverRead(request, clip.start + startOffset + at * mediaSpeed, 'stream-stalled');
         return;
       }
       if (!monitorGaps || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;

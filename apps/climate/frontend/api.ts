@@ -86,6 +86,13 @@ export const decodeDiagnostic = (x: unknown): Diagnostic => decode(x, object(x) 
 
 export const modes = ['אוטומטי', 'קירור', 'ייבוש', 'אוורור', 'חימום'];
 export const fans = ['אוטומטי', '1', '2', '3', '4', '5'];
+export const horizontalSwing = ['ברירת מחדל', 'תנועה מלאה', 'שמאל קיצוני', 'שמאל', 'מרכז', 'ימין', 'ימין קיצוני'];
+export const verticalSwing = ['ברירת מחדל', 'תנועה מלאה', 'עליון', 'עליון־אמצעי', 'מרכז', 'תחתון־אמצעי', 'תחתון',
+  'תנועה עליונה', 'תנועה מרכזית־עליונה', 'תנועה מרכזית', 'תנועה מרכזית־תחתונה', 'תנועה תחתונה'];
+export const operatingOptions: Record<string, string> = {
+  turbo: 'טורבו', quiet: 'מצב שקט', sleep: 'מצב שינה', display: 'תצוגה', energy: 'חיסכון',
+  xfan: 'X-Fan', health: 'מצב בריאות', air: 'אוויר', ifeel: 'I-Feel',
+};
 export const days = ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳', 'א׳'];
 export const sundayFirst = [6, 0, 1, 2, 3, 4, 5];
 export const status: Record<string, string> = {
@@ -105,7 +112,12 @@ export function clock(stamp: number, date = false) {
 export function actionLabel(action?: Action | null) {
   if (!action) return '';
   if (action.power === 0) return 'כיבוי';
-  return ['הפעלה', action.mode !== undefined && modes[action.mode], action.temperature !== undefined && `${action.temperature}°`]
+  return ['הפעלה', action.mode !== undefined && modes[action.mode], action.temperature !== undefined && `${action.temperature}°`,
+    action.fan !== undefined && `מפוח ${fans[action.fan]}`,
+    action.vertical !== undefined && `תריס אנכי: ${verticalSwing[action.vertical]}`,
+    action.horizontal !== undefined && `תריס אופקי: ${horizontalSwing[action.horizontal]}`,
+    ...Object.entries(operatingOptions).filter(([key]) => action[key] !== undefined)
+      .map(([key, label]) => `${label}: ${action[key] ? 'פעיל' : 'כבוי'}`)]
     .filter(Boolean).join(' · ');
 }
 export function wallInput(date: Date) {

@@ -4,23 +4,87 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
 )
 
 type cameraSettingChange struct {
-	Setting  string `json:"setting"`
-	Expected *bool  `json:"expected"`
-	On       *bool  `json:"on"`
+	Setting  string          `json:"setting"`
+	Expected json.RawMessage `json:"expected"`
+	On       json.RawMessage `json:"on,omitempty"`
+	Value    json.RawMessage `json:"value,omitempty"`
 }
 
 var errSettingUnknown = errors.New("camera setting was not verified")
 var errSettingRejected = errors.New("camera declined the setting change")
 
 type cameraSettingsView struct {
-	Values   map[string]bool `json:"values"`
-	Writable []string        `json:"writable"`
+	Values   map[string]any            `json:"values"`
+	Writable []string                  `json:"writable"`
+	Options  map[string][]cameraOption `json:"options,omitempty"`
+}
+
+type cameraOption struct {
+	Value int    `json:"value"`
+	Label string `json:"label"`
+}
+
+// Numeric properties have different value mappings even within one vendor.
+// Keep their wire ids and declared values together, and accept only known values.
+func cameraSettingOptions(model, name string) []cameraOption {
+	switch name {
+	case "nightShot":
+		switch model {
+		case "chuangmi.camera.061a03":
+			return []cameraOption{{0, "on"}, {1, "off"}, {2, "automatic"}}
+		case "isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.046c04", "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
+			return []cameraOption{{0, "off"}, {1, "on"}, {2, "automatic"}}
+		}
+	case "imageRollover":
+		switch model {
+		case "isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.046c04", "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
+			// The C500 Dual accepted a 90° write as 180°. Offer only the
+			// two positions verified on the installed camera models.
+			return []cameraOption{{0, "0°"}, {180, "180°"}}
+		}
+	case "hdrMode":
+		if model == "chuangmi.camera.061a03" {
+			return []cameraOption{{0, "off"}, {1, "on"}, {2, "automatic"}}
+		}
+	}
+	return nil
+}
+
+func parseCameraSetting(model, name string, raw json.RawMessage) (any, bool) {
+	if options := cameraSettingOptions(model, name); len(options) > 0 {
+		var value *int
+		if json.Unmarshal(raw, &value) != nil || value == nil {
+			return nil, false
+		}
+		return *value, slices.ContainsFunc(options, func(option cameraOption) bool { return option.Value == *value })
+	}
+	var value *bool
+	if json.Unmarshal(raw, &value) != nil || value == nil {
+		return nil, false
+	}
+	return *value, true
+}
+
+func (change *cameraSettingChange) values(model string) (any, any, bool) {
+	expected, known := parseCameraSetting(model, change.Setting, change.Expected)
+	numeric := len(cameraSettingOptions(model, change.Setting)) > 0
+	if numeric && len(change.On) != 0 || !numeric && len(change.Value) != 0 {
+		return nil, nil, false
+	}
+	raw := change.On
+	if numeric {
+		raw = change.Value
+	}
+	desired, valid := parseCameraSetting(model, change.Setting, raw)
+	return expected, desired, known && valid
 }
 
 func writableCameraSetting(model, name string) bool {
@@ -31,14 +95,19 @@ func writableCameraSetting(model, name string) bool {
 	return known && !(model == "mxiang.camera.c500os" && (name == "motionTracking" || name == "wideDynamicRange"))
 }
 
-func cameraSettingsResponse(model string, values map[string]bool) cameraSettingsView {
+func cameraSettingsResponse(model string, values map[string]any) cameraSettingsView {
 	writable := []string{}
-	for _, name := range []string{"surveillance", "motionTracking", "humanTracking", "indicatorLight", "timeWatermark", "wideDynamicRange", "lowLightColor", "distortionCorrection", "aiFrame"} {
+	options := make(map[string][]cameraOption)
+	for name := range values {
 		if _, readable := values[name]; readable && writableCameraSetting(model, name) {
 			writable = append(writable, name)
 		}
+		if available := cameraSettingOptions(model, name); len(available) > 0 {
+			options[name] = available
+		}
 	}
-	return cameraSettingsView{Values: values, Writable: writable}
+	sort.Strings(writable)
+	return cameraSettingsView{Values: values, Writable: writable, Options: options}
 }
 
 // Use camera-wide properties. On the C500 Dual, the two channels address
@@ -83,6 +152,15 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	default:
 		return nil
 	}
+	result["nightShot"] = cloud.MiotProp{Siid: 2, Piid: 3}
+	rollover := 2
+	if model == "mxiang.camera.c301" || model == "mxiang.camera.moc006" || model == "mxiang.camera.c500os" {
+		rollover = 4
+	}
+	result["imageRollover"] = cloud.MiotProp{Siid: 2, Piid: rollover}
+	if model == "chuangmi.camera.061a03" {
+		result["hdrMode"] = cloud.MiotProp{Siid: 2, Piid: 13}
+	}
 	return result
 }
 
@@ -95,10 +173,11 @@ func validCameraSettings(req request) bool {
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
-	return writableCameraSetting(req.Model, req.Settings.Setting) && req.Settings.Expected != nil && req.Settings.On != nil
+	_, _, valid := req.Settings.values(req.Model)
+	return writableCameraSetting(req.Model, req.Settings.Setting) && valid
 }
 
-func readCameraSettings(ctx context.Context, account powerProperties, did string, settings map[string]cloud.MiotProp) (map[string]bool, error) {
+func readCameraSettings(ctx context.Context, account powerProperties, did, model string, settings map[string]cloud.MiotProp) (map[string]any, error) {
 	properties := make([]cloud.MiotProp, 0, len(settings))
 	for _, property := range settings {
 		properties = append(properties, property)
@@ -113,7 +192,7 @@ func readCameraSettings(ctx context.Context, account powerProperties, did string
 	if json.Unmarshal(body, &replies) != nil || len(replies) > len(properties) {
 		return nil, errSettingUnknown
 	}
-	result := make(map[string]bool, len(settings))
+	result := make(map[string]any, len(settings))
 	seen := make(map[[2]int]bool, len(replies))
 	for _, reply := range replies {
 		id := [2]int{reply.SIID, reply.PIID}
@@ -123,9 +202,8 @@ func readCameraSettings(ctx context.Context, account powerProperties, did string
 		seen[id] = true
 		for name, property := range settings {
 			if reply.SIID == property.Siid && reply.PIID == property.Piid && *reply.Code == 0 {
-				var value *bool
-				if json.Unmarshal(reply.Value, &value) == nil && value != nil {
-					result[name] = *value
+				if value, valid := parseCameraSetting(model, name, reply.Value); valid {
+					result[name] = value
 				}
 			}
 		}
@@ -133,26 +211,47 @@ func readCameraSettings(ctx context.Context, account powerProperties, did string
 	return result, nil
 }
 
-func runCameraSettings(ctx context.Context, account powerProperties, did, model string, change *cameraSettingChange) (map[string]bool, error) {
+func runCameraSettings(ctx context.Context, account powerProperties, did, model string, change *cameraSettingChange) (map[string]any, error) {
 	settings := cameraSettings(model)
 	if change == nil {
-		return readCameraSettings(ctx, account, did, settings)
+		// Some models restrict the number of properties in one MIoT request.
+		names := make([]string, 0, len(settings))
+		for name := range settings {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		result := make(map[string]any)
+		for index := 0; index < len(names); index += 6 {
+			batch := make(map[string]cloud.MiotProp)
+			for _, name := range names[index:min(index+6, len(names))] {
+				batch[name] = settings[name]
+			}
+			values, err := readCameraSettings(ctx, account, did, model, batch)
+			if err != nil {
+				return nil, err
+			}
+			for name, value := range values {
+				result[name] = value
+			}
+		}
+		return result, nil
 	}
 	property, ok := settings[change.Setting]
-	if !ok || !writableCameraSetting(model, change.Setting) || change.Expected == nil || change.On == nil {
+	expected, desired, valid := change.values(model)
+	if !ok || !writableCameraSetting(model, change.Setting) || !valid {
 		return nil, errSettingUnknown
 	}
 	selected := map[string]cloud.MiotProp{change.Setting: property}
-	before, err := readCameraSettings(ctx, account, did, selected)
+	before, err := readCameraSettings(ctx, account, did, model, selected)
 	value, known := before[change.Setting]
-	if err != nil || !known || value != *change.Expected {
+	if err != nil || !known || value != expected {
 		return nil, errSettingUnknown
 	}
-	if value == *change.On {
+	if value == desired {
 		return before, nil
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
-	property.Value = *change.On
+	property.Value = desired
 	// Read back even after a lost reply. A write is never replayed here.
 	body, writeError := account.MiotSetContext(writeCtx, did, []cloud.MiotProp{property})
 	cancel()
@@ -169,8 +268,8 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 			return nil, ctx.Err()
 		case <-time.After(delay):
 		}
-		after, err := readCameraSettings(ctx, account, did, selected)
-		if observed, known := after[change.Setting]; err == nil && known && observed == *change.On {
+		after, err := readCameraSettings(ctx, account, did, model, selected)
+		if observed, known := after[change.Setting]; err == nil && known && observed == desired {
 			return after, nil
 		}
 	}

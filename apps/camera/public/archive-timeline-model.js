@@ -166,12 +166,12 @@ export function timelineDates(day, days = []) {
   }));
 }
 
-/** @typedef {{kind: 'coverage' | 'event' | 'person', left: number, right?: number}} TimelineSegment */
+/** @typedef {{kind: 'coverage' | 'event' | 'person' | 'unloaded', left: number, right?: number}} TimelineSegment */
 /** @typedef {{kind: 'hour' | 'half' | 'quarter' | 'minor', left: number, caption?: {text: string, leftPx: number}}} TimelineTick */
 /** The view projection contains only data, not nodes, events or browser state.
- * @param {{start: number, from: number, to: number, trackWidth: number, coverage: readonly Span[], events: readonly Span[], people: readonly number[]}} input
+ * @param {{start: number, end?: number, from: number, to: number, trackWidth: number, coverage: readonly Span[], events: readonly Span[], people: readonly number[]}} input
  * @returns {{segments: TimelineSegment[], ticks: TimelineTick[]}} */
-export function timelineProjection({ start, from, to, trackWidth, coverage, events, people }) {
+export function timelineProjection({ start, end, from, to, trackWidth, coverage, events, people }) {
   /** @type {TimelineSegment[]} */
   const segments = [];
   /** @type {TimelineTick[]} */
@@ -180,6 +180,12 @@ export function timelineProjection({ start, from, to, trackWidth, coverage, even
   if (![start, from, to, trackWidth].every(Number.isFinite) || width <= 0 || trackWidth <= 0) return { segments, ticks };
   /** @param {number} at */
   const percent = at => (at - from) * 100 / width;
+  // Only the selected catalogue day is authoritative. Outside it, indicate
+  // that coverage has not yet been loaded rather than implying an empty card.
+  if (end !== undefined) {
+    if (from < start) segments.push({ kind: 'unloaded', left: 0, right: 100 - Math.min(100, percent(start)) });
+    if (to > end) segments.push({ kind: 'unloaded', left: Math.max(0, percent(end)), right: 0 });
+  }
   /** @param {readonly Span[]} values @param {'coverage' | 'event'} kind */
   function addSpans(values, kind) {
     for (const value of values) {
@@ -201,7 +207,10 @@ export function timelineProjection({ start, from, to, trackWidth, coverage, even
     ticks.push(tick);
     const withLabel = hour || interval * pixelsPerSecond >= 52 || seconds % (interval * 2) === 0 && interval * pixelsPerSecond >= 26;
     if (!withLabel) continue;
-    const text = localParts(at).time.slice(0, hour ? (fullHours ? 5 : 2) : (interval < 60 ? 8 : 5));
+    const parts = localParts(at);
+    const crossing = end !== undefined && (from < start || to > end) && parts.time === '00:00:00';
+    const text = crossing ? parts.date.slice(8) + '/' + parts.date.slice(5, 7) :
+      parts.time.slice(0, hour ? (fullHours ? 5 : 2) : (interval < 60 ? 8 : 5));
     const halfWidth = text.length * 6.1 / 2;
     const edge = halfWidth + 2;
     if (2 * edge > trackWidth) continue;

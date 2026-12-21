@@ -689,17 +689,25 @@ async function exerciseRecordingControl(browser, mount = '') {
     let powered = true;
     const powerCommands = [];
     let tracking = false;
+    let nightShot = 2;
     const settingCommands = [];
     await page.route('**/api/devices/' + id + '/settings', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/settings');
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
         const change = route.request().postDataJSON();
-        assert.deepEqual(change, { setting: 'humanTracking', expected: tracking, on: !tracking });
+        if (change.setting === 'nightShot') {
+          assert.deepEqual(change, { setting: 'nightShot', expected: nightShot, value: 1 });
+          nightShot = change.value;
+        } else {
+          assert.deepEqual(change, { setting: 'humanTracking', expected: tracking, on: !tracking });
+          tracking = change.on;
+        }
         settingCommands.push(change);
-        tracking = change.on;
       }
-      return route.fulfill({ json: { values: { humanTracking: tracking, motionTracking: false, indicatorLight: true }, writable: ['humanTracking', 'indicatorLight'] } });
+      return route.fulfill({ json: { values: { humanTracking: tracking, motionTracking: false, indicatorLight: true, nightShot },
+        writable: ['humanTracking', 'indicatorLight', 'nightShot'],
+        options: { nightShot: [{ value: 0, label: 'off' }, { value: 1, label: 'on' }, { value: 2, label: 'automatic' }] } } });
     });
     await page.route('**/api/devices/' + id + '/power', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/power');
@@ -805,12 +813,16 @@ async function exerciseRecordingControl(browser, mount = '') {
     const trackingSwitch = deviceSettings.getByRole('switch', { name: 'מעקב אחר אנשים' });
     const switchSize = await trackingSwitch.boundingBox();
     assert.ok(switchSize && switchSize.width >= 40 && switchSize.width <= 46 && switchSize.height <= 28);
+    assert.equal(await power.getAttribute('role'), 'switch');
     await trackingSwitch.click();
     await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields input:enabled')?.checked === true);
     assert.equal(settingCommands.length, 1);
     assert.equal(await deviceSettings.getByRole('switch', { name: /Home Surveillance/ }).count(), 0);
     assert.equal(await deviceSettings.getByRole('switch', { name: 'מעקב אחר תנועה' }).isDisabled(), true);
     assert.equal(await deviceSettings.getByRole('switch', { name: 'נורית חיווי' }).isChecked(), true);
+    await deviceSettings.getByRole('combobox', { name: 'ראיית לילה' }).selectOption('1');
+    await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields select:enabled')?.value === '1');
+    assert.equal(settingCommands.length, 2);
     await power.click();
     await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
     await power.waitFor({ state: 'attached' });
@@ -821,7 +833,7 @@ async function exerciseRecordingControl(browser, mount = '') {
       await page.locator('#camera-power-confirm[open] button[value=confirm]').click();
       await page.waitForFunction(expected => {
         const button = document.querySelector('#camera-device-settings-power');
-        return !button.disabled && button.textContent === (expected ? 'כבה מצלמה' : 'הפעל מצלמה');
+        return !button.disabled && button.checked === expected;
       }, expected);
     }
     assert.deepEqual(powerCommands, [false, true]);

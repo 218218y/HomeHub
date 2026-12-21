@@ -64,8 +64,12 @@ export function LiveWorkspace() {
     <h2 id="camera-device-settings-title">הגדרות מצלמה</h2>
     <p id="camera-device-settings-name" dir="auto" />
     <p id="camera-device-settings-status" role="status" />
+    <label className="setting-switch" id="camera-device-settings-power-row" hidden>
+      <span className="setting-switch-copy"><strong>מצלמה פעילה</strong>
+        <small id="camera-device-settings-power-detail">הפעלת המצלמה והשידור שלה</small></span>
+      <input type="checkbox" role="switch" aria-label="מצלמה פעילה" aria-describedby="camera-device-settings-power-detail" id="camera-device-settings-power" />
+    </label>
     <div id="camera-device-settings-fields" className="camera-device-settings-fields" />
-    <button type="button" className="button" id="camera-device-settings-power" hidden />
     <form method="dialog" className="camera-edit-actions">
       <button type="button" className="button" id="camera-device-settings-refresh">רענון</button>
       <button type="submit" className="button primary">סגירה</button>

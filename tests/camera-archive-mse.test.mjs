@@ -77,6 +77,8 @@ window.player = recordingPlayer({
   status: document.querySelector('#status'),
   onPosition: value => window.positions.push(value),
   onSeek: value => { window.seekedTo = value; },
+  firstFrameDeadlineMs: location.search === '?startup-test' ? 1500 : 18000,
+  onReadStalled: value => { window.stalledAt = value; return false; },
   onEnded: result => { window.boundary = result; window.ends.push(result.verifiedEnd ?? result.nextCandidate); return false; },
 });
 `;
@@ -253,6 +255,19 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const stalledFills = new Map(['decoder-stall-filled', 'decoder-stall-paused'].map(mode => [mode, Promise.withResolvers()]));
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
+    if (pathname === '/prefix-progress/' + start) {
+      const output = archiveOutput(res, {}, true, false);
+      output.format(type + '\t0');
+      await output.media(init);
+      for (let index = 0; index < 3; index++) {
+        await delay(700);
+        if (res.destroyed) return;
+        await output.media(scanMedia.subarray(index * media.length, (index + 1) * media.length));
+      }
+      output.report({ start, firstMs: 0, lastMs: 5960, maxGapMs: 40, speed: 1, reason: 'finished' });
+      output.end();
+      return;
+    }
     const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|scan-client|scan-offset|scan-start-4|scan-start-16|scan-native|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
@@ -874,6 +889,33 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       lateResponse.resolve();
       await page.waitForFunction(() => window.ends.length, null, { timeout: 8000 });
       assert.deepEqual(await page.evaluate(() => window.ends), [start + 12]);
+    } finally { await page.close(); }
+  });
+  await t.test('an unresponsive first read is bounded and retry uses the exact selected time', async () => {
+    const page = await browser.newPage();
+    const pending = Promise.withResolvers();
+    try {
+      await page.route('**/never/**', async route => {
+        await pending.promise;
+        await route.abort().catch(() => {});
+      });
+      await page.goto(origin + '?startup-test');
+      await page.waitForFunction(() => window.player);
+      await page.evaluate(start => window.player.play({ start, duration: 30 }, '/never/' + start + '?continuous=1', 11.125), start);
+      await page.waitForFunction(start => window.stalledAt === start + 11.125, start, { timeout: 5000 });
+      await page.locator('#status').getByText('ההקלטה לא התקדמה.', { exact: false }).waitFor();
+      await page.locator('.recording-play').click();
+      assert.equal(await page.evaluate(() => window.seekedTo), start + 11.125);
+    } finally { pending.resolve(); await page.close(); }
+  });
+  await t.test('a verified prefix progressing toward a late seek is not mistaken for an idle connection', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(origin + '?startup-test');
+      await page.waitForFunction(() => window.player);
+      await page.evaluate(start => { void window.player.play({ start, duration: 6 }, '/prefix-progress/' + start, 5); }, start);
+      await page.waitForFunction(start => window.player.presentedInstant >= start + 5, start, { timeout: 7000 });
+      assert.equal(await page.evaluate(() => window.stalledAt), undefined);
     } finally { await page.close(); }
   });
 });

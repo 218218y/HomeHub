@@ -373,6 +373,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 type archiveSeek struct {
 	seconds, first, last int64
 	known, absolute      bool
+	earlierAttempt       bool
 }
 
 func planArchiveSeek(model string, offset, duration int64) archiveSeek {
@@ -404,6 +405,21 @@ func archiveReadSeek(model string, offset, duration int64, speed int) archiveSee
 		seek.last = seek.seconds*1000 + 13000
 	}
 	return seek
+}
+
+// A native seek can miss a keyframe near the end of an indexed file.
+// Try one earlier, still bounded source position before reading from zero.
+// Never infer the offset from the requested position: the first accepted
+// keyframe still has to satisfy the actual clock checks in accept.
+func fallbackArchiveSeek(model string, requestedOffset, duration int64, speed int, previous archiveSeek) archiveSeek {
+	if speed == 1 && previous.seconds >= 8 && !previous.earlierAttempt {
+		earlier := archiveReadSeek(model, max(0, requestedOffset-5000), duration, speed)
+		if earlier.seconds > 0 && earlier.seconds < previous.seconds {
+			earlier.earlierAttempt = true
+			return earlier
+		}
+	}
+	return archiveReadSeek(model, 0, duration, speed)
 }
 
 func archiveReadSpeed(model string, speed int) int {

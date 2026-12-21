@@ -48,6 +48,7 @@ export function archiveController(workspace, {
   let camera, operation, catalogRequest, mediaLease, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
   let nextAt, lastBoundary, lastCacheNotice;
   let playbackRevision = 0, selectionRevision = 0;
+  let retriedRead = false;
 
   function navigateTo(at, { resume = false, person } = {}) {
     rail.anchorPerson(person);
@@ -64,7 +65,10 @@ export function archiveController(workspace, {
     onSeek: navigateTo,
     onPerson: navigateToPerson,
     onPersonSearch: searchPerson,
-    onPreview: at => presentation.preview(at, value => localParts(value).time),
+    onPreview: at => presentation.preview(at, value => {
+      const parts = localParts(value);
+      return parts.date === data?.date ? parts.time : parts.date.slice(8) + '/' + parts.date.slice(5, 7) + ' · ' + parts.time;
+    }),
     async onDate(day, position) {
       const { date, time } = localParts(position);
       const occurrence = localInstants(date, time).indexOf(position);
@@ -82,6 +86,15 @@ export function archiveController(workspace, {
     screen, controls: element('.recording-controls'), status: element('.archive-player-status'), iconBase: mount,
     onSeek: at => void seek(at, { clip: boundedClip, force: true, preservePrecision: true }),
     onFrame, onReady, onTogglePlayback, signal: lifetime.signal,
+    onReadStalled(at) {
+      if (retriedRead || !validTime(at) || blocked()) return false;
+      retriedRead = true;
+      // Reopen the physical reader once, at the exact requested or last
+      // presented time. A cancelled seek cannot restart another selection.
+      releaseReader();
+      void seek(at, { clip: boundedClip, force: true, restoring: true, retryingRead: true });
+      return true;
+    },
     onFailure(message) {
       onUnavailable();
       if (onReadOutcome) setNotice(message, true);
@@ -463,10 +476,11 @@ export function archiveController(workspace, {
     });
   }
 
-  async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false, person, preservePrecision = false } = {}) {
+  async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false, person, preservePrecision = false, retryingRead = false } = {}) {
     const precise = Math.round(value * 1000) / 1000;
     const at = clip ? Math.min(precise, clip.start + clip.duration - 0.15) : restoring || preservePrecision ? precise : Math.floor(value);
     if (lifetime.signal.aborted || !camera || blocked() || !validTime(at)) return;
+    if (!retryingRead) retriedRead = false;
     rail.setLiveReference(undefined);
     if (!continuing && !restoring) rail.anchorPerson(person);
     const { signal } = continuing || restoring ? begin() : navigate();
@@ -489,7 +503,7 @@ export function archiveController(workspace, {
     const lease = mediaLease = new AbortController();
     presentedAt = undefined;
     player.prepareSeek();
-    status.textContent = 'בודק הקלטות בשעה שנבחרה…';
+    status.textContent = retryingRead ? 'מחדש חיבור לאותה נקודת זמן…' : 'בודק הקלטות בשעה שנבחרה…';
     try {
       await beforeRead?.(signal);
       signal.throwIfAborted();

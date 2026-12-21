@@ -506,7 +506,7 @@ function confirmCameraPower(message) {
   return powerConfirmation;
 }
 
-async function toggleCameraPower(camera) {
+async function toggleCameraPower(camera, desired, expected) {
   const group = camera.features?.group;
   if (!canControl || !group || !canUseNativeActions(camera) || !camera.features?.power || cameraPower.get(group)?.busy) return;
   const peers = () => [...devices.values()].filter(item => item.features?.group === group);
@@ -528,7 +528,14 @@ async function toggleCameraPower(camera) {
   try {
     const observed = await read();
     state.on = observed.on;
-    const on = !observed.on;
+    // The switch describes an explicitly observed state. A stale switch must
+    // not invert a change made on another computer while the dialog was open.
+    if (observed.on !== expected) {
+      reportCatalogIssue('מצב המצלמה השתנה. ההגדרות מתעדכנות.');
+      return;
+    }
+    const on = desired;
+    if (on === observed.on) return;
     const name = camera.name;
     const prompt = on ? 'להפעיל את ' + name + '?' : 'לכבות את ' + name + '? הכיבוי יפסיק את השידור מהמצלמה.';
     if (!await confirmCameraPower(prompt) || !canControl || !pageActive || devices.get(camera.id) !== camera ||

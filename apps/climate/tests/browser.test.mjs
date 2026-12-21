@@ -28,7 +28,7 @@ test('Mounted climate schedule creation is available to a controller and hidden 
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const device = {id:'000000000001',name:'מזגן בדיקה',area:'בית',favorite:false,online:true,ip:'192.168.1.2',version:1,
-    firmware:'fixture',last_seen:1700000000,capabilities:['power','mode','temperature'],state:{power:0,mode:1,temperature:23}};
+    firmware:'fixture',last_seen:1700000000,capabilities:['power','mode','temperature','fan','vertical','horizontal','sleep','quiet'],state:{power:0,mode:1,temperature:23}};
   const overview = {devices:[device],schedules:[],groups:[],history:[],discovery:null,health:null,
     display:{theme:'light',layout:'cards',size:'normal',sort:'manual',order:[],network:null}};
   const writes=[];
@@ -51,12 +51,21 @@ test('Mounted climate schedule creation is available to a controller and hidden 
       await create.click();
       await page.getByLabel('שם התזמון').fill('בדיקה');
       await page.getByRole('checkbox',{name:device.name}).check();
+      await page.getByRole('combobox',{name:'מצב עבודה',exact:true}).selectOption('4');
+      await page.getByLabel('טמפרטורה',{exact:true}).fill('26');
+      await page.getByRole('combobox',{name:'מהירות מפוח',exact:true}).selectOption('3');
+      await page.getByRole('combobox',{name:'תריס אנכי',exact:true}).selectOption('9');
+      await page.getByRole('combobox',{name:'תריס אופקי',exact:true}).selectOption('4');
+      await page.getByText('הגדרות נוספות',{exact:true}).click();
+      await page.getByRole('combobox',{name:'מצב שקט',exact:true}).selectOption('2');
+      await page.getByRole('combobox',{name:'מצב שינה',exact:true}).selectOption('1');
       await page.getByRole('button',{name:'שמירת תזמון'}).click();
       await page.getByText('התזמון נשמר').waitFor();
     } finally {await page.close();}
   }
   assert.equal(writes.length,1);
   assert.deepEqual(writes[0].devices,[device.id]);
+  assert.deepEqual(writes[0].action,{power:1,mode:4,temperature:26,fan:3,vertical:9,horizontal:4,quiet:2,sleep:1});
 });
 
 test('Climate cards show live operating states and step the reported setpoint', { timeout: 60_000 }, async t => {
