@@ -156,14 +156,14 @@ function Schedules({device, control}:{device:Device; control:boolean}) {
         onClick={()=>setDraft({...draft,value:{...draft.value,days:draft.value.days^(1<<i)}})}>{day}</button>)}</div>
       <label>פעולה<select value={draft.value.power?'on':'off'} onChange={e=>setDraft({...draft,value:{...draft.value,power:e.target.value==='on',settings:e.target.value==='on'?draft.value.settings:undefined}})}><option value="on">הפעלה</option><option value="off">כיבוי</option></select></label>
       {draft.value.power && extended && <>
-        <label>מצב פעולה<select value={draft.value.settings?.mode ?? ''} onChange={e=>setDraft({...draft,value:{...draft.value,settings:e.target.value===''?undefined:{mode:Number(e.target.value)}}})}>
+        <label>מצב פעולה<select aria-label="מצב פעולה" value={draft.value.settings?.mode ?? ''} onChange={e=>setDraft({...draft,value:{...draft.value,settings:e.target.value===''?undefined:{mode:Number(e.target.value)}}})}>
           <option value="">המצב הקיים במטהר</option>{modeNames.map((name,index)=><option key={name} value={index}>{name}</option>)}
         </select></label>
-        {draft.value.settings?.mode===2 && <label>סוג עוצמה<select value={draft.value.settings.field ?? ''} onChange={e=>{
+        {draft.value.settings?.mode===2 && <label>סוג עוצמה<select aria-label="סוג עוצמה" value={draft.value.settings.field ?? ''} onChange={e=>{
           const field=e.target.value as ScheduleSettings['field'];
           setDraft({...draft,value:{...draft.value,settings:field?{mode:2,field,value:field==='favoriteSpeed'?800:4}:{mode:2}}});
         }}><option value="">העוצמה הקיימת</option><option value="favoriteLevel">דרגה מועדפת</option><option value="favoriteSpeed">מהירות מנוע (RPM)</option></select></label>}
-        {draft.value.settings?.mode===3 && <label>עוצמה<select value={draft.value.settings.value ?? ''} onChange={e=>{
+        {draft.value.settings?.mode===3 && <label>עוצמה<select aria-label="עוצמה" value={draft.value.settings.value ?? ''} onChange={e=>{
           const field=draft.value.settings?.field==='manualLevel'?'manualLevel':draft.value.settings?.field==='fanLevel'?'fanLevel':num(device.values.fanLevel)?'fanLevel':num(device.values.manualLevel)?'manualLevel':undefined;
           setDraft({...draft,value:{...draft.value,settings:e.target.value!==''&&field?{mode:3,field,value:Number(e.target.value)}:{mode:3}}});
         }}><option value="">הדרגה הקיימת</option>{(num(device.values.fanLevel)||num(device.values.manualLevel)||draft.value.settings.field) && [1,2,3].map(n=><option key={n} value={n}>דרגה {n}</option>)}</select></label>}

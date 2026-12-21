@@ -735,8 +735,12 @@ async function loadCloudSite({ origin = 'https://homehub.example.test', search =
     replaceChildren(...items) { this.children = items; }, append(...items) { this.children.push(...items); },
     click() { return this.listeners.click?.(); },
   });
+  const placeholderFrom = () => ({
+    hidden: true,
+    replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
+  });
   const frameFrom = () => ({
-    hidden: true, contentWindow: {}, cloneNode() { return frameFrom(); },
+    ...placeholderFrom(), contentWindow: {}, cloneNode() { return frameFrom(); },
     setAttribute(name, value) { this[name] = value; },
     replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
     focus() { this.focused = true; },
@@ -748,14 +752,15 @@ async function loadCloudSite({ origin = 'https://homehub.example.test', search =
   const initiallyHidden = ['direct', 'diagnostics', 'local-home', 'try-other', 'path-badge', 'path-note', 'path-menu', 'via-note', 'lost-banner'];
   const elements = Object.fromEntries(ids.map(id => [id, element(id, initiallyHidden.includes(id))]));
   elements['homehub-shell'].attributes['data-phase'] = 'starting';
-  elements.gateway = frameFrom();
+  elements.gateway = placeholderFrom();
+  elements['gateway-template'] = {content: {firstElementChild: frameFrom()}};
   const storage = new Map(Object.entries(stored));
   const refuse = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); };
   const window = { listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
   const env = {
     elements, calls, replies, storage, window, timers, phases,
     document: { activeElement: null, visibilityState: 'visible', listeners: {}, querySelector: selector => elements[selector.slice(1)],
-      createElement: tag => element(tag), addEventListener(name, fn) { this.listeners[name] = fn; } },
+      createElement: tag => tag === 'div' ? placeholderFrom() : element(tag), addEventListener(name, fn) { this.listeners[name] = fn; } },
     /** Run the pending timers of one delay, as if that much time passed. */
     async fire(delay) {
       for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.fn(); }
