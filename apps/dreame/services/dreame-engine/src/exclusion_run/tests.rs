@@ -15,6 +15,27 @@ fn a_local_authority_marker_from_another_windows_installation_fails_closed() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+#[test]
+fn local_shortcut_controls_survive_reconciliation_until_stop_is_verified() {
+    let mut record = recovery_fixture();
+    record.coordinated = None;
+    record.phase = "recovery".into();
+    let guard = release::ShortcutHold {
+        request: Uuid::new_v4(),
+        stages: 2,
+        held: Some(10),
+        admitted: Some(20),
+        stopped: None,
+    };
+    record.local_shortcut = Some(guard);
+    assert!(record.local_shortcut_controls());
+    record.local_shortcut = Some(release::ShortcutHold {
+        stopped: Some(30),
+        ..guard
+    });
+    assert!(!record.local_shortcut_controls());
+}
+
 #[tokio::test]
 async fn an_unreadable_binding_fails_closed_and_is_never_rewritten() {
     let folder = std::env::temp_dir().join(format!("dreame-binding-{}", Uuid::new_v4()));

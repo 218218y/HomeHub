@@ -112,6 +112,13 @@ pub(super) struct RecoverySnapshot {
 }
 
 impl Recovery {
+    fn local_shortcut_controls(&self) -> bool {
+        matches!(self.phase.as_str(), "native" | "recovery")
+            && self
+                .local_shortcut
+                .is_some_and(|guard| guard.admitted.is_some() && guard.stopped.is_none())
+    }
+
     fn snapshot(&self) -> anyhow::Result<RecoverySnapshot> {
         Ok(RecoverySnapshot {
             schema: 1,
@@ -458,12 +465,10 @@ pub(crate) fn project_authority(data: &FsPath, device: Uuid, snapshot: &mut Valu
     snapshot["localExecution"] = json!(state == CoordinationState::Local(device));
     snapshot["localNativeActive"] = json!(
         state == CoordinationState::Local(device)
-            && load(data, device).ok().flatten().is_some_and(|record| {
-                record.phase == "native"
-                    && record
-                        .local_shortcut
-                        .is_some_and(|guard| guard.admitted.is_some() && guard.stopped.is_none())
-            })
+            && load(data, device)
+                .ok()
+                .flatten()
+                .is_some_and(|record| record.local_shortcut_controls())
     );
 }
 
@@ -579,12 +584,7 @@ pub(crate) async fn authorize_command(
         return Ok(());
     }
     let record = load(data, device)?.ok_or_else(|| anyhow::anyhow!("missing recovery record"))?;
-    if record.phase == "native"
-        && record
-            .local_shortcut
-            .is_some_and(|guard| guard.admitted.is_some() && guard.stopped.is_none())
-        && local_execution(data, device)
-    {
+    if record.local_shortcut_controls() && local_execution(data, device) {
         if matches!(request, commands::Request::Pause) {
             return Ok(());
         }
@@ -1631,6 +1631,11 @@ pub(crate) fn recover_if_needed(app: &App, device: Uuid, epoch: u64, robot: &Arc
         return;
     };
     if record.coordinated.is_some() {
+        return;
+    }
+    if record.local_shortcut.is_some()
+        && release::Activity::of(&app.live.read().unwrap().snapshot) != release::Activity::Quiet
+    {
         return;
     }
     if !recovery_due(&record, timestamp()) {
