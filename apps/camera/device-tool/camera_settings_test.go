@@ -55,3 +55,24 @@ func TestCameraSettingsUsesVerifiedReadbackAndNeverReplaysWrites(t *testing.T) {
 		t.Fatalf("wrong qualified controls: %+v", view)
 	}
 }
+
+func TestCameraSettingsUseModelSpecificImageAndIndicatorProperties(t *testing.T) {
+	for _, item := range []struct {
+		model, setting string
+		siid, piid     int
+	}{
+		{"isa.camera.hlc7", "indicatorLight", 3, 1},
+		{"chuangmi.camera.061a03", "timeWatermark", 2, 4},
+		{"mxiang.camera.c301", "indicatorLight", 4, 1},
+		{"mxiang.camera.c500os", "timeWatermark", 2, 5},
+		{"mxiang.camera.moc006", "aiFrame", 2, 10},
+	} {
+		property, ok := cameraSettings(item.model)[item.setting]
+		if !ok || property.Siid != item.siid || property.Piid != item.piid || !writableCameraSetting(item.model, item.setting) {
+			t.Fatalf("Incorrect qualified setting for %s/%s: %+v", item.model, item.setting, property)
+		}
+	}
+	if writableCameraSetting("mxiang.camera.c500os", "wideDynamicRange") || writableCameraSetting("unknown.camera", "indicatorLight") {
+		t.Fatal("Unqualified controls must remain read-only or absent")
+	}
+}

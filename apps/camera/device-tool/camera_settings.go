@@ -26,13 +26,14 @@ type cameraSettingsView struct {
 func writableCameraSetting(model, name string) bool {
 	_, known := cameraSettings(model)[name]
 	// The C500 Dual reports 2.8, but the tested firmware did not apply
-	// changes. Its separate human-tracking control at 2.9 is verified.
-	return known && !(model == "mxiang.camera.c500os" && name == "motionTracking")
+	// changes. Its 2.6 WDR property was not reported during qualification.
+	// The separate human-tracking control at 2.9 is verified.
+	return known && !(model == "mxiang.camera.c500os" && (name == "motionTracking" || name == "wideDynamicRange"))
 }
 
 func cameraSettingsResponse(model string, values map[string]bool) cameraSettingsView {
 	writable := []string{}
-	for _, name := range []string{"surveillance", "motionTracking", "humanTracking"} {
+	for _, name := range []string{"surveillance", "motionTracking", "humanTracking", "indicatorLight", "timeWatermark", "wideDynamicRange", "lowLightColor", "distortionCorrection", "aiFrame"} {
 		if _, readable := values[name]; readable && writableCameraSetting(model, name) {
 			writable = append(writable, name)
 		}
@@ -46,15 +47,39 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	result := map[string]cloud.MiotProp{"surveillance": {Siid: 5, Piid: 1}}
 	switch model {
 	case "isa.camera.hlc7", "isa.camera.hlc9a":
-	case "chuangmi.camera.046c04", "mxiang.camera.c301":
+		result["indicatorLight"] = cloud.MiotProp{Siid: 3, Piid: 1}
+		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 4}
+	case "chuangmi.camera.046c04":
 		result["motionTracking"] = cloud.MiotProp{Siid: 2, Piid: 8}
+		result["indicatorLight"] = cloud.MiotProp{Siid: 3, Piid: 1}
+		result["wideDynamicRange"] = cloud.MiotProp{Siid: 2, Piid: 5}
+		result["lowLightColor"] = cloud.MiotProp{Siid: 2, Piid: 6}
+	case "mxiang.camera.c301":
+		result["motionTracking"] = cloud.MiotProp{Siid: 2, Piid: 8}
+		result["indicatorLight"] = cloud.MiotProp{Siid: 4, Piid: 1}
+		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 5}
+		result["lowLightColor"] = cloud.MiotProp{Siid: 2, Piid: 7}
 	case "chuangmi.camera.061a03":
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 11}
+		result["indicatorLight"] = cloud.MiotProp{Siid: 3, Piid: 1}
+		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 4}
+		result["lowLightColor"] = cloud.MiotProp{Siid: 2, Piid: 6}
+		result["distortionCorrection"] = cloud.MiotProp{Siid: 2, Piid: 14}
 	case "mxiang.camera.moc006":
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 9}
+		result["indicatorLight"] = cloud.MiotProp{Siid: 4, Piid: 1}
+		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 5}
+		result["aiFrame"] = cloud.MiotProp{Siid: 2, Piid: 10}
+		result["distortionCorrection"] = cloud.MiotProp{Siid: 2, Piid: 14}
 	case "mxiang.camera.c500os":
 		result["motionTracking"] = cloud.MiotProp{Siid: 2, Piid: 8}
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 9}
+		result["indicatorLight"] = cloud.MiotProp{Siid: 4, Piid: 1}
+		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 5}
+		result["wideDynamicRange"] = cloud.MiotProp{Siid: 2, Piid: 6}
+		result["lowLightColor"] = cloud.MiotProp{Siid: 2, Piid: 7}
+		result["aiFrame"] = cloud.MiotProp{Siid: 2, Piid: 10}
+		result["distortionCorrection"] = cloud.MiotProp{Siid: 2, Piid: 14}
 	default:
 		return nil
 	}

@@ -202,6 +202,7 @@ export function App() {
   const editDisabled = !current || operation.busy || readonly;
   usePageRole();
   const viewOnly = viewOnlyPage();
+  const scheduleEditDisabled = !current || operation.busy || viewOnly;
   const liveUnavailable = !current || !data?.online || !data.device || operation.busy || data.pending;
   const liveDisabled = viewOnly || liveUnavailable;
   const state = data?.state ?? {};
@@ -339,7 +340,7 @@ export function App() {
       </section>}
       {tab === 'schedules' && <section className="screen">
         <article className="panel"><div className="section-head"><div><h2 data-page-entry>תזמונים</h2><p>שעון ישראל · דורש שרת HomeHub פעיל. בבית מסונכרן מספיק מחשב מאושר אחד עם גישה למנורה.</p></div>
-          <button className="primary" disabled={editDisabled} onClick={() => setSchedule(null)}>תזמון חדש</button></div>
+          <button className="primary" disabled={scheduleEditDisabled} onClick={() => setSchedule(null)}>תזמון חדש</button></div>
           <div className="schedule-week">{[6, 0, 1, 2, 3, 4, 5].map(index => <button key={index} aria-pressed={day === index}
             onClick={() => setDay(day === index ? undefined : index)}>{weekdays[index]} · {data?.schedules.filter(item =>
               item.kind !== 'once' && item.enabled && item.days.includes(index)).length ?? 0}</button>)}</div>
@@ -348,18 +349,18 @@ export function App() {
               {item.enabled ? item.next ? clock.format(item.next * 1000) : 'ללא מועד קרוב' : 'מושהה'}
               {item.profile && ' · ' + (data.profiles.find(p => p.id === item.profile)?.name ?? '')}
               {item.source === 'shared' ? ' · מסונכרן' : item.source === 'pending' ? ' · ממתין לסנכרון' : item.source === 'conflict' ? ' · התנגשות עריכה' : ''}</p></div>
-              <div className="row-actions"><button disabled={editDisabled} onClick={() => setSchedule(item)}>ערוך</button>
-                <button disabled={editDisabled} onClick={() => setSchedule({ ...item, id: '', name: item.name.slice(0, 69) + ' · עותק' })}>שכפל</button>
-                <button disabled={editDisabled} onClick={() => void mutate('/schedules/' + item.id, 'PATCH',
+              <div className="row-actions"><button disabled={scheduleEditDisabled} onClick={() => setSchedule(item)}>ערוך</button>
+                <button disabled={scheduleEditDisabled} onClick={() => setSchedule({ ...item, id: '', name: item.name.slice(0, 69) + ' · עותק' })}>שכפל</button>
+                <button disabled={scheduleEditDisabled} onClick={() => void mutate('/schedules/' + item.id, 'PATCH',
                   { ...rulePayload(item), enabled: !item.enabled, paused_until: null }, 'התזמון עודכן')}>{item.enabled ? 'השהה' : 'חדש'}</button>
-                <button disabled={editDisabled || (!item.next && !item.skipping)} onClick={() => void mutate('/schedules/' + item.id + '/skip', 'POST', undefined, 'התזמון עודכן')}>
+                <button disabled={scheduleEditDisabled || (!item.next && !item.skipping)} onClick={() => void mutate('/schedules/' + item.id + '/skip', 'POST', undefined, 'התזמון עודכן')}>
                   {item.skipping ? 'בטל דילוג' : 'דלג על הבא'}</button>
-                <button disabled={editDisabled} onClick={() => { if (confirm('למחוק את התזמון ״' + item.name + '״?')) void mutate('/schedules/' + item.id, 'DELETE', undefined, 'התזמון נמחק'); }}>מחק</button>
+                <button disabled={scheduleEditDisabled} onClick={() => { if (confirm('למחוק את התזמון ״' + item.name + '״?')) void mutate('/schedules/' + item.id, 'DELETE', undefined, 'התזמון נמחק'); }}>מחק</button>
               </div></div>)}</div>
           <details><summary>היסטוריית ביצועים</summary><ul>{data?.history.map(item => <li key={item.id}>{item.name} · {clock.format(item.time * 1000)} · {status[item.status] ?? item.status}</li>)}</ul></details>
         </article>
         {schedule !== undefined && <ScheduleEditor key={schedule?.id ?? 'new'} existing={schedule ?? undefined} profiles={data?.profiles ?? []}
-          busy={editDisabled} save={body => void saveSchedule(body)} close={() => setSchedule(undefined)} />}
+          busy={scheduleEditDisabled} save={body => void saveSchedule(body)} close={() => setSchedule(undefined)} />}
       </section>}
       {tab === 'settings' && <section className="panel"><h2>הגדרות</h2>
         <HomeShortcutSettings devices={data?.device ? [{ id: data.device.id, name: data.name }] : []} />

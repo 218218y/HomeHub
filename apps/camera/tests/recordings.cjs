@@ -699,7 +699,7 @@ async function exerciseRecordingControl(browser, mount = '') {
         settingCommands.push(change);
         tracking = change.on;
       }
-      return route.fulfill({ json: { values: { humanTracking: tracking, motionTracking: false }, writable: ['humanTracking'] } });
+      return route.fulfill({ json: { values: { humanTracking: tracking, motionTracking: false, indicatorLight: true }, writable: ['humanTracking', 'indicatorLight'] } });
     });
     await page.route('**/api/devices/' + id + '/power', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/power');
@@ -802,12 +802,15 @@ async function exerciseRecordingControl(browser, mount = '') {
     const power = deviceSettings.locator('#camera-device-settings-power');
     await openActions();
     await tile.locator('[data-action=settings]').click();
-    const trackingSwitch = deviceSettings.getByRole('checkbox', { name: 'מעקב אחר אנשים' });
+    const trackingSwitch = deviceSettings.getByRole('switch', { name: 'מעקב אחר אנשים' });
+    const switchSize = await trackingSwitch.boundingBox();
+    assert.ok(switchSize && switchSize.width >= 40 && switchSize.width <= 46 && switchSize.height <= 28);
     await trackingSwitch.click();
     await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields input:enabled')?.checked === true);
     assert.equal(settingCommands.length, 1);
-    assert.equal(await deviceSettings.getByRole('checkbox', { name: /Home Surveillance/ }).count(), 0);
-    assert.equal(await deviceSettings.getByRole('checkbox', { name: 'מעקב אחר תנועה · לקריאה בלבד' }).isDisabled(), true);
+    assert.equal(await deviceSettings.getByRole('switch', { name: /Home Surveillance/ }).count(), 0);
+    assert.equal(await deviceSettings.getByRole('switch', { name: 'מעקב אחר תנועה' }).isDisabled(), true);
+    assert.equal(await deviceSettings.getByRole('switch', { name: 'נורית חיווי' }).isChecked(), true);
     await power.click();
     await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
     await power.waitFor({ state: 'attached' });

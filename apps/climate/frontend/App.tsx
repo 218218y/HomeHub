@@ -396,7 +396,7 @@ export function App() {
         </section>
       </>}
       {page === 'schedules' && <Schedules rows={data.schedules} history={data.history ?? []} devices={data.devices} selected={scheduleDevice} select={setScheduleDevice}
-        readOnly={!!mount} edit={setEditor} mutate={(...args) => { void mutate(...args).catch(() => undefined); }} />}
+        readOnly={viewOnlyPage()} edit={setEditor} mutate={(...args) => { void mutate(...args).catch(() => undefined); }} />}
       {page === 'groups' && <section className="interior"><div className="section-heading"><div><h1 data-page-entry>תרחישים</h1><p>פקודות שמורות למספר מזגנים בלחיצה.</p></div>
         {!mount && <button className="primary" disabled={!data.devices.length} onClick={() => setGroupEditor({})}><Plus size={18} />תרחיש חדש</button>}</div>
         {!data.groups.length && <div className="empty"><Zap size={30} /><strong>{snapshot ? 'אין עדיין תרחישים שמורים' :

@@ -155,15 +155,15 @@ export class ControlPlane {
   }
 
   aircareSchedules() {
-    return this.#rpc('aircare_schedule_read', {}, true, 512 * 1024);
+    return this.#rpc('aircare_schedule_read_v2', {}, true, 512 * 1024);
   }
 
   changeAircareSchedule(id: string, value: unknown, expected: number, mutation: string, previous: string | null) {
-    return this.#rpc('aircare_schedule_mutate', {p_id:id,p_value:value,p_expected:expected,p_mutation:mutation,p_previous:previous},true,4096);
+    return this.#rpc('aircare_schedule_mutate_v2', {p_id:id,p_value:value,p_expected:expected,p_mutation:mutation,p_previous:previous},true,4096);
   }
 
   claimAircareSchedule(id: string, revision: number, device: string, model: string) {
-    return this.#rpc('aircare_schedule_claim', {p_id:id,p_revision:revision,p_device:device,p_model:model},true,4096);
+    return this.#rpc('aircare_schedule_claim_v2', {p_id:id,p_revision:revision,p_device:device,p_model:model},true,4096);
   }
 
   finishAircareSchedule(permit: string, outcome: string) {

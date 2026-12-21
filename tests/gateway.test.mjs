@@ -17,9 +17,25 @@ import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mjs';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
 import { mountedHtml, mountedCss } from '../platform/gateway-proxy.mjs';
 import { listenGateway } from '../platform/gateway.mts';
+import { appPolicy } from '../platform/gateway-policy.mts';
 import { gatewayBinding } from '../platform/gateway-network.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
+
+test('Only authorized controllers may edit shared climate and lighting schedules through the gateway', () => {
+  const control = {apps:['climate','lighting'],role:'control'};
+  const view = {...control,role:'view'};
+  for (const prefix of ['/apps/climate/api','/apps/lighting/api/lighting']) {
+    for (const [suffix,method] of [['/schedules','POST'],['/schedules/example','PATCH'],['/schedules/example','DELETE'],['/schedules/example/skip','POST']]) {
+      assert.ok(appPolicy(prefix+suffix,method,control));
+      assert.equal(appPolicy(prefix+suffix,method,view),null);
+      assert.equal(appPolicy(prefix+suffix,method,{...control,apps:[]}),null);
+    }
+    assert.equal(appPolicy(prefix+'/backup','POST',control),null);
+  }
+  assert.ok(appPolicy('/apps/climate/api/schedule-batch','POST',control));
+  assert.equal(appPolicy('/apps/climate/api/schedule-batch','POST',view),null);
+});
 
 test('LAN settings accept only private addresses and bounded private subnets', () => {
   const value = { enabled: true, address: '192.168.1.20', hostname: 'homehub.home.arpa', port: 38738, subnets: ['192.168.1.0/24'] };
@@ -719,8 +735,12 @@ async function loadCloudSite({ origin = 'https://homehub.example.test', search =
     replaceChildren(...items) { this.children = items; }, append(...items) { this.children.push(...items); },
     click() { return this.listeners.click?.(); },
   });
+  const placeholderFrom = () => ({
+    hidden: true,
+    replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
+  });
   const frameFrom = () => ({
-    hidden: true, contentWindow: {}, cloneNode() { return frameFrom(); },
+    ...placeholderFrom(), contentWindow: {}, cloneNode() { return frameFrom(); },
     setAttribute(name, value) { this[name] = value; },
     replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
     focus() { this.focused = true; },
@@ -732,14 +752,15 @@ async function loadCloudSite({ origin = 'https://homehub.example.test', search =
   const initiallyHidden = ['direct', 'diagnostics', 'local-home', 'try-other', 'path-badge', 'path-note', 'path-menu', 'via-note', 'lost-banner'];
   const elements = Object.fromEntries(ids.map(id => [id, element(id, initiallyHidden.includes(id))]));
   elements['homehub-shell'].attributes['data-phase'] = 'starting';
-  elements.gateway = frameFrom();
+  elements.gateway = placeholderFrom();
+  elements['gateway-template'] = {content: {firstElementChild: frameFrom()}};
   const storage = new Map(Object.entries(stored));
   const refuse = () => { throw new DOMException('The operation is insecure.', 'SecurityError'); };
   const window = { listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
   const env = {
     elements, calls, replies, storage, window, timers, phases,
     document: { activeElement: null, visibilityState: 'visible', listeners: {}, querySelector: selector => elements[selector.slice(1)],
-      createElement: tag => element(tag), addEventListener(name, fn) { this.listeners[name] = fn; } },
+      createElement: tag => tag === 'div' ? placeholderFrom() : element(tag), addEventListener(name, fn) { this.listeners[name] = fn; } },
     /** Run the pending timers of one delay, as if that much time passed. */
     async fire(delay) {
       for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.fn(); }
@@ -1270,6 +1291,9 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   assert.doesNotMatch(css,/(?:^|[},])\s*iframe\s*\{/m);
   assert.doesNotMatch(css,/(?:^|[},])\s*\[hidden\]\s*\{/m);
   const headers = await fs.readFile(join(output,'_headers'),'utf8');
+  assert.match(headers,/default-src 'self';/);
+  assert.match(headers,/worker-src 'none'/);
+  assert.match(html,/<template id="gateway-template">\s*<iframe/);
   assert.match(headers,/microphone=\(self "https:\/\/lan\.example\.test:38739"\)/);
   assert.match(headers,/loopback-network=\(self "https:\/\/lan\.example\.test:38739"\)/);
   const cameraPage = '<a href="/">Home</a><a href="/cameras/recordings/">Recordings</a><script src="/assets/cameras.js"></script><use href="/assets/icons.svg#play"></use>';

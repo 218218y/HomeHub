@@ -490,17 +490,21 @@ class Devices:
             await cancel_tasks(tasks)
 
     async def command(self, identity, field, value, *, budget_ms=None):
+        return await self.execute_commands(identity, [(field, value)], budget_ms=budget_ms)
+
+    async def execute_commands(self, identity, actions, *, budget_ms=None):
         if self.stopping:
             return command_outcome("busy")
         self.entry(identity)
-        prop = FIELDS.get(field)
-        if not prop or not prop.writable or not prop.valid(value):
-            return command_outcome("unsupported")
+        for field, value in actions:
+            prop = FIELDS.get(field)
+            if not prop or not prop.writable or not prop.valid(value):
+                return command_outcome("unsupported")
         if identity in self.commanding:
             return command_outcome("busy")
         abandoned = asyncio.Event()
         deadline = monotonic() + budget_ms / 1000 if budget_ms is not None else None
-        task = asyncio.create_task(self._command(identity, field, value, abandoned, deadline),
+        task = asyncio.create_task(self._commands(identity, actions, abandoned, deadline),
                                    name=f"aircare:command:{identity}")
         self.commanding[identity] = task
         task.add_done_callback(lambda done: self._command_finished(identity, done))
@@ -534,7 +538,7 @@ class Devices:
                                       "lastMode": observed.get("mode", reading.get("lastMode"))}
         self.last_poll.pop(identity, None)
 
-    async def _command(self, identity, field, value, abandoned, deadline=None):
+    async def _commands(self, identity, actions, abandoned, deadline=None):
         def canceled():
             return self.stopping or abandoned.is_set() or (deadline is not None and monotonic() >= deadline)
 
@@ -558,51 +562,75 @@ class Devices:
             try:
                 if canceled():
                     return command_outcome("canceled")
-                fields = list(MODE_FIELDS) if field in MODE_FIELDS else [field]
-                required_mode = REQUIRED_MODE.get(field)
-
-                async def read():
-                    return await asyncio.to_thread(peer.read, fields)
-
-                try:
-                    before = await read()
-                except ConnectionFailure:
-                    self.unavailable(identity, "offline")
-                    self.last_poll.pop(identity, None)
-                    return command_outcome("offline")
-                # Recheck the live mode under the device lock, not the browser's
-                # potentially outdated selection. Never switch modes implicitly.
-                if required_mode is not None and before.get("mode") != required_mode:
-                    self.record_readback(identity, fields, before)
-                    return command_outcome("unsupported")
-                if field not in controls_for(row["model"], before):
-                    self.record_readback(identity, fields, before)
-                    return command_outcome("unsupported")
-                if before.get(field) == value:
-                    self.record_readback(identity, fields, before)
-                    return command_outcome("verified")
-                if canceled():
-                    return command_outcome("canceled")
-                attempt = CommandAttempt()
-                async def write():
-                    await asyncio.to_thread(peer.write, field, value)
-
-                try:
-                    await attempt.send(write)
-                except ConnectionFailure:
-                    pass
-                verified = await verify_readback(read, lambda observed: observed.get(field) == value and
-                                                 (required_mode is None or observed.get("mode") == required_mode),
-                                                 delays=(0.20, 0.40), errors=(ConnectionFailure,))
-                if verified.matched:
-                    attempt.verify()
-                    self.record_readback(identity, fields, verified.value)
-                    return command_outcome(attempt.finish())
-                if verified.value is not None:
-                    self.record_readback(identity, fields, verified.value)
-                self.last_poll.pop(identity, None)
-                self.unavailable(identity, "unverified")
-                # A negative or absent acknowledgment after dispatch is still not an invitation to replay it.
-                return command_outcome(attempt.finish())
+                if len(actions) > 1:
+                    # Check that the entire scheduled configuration is supported
+                    # before turning on a purifier. Hold one per-device lock and
+                    # one deadline for the full sequence.
+                    try:
+                        mode_values = await asyncio.to_thread(peer.read, list(MODE_FIELDS))
+                        power = await asyncio.to_thread(peer.read, ["power"])
+                    except ConnectionFailure:
+                        return command_outcome("offline")
+                    target = dict(actions)
+                    if "power" not in power or "mode" not in mode_values:
+                        return command_outcome("unsupported")
+                    supported = controls_for(row["model"], {**mode_values, "mode": target["mode"]})
+                    if any(field != "power" and field not in supported for field in target):
+                        return command_outcome("unsupported")
+                completed = 0
+                for field, value in actions:
+                    result = await self._apply_field(identity, row, peer, field, value, canceled)
+                    if result["state"] != "verified":
+                        return command_outcome("partial") if completed else result
+                    completed += 1
+                return command_outcome("verified")
             finally:
                 peer.__exit__(None, None, None)
+
+    async def _apply_field(self, identity, row, peer, field, value, canceled):
+        fields = list(MODE_FIELDS) if field in MODE_FIELDS else [field]
+        required_mode = REQUIRED_MODE.get(field)
+
+        async def read():
+            return await asyncio.to_thread(peer.read, fields)
+
+        try:
+            before = await read()
+        except ConnectionFailure:
+            self.unavailable(identity, "offline")
+            self.last_poll.pop(identity, None)
+            return command_outcome("offline")
+        # Recheck the live mode under the device lock, not the browser's
+        # potentially outdated selection. Never switch modes implicitly.
+        if required_mode is not None and before.get("mode") != required_mode:
+            self.record_readback(identity, fields, before)
+            return command_outcome("unsupported")
+        if field not in controls_for(row["model"], before):
+            self.record_readback(identity, fields, before)
+            return command_outcome("unsupported")
+        if before.get(field) == value:
+            self.record_readback(identity, fields, before)
+            return command_outcome("verified")
+        if canceled():
+            return command_outcome("canceled")
+        attempt = CommandAttempt()
+        async def write():
+            await asyncio.to_thread(peer.write, field, value)
+
+        try:
+            await attempt.send(write)
+        except ConnectionFailure:
+            pass
+        verified = await verify_readback(read, lambda observed: observed.get(field) == value and
+                                         (required_mode is None or observed.get("mode") == required_mode),
+                                         delays=(0.20, 0.40), errors=(ConnectionFailure,))
+        if verified.matched:
+            attempt.verify()
+            self.record_readback(identity, fields, verified.value)
+            return command_outcome(attempt.finish())
+        if verified.value is not None:
+            self.record_readback(identity, fields, verified.value)
+        self.last_poll.pop(identity, None)
+        self.unavailable(identity, "unverified")
+        # A negative or absent acknowledgment after dispatch is still not an invitation to replay it.
+        return command_outcome(attempt.finish())

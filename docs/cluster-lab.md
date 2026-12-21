@@ -47,7 +47,8 @@ other clients through readback after the operation.
 ### Household schedules
 
 Create, pause, edit or delete schedules in the ordinary Lighting or Climate
-screen on a paired installation. The local scheduler projects revisions through
+screen on a paired installation, including the mounted gateway with a control
+account. A view-only account cannot mutate schedules. The local scheduler projects revisions through
 Platform, using stable device identities from the schedule. Lighting schedules
 that reference local profiles synchronize the resolved action; personal profile
 lists and favorites stay local. A concurrent edit is resolved by revision
@@ -92,8 +93,21 @@ the camera rather than copied to Supabase.
 
 These property changes were checked on the installed models and restored to
 the original values. C500 Dual firmware reported motion tracking 2.8 but did
-not confirm a change to it. Night vision, recording policy, sensitivity and
-notification schedules remain outside the settings dialog.
+not confirm a change to it. The additional controls were individually changed,
+read back and restored on the owner's installed models:
+
+| Model | Additional verified read/write settings |
+| --- | --- |
+| isa.camera.hlc7, isa.camera.hlc9a | Indicator light, time watermark |
+| chuangmi.camera.046c04 | Indicator light, wide dynamic range, low-light color |
+| chuangmi.camera.061a03 | Indicator light, time watermark, low-light color, distortion correction |
+| mxiang.camera.c301 | Indicator light, time watermark, low-light color |
+| mxiang.camera.c500os | Indicator light, time watermark, low-light color, distortion correction, AI frame |
+| mxiang.camera.moc006 | Indicator light, time watermark, distortion correction, AI frame |
+
+The C500 Dual WDR property was not reported during qualification and is only
+shown read-only if it becomes readable. Night vision, recording policy,
+sensitivity and notification schedules remain outside the settings dialog.
 References: [HLC7](https://home.miot-spec.com/spec/isa.camera.hlc7),
 [AW200](https://home.miot-spec.com/en/spec/isa.camera.hlc9a),
 [SE+](https://home.miot-spec.com/en/spec/chuangmi.camera.046c04),
@@ -105,6 +119,16 @@ Neither [Purifier 4](https://home.miot-spec.com/en/spec/zhimi.airp.mb5) nor
 [Purifier 4 mb5a](https://home.miot-spec.com/en/spec/zhimi.airp.mb5a) lists a
 native weekly schedule property. Xiaomi cloud automation creation is not
 verified by HomeHub's current account integration.
+
+AirCare weekly schedules sync through migration `20261221000100_aircare_schedule_settings.sql`.
+An enabled power-on schedule can retain the current mode or select auto,
+sleep, favorite or manual mode. Favorite intensity uses the chosen preset
+or RPM; manual levels use a reported property. The executor validates the
+configuration under the device lock, applies power, mode and intensity in
+order, verifies each step and records a partial result if the sequence stops.
+Older clients retain power-only schedules and are fenced from extended ones.
+Update Platform and AirCare on each participating computer before relying on
+the new settings. The occurrence still has a single admission and no replay.
 
 The Dreame map displays a current device-reported progress percentage
 from notification property 4.63 when received, and verified completed stage
