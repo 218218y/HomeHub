@@ -190,6 +190,50 @@ def control_pair(first_sql, second_sql):
             reader.join(timeout=5)
 
 
+def shadow_snapshot_contention():
+    """An unchanged, authenticated poll must not wait on a writer's home lock."""
+    home, actor, node = (uuid4() for _ in range(3))
+    revisions = '{"catalog":0,"climate":0,"lighting":0}'
+    claims = json.dumps(dict(sub=str(actor), aal="aal1", role="authenticated"))
+    psql(f"""
+        INSERT INTO homehub_private.homes(id) VALUES ('{home}');
+        INSERT INTO auth.users(id) VALUES ('{actor}');
+        INSERT INTO homehub_private.principals(home_id,user_id,role) VALUES ('{home}','{actor}','node');
+        INSERT INTO homehub_private.nodes(home_id,node_id,principal_id,public_key,approved_at)
+            VALUES ('{home}','{node}','{actor}',decode(repeat('0b',32),'hex'),clock_timestamp());
+    """)
+    args = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"]
+    try:
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as holder:
+            try:
+                holder.stdin.write(f"""
+                    BEGIN;
+                    SET LOCAL idle_in_transaction_session_timeout='15s';
+                    SELECT id FROM homehub_private.homes WHERE id='{home}' FOR UPDATE;
+                    SELECT node_id FROM homehub_private.nodes WHERE home_id='{home}' AND node_id='{node}' FOR UPDATE;
+                """)
+                holder.stdin.flush()
+                assert holder.stdout.readline().strip() == str(home)
+                assert holder.stdout.readline().strip() == str(node)
+                result = json.loads(psql(f"""
+                    BEGIN;
+                    SET LOCAL ROLE authenticated;
+                    SET LOCAL request.jwt.claims='{claims}';
+                    SET LOCAL lock_timeout='300ms';
+                    SELECT public.homehub_shadow_snapshot('{home}',1,'{node}','{revisions}'); ROLLBACK;
+                """))
+                assert result == {"state": "approved", "revisions": json.loads(revisions), "snapshot": None}, result
+            finally:
+                holder.stdin.close()
+                holder.wait(timeout=5)
+    finally:
+        psql(f"""DELETE FROM homehub_private.nodes WHERE home_id='{home}';
+            DELETE FROM homehub_private.principals WHERE home_id='{home}';
+            DELETE FROM homehub_private.homes WHERE id='{home}';
+            DELETE FROM auth.users WHERE id='{actor}';""")
+    print("An unchanged shadow snapshot returns while another connection holds the home and node locks.")
+
+
 def dreame_control_race():
     home, device, run_id, engine, backup_engine = (uuid4() for _ in range(5))
     controller, executor, backup = [(uuid4(), uuid4()) for _ in range(3)]
@@ -334,3 +378,4 @@ if __name__ == "__main__":
     run()
     dreame_race()
     dreame_control_race()
+    shadow_snapshot_contention()

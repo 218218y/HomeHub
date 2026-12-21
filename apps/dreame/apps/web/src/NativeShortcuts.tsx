@@ -179,7 +179,8 @@ export function NativeShortcuts({ device, map, mapReady, csrf, canStart, canStar
   const marksOf = (item: { id: number; name: string }) => entryOf(item)?.marks ?? [];
   const label = (item: { id: number; name: string }) => aliasOf(item) ?? item.name;
   const command = mapReady ? nativeShortcutStartCommand(catalogue, details, selection, map) : undefined;
-  const permitted = !!command && !loading && !problem && canStart && !starting && !writing && !draft;
+  const waitingForLedger = snapshot.coordinationArmed === true && !coordinationFresh;
+  const permitted = !!command && !waitingForLedger && !loading && !problem && canStart && !starting && !writing && !draft;
   const nativeWork = catalogue?.shortcuts.some(item => item.activity === 'running') === true ||
     Boolean(snapshot.sharedRun?.mapHold && snapshot.workActive);
   const canStopShortcut = canStop && !catalogue?.writePending && (catalogue?.startBlocked || nativeWork);
@@ -535,7 +536,8 @@ ${details.shortcut.name}`)) return;
               {zones.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
             </select>
           </label>}
-          <p className="info-copy" role="status">{zoneNotice(zoneNow, zone, snapshot.coordinationArmed === true && coordinationFresh && !snapshot.sharedRun, t)}</p>
+          <p className="info-copy" role="status">{waitingForLedger ? t('mapHoldCoordinationReconnect') :
+            zoneNotice(zoneNow, zone, snapshot.coordinationArmed === true && !snapshot.sharedRun, t)}</p>
         </div>}
         {(!mapMatches || !mapReady) && <p role="status">{t(mapMatches ? 'nativeMapAwaitingVerification' : 'nativeActiveMap')}</p>}
         {!nativeShortcutCanStart(details) && <p role="status" className="info-copy">{t(
@@ -558,8 +560,9 @@ ${details.shortcut.name}`)) return;
       {askedDetails && (!mapMatches || !mapReady) && <p role="status">{t(mapMatches ? 'nativeMapAwaitingVerification' : 'nativeActiveMap')}</p>}
       {askedDetails && !nativeShortcutCanStart(askedDetails) && <p role="status">{t('nativeStartUnsupported')}</p>}
       {askedDetails && nativeShortcutCanStart(askedDetails) && mapMatches && <p className="shortcut-confirm-zone" data-state={zoneNow} role="status">
-        <ShieldCheck size={17} aria-hidden="true"/><span>{zoneNotice(zoneNow, zone, snapshot.coordinationArmed === true && coordinationFresh && !snapshot.sharedRun, t, false)}
-          {mapReady && zoneNeedsDecision(zoneNow) && <strong> {t('nativeZoneSkipConfirm')}</strong>}</span>
+        <ShieldCheck size={17} aria-hidden="true"/><span>{waitingForLedger ? t('mapHoldCoordinationReconnect') :
+          zoneNotice(zoneNow, zone, snapshot.coordinationArmed === true && !snapshot.sharedRun, t, false)}
+          {!waitingForLedger && mapReady && zoneNeedsDecision(zoneNow) && <strong> {t('nativeZoneSkipConfirm')}</strong>}</span>
       </p>}
       {askedDetails?.tasks?.map((stage, index) => <article key={index} className="shortcut-confirm-stage">
         <ShortcutMapPreview map={mapMatches ? map : undefined} deviceId={device} rooms={stage.map(task => task.roomId)} exclusion={exclusion} t={t}/>
@@ -568,12 +571,12 @@ ${details.shortcut.name}`)) return;
           <ul>{stage.map(task => <li key={task.roomId}><bdi>{roomName(mapMatches ? map : undefined, task.roomId, t)}</bdi> <small>{t(task.mode)} · <bdi dir="ltr">×{task.passes}</bdi></small></li>)}</ul>
         </div>
       </article>)}
-      {askedDetails && mapReady && !canStart && <p role="status" className="info-copy">{t('nativeRobotBusy')}</p>}
+      {askedDetails && mapReady && !canStart && !waitingForLedger && <p role="status" className="info-copy">{t('nativeRobotBusy')}</p>}
       {catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
       <div className="shortcut-confirm-actions">
         <button type="button" className="secondary-button" onClick={() => setConfirming(undefined)}>{t('cancelEdit')}</button>
         <button type="button" className="primary-button" disabled={!permitted || askedDetails === undefined} onClick={confirmStart}>
-          <Play size={16} aria-hidden="true"/>{t(mapReady && mapMatches && zoneNeedsDecision(zoneNow) ? 'nativeStartWithoutZone' : 'nativeStartAction')}
+          <Play size={16} aria-hidden="true"/>{t(!waitingForLedger && mapReady && mapMatches && zoneNeedsDecision(zoneNow) ? 'nativeStartWithoutZone' : 'nativeStartAction')}
         </button>
       </div>
     </Modal>}

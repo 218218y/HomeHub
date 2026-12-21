@@ -47,6 +47,7 @@ export class ShadowAgent {
   #failures = 0;
   #lastSync: string | null = null;
   #lastContact = -Infinity;
+  #connectionIssue: 'timeout' | 'service' | 'transport' | null = null;
   #snapshot: Snapshot | null = null;
   #revisions: ShadowRevisions | null = null;
   #closing = false;
@@ -63,7 +64,8 @@ export class ShadowAgent {
 
   status() {
     return { mode: this.shadow ? 'shadow' : this.#replicaOnly ? 'replica' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
-      nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions, writeReady: false };
+      nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions,
+      ...(this.#connectionIssue && { connectionIssue: this.#connectionIssue }), writeReady: false };
   }
 
   #freshSnapshot() {
@@ -123,6 +125,18 @@ export class ShadowAgent {
     const session = this.#session;
     const node = this.#identity?.nodeId;
     if (!node || settings?.origin !== productionDreamePilotOrigin || !session || !this.#freshSnapshot() ||
+        this.#closing || performance.now() >= session.refreshAt) return null;
+    return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
+  }
+
+  dreameHistoryContext() {
+    const settings = this.#settings;
+    const session = this.#session;
+    const node = this.#identity?.nodeId;
+    // The Dreame ledger verifies the approved node and device on each RPC.
+    // A failed catalogue poll must not interrupt an available run ledger.
+    if (!this.#replicaOnly || !node || settings?.origin !== productionDreamePilotOrigin || !session ||
+        !this.#snapshot || !['synced', 'offline'].includes(this.#state) ||
         this.#closing || performance.now() >= session.refreshAt) return null;
     return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
   }
@@ -236,6 +250,7 @@ export class ShadowAgent {
       this.#identity = { nodeId: proof.nodeId, publicKey: proof.publicKey };
       this.#session = session;
       this.#state = 'pending';
+      this.#connectionIssue = null;
       this.#snapshot = null;
       this.#revisions = null;
       this.#lastSync = null;
@@ -252,6 +267,7 @@ export class ShadowAgent {
       this.#revisions = null;
       this.#lastSync = null;
       this.#state = this.#settings ? 'signInRequired' : this.#state;
+      this.#connectionIssue = null;
       this.#next = 0;
       await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true });
     });
@@ -281,6 +297,7 @@ export class ShadowAgent {
         const api = new ControlPlane({ ...settings, accessToken: this.#session.accessToken });
         const update = shadowSnapshot(await api.readShadow(this.#identity.nodeId, this.#revisions), this.#revisions);
         this.#failures = 0;
+        this.#connectionIssue = null;
         if (update.state === 'pending') {
           this.#state = 'pending';
           this.#snapshot = null;
@@ -297,20 +314,26 @@ export class ShadowAgent {
         this.#lastSync = new Date().toISOString();
         this.#state = 'synced';
       } catch (error) {
-        if (error instanceof AuthRejected || errorStatus(error) === 401) {
+        const status = errorStatus(error);
+        this.#connectionIssue = null;
+        if (error instanceof AuthRejected || status === 401) {
           this.#session = null;
           this.#snapshot = null;
           this.#revisions = null;
           this.#lastSync = null;
           this.#state = 'signInRequired';
-        } else if (errorStatus(error) === 403) {
+        } else if (status === 403) {
           this.#session = null;
           this.#snapshot = null;
           this.#state = 'denied';
           this.#revisions = null;
           this.#lastSync = null;
           await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true }).catch(() => {});
-        } else this.#state = 'offline';
+        } else {
+          this.#state = 'offline';
+          this.#connectionIssue = error instanceof Error && error.name === 'TimeoutError' || status === 504
+            ? 'timeout' : typeof status === 'number' && status >= 500 ? 'service' : 'transport';
+        }
         this.#failures++;
       } finally {
         this.#next = performance.now() + Math.min(60000, 2500 * 2 ** Math.min(this.#failures, 5)) + Math.random() * 250;
