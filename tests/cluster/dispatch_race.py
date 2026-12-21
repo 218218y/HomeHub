@@ -191,7 +191,7 @@ def control_pair(first_sql, second_sql):
 
 
 def idle_observation_contention():
-    """Authenticated idle polls must not wait on a writer's home lock."""
+    """Authenticated polls and replica reads must not wait on a writer's home lock."""
     home, actor, node, device, generation, other_device = (uuid4() for _ in range(6))
     revisions = '{"catalog":0,"climate":0,"lighting":0}'
     claims = json.dumps(dict(sub=str(actor), aal="aal1", role="authenticated"))
@@ -216,6 +216,18 @@ def idle_observation_contention():
     denied_device = f"SELECT public.homehub_dreame_map_hold_executor('{home}',1,'{other_device}')"
     wrong_protocol = f"SELECT public.homehub_dreame_map_hold_executor('{home}',2,'{device}')"
     manual = f"SELECT public.homehub_dreame_claim_manual_control({scope},'{uuid4()}')"
+    # Replica polls that repeat every few seconds: each must authorize from a snapshot, never from the home lock.
+    reads = {
+        "camera": f"public.homehub_camera_presentation_read('{home}',1)",
+        "defaultDevice": f"public.homehub_dreame_default_device_read('{home}',1)",
+        "cleaning": f"public.homehub_dreame_cleaning_defaults_read('{home}',1)",
+        "alias": f"public.homehub_dreame_alias_read('{home}',1)",
+        "climate": f"public.homehub_household_schedule_read('{home}',1,'climate')",
+        "aircare": f"public.homehub_aircare_schedule_read('{home}',1)->'items'",
+        "aircareV2": f"public.homehub_aircare_schedule_read_v2('{home}',1)->'items'",
+        "shortcuts": f"public.homehub_dreame_shortcuts_read('{home}',1,'{device}',1,0)",
+    }
+    wrong_read = f"SELECT public.homehub_camera_presentation_read('{home}',2)"
     quote = lambda query: query.replace("'", "''")
     args = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"]
     try:
@@ -242,8 +254,10 @@ def idle_observation_contention():
                       'shortcut',{observe('shortcut_capability')},
                       'extended',public.homehub_dreame_extended_executor({scope}),
                       'extendedReady',public.homehub_dreame_ready_extended_executor({scope}),
-                      'area',{observe('area_capability')});
+                      'area',{observe('area_capability')},
+                      'reads',jsonb_build_object({",".join(f"'{name}',{call}" for name, call in reads.items())}));
                     SELECT test.denied('{quote(denied_device)}');
+                    SELECT test.denied('{quote(wrong_read)}','22023');
                     SELECT test.denied('{quote(wrong_protocol)}','22023');
                     SELECT test.denied('{quote(manual)}','55P03');
                     ROLLBACK;
@@ -252,6 +266,9 @@ def idle_observation_contention():
                     "catalogue": {"state": "approved", "revisions": json.loads(revisions), "snapshot": None},
                     "ledger": None, "mapHold": str(node), "shortcut": {"protocol": 2, "executor": str(node)},
                     "extended": str(node), "extendedReady": str(node), "area": {"protocol": 1, "executor": str(node)},
+                    "reads": {"camera": {}, "defaultDevice": None, "cleaning": {}, "alias": {},
+                              "climate": {"revision": 0, "items": {}}, "aircare": {}, "aircareV2": {},
+                              "shortcuts": {"cursor": 0, "head": 0, "items": []}},
                 }, result
             finally:
                 holder.stdin.close()
@@ -263,6 +280,8 @@ def idle_observation_contention():
             SET LOCAL request.jwt.claims='{claims}';
             SELECT test.denied('{quote("SELECT " + observe("read"))}');
             SELECT test.denied('{quote("SELECT " + observe("shortcut_capability"))}');
+            SELECT test.denied('{quote("SELECT " + reads["camera"])}');
+            SELECT test.denied('{quote("SELECT " + reads["shortcuts"])}');
             ROLLBACK;
         """)
     finally:
@@ -272,7 +291,7 @@ def idle_observation_contention():
             DELETE FROM homehub_private.principals WHERE home_id='{home}';
             DELETE FROM homehub_private.homes WHERE id='{home}';
             DELETE FROM auth.users WHERE id='{actor}';""")
-    print("Idle Dreame observations and unchanged catalogue snapshots return during a held home lock; manual admission waits.")
+    print("Idle observations, catalogue snapshots and replica reads return during a held home lock; manual admission waits.")
 
 
 def dreame_control_race():
