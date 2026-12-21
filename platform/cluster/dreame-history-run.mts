@@ -293,7 +293,9 @@ export class DreameHistoryWorker {
     }
     if (!context) { this.#state = this.#pending ? 'submissionPending' : 'waiting'; this.#health = null; return; }
     if (typeof context.bridge.project === 'function' && !this.#view) {
-      this.#view = this.#publishView(context).catch(() => {}).finally(() => { this.#view = null; });
+      this.#view = this.#publishView(context).catch(async () => {
+        if (!this.#closed && !this.#roleChange) await context.bridge.projectUnknown?.().catch(() => {});
+      }).finally(() => { this.#view = null; });
     }
     this.#serviceManual(context);
     if (this.#role === 'executor' && this.#run?.state === 'dispatching' && this.#run.owner === context.node && !this.#remoteControl) {
@@ -479,8 +481,10 @@ export class DreameHistoryWorker {
       return;
     }
     const canExecuteExtended = status.regularPlans === true && await this.#ledger.supportsExtendedPlans(context);
-    const mapHold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2 &&
-      (await this.#ledger.mapHoldAvailability(context)).supported;
+    const hold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2
+      ? await this.#ledger.mapHoldAvailability(context) : null;
+    if (hold && !hold.reachable) throw new Error('Dreame map hold availability could not be verified');
+    const mapHold = hold?.supported === true;
     const guarded = mapHold && status.shortcutProtocol === 2 && (await this.#ledger.shortcutCapability(context)).supported;
     const area = guarded && status.regularAreaProtocol === 1 && (await this.#ledger.areaCapability(context)).supported;
     const event = area ? 'area-plan-v1' : guarded ? 'shortcut-v2' : mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
@@ -697,14 +701,12 @@ export class DreameHistoryWorker {
   }
 
   async #publishView(context: Context) {
-    const run = await this.#ledger.readActive(context).catch(async error => {
-      if (!this.#closed && !this.#roleChange) await context.bridge.projectUnknown?.().catch(() => {});
-      throw error;
-    });
+    const run = await this.#ledger.readActive(context);
     const regularPlansAvailable = await this.#ledger.supportsExtendedPlans(context);
     const ready = regularPlansAvailable &&
-      await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid, () => false);
+      await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid);
     const hold = await this.#ledger.mapHoldAvailability(context);
+    if (!hold.reachable) throw new Error('Dreame map hold availability could not be verified');
     const shortcutReady = hold.executor !== null && (await this.#ledger.shortcutCapability(context)).ready === hold.executor;
     // Only the selected observer may issue an automatic removal. A successor
     // starts its own evidence window and cannot inherit another engine's timer.

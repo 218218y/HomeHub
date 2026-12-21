@@ -165,7 +165,9 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
     {coveredCurrent && !applied && <p className="info-copy">{t('planRestrictionPermanent')}</p>}
     {mapReady && current && !usable.includes(current) && <p className="info-copy">{t('zoneInvalidGeometry')}</p>}
     {!active && snapshot.workActive === true && <p className="info-copy">{t('zoneRobotBusy')}</p>}
-    {coordinated && !canHold && !active && snapshot.workActive !== true && mapReady && <p className="info-copy">{t('mapHoldUnavailable')}</p>}
+    {coordinated && !canHold && !active && snapshot.workActive !== true && mapReady && <p className="info-copy">
+      {t(snapshot.coordinationUnknown || !snapshot.coordinationUpdatedAt ? 'mapHoldCoordinationReconnect' : 'mapHoldUnavailable')}
+    </p>}
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
     {selectedArea && !optionsOpen && <p className="info-copy" role="status">{t('zoneIncludeInPlan')}: <bdi>{selectedArea.name}</bdi></p>}
     {optionsOpen && <div id={optionsId} className="zone-options">

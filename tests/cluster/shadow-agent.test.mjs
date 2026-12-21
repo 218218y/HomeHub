@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ShadowAgent, shadowConfiguration } from '../../platform/cluster/agent.mts';
+import { productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
 import { shadowSnapshot } from '../../platform/cluster/shadow-snapshot.mts';
 import { previewWindow } from '../../platform/cluster/schedule-preview.mts';
 import { testWorkspace } from '../workspace.mjs';
@@ -154,4 +155,42 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   assert.equal(agent.status().mode, 'shadow');
   await agent.close();
   assert.deepEqual(failures, []);
+});
+
+test('a transient catalogue failure leaves the separately authorized Dreame ledger reachable', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async t => {
+  const root = await testWorkspace(t, 'replica-ledger-connection');
+  const installed = join(root, 'installed');
+  await fs.mkdir(installed);
+  const agent = new ShadowAgent(root, installed);
+  t.after(() => agent.close());
+  let status = 200;
+  t.mock.method(globalThis, 'fetch', async (uri, request) => {
+    const url = new URL(uri);
+    assert.equal(url.origin, productionDreamePilotOrigin);
+    if (url.pathname === '/auth/v1/token') {
+      return Response.json({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 });
+    }
+    if (url.pathname.endsWith('/homehub_request_pairing')) return new Response(null, { status: 204 });
+    assert.ok(url.pathname.endsWith('/homehub_shadow_snapshot'));
+    const knownRevision = JSON.parse(request.body).p_known;
+    return Response.json(status === 200 ? { state: 'approved', revisions: known, snapshot: knownRevision ? null : snapshot } : {}, { status });
+  });
+  await agent.configureReplica(shadowConfiguration(productionDreamePilotOrigin, home, 'sb_publishable_fixture', 'Replica'));
+  await agent.pair('node@example.test', 'fixture password');
+  assert.equal(agent.dreameHistoryContext(), null);
+  await agent.tick();
+  assert.equal(agent.status().state, 'synced');
+  assert.ok(agent.dreameHistoryContext());
+  status = 504;
+  await agent.tick(performance.now() + 3000);
+  assert.equal(agent.status().state, 'offline');
+  assert.equal(agent.status().connectionIssue, 'timeout');
+  assert.equal(agent.replicaApi(), null);
+  assert.ok(agent.dreameHistoryContext());
+  status = 403;
+  await agent.tick(performance.now() + 6000);
+  assert.equal(agent.status().state, 'denied');
+  assert.equal(agent.dreameHistoryContext(), null);
 });

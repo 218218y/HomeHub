@@ -124,7 +124,7 @@ const restoreState = new RestoreCoordinator(ids, {
 const coordinator = new OperationCoordinator(id => restoreState.holds(id), id => id === 'lighting' && lightingPreparation.held);
 function historyContext() {
   if (trial || agent.shadow || coordinator.closing || !coordinator.canReconcile('dreame')) return null;
-  const connection = agent.dreameCloudPilotContext();
+  const connection = agent.dreameHistoryContext();
   const access = dreameReplica.runAccess();
   const group = groups.get('dreame');
   if (!access || !connection || connection.api.origin !== access.scope.origin || connection.api.home !== access.scope.home ||

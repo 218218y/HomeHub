@@ -835,7 +835,7 @@ export function App() {
           {snapshot.shortcutReview && heldNativeStop && <button type="button" className="secondary-button" disabled={stopPending}
             onClick={() => verifyShortcutStop(sharedRun.id)}>{t('verifyShortcutStop')}</button>}
         </div>}
-        {!sharedRun && snapshot.coordinationArmed && snapshot.coordinationUnknown &&
+        {!sharedRun && snapshot.coordinationArmed && !coordinationFresh &&
           <div className="map-warning" data-note="true"><span role="status">{t('coordinationUnknown')}</span>
             <button type="button" className="text-button" onClick={refreshSession}>{t('retry')}</button></div>}
         {sharedRun && !mapHold && <div className="map-warning" data-note="true" role="status">

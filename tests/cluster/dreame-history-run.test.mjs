@@ -6,6 +6,7 @@ import test from 'node:test';
 import { DreameHistoryWorker, dreameRunAccess } from '../../platform/cluster/dreame-history-run.mts';
 import { mapHoldPlan } from '../../platform/cluster/dreame-run-protocol.mts';
 import { ControlPlane, productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
+import { RunLedger } from '../../platform/cluster/dreame-run-ledger.mts';
 import { testWorkspace } from '../workspace.mjs';
 
 const device = '00000000-0000-5000-8000-000000000018';
@@ -18,6 +19,22 @@ const plan = {
 const selection = () => ({ request: randomUUID(), engine: randomUUID(), shortcutId: 32, stages: 2,
   revision: 'a'.repeat(64), baseRevision: 'fixture-map', expires: Date.now() + 150000 });
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
+
+test('a timed-out ledger read cannot masquerade as no run or downgrade the coordination protocol', async () => {
+  const events = [];
+  let timedOut = true;
+  const ledger = new RunLedger(async (_context, transition) => {
+    events.push(transition.event);
+    if (timedOut) throw new DOMException('Cloud deadline', 'TimeoutError');
+    return null;
+  });
+  const context = { access: { scope: { device } } };
+  await assert.rejects(ledger.readActive(context), { name: 'TimeoutError' });
+  assert.deepEqual(events, ['native-hold-v3']);
+  timedOut = false;
+  assert.equal(await ledger.readActive(context), null);
+  assert.deepEqual(events, ['native-hold-v3', 'native-hold-v3']);
+});
 
 async function scenario(t, { canRestore = false, cleanupReplies = [], regularPlan = null, backupStop = false,
   loseStopReply = null, extendedPlan = null, sharedStageIntent = false, observeSuccessor = false, station = false, mapHold = false, areaPlanner = false } = {}) {
