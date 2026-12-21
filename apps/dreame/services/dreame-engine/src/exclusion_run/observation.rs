@@ -68,6 +68,9 @@ pub(crate) async fn readiness(
         json!({"ready": ready, "reason": reason, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "stopDispatch": if stop_dispatch { Some(2) } else { None },
         "stageIntentProtocol": 1, "mapHoldProtocol": 1, "shortcutProtocol": 2, "regularAreaProtocol": 1,
+            "localAuthorityProtocol": local_owner().map(|_| 1),
+            "localAuthorityReady": ready && local.is_none() && live.snapshot["workActive"] == false,
+            "localExecution": local_execution(&app.data_dir, device),
         "engine": Uuid::new_v5(&app.dreame_boot, &live.epoch.to_be_bytes())}),
     ))
 }

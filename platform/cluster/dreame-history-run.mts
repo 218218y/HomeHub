@@ -149,6 +149,9 @@ export class DreameHistoryWorker {
     if (previous && (!isDeepStrictEqual(previous.scope, scope) || previous.node !== context.node))
       throw new Error('The Dreame authority belongs to a different binding');
     if (!local && !previous) return;
+    const engine = jsonObject(await context.bridge.readiness());
+    if (engine.localAuthorityProtocol !== 1 || (local && engine.localExecution !== true && engine.localAuthorityReady !== true))
+      throw new Error('The Dreame engine needs the local execution upgrade and an idle robot');
     const next: LocalAuthority = { scope, node: context.node, request: previous?.request ?? randomUUID(),
       phase: local ? 'reserving' : 'releasing' };
     const save = async (value: LocalAuthority | null) => {

@@ -1266,6 +1266,8 @@ test('local authority survives restart and returns to the cloud only after the e
   const fixture = await scenario(t);
   const a = await fixture.makeNode('executor');
   const events = [];
+  let engineProtocol = 0;
+  a.context.bridge.readiness = async () => ({ localAuthorityProtocol: engineProtocol, localAuthorityReady: true });
   a.context.api.dreameSetLocalAuthority = async (device, id, enabled) => {
     events.push({ device, id, enabled });
     return enabled;
@@ -1274,6 +1276,9 @@ test('local authority survives restart and returns to the cloud only after the e
     events.push({ local });
     return { local };
   };
+  await assert.rejects(a.worker.command(a.context, 'execution', 'local'), /needs the local execution upgrade/);
+  assert.deepEqual(events, []);
+  engineProtocol = 1;
   await a.worker.command(a.context, 'execution', 'local');
   assert.equal(a.worker.status().state, 'local');
   assert.deepEqual(events.map(event => event.enabled ?? event.local), [true, true]);
