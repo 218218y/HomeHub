@@ -59,7 +59,7 @@ const routes = {
       'GET /api/v1/diagnostics/handoff-history', 'GET /api/v1/devices/{device}/voice',
       'POST /api/v1/devices/{device}/voice/official', 'POST /api/v1/devices/{device}/voice/custom',
       ...['replica', 'pass-presets'].flatMap(name => ['GET', 'PUT'].map(method => method + ' ' + internal + name + '/{device}/{id}')),
-      ...['run-arm', 'run-disarm', 'run-lease'].map(name => 'POST ' + internal + name + '/{device}'),
+      ...['run-arm', 'run-disarm', 'run-authority', 'run-lease'].map(name => 'POST ' + internal + name + '/{device}'),
       'GET ' + internal + 'run-stage/{device}/{id}', 'POST ' + internal + 'run-stage/{device}/{id}',
       ...['run-commit', 'run-control', 'run-classify', 'run-cleanup', 'run-reconcile-closed', 'run-observe-stage', 'run-backup-stop']
         .map(name => 'POST ' + internal + name + '/{device}/{id}'),
