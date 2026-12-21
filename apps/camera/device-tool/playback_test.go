@@ -228,3 +228,18 @@ func TestArchiveSeekRejectsFramesFromPreviousRelativeRecording(t *testing.T) {
 		t.Fatal("discarded the keyframe of the newly selected recording")
 	}
 }
+
+func TestNativeSeekFallsBackToAnEarlierKeyframeBeforeReadingFromZero(t *testing.T) {
+	const model = "mxiang.camera.c500os"
+	original := archiveReadSeek(model, 52000, 60, 1)
+	earlier := fallbackArchiveSeek(model, 52000, 60, 1, original)
+	if earlier.seconds != 47 || !earlier.earlierAttempt || earlier.first != 43500 || earlier.last != 47350 {
+		t.Fatalf("earlier attempt does not retain a bounded keyframe window: %+v", earlier)
+	}
+	if next := fallbackArchiveSeek(model, 52000, 60, 1, earlier); next.seconds != 0 {
+		t.Fatalf("earlier attempt was repeated: %+v", next)
+	}
+	if next := fallbackArchiveSeek(model, 52000, 60, 4, archiveReadSeek(model, 52000, 60, 4)); next.seconds != 0 {
+		t.Fatal("accelerated scan fallback changed unexpectedly")
+	}
+}

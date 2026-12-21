@@ -10,7 +10,8 @@ class ClimatePlanTests(unittest.TestCase):
         self.device = str(uuid4())
         self.rule = {"id": str(uuid4()), "kind": "schedule", "revision": 5, "value": {
             "name": "Night", "devices": [self.device], "cadence": "range", "days": [6], "time": "23:00", "end": "01:30",
-            "at": None, "action": {"power": 1, "mode": 2}, "profile": None, "enabled": True,
+            "at": None, "action": {"power": 1, "mode": 4, "temperature": 26, "fan": 3,
+                           "vertical": 9, "horizontal": 4, "quiet": 2, "sleep": 1}, "profile": None, "enabled": True,
             "pausedUntil": None, "skipUtc": None,
         }}
         self.data = {"catalog": {"cursor": 2, "items": [{"id": self.device, "revision": 2, "value": {
@@ -26,6 +27,7 @@ class ClimatePlanTests(unittest.TestCase):
         self.assertEqual(result["catalogCursor"], 2)
         self.assertEqual(result["definitionCursor"], 5)
         self.assertEqual(start["edge"], "start")
+        self.assertEqual(start["action"], self.rule["value"]["action"])
         self.assertTrue(start["skipped"])
         self.assertEqual(start["startGraceSeconds"], 12)
         self.assertEqual(start["occurrenceUtc"], "2026-12-06T21:00:00.000000Z")

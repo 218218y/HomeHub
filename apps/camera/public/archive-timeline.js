@@ -26,6 +26,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
   /** @type {Map<number, PointerPosition>} */
   const pointers = new Map();
   let start = NaN, end = NaN, from = NaN, to = NaN, position = NaN;
+  let navigationStart = NaN, navigationEnd = NaN;
   /** @type {string | undefined} */ let day;
   /** @type {number | undefined} */ let preview;
   /** @type {number | undefined} */ let wheelTimer;
@@ -46,23 +47,25 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
   /** @param {number} x */
   const atX = x => from + fraction(x) * width();
   /** @param {number} at */
-  const valid = at => clamp(Math.floor(at), start, end - 1);
+  const valid = at => clamp(Math.floor(at), navigationStart, navigationEnd - 1);
   /** @param {number} at */
   const percent = at => (at - from) * 100 / width();
 
   /** @param {number} value */
   function place(value) {
     const at = valid(value);
+    const parts = localParts(at);
+    const label = parts.date === day ? parts.time : parts.date.slice(8) + '/' + parts.date.slice(5, 7) + ' · ' + parts.time;
     view.update({
       clock: localParts(position).time,
-      cursor: { min: start, max: end - 1, value: at, text: localParts(at).time,
+      cursor: { min: navigationStart, max: navigationEnd - 1, value: at, text: label,
         markerHidden: at < from || at >= to, markerLeft: percent(at) },
     });
   }
   function paint() {
     frame = undefined;
     if (lifetime.signal.aborted || container.hidden || !Number.isFinite(from)) return;
-    view.update({ projection: timelineProjection({ start, from, to, trackWidth: Math.max(1, track.clientWidth), coverage, events, people }) });
+    view.update({ projection: timelineProjection({ start, end, from, to, trackWidth: Math.max(1, track.clientWidth), coverage, events, people }) });
     place(preview ?? position);
   }
   function schedulePaint() { if (!lifetime.signal.aborted && !container.hidden && frame === undefined) frame = requestAnimationFrame(paint); }
@@ -112,7 +115,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
   }
   /** @param {number} center */
   function viewport(center, duration = width()) {
-    ({ from, to } = timelineViewport(start, end, center, duration));
+    ({ from, to } = timelineViewport(navigationStart, navigationEnd, center, duration));
     schedulePaint();
   }
   /** @param {number} factor @param {number} anchor @param {number} f */
@@ -133,9 +136,11 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     preview = undefined;
     onPreview(null);
     if (commit && at !== undefined) {
-      position = at;
-      place(position);
-      void onSeek(position);
+      // Keep the selected catalogue day authoritative until the seek loads
+      // the neighbouring day. The request itself uses the absolute instant.
+      if (at >= start && at < end) position = at;
+      place(at);
+      void onSeek(at);
     } else if (Number.isFinite(position)) place(position);
   }
   function cancelGesture() {
@@ -178,7 +183,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     if (!gesture || gesture.pinch) return;
     const dx = event.clientX - gesture.x;
     if (Math.abs(dx) > 5) gesture.moved = true;
-    if (gesture.moved && gesture.width < end - start - 1) {
+    if (gesture.moved && gesture.width < navigationEnd - navigationStart - 1) {
       viewport(gesture.from + gesture.width / 2 - dx * gesture.width / Math.max(1, track.clientWidth));
       showPreview(midpoint());
     } else showPreview(atX(event.clientX));
@@ -198,7 +203,6 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? track.clientWidth : 1;
     if (!event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY))) {
-      if (width() >= end - start - 1) return;
       const dx = (event.deltaX || event.deltaY) * unit;
       const previous = from;
       viewport(midpoint() + dx * width() / Math.max(1, track.clientWidth));
@@ -281,13 +285,19 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
       const bounds = dayBounds(date);
       if (!bounds.every(Number.isFinite)) return hide();
       const sameDay = day === date && !container.hidden;
+      const previousWidth = container.hidden ? NaN : width();
+      const dates = timelineDates(date, days);
       // A catalog refresh during a gesture must not replace its viewport or preview.
       if (!sameDay) cancelGesture();
       day = date;
       container.dataset.catalogStatus = catalogStatus ?? 'complete';
       [start, end] = bounds;
+      const first = dates[0]?.value ?? date;
+      const last = dates.at(-1)?.value ?? date;
+      navigationStart = dayBounds(first)[0];
+      navigationEnd = dayBounds(last)[1];
       const chosen = sameDay && preservePosition ? position : at ?? clips[0]?.start ?? start;
-      position = valid(Number.isFinite(chosen) ? chosen : start);
+      position = clamp(Math.floor(Number.isFinite(chosen) ? chosen : start), start, end - 1);
       earlierPersonDay = (days ?? []).some(value => value < date);
       laterPersonDay = (days ?? []).some(value => value > date);
       if (!sameDay) {
@@ -296,10 +306,15 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
       } else updatePersonNavigation();
       coverage = mergeCoverage(clips);
       events = mergeCoverage(clips.filter(clip => clip.event));
-      view.update({ day, dates: timelineDates(day, days) });
+      view.update({ day, dates });
       if (container.hidden) resize.observe(track);
       container.hidden = false;
-      if (!sameDay) viewport(position, end - start);
+      if (!sameDay) {
+        // Keep the zoom across midnight, while loading only one verified
+        // day of coverage at a time.
+        const duration = Number.isFinite(previousWidth) ? Math.min(previousWidth, end - start) : end - start;
+        ({ from, to } = timelineViewport(start, end, position, duration));
+      }
       else if (preview === undefined && !pointers.size && (position < from || position >= to)) viewport(position);
       if (frame !== undefined) cancelAnimationFrame(frame);
       paint();

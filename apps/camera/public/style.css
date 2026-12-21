@@ -152,6 +152,8 @@
 .camera-device-settings-fields { display: grid; gap: .65rem; margin-block: .75rem; }
 .camera-device-settings-fields .setting-switch[data-readonly="true"] { cursor: default; }
 .camera-device-settings-fields .setting-switch input:disabled { cursor: default; opacity: .65; }
+.camera-device-settings-fields .setting-select select { flex: none; max-width: 46%; min-width: 90px; }
+#camera-device-settings-power-row { margin-block: .65rem; }
 #camera-device-settings { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
 #camera-device-settings-name { font-weight: 600; color: var(--muted); margin: 0 0 .75rem; }
 .action-more[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4c; }
@@ -282,6 +284,7 @@
 .day-rail-track:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 .day-rail-spans { position: absolute; inset: 0 0 auto; height: var(--rail-band-height); overflow: hidden; border-radius: 5px; background: #26333d; pointer-events: none; }
 .day-rail-spans span { position: absolute; inset-block: 0; background: #8c969c; }
+.day-rail-spans .day-rail-unloaded { background: repeating-linear-gradient(135deg, #26333d 0 5px, #40515f 5px 7px); }
 .day-rail-spans .day-rail-event { background: #c9b593; z-index: 1; }
 .day-rail-spans .day-rail-person { width: 4px; transform: translateX(-50%); background: var(--person-marker); z-index: 2; }
 .day-rail-ticks { position: absolute; inset: var(--rail-band-height) 0 0; overflow: hidden; pointer-events: none; }

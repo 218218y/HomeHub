@@ -38,6 +38,14 @@ test('timeline model preserves both repeated hours and rejects invalid calendar 
   assert.deepEqual(timelineDates(day, ['2026-11-23', day, 'invalid', '2026-02-30']).map(item => item.value), ['2026-11-23', day]);
 });
 
+test('crossing midnight distinguishes the adjacent unloaded day from an empty recording interval', () => {
+  const [, end] = dayBounds(day);
+  const result = timelineProjection({ start, end, from: start - 1800, to: start + 1800, trackWidth: 500,
+    coverage: [{ start, end: start + 1200 }], events: [], people: [] });
+  assert.deepEqual(result.segments[0], { kind: 'unloaded', left: 0, right: 50 });
+  assert.ok(result.ticks.some(tick => tick.caption?.text === '24/11'));
+});
+
 // Small EventTarget-backed test port: exercises actual controller listeners and
 // cancellation without claiming browser layout, native popover or pointer parity.
 class Element extends EventTarget {
@@ -120,6 +128,31 @@ test('hidden timeline cancels pending paint and pointer gesture without seeking;
   event(range, 'change');
   assert.deepEqual(seeks, [start + 12]);
   assert.equal(root.hidden, false);
+  rail.dispose();
+});
+
+test('dragging the entire day rail crosses midnight in both directions and seeks only on release', t => {
+  environment(t);
+  const { track, rail, seeks, previews, show, state } = railFixture();
+  const previous = '2026-11-23';
+  const [previousStart, previousEnd] = dayBounds(previous);
+  const [currentStart, currentEnd] = dayBounds(day);
+  show();
+  const drag = (from, to) => {
+    event(track, 'pointerdown', { pointerType: 'mouse', button: 0, pointerId: 1, clientX: from, clientY: 0 });
+    event(track, 'pointermove', { pointerId: 1, clientX: to, clientY: 0 });
+    const target = previews.at(-1);
+    event(track, 'pointerup', { pointerId: 1 });
+    return target;
+  };
+  const earlier = drag(50, 450);
+  assert.ok(earlier >= previousStart && earlier < previousEnd);
+  assert.match(state.cursor.text, /23\/11/);
+  assert.deepEqual(seeks, [earlier]);
+  rail.setDay({ date: previous, days: [previous, day], clips: [] }, earlier);
+  const later = drag(450, 50);
+  assert.ok(later >= currentStart && later < currentEnd);
+  assert.deepEqual(seeks, [earlier, later]);
   rail.dispose();
 });
 

@@ -39,6 +39,10 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const power = createCameraPower({ journal: cameraPowerState(dataDirectory), runTool });
   const settingWrites = new Set();
   const cameraSettingNames = new Set(['surveillance', 'motionTracking', 'humanTracking', 'indicatorLight', 'timeWatermark', 'wideDynamicRange', 'lowLightColor', 'distortionCorrection', 'aiFrame']);
+  const numericCameraSettings = new Map([['nightShot', [0, 1, 2]], ['imageRollover', [0, 180]], ['hdrMode', [0, 1, 2]]]);
+  const validSettingValue = (key, value) => numericCameraSettings.has(key)
+    ? numericCameraSettings.get(key).includes(value) : cameraSettingNames.has(key) && typeof value === 'boolean';
+  const knownSetting = key => cameraSettingNames.has(key) || numericCameraSettings.has(key);
   async function changeSetting(target, work) {
     if (settingWrites.has(target.group)) throw new DeviceError('cameraBusy', 409);
     settingWrites.add(target.group);
@@ -527,8 +531,16 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         const read = async (settings, signal) => {
           const result = JSON.parse(await runTool(target, 'cameraSettings', settings ? { settings } : {}, signal));
           if (!result?.values || typeof result.values !== 'object' || Array.isArray(result.values) ||
-              Object.entries(result.values).some(([key, value]) => !cameraSettingNames.has(key) || typeof value !== 'boolean') ||
-              !Array.isArray(result.writable) || result.writable.some(key => !cameraSettingNames.has(key) || !Object.hasOwn(result.values, key))) {
+              Object.entries(result.values).some(([key, value]) => !validSettingValue(key, value)) ||
+              Object.keys(result.values).some(key => numericCameraSettings.has(key) && !result.options?.[key]) ||
+              !Array.isArray(result.writable) || result.writable.some(key => !knownSetting(key) || !Object.hasOwn(result.values, key)) ||
+              (result.options !== undefined && (!result.options || typeof result.options !== 'object' || Array.isArray(result.options) ||
+                Object.entries(result.options).some(([key, options]) => !numericCameraSettings.has(key) || !Object.hasOwn(result.values, key) ||
+                  !Array.isArray(options) || !options.length || options.length > 5 ||
+                  options.some(option => !option || !validSettingValue(key, option.value) || typeof option.label !== 'string' ||
+                    !/^(on|off|automatic|(?:0|180)°)$/.test(option.label)) ||
+                  new Set(options.map(option => option.value)).size !== options.length ||
+                  !options.some(option => option.value === result.values[key]))))) {
             throw new DeviceError('cameraSettingsUnverified', 502);
           }
           return result;
@@ -536,8 +548,11 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (req.method === 'GET') json(await read(undefined, abort.signal));
         else if (req.method === 'POST') {
           const request = await input(req);
-          if (!request || Object.keys(request).length !== 3 || !cameraSettingNames.has(request.setting) ||
-              typeof request.expected !== 'boolean' || typeof request.on !== 'boolean') throw new DeviceError('invalidRequest', 400);
+          if (!request || Object.keys(request).length !== 3 || !knownSetting(request.setting) ||
+              !validSettingValue(request.setting, request.expected) ||
+              !validSettingValue(request.setting, numericCameraSettings.has(request.setting) ? request.value : request.on)) {
+            throw new DeviceError('invalidRequest', 400);
+          }
           abort.signal.throwIfAborted();
           // Once the write begins, complete readback even if the browser closes.
           json(await changeSetting(target, () => read(request, AbortSignal.timeout(26000))));

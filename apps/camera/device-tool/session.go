@@ -385,6 +385,15 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		}
 		return current, ""
 	}
+	openRecording := func(cmd sessionCommand, seek archiveSeek) (*sessionRecording, string) {
+		for {
+			current, failure := beginRecording(cmd, seek)
+			if failure != "clipMissing" || seek.seconds == 0 {
+				return current, failure
+			}
+			seek = fallbackArchiveSeek(model, cmd.Offset, cmd.Duration, cmd.Speed, seek)
+		}
+	}
 	cancelPlayback := func(id uint32) {
 		if playing != nil && playing.lastWire.valid {
 			outgoing = playing.lastWire
@@ -544,10 +553,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				playRequest = cmd
 				seek := archiveReadSeek(model, cmd.Offset, cmd.Duration, cmd.Speed)
 				var failure string
-				playing, failure = beginRecording(cmd, seek)
-				if failure == "clipMissing" && seek.seconds > 0 {
-					playing, failure = beginRecording(cmd, archiveReadSeek(model, 0, cmd.Duration, cmd.Speed))
-				}
+				playing, failure = openRecording(cmd, seek)
 				if failure == "cameraCancelled" {
 					cancelPlayback(cmd.ID)
 				} else if failure != "" {
@@ -615,7 +621,8 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 						outgoing = playing.lastWire
 					}
 					var failure string
-					playing, failure = beginRecording(playRequest, archiveReadSeek(model, 0, playRequest.Duration, playRequest.Speed))
+					nextSeek := fallbackArchiveSeek(model, playRequest.Offset, playRequest.Duration, playRequest.Speed, playing.seek)
+					playing, failure = openRecording(playRequest, nextSeek)
 					if playing != nil {
 						continue
 					}

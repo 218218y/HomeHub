@@ -31,15 +31,15 @@ func (f *settingsFixture) MiotSetContext(_ context.Context, _ string, props []cl
 }
 
 func TestCameraSettingsUsesVerifiedReadbackAndNeverReplaysWrites(t *testing.T) {
-	on, off := true, false
+	on, off := json.RawMessage("true"), json.RawMessage("false")
 	fixture := &settingsFixture{}
-	write := &cameraSettingChange{Setting: "surveillance", Expected: &on, On: &off}
+	write := &cameraSettingChange{Setting: "surveillance", Expected: on, On: off}
 	if _, err := runCameraSettings(t.Context(), fixture, "camera", "mxiang.camera.c500os", write); err == nil || fixture.writes != 0 {
 		t.Fatal("a stale starting value must not authorize a write")
 	}
-	write.Expected, write.On = &off, &on
+	write.Expected, write.On = off, on
 	result, err := runCameraSettings(t.Context(), fixture, "camera", "mxiang.camera.c500os", write)
-	if err != nil || !result["surveillance"] || fixture.writes != 1 {
+	if err != nil || result["surveillance"] != true || fixture.writes != 1 {
 		t.Fatalf("lost response was not resolved by readback: %v, %v, writes=%d", result, err, fixture.writes)
 	}
 	fixture.foreign = true
@@ -50,9 +50,25 @@ func TestCameraSettingsUsesVerifiedReadbackAndNeverReplaysWrites(t *testing.T) {
 	if _, err := runCameraSettings(t.Context(), fixture, "camera", "mxiang.camera.c500os", write); err == nil || fixture.writes != 1 {
 		t.Fatal("the C500 Dual's read-only motion tracker must not be writable")
 	}
-	view := cameraSettingsResponse("mxiang.camera.c500os", map[string]bool{"motionTracking": false, "humanTracking": true})
+	view := cameraSettingsResponse("mxiang.camera.c500os", map[string]any{"motionTracking": false, "humanTracking": true})
 	if len(view.Writable) != 1 || view.Writable[0] != "humanTracking" {
 		t.Fatalf("wrong qualified controls: %+v", view)
+	}
+}
+
+func TestCameraNumericSettingOptionsAreModelSpecific(t *testing.T) {
+	change := cameraSettingChange{Setting: "nightShot", Expected: json.RawMessage("2"), Value: json.RawMessage("0")}
+	before, after, valid := change.values("chuangmi.camera.061a03")
+	if !valid || before != 2 || after != 0 || cameraSettingOptions("chuangmi.camera.061a03", "nightShot")[0].Label != "on" {
+		t.Fatal("C500 Pro night vision uses a different wire mapping")
+	}
+	change.Setting, change.Value = "imageRollover", json.RawMessage("90")
+	if _, _, valid := change.values("isa.camera.hlc7"); valid {
+		t.Fatal("unsupported rotation must be rejected")
+	}
+	change.Setting, change.Value = "nightShot", json.RawMessage("true")
+	if _, _, valid := change.values("mxiang.camera.c301"); valid {
+		t.Fatal("boolean must not be decoded as a numeric setting")
 	}
 }
 

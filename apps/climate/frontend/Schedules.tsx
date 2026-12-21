@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { CalendarClock, CalendarDays, Copy, List, Pause, Play, Plus, SkipForward, Trash2 } from 'lucide-react';
-import { actionLabel, clock, days, fans, modes, status, sundayFirst, wallInput, type Device, type Receipt, type Rule, type Schedule } from './api';
+import { actionLabel, clock, days, fans, modes, horizontalSwing, verticalSwing, operatingOptions, status, sundayFirst, wallInput, type Device, type Receipt, type Rule, type Schedule } from './api';
 import { Modal } from './Controls';
 
 const kinds = { weekly: 'יומי או שבועי', once: 'חד־פעמי', range: 'טווח שעות', countdown: 'ספירה לאחור' } as const;
+const settingKeys = ['mode', 'temperature', 'fan', 'vertical', 'horizontal', ...Object.keys(operatingOptions)];
 
 export function ActionFields({ action, set, allowed, range = false }: {
   action: Rule['action']; set: (a: Rule['action']) => void; allowed: string[]; range?: boolean;
@@ -14,14 +15,30 @@ export function ActionFields({ action, set, allowed, range = false }: {
     else next[key] = Number(value);
     set(next);
   }
-  return <div className="form-columns">
+  const choices = (key: string, label: string, options: string[]) =>
+    allowed.includes(key) && <label key={key}>{label}<select aria-label={label} value={action[key] ?? ''} onChange={e => change(key, e.target.value)}>
+      <option value="">לפי המזגן</option>{options.map((option, i) => <option key={i} value={i}>{option}</option>)}
+    </select></label>;
+  return <fieldset className="schedule-action"><legend>הגדרות ההפעלה</legend><div className="form-columns">
     {!range && <label>פעולה<select value={action.power ?? 1} onChange={e => set(e.target.value === '0' ? { power: 0 } : { power: 1 })}><option value="1">הפעלה</option><option value="0">כיבוי</option></select></label>}
     {action.power !== 0 && <>
-      {allowed.includes('mode') && <label>מצב עבודה<select value={action.mode ?? ''} onChange={e => change('mode', e.target.value)}><option value="">לפי המזגן</option>{modes.map((mode, i) => <option key={mode} value={i}>{mode}</option>)}</select></label>}
+      {choices('mode', 'מצב עבודה', modes)}
       {allowed.includes('temperature') && <label>טמפרטורה<input type="number" min="16" max="30" placeholder="לפי המזגן" value={action.temperature ?? ''} onChange={e => change('temperature', e.target.value)} /></label>}
-      {allowed.includes('fan') && <label>מפוח<select value={action.fan ?? ''} onChange={e => change('fan', e.target.value)}><option value="">לפי המזגן</option>{fans.map((fan, i) => <option key={i} value={i}>{fan}</option>)}</select></label>}
+      {choices('fan', 'מהירות מפוח', fans)}
+      {choices('vertical', 'תריס אנכי', verticalSwing)}
+      {choices('horizontal', 'תריס אופקי', horizontalSwing)}
     </>}
-  </div>;
+  </div>
+    {action.power !== 0 && Object.keys(operatingOptions).some(key => allowed.includes(key)) && <details className="schedule-options"
+      open={Object.keys(operatingOptions).some(key => action[key] !== undefined)}>
+      <summary>הגדרות נוספות</summary><div className="form-columns">
+        {Object.entries(operatingOptions).filter(([key]) => allowed.includes(key)).map(([key, label]) =>
+          <label key={key}>{label}<select aria-label={label} value={action[key] ?? ''} onChange={e => change(key, e.target.value)}>
+            <option value="">לפי המזגן</option><option value="0">כבוי</option><option value={key === 'quiet' ? 2 : 1}>פעיל</option>
+          </select></label>)}
+      </div>
+    </details>}
+  </fieldset>;
 }
 
 export function ScheduleEditor({ devices, initial, preset, close, save }: {
@@ -39,16 +56,20 @@ export function ScheduleEditor({ devices, initial, preset, close, save }: {
   const [action, setAction] = useState(initial?.action || { power: 1 });
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
-  const allowed = ['mode', 'temperature', 'fan'].filter(key => selected.length &&
+  const allowed = settingKeys.filter(key => selected.length &&
     devices.filter(d => selected.includes(d.id)).every(d => d.capabilities.includes(key)));
+  const sameTargets = selected.length === initial?.devices?.length &&
+    selected.every(id => initial?.devices?.includes(id) === true);
+  const unsupported = Object.keys(action).filter(key => key !== 'power' && !allowed.includes(key) &&
+    !(sameTargets && initial?.action?.[key] === action[key]));
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (unsupported.length) return;
     setWorking(true);
     setError('');
     try {
       await save({
-        name, devices: selected, action: Object.fromEntries(Object.entries(action).filter(([key]) =>
-          key === 'power' || allowed.includes(key) || initial?.action?.[key] === action[key])),
+        name, devices: selected, action,
         kind: kind === 'countdown' ? 'once' : kind,
         days: kind === 'weekly' || kind === 'range' ? week : [],
         time: kind === 'weekly' || kind === 'range' ? start : null, end: kind === 'range' ? end : null,
@@ -79,9 +100,17 @@ export function ScheduleEditor({ devices, initial, preset, close, save }: {
           week.includes(day) ? week.filter(d => d !== day) : [...week, day])}>{days[day]}</button>)}
         <button type="button" onClick={() => setWeek(sundayFirst)}>כל יום</button></fieldset>}
       <ActionFields action={action} set={setAction} allowed={allowed} range={kind === 'range'} />
+      {selected.length > 0 && !allowed.length && action.power !== 0 && <p className="muted">
+        טרם דווחו הגדרות הפעלה משותפות למזגנים שנבחרו. ניתן לשמור הפעלה במצב הקיים.
+      </p>}
+      {unsupported.length > 0 && <div className="notice"><div>
+        <strong>חלק מההגדרות אינן זמינות לכל המזגנים שנבחרו.</strong>
+        <p>בחרו מזגנים תואמים או הסירו את ההגדרות האלה מהתזמון.</p>
+        <button type="button" className="secondary" onClick={() => setAction(Object.fromEntries(Object.entries(action).filter(([key]) => !unsupported.includes(key))))}>הסר הגדרות לא זמינות</button>
+      </div></div>}
       <label>השהיה עד מועד מסוים<input type="datetime-local" value={pause} onChange={e => setPause(e.target.value)} /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary" disabled={!selected.length || working}>{working ? 'שומר…' : 'שמירת תזמון'}</button>
+      <button className="primary" disabled={!selected.length || working || unsupported.length > 0}>{working ? 'שומר…' : 'שמירת תזמון'}</button>
     </form>
   </Modal>;
 }

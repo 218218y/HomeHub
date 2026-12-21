@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpLeft, CircleGauge, Clock3, Crosshair, Droplet, Fan, Headphones, Leaf, Lightbulb, Lock, Minus, Moon, MoveHorizontal, MoveVertical, Plus, Power, ScanLine, Snowflake, Star, Sun, Thermometer, Wind, X, Zap } from 'lucide-react';
-import { actionLabel, clock, fans, modes, type Action, type Device, type Schedule } from './api';
+import { actionLabel, clock, fans, modes, horizontalSwing, verticalSwing, type Action, type Device, type Schedule } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 
 export function Modal({ title, children, close, className }: { title: string; children: ReactNode; close: () => void; className?: string }) {
@@ -133,15 +133,12 @@ export function DeviceCard({ device: d, list, connected, pending, control, show,
 const switches = { sleep: { label: 'שינה', Icon: Moon }, display: { label: 'תצוגה', Icon: Lightbulb },
   energy: { label: 'חיסכון', Icon: Leaf }, xfan: { label: 'X-Fan', Icon: Fan }, air: { label: 'אוויר', Icon: Wind },
   ifeel: { label: 'I-Feel', Icon: Thermometer }, lock: { label: 'נעילה', Icon: Lock } };
-const horizontal = ['ברירת מחדל', 'תנועה מלאה', 'שמאל קיצוני', 'שמאל', 'מרכז', 'ימין', 'ימין קיצוני'];
-const vertical = ['ברירת מחדל', 'תנועה מלאה', 'עליון', 'עליון־אמצעי', 'מרכז', 'תחתון־אמצעי', 'תחתון',
-  'תנועה עליונה', 'תנועה מרכזית־עליונה', 'תנועה מרכזית', 'תנועה מרכזית־תחתונה', 'תנועה תחתונה'];
 
 function SwingPicker({ axis, selected, disabled, change }: {
   axis: 'vertical' | 'horizontal'; selected: number; disabled: boolean; change: (value: number) => void;
 }) {
   const isVertical = axis === 'vertical';
-  const labels = isVertical ? vertical : horizontal;
+  const labels = isVertical ? verticalSwing : horizontalSwing;
   const Swing = isVertical ? MoveVertical : MoveHorizontal;
   const selection = !labels[selected] ? -1 : selected < 2 ? selected : selected < 7 ? 2 : 3;
   const modes = [
