@@ -462,12 +462,12 @@ async fn session(State(app): State<App>, uri: axum::http::Uri) -> Response {
     } else {
         app.visible_snapshot()
     };
-    snapshot["coordinationArmed"] = json!(
-        snapshot["device"]["id"]
-            .as_str()
-            .and_then(|id| id.parse::<Uuid>().ok())
-            .is_some_and(|device| exclusion_run::coordination_armed(&app.data_dir, device))
-    );
+    if let Some(device) = snapshot["device"]["id"]
+        .as_str()
+        .and_then(|id| id.parse::<Uuid>().ok())
+    {
+        exclusion_run::project_authority(&app.data_dir, device, &mut snapshot);
+    }
     let mut response = Json(
         json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot,
             "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1, "deviceRouting": true,
@@ -932,6 +932,7 @@ fn device_routes(app: App) -> Router {
             .put(pass_presets::replica_put).layer(DefaultBodyLimit::max(128 * 1024)))
         .route("/internal/dreame/run-arm/{device}", post(exclusion_run::arm_coordinated))
         .route("/internal/dreame/run-disarm/{device}", post(exclusion_run::disarm_coordinated))
+        .route("/internal/dreame/run-authority/{device}", post(exclusion_run::set_execution_authority))
         .route("/internal/dreame/run-lease/{device}", post(exclusion_run::grant_coordinated))
         .route("/internal/dreame/run-stage/{device}/{id}", get(exclusion_run::read_coordinated)
             .post(exclusion_run::start_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))

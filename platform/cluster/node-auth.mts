@@ -1,7 +1,7 @@
 import { boundedJson, clientKey, isUuid, jsonObject, projectOrigin, tokenClaims } from './control-plane.mts';
 import { projectRequest } from './project-transport.mts';
 
-type Session = { accessToken: string; refreshToken: string; actor: string; refreshAt: number };
+type Session = { accessToken: string; refreshToken: string; actor: string; refreshAt: number; expiresAt: number };
 
 export function refreshCredential(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{8,512}$/.test(value);
@@ -38,7 +38,7 @@ export class NodeAuth {
     if (!response.ok) {
       await response.body?.cancel();
       if ([400, 401, 403, 422].includes(response.status)) throw new AuthRejected();
-      throw new Error('Supabase Auth is unavailable');
+      throw Object.assign(new Error('Supabase Auth is unavailable'), { status: response.status });
     }
     if (path.startsWith('/logout?') || method === 'DELETE') { await response.body?.cancel(); return null; }
     // Supabase embeds an SVG QR code in the enrollment response even when the
@@ -47,6 +47,7 @@ export class NodeAuth {
   }
 
   async #issue(grant: 'password' | 'refresh_token', credentials: Record<string, string>): Promise<Session> {
+    const requestedAt = performance.now();
     const { access_token, refresh_token, expires_in } = jsonObject(await this.#request(`/token?grant_type=${grant}`, credentials));
     if (typeof access_token !== 'string' || access_token.length > 8192 || !refreshCredential(refresh_token) ||
         typeof expires_in !== 'number' || !Number.isSafeInteger(expires_in) || expires_in < 10 || expires_in > 604800) {
@@ -54,8 +55,9 @@ export class NodeAuth {
     }
     const claims = tokenClaims(access_token);
     if (claims?.role !== 'authenticated' || !isUuid(claims.sub)) throw new Error('Invalid Supabase Auth actor');
-    return { accessToken: access_token, refreshToken: refresh_token, actor: claims.sub,
-      refreshAt: performance.now() + (expires_in - Math.min(60, expires_in / 2)) * 1000 };
+    const expiresAt = requestedAt + expires_in * 1000;
+    return { accessToken: access_token, refreshToken: refresh_token, actor: claims.sub, expiresAt,
+      refreshAt: expiresAt - Math.min(60, expires_in / 2) * 1000 };
   }
 
   async #factors(session: Session) {

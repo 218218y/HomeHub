@@ -354,6 +354,11 @@ export class ControlPlane {
     return reply;
   }
 
+  dreameSetLocalAuthority(device: string, request: string, enable: boolean) {
+    if (!isUuid(device) || !isUuid(request)) throw new Error('Invalid Dreame local authority');
+    return this.#rpc('dreame_set_local_authority', { p_device: device, p_request: request, p_enable: enable }, true);
+  }
+
   dreameStopDispatch(device: string, run: { runId: string; epoch: number; version: number }, generation: string,
     operation: 'reserve' | 'commit' | 'commit_status' | 'finish' | 'observe_idle' | 'release_unsent', permit?: string) {
     this.#requireDreameHistoryTarget(device);

@@ -48,6 +48,7 @@ export class ShadowAgent {
   #lastSync: string | null = null;
   #lastContact = -Infinity;
   #connectionIssue: 'timeout' | 'service' | 'transport' | null = null;
+  #connectionPhase: 'auth' | 'catalogue' | null = null;
   #snapshot: Snapshot | null = null;
   #revisions: ShadowRevisions | null = null;
   #closing = false;
@@ -65,7 +66,7 @@ export class ShadowAgent {
   status() {
     return { mode: this.shadow ? 'shadow' : this.#replicaOnly ? 'replica' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
       nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions,
-      ...(this.#connectionIssue && { connectionIssue: this.#connectionIssue }), writeReady: false };
+      ...(this.#connectionIssue && { connectionIssue: this.#connectionIssue, connectionPhase: this.#connectionPhase }), writeReady: false };
   }
 
   #freshSnapshot() {
@@ -136,8 +137,8 @@ export class ShadowAgent {
     // The Dreame ledger verifies the approved node and device on each RPC.
     // A failed catalogue poll must not interrupt an available run ledger.
     if (!this.#replicaOnly || !node || settings?.origin !== productionDreamePilotOrigin || !session ||
-        !this.#snapshot || !['synced', 'offline'].includes(this.#state) ||
-        this.#closing || performance.now() >= session.refreshAt) return null;
+        !['synced', 'offline'].includes(this.#state) ||
+        this.#closing || performance.now() >= session.expiresAt) return null;
     return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
   }
 
@@ -283,17 +284,18 @@ export class ShadowAgent {
     const settings = this.#settings;
     if (!settings || this.#work || this.#closing || now < this.#next || this.#state === 'denied') return;
     return this.#one(async () => {
+      let phase: 'auth' | 'catalogue' = 'auth';
       try {
-        if (this.#session && now >= this.#session.refreshAt) this.#session = null;
-        if (!this.#session) {
+        if (!this.#session || now >= this.#session.refreshAt) {
           const stored = await this.#readVault(settings);
-          if (!stored) { this.#state = 'signInRequired'; return; }
+          if (!stored) { this.#session = null; this.#state = 'signInRequired'; return; }
           const session = await new NodeAuth(settings.origin, settings.publishableKey).refresh(stored.refreshToken);
           if (session.actor !== stored.actor) throw new AuthRejected();
           await this.#writeVault(settings, session);
           this.#session = session;
         }
         this.#identity ??= await readNodeIdentity(join(this.#folder, 'identity.dpapi'), settings);
+        phase = 'catalogue';
         const api = new ControlPlane({ ...settings, accessToken: this.#session.accessToken });
         const update = shadowSnapshot(await api.readShadow(this.#identity.nodeId, this.#revisions), this.#revisions);
         this.#failures = 0;
@@ -331,6 +333,7 @@ export class ShadowAgent {
           await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true }).catch(() => {});
         } else {
           this.#state = 'offline';
+          this.#connectionPhase = phase;
           this.#connectionIssue = error instanceof Error && error.name === 'TimeoutError' || status === 504
             ? 'timeout' : typeof status === 'number' && status >= 500 ? 'service' : 'transport';
         }

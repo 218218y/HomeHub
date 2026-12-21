@@ -377,6 +377,20 @@ test('lost start reply under a temporary zone never requests removal or repeats 
   expect(sent.map(c => [c.kind, c.run ?? ids[0]])).toEqual([['coordinatedShortcut', ids[0]], ['startNativeShortcut', ids[0]]]);
 });
 
+test('local execution submits the full native shortcut once without a cloud-ready executor', async ({ page }) => {
+  const { detail, floor, open, sent, zone } = await zoneFixture(page, {
+    supported: false, snapshot: { coordinationArmed: false, mapHoldReady: false, localExecution: true },
+  });
+  const dialog = await open();
+  await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
+  await expect(approval(page).locator('.native-zone-preview')).toHaveCount(1);
+  await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(dialog.getByText('This computer has accepted the cleaning plan.', { exact: true })).toBeVisible();
+  expect(sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
+    overrides: {}, mapOnly: true, releaseAfterCleaning: true,
+    native: { request: expect.any(String), shortcutId: 32, stages: 1, revision: detail.revision } }]);
+});
+
 test('a proven refusal after applying the zone requests cleanup of that exact hold', async ({ page }) => {
   const { sent, ids, publishHeld, open } = await zoneFixture(page, { rejectStart: true });
   const dialog = await open();

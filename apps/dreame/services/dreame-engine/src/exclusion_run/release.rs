@@ -44,15 +44,15 @@ pub(crate) struct Due {
     expected: bool,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ShortcutHold {
-    request: Uuid,
+    pub(super) request: Uuid,
     pub(super) held: Option<u64>,
     pub(super) admitted: Option<u64>,
     #[serde(default)]
     pub(super) stopped: Option<u64>,
-    stages: usize,
+    pub(super) stages: usize,
 }
 
 #[derive(Default)]
@@ -276,6 +276,36 @@ async fn history_after_hold(
         proof.map(|proof| proof.is_some()),
         found.load(std::sync::atomic::Ordering::Relaxed),
     )
+}
+
+pub(super) async fn confirm_local_shortcut_finished(
+    app: &Bridge,
+    device: Uuid,
+    robot: &Robot,
+    guard: ShortcutHold,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        crate::native_shortcuts::all_idle(robot).await?,
+        "native shortcut is still active"
+    );
+    if guard.stopped.is_some()
+        || guard.admitted.is_none()
+        || app.journal.get(guard.request)?.is_some_and(|entry| {
+            entry.device_id == device
+                && entry.kind.as_deref() == Some("startNativeShortcut")
+                && entry.dispatched == Some(false)
+        })
+    {
+        return Ok(());
+    }
+    let held_at = guard
+        .held
+        .ok_or_else(|| anyhow::anyhow!("missing local shortcut hold"))?;
+    anyhow::ensure!(
+        history_after_hold(robot, guard.request, held_at, guard).await == HistoryAfterHold::Job,
+        "local native shortcut completion still unverified"
+    );
+    Ok(())
 }
 
 fn classify(read: anyhow::Result<bool>, any_job: bool) -> HistoryAfterHold {

@@ -91,6 +91,7 @@ export const zoneNeedsDecision = (status: ZoneStatus) => status === 'loading' ||
 
 /** This computer reports that a hold for a shortcut run can be made and released now. */
 export function zoneSupported(snapshot: Snapshot, coordinationFresh: boolean): boolean {
+  if (snapshot.localExecution === true) return snapshot.exclusionBusy !== true && !snapshot.sharedRun;
   return snapshot.coordinationArmed === true && coordinationFresh && snapshot.mapHoldReady === true &&
     snapshot.mapHoldRelease === true && snapshot.shortcutProtocol === 2 && !snapshot.sharedRun;
 }

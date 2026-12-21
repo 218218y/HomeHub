@@ -141,8 +141,7 @@ fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
     let runtime = app.device_runtime(id);
     let mut snapshot = account_snapshot("connecting", account);
     snapshot["device"] = device(id, &info);
-    snapshot["coordinationArmed"] =
-        json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
+    crate::exclusion_run::project_authority(&app.data_dir, id, &mut snapshot);
     snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
     let epoch = runtime.reset(snapshot);
     let client = account.client.clone().expect("worker requires an account");
@@ -173,8 +172,7 @@ fn select_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
     runtime.bridge.view_active.store(true, Ordering::Release);
     let epoch = runtime.bridge.live.read().unwrap().epoch;
     runtime.bridge.update(epoch, |live| {
-        live.snapshot["coordinationArmed"] =
-            json!(crate::exclusion_run::coordination_armed(&app.data_dir, id));
+        crate::exclusion_run::project_authority(&app.data_dir, id, &mut live.snapshot);
     });
     let snapshot = runtime.bridge.live.read().unwrap().snapshot.clone();
     app.selected.send_replace(Some(runtime));

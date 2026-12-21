@@ -275,6 +275,7 @@ ${details.shortcut.name}`)) return;
     const approved = latest.current.details;
     const stages = approved?.tasks?.length;
     if (!before || !apply || !approved || approved.shortcut.id !== id || !stages) return 'nativeZoneNotApplied';
+    const local = latest.current.snapshot.localExecution === true;
     const request = crypto.randomUUID();
     const deadline = performance.now() + 150_000;
     const valid = () => !flight.aborted && !document.hidden && performance.now() < deadline;
@@ -283,6 +284,7 @@ ${details.shortcut.name}`)) return;
     // A refused request already shows its reason at the top of the page.
     if (!applied) return 'nativeZoneNotApplied';
     if (applied.status !== 'submitted') return 'nativeZoneNotConfirmed';
+    if (local) return 'localExecutionQueued';
     const hold = applied.id;
     const abandon = async (reason: TextKey): Promise<TextKey> => {
       // The ledger decides whether the exact hold may be cancelled. If this

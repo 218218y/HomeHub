@@ -1262,6 +1262,38 @@ test('a lost prepare response survives controller restart without submitting a s
   assert.equal(fixture.prepares.length, 1);
 });
 
+test('local authority survives restart and returns to the cloud only after the engine is armed', async t => {
+  const fixture = await scenario(t);
+  const a = await fixture.makeNode('executor');
+  const events = [];
+  let engineProtocol = 0;
+  a.context.bridge.readiness = async () => ({ localAuthorityProtocol: engineProtocol, localAuthorityReady: true });
+  a.context.api.dreameSetLocalAuthority = async (device, id, enabled) => {
+    events.push({ device, id, enabled });
+    return enabled;
+  };
+  a.context.bridge.setExecutionAuthority = async local => {
+    events.push({ local });
+    return { local };
+  };
+  await assert.rejects(a.worker.command(a.context, 'execution', 'local'), /needs the local execution upgrade/);
+  assert.deepEqual(events, []);
+  engineProtocol = 1;
+  await a.worker.command(a.context, 'execution', 'local');
+  assert.equal(a.worker.status().state, 'local');
+  assert.deepEqual(events.map(event => event.enabled ?? event.local), [true, true]);
+  await a.close();
+  const restarted = new DreameHistoryWorker(a.file);
+  t.after(() => restarted.close());
+  await restarted.load();
+  assert.deepEqual(await restarted.command(null, 'check'), { role: 'executor', state: 'local', cloudHandoff: false });
+  await restarted.tick(null);
+  assert.equal(restarted.status().state, 'local');
+  await restarted.command(a.context, 'execution', 'coordinated');
+  assert.deepEqual(events.slice(2), [{ local: false }, { ...events[0], enabled: false }]);
+  assert.equal(restarted.status().state, 'waiting');
+});
+
 test('an operator can queue a run while a background read is in progress', async t => {
   const fixture = await scenario(t);
   const a = await fixture.makeNode('controller');

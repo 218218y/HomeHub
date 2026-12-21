@@ -275,7 +275,7 @@ export function App() {
   const sharedRunNotice = !mapHold && sharedRun && (notice === 'coordinatedControlAccepted' || notice === 'coordinatedControlConfirmed' ||
     notice === 'coordinatedStopAccepted') ? notice : undefined;
   const shortcutCanPause = exclusionBusy && sharedRun?.state !== 'cancel_review' &&
-    (durableControl || snapshot.exclusionCanPause === true || sharedRun?.state === 'ready' ||
+    (durableControl || snapshot.exclusionCanPause === true || snapshot.localNativeActive === true || sharedRun?.state === 'ready' ||
       sharedRun?.state === 'dispatching' && (snapshot.phase === 'cleaning' || snapshot.phase === 'paused'));
   usePageRole();
   const readOnlyAccount = !demo && viewOnlyPage();
@@ -464,7 +464,8 @@ export function App() {
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
         data.kind === 'coordinatedShortcut' && data.mapOnly && receipt.status === 'submitted' ? 'mapHoldApplying' :
         (remove || data.kind === 'coordinatedStop' && mapHold) && receipt.status === 'accepted' ? 'mapHoldRemoving' :
-        (data.kind === 'coordinatedClean' || data.kind === 'coordinatedShortcut') && receipt.status === 'submitted' ? 'coordinatedQueued' :
+        (data.kind === 'coordinatedClean' || data.kind === 'coordinatedShortcut') && receipt.status === 'submitted' ?
+          snapshot.localExecution ? 'localExecutionQueued' : 'coordinatedQueued' :
         runControl && receipt.status === 'accepted' ? 'coordinatedControlAccepted' :
         runControl && receipt.status === 'verified' ? 'coordinatedControlConfirmed' :
         stop && receipt.status === 'accepted' ? 'coordinatedStopAccepted' :
@@ -557,7 +558,7 @@ export function App() {
   }
   function startNew() {
     if (scopeLocked) return;
-    if (useCoordination) {
+    if (needsPlanExecution) {
       if (coordinatedCommand && inactive && !disabled) void command(coordinatedCommand).then(receipt => {
         if (receipt?.status === 'submitted' && selectedArea) setAreaChoice(choice => choice?.area === selectedArea ? undefined : choice);
       });
@@ -594,16 +595,17 @@ export function App() {
     rooms, zones, customized: snapshot.deviceSettings?.customizedCleaning, geniusActive,
   }) : undefined;
   const armed = !demo && snapshot.coordinationArmed === true;
-  const useCoordination = armed && independent && !directPassCommand;
-  const coordinatedCommand: Command | undefined = useCoordination && !mapHold && snapshot.mode && mapId && revision &&
-    snapshot.coordinatedPlansAvailable === true && snapshot.coordinatedPlansReady === true &&
-    (!selectedArea || snapshot.regularAreaReady === true) &&
-    coordinationFresh && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
+  const localExecution = !demo && snapshot.localExecution === true;
+  const needsPlanExecution = (armed || localExecution) && independent && !directPassCommand;
+  const planReady = localExecution || (coordinationFresh && snapshot.coordinatedPlansAvailable === true &&
+    snapshot.coordinatedPlansReady === true && (!selectedArea || snapshot.regularAreaReady === true));
+  const coordinatedCommand: Command | undefined = needsPlanExecution && !mapHold && snapshot.mode && mapId && revision &&
+    planReady && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
     ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
       sweepPasses, mopPasses, ...(selectedArea ? { area: selectedArea } : {}),
       target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope } } }
     : undefined;
-  const canStart = Boolean(jobAction) || (!scopeLocked && (useCoordination ? Boolean(coordinatedCommand) && inactive :
+  const canStart = Boolean(jobAction) || (!scopeLocked && (needsPlanExecution ? Boolean(coordinatedCommand) && inactive :
     independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
   const disabled = pending || stopping || exclusionBusy || !canControl;
   const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
@@ -708,11 +710,12 @@ export function App() {
   const independentStatus: TextKey | undefined = !independent || jobAction ? undefined :
     scope === 'rooms' && !rooms.length ? 'independentSelectRooms' :
     scope === 'zone' && !zones.length ? 'independentSelectZone' :
-    directPassCommand ? 'independentDirect' : coordinatedCommand ? 'coordinatedStart' : useCoordination && mapHold ? 'independentHeldArea' : selectedArea && snapshot.regularAreaReady !== true ? 'mapHoldUnavailable' : useCoordination ? undefined :
+    directPassCommand ? 'independentDirect' : coordinatedCommand ? localExecution ? 'independentLocal' : 'coordinatedStart' :
+    needsPlanExecution && mapHold ? 'independentHeldArea' : !localExecution && selectedArea && snapshot.regularAreaReady !== true ? 'mapHoldUnavailable' : needsPlanExecution ? undefined :
     demo ? 'independentDemo' : 'independentNeedsCoordination';
-  const coordinationNotice = useCoordination && !jobAction && !sharedRun &&
-    (!coordinationFresh ? 'coordinatedStatusStale' :
-      snapshot.coordinatedPlansAvailable !== true || snapshot.coordinatedPlansReady !== true ? 'coordinatedWaitingExecutor' :
+  const coordinationNotice = needsPlanExecution && !jobAction && !sharedRun &&
+    (!localExecution && !coordinationFresh ? 'coordinatedStatusStale' :
+      !localExecution && !planReady && !selectedArea ? 'coordinatedWaitingExecutor' :
       snapshot.deviceSettings?.customizedCleaning === true ? 'coordinatedCustomizedOn' :
       snapshot.deviceSettings?.customizedCleaning !== false || geniusActive ? 'coordinatedSettingsUnavailable' : null);
   const actions = <div className="action-group">
@@ -826,6 +829,7 @@ export function App() {
       <header className="mobile-brand">{brand}{themeButton}</header>
       <div className="content" data-page={page} ref={workspaceRef}>
         {readOnlyAccount && <div className="map-warning" data-note="true" role="status">{t('viewOnlyAccount')}</div>}
+        {localExecution && <div className="map-warning" data-note="true" role="status">{t('localExecutionEnabled')}</div>}
         {snapshot.exclusionBusy && !mapHold && <div className="map-warning" data-note="true" role="status">{t('planCommandLock')}</div>}
         {sharedRun && mapHold && (page !== 'control' || !deviceId || !calibrationFloor || !csrf) && <div className="map-warning" data-note="true">
           <p role="status">{t(!coordinationFresh ? 'coordinatedStatusStale' : snapshot.shortcutReview ? 'shortcutReview' : mapHold === 'held' ? (heldNative ? 'mapHoldNative' : 'mapHoldHeld') :
@@ -941,7 +945,8 @@ export function App() {
                       snapshot={snapshot} mapReady={onActiveMap && mapId === calibrationFloor && mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
                       canHold={coordinationFresh && snapshot.mapHoldReady === true}
                       verifyShortcutStop={heldNativeStop ? verifyShortcutStop : undefined}
-                      canChooseArea={independent && armed && coordinationFresh && !mapHold && inactive && snapshot.regularAreaReady === true}
+                      canChooseArea={independent && !mapHold && inactive &&
+                        (localExecution || (armed && coordinationFresh && snapshot.regularAreaReady === true))}
                       selectedArea={selectedArea} chooseArea={area => setAreaChoice(area ? {view, floor:mapId, area} : undefined)}
                       run={command} cancel={() => command({kind: 'stop'})}/>}
                   {!demo && deviceId && <NativeShortcuts key={`native:${view}`} device={deviceId} csrf={readOnlyAccount ? undefined : csrf}
