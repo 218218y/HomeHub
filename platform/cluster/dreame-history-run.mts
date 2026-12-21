@@ -14,10 +14,13 @@ import { ManualAdmission } from './dreame-run-manual.mts';
 import { checkedSnapshot, decodeLedger, mapHoldPlan, plan, proof, queued, stageCount } from './dreame-run-protocol.mts';
 import type { Context, HistoryTransition, Link, Pending, Plan, Role, Run } from './dreame-run-protocol.mts';
 import { dreamePassPreset, dreameShortcut } from './dreame-sync.mts';
+import type { DreameScope } from './dreame-sync.mts';
 
 export { dreameRunEndpoint } from './dreame-run-endpoint.mts';
 export { dreameRunAccess } from './dreame-run-protocol.mts';
 export type { HistoryTransition, RunAccess } from './dreame-run-protocol.mts';
+
+type LocalAuthority = { scope: DreameScope; node: string; request: string; phase: 'reserving' | 'local' | 'releasing' };
 
 export class DreameHistoryWorker {
   #role: Role | null = null;
@@ -32,6 +35,7 @@ export class DreameHistoryWorker {
   #view: Promise<void> | null = null;
   #pending: Pending | null = null;
   #roleChange: { target: Role | null } | null = null;
+  #localAuthority: LocalAuthority | null = null;
   #last: string | null = null;
   #reviewed: string | null = null;
   #closedProbeAfter = 0;
@@ -56,6 +60,17 @@ export class DreameHistoryWorker {
   async load() {
     try {
       const role = await optional(this.#file, null);
+      const local = await optional(this.#file + '.local-authority', null);
+      if (local !== null) {
+        const { scope, node, request, phase } = jsonObject(local);
+        const binding = jsonObject(scope);
+        if (!isUuid(node) || !isUuid(request) || !isUuid(binding.home) || !isUuid(binding.device)
+            || typeof binding.origin !== 'string' || typeof binding.floor !== 'string'
+            || (phase !== 'reserving' && phase !== 'local' && phase !== 'releasing'))
+          throw new Error('Invalid Dreame local authority state');
+        this.#localAuthority = { scope: { origin: binding.origin, home: binding.home, device: binding.device, floor: binding.floor },
+          node, request, phase };
+      }
       const change = await optional(this.#file + '.role-change', null);
       if (change !== null) {
         const { target } = jsonObject(change);
@@ -77,7 +92,7 @@ export class DreameHistoryWorker {
   status() {
     const run = this.#run;
     const times = this.#admission.times();
-    return { role: this.#role, state: this.#state, pending: this.#pending?.id ?? null,
+    return { role: this.#role, state: this.#localAuthority?.phase ?? this.#state, pending: this.#pending?.id ?? null,
       ...(times.length ? { manualAdmission: { samples: times.length, rpcP95Ms: times[Math.ceil(times.length * 0.95) - 1] } } : {}),
       ...(this.#localRecovery ? { localRecovery: this.#localRecovery } : {}),
       ...(this.#refusal ? { stageRefused: this.#refusal } : {}),
@@ -94,6 +109,8 @@ export class DreameHistoryWorker {
 
   async command(context: Context | null, action?: string, arg?: string, executor?: string, request?: string) {
     if (action === 'status' && arg === undefined && executor === undefined) return this.status();
+    if (action === 'check' && this.#localAuthority && arg === undefined && executor === undefined && request === undefined)
+      return { role: this.#role, state: this.#localAuthority.phase, cloudHandoff: false };
     if (action === 'check' && arg === undefined && executor === undefined && request === undefined) return this.#check(context);
     if (!context) throw new Error('An approved Dreame connection and replica binding are required');
     if (action === 'regular-plans' && arg === undefined && executor === undefined && request === undefined) {
@@ -103,7 +120,11 @@ export class DreameHistoryWorker {
         .map(({ id, name, sweepPasses, mopPasses }) => ({ id, name, sweepPasses, mopPasses }));
     }
     return this.#operatorCommand(async () => {
-      if (action === 'enable' && (arg === 'controller' || arg === 'executor') && executor === undefined) {
+      if (action === 'execution' && (arg === 'local' || arg === 'coordinated') && executor === undefined && request === undefined) {
+        await this.#changeExecutionAuthority(context, arg === 'local');
+      } else if (this.#localAuthority) {
+        throw new Error('Return Dreame to coordinated execution before using run commands');
+      } else if (action === 'enable' && (arg === 'controller' || arg === 'executor') && executor === undefined) {
         await this.#changeRole(context, arg);
       } else if (action === 'disable' && arg === undefined && executor === undefined) {
         await this.#changeRole(context, null);
@@ -118,6 +139,42 @@ export class DreameHistoryWorker {
       } else throw new Error('Use status, check, enable controller|executor, disable, start SHORTCUT_UUID or start-regular PRESET_UUID with EXECUTOR_NODE_UUID [REQUEST_UUID], or cancel RUN_UUID');
       return this.status();
     });
+  }
+
+  async #changeExecutionAuthority(context: Context, local: boolean) {
+    if (!context.api.dreameSetLocalAuthority || this.#role !== 'executor' || this.#roleChange || this.#pending)
+      throw new Error('Local execution requires an approved executor and a settled submission queue');
+    const previous = this.#localAuthority;
+    const { scope } = context.access;
+    if (previous && (!isDeepStrictEqual(previous.scope, scope) || previous.node !== context.node))
+      throw new Error('The Dreame authority belongs to a different binding');
+    if (!local && !previous) return;
+    const next: LocalAuthority = { scope, node: context.node, request: previous?.request ?? randomUUID(),
+      phase: local ? 'reserving' : 'releasing' };
+    const save = async (value: LocalAuthority | null) => {
+      await write(this.#file + '.local-authority', value);
+      this.#localAuthority = value;
+    };
+    await save(next);
+    if (local) {
+      const reserved = await context.api.dreameSetLocalAuthority(scope.device, next.request, true).catch(async error => {
+        if (!previous && error instanceof Error && 'status' in error && error.status === 409) await save(null);
+        throw error;
+      });
+      if (reserved !== true)
+        throw new Error('Local execution was not reserved in the cloud');
+      if (jsonObject(await context.bridge.setExecutionAuthority(true)).local !== true)
+        throw new Error('The Dreame engine did not enable local execution');
+      await save({ ...next, phase: 'local' });
+    } else {
+      // Reserve locally until the engine has re-armed and verified physical rest.
+      if (jsonObject(await context.bridge.setExecutionAuthority(false)).local !== false)
+        throw new Error('The Dreame engine is still accepting local writes');
+      if (await context.api.dreameSetLocalAuthority(scope.device, next.request, false) !== false)
+        throw new Error('The cloud did not release local authority');
+      await save(null);
+      this.#state = 'waiting';
+    }
   }
 
   async #check(context: Context | null) {
@@ -285,7 +342,7 @@ export class DreameHistoryWorker {
   }
 
   tick(context: Context | null) {
-    if ((!this.#role && !this.#roleChange) || this.#closed) return;
+    if ((!this.#role && !this.#roleChange) || this.#localAuthority || this.#closed) return;
     if (this.#roleChange) {
       if (!context || this.#work || this.#operator) return;
       const target = this.#roleChange.target;
@@ -452,7 +509,7 @@ export class DreameHistoryWorker {
   }
 
   wakeManual(resolve: () => Context | null) {
-    if (!this.#role || this.#roleChange || this.#closed || this.#manual || this.#manualWatch ||
+    if (!this.#role || this.#roleChange || this.#localAuthority || this.#closed || this.#manual || this.#manualWatch ||
         performance.now() < this.#manualWatchRetryAt) return;
     const context = resolve();
     if (!context?.bridge.waitManual) return;
@@ -467,7 +524,7 @@ export class DreameHistoryWorker {
   }
 
   #serviceManual(context: Context) {
-    if (!this.#role || this.#roleChange || this.#closed || this.#manual) return;
+    if (!this.#role || this.#roleChange || this.#localAuthority || this.#closed || this.#manual) return;
     this.#manual = this.#admission.authorize(context).catch(() => {}).finally(() => { this.#manual = null; });
   }
 

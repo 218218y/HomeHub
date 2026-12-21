@@ -10,7 +10,7 @@ import { usableZones, zoneCovered } from './nativeShortcutZone';
 import { useZonePreference } from './useZonePreference';
 
 type RunState = ReturnType<typeof decodeExclusionRun>;
-const runLabels: Record<RunState['phase'], TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
+const runLabels: Record<RunState['phase'], TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', native: 'planNativeLocal', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
 export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canChooseArea, selectedArea, chooseArea, verifyShortcutStop, run, cancel }: {
   device: string; floor: string; map?: MapData; csrf: string; t: (key: TextKey) => string;

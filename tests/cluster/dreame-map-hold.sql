@@ -16,6 +16,7 @@ declare
     cleanup uuid;
     stop_request uuid := gen_random_uuid();
     native_request uuid := gen_random_uuid();
+    local_request uuid := gen_random_uuid();
     shortcut_request uuid;
     regular_run homehub_private.dreame_lan_runs%rowtype;
     restored_signature uuid := gen_random_uuid();
@@ -321,7 +322,27 @@ begin
     perform test.actor(original_user::text);
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'read',null,null,null,null,null,null,'native-hold-v3',null,null);
     perform test.check(v->>'previousMapSignature'=restored_signature::text and v->>'stage'='1','a successor reads the verified restored map signature for the next stage');
+    perform test.denied(format('select public.homehub_dreame_set_local_authority(%L,1,%L,%L,true)',
+        h,device,local_request),'PT409');
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cancel',(v->>'epoch')::bigint,(v->>'version')::bigint,null,null,null,null,null,null,null);
+    perform test.check(public.homehub_dreame_set_local_authority(h,1,device,local_request,true),
+        'an idle device can be reserved for local execution');
+    perform test.check(public.homehub_dreame_set_local_authority(h,1,device,local_request,true),
+        'a lost reservation reply is replayable with the same request');
+    perform test.actor(successor_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,
+        'area-plan-v1',successor_engine::text,null);
+    perform test.check(public.homehub_dreame_map_hold_executor(h,1,device) is null,
+        'cloud readiness does not return until the local reservation is released');
+    perform test.denied(format('select public.homehub_dreame_set_local_authority(%L,1,%L,%L,false)',
+        h,device,local_request),'PT409');
+    perform test.denied(format('select public.homehub_dreame_claim_manual_control(%L,1,%L,%L)',
+        h,device,gen_random_uuid()),'PT409');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,''prepare'',null,null,1,%L,%L,null,null,null,null)',
+        h,device,gen_random_uuid(),envelope,successor),'PT409');
+    perform test.actor(original_user::text);
+    perform test.check(not public.homehub_dreame_set_local_authority(h,1,device,local_request,false),
+        'the original installation can return the device to shared execution');
     perform test.check(public.homehub_dreame_claim_manual_control(h,1,device,gen_random_uuid()) is not null,
         'a restored map allows ordinary controls again');
     perform test.check(not has_function_privilege('anon','public.homehub_dreame_map_hold_executor(uuid,integer,uuid)','execute'),

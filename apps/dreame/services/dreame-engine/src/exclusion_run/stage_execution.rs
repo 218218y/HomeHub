@@ -501,6 +501,13 @@ pub(super) async fn restore(
         .filter(|_| final_phase != "cancelled");
     stopped(stop)?;
     interruptible_read(stop, confirm_idle(app, robot)).await??;
+    if let Some(guard) = record.local_shortcut {
+        interruptible_read(
+            stop,
+            super::release::confirm_local_shortcut_finished(app, device, robot, guard),
+        )
+        .await??;
+    }
     if record.added.is_some() {
         phase(app, device, record, "restoring")?;
     }

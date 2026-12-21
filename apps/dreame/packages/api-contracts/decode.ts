@@ -244,6 +244,8 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   liveDock: maybeNull(shape({ id: nonempty, revision: nonempty, pose: nullable(pose), observedAt: timestamp })),
   exclusionBusy: optional(boolean), exclusionCanPause: optional(boolean), independentNativePassGuard: optional(boolean),
   coordinationArmed: optional(boolean),
+  localExecution: optional(boolean),
+  localNativeActive: optional(boolean),
   coordinatedPlansAvailable: optional(boolean),
   coordinatedPlansReady: optional(boolean),
   mapHoldReady: optional(boolean),
@@ -332,4 +334,4 @@ export const decodeProbe: Decoder<Probe> = shape({ model: string, firmware: stri
     suctionMax: optionalNullNumber, backWashType: optionalNullNumber, washInterval: optionalNullNumber, aiObstacleMask: maybeNull(checked(integer, n => n >= 0 && n <= 0xffffffff)),
     mopPressureRaw: maybeNull(integer), mopTemperatureRaw: maybeNull(integer), batteryChargeLimitRaw: maybeNull(integer) }) });
 
-export const decodeExclusionRun = checked(shape({ levelOverrides: optional(boolean), shortcutRunOverrides: optional(boolean), shortcutSweepRoute: optional(boolean), phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted', 'held'), floor: optional(nonempty), plan: optional(nonempty), restriction: optional(choice('inactive', 'active', 'unknown', 'permanent')) }), value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined));
+export const decodeExclusionRun = checked(shape({ levelOverrides: optional(boolean), shortcutRunOverrides: optional(boolean), shortcutSweepRoute: optional(boolean), phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'native', 'restoring', 'recovery', 'completed', 'interrupted', 'held'), floor: optional(nonempty), plan: optional(nonempty), restriction: optional(choice('inactive', 'active', 'unknown', 'permanent')) }), value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined));

@@ -43,7 +43,7 @@ export type RunAccess = {
 export type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'dreameClaimManualControl' | 'dreameRunningControl' | 'dreameControlIntent' |
     'dreameStopDispatch' | 'dreameRegularRoomsAvailable' | 'dreameExtendedExecutor' | 'dreameReadyExtendedExecutor' |
     'dreameFinishManualControl' | 'dreameRecordStageIntent' | 'dreameStageObservation' | 'dreameStationProgress'> &
-  Partial<Pick<ControlPlane, 'dreameMapHoldExecutor' | 'dreameAdmitManual'>>;
+  Partial<Pick<ControlPlane, 'dreameMapHoldExecutor' | 'dreameAdmitManual' | 'dreameSetLocalAuthority'>>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 export type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 export const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);

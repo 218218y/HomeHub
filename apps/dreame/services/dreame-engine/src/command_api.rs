@@ -188,7 +188,8 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             return prior_submission(input.device_id, input.id, &payload_proof, entry)
                 .map_err(Into::into);
         }
-        if !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id)
+        let local = crate::exclusion_run::local_execution(&app.data_dir, input.device_id);
+        if (!local && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id))
             || timestamp().abs_diff(input.issued_at) > 15_000
         {
             return Err(StatusCode::UNPROCESSABLE_ENTITY.into());
@@ -202,6 +203,21 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
             {
                 return Err(StatusCode::CONFLICT.into());
             }
+        }
+        if local {
+            crate::exclusion_run::start_local_program(
+                app,
+                input.device_id,
+                input.id,
+                floor,
+                input.command,
+                payload_proof,
+            )
+            .await?;
+            return Ok(Json(Receipt {
+                id: input.id,
+                status: commands::Outcome::Submitted,
+            }));
         }
         let payload = match &input.command {
             commands::Request::CoordinatedShortcut {
@@ -1130,6 +1146,13 @@ async fn execute_with_permit(
     }
     // Stop verification and map restoration are separate facts. Preserve
     // the Stop receipt while immediately scheduling safe shortcut cleanup.
+    if stop
+        && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
+        && let Err(error) =
+            crate::exclusion_run::record_local_shortcut_stop(app, input.device_id, input.issued_at)
+    {
+        eprintln!("Could not record local Dreame stop: {error}");
+    }
     let expedite = stop
         && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
         && crate::exclusion_run::expedite_verified_stop(app, input.device_id).unwrap_or_else(

@@ -86,6 +86,90 @@ pub(crate) async fn disarm_coordinated(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExecutionAuthority {
+    local: bool,
+}
+
+pub(crate) async fn set_execution_authority(
+    State(app): State<App>,
+    Path(device): Path<Uuid>,
+    Json(input): Json<ExecutionAuthority>,
+) -> Api<Value> {
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let (robot, epoch) = robot_context(&app)?;
+    if blocked(&app.data_dir, device)
+        || crate::drive::MotionRecord::blocked(&app.data_dir, device)
+        || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let stop = app.stop.subscribe();
+    let idle = interruptible_read(
+        &stop,
+        tokio::time::timeout(Duration::from_secs(8), async {
+            Ok::<_, anyhow::Error>(
+                commands::sequence_status(&robot).await?.0
+                    && (!crate::native_shortcuts::known_model(&robot)
+                        || crate::native_shortcuts::all_idle(&robot).await?),
+            )
+        }),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .and_then(Result::ok)
+    .unwrap_or(false);
+    if !idle || stopped(&stop).is_err() {
+        return Err(StatusCode::CONFLICT);
+    }
+    let _binding = app.coordination_binding.lock().unwrap();
+    {
+        #[allow(clippy::readonly_write_lock)]
+        let live = app.live.write().unwrap();
+        if live.epoch != epoch
+            || live.selected_device() != Some(device)
+            || !(coordination_bound(&app.data_dir, device)
+                || local_execution(&app.data_dir, device))
+            || live.snapshot["workActive"] != false
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        let receipts = app.data_dir.join("command-receipts");
+        let marker = if input.local {
+            let owner = local_owner().ok_or(StatusCode::PRECONDITION_FAILED)?;
+            json!({"device": device, "local": true, "owner": owner})
+        } else {
+            json!({"device": device})
+        };
+        durable_json(&receipts, "coordinated.lock", &marker)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        *app.dreame_run_lease.lock().unwrap() = None;
+        app.manual_control.cancel_pending(device);
+    }
+    app.update(epoch, |live| {
+        live.snapshot["coordinationArmed"] = json!(!input.local);
+        live.snapshot["localExecution"] = json!(input.local);
+        for key in [
+            "sharedRun",
+            "coordinatedPlansAvailable",
+            "coordinatedPlansReady",
+            "mapHoldReady",
+            "regularAreaReady",
+            "mapHoldRelease",
+            "shortcutProtocol",
+            "shortcutReview",
+            "coordinationUpdatedAt",
+        ] {
+            live.snapshot[key] = Value::Null;
+        }
+        live.snapshot["coordinationUnknown"] = json!(!input.local);
+        live.shortcut_hold = None;
+    });
+    Ok(Json(json!({"local": input.local})))
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Grant {
     link: StageLink,

@@ -1,5 +1,20 @@
 use super::*;
 
+#[test]
+fn a_local_authority_marker_from_another_windows_installation_fails_closed() {
+    let folder = std::env::temp_dir().join(format!("dreame-local-owner-{}", Uuid::new_v4()));
+    let device = Uuid::new_v4();
+    fs::create_dir_all(arm_file(&folder).parent().unwrap()).unwrap();
+    fs::write(
+        arm_file(&folder),
+        json!({"device": device, "local": true, "owner": "another installation"}).to_string(),
+    )
+    .unwrap();
+    assert!(!local_execution(&folder, device));
+    assert!(coordination_armed(&folder, device));
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[tokio::test]
 async fn an_unreadable_binding_fails_closed_and_is_never_rewritten() {
     let folder = std::env::temp_dir().join(format!("dreame-binding-{}", Uuid::new_v4()));
@@ -620,6 +635,7 @@ fn recovery_fixture() -> Recovery {
         plan_proof: None,
         map_only: false,
         release_after_cleaning: false,
+        local_shortcut: None,
     }
 }
 

@@ -165,11 +165,14 @@ test('a transient catalogue failure leaves the separately authorized Dreame ledg
   await fs.mkdir(installed);
   const agent = new ShadowAgent(root, installed);
   t.after(() => agent.close());
-  let status = 200;
+  let status = 504;
+  let refreshStatus = 200;
   t.mock.method(globalThis, 'fetch', async (uri, request) => {
     const url = new URL(uri);
     assert.equal(url.origin, productionDreamePilotOrigin);
     if (url.pathname === '/auth/v1/token') {
+      if (url.searchParams.get('grant_type') === 'refresh_token' && refreshStatus !== 200)
+        return Response.json({}, { status: refreshStatus });
       return Response.json({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 });
     }
     if (url.pathname.endsWith('/homehub_request_pairing')) return new Response(null, { status: 204 });
@@ -181,6 +184,12 @@ test('a transient catalogue failure leaves the separately authorized Dreame ledg
   await agent.pair('node@example.test', 'fixture password');
   assert.equal(agent.dreameHistoryContext(), null);
   await agent.tick();
+  assert.equal(agent.status().state, 'offline');
+  assert.equal(agent.status().connectionPhase, 'catalogue');
+  assert.equal(agent.replicaApi(), null);
+  assert.ok(agent.dreameHistoryContext());
+  status = 200;
+  await agent.tick(performance.now() + 6000);
   assert.equal(agent.status().state, 'synced');
   assert.ok(agent.dreameHistoryContext());
   status = 504;
@@ -189,8 +198,13 @@ test('a transient catalogue failure leaves the separately authorized Dreame ledg
   assert.equal(agent.status().connectionIssue, 'timeout');
   assert.equal(agent.replicaApi(), null);
   assert.ok(agent.dreameHistoryContext());
+  refreshStatus = 504;
+  await agent.tick(performance.now() + 3_550_000);
+  assert.equal(agent.status().connectionPhase, 'auth');
+  assert.equal(agent.status().connectionIssue, 'timeout');
+  assert.ok(agent.dreameHistoryContext());
   status = 403;
-  await agent.tick(performance.now() + 6000);
+  await agent.tick(performance.now() + 12000);
   assert.equal(agent.status().state, 'denied');
   assert.equal(agent.dreameHistoryContext(), null);
 });

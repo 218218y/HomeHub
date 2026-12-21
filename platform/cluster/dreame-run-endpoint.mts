@@ -21,6 +21,7 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     generation,
     arm: () => call(`run-arm/${device}`, {}),
     disarm: () => call(`run-disarm/${device}`, {}),
+    setExecutionAuthority: (local: boolean) => call(`run-authority/${device}`, { local }, 12000),
     plans: () => call(`replica/${device}/${floor}`),
     regularPlans: () => call(`pass-presets/${device}/${floor}`),
     identity: async (run: string) => jsonObject(await call(`run-identity/${device}/${run}`)).deviceProof,

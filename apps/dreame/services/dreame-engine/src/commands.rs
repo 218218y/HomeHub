@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
 use prepare::{prepare, station_command};
+pub(crate) use request::NativeSelection;
 pub use request::Request;
 pub(crate) use request::i64_string::Id as MapId;
 pub(crate) async fn sequence_status(robot: &Robot) -> anyhow::Result<(bool, Option<&'static str>)> {

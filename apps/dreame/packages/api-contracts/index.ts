@@ -184,6 +184,8 @@ export type Snapshot = {
   exclusionCanPause?: boolean;
   independentNativePassGuard?: boolean;
   coordinationArmed?: boolean;
+  localExecution?: boolean;
+  localNativeActive?: boolean;
   coordinatedPlansAvailable?: boolean;
   coordinatedPlansReady?: boolean;
   mapHoldReady?: boolean;

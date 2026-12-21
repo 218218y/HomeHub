@@ -82,6 +82,8 @@ struct Recovery {
     // is removed once the robot has finished and gone quiet; see `release`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     release_after_cleaning: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_shortcut: Option<release::ShortcutHold>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,13 +376,30 @@ fn arm_file(data: &FsPath) -> PathBuf {
 #[serde(deny_unknown_fields)]
 struct CoordinationBinding {
     device: Uuid,
+    #[serde(default)]
+    local: bool,
+    #[serde(default)]
+    owner: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CoordinationState {
     Unarmed,
     Bound(Uuid),
+    Local(Uuid),
     Unreadable,
+}
+
+fn local_owner() -> Option<String> {
+    let sid = std::env::var("HOMEHUB_WINDOWS_SID").ok()?;
+    let machine = std::env::var("COMPUTERNAME").ok()?;
+    if !sid.starts_with("S-1-") || machine.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{:x}",
+        Sha256::digest(format!("{sid}\n{}", machine.to_ascii_uppercase()))
+    ))
 }
 
 fn coordination_state(data: &FsPath) -> CoordinationState {
@@ -397,7 +416,15 @@ fn coordination_state(data: &FsPath) -> CoordinationState {
     match fs::read(marker) {
         Ok(bytes) if bytes.len() <= 4096 => {
             match serde_json::from_slice::<CoordinationBinding>(&bytes) {
-                Ok(binding) if !binding.device.is_nil() => CoordinationState::Bound(binding.device),
+                Ok(binding) if !binding.device.is_nil() => {
+                    if binding.local && binding.owner.is_some() && binding.owner == local_owner() {
+                        CoordinationState::Local(binding.device)
+                    } else if binding.local || binding.owner.is_some() {
+                        CoordinationState::Unreadable
+                    } else {
+                        CoordinationState::Bound(binding.device)
+                    }
+                }
                 _ => CoordinationState::Unreadable,
             }
         }
@@ -410,7 +437,7 @@ fn coordination_state(data: &FsPath) -> CoordinationState {
 // Unknown/corrupt ownership never grants permission to dispatch a local write.
 pub(crate) fn coordination_armed(data: &FsPath, device: Uuid) -> bool {
     match coordination_state(data) {
-        CoordinationState::Unarmed => false,
+        CoordinationState::Unarmed | CoordinationState::Local(_) => false,
         CoordinationState::Bound(bound) => bound == device,
         CoordinationState::Unreadable => true,
     }
@@ -418,6 +445,26 @@ pub(crate) fn coordination_armed(data: &FsPath, device: Uuid) -> bool {
 
 pub(crate) fn coordination_bound(data: &FsPath, device: Uuid) -> bool {
     coordination_state(data) == CoordinationState::Bound(device)
+}
+
+pub(crate) fn local_execution(data: &FsPath, device: Uuid) -> bool {
+    coordination_state(data) == CoordinationState::Local(device)
+}
+
+pub(crate) fn project_authority(data: &FsPath, device: Uuid, snapshot: &mut Value) {
+    let state = coordination_state(data);
+    snapshot["coordinationArmed"] =
+        json!(state == CoordinationState::Bound(device) || state == CoordinationState::Unreadable);
+    snapshot["localExecution"] = json!(state == CoordinationState::Local(device));
+    snapshot["localNativeActive"] = json!(
+        state == CoordinationState::Local(device)
+            && load(data, device).ok().flatten().is_some_and(|record| {
+                record.phase == "native"
+                    && record
+                        .local_shortcut
+                        .is_some_and(|guard| guard.admitted.is_some() && guard.stopped.is_none())
+            })
+    );
 }
 
 fn check_lease(app: &Bridge, device: Uuid, link: Option<&StageLink>) -> anyhow::Result<()> {
@@ -532,6 +579,29 @@ pub(crate) async fn authorize_command(
         return Ok(());
     }
     let record = load(data, device)?.ok_or_else(|| anyhow::anyhow!("missing recovery record"))?;
+    if record.phase == "native"
+        && record
+            .local_shortcut
+            .is_some_and(|guard| guard.admitted.is_some() && guard.stopped.is_none())
+        && local_execution(data, device)
+    {
+        if matches!(request, commands::Request::Pause) {
+            return Ok(());
+        }
+        if matches!(request, commands::Request::Resume) {
+            let (_, position) = observe(robot, &record).await?;
+            anyhow::ensure!(
+                position
+                    == if record.added.is_some() {
+                        Position::Temporary
+                    } else {
+                        Position::Original
+                    },
+                "local shortcut restrictions changed"
+            );
+            return Ok(());
+        }
+    }
     if record.map_only && matches!(request, commands::Request::StopDry) {
         return Ok(());
     }
@@ -745,6 +815,8 @@ mod refusal;
 pub(crate) use refusal::*;
 mod stage_execution;
 pub(crate) use stage_execution::*;
+mod local;
+pub(crate) use local::*;
 mod stopping;
 pub(crate) use stopping::*;
 
@@ -922,6 +994,14 @@ async fn run(
         let follows_with_mop = if let Some(link) = &record.coordinated {
             plan.coordinated_stages()
                 .and_then(|items| items.get(link.stage + 1).copied())
+                .is_some_and(|(next, _)| matches!(next, StageMode::Mop | StageMode::Both))
+        } else if let ExecutionPlan::Regular(preset) = &plan {
+            preset
+                .execution_stages()
+                .and_then(|stages| {
+                    let completed = record.progress.as_ref()?.completed.len();
+                    stages.get(completed + 1).copied()
+                })
                 .is_some_and(|(next, _)| matches!(next, StageMode::Mop | StageMode::Both))
         } else {
             matches!(&plan, ExecutionPlan::Exclusion(plan) if plan.sweep_passes.is_some())
@@ -1352,6 +1432,7 @@ fn recovery_record(
         plan_proof: None,
         map_only: false,
         release_after_cleaning: false,
+        local_shortcut: None,
     })
 }
 
