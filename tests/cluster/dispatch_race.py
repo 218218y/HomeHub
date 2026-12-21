@@ -190,9 +190,9 @@ def control_pair(first_sql, second_sql):
             reader.join(timeout=5)
 
 
-def shadow_snapshot_contention():
-    """An unchanged, authenticated poll must not wait on a writer's home lock."""
-    home, actor, node = (uuid4() for _ in range(3))
+def idle_observation_contention():
+    """Authenticated idle polls must not wait on a writer's home lock."""
+    home, actor, node, device, generation, other_device = (uuid4() for _ in range(6))
     revisions = '{"catalog":0,"climate":0,"lighting":0}'
     claims = json.dumps(dict(sub=str(actor), aal="aal1", role="authenticated"))
     psql(f"""
@@ -201,7 +201,22 @@ def shadow_snapshot_contention():
         INSERT INTO homehub_private.principals(home_id,user_id,role) VALUES ('{home}','{actor}','node');
         INSERT INTO homehub_private.nodes(home_id,node_id,principal_id,public_key,approved_at)
             VALUES ('{home}','{node}','{actor}',decode(repeat('0b',32),'hex'),clock_timestamp());
+        INSERT INTO homehub_private.dreame_history_nodes(home_id,device_id,node_id,can_execute)
+            VALUES ('{home}','{device}','{node}',true);
+        INSERT INTO homehub_private.dreame_executor_readiness(
+            home_id,device_id,node_id,generation,observed_at,map_hold_v1,shortcut_v2,extended_plans,regular_rooms,regular_area_v1
+        ) VALUES ('{home}','{device}','{node}','{generation}',clock_timestamp(),true,true,true,true,true);
     """)
+    scope = f"'{home}',1,'{device}'"
+
+    def observe(operation):
+        return (f"public.homehub_dreame_history_run_v2({scope},null,'{operation}',"
+                "null,null,null,null,null,null,'native-hold-v3',null,null)")
+
+    denied_device = f"SELECT public.homehub_dreame_map_hold_executor('{home}',1,'{other_device}')"
+    wrong_protocol = f"SELECT public.homehub_dreame_map_hold_executor('{home}',2,'{device}')"
+    manual = f"SELECT public.homehub_dreame_claim_manual_control({scope},'{uuid4()}')"
+    quote = lambda query: query.replace("'", "''")
     args = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"]
     try:
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as holder:
@@ -220,18 +235,44 @@ def shadow_snapshot_contention():
                     SET LOCAL ROLE authenticated;
                     SET LOCAL request.jwt.claims='{claims}';
                     SET LOCAL lock_timeout='300ms';
-                    SELECT public.homehub_shadow_snapshot('{home}',1,'{node}','{revisions}'); ROLLBACK;
+                    SELECT jsonb_build_object(
+                      'catalogue',public.homehub_shadow_snapshot('{home}',1,'{node}','{revisions}'),
+                      'ledger',{observe('read')},
+                      'mapHold',public.homehub_dreame_map_hold_executor({scope}),
+                      'shortcut',{observe('shortcut_capability')},
+                      'extended',public.homehub_dreame_extended_executor({scope}),
+                      'extendedReady',public.homehub_dreame_ready_extended_executor({scope}),
+                      'area',{observe('area_capability')});
+                    SELECT test.denied('{quote(denied_device)}');
+                    SELECT test.denied('{quote(wrong_protocol)}','22023');
+                    SELECT test.denied('{quote(manual)}','55P03');
+                    ROLLBACK;
                 """))
-                assert result == {"state": "approved", "revisions": json.loads(revisions), "snapshot": None}, result
+                assert result == {
+                    "catalogue": {"state": "approved", "revisions": json.loads(revisions), "snapshot": None},
+                    "ledger": None, "mapHold": str(node), "shortcut": {"protocol": 2, "executor": str(node)},
+                    "extended": str(node), "extendedReady": str(node), "area": {"protocol": 1, "executor": str(node)},
+                }, result
             finally:
                 holder.stdin.close()
                 holder.wait(timeout=5)
+        psql(f"""
+            UPDATE homehub_private.nodes SET revoked_at=clock_timestamp() WHERE home_id='{home}' AND node_id='{node}';
+            BEGIN;
+            SET LOCAL ROLE authenticated;
+            SET LOCAL request.jwt.claims='{claims}';
+            SELECT test.denied('{quote("SELECT " + observe("read"))}');
+            SELECT test.denied('{quote("SELECT " + observe("shortcut_capability"))}');
+            ROLLBACK;
+        """)
     finally:
-        psql(f"""DELETE FROM homehub_private.nodes WHERE home_id='{home}';
+        psql(f"""DELETE FROM homehub_private.dreame_executor_readiness WHERE home_id='{home}';
+            DELETE FROM homehub_private.dreame_history_nodes WHERE home_id='{home}';
+            DELETE FROM homehub_private.nodes WHERE home_id='{home}';
             DELETE FROM homehub_private.principals WHERE home_id='{home}';
             DELETE FROM homehub_private.homes WHERE id='{home}';
             DELETE FROM auth.users WHERE id='{actor}';""")
-    print("An unchanged shadow snapshot returns while another connection holds the home and node locks.")
+    print("Idle Dreame observations and unchanged catalogue snapshots return during a held home lock; manual admission waits.")
 
 
 def dreame_control_race():
@@ -378,4 +419,4 @@ if __name__ == "__main__":
     run()
     dreame_race()
     dreame_control_race()
-    shadow_snapshot_contention()
+    idle_observation_contention()
