@@ -159,11 +159,13 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
   assert.equal(await page.getByText('1 מטהרים', { exact: true }).count(), 0);
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
   const scheduleScope = JSON.stringify(['https://project.supabase.co','test-home']);
-  await writeFile(join(folder,'aircare-schedule-cloud.json'),JSON.stringify({scope:scheduleScope,items:{},processed:{},readAt:Date.now()}));
+  await writeFile(join(folder,'aircare-schedule-cloud.json'),JSON.stringify({scope:scheduleScope,items:{},processed:{},readAt:Date.now(),scheduleProtocol:2}));
   const schedulePanel = page.locator('.aircare-schedules');
   await schedulePanel.getByRole('button',{name:'הוסף תזמון'}).click();
   await schedulePanel.getByLabel('שם',{exact:true}).fill('תזמון בוקר');
   await schedulePanel.getByLabel('שעה',{exact:true}).fill('08:20');
+  await schedulePanel.getByLabel('מצב פעולה',{exact:true}).selectOption('2');
+  await schedulePanel.getByLabel('סוג עוצמה',{exact:true}).selectOption('favoriteLevel');
   await schedulePanel.getByRole('button',{name:'שמור תזמון'}).click();
   await schedulePanel.getByText('תזמון בוקר',{exact:true}).waitFor();
   const edits=JSON.parse(await readFile(join(folder,'aircare-schedule-edits.json'),'utf8'));
@@ -171,8 +173,10 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
   assert.equal(edit.value.minute,500);
   assert.equal(edit.value.days,127);
   assert.equal(edit.value.power,true);
+  assert.deepEqual(edit.value.settings,{mode:2,field:'favoriteLevel',value:4});
+  assert.equal(edit.editScope,scheduleScope+'|aircare-settings-v2');
   await writeFile(join(folder,'aircare-schedule-cloud.tmp'),JSON.stringify({scope:scheduleScope,
-    items:{[scheduleId]:{value:edit.value,revision:1}},processed:{[scheduleId]:{editId:edit.editId,conflict:false}},readAt:Date.now()}));
+    items:{[scheduleId]:{value:edit.value,revision:1}},processed:{[scheduleId]:{editId:edit.editId,conflict:false}},readAt:Date.now(),scheduleProtocol:2}));
   await rename(join(folder,'aircare-schedule-cloud.tmp'),join(folder,'aircare-schedule-cloud.json'));
   await schedulePanel.getByText('מסונכרן',{exact:true}).waitFor();
   async function externalPM(value) {

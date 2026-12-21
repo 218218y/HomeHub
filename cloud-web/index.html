@@ -36,7 +36,8 @@
       <button id="try-other" type="button" hidden></button>
       <p>אם הדפדפן מבקש גישה לרשת המקומית, אשרו אותה עבור אתר זה. מסך הכניסה של HomeHub ייפתח מהשער.</p>
     </section>
-    <iframe id="gateway" title="HomeHub – ממשק המכשירים" hidden referrerpolicy="origin" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
+    <div id="gateway" hidden></div>
+    <template id="gateway-template"><iframe id="gateway" title="HomeHub – ממשק המכשירים" hidden referrerpolicy="origin" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe></template>
     <button id="path-badge" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="path-menu"><span class="path-dot" aria-hidden="true"></span><span id="path-label"></span></button>
     <p id="path-note" role="status" hidden></p>
     <div id="path-menu" role="menu" aria-label="נתיב החיבור" hidden>

@@ -19,7 +19,7 @@ from miot import ConnectionFailure, IdentityMismatch, UnsupportedModel, local_ad
 from xiaomi_cloud import CloudError
 from xiaomi_import import XiaomiImport
 from xiaomi_routes import register_xiaomi_routes
-from schedules import ScheduleEdit, ScheduleLibrary
+from schedules import ScheduleEdit, ScheduleLibrary, ScheduleSettings
 
 
 VERSION = "0.3.2"
@@ -53,6 +53,13 @@ class Command(BaseModel):
     field: str = Field(max_length=24, pattern=r"^[a-zA-Z][a-zA-Z0-9]*$")
     value: StrictBool | StrictInt
     scheduleBudgetMs: StrictInt | None = Field(default=None, ge=1, le=12000)
+
+
+class ScheduledCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    power: StrictBool
+    settings: ScheduleSettings
+    budgetMs: StrictInt = Field(ge=1, le=12000)
 
 
 def create_app(port, database, credentials, *, preflight=False, web=WEB, device_factory=Devices, import_factory=XiaomiImport):
@@ -144,7 +151,7 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
 
     @app.get("/api/devices")
     async def overview(viewing: str | None = None):
-        return {"devices": app.state.ctl.overview(viewing)}
+        return {"devices": app.state.ctl.overview(viewing), "scheduleProtocol": 2}
 
     @app.get("/api/schedules")
     async def schedules():
@@ -187,6 +194,15 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
                 raise HTTPException(422, "invalidInput")
             return {"outcome": await app.state.ctl.command(identity, body.field, body.value, budget_ms=body.scheduleBudgetMs)}
         return {"outcome": await app.state.ctl.command(identity, body.field, body.value)}
+
+    @app.post("/api/devices/{identity}/scheduled-command")
+    async def scheduled_command(identity: str, body: ScheduledCommand):
+        if not body.power:
+            raise HTTPException(422, "invalidInput")
+        actions = [("power", True), ("mode", body.settings.mode)]
+        if body.settings.field is not None:
+            actions.append((body.settings.field, body.settings.value))
+        return {"outcome": await app.state.ctl.execute_commands(identity, actions, budget_ms=body.budgetMs)}
 
     @app.get("/api/devices/{identity}/history")
     async def history(identity):

@@ -124,6 +124,26 @@ class LocalApiTests(unittest.TestCase):
     def command(self, identity, field, value):
         return self.client.post(f"/api/devices/{identity}/command", headers=HEADERS, json={"field": field, "value": value})
 
+    def test_scheduled_settings_use_one_ordered_device_operation(self):
+        self.client.get("/")
+        identity = self.enroll().json()["id"]
+        self.transport.states["192.168.1.20"]["power"] = False
+        url = f"/api/devices/{identity}/scheduled-command"
+        body = {"power": True, "settings": {"mode": 2, "field": "favoriteLevel", "value": 7}, "budgetMs": 12000}
+        result = self.client.post(url, headers=HEADERS, json=body)
+        self.assertEqual(result.json()["outcome"]["state"], "verified")
+        self.assertEqual(self.transport.writes, [(identity, "power", True), (identity, "mode", 2), (identity, "favoriteLevel", 7)])
+        self.assertEqual(self.client.post(url, headers=HEADERS, json=body).json()["outcome"]["state"], "verified")
+        self.assertEqual(len(self.transport.writes), 3)
+        invalid = {**body, "settings": {"mode": 1, "field": "favoriteLevel", "value": 8}}
+        self.assertEqual(self.client.post(url, headers=HEADERS, json=invalid).status_code, 422)
+        self.transport.apply = False
+        body["settings"] = {"mode": 3, "field": "fanLevel", "value": 3}
+        result = self.client.post(url, headers=HEADERS, json=body)
+        self.assertEqual(result.json()["outcome"]["state"], "partial")
+        self.assertEqual(self.transport.writes[-1], (identity, "mode", 3))
+        self.assertEqual(len(self.transport.writes), 4)
+
     def test_onboarding_requires_authenticated_transport_and_keeps_two_devices_separate(self):
         self.assertEqual(self.enroll().status_code, 401)
         self.client.get("/")

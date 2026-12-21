@@ -1042,6 +1042,10 @@ test('The built Cloud shell discards stale frame messages and opens only the cur
     .map(line => line.trim().match(/^([^:]+): (.*)$/).slice(1)));
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(6500);
+  const sandboxWarnings = [];
+  page.on('console', message => {
+    if (message.text().includes('can escape its sandboxing')) sandboxWarnings.push(message.text());
+  });
   let loads = 0;
   await page.route(cloudOrigin + '/**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -1067,6 +1071,7 @@ test('The built Cloud shell discards stale frame messages and opens only the cur
   const connect = page.locator('#connect');
   await page.getByRole('button', { name: 'התחברות לבית' }).waitFor();
   assert.equal(await iframe.getAttribute('src'), null);
+  assert.equal(await page.locator('iframe').count(), 0, 'No inherited about:blank gateway browsing context');
   assert.equal(loads, 0);
   await connect.click();
   await page.waitForFunction(origin => [...document.querySelectorAll('iframe')].some(frame => frame.src === origin + '/'), gatewayOrigin);
@@ -1097,6 +1102,7 @@ test('The built Cloud shell discards stale frame messages and opens only the cur
   assert.equal(await page.locator('#path-menu').isHidden(), true);
   assert.match(await iframe.getAttribute('allow'), /microphone https:\/\/home-lan\.example\.test:38739/);
   assert.doesNotMatch(await iframe.getAttribute('sandbox'), /allow-top-navigation/);
+  assert.deepEqual(sandboxWarnings, [], 'Do not instantiate a same-origin sandbox with script and origin privileges');
   assert.equal(await page.locator('input').count(), 0);
 });
 

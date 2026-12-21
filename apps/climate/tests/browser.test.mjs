@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { updateCommandWarning } from '../frontend/command-feedback.ts';
 
 test('Manual command warnings resolve independently of other devices', () => {
@@ -21,6 +22,42 @@ test('Manual command warnings resolve independently of other devices', () => {
 });
 
 const web = fileURLToPath(new URL('../dist/web/', import.meta.url));
+
+test('Mounted climate schedule creation is available to a controller and hidden for a viewer', { timeout: 30000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const device = {id:'000000000001',name:'מזגן בדיקה',area:'בית',favorite:false,online:true,ip:'192.168.1.2',version:1,
+    firmware:'fixture',last_seen:1700000000,capabilities:['power','mode','temperature'],state:{power:0,mode:1,temperature:23}};
+  const overview = {devices:[device],schedules:[],groups:[],history:[],discovery:null,health:null,
+    display:{theme:'light',layout:'cards',size:'normal',sort:'manual',order:[],network:null}};
+  const writes=[];
+  for (const role of ['control','view']) {
+    const page=await browser.newPage();
+    try {
+      await page.route('http://climate.test/apps/climate/**', async route=>{
+        const path=new URL(route.request().url()).pathname.replace('/apps/climate','');
+        if(path==='/api/overview')return route.fulfill({json:overview});
+        if(path==='/api/schedules'&&route.request().method()==='POST'){writes.push(route.request().postDataJSON());return route.fulfill({json:{ok:true}});}
+        if(path.startsWith('/api/'))return route.fulfill({json:{}});
+        if(path==='/')return route.fulfill({contentType:'text/html',body:(await readFile(join(web,'index.html'),'utf8')).replace('</head>',`<meta name="homehub-gateway-role" content="${role}"></head>`)});
+        return route.fulfill({path:join(web,path)});
+      });
+      await page.routeWebSocket('**/api/events',socket=>socket.send(JSON.stringify(overview)));
+      await page.goto('http://climate.test/apps/climate/#schedules');
+      await page.getByText('מרכז התזמונים').waitFor();
+      const create=page.getByRole('button',{name:'תזמון חדש'});
+      if(role==='view'){assert.equal(await create.count(),0);continue;}
+      await create.click();
+      await page.getByLabel('שם התזמון').fill('בדיקה');
+      await page.getByRole('checkbox',{name:device.name}).check();
+      await page.getByRole('button',{name:'שמירת תזמון'}).click();
+      await page.getByText('התזמון נשמר').waitFor();
+    } finally {await page.close();}
+  }
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].devices,[device.id]);
+});
 
 test('Climate cards show live operating states and step the reported setpoint', { timeout: 60_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);

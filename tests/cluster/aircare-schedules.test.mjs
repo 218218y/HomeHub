@@ -51,3 +51,26 @@ test('AirCare schedule occurrences use one cloud admission and never replay a lo
   await syncAircareSchedules(dirs[2],api,local());
   assert.equal(admitted.size,2);
 });
+
+test('only a compatible local executor consumes an extended schedule, using the exact admitted settings', async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'hh-aircare-settings-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const id=randomUUID(),home=randomUUID(),origin='https://project.supabase.co';
+  const settings={mode:2,field:'favoriteLevel',value:7};
+  const value={device:'12345678',model:'zhimi.airp.mb5',name:'Morning',days:127,minute:480,power:true,enabled:true,settings};
+  let claims=0, executed=0;
+  const outcomes=[];
+  const api={origin,home,async aircareSchedules(){return {serverNow:Date.parse('2026-12-20T06:00:01Z'),items:{[id]:{value,revision:1}}};},
+    async claimAircareSchedule(){claims++;return {permit:randomUUID(),device:value.device,power:true,settings,remainingMs:11000};},
+    async finishAircareSchedule(_,outcome){outcomes.push(outcome);}};
+  const local={async devices(){return {scheduleProtocol:1,devices:[{id:value.device,model:value.model,availability:'online',controls:['power','mode']}]};},
+    async power(){assert.fail('Extended plans cannot dispatch only power');},
+    async scheduled(device,configuration){assert.equal(device,value.device);assert.deepEqual(configuration,settings);executed++;return {outcome:{state:'partial'}};}};
+  await syncAircareSchedules(directory,api,local);
+  assert.equal(claims,0);
+  const projection=JSON.parse(await readFile(join(directory,'aircare-schedule-cloud.json'),'utf8'));
+  assert.deepEqual(projection.items,{});
+  const devices=await local.devices();devices.scheduleProtocol=2;
+  await syncAircareSchedules(directory,api,{...local,devices:async()=>devices});
+  assert.equal(claims,1);assert.equal(executed,1);assert.deepEqual(outcomes,['partial']);
+});

@@ -2,9 +2,15 @@ import { readJson } from './bounded-json.js';
 import { checked, decodePowerState } from './camera-http.js';
 
 const labels = {
-  surveillance: 'ניטור ביתי (Home Surveillance)',
-  motionTracking: 'מעקב אחר תנועה',
-  humanTracking: 'מעקב אחר אנשים',
+  surveillance: ['ניטור ביתי (Home Surveillance)', 'זיהוי אירועים במצלמה'],
+  motionTracking: ['מעקב אחר תנועה', 'מעקב אוטומטי אחר תנועה בתמונה'],
+  humanTracking: ['מעקב אחר אנשים', 'מעקב אוטומטי אחר אנשים'],
+  indicatorLight: ['נורית חיווי', 'נורית המצב הפיזית של המצלמה'],
+  timeWatermark: ['חותמת תאריך ושעה', 'הצגת השעה על התמונה'],
+  wideDynamicRange: ['טווח דינמי רחב', 'שיפור התמונה בתאורה עם ניגודיות גבוהה'],
+  lowLightColor: ['תמונה צבעונית בתאורה חלשה', 'מצב צבע בתנאי תאורה חלשה'],
+  distortionCorrection: ['תיקון עיוות תמונה', 'תיקון עיוותי העדשה'],
+  aiFrame: ['מסגרת זיהוי', 'הצגת מסגרת סביב עצמים שזוהו'],
 };
 
 export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
@@ -34,21 +40,34 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     if (!valid(state)) return;
     status.textContent = settings.status === 'rejected' ? settings.reason.message : '';
     if (settings.status === 'fulfilled') {
-      for (const [key, label] of Object.entries(labels)) {
+      for (const [key, [label, detail]] of Object.entries(labels)) {
         const value = settings.value?.values?.[key];
         if (typeof value !== 'boolean') continue;
         const row = document.createElement('label');
+        row.className = 'setting-switch';
+        const copy = document.createElement('span');
+        copy.className = 'setting-switch-copy';
+        const title = document.createElement('strong');
+        title.textContent = label;
+        const description = document.createElement('small');
+        description.id = `camera-setting-${key}-detail`;
         const input = document.createElement('input');
         input.type = 'checkbox';
+        input.setAttribute('role', 'switch');
+        input.setAttribute('aria-label', label);
+        input.setAttribute('aria-describedby', description.id);
         input.name = key;
         input.checked = value;
         const writable = settings.value.writable?.includes(key) === true;
         input.disabled = !writable;
+        description.textContent = writable ? detail : `${detail} · לקריאה בלבד`;
+        row.dataset.readonly = String(!writable);
         if (writable) input.addEventListener('change', () => void change(state, key, input, value));
-        row.append(input, writable ? label : `${label} · לקריאה בלבד`);
+        copy.append(title, description);
+        row.append(copy, input);
         fields.append(row);
       }
-      if (!fields.childElementCount) status.textContent = 'לא התקבלו הגדרות ניטור או מעקב שניתן לאמת במצלמה זו.';
+      if (!fields.childElementCount) status.textContent = 'לא התקבלו הגדרות שניתן לאמת במצלמה זו.';
     }
     power.hidden = false;
     power.textContent = powerState.status === 'fulfilled'

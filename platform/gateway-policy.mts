@@ -48,14 +48,16 @@ const policy = {
     page: '/', cookie: 'tadiran_climate_session', socket: '/api/events', headers: ['x-climate-client'],
     read: [route('/|/climate-icon\\.png|/climate\\.webmanifest|' + file),
       route('/api/(?:overview|health|devices(?:/' + segment + '(?:/capabilities)?)?|schedules(?:/history)?|groups)')],
-    control: [route('/api/devices/' + segment + '/state', 'PATCH'), route('/api/(?:power|groups/' + segment + '/execute)', 'POST')],
+    control: [route('/api/devices/' + segment + '/state', 'PATCH'), route('/api/(?:power|groups/' + segment + '/execute)', 'POST'),
+      route('/api/(?:schedules|schedule-batch|schedules/' + segment + '/skip)', 'POST'), route('/api/schedules/' + segment, 'PATCH DELETE')],
   },
   lighting: {
     page: '/', cookie: 'yeelight_diagnostics', socket: '/api/events', headers: ['x-lighting-client'],
     read: [route('/|/app\\.(?:css|js)|/lamp\\.svg|/lighting\\.webmanifest|' + file),
       route('/api/lighting/(?:overview|devices(?:/' + segment + '(?:/capabilities|/timer)?)?|profiles|schedules)')],
     control: [route('/api/lighting/devices/' + segment + '/(?:state|main|ambient)', 'PATCH'),
-      route('/api/lighting/(?:devices/' + segment + '/timer|profiles/' + segment + '/apply)', 'POST')],
+      route('/api/lighting/(?:devices/' + segment + '/timer|profiles/' + segment + '/apply|schedules|schedules/' + segment + '/skip)', 'POST'),
+      route('/api/lighting/schedules/' + segment, 'PATCH DELETE')],
   },
   switcher: {
     page: '/', headers: ['x-switcher-client'],

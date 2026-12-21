@@ -3,26 +3,40 @@ import { optional, write } from '../paths.mjs';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
 
 type Api = Pick<ControlPlane, 'origin'|'home'|'aircareSchedules'|'changeAircareSchedule'|'claimAircareSchedule'|'finishAircareSchedule'>;
-type Schedule = {device:string; model:string; name:string; minute:number; days:number; power:boolean; enabled:boolean};
+type Settings = {mode:number; field?:string; value?:number};
+type Schedule = {device:string; model:string; name:string; minute:number; days:number; power:boolean; enabled:boolean; settings?:Settings};
 type Row = {value:Schedule|null; revision:number; last:{at:number; outcome:string}|null};
 type Receipt = {editId:string;conflict:boolean};
 const models = new Set(['zhimi.airp.mb5','zhimi.airp.mb5a']);
 const number = (value:unknown, min:number, max:number): value is number =>
   typeof value==='number' && Number.isSafeInteger(value) && value>=min && value<=max;
 
+function settings(input: unknown): Settings | undefined {
+  if (input === undefined) return undefined;
+  const raw = jsonObject(input);
+  const {mode, field, value} = raw;
+  if (!number(mode,0,3) || Object.keys(raw).some(key => !['mode','field','value'].includes(key))) throw new Error('Invalid AirCare mode');
+  if (field === undefined && value === undefined) return {mode};
+  if (typeof field !== 'string' || !(mode === 2 && ((field === 'favoriteLevel' && number(value,0,11)) || (field === 'favoriteSpeed' && number(value,200,2300))) ||
+      mode === 3 && ['fanLevel','manualLevel'].includes(field) && number(value,1,3))) throw new Error('Invalid AirCare intensity');
+  return {mode,field,value: value as number};
+}
+
 function schedule(input:unknown):Schedule|null {
   if (input===null) return null;
-  const {device,model,name,minute,days,power,enabled} = jsonObject(input);
+  const {device,model,name,minute,days,power,enabled,settings: configured} = jsonObject(input);
   if (typeof device!=='string' || !/^[a-f0-9]{8}$/.test(device) || typeof model!=='string' || !models.has(model) ||
       typeof name!=='string' || !name.trim() || [...name].length>64 || /[\x00-\x1f\x7f]/u.test(name) ||
       !number(minute,0,1439) || !number(days,1,127) || typeof power!=='boolean' || typeof enabled!=='boolean') throw new Error('Invalid AirCare schedule');
-  return {device,model,name,minute,days,power,enabled};
+  const operating = settings(configured);
+  if (operating && !power) throw new Error('Invalid AirCare power-off settings');
+  return {device,model,name,minute,days,power,enabled,...(operating && {settings:operating})};
 }
 function row(input:unknown):Row {
   const entry=jsonObject(input);
   if (!number(entry.revision,1,0x7fffffff)) throw new Error('Invalid AirCare schedule revision');
   const last=entry.last==null ? null : jsonObject(entry.last);
-  if (last && (typeof last.at!=='number' || !Number.isFinite(last.at) || typeof last.outcome!=='string' || !['verified','rejected','unknown'].includes(last.outcome))) throw new Error('Invalid AirCare receipt');
+  if (last && (typeof last.at!=='number' || !Number.isFinite(last.at) || typeof last.outcome!=='string' || !['verified','rejected','unknown','partial'].includes(last.outcome))) throw new Error('Invalid AirCare receipt');
   return {value:schedule(entry.value),revision:entry.revision,last:last as Row['last']};
 }
 const israel = new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Jerusalem',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
@@ -33,7 +47,8 @@ function due(value:Schedule, serverNow:number) {
     value.minute===Number(time.hour)*60+Number(time.minute) && Number(time.second)<12;
 }
 
-type Local = {devices():Promise<unknown>; power(device:string, value:boolean, budgetMs:number):Promise<unknown>};
+type Local = {devices():Promise<unknown>; power(device:string, value:boolean, budgetMs:number):Promise<unknown>;
+  scheduled?(device:string, settings:Settings, budgetMs:number):Promise<unknown>};
 export function aircareScheduleEndpoint(port:number):Local {
   const origin='http://127.0.0.1:'+port;
   let cookie='';
@@ -51,12 +66,14 @@ export function aircareScheduleEndpoint(port:number):Local {
     if (!response.ok) {await response.body?.cancel(); throw new Error('AirCare request failed');}
     return response.json();
   }
-  return {devices:()=>request('/api/devices'),power:(id,value,budgetMs)=>request('/api/devices/'+id+'/command',{field:'power',value,scheduleBudgetMs:budgetMs})};
+  return {devices:()=>request('/api/devices'),power:(id,value,budgetMs)=>request('/api/devices/'+id+'/command',{field:'power',value,scheduleBudgetMs:budgetMs}),
+    scheduled:(id,settings,budgetMs)=>request('/api/devices/'+id+'/scheduled-command',{power:true,settings,budgetMs})};
 }
 
 export async function syncAircareSchedules(directory:string,api:Api,local:Local) {
   const file=join(directory,'aircare-schedule-cloud.json');
   const scope=JSON.stringify([api.origin,api.home]);
+  const richScope=scope+'|aircare-settings-v2';
   const old=jsonObject(await optional(file,{}));
   const processed:Record<string,Receipt>={};
   const acknowledged=old.scope===scope?jsonObject(old.processed):{};
@@ -69,14 +86,20 @@ export async function syncAircareSchedules(directory:string,api:Api,local:Local)
     items[id]=row(input);
   }
   const edits=jsonObject(await optional(join(directory,'aircare-schedule-edits.json'),{}));
+  const extended = Object.values(items).some(item => item.value?.settings) ||
+    Object.values(edits).some(input => jsonObject(input).editScope === richScope ||
+      (jsonObject(input).value && jsonObject(jsonObject(input).value).settings !== undefined));
+  const localView = extended ? jsonObject(await local.devices()) : undefined;
+  const compatible = !extended || localView?.scheduleProtocol === 2;
   let writes=0;
   for (const [id,input] of Object.entries(edits)) {
     const edit=jsonObject(input);
     if (!isUuid(id) || !isUuid(edit.editId) || !number(edit.baseRevision,0,0x7fffffff) ||
         (edit.priorEdit!==null && !isUuid(edit.priorEdit))) throw new Error('Invalid AirCare schedule edit');
+    if (!compatible && (edit.editScope === richScope || items[id]?.value?.settings || (edit.value && jsonObject(edit.value).settings))) continue;
     const receipt=acknowledged[id] as Receipt|undefined;
     if (receipt?.editId===edit.editId && typeof receipt.conflict==='boolean') {processed[id]=receipt;continue;}
-    if (edit.editScope!==scope || writes>=8 || performance.now()-receivedAt>=6000) continue;
+    if (![scope,richScope].includes(String(edit.editScope)) || writes>=8 || performance.now()-receivedAt>=6000) continue;
     writes++;
     const result=jsonObject(await api.changeAircareSchedule(id,schedule(edit.value),edit.baseRevision,edit.editId,edit.priorEdit));
     if (typeof result.conflict!=='boolean') throw new Error('Invalid AirCare schedule result');
@@ -86,28 +109,35 @@ export async function syncAircareSchedules(directory:string,api:Api,local:Local)
     }
     processed[id]={editId:edit.editId,conflict:result.conflict};
   }
-  await write(file,{scope,items,processed,readAt:Date.now()});
+  const projected = compatible ? items : Object.fromEntries(Object.entries(items).filter(([, item]) => !item.value?.settings));
+  await write(file,{scope,items:projected,processed,readAt:Date.now(),scheduleProtocol:2});
   const candidates=Object.entries(items).filter(([,item])=>item.value && due(item.value,snapshot.serverNow as number + performance.now()-receivedAt));
   if (!candidates.length) return;
-  const available=jsonObject(await local.devices()).devices;
+  const localState=localView ?? jsonObject(await local.devices());
+  const available=localState.devices;
   if (!Array.isArray(available)) return;
   await Promise.allSettled(candidates.map(async ([id,item])=>{
     const target=item.value!;
+    if (target.settings && (localState.scheduleProtocol !== 2 || !local.scheduled)) return;
     if (!available.some(device=>device?.id===target.device && device.model===target.model &&
-        device.availability==='online' && Array.isArray(device.controls) && device.controls.includes('power'))) return;
+        device.availability==='online' && Array.isArray(device.controls) && device.controls.includes('power') &&
+        (!target.settings || device.controls.includes('mode')))) return;
     const started=performance.now();
     const raw=await api.claimAircareSchedule(id,item.revision,target.device,target.model);
     if (raw===null) return;
     const permit=jsonObject(raw);
     if (!isUuid(permit.permit) || permit.device!==target.device || permit.power!==target.power ||
+        JSON.stringify(settings(permit.settings)) !== JSON.stringify(target.settings) ||
         !number(permit.remainingMs,1,12000)) throw new Error('Invalid AirCare occurrence permit');
     let outcome='unknown';
     const remaining=Math.floor(permit.remainingMs-(performance.now()-started));
     if (remaining>0) {
       try {
-        const result=jsonObject(jsonObject(await local.power(target.device,target.power,remaining)).outcome);
+        const response = target.settings ? await local.scheduled!(target.device,target.settings,remaining) : await local.power(target.device,target.power,remaining);
+        const result=jsonObject(jsonObject(response).outcome);
         if (result.state==='verified') outcome='verified';
         else if (result.state==='rejected') outcome='rejected';
+        else if (result.state==='partial') outcome='partial';
       } catch { /* A committed occurrence is never sent twice. */ }
     }
     await api.finishAircareSchedule(permit.permit,outcome);

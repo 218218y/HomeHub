@@ -38,7 +38,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const shared = new Map();
   const power = createCameraPower({ journal: cameraPowerState(dataDirectory), runTool });
   const settingWrites = new Set();
-  const cameraSettingNames = new Set(['surveillance', 'motionTracking', 'humanTracking']);
+  const cameraSettingNames = new Set(['surveillance', 'motionTracking', 'humanTracking', 'indicatorLight', 'timeWatermark', 'wideDynamicRange', 'lowLightColor', 'distortionCorrection', 'aiFrame']);
   async function changeSetting(target, work) {
     if (settingWrites.has(target.group)) throw new DeviceError('cameraBusy', 409);
     settingWrites.add(target.group);

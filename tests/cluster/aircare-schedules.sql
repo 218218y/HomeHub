@@ -16,6 +16,8 @@ declare
     result jsonb;
     occurrence timestamptz := (timestamp '2026-12-20 00:00:00' + make_interval(mins=>next_minute,secs=>1)) at time zone 'Asia/Jerusalem';
     permit uuid;
+    extended_id uuid := gen_random_uuid();
+    rich jsonb := v || '{"settings":{"mode":2,"field":"favoriteLevel","value":7}}'::jsonb;
 begin
     insert into homehub_private.homes(id) values(h),(other_home);
     insert into auth.users(id) values(actor_a),(actor_b);
@@ -47,6 +49,25 @@ begin
     perform test.check(public.homehub_aircare_schedule_mutate(h,1,gen_random_uuid(),v,0,gen_random_uuid(),null)->>'conflict'='true','overlapping device time is rejected');
     perform test.check(public.homehub_aircare_schedule_mutate(h,1,schedule,null,0,gen_random_uuid(),mutation)->>'conflict'='true','stale deletion denied');
     perform test.check(public.homehub_aircare_schedule_mutate(h,1,schedule,null,1,gen_random_uuid(),null)->'row'->'value'='null'::jsonb,'deletion leaves tombstone');
+    result := public.homehub_aircare_schedule_mutate_v2(h,1,extended_id,rich,0,gen_random_uuid(),null);
+    perform test.check(result->>'conflict'='false','extended definition accepted');
+    perform test.check(public.homehub_aircare_schedule_read_v2(h,1)->'items'->extended_id::text->'value'=rich,'other node sees exact mode and intensity');
+    perform test.check(not (public.homehub_aircare_schedule_read(h,1)->'items' ? extended_id::text),'old clients cannot project a richer plan as power only');
+    perform test.check(public.homehub_aircare_schedule_mutate(h,1,extended_id,v,1,gen_random_uuid(),null)->>'conflict'='true','old client cannot overwrite richer settings');
+    perform test.check(public.homehub_aircare_schedule_mutate(h,1,extended_id,null,1,gen_random_uuid(),null)->>'conflict'='true','old client cannot delete richer settings');
+    reset role;
+    perform test.check(not homehub_private.valid_aircare_schedule(rich || '{"power":false}'::jsonb),'off cannot set a mode');
+    perform test.check(not homehub_private.valid_aircare_schedule(rich || '{"settings":{"mode":1,"field":"favoriteLevel","value":7}}'::jsonb),'sleep cannot set favorite intensity');
+    update homehub_private.aircare_schedule set updated_at=occurrence where home_id=h and id=extended_id;
+    perform test.check(homehub_private.aircare_claim_at(h,actor_a,extended_id,1,'12345678','zhimi.airp.mb5',occurrence+interval '1 day') is null,'old executor cannot consume extended occurrence');
+    result := homehub_private.aircare_claim_at_v2(h,actor_b,extended_id,1,'12345678','zhimi.airp.mb5',occurrence+interval '1 day');
+    perform test.check(result->'settings'=rich->'settings','extended permit binds the exact configuration');
+    permit := (result->>'permit')::uuid;
+    perform test.check(permit is not null and homehub_private.aircare_claim_at_v2(h,actor_a,extended_id,1,'12345678','zhimi.airp.mb5',occurrence+interval '1 day') is null,'extended occurrence is not replayed');
+    set local role authenticated;
+    perform test.actor(actor_b::text);
+    perform public.homehub_aircare_schedule_finish(h,1,permit,'partial');
+    perform test.check(public.homehub_aircare_schedule_read_v2(h,1)->'items'->extended_id::text->'last'->>'outcome'='partial','partial operation is visible to other nodes');
     begin
         perform public.homehub_aircare_schedule_read(other_home,1);
         raise exception 'cross-home access accepted';
@@ -63,6 +84,7 @@ begin
     perform test.check(not has_table_privilege('authenticated','homehub_private.aircare_occurrence','insert'),'direct claims denied');
     perform test.check(not has_function_privilege('anon','public.homehub_aircare_schedule_read(uuid,integer)','execute'),'anonymous reads denied');
     perform test.check(not has_function_privilege('authenticated','homehub_private.aircare_claim_at(uuid,uuid,uuid,integer,text,text,timestamptz)','execute'),'nodes cannot supply their own occurrence clock');
+    perform test.check(not has_function_privilege('anon','public.homehub_aircare_schedule_claim_v2(uuid,integer,uuid,integer,text,text)','execute'),'anonymous extended claims denied');
 end;
 $$;
 rollback;

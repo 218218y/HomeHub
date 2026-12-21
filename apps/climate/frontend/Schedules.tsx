@@ -112,7 +112,7 @@ export function Schedules({ rows, history, devices, selected, select, edit, muta
   return <section className="interior">
     <div className="section-heading"><div><h1 data-page-entry>מרכז התזמונים</h1><p>{byDevice.filter(s => s.enabled && s.next).length} פעילים · {byDevice.filter(s => !s.enabled).length} מושהים</p></div>
       {!readOnly && <button className="primary" onClick={() => edit({})} disabled={!devices.length}><Plus size={18} />תזמון חדש</button>}</div>
-    {readOnly && <p className="muted">עריכת תזמונים זמינה בממשק המקומי ב־Windows.</p>}
+    {readOnly && <p className="muted">עריכת תזמונים דורשת חשבון עם הרשאת שליטה.</p>}
     <div className="notice"><CalendarClock size={21} /><div><strong>תזמוני HomeHub</strong><p>בבית מחובר לסנכרון, תזמונים מסונכרנים בין המחשבים המאושרים. נדרש מחשב מחובר וזמין בזמן הביצוע. בדקו באפליקציית EWPE לפני הוספת תזמון חופף.</p></div></div>
     {failed.length > 0 && <a className="notice alert-notice" href="#schedule-history" onClick={e => {
       e.preventDefault(); document.getElementById('schedule-history')?.scrollIntoView({ block: 'start' });

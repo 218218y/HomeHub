@@ -8,7 +8,7 @@ const shell = $('#homehub-shell');
 const connect = $('#connect');
 const header = $('#connection-header');
 let frame = $('#gateway');
-const emptyFrame = frame.cloneNode();
+const emptyFrame = $('#gateway-template').content.firstElementChild;
 const direct = $('#direct');
 const welcome = $('#welcome');
 const status = $('#status');
@@ -181,9 +181,15 @@ async function probe(path, timeout, signal) {
 }
 
 function setFrame(origin) {
-  const next = emptyFrame.cloneNode();
+  const next = origin ? emptyFrame.cloneNode() : document.createElement('div');
   if (origin) {
+    // The sandbox preserves the gateway's cross-origin identity and cookies.
+    // Never insert an initial about:blank iframe belonging to this origin.
+    next.src = origin + '/';
     next.setAttribute('allow', ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network'].map(feature => feature + ' ' + origin).join('; '));
+  } else {
+    next.id = 'gateway';
+    next.hidden = true;
   }
   // A navigation in the same iframe retains its WindowProxy. A fresh
   // browsing context makes messages queued by an earlier attempt obsolete.
@@ -369,7 +375,6 @@ function open(current, path, rest) {
   current.path = path;
   current.frame = setFrame(origin);
   say('פותח את ' + named[path] + '…');
-  current.frame.src = origin + '/';
   current.timer = setTimeout(() => {
     if (current.ready || attempt !== current) return;
     current.results[path] = 'notReady';

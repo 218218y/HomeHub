@@ -42,3 +42,19 @@ class SharedSchedulesTest(unittest.TestCase):
             project({identity: {"value": None, "revision": 2}},
                     {identity: {"editId": removed["editId"], "conflict": False}})
             self.assertEqual(library.overview()["schedules"], [])
+
+    def test_extended_edit_requires_compatible_platform_and_is_fenced_from_legacy_workers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            library = ScheduleLibrary(directory, Devices())
+            value = {"device": "12345678", "model": "zhimi.airp.mb5", "name": "בוקר", "minute": 480,
+                     "days": 127, "power": True, "enabled": True, "settings": {"mode": 2, "field": "favoriteLevel", "value": 5}}
+            identity = uuid4()
+            edit = ScheduleEdit(id=identity, value=value, revision=0, editId=None)
+            library.cloud.write_text(json.dumps({"scope": "home", "items": {}, "processed": {}}))
+            with self.assertRaises(DeviceError):
+                library.change(edit)
+            library.cloud.write_text(json.dumps({"scope": "home", "items": {}, "processed": {}, "scheduleProtocol": 2}))
+            row = library.change(edit)["schedules"][0]
+            self.assertEqual(row["value"], value)
+            self.assertEqual(json.loads(library.edits.read_text())[str(identity)]["editScope"], "home|aircare-settings-v2")
