@@ -17,7 +17,7 @@ export function exclusiveLens(cameras, preferred, focused) {
     wanted.find(camera => camera.player) ?? wanted[0];
 }
 
-const nativeTransient = new Set(['connectionClosed', 'transport', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
+const nativeTransient = new Set(['connectionClosed', 'transport', 'addressConflict', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
   'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired', 'engineUnavailable',
   'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']);
 

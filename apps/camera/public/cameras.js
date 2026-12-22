@@ -624,6 +624,7 @@ const transportError = 'מנוע השידור לא קיבל תשובה מהמצ�
 const publicNetwork = 'Windows מסווג את רשת המצלמה כציבורית. ברשת ביתית מוכרת, שנה את פרופיל הרשת לפרטי.';
 const missingFirewallRule = 'חסר כלל חומת אש למנוע go2rtc של HomeHub. במחשב שמריץ את המנוע, הפעילו Manage.cmd camera-network ואשרו ב־Windows.';
 const nativeFailureMessages = {
+  addressConflict: 'מכשיר אחר ברשת משתמש בכתובת של המצלמה ומפריע לחיבור. קבעו בנתב כתובת קבועה ושונה לכל אחד מהם. המערכת תנסה להתחבר שוב.',
   deviceAuthentication: 'המצלמה דחתה את אימות החיבור הישיר. בדקו את חשבון Xiaomi וכתובת המצלמה.',
   deviceAuthResponse: 'התקבלה תשובת אימות לא תקינה מהמצלמה. אפשר לנסות להתחבר שוב.',
   livePeerClosed: 'המצלמה הודיעה על סיום החיבור. המערכת תנסה להתחבר שוב.',

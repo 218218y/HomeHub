@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { conflictLines } from './address-conflicts.mjs';
 import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './device-protocol.mts';
 
 export const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
@@ -96,7 +97,9 @@ export async function startTool(target, operation, extra, abort) {
     let error;
     worker.on('error', err => { error = err; });
     worker.stdin.on('error', () => {});
+    const readConflicts = conflictLines();
     worker.stderr.on('data', bytes => {
+      readConflicts(bytes);
       if (problem.length < 2048) problem += bytes.toString();
     });
     worker.on('close', code => {

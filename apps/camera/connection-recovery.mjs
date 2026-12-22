@@ -3,7 +3,7 @@
 // this policy; they still obtain fresh cloud credentials and acquire the lease.
 const delays = new Map([
   ['deviceAuthentication', 120000], ['deviceAuthResponse', 120000],
-  ['profileSignIn', 120000], ['profileUnavailable', 120000], ['transport', 30000],
+  ['profileSignIn', 120000], ['profileUnavailable', 120000], ['transport', 30000], ['addressConflict', 30000],
   ['livePeerClosed', 60000], ['liveReadTimeout', 60000], ['liveReadEOF', 60000], ['liveReadFailed', 60000],
 ]);
 

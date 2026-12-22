@@ -403,17 +403,22 @@ func main() {
 		}
 	}
 	var profile cameraProfile
+	var cameraMAC string
 	var found bool
 	if req.XiaomiRecord != "" && req.Managed && req.Operation != "dualLab" && req.Operation != "archiveLab" {
 		vault, err := loadXiaomiVault()
 		if err == nil {
 			profile, found = vault.lookup(req)
+			cameraMAC = vault.cameraMAC(req.DID, req.Model)
 			found = found && (req.Operation != "sharedLive" || vault.hasDualPeer(req, profile))
 		}
 	} else if req.XiaomiRecord == "" {
 		setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
 		if err == nil {
 			profile, found = configuredProfile(setup, req)
+			if vault, err := loadXiaomiVault(); err == nil {
+				cameraMAC = vault.cameraMAC(req.DID, req.Model)
+			}
 			found = found && ((req.Operation != "dualLab" && req.Operation != "sharedLive") || configuredDualPair(setup, req, profile))
 		}
 	}
@@ -490,6 +495,12 @@ func main() {
 		locateCamera(opening, cloudCall, account, req)
 		return
 	}
+	// Watch the camera's address from before the first packet until this process ends.
+	var guard *neighbourGuard
+	if req.Managed && slices.Contains([]string{"session", "sharedLive", "catalog", "step"}, req.Operation) {
+		guard = guardCamera(opening, signedIn, ip, cameraMAC)
+		defer guard.close()
+	}
 	keys, keptProof, err := signedIn.proof(opening, !reusable)
 	if err != nil {
 		stop(readIssue(err, "profileUnavailable"))
@@ -536,10 +547,11 @@ func main() {
 				}
 				cfg = fresh
 			}
+			cfg.Transport = guard.transport(cfg.Transport)
 			return miss.DialContext(opening, cfg)
 		})
 		if err != nil {
-			stop(openingIssue(opening, err, "cameraBusy"))
+			stop(guard.issue(openingIssue(opening, err, "cameraBusy")))
 		}
 		err = client.Until(opening, func() error { return client.MotorStep(motor[req.Direction]) })
 		if err == nil {
@@ -623,12 +635,17 @@ func main() {
 		if !slices.Contains([]string{"session", "sharedLive", "catalog"}, req.Operation) {
 			return open(p)
 		}
+		p.Transport = guard.transport(p.Transport)
 		transport := p.Transport
 		return openWithFreshProof(opening, func(err error) bool {
 			var dial *cs2.DialError
 			var retry bool
 			transport, retry = retryMediaTransport(req.Model, req.Operation, req.Review, req.Talk, p.Transport,
 				needsFreshProof(err, keptProof), errors.As(err, &dial) || errors.Is(err, cs2.ErrPeerClosed))
+			if selected := guard.transport(transport); selected != transport && !errors.Is(err, miss.ErrAuthentication) {
+				// The second device showed up during this very attempt.
+				transport, retry = selected, true
+			}
 			return retry
 		}, func(refresh bool) (*stream.Session, error) {
 			cfg := p
@@ -652,7 +669,7 @@ func main() {
 		pool := stream.NewSharedPool()
 		initial, err := openStream(func(cfg stream.Config) (*stream.Session, error) { return pool.OpenContext(opening, req.DID, cfg) })
 		if err != nil {
-			stop(openingIssue(opening, err, "cameraUnavailable"))
+			stop(guard.issue(openingIssue(opening, err, "cameraUnavailable")))
 		}
 		cancelOpening()
 		serveSharedLive(lifetime, pool, req.DID, req.Lens, p, initial, commands, os.Stdout)
@@ -669,7 +686,7 @@ func main() {
 		session, err = openStream(func(cfg stream.Config) (*stream.Session, error) { return stream.OpenContext(opening, cfg) })
 	}
 	if err != nil {
-		stop(openingIssue(opening, err, "cameraUnavailable"))
+		stop(guard.issue(openingIssue(opening, err, "cameraUnavailable")))
 	}
 	if opening.Err() != nil {
 		session.Close()

@@ -10,7 +10,7 @@ test('every native process is gated by the current manifest and binary', async t
   const root = await mkdtemp(join(tmpdir(), 'homehub-device-manifest-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const directory of ['local', 'build']) await mkdir(join(root, directory));
-  for (const file of ['device-tool.mjs', 'device-protocol.mts']) await copyFile(new URL('../' + file, import.meta.url), join(root, file));
+  for (const file of ['device-tool.mjs', 'device-protocol.mts', 'address-conflicts.mjs']) await copyFile(new URL('../' + file, import.meta.url), join(root, file));
   const pin = { revision: 'a'.repeat(40), internalSha256: 'b'.repeat(64), go2rtc: '1.10.0' };
   await writeFile(join(root, 'build', 'bridge-source.json'), JSON.stringify(pin));
   const binary = join(root, 'local', 'camera-device.exe');

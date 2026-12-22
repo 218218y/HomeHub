@@ -106,6 +106,11 @@ test('opening recordings finds a camera that moved to another address, once and 
     assert.deepEqual(await calls(), ['session 192.168.1.77'], 'only an unanswered address is looked up');
   });
   await service(async open => {
+    await network({ answers: null, found: '192.168.1.90', failure: 'addressConflict' });
+    assert.deepEqual(await open(), { status: 502, error: 'addressConflict' }, 'a second device at the address is named');
+    assert.deepEqual(await calls(), ['session 192.168.1.77', 'session 192.168.1.77'], 'one more try without a search');
+  });
+  await service(async open => {
     await network({ answers: '192.168.1.77', full: 2 });
     assert.deepEqual(await open(), { status: 200, error: undefined }, 'a place that frees up in time is used');
     assert.deepEqual(await calls(), Array(3).fill('session 192.168.1.77'));
