@@ -68,27 +68,33 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
   const credits = [];
   buffer.postMessage = value => credits.push(value);
   const audio = { time: 0, encoded: [], closed: 0 };
-  const status = {};
+  const status = { toggleAttribute(name, on) { this.warning = on; } };
   const requests = [];
   const paths = [];
   const modules = [];
   const listening = [];
-  const microphone = { requests: 0, stopped: 0 };
-  const track = Object.assign(new EventTarget(), { stop: () => microphone.stopped++ });
+  const microphone = { requests: 0, stopped: 0, quiet: Boolean(options.quiet), error: options.captureError };
+  const track = Object.assign(new EventTarget(), { kind: 'audio', muted: options.quiet === 'muted', stop: () => microphone.stopped++ });
+  // Every opened stream delivers one audible block unless the test keeps it quiet.
+  const speak = (level = 0.1) => {
+    buffer.onmessage({ data: { samples: new Float32Array(1).fill(level), sequence: 0, startFrame: 0 } });
+    credits.pop();
+  };
   const globals = {
     window: Object.assign(new EventTarget(), { isSecureContext: true, AudioContext: {}, AudioWorkletNode: {}, AudioData: {}, AudioEncoder: {} }),
     document: Object.assign(new EventTarget(), { hidden: false, hasFocus: () => options.focused !== false }),
-    navigator: { mediaDevices: { getUserMedia() {
+    navigator: { permissions: { query: async () => ({ state: options.permission ?? 'granted' }) }, mediaDevices: Object.assign(new EventTarget(), { getUserMedia() {
       microphone.requests++;
+      if (microphone.error) return Promise.reject(microphone.error);
       return capture ? capture.then(() => ({ getTracks: () => [track] })) : Promise.resolve({ getTracks: () => [track] });
-    } } },
+    } }) },
     AudioContext: class {
       constructor({ sampleRate }) { this.sampleRate = sampleRate; }
       get currentTime() { return audio.time; }
       audioWorklet = { addModule: async path => { modules.push(path); } };
       async resume() {}
       async close() {}
-      createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      createMediaStreamSource() { return { connect() { if (!microphone.quiet) speak(); }, disconnect() {} }; }
     },
     AudioWorkletNode: class extends EventTarget { port = buffer; disconnect() { if (options.disconnectError) throw new Error('disposed'); } constructor() { super(); audio.node = this; } },
     AudioData: class { constructor(input) { Object.assign(this, input); } close() { audio.closed++; } },
@@ -117,7 +123,7 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
   const reconnects = [];
   const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player), () => true,
     options.coordinator, options.lab, options.mount, { prepare: options.prepare });
-  return { call, button, attributes, requests, listening, microphone, camera, reconnects, status, buffer, credits, audio, paths, modules };
+  return { call, button, attributes, requests, listening, microphone, camera, reconnects, status, buffer, credits, audio, paths, modules, track, speak };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -434,4 +440,166 @@ test('a fatal AudioWorklet processor error closes the microphone and requests sp
   assert.deepEqual(f.requests.map(item => item.action), ['start', 'stop']);
   assert.equal(f.microphone.stopped, 1);
   assert.equal(f.attributes.get('aria-label'), 'פתח דיבור דו־צדדי');
+});
+
+const actions = f => f.requests.map(item => item.action);
+const click = async f => { f.button.dispatchEvent(new Event('click')); await settle(); };
+// Time passes in the steps of the microphone check.
+async function pass(t, ms) {
+  for (let at = 0; at < ms; at += 250) { t.mock.timers.tick(250); await settle(); }
+}
+
+test('a muted microphone is named, never opens the speaker, and starts the call when it is switched on', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const f = fixture(t, null, undefined, { quiet: 'muted' });
+  await click(f);
+  f.speak(1e-5); // the end of the last sound is not a working microphone
+  await pass(t, 500);
+  assert.equal(f.status.textContent, 'המיקרופון במחשב מכובה. הדליקו אותו והשיחה תיפתח לבד');
+  assert.equal(f.status.warning, true);
+  assert.deepEqual(actions(f), []);
+  assert.equal(f.call.active(), true);
+  f.speak(); // Chrome delivers sound before it reports the track as unmuted
+  await settle();
+  assert.deepEqual(actions(f), ['start']);
+  assert.equal(f.status.textContent, 'השיחה פתוחה');
+  assert.equal(f.status.warning, false);
+  await click(f);
+  assert.deepEqual(actions(f), ['start', 'stop']);
+  assert.equal(f.microphone.stopped, 1);
+});
+
+test('muting during a call closes the speaker and its return opens a new lease', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const f = fixture(t);
+  await click(f);
+  f.speak();
+  f.track.muted = true;
+  await pass(t, 500);
+  assert.deepEqual(actions(f), ['start', 'stop']);
+  assert.match(f.status.textContent, /מכובה/);
+  assert.equal(f.microphone.stopped, 0);
+  f.track.muted = false;
+  f.speak();
+  await settle();
+  assert.deepEqual(actions(f), ['start', 'stop', 'start']);
+  assert.notEqual(f.requests[2].lease, f.requests[0].lease);
+  assert.ok(f.requests[2].generation > f.requests[0].generation);
+  assert.equal(f.status.textContent, 'השיחה פתוחה');
+  assert.equal(f.call.metrics().microphone.pauses, 1);
+  await click(f);
+});
+
+test('sound that returns while the speaker is closing waits for that receipt', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  let release;
+  const f = fixture(t, null, ({ action }) => action === 'stop' && !release
+    ? new Promise(resolve => { release = () => resolve(Response.json({ accepted: true })); }) : Response.json({ accepted: true }));
+  await click(f);
+  f.track.muted = true;
+  await pass(t, 500);
+  f.speak();
+  await settle();
+  assert.deepEqual(actions(f), ['start', 'stop']);
+  release();
+  await settle();
+  assert.deepEqual(actions(f), ['start', 'stop', 'start']);
+  await click(f);
+});
+
+test('ending the call while a muted speaker is closing confirms the same lease', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const coordinator = createTalkCoordinator();
+  let first = true;
+  const f = fixture(t, null, ({ action }) => {
+    if (action === 'stop' && first) { first = false; return new Promise(() => {}); }
+    return Response.json({ accepted: true });
+  }, { coordinator });
+  await click(f);
+  f.track.muted = true;
+  await pass(t, 500);
+  await click(f);
+  assert.deepEqual(actions(f), ['start', 'stop', 'stop']);
+  assert.equal(f.requests[2].lease, f.requests[0].lease);
+  assert.equal(coordinator.acquire({}), true);
+});
+
+test('a silent microphone without a mute report is opened again and recovers', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const f = fixture(t, null, undefined, { quiet: true });
+  await click(f);
+  await pass(t, 1250);
+  assert.equal(f.status.textContent, 'פותח מיקרופון…');
+  await pass(t, 250);
+  assert.match(f.status.textContent, /^לא נקלט קול מהמיקרופון/);
+  assert.equal(f.microphone.requests, 1);
+  f.microphone.quiet = false; // only a newly opened stream carries the sound
+  await pass(t, 5000);
+  assert.equal(f.microphone.requests, 2);
+  assert.equal(f.microphone.stopped, 1);
+  assert.deepEqual(actions(f), ['start']);
+  await click(f);
+});
+
+test('the microphone is not opened again when that could raise a permission prompt', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const f = fixture(t, null, undefined, { quiet: true, permission: 'prompt' });
+  await click(f);
+  await pass(t, 12000);
+  assert.equal(f.microphone.requests, 1);
+  await click(f);
+});
+
+test('ordinary pauses in speech keep the call open', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const f = fixture(t);
+  await click(f);
+  await pass(t, 5750);
+  assert.deepEqual(actions(f), ['start']);
+  await pass(t, 250);
+  assert.deepEqual(actions(f), ['start', 'stop']);
+  await click(f);
+});
+
+test('a missing microphone is found when it is connected', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const f = fixture(t, null, undefined, { captureError: new DOMException('Requested device not found', 'NotFoundError') });
+  await click(f);
+  assert.match(f.status.textContent, /^לא נמצא מיקרופון פעיל/);
+  assert.deepEqual(actions(f), []);
+  f.microphone.error = undefined;
+  navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+  await settle();
+  assert.deepEqual(actions(f), ['start']);
+  // Pulling it out waits again instead of ending the call.
+  f.microphone.quiet = true;
+  f.track.dispatchEvent(new Event('ended'));
+  await settle();
+  assert.deepEqual(actions(f), ['start', 'stop']);
+  assert.match(f.status.textContent, /^לא נמצא מיקרופון פעיל/);
+  await click(f);
+  assert.equal(f.status.hidden, true);
+});
+
+test('blocked microphones are explained and end the attempt', async t => {
+  for (const [text, expected] of [['Permission denied by system', /הגדרות הפרטיות של Windows/], ['Permission denied', /^דרושה הרשאת מיקרופון$/]]) {
+    const f = fixture(t, null, undefined, { captureError: new DOMException(text, 'NotAllowedError') });
+    await click(f);
+    assert.match(f.status.textContent, expected);
+    assert.equal(f.call.active(), false);
+    assert.deepEqual(f.listening, [true, false]);
+  }
+});
+
+test('a call does not wait forever for a microphone that stays off', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const coordinator = createTalkCoordinator();
+  const f = fixture(t, null, undefined, { quiet: 'muted', coordinator });
+  await click(f);
+  await pass(t, 121000);
+  assert.equal(f.call.active(), false);
+  assert.equal(f.status.textContent, 'השיחה נסגרה כי לא נקלט קול מהמיקרופון');
+  assert.equal(f.microphone.stopped, f.microphone.requests);
+  assert.deepEqual(actions(f), []);
+  assert.equal(coordinator.acquire({}), true);
 });

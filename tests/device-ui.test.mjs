@@ -15,7 +15,7 @@ import { assertRecoveredPlaybackControls, clickCameraControl, exerciseCameraPlay
 
 const run = promisify(execFile);
 
-test('Camera talk retries a lost stop reply without taking the microphone again', { timeout: 25000 }, async t => {
+test('Camera talk retries a lost stop reply without taking the microphone again', { timeout: 40000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const [talk, capture] = await Promise.all(['live-talk.js', 'talk-capture.js'].map(name => readFile(join('apps/camera/public', name))));
   const commands = [];
@@ -53,7 +53,8 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
         context.addEventListener('statechange', () => record('synthetic-source-state', { state: context.state }));
         const destination = context.createMediaStreamDestination();
         const source = context.createConstantSource();
-        source.offset.value = 0;
+        source.offset.value = 0.01;
+        window.setMicrophoneLevel = value => { source.offset.value = value; };
         source.connect(destination);
         source.start();
         const track = destination.stream.getAudioTracks()[0];
@@ -116,6 +117,16 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
     await open.click();
     await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.microphoneRequests), 2);
+    // A microphone that goes silent releases the speaker, and its sound opens a new lease.
+    const starts = () => commands.filter(item => item.action === 'start');
+    const silenced = starts().at(-1).lease;
+    await page.evaluate(() => window.setMicrophoneLevel(0));
+    await page.getByText(/^לא נקלט קול מהמיקרופון/).waitFor({ timeout: 12000 });
+    assert.equal(commands.at(-1).action, 'stop');
+    assert.equal(commands.at(-1).lease, silenced);
+    await page.evaluate(() => window.setMicrophoneLevel(0.01));
+    await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
+    assert.notEqual(starts().at(-1).lease, silenced);
     await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
     await open.waitFor();
   } catch (error) {

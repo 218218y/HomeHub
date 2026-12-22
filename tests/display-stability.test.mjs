@@ -831,7 +831,7 @@ test('Camera shortcut confirms power, releases the microphone, saves recording a
       const context = new AudioContext({ sampleRate: 48000 });
       const destination = context.createMediaStreamDestination();
       const source = context.createConstantSource();
-      source.offset.value = 0;
+      source.offset.value = 0.01;
       source.connect(destination);
       source.start();
       const track = destination.stream.getAudioTracks()[0];
