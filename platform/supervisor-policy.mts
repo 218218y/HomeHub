@@ -35,6 +35,8 @@ export const commandPolicies = {
   'cluster-dreame-run': { group: 'cluster', arity: [1, 2, 3, 4], shadow: 'deny' },
   'cluster-pair': { group: 'cluster', arity: [2] },
   'cluster-sign-out': { group: 'cluster', arity: [0] },
+  'cluster-pause': { group: 'cluster', arity: [0, 1] },
+  'cluster-resume': { group: 'cluster', arity: [0] },
   'cluster-lighting-pilot': { group: 'cluster', arity: [1, 3] },
   'cluster-observe': { group: 'cluster', arity: [3] },
   'cluster-power-preflight': { group: 'cluster', arity: [3] },

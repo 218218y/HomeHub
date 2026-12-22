@@ -77,6 +77,35 @@ test('a retained cluster enrollment fails closed when either installation loses 
   assert.deepEqual(JSON.parse(await fs.readFile(stateEnrollment, 'utf8')), guard);
 });
 
+test('a paused installation sends no cloud request, stays paused across a restart and resumes on demand', async t => {
+  const root = await testWorkspace(t, 'shadow-pause');
+  const installed = join(root, 'installed');
+  const state = join(root, 'state');
+  await Promise.all([fs.mkdir(installed), fs.mkdir(state)]);
+  const config = shadowConfiguration('http://127.0.0.1:54321', home, 'sb_publishable_fixture', 'Test Node');
+  await fs.writeFile(join(state, 'cluster-shadow.json'), JSON.stringify(config));
+  const requests = t.mock.method(globalThis, 'fetch', async () => { throw new Error('A paused installation must not call the cloud'); });
+  const agent = new ShadowAgent(state, installed);
+  await agent.load();
+  assert.equal(agent.status().paused, undefined);
+  await agent.pause();
+  assert.equal(agent.status().paused, true);
+  await agent.tick(Number.MAX_SAFE_INTEGER);
+  assert.equal(requests.mock.calls.length, 0);
+  assert.equal(agent.replicaApi(), null);
+  assert.equal(agent.dreameHistoryContext(), null);
+  const restarted = new ShadowAgent(state, installed);
+  await restarted.load();
+  assert.equal(restarted.status().paused, true);
+  await restarted.tick(Number.MAX_SAFE_INTEGER);
+  assert.equal(requests.mock.calls.length, 0);
+  await restarted.resume();
+  assert.equal(restarted.status().paused, undefined);
+  const again = new ShadowAgent(state, installed);
+  await again.load();
+  assert.equal(again.status().paused, undefined);
+});
+
 test('the Windows shadow agent persists only protected refresh state and resumes the approved node after restart', {
   skip: process.platform !== 'win32', timeout: 90000,
 }, async t => {

@@ -52,6 +52,7 @@ export class ShadowAgent {
   #snapshot: Snapshot | null = null;
   #revisions: ShadowRevisions | null = null;
   #closing = false;
+  #paused = false;
 
   constructor(stateDirectory: string, installDirectory: string) {
     this.#folder = join(stateDirectory, 'cluster');
@@ -66,11 +67,28 @@ export class ShadowAgent {
   status() {
     return { mode: this.shadow ? 'shadow' : this.#replicaOnly ? 'replica' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
       nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions,
+      ...(this.#paused && { paused: true }),
       ...(this.#connectionIssue && { connectionIssue: this.#connectionIssue, connectionPhase: this.#connectionPhase }), writeReady: false };
   }
 
+  get paused() { return this.#paused; }
+
+  /** Stops every cloud request from this computer. The sign-in, pairing and local engines stay untouched. */
+  async pause() {
+    await fs.mkdir(this.#folder, { recursive: true });
+    await write(join(this.#folder, 'paused.json'), { format: 1, at: new Date().toISOString() });
+    this.#paused = true;
+  }
+
+  async resume() {
+    await fs.rm(join(this.#folder, 'paused.json'), { force: true });
+    this.#paused = false;
+    this.#failures = 0;
+    this.#next = 0;
+  }
+
   #freshSnapshot() {
-    return this.#state === 'synced' && performance.now() - this.#lastContact <= 8000 ? this.#snapshot : null;
+    return !this.#paused && this.#state === 'synced' && performance.now() - this.#lastContact <= 8000 ? this.#snapshot : null;
   }
 
   configuration() {
@@ -136,7 +154,7 @@ export class ShadowAgent {
     const node = this.#identity?.nodeId;
     // The Dreame ledger verifies the approved node and device on each RPC.
     // A failed catalogue poll must not interrupt an available run ledger.
-    if (!this.#replicaOnly || !node || settings?.origin !== productionDreamePilotOrigin || !session ||
+    if (this.#paused || !this.#replicaOnly || !node || settings?.origin !== productionDreamePilotOrigin || !session ||
         !['synced', 'offline'].includes(this.#state) ||
         this.#closing || performance.now() >= session.expiresAt) return null;
     return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
@@ -154,6 +172,7 @@ export class ShadowAgent {
 
   async load() {
     try {
+      this.#paused = await optional(join(this.#folder, 'paused.json'), undefined) !== undefined;
       const data = await optional(this.#marker, undefined);
       const guards = await Promise.all(this.#enrollment.map(path => optional(path, undefined)));
       if (data === undefined && guards.every(guard => guard === undefined)) {
@@ -282,7 +301,7 @@ export class ShadowAgent {
 
   tick(now = performance.now()) {
     const settings = this.#settings;
-    if (!settings || this.#work || this.#closing || now < this.#next || this.#state === 'denied') return;
+    if (!settings || this.#paused || this.#work || this.#closing || now < this.#next || this.#state === 'denied') return;
     return this.#one(async () => {
       let phase: 'auth' | 'catalogue' = 'auth';
       try {

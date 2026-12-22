@@ -115,6 +115,21 @@ export function clusterCommands({ agent, dreame, dreamePilot, dreameHistory, his
         return agent.status();
       });
     },
+    'cluster-pause': async args => {
+      if (!agent.configured) throw rejected('Cluster enrollment is required.');
+      if (args.length === 1 && args[0] !== 'force') throw rejected('Use cluster-pause or cluster-pause force.');
+      const run = dreameHistory.status().run;
+      if (args[0] !== 'force' && run && run.state !== 'complete' && run.state !== 'cancelled') {
+        throw rejected('A Dreame run is still in progress. Finish or cancel it first, or use cluster-pause force.');
+      }
+      await agent.pause();
+      return agent.status();
+    },
+    'cluster-resume': async () => {
+      if (!agent.configured) throw rejected('Cluster enrollment is required.');
+      await agent.resume();
+      return agent.status();
+    },
     'cluster-lighting-pilot': args => {
       const [id, value] = args;
       if (!agent.shadow || !(id === 'disable' && args.length === 1 || id === 'enable' && args.length === 3 && isUuid(value))) {
