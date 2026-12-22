@@ -347,6 +347,7 @@ function UpdatePlatform {
         if ($before.platformBuildId -and $before.platformBuildId -ne $previous) {
             throw 'A Platform recovery is still in progress. Wait before retrying the update.'
         }
+        $before.apps = @(InstalledHomeHubComponents $before.apps)
         $owner = [Diagnostics.Process]::GetCurrentProcess()
         try { $ownerStart = $owner.StartTime.ToUniversalTime().Ticks } finally { $owner.Dispose() }
         WritePlatformRecord $PlatformTransaction (@{ format=1; previous=$previous; candidate=$next; started=[DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
@@ -383,14 +384,24 @@ function UpdatePlatform {
         return @{ buildId = $next; previous = $previous; restartPending = $restartPending }
     }
 }
+# A component whose files are missing cannot run under any Platform. It says nothing about the
+# candidate, so it is reported and left out instead of blocking every Platform update.
+function InstalledHomeHubComponents($Apps) {
+    foreach ($app in $Apps) {
+        # Status has an intent from the retained state, and a version only while its files are there.
+        if ($app.active -or !$app.desired) { $app; continue }
+        Write-Warning "The files of $($app.id) are missing. Run Install.cmd -Component $($app.id) to restore it."
+    }
+}
 function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagnostics.Process]$Trial, [switch]$Offline) {
     $deadline = [DateTime]::UtcNow.AddSeconds(80)
     $ready = 0
     do {
         if ($Trial.HasExited) { throw 'The candidate Platform stopped during verification.' }
         $status = try { InvokeHomeHub 'status' -Runtime $Runtime | ConvertFrom-Json } catch { $null }
-        if ($Offline -and ($status.apps | Where-Object trialVerification -eq 'failed')) {
-            throw 'A component failed isolated verification under the new Platform.'
+        $failed = @($status.apps | Where-Object { $_.trialVerification -eq 'failed' -and $Before.apps.id -contains $_.id })
+        if ($Offline -and $failed.Count) {
+            throw ('A component failed isolated verification under the new Platform: ' + ($failed.id -join ', '))
         }
         $pending = @($Before.apps | Where-Object { $_.desired } | Where-Object {
             $prior = $_

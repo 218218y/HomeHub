@@ -180,7 +180,11 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       }
       const record: ReleaseIdentity = await copyRelease(id, source);
       if (current?.active.buildId === record.buildId) return { unchanged: true, buildId: record.buildId };
-      const sourceManifest = current ? await metadata(codeDir(id, current.active.buildId)) : record;
+      // After an uninstall the state and data remain while the files of the active build are gone.
+      // The data's own marker then says which schema it has, so a newer package can take it over.
+      const sourceManifest = !current ? record : await exists(codeDir(id, current.active.buildId))
+        ? await metadata(codeDir(id, current.active.buildId))
+        : { dataSchema: await generationSchema(generation(id, current.active.generation)) };
       requireDataSchema(componentSpec(registry, id), record);
       const from = current && generation(id, current.active.generation);
       if (from) {

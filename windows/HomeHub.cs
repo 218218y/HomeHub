@@ -466,8 +466,10 @@ internal static class ComponentRegistry
             return apps.Select(app => {
                 var spec = (Dictionary<string, object>)app.Value;
                 object defaultInstall;
+                // An uninstall keeps the state of each component, so a reinstall brings back what was in use.
                 return new Component { Id = app.Key, Label = (string)spec["label"],
-                    DefaultInstall = !spec.TryGetValue("installDefault", out defaultInstall) || (bool)defaultInstall };
+                    DefaultInstall = !spec.TryGetValue("installDefault", out defaultInstall) || (bool)defaultInstall ||
+                        File.Exists(Path.Combine(Runtime.Data, "state", app.Key + ".json")) };
             }).ToArray();
         }
     }
