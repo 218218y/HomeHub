@@ -9,6 +9,8 @@ import { shadowSnapshot } from './shadow-snapshot.mts';
 import type { ShadowRevisions } from './shadow-snapshot.mts';
 import type { DreameScope } from './dreame-sync.mts';
 import { localAuthorityHost } from './project-transport.mts';
+import { RealtimeBell } from './realtime-bell.mts';
+import { isScope, parseHeads, SyncGate } from './sync-gate.mts';
 
 type Config = { format: 1; origin: string; home: string; publishableKey: string; name: string };
 type StoredSession = { actor: string; refreshToken: string };
@@ -53,6 +55,13 @@ export class ShadowAgent {
   #revisions: ShadowRevisions | null = null;
   #closing = false;
   #paused = false;
+  #gate = new SyncGate();
+  #bell: RealtimeBell | null = null;
+  #headsAfter = 0;
+  #headsUnsupportedUntil = 0;
+  #wakeSnapshot = false;
+  #wakeHeads = false;
+  #wake: (() => void) | null = null;
 
   constructor(stateDirectory: string, installDirectory: string) {
     this.#folder = join(stateDirectory, 'cluster');
@@ -72,12 +81,43 @@ export class ShadowAgent {
   }
 
   get paused() { return this.#paused; }
+  get gate() { return this.#gate; }
+  get bell() { return this.#bell?.status() ?? null; }
+
+  // The supervisor loop sleeps between turns; a bell or a changed head wakes it at once.
+  onWake(wake: (() => void) | null) { this.#wake = wake; this.#gate.onWake(wake); }
+
+  // Contact is current while the bell is connected (it announces changes) or while recent
+  // heads show nothing changed; without either, the old short window applies.
+  #contactWindow() { return this.#bell?.healthy ? 90_000 : 10_000; }
+
+  #ring(scope: string) {
+    this.#wakeHeads = true;
+    if (scope === '*' || scope === 'catalog' || scope === 'climate' || scope === 'lighting') this.#wakeSnapshot = true;
+    if (isScope(scope)) this.#gate.ring(scope);
+    this.#wake?.();
+  }
+
+  // Realtime is a hint. It is used only against a hosted project; a local test project polls.
+  #ensureBell(settings: Config) {
+    if (this.#bell || this.#paused || this.#closing || !settings.origin.startsWith('https://')) return;
+    this.#bell = new RealtimeBell({ origin: settings.origin, publishableKey: settings.publishableKey, home: settings.home,
+      token: () => this.#session?.accessToken ?? null }, scope => this.#ring(scope));
+    this.#bell.start();
+  }
+
+  #stopBell() {
+    this.#bell?.stop();
+    this.#bell = null;
+    this.#gate.forget();
+  }
 
   /** Stops every cloud request from this computer. The sign-in, pairing and local engines stay untouched. */
   async pause() {
     await fs.mkdir(this.#folder, { recursive: true });
     await write(join(this.#folder, 'paused.json'), { format: 1, at: new Date().toISOString() });
     this.#paused = true;
+    this.#stopBell();
   }
 
   async resume() {
@@ -88,7 +128,7 @@ export class ShadowAgent {
   }
 
   #freshSnapshot() {
-    return !this.#paused && this.#state === 'synced' && performance.now() - this.#lastContact <= 8000 ? this.#snapshot : null;
+    return !this.#paused && this.#state === 'synced' && performance.now() - this.#lastContact <= this.#contactWindow() ? this.#snapshot : null;
   }
 
   configuration() {
@@ -289,78 +329,122 @@ export class ShadowAgent {
       this.#state = this.#settings ? 'signInRequired' : this.#state;
       this.#connectionIssue = null;
       this.#next = 0;
+      this.#stopBell();
       await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true });
     });
   }
 
   async close() {
     this.#closing = true;
+    this.#stopBell();
     await this.#work?.catch(() => {});
     this.#session = null;
   }
 
   tick(now = performance.now()) {
     const settings = this.#settings;
-    if (!settings || this.#paused || this.#work || this.#closing || now < this.#next || this.#state === 'denied') return;
+    if (!settings || this.#paused || this.#work || this.#closing || this.#state === 'denied') return;
+    const snapshotDue = now >= this.#next || this.#wakeSnapshot || (this.#session !== null && now >= this.#session.refreshAt);
+    const headsDue = now >= this.#headsAfter || this.#wakeHeads;
+    if (!snapshotDue && !headsDue) return;
     return this.#one(async () => {
-      let phase: 'auth' | 'catalogue' = 'auth';
-      try {
-        if (!this.#session || now >= this.#session.refreshAt) {
-          const stored = await this.#readVault(settings);
-          if (!stored) { this.#session = null; this.#state = 'signInRequired'; return; }
-          const session = await new NodeAuth(settings.origin, settings.publishableKey).refresh(stored.refreshToken);
-          if (session.actor !== stored.actor) throw new AuthRejected();
-          await this.#writeVault(settings, session);
-          this.#session = session;
-        }
-        this.#identity ??= await readNodeIdentity(join(this.#folder, 'identity.dpapi'), settings);
-        phase = 'catalogue';
-        const api = new ControlPlane({ ...settings, accessToken: this.#session.accessToken });
-        const update = shadowSnapshot(await api.readShadow(this.#identity.nodeId, this.#revisions), this.#revisions);
-        this.#failures = 0;
-        this.#connectionIssue = null;
-        if (update.state === 'pending') {
-          this.#state = 'pending';
-          this.#snapshot = null;
-          this.#revisions = null;
-          this.#lastSync = null;
-          return;
-        }
-        if (update.snapshot) await write(join(this.#folder, 'shadow-snapshot.json'), {
-          format: 1, home: settings.home, nodeId: this.#identity.nodeId, revisions: update.revisions, ...update.snapshot,
-        });
-        if (update.snapshot) this.#snapshot = update.snapshot;
-        this.#revisions = update.revisions;
-        this.#lastContact = performance.now();
-        this.#lastSync = new Date().toISOString();
-        this.#state = 'synced';
-      } catch (error) {
-        const status = errorStatus(error);
-        this.#connectionIssue = null;
-        if (error instanceof AuthRejected || status === 401) {
-          this.#session = null;
-          this.#snapshot = null;
-          this.#revisions = null;
-          this.#lastSync = null;
-          this.#state = 'signInRequired';
-        } else if (status === 403) {
-          this.#session = null;
-          this.#snapshot = null;
-          this.#state = 'denied';
-          this.#revisions = null;
-          this.#lastSync = null;
-          await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true }).catch(() => {});
-        } else {
-          this.#state = 'offline';
-          this.#connectionPhase = phase;
-          this.#connectionIssue = error instanceof Error && error.name === 'TimeoutError' || status === 504
-            ? 'timeout' : typeof status === 'number' && status >= 500 ? 'service' : 'transport';
-        }
-        this.#failures++;
-      } finally {
-        this.#next = performance.now() + Math.min(60000, 2500 * 2 ** Math.min(this.#failures, 5)) + Math.random() * 250;
-        if (this.#state === 'signInRequired') this.#next = performance.now() + 30000;
+      this.#wakeSnapshot = false;
+      this.#wakeHeads = false;
+      if (snapshotDue) await this.#snapshotPass(settings, now);
+      if (this.#state === 'synced' && this.#session && this.#identity && !this.#closing &&
+          (now >= this.#headsAfter || headsDue) && performance.now() >= this.#headsUnsupportedUntil) {
+        await this.#headsPass(settings, this.#session, this.#identity.nodeId);
       }
     });
+  }
+
+  async #snapshotPass(settings: Config, now: number) {
+    let phase: 'auth' | 'catalogue' = 'auth';
+    try {
+      if (!this.#session || now >= this.#session.refreshAt) {
+        const stored = await this.#readVault(settings);
+        if (!stored) { this.#session = null; this.#state = 'signInRequired'; return; }
+        const session = await new NodeAuth(settings.origin, settings.publishableKey).refresh(stored.refreshToken);
+        if (session.actor !== stored.actor) throw new AuthRejected();
+        await this.#writeVault(settings, session);
+        this.#session = session;
+      }
+      this.#identity ??= await readNodeIdentity(join(this.#folder, 'identity.dpapi'), settings);
+      phase = 'catalogue';
+      const api = new ControlPlane({ ...settings, accessToken: this.#session.accessToken });
+      const update = shadowSnapshot(await api.readShadow(this.#identity.nodeId, this.#revisions), this.#revisions);
+      this.#failures = 0;
+      this.#connectionIssue = null;
+      if (update.state === 'pending') {
+        this.#state = 'pending';
+        this.#snapshot = null;
+        this.#revisions = null;
+        this.#lastSync = null;
+        return;
+      }
+      if (update.snapshot) await write(join(this.#folder, 'shadow-snapshot.json'), {
+        format: 1, home: settings.home, nodeId: this.#identity.nodeId, revisions: update.revisions, ...update.snapshot,
+      });
+      if (update.snapshot) this.#snapshot = update.snapshot;
+      this.#revisions = update.revisions;
+      this.#lastContact = performance.now();
+      this.#lastSync = new Date().toISOString();
+      this.#state = 'synced';
+      this.#ensureBell(settings);
+    } catch (error) {
+      const status = errorStatus(error);
+      this.#connectionIssue = null;
+      if (error instanceof AuthRejected || status === 401) {
+        this.#session = null;
+        this.#snapshot = null;
+        this.#revisions = null;
+        this.#lastSync = null;
+        this.#state = 'signInRequired';
+      } else if (status === 403) {
+        this.#session = null;
+        this.#snapshot = null;
+        this.#state = 'denied';
+        this.#revisions = null;
+        this.#lastSync = null;
+        await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true }).catch(() => {});
+      } else {
+        this.#state = 'offline';
+        this.#connectionPhase = phase;
+        this.#connectionIssue = error instanceof Error && error.name === 'TimeoutError' || status === 504
+          ? 'timeout' : typeof status === 'number' && status >= 500 ? 'service' : 'transport';
+      }
+      this.#failures++;
+    } finally {
+      this.#next = performance.now() + (this.#failures ? Math.min(60000, 2500 * 2 ** Math.min(this.#failures, 5))
+        : this.#gate.known ? 25_000 : 2_500) + Math.random() * 250;
+      if (this.#state === 'signInRequired') this.#next = performance.now() + 30000;
+    }
+
+  }
+
+  // One cheap question replaces every per-scope poll: what changed since the last answer?
+  async #headsPass(settings: Config, session: Session, node: string) {
+    const bell = this.#bell?.healthy === true;
+    this.#headsAfter = performance.now() + (bell ? 60_000 : 4_000) + Math.random() * 250;
+    try {
+      const reply = jsonObject(await new ControlPlane({ ...settings, accessToken: session.accessToken }).syncHeads(node));
+      const heads = reply.state === 'approved' ? parseHeads(reply.heads) : null;
+      if (!heads) { this.#gate.forget(); return; }
+      const changed = this.#gate.observe(heads);
+      this.#gate.setTrust(bell ? 150_000 : 15_000);
+      if (changed.some(scope => scope === 'catalog' || scope === 'climate' || scope === 'lighting')) {
+        this.#wakeSnapshot = true;
+        this.#wake?.();
+      } else if (this.#state === 'synced') {
+        this.#lastContact = performance.now();
+        // Unchanged heads are the evidence that the last snapshot is current; it is re-read for
+        // node presence and as a safety net, not to find changes.
+        if (this.#failures === 0) this.#next = Math.max(this.#next, performance.now() + 25_000);
+      }
+    } catch (error) {
+      // An older server has no heads call, and an outage cannot say what changed: poll as before.
+      this.#gate.forget();
+      if (errorStatus(error) === 404) this.#headsUnsupportedUntil = performance.now() + 600_000;
+    }
   }
 }

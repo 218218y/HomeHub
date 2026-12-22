@@ -137,6 +137,8 @@ test('the Windows shadow agent persists only protected refresh state and resumes
         assert.equal(body.p_node, pairing.p_node);
         if (revoked) res.writeHead(403).end('{}');
         else res.end(JSON.stringify(approved ? { state: 'approved', revisions: known, snapshot: body.p_known ? null : snapshot } : { state: 'pending' }));
+      } else if (req.url === '/rest/v1/rpc/homehub_sync_heads') {
+        res.writeHead(404).end('{}'); // an older server: the agent keeps polling the snapshot
       } else { assert.fail('Unexpected shadow endpoint'); }
     } catch (error) { failures.push(error); res.writeHead(500).end('{}'); }
   });
@@ -236,4 +238,72 @@ test('a transient catalogue failure leaves the separately authorized Dreame ledg
   await agent.tick(performance.now() + 12000);
   assert.equal(agent.status().state, 'denied');
   assert.equal(agent.dreameHistoryContext(), null);
+});
+
+const headsFixture = (overrides = {}) => ({ catalog: '1', climate: '1:a', lighting: '0:b', camera: 'c1', 'dreame-default': 'd1',
+  'dreame-cleaning': 'e1', 'dreame-alias': 'f1', 'dreame-shortcuts': 'g1', aircare: 'h1', 'dreame-run': 'i1', ...overrides });
+
+test('with heads the agent asks one cheap question, reads the catalogue only when it changed and exposes what changed', {
+  skip: process.platform !== 'win32', timeout: 90000,
+}, async t => {
+  const root = await testWorkspace(t, 'shadow-agent-heads');
+  const installed = join(root, 'installed');
+  await fs.mkdir(installed);
+  const calls = { snapshot: 0, heads: 0 };
+  let heads = headsFixture();
+  let pairing;
+  const server = createServer(async (req, res) => {
+    const parts = [];
+    for await (const chunk of req) parts.push(chunk);
+    const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/auth/v1/token?grant_type=password') {
+      res.end(JSON.stringify({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 }));
+    } else if (req.url === '/rest/v1/rpc/homehub_request_pairing') { pairing = body; res.writeHead(204).end();
+    } else if (req.url === '/rest/v1/rpc/homehub_shadow_snapshot') {
+      calls.snapshot++;
+      res.end(JSON.stringify({ state: 'approved', revisions: known, snapshot: body.p_known ? null : snapshot }));
+    } else if (req.url === '/rest/v1/rpc/homehub_sync_heads') {
+      calls.heads++;
+      assert.equal(body.p_node, pairing.p_node);
+      res.end(JSON.stringify({ state: 'approved', heads }));
+    } else res.writeHead(500).end('{}');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const agent = new ShadowAgent(root, installed);
+  await agent.load();
+  await agent.configure(shadowConfiguration(`http://127.0.0.1:${server.address().port}`, home, 'sb_publishable_fixture', 'כחול'));
+  await agent.pair('node@example.test', 'fixture password');
+  let wakes = 0;
+  agent.onWake(() => { wakes++; });
+  const start = performance.now();
+  await agent.tick(start);
+  assert.deepEqual(calls, { snapshot: 1, heads: 1 }, 'the first turn reads the catalogue and the heads once');
+  assert.equal(agent.status().state, 'synced');
+  assert.equal(agent.gate.due('camera'), true, 'a replica that has read nothing yet is due');
+  agent.gate.started('camera');
+  assert.equal(agent.gate.due('camera'), false, 'unchanged heads leave a recently read scope idle');
+
+  await agent.tick(start + 5000);
+  assert.deepEqual(calls, { snapshot: 1, heads: 2 }, 'a quiet turn asks only for the heads');
+  assert.ok(agent.configuration(), 'contact stays current while the heads are unchanged');
+  assert.equal(agent.gate.due('camera'), false);
+
+  heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2' });
+  await agent.tick(start + 10000);
+  assert.deepEqual(calls, { snapshot: 1, heads: 3 });
+  assert.equal(agent.gate.due('camera'), true, 'a changed head makes exactly that scope due');
+  assert.equal(agent.gate.due('dreame-run'), true);
+  assert.equal(agent.gate.due('aircare'), true, 'a scope never read is still due');
+  agent.gate.started('aircare');
+  assert.equal(agent.gate.due('aircare'), false, 'an unchanged scope stays quiet');
+  assert.ok(wakes > 0, 'a changed head wakes the supervisor loop');
+
+  heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2', catalog: '2' });
+  await agent.tick(start + 15000);
+  assert.equal(calls.snapshot, 1);
+  await agent.tick(start + 15500);
+  assert.equal(calls.snapshot, 2, 'a changed catalogue head triggers a snapshot read at once');
+  await agent.close();
 });

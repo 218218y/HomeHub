@@ -406,6 +406,11 @@ export class ControlPlane {
     return this.#rpc('shadow_snapshot', { p_node: nodeId, p_known: known }, true, 768 * 1024);
   }
 
+  syncHeads(nodeId: string) {
+    if (!isUuid(nodeId)) throw new Error('Invalid cluster node ID');
+    return this.#rpc('sync_heads', { p_node: nodeId }, true, 8192);
+  }
+
   async lightingPowerBinding(nodeId: string, deviceId: string, revision: number | null) {
     await this.#rpc('lighting_power_binding', { p_node: nodeId, p_device: deviceId, p_revision: revision });
   }
