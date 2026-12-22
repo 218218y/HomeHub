@@ -1026,6 +1026,53 @@ test('a verified map hold separates native Start and Stop from removal', async (
   expect(sent[4]).toEqual({ kind:'stop' });
 });
 
+test('temporary no-go progress leaves by itself while a refusal waits to be acknowledged', async ({ page }) => {
+  const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
+  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    activeMap: floor.id, maps: [floor], coordinationArmed: true, mapHoldReady: true, coordinationUpdatedAt: Date.now() };
+  await page.clock.install();
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
+    ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
+  } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  const shortcut: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
+    settings: { route: 'slow' }, baseSignature: 'fixture-map', strategy: null,
+    calibration: { revision: 'v1', roomIds: [1], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 } };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [shortcut] }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true } }));
+  let refuse = false;
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    return route.fulfill(refuse ? { status: 422 } : { json: { id: body.id, status: body.command.mapOnly ? 'submitted' : 'accepted' } });
+  });
+  await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 404 }));
+  const publish = (value: Snapshot) => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
+  })), value);
+  const notice = page.locator('.dreame-notices .operation-toast');
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Add temporary no-go' }).click();
+  await expect(notice).toHaveCount(1);
+  await page.clock.fastForward(5500);
+  await expect(notice).toHaveCount(0);
+  const held: Snapshot = { ...snapshot, exclusionBusy: true, workActive: false, sharedRun: {
+    id: 'shared-hold', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held', nativeHoldControl: true, mapHeld: true,
+  } };
+  await publish(held);
+  await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
+  await expect(notice).toHaveCount(1);
+  await page.clock.fastForward(5500);
+  await expect(notice).toHaveCount(0);
+  refuse = true;
+  await publish(held);
+  await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
+  await expect(notice).toHaveCount(1);
+  await page.clock.fastForward(20000);
+  await expect(notice).toHaveCount(1);
+});
+
 test('a saved area can be included in normal independent passes without private cleaning settings', async ({ page }) => {
   const floor = { id:'main', name:'Main floor', revision:'v1' };
   await mockBridge(page, { activeMap:floor.id, maps:[floor], phase:'docked', mode:'sweepThenMop',

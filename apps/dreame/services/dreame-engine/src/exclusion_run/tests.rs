@@ -96,6 +96,23 @@ fn terminal_recovery_proof_must_cover_the_exact_local_attempt() {
     assert!(!proof.covers(&link));
 }
 
+#[test]
+fn a_zone_written_by_another_computer_makes_this_one_read_the_map_again() {
+    let hold = |id: &str, state: &str| json!({"id": id, "mapHold": state});
+    let changed = observation::temporary_zone_changed;
+    // Nothing is on the map yet while the zone is being applied.
+    assert!(!changed(&Value::Null, &hold("a", "applying")));
+    assert!(changed(&hold("a", "applying"), &hold("a", "held")));
+    assert!(changed(&hold("a", "review"), &hold("a", "held")));
+    // This computer started, or connected, after the zone was already on the map.
+    assert!(changed(&Value::Null, &hold("a", "held")));
+    assert!(!changed(&hold("a", "held"), &hold("a", "held")));
+    assert!(!changed(&hold("a", "held"), &hold("a", "removing")));
+    assert!(changed(&hold("a", "removing"), &Value::Null));
+    assert!(changed(&hold("a", "held"), &hold("b", "applying")));
+    assert!(!changed(&json!({"id": "plan"}), &Value::Null));
+}
+
 fn hold_document() -> Value {
     json!({
         "format":4,
