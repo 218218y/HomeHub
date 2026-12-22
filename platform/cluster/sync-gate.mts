@@ -1,8 +1,11 @@
 // Decides when a replica needs to read the cloud. The cloud publishes one cheap digest per scope
 // ("heads"); a replica reads only when its digest changed, when this computer changed something
-// locally, or on a slow safety interval. Without trustworthy heads every scope is always due, which
-// is exactly the old polling behaviour, so a missing or failing heads call can only cost requests,
-// never freshness.
+// locally, or on a slow safety interval. Without trustworthy heads the scopes are polled at a steady
+// pace. A scope whose read fails backs off, so a struggling project is never met with more requests.
+//
+// Two different questions are answered here. due(): should the cloud be read now? current(): is the
+// copy this computer already holds proven to be the latest one? Only current() may be used to tell
+// an application that its data is up to date.
 
 export const scopes = ['catalog', 'climate', 'lighting', 'camera', 'dreame-default', 'dreame-cleaning',
   'dreame-alias', 'dreame-shortcuts', 'aircare', 'dreame-run'] as const;
@@ -29,8 +32,12 @@ export class SyncGate {
   #dirty = new Set<string>();
   #ran = new Map<string, number>();
   #local = new Map<string, string>();
+  #failures = new Map<string, { count: number; until: number }>();
+  #pace = 5_000;
   #wake: (() => void) | null = null;
 
+  // How often each scope is read while there are no trustworthy heads.
+  setPace(milliseconds: number) { this.#pace = milliseconds; }
   // Heads older than this are not evidence that nothing changed.
   setTrust(milliseconds: number) { this.#trust = milliseconds; }
   onWake(wake: (() => void) | null) { this.#wake = wake; }
@@ -50,23 +57,53 @@ export class SyncGate {
   // The cloud could not be asked: nothing is known to be unchanged any more.
   forget() { this.#heads = null; this.#seen = -Infinity; }
 
-  ring(scope: Scope) { this.#dirty.add(scope); this.#wake?.(); }
-  touch(scope: Scope) { this.#dirty.add(scope); }
+  ring(scope: Scope) { this.touch(scope); this.#wake?.(); }
+  // New evidence that a read is worthwhile ends any waiting after a failure.
+  touch(scope: Scope) {
+    this.#dirty.add(scope);
+    const failure = this.#failures.get(scope);
+    if (failure) failure.until = 0;
+  }
 
   // A local change (a stat fingerprint of the files a replica pushes) makes the scope due at once.
   local(scope: Scope, fingerprint: string) {
     const before = this.#local.get(scope);
     this.#local.set(scope, fingerprint);
-    if (before !== undefined && before !== fingerprint) this.#dirty.add(scope);
+    if (before !== undefined && before !== fingerprint) this.touch(scope);
   }
 
   due(scope: Scope, safety = 300_000) {
-    if (!this.known || this.#dirty.has(scope)) return true;
+    const now = performance.now();
+    if (now < (this.#failures.get(scope)?.until ?? 0)) return false;
+    if (this.#dirty.has(scope)) return true;
     const ran = this.#ran.get(scope);
-    return ran === undefined || performance.now() - ran >= safety;
+    return ran === undefined || now - ran >= (this.known ? safety : this.#pace);
+  }
+
+  // The last read is proven current: the heads are trusted, nothing has moved since it started and
+  // it did not fail.
+  current(scope: Scope, safety = Infinity) {
+    const ran = this.#ran.get(scope);
+    return this.known && !this.#dirty.has(scope) && ran !== undefined && performance.now() - ran < safety;
   }
 
   // Marked when a read starts, so a change that lands while it runs stays dirty for the next one.
   started(scope: Scope) { this.#dirty.delete(scope); this.#ran.set(scope, performance.now()); }
-  failed(scope: Scope) { this.#dirty.add(scope); }
+  succeeded(scope: Scope) { this.#failures.delete(scope); }
+  failed(scope: Scope) {
+    this.#dirty.add(scope);
+    const count = (this.#failures.get(scope)?.count ?? 0) + 1;
+    this.#failures.set(scope, { count, until: performance.now() + Math.min(60_000, 2_500 * 2 ** Math.min(count - 1, 5)) });
+  }
+
+  // One read of a scope. A replica that could not finish its work in one pass answers false.
+  async read<T>(scope: Scope, task: () => Promise<T>): Promise<T> {
+    this.started(scope);
+    try {
+      const result = await task();
+      this.succeeded(scope);
+      if (result === false) this.touch(scope);
+      return result;
+    } catch (error) { this.failed(scope); throw error; }
+  }
 }

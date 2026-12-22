@@ -1,5 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
+import { optional, write } from '../paths.mjs';
+import { jsonObject } from './control-plane.mts';
 
 // A cheap, network-free answer to "did this computer change the files a replica pushes?".
 // Files contribute their modification time and size; a folder contributes its entries, so a
@@ -18,4 +20,18 @@ export async function localFingerprint(directory: string, names: readonly string
     parts.push(`${name}/:${entries.length}`);
   }
   return parts.join('|');
+}
+
+// The applications accept a cloud copy only while its readAt is recent (15-20 seconds). readAt means
+// "known to be the cloud's current state at", so while the heads prove that nothing moved, the stamp
+// is renewed here without a request. The caller must hold the component and must already have the
+// proof; without it the stamp ages and the applications stop trusting the copy, as they should.
+export const confirmEvery = 5_000;
+export async function confirmProjection(file: string, scope: string, now = Date.now()) {
+  const saved = await optional(file, undefined);
+  if (saved === undefined) return false;
+  const projection = jsonObject(saved);
+  if (projection.scope !== scope || typeof projection.readAt !== 'number') return false;
+  await write(file, { ...projection, readAt: now });
+  return true;
 }

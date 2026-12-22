@@ -22,8 +22,9 @@ computers when something changed, and a computer reads only what changed.
   Against a local test project no bell is started.
 - **Gate.** `SyncGate` combines heads, rings, local changes and a safety interval into
   `due(scope)`. A scope is due when its head moved, a ring named it, this computer changed the
-  files the replica pushes (a stat fingerprint), or its safety interval passed. Heads that are
-  missing or too old make everything due, which is the previous polling behaviour.
+  files the replica pushes (a stat fingerprint), or its safety interval passed. With heads
+  that are missing or too old every scope is polled at a steady pace (10 s, or every turn against a
+  server without the heads call).
 
 ## What runs when
 
@@ -35,13 +36,38 @@ computers when something changed, and a computer reads only what changed.
 
 An AirCare schedule fires in the first seconds of its minute, so that minute always reads the
 cloud. An idle Dreame executor keeps its presence heartbeat (every 5 s) but stops reading the run
-ledger and the "who is ready" answers until the `dreame-run` head moves; a computer with a run to
-drive polls as before.
+ledger until the `dreame-run` head moves; a computer with a run to drive polls as before. Who is
+ready is asked again every 30 s (sooner while nobody is), and whether the schema supports a protocol
+every 5 minutes. A computer whose Dreame engine is not ready reports "unavailable" once a minute: a
+missing readiness row means the same. The Dreame cloud-handoff fixture is read once a minute.
 
-The local app's view of the ledger and of who is ready is refreshed about twice a minute while the
-household is idle (every turn while a run is in play). A computer whose Dreame engine is not ready
-reports "unavailable" once per minute instead of every turn: the server treats a missing readiness
-row as unavailable anyway. The Dreame cloud-handoff fixture is read every 10 s when it has no run.
+## Data that must look fresh to an application
+
+Reading less often must never make an application believe its data is old. The applications have their
+own limits, and past them they stop working, not only warn:
+
+| Consumer | Limit | Past the limit |
+| --- | --- | --- |
+| Climate and lighting shared schedules (`readAt`) | 15 s | the occurrence is cancelled and not retried |
+| AirCare schedules (`readAt`) | 20 s | shown as waiting for sync |
+| Dreame run ledger view (`coordinationUpdatedAt`) | 16 s in the page, 15 s in the engine | "ledger not verified"; automatic map release waits |
+
+`SyncGate` therefore answers two questions. `due()` says whether the cloud should be read now.
+`current()` says whether the copy already held is proven to be the latest: the heads are trusted,
+nothing moved since the last read started, and that read succeeded. While `current()` holds, the
+supervisor renews the stamp locally (`confirmProjection` every 5 s, the Dreame view every 4 s) with no
+request. Without that proof the stamps age and the applications stop trusting the copy, as intended.
+The cloud still decides every schedule claim against the current revision. A test reads the limits
+from the applications' own sources and fails if a refresh pace no longer fits inside them.
+
+## Failures
+
+One failed heads call does not invalidate the heads; they stay trusted for the time they were given
+and the question is repeated with a growing pause. A scope whose read fails waits 2.5 s, 5 s, up to
+60 s, and a bell or a local edit ends the wait. An idle Dreame worker settles at one attempt every
+15 s; a run in play is never slowed. Losing the bell asks for the heads at once. After publishing its
+own Dreame shortcut a computer reads the cloud again instead of reusing its older saved copy. A
+background reconcile does not disconnect the Dreame run worker; maintenance does.
 
 ## Safety properties
 

@@ -19,6 +19,7 @@ export async function syncHouseholdSchedules(directory: string, adapter: Adapter
   const edits = Object.entries(jsonObject(await optional(join(directory, 'household-schedules-edits.json'), {})));
   let changed = false;
   let writes = 0;
+  let complete = true;
   for (const [id, raw] of edits.slice(0, 512)) {
     const edit = jsonObject(raw);
     if (edit.editScope !== scope) continue;
@@ -30,7 +31,7 @@ export async function syncHouseholdSchedules(directory: string, adapter: Adapter
       processed[id] = previous;
       continue;
     }
-    if (writes >= 8) continue;
+    if (writes >= 8) { complete = false; continue; }
     writes++;
     const result = jsonObject(await api.changeHouseholdSchedule(adapter, id, edit.value, edit.baseRevision, edit.editId, edit.priorEdit));
     if (typeof result.conflict !== 'boolean') throw new Error('Invalid household schedule result');
@@ -44,6 +45,7 @@ export async function syncHouseholdSchedules(directory: string, adapter: Adapter
     throw new Error('Invalid household schedule projection');
   }
   await write(file, {scope, revision:view.revision, items, processed, readAt:Date.now()});
+  return complete;
 }
 
 // The app owns request identity and the monotonic dispatch budget. A consumed

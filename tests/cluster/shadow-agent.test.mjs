@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { scopes } from '../../platform/cluster/sync-gate.mts';
 import { ShadowAgent, shadowConfiguration } from '../../platform/cluster/agent.mts';
 import { productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
 import { shadowSnapshot } from '../../platform/cluster/shadow-snapshot.mts';
@@ -251,6 +252,7 @@ test('with heads the agent asks one cheap question, reads the catalogue only whe
   await fs.mkdir(installed);
   const calls = { snapshot: 0, heads: 0 };
   let heads = headsFixture();
+  let failing = false;
   let pairing;
   const server = createServer(async (req, res) => {
     const parts = [];
@@ -266,6 +268,7 @@ test('with heads the agent asks one cheap question, reads the catalogue only whe
     } else if (req.url === '/rest/v1/rpc/homehub_sync_heads') {
       calls.heads++;
       assert.equal(body.p_node, pairing.p_node);
+      if (failing) { res.writeHead(503).end('{}'); return; }
       res.end(JSON.stringify({ state: 'approved', heads }));
     } else res.writeHead(500).end('{}');
   });
@@ -305,5 +308,13 @@ test('with heads the agent asks one cheap question, reads the catalogue only whe
   assert.equal(calls.snapshot, 1);
   await agent.tick(start + 15500);
   assert.equal(calls.snapshot, 2, 'a changed catalogue head triggers a snapshot read at once');
+
+  for (const scope of scopes) agent.gate.started(scope);
+  failing = true;
+  const asked = calls.heads;
+  await agent.tick(performance.now() + 6000);
+  assert.equal(calls.heads, asked + 1);
+  assert.deepEqual(scopes.filter(scope => agent.gate.due(scope)), [], 'one failed question does not make the computer read everything');
+  assert.ok(agent.configuration(), 'one failed question does not end the contact');
   await agent.close();
 });

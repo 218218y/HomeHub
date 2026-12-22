@@ -102,8 +102,8 @@ export class DreameCloudPilot {
         const http = error instanceof Error && 'status' in error ? error.status : null;
         this.#state = http === 401 || http === 403 ? 'waitingForApproval' : http === 404 ? 'migrationRequired' : 'retrying';
       } finally {
-        // With no run to drive the fixture is read about every ten seconds instead of every turn.
-        this.#next = performance.now() + (this.#state !== 'ready' ? 2500 : this.#quiet ? 10_000 : 0);
+        // With no simulated run to drive the fixture is read once a minute instead of every turn.
+        this.#next = performance.now() + (this.#state !== 'ready' ? 2500 : this.#quiet ? 60_000 : 0);
       }
     });
   }

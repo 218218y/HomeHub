@@ -35,6 +35,7 @@ export async function syncCameraPresentation(directory: string, api: Api) {
   const local = jsonObject(await optional(join(directory, 'camera-presentation.json'), {}));
   const deadline = performance.now() + 8000;
   let writes = 0;
+  let complete = true;
   for (const [id, value] of Object.entries(local)) {
     if (!cameraId.test(id) || !value || typeof value !== 'object' || Array.isArray(value)) continue;
     const { alias, room, editId, baseRevision, priorEdit, editScope } = jsonObject(value);
@@ -47,7 +48,7 @@ export async function syncCameraPresentation(directory: string, api: Api) {
       if (receipt?.editId === editId) { processed[id] = receipt; continue; }
       if (editScope !== null && editScope !== scope) continue;
     }
-    if (writes >= 8 || performance.now() >= deadline) continue;
+    if (writes >= 8 || performance.now() >= deadline) { complete = false; continue; }
     writes++;
     const base = isUuid(editId) && typeof baseRevision === 'number' && Number.isSafeInteger(baseRevision) && baseRevision >= 0 ? baseRevision : 0;
     const result = jsonObject(await api.changeCameraPresentation(id, { alias, room }, base,
@@ -58,4 +59,5 @@ export async function syncCameraPresentation(directory: string, api: Api) {
   }
   const next = { format: 1, scope, items, processed };
   if (!isDeepStrictEqual(previous, next)) await write(file, next);
+  return complete;
 }

@@ -42,6 +42,24 @@ test('maintenance reserves all of its components and remains independent of othe
   assert.equal(operations.canReconcile('hub'), true);
 });
 
+test('a background reconcile keeps a component in service and maintenance does not', async () => {
+  const held = new Set();
+  const operations = new OperationCoordinator(id => held.has(id));
+  assert.equal(operations.isServing('dreame'), true);
+  const reconcile = Promise.withResolvers();
+  const background = operations.run(['dreame'], 'reconcile', () => reconcile.promise);
+  assert.equal(operations.canReconcile('dreame'), false);
+  assert.equal(operations.isServing('dreame'), true);
+  const restart = operations.run(['dreame'], 'restart', async () => { assert.equal(operations.isServing('dreame'), false); });
+  assert.equal(operations.isServing('dreame'), false, 'a waiting operation takes the component out of service');
+  reconcile.resolve();
+  await background;
+  await restart;
+  assert.equal(operations.isServing('dreame'), true);
+  held.add('dreame');
+  assert.equal(operations.isServing('dreame'), false);
+});
+
 test('Lighting preparation persists before draining, blocks reconcile and restores only existing intent', async () => {
   const id = 'a'.repeat(32);
   let installed = { active: { buildId: 'b'.repeat(32), generation: 'c'.repeat(32) }, desired: 'running', previous: null };

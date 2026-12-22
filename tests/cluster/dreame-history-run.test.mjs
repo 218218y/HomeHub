@@ -6,6 +6,7 @@ import test from 'node:test';
 import { DreameHistoryWorker, dreameRunAccess } from '../../platform/cluster/dreame-history-run.mts';
 import { mapHoldPlan } from '../../platform/cluster/dreame-run-protocol.mts';
 import { ControlPlane, productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
+import { scopes, SyncGate } from '../../platform/cluster/sync-gate.mts';
 import { RunLedger } from '../../platform/cluster/dreame-run-ledger.mts';
 import { testWorkspace } from '../workspace.mjs';
 
@@ -1494,4 +1495,64 @@ test('an executor that cannot run reports "unavailable" once instead of every tu
   calls.length = 0;
   await ticks(executor, 2);
   assert.ok(calls.some(operation => operation === 'read'), 'a changed head resumes reading at once');
+});
+
+// Ten simulated minutes of supervisor turns, seen from the local app and from the cloud.
+async function idleHousehold(t, { minutes = 10, fail = () => false } = {}) {
+  const { makeNode } = await scenario(t);
+  const executor = await makeNode('executor');
+  const { api, bridge } = executor.context;
+  let now = 1_000_000;
+  t.mock.method(performance, 'now', () => now);
+  const gate = new SyncGate();
+  gate.setTrust(Infinity);
+  gate.observe(Object.fromEntries(scopes.map(scope => [scope, '1'])));
+  executor.context.quiet = () => gate.current('dreame-run', 60_000);
+  executor.context.readLedger = task => gate.read('dreame-run', task);
+  let requests = 0;
+  for (const [name, call] of Object.entries(api)) api[name] = async (...input) => {
+    requests++;
+    if (fail(now, name, input[1]?.operation)) throw new Error('cloud unavailable');
+    return call(...input);
+  };
+  const updates = [], unknown = [];
+  bridge.project = async () => { updates.push(now); };
+  bridge.projectUnknown = async () => { unknown.push(now); };
+  const settle = () => new Promise(resolve => setTimeout(resolve, 1));
+  const started = now;
+  while (now - started < minutes * 60_000) {
+    await executor.tick();
+    await settle();
+    now += 2500;
+  }
+  const gaps = updates.map((at, index) => (updates[index + 1] ?? now) - at);
+  return { requests, updates, unknown, longest: Math.max(...gaps) };
+}
+
+test('an idle household keeps the app\'s view fresh with few cloud requests', async t => {
+  const { requests, unknown, longest } = await idleHousehold(t);
+  assert.ok(longest <= 7500, `the view was once ${longest} ms old; the app gives up after 15 seconds`);
+  assert.deepEqual(unknown, []);
+  assert.ok(requests / 10 <= 25, `${requests / 10} requests a minute`);
+});
+
+test('one failed request never reaches the app as a lost ledger', async t => {
+  let calls = 0;
+  const { unknown, longest } = await idleHousehold(t, { fail: () => ++calls % 9 === 0 });
+  assert.deepEqual(unknown, []);
+  assert.ok(longest < 15_000, `the view was once ${longest} ms old`);
+});
+
+test('a real outage is reported, is not met with a storm of requests and ends by itself', async t => {
+  const from = 1_000_000 + 120_000, to = from + 300_000;
+  let during = 0;
+  const { unknown, updates } = await idleHousehold(t, { fail: now => {
+    if (now < from || now >= to) return false;
+    during++;
+    return true;
+  } });
+  assert.ok(unknown.length > 0 && unknown[0] >= from && unknown[0] < from + 90_000, 'the app learns that the ledger is unverified');
+  assert.ok(unknown[0] - updates.filter(at => at < unknown[0]).at(-1) > 12_000, 'but only when its last proven view has aged');
+  assert.ok(during / 5 <= 25, `${during / 5} requests a minute during the outage`);
+  assert.ok(updates.some(at => at >= to && at < to + 20_000), 'the view returns soon after the cloud does');
 });

@@ -119,6 +119,7 @@ export async function syncAircareSchedules(directory:string,api:Api,local:Local)
   const localView = extended ? jsonObject(await local.devices()) : undefined;
   const compatible = !extended || localView?.scheduleProtocol === 2;
   let writes=0;
+  let complete=true;
   for (const [id,input] of Object.entries(edits)) {
     const edit=jsonObject(input);
     if (!isUuid(id) || !isUuid(edit.editId) || !number(edit.baseRevision,0,0x7fffffff) ||
@@ -126,7 +127,8 @@ export async function syncAircareSchedules(directory:string,api:Api,local:Local)
     if (!compatible && (edit.editScope === richScope || items[id]?.value?.settings || (edit.value && jsonObject(edit.value).settings))) continue;
     const receipt=acknowledged[id] as Receipt|undefined;
     if (receipt?.editId===edit.editId && typeof receipt.conflict==='boolean') {processed[id]=receipt;continue;}
-    if (![scope,richScope].includes(String(edit.editScope)) || writes>=8 || performance.now()-receivedAt>=6000) continue;
+    if (![scope,richScope].includes(String(edit.editScope))) continue;
+    if (writes>=8 || performance.now()-receivedAt>=6000) {complete=false;continue;}
     writes++;
     const result=jsonObject(await api.changeAircareSchedule(id,schedule(edit.value),edit.baseRevision,edit.editId,edit.priorEdit));
     if (typeof result.conflict!=='boolean') throw new Error('Invalid AirCare schedule result');
@@ -139,10 +141,10 @@ export async function syncAircareSchedules(directory:string,api:Api,local:Local)
   const projected = compatible ? items : Object.fromEntries(Object.entries(items).filter(([, item]) => !item.value?.settings));
   await write(file,{scope,items:projected,processed,readAt:Date.now(),scheduleProtocol:2});
   const candidates=Object.entries(items).filter(([,item])=>item.value && due(item.value,snapshot.serverNow as number + performance.now()-receivedAt));
-  if (!candidates.length) return;
+  if (!candidates.length) return complete;
   const localState=localView ?? jsonObject(await local.devices());
   const available=localState.devices;
-  if (!Array.isArray(available)) return;
+  if (!Array.isArray(available)) return complete;
   await Promise.allSettled(candidates.map(async ([id,item])=>{
     const target=item.value!;
     if (target.settings && (localState.scheduleProtocol !== 2 || !local.scheduled)) return;
@@ -169,4 +171,5 @@ export async function syncAircareSchedules(directory:string,api:Api,local:Local)
     }
     await api.finishAircareSchedule(permit.permit,outcome);
   }));
+  return complete;
 }

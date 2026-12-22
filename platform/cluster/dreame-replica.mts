@@ -7,6 +7,7 @@ import { protect } from '../dpapi.mts';
 import { dreameRunAccess } from './dreame-history-run.mts';
 import { boundedJson, isUuid, jsonObject } from './control-plane.mts';
 import type { ControlPlane } from './control-plane.mts';
+import type { SyncGate } from './sync-gate.mts';
 import { dreameCloudSnapshot, dreameEnvelope, dreameKey, dreameReceipt, dreameRows, dreameScope,
   dreamePassPreset, dreamePassScope, dreameShortcut, openDreame, sealDreame } from './dreame-sync.mts';
 import type { DreameCollection, DreameMutation, DreameRow, DreameScope } from './dreame-sync.mts';
@@ -119,7 +120,7 @@ export async function reconcileDreame(folder: string, scope: DreameScope, key: B
     // Save the receipt's effect before reading the cloud again. Repeating an
     // interrupted request uses the same encrypted envelope and mutation UUID.
     await write(path, state);
-    return { cursor: remote.cursor, count: confirmed.size, conflicts: Object.keys(state.rejected), pending: false, projected: true };
+    return { cursor: remote.cursor, count: confirmed.size, conflicts: Object.keys(state.rejected), pending: false, projected: true, published: true };
   }
   let pending: Pending | null = null;
   const ids = new Set([...base.keys(), ...confirmed.keys(), ...proposed.keys()]);
@@ -172,8 +173,8 @@ export class DreameReplica {
   #closed = false;
   #binding: Binding | null = null;
   #key: Buffer | null = null;
-  #result: Awaited<ReturnType<typeof reconcileDreame>> | null = null;
-  #passResult: Awaited<ReturnType<typeof reconcileDreame>> | null = null;
+  #result: Omit<Awaited<ReturnType<typeof reconcileDreame>>, 'published'> | null = null;
+  #passResult: Omit<Awaited<ReturnType<typeof reconcileDreame>>, 'published'> | null = null;
   #passState = 'disabled';
   #state = 'disabled';
 
@@ -238,7 +239,7 @@ export class DreameReplica {
   }
 
   tick(context: (scope: DreameScope) => Cloud | null, local: (device: string, floor: string, collection: DreameCollection) => Local | null,
-    gate?: { due(scope: 'dreame-shortcuts'): boolean; started(scope: 'dreame-shortcuts'): void; failed(scope: 'dreame-shortcuts'): void }) {
+    gate?: Pick<SyncGate, 'due' | 'started' | 'succeeded' | 'failed' | 'touch'>) {
     const selected = this.#binding;
     const key = this.#key;
     if (!selected || !key || this.#closed || this.#work || performance.now() < this.#next) return;
@@ -259,12 +260,15 @@ export class DreameReplica {
         await fs.mkdir(directory, { recursive: true });
         const result = await reconcileDreame(directory, scope, key, cloud,
           local(selected.localDevice, selected.scope.floor, collection), selected.mode === 'edit', collection, current);
-        const state = result.conflicts.length ? 'conflict' : result.pending ? 'pending' : 'synced';
-        return { state, result };
+        const { published = false, ...shown } = { published: false, ...result };
+        const state = shown.conflicts.length ? 'conflict' : shown.pending ? 'pending' : 'synced';
+        // The saved cloud copy predates this computer's own edit. Reusing it would undo the edit
+        // locally until the cloud's announcement arrives, so the next pass reads the cloud.
+        return { state, result: shown, again: published || shown.pending };
       } catch (error) {
         const state = error instanceof ProjectionConflict ? 'localConflict' :
           error instanceof Error && 'status' in error && error.status === 403 ? 'writeDenied' : 'retrying';
-        return { state, result: null };
+        return { state, result: null, again: false };
       }
     };
     this.#work = Promise.all([sync('exclusions'), sync('passes')]).then(([exclusions, passes]) => {
@@ -272,7 +276,9 @@ export class DreameReplica {
       this.#result = exclusions.result ?? this.#result;
       this.#passState = passes.state;
       this.#passResult = passes.result ?? this.#passResult;
-      if (!current && (this.#state === 'retrying' || this.#passState === 'retrying')) gate?.failed('dreame-shortcuts');
+      if (this.#state === 'retrying' || this.#passState === 'retrying') { if (!current) gate?.failed('dreame-shortcuts'); }
+      else if (!current) gate?.succeeded('dreame-shortcuts');
+      if (exclusions.again || passes.again) gate?.touch('dreame-shortcuts');
     }).finally(() => {
       this.#work = null;
       this.#next = performance.now() + (this.#state === 'retrying' || this.#state === 'writeDenied' ? 15000 : 5000);

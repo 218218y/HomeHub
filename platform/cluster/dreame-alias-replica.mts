@@ -46,6 +46,7 @@ export async function syncDreameAliases(directory: string, api: Api) {
   const localDevices = new Set([...await devices(legacyDirectory, '.json'),
     ...await devices(syncDirectory, '.edits.json'), ...await devices(syncDirectory, '.cloud.json'), ...Object.keys(cloud)]);
   let writes = 0;
+  let complete = true;
   const deadline = performance.now() + 8000;
   await fs.mkdir(syncDirectory, { recursive: true });
   for (const device of localDevices) {
@@ -66,7 +67,8 @@ export async function syncDreameAliases(directory: string, api: Api) {
     for (const value of legacy) {
       const id = Number(jsonObject(value).id);
       if (!idValid(id)) throw new Error('Invalid legacy alias ID');
-      if (items[id] || Object.hasOwn(edits, id) || writes >= 8 || performance.now() >= deadline) continue;
+      if (items[id] || Object.hasOwn(edits, id)) continue;
+      if (writes >= 8 || performance.now() >= deadline) { complete = false; continue; }
       writes++;
       const result = jsonObject(await api.changeDreameAlias(device, id, alias(value, id), 0, randomUUID(), null));
       if (result.row !== null) items[id] = row(result.row, id);
@@ -79,7 +81,8 @@ export async function syncDreameAliases(directory: string, api: Api) {
           (edit.priorEdit !== null && !isUuid(edit.priorEdit))) throw new Error('Invalid Dreame alias edit');
       const receipt = acknowledged[key] as Receipt | undefined;
       if (receipt?.editId === edit.editId && typeof receipt.conflict === 'boolean') { processed[key] = receipt; continue; }
-      if (edit.editScope !== null && edit.editScope !== scope || writes >= 8 || performance.now() >= deadline) continue;
+      if (edit.editScope !== null && edit.editScope !== scope) continue;
+      if (writes >= 8 || performance.now() >= deadline) { complete = false; continue; }
       writes++;
       const result = jsonObject(await api.changeDreameAlias(device, id, alias(edit.value, id), edit.baseRevision, edit.editId, edit.priorEdit));
       if (typeof result.conflict !== 'boolean') throw new Error('Invalid Dreame alias mutation result');
@@ -89,4 +92,5 @@ export async function syncDreameAliases(directory: string, api: Api) {
     const next = { scope, items, processed };
     if (!isDeepStrictEqual(previous, next)) await write(file, next);
   }
+  return complete;
 }

@@ -50,6 +50,14 @@ export class OperationCoordinator {
     return !this.#closing && !this.#held(component) && !this.#devHeld(component) && !this.#waiting.has(component) && !this.#owners.has(component);
   }
 
+  // A background reconcile is not a reason to disconnect work that only needs the component to be
+  // running; maintenance, a waiting operation or a held component is.
+  isServing(component: string): boolean {
+    const owner = this.#owners.get(component);
+    return !this.#closing && !this.#held(component) && !this.#devHeld(component) && !this.#waiting.has(component) &&
+      (owner === undefined || owner === 'reconcile');
+  }
+
   async run<T>(components: readonly string[], action: string, task: () => Promise<T>): Promise<T> {
     this.#requireAvailable(components, action);
     if (this.#closing || components.some(component => this.#waiting.has(component) ||

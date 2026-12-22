@@ -61,6 +61,8 @@ export class ShadowAgent {
   #headsUnsupportedUntil = 0;
   #wakeSnapshot = false;
   #wakeHeads = false;
+  #heard = false;
+  #headsFailures = 0;
   #wake: (() => void) | null = null;
 
   constructor(stateDirectory: string, installDirectory: string) {
@@ -89,7 +91,7 @@ export class ShadowAgent {
 
   // Contact is current while the bell is connected (it announces changes) or while recent
   // heads show nothing changed; without either, the old short window applies.
-  #contactWindow() { return this.#bell?.healthy ? 90_000 : 10_000; }
+  #contactWindow() { return this.#bell?.healthy ? 90_000 : 15_000; }
 
   #ring(scope: string) {
     this.#wakeHeads = true;
@@ -345,6 +347,11 @@ export class ShadowAgent {
     const settings = this.#settings;
     if (!settings || this.#paused || this.#work || this.#closing || this.#state === 'denied') return;
     const snapshotDue = now >= this.#next || this.#wakeSnapshot || (this.#session !== null && now >= this.#session.refreshAt);
+    // Losing the bell ends its long-lived evidence, so the heads are asked at once instead of at
+    // the end of the slow interval that the bell had allowed.
+    const heard = this.#bell?.healthy === true;
+    if (this.#heard && !heard) this.#wakeHeads = true;
+    this.#heard = heard;
     const headsDue = now >= this.#headsAfter || this.#wakeHeads;
     if (!snapshotDue && !headsDue) return;
     return this.#one(async () => {
@@ -430,6 +437,8 @@ export class ShadowAgent {
       const reply = jsonObject(await new ControlPlane({ ...settings, accessToken: session.accessToken }).syncHeads(node));
       const heads = reply.state === 'approved' ? parseHeads(reply.heads) : null;
       if (!heads) { this.#gate.forget(); return; }
+      this.#headsFailures = 0;
+      this.#gate.setPace(10_000);
       const changed = this.#gate.observe(heads);
       this.#gate.setTrust(bell ? 150_000 : 15_000);
       if (changed.some(scope => scope === 'catalog' || scope === 'climate' || scope === 'lighting')) {
@@ -442,9 +451,18 @@ export class ShadowAgent {
         if (this.#failures === 0) this.#next = Math.max(this.#next, performance.now() + 25_000);
       }
     } catch (error) {
-      // An older server has no heads call, and an outage cannot say what changed: poll as before.
-      this.#gate.forget();
-      if (errorStatus(error) === 404) this.#headsUnsupportedUntil = performance.now() + 600_000;
+      // An older server has no heads call, so every scope is polled. Any other failure says nothing
+      // about the data: the last heads stay valid for the time they were trusted for, and the
+      // question is repeated with a growing pause. Reading everything instead would answer a
+      // struggling project with its heaviest load.
+      if (errorStatus(error) === 404) {
+        this.#gate.forget();
+        this.#gate.setPace(2_500);
+        this.#headsUnsupportedUntil = performance.now() + 600_000;
+      } else {
+        this.#headsFailures++;
+        this.#headsAfter = performance.now() + Math.min(60_000, 2_000 * 2 ** Math.min(this.#headsFailures, 5)) + Math.random() * 250;
+      }
     }
   }
 }

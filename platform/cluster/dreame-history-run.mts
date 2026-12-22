@@ -20,6 +20,11 @@ export { dreameRunEndpoint } from './dreame-run-endpoint.mts';
 export { dreameRunAccess } from './dreame-run-protocol.mts';
 export type { HistoryTransition, RunAccess } from './dreame-run-protocol.mts';
 
+type View = Parameters<Context['bridge']['project']>;
+// The app treats a view older than about 15 seconds as unknown, so a proven view is repeated well
+// inside that time, and one failed request is not reported as a lost ledger before it.
+export const viewRepeat = 4_000;
+const viewGrace = 12_000;
 type LocalAuthority = { scope: DreameScope; node: string; request: string; phase: 'reserving' | 'local' | 'releasing' };
 
 export class DreameHistoryWorker {
@@ -30,7 +35,13 @@ export class DreameHistoryWorker {
   #heartbeat: Promise<void> | null = null;
   #pulseAfter = 0;
   #wasIdle = false;
+  // The last view of the ledger given to the local app: what it showed, when it was last known to be
+  // true, and when the cloud should be asked again.
+  #shown: { view: View; device: string; at: number } | null = null;
   #viewAfter = 0;
+  #viewPause = 0;
+  #failures = 0;
+  #retryAfter = 0;
   #unavailable: { engine: string; at: number } | null = null;
   #manual: Promise<void> | null = null;
   #manualWatch: Promise<void> | null = null;
@@ -291,7 +302,6 @@ export class DreameHistoryWorker {
       dreamePassPreset(payload, request, true);
     if (parsed.format === 4 && parsed.release && !parsed.native) return null;
     return this.#operatorCommand(async () => {
-      this.#ledger.invalidate();
       const prior = await this.#rpc(context, { operation: 'read', runId: request });
       if (prior) {
         const original = context.access.open(request, prior.checkpoint).plan;
@@ -356,30 +366,31 @@ export class DreameHistoryWorker {
       const target = this.#roleChange.target;
       return this.#serial(() => this.#changeRole(context, target)).catch(() => { this.#state = 'roleChangePending'; });
     }
-    if (!context) { this.#state = this.#pending ? 'submissionPending' : 'waiting'; this.#health = null; return; }
+    if (!context) {
+      this.#state = this.#pending ? 'submissionPending' : 'waiting';
+      this.#health = null;
+      this.#shown = null;
+      return;
+    }
     // Idle means the cloud says the ledger is unchanged and this computer has no run to drive.
     const idle = context.quiet?.() === true && !this.#pending && !this.#operator &&
       (!this.#run || ['complete', 'cancelled'].includes(this.#run.state));
-    if (this.#wasIdle && !idle) { this.#ledger.invalidate(); this.#viewAfter = 0; }
+    if (this.#wasIdle && !idle) this.#viewAfter = 0;
     this.#wasIdle = idle;
-    // The local app's view of the ledger and of who is ready is refreshed every turn while a run
-    // is in play, and about twice a minute when nothing is happening (a ring ends the quiet).
-    if (typeof context.bridge.project === 'function' && !this.#view && (!idle || performance.now() >= this.#viewAfter)) {
-      this.#viewAfter = performance.now() + 30_000;
-      this.#view = this.#publishView(context).catch(async () => {
-        this.#viewAfter = 0;
-        if (!this.#closed && !this.#roleChange) await context.bridge.projectUnknown?.().catch(() => {});
-      }).finally(() => { this.#view = null; });
-    }
+    // With no run to drive, an unreachable cloud is asked again at a growing interval. A run in play
+    // is never slowed down, and a person's command is still served below.
+    const settled = !this.#pending && !this.#operator && (!this.#run || ['complete', 'cancelled'].includes(this.#run.state));
+    const waiting = settled && performance.now() < this.#retryAfter;
+    if (typeof context.bridge.project === 'function' && !this.#view) this.#refreshView(context, idle, waiting);
     this.#serviceManual(context);
     if (this.#role === 'executor' && this.#run?.state === 'dispatching' && this.#run.owner === context.node && !this.#remoteControl) {
       this.#remoteControl = this.#controls.deliver(context, this.#run).catch(() => {}).finally(() => { this.#remoteControl = null; });
     }
-    if (this.#role === 'executor' && !this.#heartbeat && (!idle || !this.#health || performance.now() >= this.#pulseAfter)) {
+    if (this.#role === 'executor' && !this.#heartbeat && !waiting && (!idle || !this.#health || performance.now() >= this.#pulseAfter)) {
       this.#heartbeat = this.#pulse(context, idle).catch(() => { this.#health = null; })
         .finally(() => { this.#heartbeat = null; this.#pulseAfter = performance.now() + (idle ? 5000 : 0); });
     }
-    if (this.#work || this.#operator) return this.#heartbeat;
+    if (this.#work || this.#operator || waiting) return this.#heartbeat;
     return this.#serial(async () => {
       try {
         if (this.#pending) await this.#submit(context);
@@ -561,12 +572,10 @@ export class DreameHistoryWorker {
     }
     this.#unavailable = null;
     const canExecuteExtended = status.regularPlans === true && await this.#ledger.supportsExtendedPlans(context);
-    const hold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2
-      ? await this.#ledger.mapHoldAvailability(context, idle) : null;
-    if (hold && !hold.reachable) throw new Error('Dreame map hold availability could not be verified');
-    const mapHold = hold?.supported === true;
-    const guarded = mapHold && status.shortcutProtocol === 2 && (await this.#ledger.shortcutCapability(context, idle)).supported;
-    const area = guarded && status.regularAreaProtocol === 1 && (await this.#ledger.areaCapability(context, idle)).supported;
+    const mapHold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2 &&
+      await this.#ledger.supports(context, 'mapHold');
+    const guarded = mapHold && status.shortcutProtocol === 2 && await this.#ledger.supports(context, 'shortcut');
+    const area = guarded && status.regularAreaProtocol === 1 && await this.#ledger.supports(context, 'area');
     const event = area ? 'area-plan-v1' : guarded ? 'shortcut-v2' : mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
       status.regularRooms === true ? 'regular-rooms-v1' : undefined;
     await this.#rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
@@ -780,6 +789,36 @@ export class DreameHistoryWorker {
       ...(selected.plan.format === 3 && selected.plan.area && isUuid(result.nextMapSignature) ? { mapSignature: result.nextMapSignature } : {}) });
   }
 
+  // Keeps the local app's view of the ledger truthful and steady. The cloud is asked every turn while
+  // a run is in play. When nothing is happening the head proves the last answer is still right, so
+  // that answer is repeated to the app over loopback and the cloud is asked only now and then.
+  #refreshView(context: Context, idle: boolean, waiting: boolean) {
+    const now = performance.now();
+    const shown = this.#shown?.device === context.access.scope.device ? this.#shown : null;
+    const lost = async () => {
+      if ((!this.#shown || performance.now() - this.#shown.at > viewGrace) && !this.#closed && !this.#roleChange)
+        await context.bridge.projectUnknown?.().catch(() => {});
+    };
+    const track = (work: Promise<unknown>) => {
+      this.#view = work.then(() => {}).catch(() => {}).finally(() => { this.#view = null; });
+    };
+    if (idle && shown && now < this.#viewAfter) {
+      if (now - shown.at < viewRepeat) return;
+      track(context.bridge.project(...shown.view).then(() => { if (this.#shown === shown) shown.at = performance.now(); }));
+      return;
+    }
+    if (waiting) { track(lost()); return; }
+    track(this.#publishView(context).then(ready => {
+      // A computer that has just dropped out is looked for again soon, then less and less often.
+      this.#viewPause = ready ? 30_000 : Math.min(30_000, this.#viewPause < 30_000 && this.#viewPause ? this.#viewPause * 2 : 5_000);
+      this.#viewAfter = performance.now() + this.#viewPause;
+    }, async () => {
+      this.#viewAfter = performance.now() + 5_000;
+      await lost();
+    }));
+  }
+
+  // Asks the cloud, shows the answer to the app and reports whether an executor is ready.
   async #publishView(context: Context) {
     const run = await this.#ledger.readActive(context);
     const regularPlansAvailable = await this.#ledger.supportsExtendedPlans(context);
@@ -794,13 +833,25 @@ export class DreameHistoryWorker {
     const guard = run?.shortcut && this.#role === 'executor' && observer === context.node
       ? this.#shortcutGuard(run, context.access.open(run.runId, run.checkpoint)) : null;
     const areaReady = !run && (await this.#ledger.areaCapability(context)).ready !== null;
-    if (!this.#closed && !this.#roleChange) await context.bridge.project(run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard, areaReady);
+    if (this.#closed || this.#roleChange) return ready;
+    const view: View = [run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard, areaReady];
+    await context.bridge.project(...view);
+    this.#shown = { view, device: context.access.scope.device, at: performance.now() };
+    return ready;
   }
 
   async #read(context: Context) {
-    context.ledgerRead?.();
-    try { return await this.#readLedger(context); }
-    catch (error) { context.ledgerFailed?.(); throw error; }
+    try {
+      const run = await (context.readLedger ? context.readLedger(() => this.#readLedger(context)) : this.#readLedger(context));
+      this.#failures = 0;
+      this.#retryAfter = 0;
+      return run;
+    } catch (error) {
+      this.#failures++;
+      // The first repeat is immediate; an outage then settles at four requests a minute.
+      this.#retryAfter = performance.now() + (this.#failures > 1 ? Math.min(15_000, 2_500 * 2 ** Math.min(this.#failures - 1, 3)) : 0);
+      throw error;
+    }
   }
 
   async #readLedger(context: Context) {
