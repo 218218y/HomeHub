@@ -19,6 +19,7 @@ const vaultLimit = 1024 * 1024
 type vaultChannel struct {
 	configprofile.Camera
 	Label   string `json:"label,omitempty"`
+	MAC     string `json:"mac,omitempty"`
 	Missing bool   `json:"missing,omitempty"`
 }
 
@@ -181,6 +182,24 @@ func (vault xiaomiVault) lookup(req request) (cameraProfile, bool) {
 		}
 	}
 	return cameraProfile{}, false
+}
+
+// cameraMAC is the hardware address from the last account refresh. A camera
+// that no saved account describes has none.
+func (vault xiaomiVault) cameraMAC(did, model string) string {
+	var mac string
+	for _, account := range vault.Accounts {
+		for _, camera := range account.Channels {
+			if camera.DID != did || camera.Model != model || camera.MAC == "" {
+				continue
+			}
+			if mac != "" && mac != camera.MAC {
+				return ""
+			}
+			mac = camera.MAC
+		}
+	}
+	return mac
 }
 
 func (vault xiaomiVault) hasDualPeer(req request, profile cameraProfile) bool {

@@ -14,6 +14,14 @@ test('the service summary names the engine, the recording tool and its connectio
   assert.match(describeCameraHealth({ ...healthy, device: { ...healthy.device, issue: 'missingExecutable' } }), /מנוע ההקלטות חסר/);
 });
 
+test('a camera address used by a second device is named with that device', () => {
+  const conflicts = [{ host: '192.168.1.3', other: '7c:b8:e6:00:00:02' }, { host: '<b>', other: '7c:b8:e6:00:00:02' }, { host: '192.168.1.4' }];
+  const text = describeCameraHealth({ ...healthy, device: { ...healthy.device, addressConflicts: conflicts } });
+  assert.match(text, /כתובת המצלמה 192\.168\.1\.3 משמשת גם מכשיר נוסף \(7c:b8:e6:00:00:02\)/);
+  assert.equal(text.match(/משמשת גם/g).length, 1);
+  assert.doesNotMatch(text, /<b>/);
+});
+
 test('build details appear only for a verified manifest and only in their expected shape', () => {
   const build = { baseVersion: '1.2.3', backportVersion: '<script>', sha256: 'a'.repeat(64), go2rtcLibrary: '1.9.8' };
   assert.doesNotMatch(describeCameraHealth({ ...healthy, build }), /Xiaomi/);

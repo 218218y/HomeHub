@@ -37,6 +37,12 @@ func (a *vaultAccount) recordDiscovery(at time.Time, state string, found []*clou
 	if state == "complete" || state == "partial" {
 		status.LastSuccess = status.LastAttempt
 		a.Refreshed = at
+		for name, channel := range a.Channels {
+			if mac := uniqueCameraMAC(found, channel.DID, channel.Model); mac != "" {
+				channel.MAC = mac
+				a.Channels[name] = channel
+			}
+		}
 	}
 	switch state {
 	case "complete":

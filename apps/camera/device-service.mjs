@@ -7,6 +7,7 @@ import { supportsTalk, talkCommand, talkRequestLimit, otherTalkActive } from './
 import { createSharedLive } from './shared-live.mjs';
 import { archiveFiles } from './archive-files.mjs';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
+import { addressConflicts } from './address-conflicts.mjs';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
 import { archiveQueue } from './archive-queue.mjs';
@@ -171,7 +172,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           if (!signal.aborted) throw new DeviceError('cameraUnavailable');
         } catch (error) {
           if (opened || seenMedia || signal.aborted ||
-              error?.message !== 'transport' && !(review && error?.message === 'sessionExpired')) throw error;
+              !['transport', 'addressConflict'].includes(error?.message) && !(review && error?.message === 'sessionExpired')) throw error;
           return error;
         } finally {
           await session.stop();
@@ -193,7 +194,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (!unreachable) return;
       // Without a new address a recording still gets one more try: a camera with a
       // weak wireless link disappears for a few seconds and then answers again.
-      if (!await relocate(target, configured, signal) && !review) throw unreachable;
+      // A second device at the same address is not a move, so nothing is searched.
+      const moved = unreachable.message !== 'addressConflict' && await relocate(target, configured, signal);
+      if (!moved && !review) throw unreachable;
       const again = await run();
       if (again) throw again.message === 'sessionExpired' ? new DeviceError('cameraFull', 409) : again;
     }, { owner, review, ticket, id, tab });
@@ -668,7 +671,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           // A background failure is an advisory result, not a successful
           // refresh. Preserve it in health and advertise the real cooldown.
           if (!['deviceAuthentication', 'deviceAuthResponse', 'profileSignIn', 'profileUnavailable',
-            'transport', 'cameraUnavailable'].includes(code)) throw error;
+            'transport', 'addressConflict', 'cameraUnavailable'].includes(code)) throw error;
           rememberError(error, abort.signal, target, action, id);
           const key = recordingIndexKey(target, revision);
           const retryAt = Math.max(Date.now() + 15000, backgroundRecovery.retryAt(target), Date.parse(catalogs.state(key).retryAt) || 0);
@@ -895,6 +898,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       addressSettingsIssue, addressRecoveryPending: records ? Object.keys(records).length : 0,
       addressRecoveryIssue: records ? null : 'addressRecoveryUnreadable',
       addressRecoveryOrphans: recoveryState?.orphans ?? null,
+      addressConflicts: addressConflicts.list(),
       sessions: sessions.size + shared.size, processes: activeWorkers(), cameraLeases: busy.size, controlReservations: controls.size,
       archiveRequests: archives.size,
       archiveCache: files.health(),

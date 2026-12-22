@@ -17,6 +17,7 @@ export const cameraErrors = Object.freeze({
   addressRecoveryPending: 'עדכון הכתובת טרם הושלם. המערכת מנסה לשחזר את כתובות הערוצים.',
   cameraUnavailable: 'החיבור למצלמה הסתיים. אפשר לנסות שוב.',
   transport: 'המצלמה לא השיבה לפתיחת החיבור.',
+  addressConflict: 'מכשיר אחר ברשת משתמש בכתובת של המצלמה ומפריע לחיבור. קבעו בנתב כתובת קבועה ושונה לכל אחד מהם.',
   deviceAuthentication: 'המצלמה דחתה את אימות החיבור. בדקו את חשבון Xiaomi וכתובת המצלמה.',
   deviceAuthResponse: 'התקבלה תשובת אימות לא תקינה מהמצלמה. נסו להתחבר שוב.',
   sessionExpired: 'החיבור להקלטות הסתיים. אפשר לנסות שוב.',
