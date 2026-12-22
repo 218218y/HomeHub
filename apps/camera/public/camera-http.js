@@ -8,6 +8,7 @@ export const cameraErrors = Object.freeze({
   cameraEventsUnavailable: 'סיווג האירועים מ־Xiaomi אינו זמין כרגע.',
   cameraBusy: 'המצלמה מטפלת בבקשה נוספת. נסו שוב בעוד רגע.',
   cameraInUse: 'המצלמה פתוחה במקום נוסף. השהו אותה שם ונסו שוב.',
+  cameraFull: 'המצלמה פתוחה כבר במספר הצפיות המרבי שהיא מאפשרת. סגרו אותה במחשב או בטלפון אחר ונסו שוב.',
   archiveInUse: 'הקלטה אחרת מנוגנת כרגע. סגרו אותה ונסו שוב.',
   profileUnavailable: 'לא נמצאה הגדרת חיבור עבור המצלמה.',
   profileSignIn: 'החיבור לחשבון Xiaomi דורש אימות מחדש.',
@@ -77,8 +78,12 @@ export async function checked(response) {
   // Older relays also send error envelopes as text/plain. This path can
   // only explain a failed request, never establish command success.
   const payload = await readJson(response, AbortSignal.timeout(4000), 64 * 1024, true).catch(() => undefined);
-  const code = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
-    ? payload.error : undefined;
+  throw cameraFailure(payload && typeof payload === 'object' && 'error' in payload ? payload.error : undefined);
+}
+
+/** @param {unknown} reported */
+export function cameraFailure(reported) {
+  const code = typeof reported === 'string' ? reported : undefined;
   const message = code && Object.hasOwn(cameraErrors, code) ? cameraErrors[code] : undefined;
-  throw Object.assign(new Error(message ?? 'החיבור למציג אינו זמין. נסו שוב.'), { code });
+  return Object.assign(new Error(message ?? 'החיבור למציג אינו זמין. נסו שוב.'), { code });
 }

@@ -176,7 +176,14 @@ export async function forwardHttp(req, res, target, settings, session, fail, sti
     const upstream = request(target.origin + target.upstream + target.search, {
       method: req.method, headers: forwardedHeaders, signal: controller.signal,
     });
-    upstream.setTimeout(65000, () => upstream.destroy(new Error('Upstream timed out')));
+    // A paused recording leaves the application waiting for this reader, which
+    // is not a silent application. Such a pause is still limited to ten minutes.
+    let pauses = 0;
+    upstream.setTimeout(65000);
+    upstream.on('timeout', () => {
+      if (res.headersSent && res.writableNeedDrain && ++pauses < 10) upstream.setTimeout(65000);
+      else upstream.destroy(new Error('Upstream timed out'));
+    });
     upstream.on('error', () => { if (!controller.signal.aborted) fail(502); });
     upstream.on('response', async response => {
       try {

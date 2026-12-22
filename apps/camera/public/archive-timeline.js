@@ -6,7 +6,8 @@ export { archiveHours, localParts, localInstants, localSeconds, dayBounds, cover
 /** @typedef {import('./archive-timeline-model.js').Clip} Clip */
 /** @typedef {import('./archive-timeline-model.js').Span} Span */
 /** @typedef {{x: number, y: number}} PointerPosition */
-/** @typedef {{x: number, from: number, width: number, moved: boolean, pinch: boolean}} Gesture */
+/** @typedef {{at: number, offset: number}} Pan */
+/** @typedef {{x: number, pan: Pan, width: number, moved: boolean, pinch: boolean}} Gesture */
 /** @typedef {{hidden: boolean, disabled: boolean, busy: boolean, title: string}} PersonStep */
 /** @typedef {{min: number, max: number, value: number, text: string, markerLeft: number, markerHidden: boolean}} TimelineCursor */
 /** @typedef {{day: string, dates: ReturnType<typeof timelineDates>, clock: string, cursor: TimelineCursor,
@@ -27,6 +28,8 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
   const pointers = new Map();
   let start = NaN, end = NaN, from = NaN, to = NaN, position = NaN;
   let navigationStart = NaN, navigationEnd = NaN;
+  // The instant that panning moves, and how far the middle of the ruler is from it.
+  /** @type {Pan | undefined} */ let panned;
   /** @type {string | undefined} */ let day;
   /** @type {number | undefined} */ let preview;
   /** @type {number | undefined} */ let wheelTimer;
@@ -147,6 +150,21 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     ({ from, to } = timelineViewport(navigationStart, navigationEnd, center, duration));
     schedulePaint();
   }
+  /** The marker keeps its place while the ruler moves under it. At the first and
+   * last day the ruler stops and the marker goes on, so every hour is reachable.
+   * @returns {Pan} */
+  function panStart() {
+    if (panned) return panned;
+    const at = preview ?? position;
+    return at >= from && at < to ? { at, offset: midpoint() - at } : { at: midpoint(), offset: 0 };
+  }
+  /** @param {Pan} start @param {number} distance */
+  function pan({ at: origin, offset }, distance) {
+    const at = clamp(origin + distance, navigationStart, navigationEnd);
+    viewport(at + offset);
+    showPreview(at);
+    panned = { at, offset };
+  }
   /** @param {number} factor @param {number} anchor @param {number} f */
   function zoom(factor, anchor, f) {
     const span = clamp(width() * factor, Math.min(60, end - start), end - start);
@@ -163,6 +181,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     wheelTimer = undefined;
     const at = preview;
     preview = undefined;
+    panned = undefined;
     onPreview(null);
     if (commit && at !== undefined) {
       // Keep the selected catalogue day authoritative until the seek loads
@@ -190,7 +209,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     if (event.pointerType === 'mouse') range.focus({ preventScroll: true });
     if (!pointers.size) {
       clearPreview();
-      gesture = { x: event.clientX, from, width: width(), moved: false, pinch: false };
+      gesture = { x: event.clientX, pan: panStart(), width: width(), moved: false, pinch: false };
       showPreview(atX(event.clientX));
     }
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -213,8 +232,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     const dx = event.clientX - gesture.x;
     if (Math.abs(dx) > 5) gesture.moved = true;
     if (gesture.moved && gesture.width < navigationEnd - navigationStart - 1) {
-      viewport(gesture.from + gesture.width / 2 - dx * gesture.width / Math.max(1, track.clientWidth));
-      showPreview(midpoint());
+      pan(gesture.pan, -dx * gesture.width / Math.max(1, track.clientWidth));
     } else showPreview(atX(event.clientX));
   });
   listen(track, 'pointerup', event => {
@@ -233,10 +251,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? track.clientWidth : 1;
     if (!event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY))) {
       const dx = (event.deltaX || event.deltaY) * unit;
-      const previous = from;
-      viewport(midpoint() + dx * width() / Math.max(1, track.clientWidth));
-      if (from === previous) return;
-      showPreview(midpoint());
+      pan(panStart(), dx * width() / Math.max(1, track.clientWidth));
       clearTimeout(wheelTimer);
       wheelTimer = setTimeout(() => clearPreview(true), 220);
     } else {
@@ -256,8 +271,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     if (!delta && !['Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     if (event.shiftKey && delta) {
-      viewport(midpoint() + Math.sign(delta) * width() / 3);
-      showPreview(midpoint());
+      pan(panStart(), Math.sign(delta) * width() / 3);
     } else {
       const at = valid(event.key === 'Home' ? start : event.key === 'End' ? end - 1 : (preview ?? position) + delta);
       if (at < from || at >= to) viewport(at);

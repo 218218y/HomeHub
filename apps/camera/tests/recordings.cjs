@@ -448,6 +448,8 @@ async function exerciseNeighbourDays(browser) {
   } finally { await page.close(); }
 }
 
+const archiveLease = url => url.pathname.endsWith('/stream') && url.searchParams.get('mode') === 'archive';
+
 // Connecting to the card takes seconds. Moving the pointer away, over another
 // camera and back must neither cancel that connection nor start a second one.
 async function exercisePointerDuringLoad(browser) {
@@ -457,17 +459,16 @@ async function exercisePointerDuringLoad(browser) {
   const opened = Promise.withResolvers(), connected = Promise.withResolvers();
   const cancelled = [];
   let sessions = 0;
-  page.on('requestfailed', request => { if (request.url().includes('/session?')) cancelled.push(request.failure()?.errorText); });
   try {
     await page.addInitScript(() => localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ policy: 'keep', groupRooms: false })));
     await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true, cameras: ids.map((id, index) => ({
       id, layoutId: id, name: 'מצלמה ' + (index + 1), features: { recordings: true, direct: true, group: id } })) } }));
-    await page.route('**/session?*', async route => {
-      if (new URL(route.request().url()).searchParams.get('mode') !== 'archive') return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
+    await page.routeWebSocket(archiveLease, async socket => {
       sessions++;
+      socket.onClose(() => cancelled.push('closed'));
       opened.resolve();
       await connected.promise;
-      await route.fulfill({ status: 200, body: '' }).catch(() => {});
+      socket.send('{"type":"ready"}');
     });
     await page.route(url => url.pathname.endsWith('/archive'), route => {
       const cached = new URL(route.request().url()).searchParams.has('cacheOnly');
@@ -489,7 +490,7 @@ async function exercisePointerDuringLoad(browser) {
     connected.resolve();
     await tile.locator('.day-rail-track').waitFor();
     assert.equal(await tile.locator('.camera-archive-alert').isVisible(), false);
-    assert.deepEqual(cancelled, []);
+    assert.equal(sessions, 1);
   } finally { await page.close(); }
 }
 
@@ -562,7 +563,7 @@ async function exerciseMultipleCameras(browser) {
         recordings: true, direct: index === 0, archiveRecording: index === 0, group: index === 3 ? ids[0] : id,
       } })),
     } }));
-    await page.route('**/api/devices/' + ids[0] + '/session?*', route => route.fulfill({ status: 200, body: '' }));
+    await page.routeWebSocket(archiveLease, socket => socket.send('{"type":"ready"}'));
     await page.route(url => url.pathname.endsWith('/archive'), route => {
       const url = new URL(route.request().url());
       const id = url.pathname.split('/').at(-2);
@@ -1060,21 +1061,24 @@ async function exerciseContinuous(browser) {
   }));
   await page.addInitScript(() => {
     if (window !== top) return;
-    const request = window.fetch;
     window.reviewSessions = 0;
-    window.fetch = (href, options) => {
-      if (!String(href).includes('/session?') || !String(href).includes('mode=archive')) return request(href, options);
-      window.reviewSessions++;
-      const body = new ReadableStream({
-        start(stream) {
-          options.signal.addEventListener('abort', () => {
-            window.reviewSessions--;
-            stream.error(options.signal.reason);
-          }, { once: true });
-        },
-      });
-      return Promise.resolve(new Response(body));
-    };
+    class Lease extends EventTarget {
+      open = true;
+      constructor() {
+        super();
+        window.reviewSessions++;
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: '{"type":"ready"}' })));
+      }
+      close() {
+        if (!this.open) return;
+        this.open = false;
+        window.reviewSessions--;
+        this.dispatchEvent(new Event('close'));
+      }
+    }
+    window.WebSocket = new Proxy(window.WebSocket, { construct(Socket, args) {
+      return new URL(args[0]).searchParams.get('mode') === 'archive' ? new Lease() : new Socket(...args);
+    } });
     if (window === top) localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep', groupRooms: false }));
   });
   await page.route('**/api/cameras', route => route.fulfill({ json: {

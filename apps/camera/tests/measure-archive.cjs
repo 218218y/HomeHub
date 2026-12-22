@@ -121,8 +121,8 @@ async function measure() {
       };
       page.on('request', request => {
         if (isWindow(request)) windows++;
-        if (new URL(request.url()).pathname.endsWith('/session')) sessionRequests++;
       });
+      page.on('websocket', socket => { if (new URL(socket.url()).searchParams.get('mode') === 'archive') sessionRequests++; });
       page.on('response', response => {
         if (!isWindow(response.request())) return;
         if (!response.ok()) failures[response.status()] = (failures[response.status()] ?? 0) + 1;

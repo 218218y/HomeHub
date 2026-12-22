@@ -156,6 +156,49 @@ test('dragging the entire day rail crosses midnight in both directions and seeks
   rail.dispose();
 });
 
+test('dragging a whole-day rail reaches every hour of the first and last recorded days', t => {
+  environment(t);
+  const { track, range, rail, seeks, previews, state } = railFixture();
+  const first = '2026-11-23';
+  const hour = 3600, pixels = hours => hours * 500 / 24;
+  const select = (date, at) => rail.setDay({ date, days: [first, day], clips: [] }, at);
+  const press = x => event(track, 'pointerdown', { pointerType: 'mouse', button: 0, pointerId: 1, clientX: x, clientY: 0 });
+  const move = x => { event(track, 'pointermove', { pointerId: 1, clientX: x, clientY: 0 }); return previews.at(-1); };
+  const release = () => event(track, 'pointerup', { pointerId: 1 });
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) <= 1, `${(actual - start) / hour} instead of ${(expected - start) / hour}`);
+
+  // On the last day the rail cannot move further, and the marker continues.
+  select(day, start + 9 * hour);
+  press(400);
+  near(move(400 - pixels(2)), start + 11 * hour);
+  near(move(400 - pixels(5)), start + 14 * hour);
+  assert.ok(Math.abs(state.cursor.markerLeft - 14 * 100 / 24) < 0.1, 'the marker shows the chosen hour');
+  near(move(400 - pixels(9)), start + 18 * hour);
+  release();
+  near(seeks.at(-1), start + 18 * hour);
+  // The next drag continues from there, up to the last second of the day.
+  press(450);
+  near(move(450 - pixels(3)), start + 21 * hour);
+  near(move(0), start + 24 * hour - 1);
+  // Turning back crosses noon again without a jump.
+  near(move(450 + pixels(1)), start + 17 * hour);
+  event(track, 'pointercancel', { pointerId: 1 });
+
+  event(track, 'wheel', { deltaX: pixels(2), deltaY: 0, deltaMode: 0, ctrlKey: false, shiftKey: false });
+  event(track, 'wheel', { deltaX: pixels(2), deltaY: 0, deltaMode: 0, ctrlKey: false, shiftKey: false });
+  near(previews.at(-1), start + 22 * hour);
+  event(range, 'blur');
+
+  const [firstStart] = dayBounds(first);
+  select(first, firstStart + 15 * hour);
+  press(100);
+  near(move(100 + pixels(6)), firstStart + 9 * hour);
+  near(move(100 + pixels(14)), firstStart + hour);
+  release();
+  near(seeks.at(-1), firstStart + hour);
+  rail.dispose();
+});
+
 test('dragging into another day shows its coverage and markers before the pointer is released', t => {
   const { frames } = environment(t);
   const { track, rail, seeks, show, state, wanted } = railFixture();

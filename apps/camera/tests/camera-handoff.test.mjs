@@ -67,4 +67,10 @@ test('native lease refuses a foreign archive and cancelled wait cannot consume a
   const replacement = await leases.acquire('dual', signal, { owner: 'b' }, () => false, before);
   assert.equal(consumed, 1);
   replacement.release();
+  // A reloaded page may ask before the service noticed that the old one closed.
+  const closing = leases.reserve('dual', signal, { owner: 'a', review: true });
+  const reloaded = leases.acquire('dual', signal, { owner: 'c', review: true }, () => false, before);
+  setTimeout(() => closing.release(), 60);
+  (await reloaded).release();
+  assert.equal(consumed, 2);
 });

@@ -20,7 +20,7 @@ const fixture = data => `
     if (url.endsWith('/device-tool.mjs')) return { format: 'module', shortCircuit: true, source: \`
       import { PassThrough } from 'node:stream'; import { EventEmitter } from 'node:events';
       import { appendFileSync, readFileSync } from 'node:fs'; import { DeviceError } from './device-protocol.mts';
-      const state = () => JSON.parse(readFileSync(${JSON.stringify(join(data, 'network.json')).replaceAll('\\', '\\\\')}, 'utf8'));
+      let refused = 0; const state = () => JSON.parse(readFileSync(${JSON.stringify(join(data, 'network.json')).replaceAll('\\', '\\\\')}, 'utf8'));
       const log = line => appendFileSync(${JSON.stringify(join(data, 'calls.txt')).replaceAll('\\', '\\\\')}, line + '\\\\n');
       export const verifyBuild = async () => ({ verified: true, build: null });
       export const activeWorkers = () => 0, stopWorkers = async () => {};
@@ -33,10 +33,10 @@ const fixture = data => `
         const worker = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: null, signalCode: null, kill() { end(null); } });
         let settle; const done = new Promise(resolve => { settle = resolve; });
         const end = error => { if (worker.exitCode !== null) return; worker.exitCode = error ? 1 : 0; worker.stdout.end(); settle(error); worker.emit('close'); };
-        const { answers, failure = 'transport' } = state();
+        const { answers, failure = 'transport', full = 0 } = state();
         signal.addEventListener('abort', () => end(null), { once: true });
         worker.stdin.on('finish', () => end(null)); worker.stdin.resume();
-        setImmediate(() => { if (answers !== host) return end(new DeviceError(failure));
+        setImmediate(() => { if (refused < full) { refused++; return end(null); } if (answers !== host) return end(new DeviceError(failure));
           const packet = Buffer.alloc(10); packet[0] = 'J'.charCodeAt(0); packet.writeUInt32BE(1, 5); packet[9] = 49; worker.stdout.write(packet); });
         return { worker, done, stop: () => end(null) }; };\` };
     return next(url, context);
@@ -104,5 +104,15 @@ test('opening recordings finds a camera that moved to another address, once and 
     await network({ answers: null, found: '192.168.1.90', failure: 'cameraUnavailable' });
     assert.deepEqual(await open(), { status: 502, error: 'cameraUnavailable' });
     assert.deepEqual(await calls(), ['session 192.168.1.77'], 'only an unanswered address is looked up');
+  });
+  await service(async open => {
+    await network({ answers: '192.168.1.77', full: 2 });
+    assert.deepEqual(await open(), { status: 200, error: undefined }, 'a place that frees up in time is used');
+    assert.deepEqual(await calls(), Array(3).fill('session 192.168.1.77'));
+  });
+  await service(async open => {
+    await network({ answers: '192.168.1.77', full: 9 });
+    assert.deepEqual(await open(), { status: 409, error: 'cameraFull' }, 'a camera with all its viewers says so');
+    assert.deepEqual(await calls(), Array(3).fill('session 192.168.1.77'));
   });
 });

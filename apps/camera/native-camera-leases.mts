@@ -44,8 +44,9 @@ export function nativeCameraLeases() {
       if (other.session && !other.signal.aborted && !closing()) {
         conflict = other.session.review ? 'archiveInUse' : 'cameraInUse';
         if (session?.owner !== other.session.owner) {
-          // A review may arrive just before the previous live tab closes.
-          if (!session?.review || other.session.review) throw new DeviceError(conflict, 409);
+          // A page that was just closed or reloaded may still be on its way out
+          // when its replacement asks for the same camera.
+          if (!session?.review && !other.session.review) throw new DeviceError(conflict, 409);
           until = started + 850;
         }
       }
