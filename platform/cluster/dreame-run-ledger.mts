@@ -33,7 +33,14 @@ export class RunLedger {
     return supported;
   }
 
-  async shortcutCapability(context: Context) {
+  // A quiet, idle computer re-checks who is ready far less often; starting a run clears the answers.
+  invalidate() {
+    this.#shortcut = null;
+    this.#area = null;
+    this.#mapHoldReadiness = null;
+  }
+
+  async shortcutCapability(context: Context, idle = false) {
     const device = context.access.scope.device;
     if (this.#shortcut?.device === device && this.#shortcut.until > performance.now()) return this.#shortcut;
     const reply = await context.api.dreameHistoryRun(device, { operation: 'shortcut_capability' }).catch(error => {
@@ -44,10 +51,10 @@ export class RunLedger {
     if (result.protocol !== 2 || !(result.executor === null || isUuid(result.executor))) {
       return this.#shortcut = { device, until: performance.now() + 15000, ready: null, supported: false };
     }
-    return this.#shortcut = { device, until: performance.now() + 2500, ready: result.executor, supported: true };
+    return this.#shortcut = { device, until: performance.now() + (idle ? 15_000 : 2500), ready: result.executor, supported: true };
   }
 
-  async areaCapability(context: Context) {
+  async areaCapability(context: Context, idle = false) {
     const device = context.access.scope.device;
     if (this.#area?.device === device && this.#area.until > performance.now()) return this.#area;
     const reply = await context.api.dreameHistoryRun(device, { operation: 'area_capability' }).catch(error => {
@@ -58,17 +65,17 @@ export class RunLedger {
     if (result.protocol !== 1 || !(result.executor === null || isUuid(result.executor))) {
       return this.#area = { device, until: performance.now() + 15000, ready: null, supported: false };
     }
-    return this.#area = { device, until: performance.now() + 2500, ready: result.executor, supported: true };
+    return this.#area = { device, until: performance.now() + (idle ? 15_000 : 2500), ready: result.executor, supported: true };
   }
 
-  async mapHoldAvailability(context: Context) {
+  async mapHoldAvailability(context: Context, idle = false) {
     const device = context.access.scope.device;
     const cached = this.#mapHoldReadiness;
     if (cached?.device === device && cached.until > performance.now()) return cached;
     if (this.#mapHoldLookup?.device === device) return this.#mapHoldLookup.result;
     const result = (async () => {
       const availability = await context.api.dreameMapHoldExecutor?.(device)
-        .then(executor => ({ executor, supported: true, reachable: true, retry: 2500 }), error => ({
+        .then(executor => ({ executor, supported: true, reachable: true, retry: idle ? 15_000 : 2500 }), error => ({
           executor: null, supported: !missingRpc(error) && cached?.device === device && cached.supported,
           reachable: missingRpc(error), retry: missingRpc(error) ? 30_000 : 2500,
         }));

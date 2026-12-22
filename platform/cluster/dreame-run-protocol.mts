@@ -45,7 +45,10 @@ export type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun' | 'd
     'dreameFinishManualControl' | 'dreameRecordStageIntent' | 'dreameStageObservation' | 'dreameStationProgress'> &
   Partial<Pick<ControlPlane, 'dreameMapHoldExecutor' | 'dreameAdmitManual' | 'dreameSetLocalAuthority'>>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
-export type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
+// quiet() is true while the cloud's head for the run ledger is known and unchanged: an idle computer
+// then keeps its heartbeat but stops reading the ledger every turn.
+export type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint; quiet?: () => boolean;
+  ledgerRead?: () => void; ledgerFailed?: () => void };
 export const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 export function mapHoldPlan(input: unknown): MapHoldPlan {

@@ -83,9 +83,10 @@ export function dreameReplicaEndpoint(port: number, token: string, generation: s
 }
 
 export async function reconcileDreame(folder: string, scope: DreameScope, key: Buffer, cloud: Cloud,
-  local: Local | null, mayPublish: boolean, collection: DreameCollection = 'exclusions') {
+  local: Local | null, mayPublish: boolean, collection: DreameCollection = 'exclusions', cloudCurrent = false) {
   const cached = await optional(join(folder, 'cloud.json'), undefined);
-  const remote = dreameCloudSnapshot(await cloud.readDreameShortcuts(scope, null));
+  // The cloud's head for these shortcuts has not moved, so the copy saved by the last read is current.
+  const remote = dreameCloudSnapshot(cloudCurrent && cached !== undefined ? cached : await cloud.readDreameShortcuts(scope, null));
   const before = cached === undefined ? undefined : dreameCloudSnapshot(cached);
   if (before && (before.cursor > remote.cursor || before.cursor === remote.cursor && !isDeepStrictEqual(before, remote))) {
     throw new Error('Dreame cloud shortcut revision regressed or changed');
@@ -236,7 +237,8 @@ export class DreameReplica {
     finally { clear.fill(0); this.#work = null; }
   }
 
-  tick(context: (scope: DreameScope) => Cloud | null, local: (device: string, floor: string, collection: DreameCollection) => Local | null) {
+  tick(context: (scope: DreameScope) => Cloud | null, local: (device: string, floor: string, collection: DreameCollection) => Local | null,
+    gate?: { due(scope: 'dreame-shortcuts'): boolean; started(scope: 'dreame-shortcuts'): void; failed(scope: 'dreame-shortcuts'): void }) {
     const selected = this.#binding;
     const key = this.#key;
     if (!selected || !key || this.#closed || this.#work || performance.now() < this.#next) return;
@@ -248,13 +250,15 @@ export class DreameReplica {
       scope: selected.scope, localDevice: selected.localDevice, publish: selected.publish,
     })).digest('hex');
     const folder = join(this.#root, identity);
+    const current = gate ? !gate.due('dreame-shortcuts') : false;
+    if (gate && !current) gate.started('dreame-shortcuts');
     const sync = async (collection: DreameCollection) => {
       try {
         const directory = collection === 'passes' ? join(folder, 'passes') : folder;
         const scope = collection === 'passes' ? dreamePassScope(selected.scope) : selected.scope;
         await fs.mkdir(directory, { recursive: true });
         const result = await reconcileDreame(directory, scope, key, cloud,
-          local(selected.localDevice, selected.scope.floor, collection), selected.mode === 'edit', collection);
+          local(selected.localDevice, selected.scope.floor, collection), selected.mode === 'edit', collection, current);
         const state = result.conflicts.length ? 'conflict' : result.pending ? 'pending' : 'synced';
         return { state, result };
       } catch (error) {
@@ -268,6 +272,7 @@ export class DreameReplica {
       this.#result = exclusions.result ?? this.#result;
       this.#passState = passes.state;
       this.#passResult = passes.result ?? this.#passResult;
+      if (!current && (this.#state === 'retrying' || this.#passState === 'retrying')) gate?.failed('dreame-shortcuts');
     }).finally(() => {
       this.#work = null;
       this.#next = performance.now() + (this.#state === 'retrying' || this.#state === 'writeDenied' ? 15000 : 5000);
