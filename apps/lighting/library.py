@@ -7,7 +7,7 @@ from local_home.scheduler import next_run, overlapping
 from local_home.household_schedules import schedule_source
 from pydantic import Field
 
-from control import Model, Profile, Schedule, TITLES, actions_conflict, schedule_record
+from control import Model, Profile, Schedule, TITLES, actions_conflict, present, schedule_record
 from errors import Conflict, Invalid, NotFound
 
 
@@ -76,7 +76,9 @@ class Library:
         skipping = bool(upcoming and upcoming[0] == item.get("skip"))
         if skipping:
             upcoming = next_run(item, upcoming[0])
-        return {"id": identity, **item["form"], "next": upcoming[0] if upcoming else None,
+        # Schedules saved by earlier versions still hold the settings they do not change as nulls.
+        form = {**item["form"], "action": present(item["form"].get("action"))}
+        return {"id": identity, **form, "next": upcoming[0] if upcoming else None,
                 "skipping": skipping, "source": schedule_source(self.store(), identity)}
 
     def schedules(self):

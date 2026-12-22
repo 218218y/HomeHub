@@ -427,7 +427,11 @@ pub(crate) async fn project_run(
         .as_ref()
         .zip(shortcut)
         .map(|(run, guard)| (run.id, guard));
-    let snapshot = json!(run);
+    let mut snapshot = json!(run);
+    if held.is_some() {
+        // The page must tell a zone added for one shortcut from a zone the person added.
+        snapshot["forShortcut"] = json!(true);
+    }
     let updated_at = timestamp();
     let mut refresh_map = false;
     let epoch = {

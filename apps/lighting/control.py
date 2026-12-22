@@ -101,9 +101,15 @@ class Schedule(Model):
         return self
 
 
+def present(action):
+    """An action names only the settings it changes; the page refuses a setting without a value."""
+    return action and {key: value for key, value in action.items() if value is not None}
+
+
 def schedule_definition(form, device_id):
     spec = form.model_dump(mode="json")
-    action = {"profile": form.profile} if form.profile else form.action.model_dump(exclude_none=True)
+    spec["action"] = present(spec["action"])
+    action = {"profile": form.profile} if form.profile else dict(spec["action"])
     return {**spec, "action": action, "devices": [device_id], "form": spec, "end_action": OFF}
 
 

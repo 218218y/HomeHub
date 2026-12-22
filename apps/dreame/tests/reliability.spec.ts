@@ -297,21 +297,23 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
     return route.fulfill({ json: { id, status: command.mapOnly ? 'submitted' : 'accepted' } });
   });
   // The hold is published under the id of the request that made it, unless a test says otherwise.
-  const publishHeld = (held: boolean, run = ids[0]) => {
+  const publishHeld = (held: boolean, run = ids[0], hold: Partial<NonNullable<Snapshot['sharedRun']>> = { forShortcut: true }) => {
     revision = held ? 'native-map-held' : floor.revision;
     return page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
       data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }) })), {
       ...base, maps: [{ ...floor, revision }], exclusionBusy: false, workActive: false,
       sharedRun: { id: run, state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held',
-        nativeHoldControl: true, mapHeld: true } } satisfies Snapshot);
+        nativeHoldControl: true, mapHeld: true, ...hold } } satisfies Snapshot);
   };
+  const publishFree = () => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }) })), { ...base, sharedRun: null });
   const open = async () => {
     await page.goto('/');
     const dialog = await openShortcutEditor(page);
     await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
     return dialog;
   };
-  return { detail, floor, sent, ids, publishHeld, open, zone };
+  return { detail, floor, sent, ids, publishHeld, publishFree, open, zone };
 }
 
 test('a saved native shortcut retains its map and zone while active-floor verification recovers', async ({ page }) => {
@@ -518,9 +520,90 @@ test('with no private shortcut zone for the map, the shortcut starts as it is an
 test('a zone that a permanent no-go already covers changes nothing on the map', async ({ page }) => {
   const { detail, floor, sent, open } = await zoneFixture(page, { noGo: [[0, 0, 1000, 1000]] });
   const dialog = await open();
-  await expect(dialog.getByText('already excluded by a permanent no-go zone', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('already a no-go zone on the map', { exact: false })).toBeVisible();
   await startShortcut(page);
   await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
+});
+
+// The zone the person added by hand: on the map, and not made for any shortcut.
+const heldByPerson = { snapshot: { sharedRun: { id: 'my-zone', state: 'review', stage: 0, total: 1, controlPaused: false,
+  mapHold: 'held', nativeHoldControl: true, mapHeld: true } } satisfies Partial<Snapshot>, noGo: [[110, 80, 450, 420]] as [number, number, number, number][] };
+
+test('a temporary zone that is already on the map lets the shortcut start at once and stays afterwards', async ({ page }) => {
+  const { detail, floor, sent } = await zoneFixture(page, heldByPerson);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  await page.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await expect(approval(page)).toContainText('The temporary zone is already on the map.');
+  await expect(approval(page).locator('.native-zone-preview')).toHaveCount(1);
+  await expect(approval(page).getByRole('button', { name: 'Remove temporary no-go' })).toHaveCount(0);
+  await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision,
+    revision: detail.revision, holdRun: 'my-zone', stages: 1 }]);
+  await page.waitForTimeout(800);
+  expect(sent).toHaveLength(1);
+});
+
+test('a refused start under a zone the person added does not touch that zone', async ({ page }) => {
+  const { sent } = await zoneFixture(page, { ...heldByPerson, rejectStart: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  await page.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page.getByText('The shortcut was not sent. The temporary zone stays on the map.', { exact: false })).toBeVisible();
+  expect(sent.map(command => command.kind)).toEqual(['startNativeShortcut']);
+});
+
+test('the approval switches the zone, and a zone on the map is removed before a start without it', async ({ page }) => {
+  const { detail, floor, sent, publishFree } = await zoneFixture(page, heldByPerson);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  await page.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  const dialog = approval(page);
+  const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
+  const start = dialog.getByRole('button', { name: 'Start', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(start).toBeEnabled();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(dialog).toContainText('To clean without it, remove it first.');
+  await expect(start).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Remove temporary no-go' }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'removeMapHold', run: 'my-zone' }]);
+  await publishFree();
+  await expect(dialog).toContainText('The shortcut starts on the map as it is.');
+  await start.click();
+  await expect.poll(() => sent.slice(1)).toEqual(plainStart(detail, floor));
+});
+
+test('the approval turns the zone on and off for this start', async ({ page }) => {
+  const { detail, floor, sent } = await zoneFixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  await page.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  const dialog = approval(page);
+  const toggle = dialog.getByRole('button', { name: 'Temporary exclusion zone', exact: true });
+  await expect(dialog.locator('.native-zone-preview')).toHaveCount(1);
+  await toggle.click();
+  await expect(dialog).toContainText('The shortcut starts on the map as it is.');
+  await expect(dialog.locator('.native-zone-preview')).toHaveCount(0);
+  await toggle.click();
+  await expect(dialog.locator('.native-zone-preview')).toHaveCount(1);
+  await toggle.click();
+  await dialog.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect.poll(() => sent).toEqual(plainStart(detail, floor));
+});
+
+test('a zone left by an earlier shortcut is not taken for one the person added', async ({ page }) => {
+  const { sent, publishHeld } = await zoneFixture(page, { noGo: heldByPerson.noGo });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
+  await page.getByRole('button', { name: 'Kitchen', exact: true }).click();
+  await publishHeld(true, 'earlier-shortcut');
+  await expect(approval(page)).toContainText('The zone added for a shortcut is still on the map.');
+  await expect(approval(page).getByRole('button', { name: 'Start', exact: true })).toBeDisabled();
+  await expect(approval(page).getByRole('button', { name: 'Remove temporary no-go' })).toBeEnabled();
+  expect(sent).toEqual([]);
 });
 
 test('the shortcut list starts a shortcut after approval, with its own zone switch', async ({ page }) => {

@@ -198,6 +198,8 @@ export type Snapshot = {
     controlPaused: boolean; stopVerified?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean;
     stationPending?: boolean; durableControl?: boolean; mapHold?: 'applying' | 'held' | 'review' | 'removing';
     nativeHoldControl?: boolean; mapHeld?: boolean;
+    /** The temporary zone was added for one shortcut run and ends with it. */
+    forShortcut?: boolean;
     controlIntent?: { revision: number; action: 'pause' | 'resume'; status: 'pending' | 'applying' | 'verified' | 'unknown' | 'cancelled' } } | null;
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationMaintenance?: StationMaintenance[];

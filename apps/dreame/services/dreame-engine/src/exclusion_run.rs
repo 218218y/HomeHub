@@ -539,12 +539,13 @@ enum HeldAccess {
 fn held_access(request: &commands::Request) -> HeldAccess {
     use commands::Request::*;
     match request {
-        Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
+        Start | Resume | Rooms { .. } | Zone { .. } | StartNativeShortcut { .. } => {
+            HeldAccess::VerifyMap
+        }
         EditMap { .. }
         | Schedule { .. }
         | GoTo { .. }
         | ExclusionClean { .. }
-        | StartNativeShortcut { .. }
         | StartAllStage { .. }
         | CoordinatedClean { .. }
         | CoordinatedShortcut { .. }
@@ -614,7 +615,9 @@ pub(crate) async fn authorize_command(
         HeldAccess::Deny => anyhow::bail!("command would conflict with manual exclusion ownership"),
         HeldAccess::VerifyMap => {
             use commands::Request::*;
-            if let Rooms { map_id, .. } | Zone { map_id, .. } = request {
+            if let Rooms { map_id, .. } | Zone { map_id, .. } | StartNativeShortcut { map_id, .. } =
+                request
+            {
                 anyhow::ensure!(
                     map_id.0 == record.floor,
                     "manual exclusion belongs to another floor"
@@ -682,7 +685,13 @@ impl HoldAuthority {
         revision: &str,
         map_revision: &str,
     ) -> Option<Duration> {
-        let intent = self.native.as_ref()?;
+        let Some(intent) = self.native.as_ref() else {
+            // A zone the person added on its own carries no shortcut. Naming that exact
+            // hold is the consent to clean around it, and nothing ends the hold afterwards.
+            // The caller still verifies the shortcut, the map and the live restriction.
+            return (!self.release && run == Some(self.snapshot.link.run))
+                .then_some(Duration::from_millis(150_000));
+        };
         let remaining = intent.expires.saturating_sub(timestamp());
         (self.release
             && run == Some(self.snapshot.link.run)
@@ -732,12 +741,9 @@ pub(super) async fn authorize_held_native(
         | Route { .. } => Ok(()),
         // The cloud shortcut cleans on the map the hold changed, so it is
         // checked like any other cleaning that starts under the hold. Only a
-        // hold made for it (`release`) ends with that cleaning.
+        // hold made for it (`release`) ends with that cleaning; `consent`
+        // decides which shortcut may start under which hold.
         Start | Resume | Rooms { .. } | Zone { .. } | StartNativeShortcut { .. } | Dock => {
-            anyhow::ensure!(
-                hold.release || !matches!(request, StartNativeShortcut { .. }),
-                "this hold was not made for a native shortcut"
-            );
             let floor = snapshot.floor.parse::<i64>()?;
             if let Rooms { map_id, .. } | Zone { map_id, .. } | StartNativeShortcut { map_id, .. } =
                 request

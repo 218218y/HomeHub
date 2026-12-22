@@ -1094,9 +1094,13 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .shortcut-confirm > .modal-header { margin-top: 0; }
 .shortcut-confirm-name { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .shortcut-confirm-name strong { font-size: 17px; }
-.shortcut-confirm-zone { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); font-size: 12px; line-height: 1.5; }
-.shortcut-confirm-zone[data-state="ready"] { border-color: var(--selected-line); background: var(--green-tint); }
-.shortcut-confirm-zone[data-state="loading"], .shortcut-confirm-zone[data-state="error"], .shortcut-confirm-zone[data-state="missing"], .shortcut-confirm-zone[data-state="unavailable"] { border-color: var(--warning-line); background: var(--warning-bg); color: var(--warning-text); }
+.shortcut-confirm-zone { display: grid; gap: 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); font-size: 12px; line-height: 1.5; }
+.shortcut-confirm-zone p { margin: 0; }
+.shortcut-confirm-zone-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.shortcut-confirm-zone-actions .secondary-button { min-height: 42px; }
+.shortcut-confirm-zone[data-state="ready"], .shortcut-confirm-zone[data-state="held"] { border-color: var(--selected-line); background: var(--green-tint); }
+.shortcut-confirm-zone[data-state="loading"], .shortcut-confirm-zone[data-state="error"], .shortcut-confirm-zone[data-state="missing"], .shortcut-confirm-zone[data-state="unavailable"],
+.shortcut-confirm-zone[data-state="heldOff"], .shortcut-confirm-zone[data-state="heldOther"], .shortcut-confirm-zone[data-state="heldShortcut"], .shortcut-confirm-zone[data-state="heldChanging"] { border-color: var(--warning-line); background: var(--warning-bg); color: var(--warning-text); }
 .shortcut-confirm-stage { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
 .shortcut-confirm-stage h4 { margin: 0 0 5px; font-size: 13px; }
 .shortcut-confirm-stage ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 13px; }

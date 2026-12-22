@@ -51,13 +51,13 @@ export function usableZones(plans: readonly SavedLivingKitchen[] | undefined, ma
   });
 }
 
-/** The zone is already inside a permanent no-go zone: the map needs no change. */
 export function zoneBounds(entry: SavedLivingKitchen): Bounds {
   const [a, b, c, d] = entry.calibration.tableExclusion;
   const margin = entry.calibration.marginMm;
   return [a - margin, b - margin, c + margin, d + margin];
 }
 
+/** A no-go zone on the map already holds the whole zone: the map needs no change. */
 export function zoneCovered(entry: SavedLivingKitchen, map: MapData): boolean {
   return map.noGo.some(rect => containsExclusion(rect, zoneBounds(entry)));
 }
@@ -70,24 +70,48 @@ export function chosenZone(usable: readonly SavedLivingKitchen[], preference: Zo
   return preference.plan === undefined ? usable[0] : usable.find(entry => entry.id === preference.plan);
 }
 
-export type ZoneStatus = 'off' | 'loading' | 'error' | 'none' | 'missing' | 'unavailable' | 'covered' | 'ready';
+/**
+ * The temporary zone that is on the map now. `manual` was added by the person and stays until
+ * they remove it; `shortcut` was added for one shortcut run and ends with it; `changing` is not
+ * settled: it is being added or removed, or its state is not known at this moment.
+ */
+export type MapZone = 'manual' | 'shortcut' | 'changing';
+
+export function mapZone(snapshot: Snapshot, coordinationFresh: boolean): MapZone | undefined {
+  const hold = snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
+  if (!hold?.mapHold) return;
+  if (!coordinationFresh || hold.mapHold !== 'held' || hold.nativeHoldControl !== true || hold.mapHeld !== true) return 'changing';
+  return hold.forShortcut === true ? 'shortcut' : 'manual';
+}
+
+export type ZoneStatus = 'off' | 'loading' | 'error' | 'none' | 'missing' | 'unavailable' | 'covered' | 'ready' |
+  'held' | 'heldOff' | 'heldOther' | 'heldShortcut' | 'heldChanging';
 
 /**
- * What a start does about the temporary zone. Only `off`, `none` and `covered` start the plain
- * way by themselves; `ready` adds the zone; every other status means the person asked for a
+ * What a start does about the temporary zone. `off`, `none` and `covered` start the plain way by
+ * themselves; `ready` adds the zone; `held` cleans around the zone the person already added and
+ * leaves it there. The other `held…` statuses mean the map does not match what was asked for, so
+ * a start waits until that zone is removed. Every remaining status means the person asked for a
  * zone that cannot be applied right now, so the start waits for an explicit decision.
  */
 export function zoneStatus(input: { preference: ZonePreference; plans: readonly SavedLivingKitchen[] | undefined; failed: boolean;
-  map: MapData | undefined; supported: boolean }): { status: ZoneStatus; zones: SavedLivingKitchen[]; zone?: SavedLivingKitchen } {
+  map: MapData | undefined; supported: boolean; onMap?: MapZone }): { status: ZoneStatus; zones: SavedLivingKitchen[]; zone?: SavedLivingKitchen } {
   const zones = usableZones(input.plans, input.map);
   const zone = chosenZone(zones, input.preference);
-  const status: ZoneStatus = !input.preference.enabled ? 'off' : input.failed ? 'error' : input.plans === undefined ? 'loading'
+  // The zone on the map decides first: a list that is unread or empty does not change what is there.
+  const held: ZoneStatus | undefined = input.onMap === undefined ? undefined : input.onMap === 'changing' ? 'heldChanging'
+    : input.onMap === 'shortcut' ? 'heldShortcut' : !input.preference.enabled ? 'heldOff'
+    : zone && input.map && !zoneCovered(zone, input.map) ? 'heldOther' : 'held';
+  const status: ZoneStatus = held ?? (!input.preference.enabled ? 'off' : input.failed ? 'error' : input.plans === undefined ? 'loading'
     : input.plans.length === 0 && input.preference.plan === undefined ? 'none' : !zone ? 'missing' : input.map && zoneCovered(zone, input.map) ? 'covered'
-    : !input.supported ? 'unavailable' : 'ready';
+    : !input.supported ? 'unavailable' : 'ready');
   return { status, zones, ...(zone ? { zone } : {}) };
 }
 
 export const zoneNeedsDecision = (status: ZoneStatus) => status === 'loading' || status === 'error' || status === 'missing' || status === 'unavailable';
+
+/** The temporary zone on the map contradicts what was asked for; only its removal lets a start go on. */
+export const zoneBlocks = (status: ZoneStatus) => status === 'heldOff' || status === 'heldOther' || status === 'heldShortcut' || status === 'heldChanging';
 
 /** This computer reports that a hold for a shortcut run can be made and released now. */
 export function zoneSupported(snapshot: Snapshot, coordinationFresh: boolean): boolean {

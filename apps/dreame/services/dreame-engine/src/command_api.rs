@@ -483,7 +483,12 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         )
         .await;
         if let Some(permit) = permit.as_ref() {
+            // Only a hold made for this shortcut waits for proof of what became of it.
             let not_dispatched = held_shortcut
+                && permit
+                    .hold
+                    .as_ref()
+                    .is_some_and(crate::exclusion_run::HoldAuthority::guarded_shortcut)
                 && result.is_err()
                 && guard.journal.get(request).is_ok_and(|entry| {
                     entry.is_none_or(|entry| {

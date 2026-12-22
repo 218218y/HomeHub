@@ -723,6 +723,28 @@ test('a never-delivered held shortcut reports the exact admission before releasi
   assert.deepEqual(calls, [{ operation: 'shortcut_not_dispatched', permit: native.request }, native.request]);
 });
 
+test('a never-delivered shortcut under a zone the person added leaves that zone alone', async t => {
+  const { makeNode } = await scenario(t);
+  const controller = await makeNode('controller');
+  const { api, access, bridge } = controller.context;
+  const run = randomUUID();
+  const request = randomUUID();
+  const snapshot = { schema: 1, link: { run, stage: 0, epoch: 1, permit: randomUUID() },
+    floor: '5', plan: plan.id, planProof: unit, topology: 'fixture', originalProof: unit,
+    added: [5, 10, 15, 20], restoreCustomized: false, mapOnly: true };
+  const hold = { run, checkpoint: access.seal(run, { plan: { format: 4, shortcut: plan }, deviceProof: unit }),
+    recovery: access.sealRecovery(run, 0, { snapshot, digest: unit }) };
+  let pending = { request, command: 'startNativeShortcut' };
+  const calls = [];
+  bridge.pendingManual = async () => pending;
+  api.dreameAdmitManual = async () => ({ request, hold, expiresAt: deadline(true), serverNow: new Date().toISOString() });
+  bridge.decideManual = async () => { pending = null; return { delivered: false }; };
+  api.dreameHistoryRun = async (_, transition) => { if (transition.operation === 'shortcut_not_dispatched') calls.push(transition); return null; };
+  api.dreameFinishManualControl = async (_, id) => { calls.push(id); return true; };
+  await ticks(controller, 2);
+  assert.deepEqual(calls, [request]);
+});
+
 test('a controller reports the verified native stop before releasing the exact permit', async t => {
   const { makeNode } = await scenario(t);
   const controller = await makeNode('controller');

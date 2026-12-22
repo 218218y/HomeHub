@@ -123,6 +123,7 @@ export class ManualAdmission {
       if (row.request !== request || typeof row.expiresAt !== 'string' || typeof row.serverNow !== 'string')
         throw new Error('Invalid Dreame dispatch authority');
       granted = true;
+      // Until the plan is opened, a hold may have been made for this very start.
       guardedShortcut = command === 'startNativeShortcut' && row.hold != null;
       const remaining = Math.floor(Date.parse(row.expiresAt) - Date.parse(row.serverNow) - elapsed - 1000);
       if (!Number.isFinite(remaining) || remaining < 1500) {
@@ -138,6 +139,8 @@ export class ManualAdmission {
         const proof = context.access.openRecovery(run, 0, dreameEnvelope(recovery));
         if (plan.plan.format !== 4 || proof.snapshot.mapOnly !== true || proof.snapshot.plan !== plan.plan.shortcut.id)
           throw new Error('Dreame map hold proof changed');
+        // A zone the person added on its own is not this shortcut's to end.
+        guardedShortcut &&= plan.plan.native !== undefined;
         // Sent only when true, so an engine that predates it still understands the proof.
         hold = { snapshot: proof.snapshot, deviceProof: plan.deviceProof, ...(plan.plan.release === true ? { release: true } : {}), ...(plan.plan.native ? { native: plan.plan.native } : {}) };
       }

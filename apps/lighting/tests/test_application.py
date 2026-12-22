@@ -10,10 +10,12 @@ from time import monotonic, time
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from local_home.household_schedules import HouseholdSchedules
 from local_home.scheduler import Scheduler, next_run
 
 import lan
-from control import Controller, OFF, Schedule, Store, actions_conflict
+from control import Action, Controller, OFF, Schedule, Store, actions_conflict, schedule_definition
+from library import Library
 from run import STATIC, create_app
 
 
@@ -39,6 +41,28 @@ class StoreTransactionTests(unittest.TestCase):
                     raise RuntimeError("rollback")
                 self.assertEqual(store.all("devices"), {})
                 self.assertEqual(store.all("history"), {})
+            finally:
+                store.db.close()
+
+    def test_shared_and_earlier_schedules_show_only_the_settings_they_change(self):
+        nulls = {**dict.fromkeys(Action.model_fields), "main_power": False}
+        shared = {"name": "Shared", "devices": [ID], "cadence": "weekly", "days": [4], "time": "23:00", "end": None,
+                  "at": None, "action": {"main_power": False}, "profile": None, "enabled": False, "pausedUntil": None,
+                  "skipUtc": None}
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory) / "store.db")
+            try:
+                household = HouseholdSchedules(directory, store, None, "lighting",
+                    lambda form, devices: schedule_definition(Schedule(**form), devices[0]))
+                record = household.record(shared)
+                self.assertEqual(record["form"]["action"], {"main_power": False})
+                self.assertEqual(household.definition(record), shared)
+                # Written by an earlier version: the form holds every other setting as null.
+                earlier = {**record, "form": {**record["form"], "action": nulls}}
+                self.assertEqual(household.definition(earlier), shared)
+                store.put("schedules", "earlier", earlier)
+                view = Library(lambda: store, lambda: None, lambda: DEVICE).schedules()
+                self.assertEqual([entry["action"] for entry in view], [{"main_power": False}])
             finally:
                 store.db.close()
 
@@ -109,6 +133,14 @@ class Application(unittest.TestCase):
         bad = {**backup, "schedules": {"id": {**spec, "profile": "missing"}}}
         self.assertEqual(self.client.post(API + "/backup", json=bad).status_code, 422)
         self.assertEqual(self.client.get(API + "/backup").json(), backup)
+
+    def test_a_schedule_names_only_the_settings_it_changes(self):
+        spec = {"name": "Night", "kind": "weekly", "action": {"main_power": False}, "time": "23:00", "days": [4]}
+        saved = self.client.post(API + "/schedules", json=spec)
+        self.assertEqual(saved.status_code, 201)
+        self.assertEqual(saved.json()["action"], {"main_power": False})
+        listed = self.client.get(API + "/overview").json()["schedules"]
+        self.assertEqual([entry["action"] for entry in listed], [{"main_power": False}])
 
     def test_countdown_iso_keeps_second_fold(self):
         at = datetime(2026, 10, 24, 23, 30, tzinfo=UTC)

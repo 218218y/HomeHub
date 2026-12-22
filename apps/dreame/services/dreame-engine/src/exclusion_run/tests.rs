@@ -138,7 +138,7 @@ fn a_hold_made_for_a_shortcut_run_carries_its_marker_and_a_plain_hold_does_not()
 }
 
 #[test]
-fn a_hold_authority_without_the_marker_cannot_start_a_shortcut() {
+fn a_hold_authority_ends_with_a_shortcut_only_when_marked() {
     let authority = |release: Option<bool>| {
         let mut value = json!({
             "snapshot":{"schema":1,"link":{"run":Uuid::new_v4(),"epoch":1,"stage":0,"permit":Uuid::new_v4()},
@@ -154,6 +154,40 @@ fn a_hold_authority_without_the_marker_cannot_start_a_shortcut() {
     assert!(!authority(None).release);
     assert!(!authority(Some(false)).release);
     assert!(authority(Some(true)).release);
+}
+
+#[test]
+fn a_zone_the_person_added_takes_a_shortcut_that_names_that_exact_hold() {
+    let run = Uuid::new_v4();
+    let authority = |release: bool| {
+        serde_json::from_value::<HoldAuthority>(json!({
+            "snapshot":{"schema":1,"link":{"run":run,"epoch":1,"stage":0,"permit":Uuid::new_v4()},
+                "floor":"5","plan":Uuid::new_v4(),"planProof":"a","topology":"t","originalProof":"b","added":[1,2,3,4],
+                "restoreCustomized":false,"mapOnly":true},
+            "deviceProof":"c","release":release
+        }))
+        .unwrap()
+    };
+    let permits = |hold: &HoldAuthority, target| {
+        hold.consent(
+            target,
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            (32, Some(1)),
+            "revision",
+            "map",
+        )
+        .is_some()
+    };
+    let manual = authority(false);
+    assert!(permits(&manual, Some(run)));
+    // A start that does not name the hold, or names another one, was approved for another map.
+    assert!(!permits(&manual, None));
+    assert!(!permits(&manual, Some(Uuid::new_v4())));
+    // It stays the person's zone: no shortcut owns it, so nothing removes it afterwards.
+    assert!(!manual.guarded_shortcut());
+    // A hold that ends with a shortcut is never opened without that shortcut's own consent.
+    assert!(!permits(&authority(true), Some(run)));
 }
 
 #[test]
@@ -1058,6 +1092,17 @@ fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {
             zones: None,
             passes: Some(1),
             expected_mode: None
+        }),
+        HeldAccess::VerifyMap
+    );
+    assert_eq!(
+        held_access(&Request::StartNativeShortcut {
+            shortcut_id: 32,
+            revision: "a".repeat(64),
+            map_id: commands::MapId(1),
+            map_revision: "r".into(),
+            hold_run: None,
+            stages: Some(1),
         }),
         HeldAccess::VerifyMap
     );

@@ -258,7 +258,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
     stage: integer, total: integer, controlPaused: boolean, stopVerified: optional(boolean), stopUnconfirmed: optional(boolean),
     startUnconfirmed: optional(boolean), stationPending: optional(boolean), durableControl: optional(boolean),
     mapHold: optional(choice('applying', 'held', 'review', 'removing')),
-    nativeHoldControl: optional(boolean), mapHeld: optional(boolean),
+    nativeHoldControl: optional(boolean), mapHeld: optional(boolean), forShortcut: optional(boolean),
     controlIntent: optional(shape({ revision: integer, action: choice('pause', 'resume'),
       status: choice('pending', 'applying', 'verified', 'unknown', 'cancelled') })),
   }), run => run.stage >= 0 && run.stage < run.total && run.total <= 8))),

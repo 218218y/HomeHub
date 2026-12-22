@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chosenZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneCommand, zoneCovered, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported } from '../apps/web/src/nativeShortcutZone.ts';
+import { chosenZone, mapZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneBlocks, zoneCommand, zoneCovered, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported } from '../apps/web/src/nativeShortcutZone.ts';
 import { emptySnapshot } from '../packages/api-contracts/index.ts';
 
 const map = { id: '7', revision: 'rev', noGo: [], rooms: [{ id: 1 }], bounds: [-1000, -1000, 1000, 1000] };
@@ -59,6 +59,36 @@ test('the zone request holds the map only, for one shortcut run, on the revision
   assert.deepEqual(request, { kind: 'coordinatedShortcut', floor: '7', revision: 'rev', shortcut: entry('a'), overrides: {},
     mapOnly: true, releaseAfterCleaning: true });
   assert.equal(zoneCommand({ ...map, revision: undefined }, entry('a')), undefined);
+});
+
+test('a zone that is already on the map is told apart by who it belongs to', () => {
+  const run = { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held', nativeHoldControl: true, mapHeld: true };
+  const live = { ...emptySnapshot, coordinationArmed: true, sharedRun: run };
+  assert.equal(mapZone(live, true), 'manual');
+  assert.equal(mapZone({ ...live, sharedRun: { ...run, forShortcut: true } }, true), 'shortcut');
+  assert.equal(mapZone(live, false), 'changing');
+  for (const patch of [{ mapHold: 'applying' }, { mapHold: 'removing' }, { mapHeld: false }, { nativeHoldControl: false }])
+    assert.equal(mapZone({ ...live, sharedRun: { ...run, ...patch } }, true), 'changing');
+  assert.equal(mapZone({ ...live, sharedRun: null }, true), undefined);
+  assert.equal(mapZone({ ...live, sharedRun: { ...run, mapHold: undefined } }, true), undefined);
+});
+
+test('a zone the person already added starts the shortcut as it is, and any other zone on the map waits', () => {
+  const covered = { ...map, noGo: [[80, 80, 420, 420]] };
+  const input = { preference: { enabled: true }, plans: [entry('a')], failed: false, map: covered, supported: false, onMap: 'manual' };
+  const status = patch => zoneStatus({ ...input, ...patch }).status;
+  assert.equal(status({}), 'held');
+  // The zone is on the map whether or not the saved list can be read.
+  assert.equal(status({ plans: undefined }), 'held');
+  assert.equal(status({ failed: true }), 'held');
+  assert.equal(status({ plans: [] }), 'held');
+  assert.equal(status({ preference: { enabled: false } }), 'heldOff');
+  assert.equal(status({ map }), 'heldOther');
+  assert.equal(status({ onMap: 'shortcut' }), 'heldShortcut');
+  assert.equal(status({ onMap: 'changing', preference: { enabled: false } }), 'heldChanging');
+  for (const kind of ['heldOff', 'heldOther', 'heldShortcut', 'heldChanging']) assert.equal(zoneBlocks(kind), true, kind);
+  for (const kind of ['held', 'off', 'none', 'covered', 'ready', 'unavailable']) assert.equal(zoneBlocks(kind), false, kind);
+  assert.equal(zoneNeedsDecision('held'), false);
 });
 
 test('waiting for the hold gives up at its limit and answers as soon as the condition holds', async () => {
