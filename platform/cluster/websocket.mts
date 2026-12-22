@@ -78,7 +78,7 @@ function attach(socket: Duplex, head: Buffer, handlers: Handlers): Connection {
       : length < 65536 ? Buffer.from([0x80 | opcode, 0x80 | 126, length >> 8, length & 255])
         : (() => { const big = Buffer.alloc(10); big[0] = 0x80 | opcode; big[1] = 0x80 | 127; big.writeBigUInt64BE(BigInt(length), 2); return big; })();
     const body = Buffer.from(payload);
-    for (let index = 0; index < body.length; index++) body[index] ^= mask[index & 3]!;
+    for (let index = 0; index < body.length; index++) body[index] = body[index]! ^ mask[index & 3]!;
     return Buffer.concat([header, mask, body]);
   };
 
