@@ -30,6 +30,8 @@ export class DreameHistoryWorker {
   #heartbeat: Promise<void> | null = null;
   #pulseAfter = 0;
   #wasIdle = false;
+  #viewAfter = 0;
+  #unavailable: { engine: string; at: number } | null = null;
   #manual: Promise<void> | null = null;
   #manualWatch: Promise<void> | null = null;
   #manualWatchRetryAt = 0;
@@ -355,16 +357,20 @@ export class DreameHistoryWorker {
       return this.#serial(() => this.#changeRole(context, target)).catch(() => { this.#state = 'roleChangePending'; });
     }
     if (!context) { this.#state = this.#pending ? 'submissionPending' : 'waiting'; this.#health = null; return; }
-    if (typeof context.bridge.project === 'function' && !this.#view) {
-      this.#view = this.#publishView(context).catch(async () => {
-        if (!this.#closed && !this.#roleChange) await context.bridge.projectUnknown?.().catch(() => {});
-      }).finally(() => { this.#view = null; });
-    }
     // Idle means the cloud says the ledger is unchanged and this computer has no run to drive.
     const idle = context.quiet?.() === true && !this.#pending && !this.#operator &&
       (!this.#run || ['complete', 'cancelled'].includes(this.#run.state));
-    if (this.#wasIdle && !idle) this.#ledger.invalidate();
+    if (this.#wasIdle && !idle) { this.#ledger.invalidate(); this.#viewAfter = 0; }
     this.#wasIdle = idle;
+    // The local app's view of the ledger and of who is ready is refreshed every turn while a run
+    // is in play, and about twice a minute when nothing is happening (a ring ends the quiet).
+    if (typeof context.bridge.project === 'function' && !this.#view && (!idle || performance.now() >= this.#viewAfter)) {
+      this.#viewAfter = performance.now() + 30_000;
+      this.#view = this.#publishView(context).catch(async () => {
+        this.#viewAfter = 0;
+        if (!this.#closed && !this.#roleChange) await context.bridge.projectUnknown?.().catch(() => {});
+      }).finally(() => { this.#view = null; });
+    }
     this.#serviceManual(context);
     if (this.#role === 'executor' && this.#run?.state === 'dispatching' && this.#run.owner === context.node && !this.#remoteControl) {
       this.#remoteControl = this.#controls.deliver(context, this.#run).catch(() => {}).finally(() => { this.#remoteControl = null; });
@@ -545,9 +551,15 @@ export class DreameHistoryWorker {
     if (!isUuid(engine)) throw new Error('Dreame recovery bridge is unavailable');
     if (status.ready !== true) {
       this.#health = null;
+      // Reporting "unavailable" deletes this computer's readiness row, and a missing row already
+      // means unavailable, so repeating it every few seconds changes nothing.
+      const known = this.#unavailable;
+      if (known && known.engine === engine && performance.now() - known.at < 60_000) return;
       await this.#rpc(context, { operation: 'unavailable', generation: engine });
+      this.#unavailable = { engine, at: performance.now() };
       return;
     }
+    this.#unavailable = null;
     const canExecuteExtended = status.regularPlans === true && await this.#ledger.supportsExtendedPlans(context);
     const hold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2
       ? await this.#ledger.mapHoldAvailability(context, idle) : null;
