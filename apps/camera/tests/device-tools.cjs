@@ -221,12 +221,12 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       }, { id: archive.id, liveVideo, lastLiveFrame }, { timeout: 28000 });
       const recordings = await context.newPage();
       try {
-        const connected = recordings.waitForResponse(response => {
-          const url = new URL(response.url());
-          return url.pathname.endsWith('/' + archive.id + '/session') && url.searchParams.get('mode') === 'archive';
-        });
+        const connected = recordings.waitForEvent('websocket', socket => {
+          const url = new URL(socket.url());
+          return url.searchParams.get('id') === archive.id && url.searchParams.get('mode') === 'archive';
+        }).then(socket => socket.waitForEvent('framereceived'));
         await recordings.goto(origin + '/cameras/recordings/?camera=' + archive.id);
-        assert.equal((await connected).status(), 200);
+        assert.deepEqual(JSON.parse((await connected).payload), { type: 'ready' });
         assert.equal(await tile(archive.id).locator('.status-text').textContent(), 'מושהה לצפייה בהקלטות');
       } finally {
         await recordings.close();

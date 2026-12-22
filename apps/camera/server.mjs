@@ -9,7 +9,7 @@ import { dataDirectory } from './runtime-paths.mjs';
 import { runTool, startTool, stopWorkers } from './device-tool.mjs';
 import { cameraEnrollment } from './camera-enrollment.mjs';
 import { nextXiaomiAccount } from './camera-account-freshness.mjs';
-import { serveLiveSocket } from './live-socket.mjs';
+import { leaseCheckMs, serveLiveSocket } from './live-socket.mjs';
 import { observeGo2rtcMse } from './go2rtc-recording.mjs';
 import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
@@ -377,6 +377,17 @@ server.on('upgrade', async (req, socket, head) => {
       !/^[A-Za-z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'] ?? '') ||
       (tab !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tab))) {
     return rejectUpgrade(socket, '400 Bad Request');
+  }
+
+  if (url.searchParams.has('mode')) {
+    const owner = url.searchParams.get('view');
+    if (url.searchParams.get('mode') !== 'archive' || !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
+        [...url.searchParams.keys()].some(name => !['id', 'mode', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+      return rejectUpgrade(socket, '400 Bad Request');
+    }
+    await serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
+      (signal, onLive) => deviceService.holdArchive(id, owner, signal, () => onLive('ready')), leaseCheckMs);
+    return;
   }
 
   if (url.searchParams.has('engine')) {

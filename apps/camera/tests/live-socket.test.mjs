@@ -22,7 +22,7 @@ async function fixture(t, stream) {
     peers.add(socket);
     socket.once('close', () => peers.delete(socket));
     const task = serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
-      (signal, write) => stream(req, signal, write));
+      (signal, write) => stream(req, signal, write), req.url.includes('mode=archive') ? 60 : 0);
     tasks.add(task);
     void task.finally(() => tasks.delete(task));
   });
@@ -92,6 +92,34 @@ test('a failed direct session sends a bounded error and terminates the socket', 
   const connection = connect(origin);
   assert.equal((await connection.closed).code, 1011);
   assert.deepEqual(connection.messages, [{ type: 'error', value: 'cameraBusy' }]);
+});
+
+test('a held camera stays with a page that answers and is released from one that vanished', { timeout: 5000 }, async t => {
+  const held = new Map();
+  const origin = await fixture(t, async (req, signal, write) => {
+    const released = Promise.withResolvers();
+    held.set(req.url, { signal, released: released.promise });
+    write('ready');
+    if (!signal.aborted) await once(signal, 'abort');
+    released.resolve();
+  });
+  const present = connect(origin, '/stream?mode=archive&page=present');
+  const endpoint = new URL(origin);
+  // A device that lost its network neither closes the connection nor answers.
+  const vanished = connectTcp({ host: endpoint.hostname, port: Number(endpoint.port) });
+  t.after(() => vanished.destroy());
+  vanished.on('error', () => {});
+  await once(vanished, 'connect');
+  vanished.write('GET /stream?mode=archive&page=vanished HTTP/1.1\r\nHost: ' + endpoint.host + '\r\nConnection: Upgrade\r\n' +
+    'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+  vanished.resume();
+  await once(vanished, 'close');
+  await held.get('/stream?mode=archive&page=vanished').released;
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(held.get('/stream?mode=archive&page=present').signal.aborted, false);
+  assert.deepEqual(present.messages, [{ type: 'ready' }]);
+  present.socket.close();
+  await held.get('/stream?mode=archive&page=present').released;
 });
 
 test('a client that stops reading is released without interrupting a second video socket', { timeout: 5000 }, async t => {

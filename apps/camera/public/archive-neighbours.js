@@ -2,6 +2,17 @@
 /** @typedef {{day: string, clips: readonly Clip[], people: readonly number[]}} KnownDay */
 /** @typedef {{clips?: readonly Clip[], people?: readonly number[], clipsDue: number, peopleDue: number}} Entry */
 
+// Markers come from the cloud and take seconds. The page may show four cameras,
+// and the browser's few connections are needed for the recordings themselves.
+/** @type {Promise<unknown>} */
+let cloudTurn = Promise.resolve();
+/** @template T @param {() => Promise<T>} read @returns {Promise<T>} */
+function oneAtATime(read) {
+  const result = cloudTurn.then(read);
+  cloudTurn = result.catch(() => {});
+  return result;
+}
+
 /** Recording days around the selected one, so that dragging across midnight
  * shows real coverage and markers before a day is chosen. The caller lists the
  * days it needs with the closest first. Saved catalogues come before the slower
@@ -57,7 +68,8 @@ export function neighbourDays({ readClips, readPeople, mayReadPeople, show, now 
         }) : undefined;
         if (!day || signal.aborted) return;
         const entry = entryOf(day);
-        const people = await readPeople(day, entry.clips ?? [], signal).catch(() => undefined);
+        const people = await oneAtATime(async () => signal.aborted ? undefined : readPeople(day, entry.clips ?? [], signal))
+          .catch(() => undefined);
         if (signal.aborted) return;
         entry.peopleDue = now() + (people ? 120000 : 45000);
         if (people) entry.people = people;

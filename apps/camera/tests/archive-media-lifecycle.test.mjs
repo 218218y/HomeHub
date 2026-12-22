@@ -71,6 +71,54 @@ test('old archive lease cleanup cannot invalidate a replacement view', async () 
   assert.equal(replacement.cancelled, 1);
 });
 
+test('pages hold a camera over a WebSocket, which reports refusals and never outlives its page', async t => {
+  const sockets = [];
+  class Socket extends EventTarget {
+    constructor(address) { super(); this.address = address; this.closed = false; sockets.push(this); }
+    close() { this.closed = true; }
+    receive(message) { this.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify(message) })); }
+    end() { this.dispatchEvent(new Event('close')); }
+  }
+  const previous = { WebSocket: globalThis.WebSocket, location: globalThis.location };
+  Object.assign(globalThis, { WebSocket: Socket, location: { href: 'https://home.test/apps/camera/cameras/recordings/' } });
+  t.after(() => Object.assign(globalThis, previous));
+  const connection = recordingConnection('/apps/camera', { owner: 'view-a', timeoutMs: 40 });
+
+  const first = connection.open('id');
+  await tick();
+  assert.equal(String(sockets[0].address), 'wss://home.test/apps/camera/stream?id=id&mode=archive&view=view-a');
+  sockets[0].receive({ type: 'ready' });
+  assert.equal(await first, 'view-a');
+  assert.equal(connection.open('id'), first);
+  connection.close();
+  assert.equal(sockets[0].closed, true);
+
+  const refused = connection.open('id');
+  await tick();
+  sockets[1].receive({ type: 'error', value: 'archiveInUse' });
+  sockets[1].end();
+  await assert.rejects(refused, { code: 'archiveInUse', message: cameraErrors.archiveInUse });
+
+  // The closing handshake of an unreachable service must not extend the wait.
+  const silent = connection.open('id');
+  await assert.rejects(silent, { name: 'TimeoutError' });
+  assert.equal(sockets[2].closed, true);
+
+  // The camera ended the hold: the next request opens a new one.
+  const ended = connection.open('id');
+  await tick();
+  sockets[3].receive({ type: 'ready' });
+  await ended;
+  sockets[3].end();
+  await tick();
+  const next = connection.open('id');
+  await tick();
+  assert.equal(sockets.length, 5);
+  sockets[4].receive({ type: 'ready' });
+  await next;
+  connection.close();
+});
+
 test('bodyless archive response is rejected and the next open starts fresh', async () => {
   let calls = 0;
   const valid = stream();

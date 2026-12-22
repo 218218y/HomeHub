@@ -26,6 +26,7 @@ import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 import { createRecordingRoutes } from './device-recording-routes.mjs';
 import { channelAllowlist, directions, groupKey, input, motorStepGate, nativeWindowAuthorized, supportsDirect,
   targetFor, viewId } from './device-request.mjs';
+import { leaseCheckMs } from './live-socket.mjs';
 import { requireArchiveSession } from './archive-request.mts';
 import { nativeCameraLeases, waitForNativeRelease } from './native-camera-leases.mts';
 export { waitForNativeRelease } from './native-camera-leases.mts';
@@ -169,7 +170,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           if (error) throw error;
           if (!signal.aborted) throw new DeviceError('cameraUnavailable');
         } catch (error) {
-          if (opened || seenMedia || signal.aborted || error?.message !== 'transport') throw error;
+          if (opened || seenMedia || signal.aborted ||
+              error?.message !== 'transport' && !(review && error?.message === 'sessionExpired')) throw error;
           return error;
         } finally {
           await session.stop();
@@ -179,13 +181,21 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       };
       // Nothing answered at the saved address. A router may have moved the
       // camera, and a page on another computer has no way to ask for a lookup.
-      const unreachable = await run();
+      let unreachable = await run();
+      // These cameras accept two or three viewers from all computers and phones
+      // together and hang up on the next one. A place often frees up at once,
+      // for example when the same person moves from one computer to another.
+      for (let attempt = 0; unreachable?.message === 'sessionExpired'; attempt++) {
+        if (attempt === 2) throw new DeviceError('cameraFull', 409);
+        await delay(1200, undefined, { signal });
+        unreachable = await run();
+      }
       if (!unreachable) return;
       // Without a new address a recording still gets one more try: a camera with a
       // weak wireless link disappears for a few seconds and then answers again.
       if (!await relocate(target, configured, signal) && !review) throw unreachable;
       const again = await run();
-      if (again) throw again;
+      if (again) throw again.message === 'sessionExpired' ? new DeviceError('cameraFull', 409) : again;
     }, { owner, review, ticket, id, tab });
   }
 
@@ -752,10 +762,15 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (owner !== null && !/^[a-f0-9-]{36}$/.test(owner)) throw new DeviceError('invalidRequest', 400);
       if (action === 'session') {
         if (req.method !== 'GET' || startText !== undefined || !owner) throw new DeviceError('invalidRequest', 405);
+        let alive;
+        res.once('close', () => clearInterval(alive));
         await startSession(target, configured, id, owner, abort.signal, review,
           (kind, bytes) => writeVideo(res, kind, bytes), () => {
             res.writeHead(200, { ...headers, 'Content-Type': 'text/plain' });
             res.flushHeaders();
+            // The gateway ends an answer that stays silent for 65 seconds, and a
+            // write is also what reveals a reader that vanished from the network.
+            alive = setInterval(() => res.write('\n'), leaseCheckMs).unref();
           });
         return true;
       }
@@ -797,6 +812,24 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
     return true;
   }
+
+  // A recordings page holds its camera for as long as this call is pending.
+  async function holdArchive(id, owner, signal, onReady) {
+    let target;
+    try {
+      const { sources: configured, issue } = await cameraInventory();
+      if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
+      target = targetFor(configured.get([...configured.keys()].find(name => cameraId(name) === id)));
+      if (!target?.recordings) throw new DeviceError('unsupported', 404);
+      await prepareTarget(target, configured);
+      signal.throwIfAborted();
+      await startSession(target, configured, id, owner, signal, true, undefined, onReady);
+    } catch (error) {
+      rememberError(error, signal, target, 'session', id);
+      throw error;
+    }
+  }
+
   async function streamLive(id, owner, signal, onLive, ticket, dual, tab, liveQuality) {
     let recording, target;
     let firstFragmentAt, lastFragmentAt, fragments = 0;
@@ -892,6 +925,6 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     await Promise.all([closingCatalogs, closingEvents]);
   }
 
-  return { handle, holdLive, streamLive, recordEngineStream: recordingRoutes.recordEngineStream, identities,
+  return { handle, holdLive, holdArchive, streamLive, recordEngineStream: recordingRoutes.recordEngineStream, identities,
     capabilities, health, drain };
 }

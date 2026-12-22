@@ -3,6 +3,9 @@ import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 
 // This endpoint is a send-only RFC 6455 stream. PTZ and archive commands stay
 // on the authenticated HTTP API; no application messages are accepted here.
+// A recordings page also holds its camera here: browsers allow only six HTTP
+// connections to one site, and a held request for each camera used them up.
+export const leaseCheckMs = 15000;
 function frame(opcode, payload) {
   const length = payload.length;
   const header = Buffer.alloc(length < 126 ? 2 : length <= 65535 ? 4 : 10);
@@ -13,11 +16,12 @@ function frame(opcode, payload) {
   return Buffer.concat([header, payload]);
 }
 
-export async function serveLiveSocket(socket, head, key, stream) {
+export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
   const abort = new AbortController();
   let pending = Buffer.alloc(0);
   let closing = false;
   let format = false;
+  let answered = true;
   const stop = () => abort.abort();
   socket.once('close', stop);
   socket.once('end', () => socket.destroy());
@@ -45,6 +49,15 @@ export async function serveLiveSocket(socket, head, key, stream) {
     const timer = setTimeout(() => socket.destroy(), 1000).unref();
     socket.once('close', () => clearTimeout(timer));
   }
+  // A lease sends nothing else, so a device that vanished from the network would
+  // keep its camera until TCP gives up. An open page always answers a ping.
+  const check = checkMs ? setInterval(() => {
+    if (closing) return;
+    if (!answered) { socket.destroy(); return; }
+    answered = false;
+    try { send(9, Buffer.alloc(0)); } catch { /* The socket was destroyed. */ }
+  }, checkMs).unref() : undefined;
+  socket.once('close', () => clearInterval(check));
   function receive(chunk) {
     if (closing) return;
     // Only masked, unfragmented control frames (at most 125 bytes) are legal.
@@ -68,7 +81,7 @@ export async function serveLiveSocket(socket, head, key, stream) {
       }
       if (opcode === 9) {
         try { send(10, payload); } catch { return; }
-      }
+      } else answered = true;
     }
   }
   socket.on('data', receive);
@@ -80,7 +93,8 @@ export async function serveLiveSocket(socket, head, key, stream) {
         if (format || !videoType.test(type)) throw new DeviceError('clipIncomplete');
         format = true;
         text('mse', type);
-      } else if (kind === 'Q' && format) {
+      } else if (kind === 'ready') text('ready');
+      else if (kind === 'Q' && format) {
         const type = bytes.toString('ascii');
         if (!videoType.test(type)) throw new DeviceError('clipIncomplete');
         text('mse-reconfigure', type);
