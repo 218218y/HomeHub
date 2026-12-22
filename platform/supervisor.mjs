@@ -765,7 +765,7 @@ const householdAfter = new Map();
 // faster than four turns a second.
 let wakeLoop = () => {};
 let turnStarted = 0;
-const sleepUntilWoken = milliseconds => new Promise(resolve => {
+const sleepUntilWoken = (/** @type {number} */ milliseconds) => new Promise(resolve => {
   let timer = setTimeout(done, milliseconds);
   function done() { clearTimeout(timer); wakeLoop = () => {}; resolve(undefined); }
   wakeLoop = () => {
