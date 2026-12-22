@@ -514,9 +514,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   await t.test('three distinct A/V windows decode on one source and support backward seek', async () => {
     const page = await open('join');
     try {
-      await page.waitForFunction(() => document.querySelector('video').buffered.length === 1 &&
-        document.querySelector('video').buffered.end(0) >= 5.99);
-      const src = await page.locator('video').getAttribute('src');
+      // Playback is already running, so sample before waiting for the whole source.
       await page.evaluate(() => {
         const video = document.querySelector('video');
         const canvas = document.createElement('canvas');
@@ -534,6 +532,9 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         }
         video.requestVideoFrameCallback(presented);
       });
+      await page.waitForFunction(() => document.querySelector('video').buffered.length === 1 &&
+        document.querySelector('video').buffered.end(0) >= 5.99);
+      const src = await page.locator('video').getAttribute('src');
       await page.waitForFunction(() => document.querySelector('video').webkitAudioDecodedByteCount > 0 && window.decodedColours[2]);
       assert.deepEqual(await page.evaluate(() => Object.values(window.decodedColours)), ['red', 'lime', 'blue']);
       assert.equal(await page.locator('video').getAttribute('src'), src);
