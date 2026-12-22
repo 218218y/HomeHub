@@ -370,6 +370,7 @@ html.viewer-scroll-lock { overflow:hidden; }
 .camera-shortcut-status:empty { display:none; }
 .camera-shortcut-power-status { left:calc(100% + 8px); bottom:0; max-width:min(55cqw,260px); }
 .camera-shortcut-stage .talk-status { left:calc(100% + 8px); bottom:calc(var(--tile-key) + 5px); max-width:min(55cqw,260px); }
+.camera-shortcut-stage .talk-status[data-warning] { color:#ffd48a; font-weight:600; }
 .camera-shortcut-stage .live-recording {
   bottom:0; top:auto; left:calc(100% + 8px); right:auto; pointer-events:none;
   width:max-content; max-width:min(55cqw,260px);
