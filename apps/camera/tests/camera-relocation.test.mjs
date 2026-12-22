@@ -93,12 +93,12 @@ test('opening recordings finds a camera that moved to another address, once and 
     // Moving again within a minute does not repeat the network search.
     await network({ answers: '192.168.1.90', found: '192.168.1.90' });
     assert.deepEqual(await open(), { status: 502, error: 'transport' });
-    assert.deepEqual(await calls(), ['session 192.168.1.77']);
+    assert.deepEqual(await calls(), ['session 192.168.1.77', 'session 192.168.1.77'], 'one more try, and no second search');
   });
   await service(async open => {
     await network({ answers: null, found: null });
     assert.deepEqual(await open(), { status: 502, error: 'transport' }, 'a camera that is off keeps its own reason');
-    assert.deepEqual(await calls(), ['session 192.168.1.77', 'locate']);
+    assert.deepEqual(await calls(), ['session 192.168.1.77', 'locate', 'session 192.168.1.77']);
   });
   await service(async open => {
     await network({ answers: null, found: '192.168.1.90', failure: 'cameraUnavailable' });

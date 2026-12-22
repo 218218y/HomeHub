@@ -181,7 +181,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       // camera, and a page on another computer has no way to ask for a lookup.
       const unreachable = await run();
       if (!unreachable) return;
-      if (!await relocate(target, configured, signal)) throw unreachable;
+      // Without a new address a recording still gets one more try: a camera with a
+      // weak wireless link disappears for a few seconds and then answers again.
+      if (!await relocate(target, configured, signal) && !review) throw unreachable;
       const again = await run();
       if (again) throw again;
     }, { owner, review, ticket, id, tab });
