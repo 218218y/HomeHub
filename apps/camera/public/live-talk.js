@@ -37,15 +37,18 @@ const maximumQueuedMs = 240;
 const silentPeak = 1e-6;
 // A muted track may still carry the end of the last sound.
 const unmutedPeak = 1e-4;
+// Inaudible background (-80 dBFS) for complete silence. Opus turns absolute
+// silence into empty packets; with this the camera receives an ordinary quiet room.
+const backgroundLevel = 1e-4;
 const checkMs = 250;
-const firstSoundMs = 1500;
-const quietCallMs = 6000;
+const mutedMs = 500;
+const silentMs = 6000;
 const reopenMs = 5000;
 const waitLimitMs = 120000;
-const waitingFor = {
-  muted: 'המיקרופון במחשב מכובה. הדליקו אותו והשיחה תיפתח לבד',
-  silent: 'לא נקלט קול מהמיקרופון. בדקו שהוא דלוק ודברו, והשיחה תיפתח לבד',
-  missing: 'לא נמצא מיקרופון פעיל. הדליקו או חברו אותו והשיחה תיפתח לבד',
+const notices = {
+  muted: 'המיקרופון במחשב מכובה ולא שומעים אתכם. הדליקו אותו והמשיכו לדבר',
+  silent: 'השיחה פתוחה, אבל לא נקלט קול. אם אתם מדברים, בדקו שהמיקרופון דלוק',
+  missing: 'לא נמצא מיקרופון פעיל. הדליקו או חברו אותו והשיחה תמשיך לבד',
   busy: 'אין גישה למיקרופון. בדקו שהוא דלוק ושאין תוכנה אחרת שתופסת אותו',
 };
 const captureProblems = { NotFoundError: 'missing', NotReadableError: 'busy', AbortError: 'busy' };
@@ -261,9 +264,17 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   const loseFocus = () => stop();
   const failed = turn => stop('השיחה נותקה', turn);
 
-  // The speaker is opened only while the microphone delivers sound. A camera is
-  // never held open on the silence of a microphone that is switched off, and
-  // every return of the sound opens the speaker afresh.
+  // Silence never ends or delays a call: people pause, and some microphones
+  // deliver nothing at all between words. The status only says what is heard.
+  function show(turn) {
+    const notice = turn.waiting ?? (!turn.speaker?.open ? undefined
+      : turn.track?.muted && turn.quietMs >= mutedMs ? 'muted' : turn.quietMs >= silentMs ? 'silent' : undefined);
+    const text = notice ? notices[notice] : turn.speaker?.open ? 'השיחה פתוחה' : 'מתחבר לרמקול המצלמה…';
+    if (turn.shown === text) return;
+    turn.shown = text;
+    message(text, Boolean(notice));
+  }
+
   async function openSpeaker(turn) {
     const { format: encoderFormat, frameDuration, frameMs } = turn;
     const speaker = turn.speaker = { view: turn.view, pcma: turn.pcma, probe: turn.probe,
@@ -273,7 +284,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       clearTimeout(speaker.firstBatch);
       return command(speaker, 'frames', packets);
     }, () => { if (!speaker.closing) failed(turn); }, undefined, frameMs);
-    message('מתחבר לרמקול המצלמה…');
+    show(turn);
     try {
       if (!turn.pcma) {
         speaker.encoder = new AudioEncoder({
@@ -299,12 +310,14 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.returnAudio.start = reply.metrics;
       speaker.open = true;
       speaker.firstBatch = setTimeout(() => failed(turn), 1000);
-      message('השיחה פתוחה');
+      show(turn);
     } catch {
       if (!speaker.closing) stop('פתיחת השיחה נכשלה', turn);
     }
   }
 
+  // Without a microphone there are no frames, and the camera closes a speaker that
+  // receives none. Its lease is closed properly and a new one follows the microphone.
   async function closeSpeaker(turn) {
     const { speaker } = turn;
     if (!speaker || speaker.closing) return;
@@ -318,65 +331,80 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   }
 
   function waitForMicrophone(turn, reason) {
-    // A stream that lost its sound first gets the time to recover by itself.
     if (!turn.waiting) turn.waitedMs = turn.captureMs = 0;
-    if (turn.waiting !== reason) message(waitingFor[reason], true);
     turn.waiting = reason;
+    show(turn);
     void closeSpeaker(turn);
   }
 
   function hear(turn, samples) {
-    if (peakOf(samples) <= (turn.track?.muted ? unmutedPeak : silentPeak)) return;
-    turn.quietMs = 0;
-    turn.waiting = undefined;
-    if (!turn.speaker) void openSpeaker(turn);
+    const peak = peakOf(samples);
+    if (peak > (turn.track?.muted ? unmutedPeak : silentPeak)) {
+      turn.quietMs = 0;
+      turn.renewed = false;
+      show(turn);
+    }
+    if (peak <= silentPeak) for (let i = 0; i < samples.length; i++) samples[i] = backgroundLevel * (2 * Math.random() - 1);
   }
 
   function checkMicrophone(turn) {
     if (current !== turn || turn.capturing) return;
-    turn.quietMs += checkMs;
-    turn.captureMs += checkMs;
-    const silent = turn.quietMs >= (turn.speaker ? quietCallMs : firstSoundMs);
-    if (turn.track?.muted && turn.quietMs > checkMs) waitForMicrophone(turn, 'muted');
-    else if (turn.track && silent && turn.captureMs >= firstSoundMs) waitForMicrophone(turn, 'silent');
-    if (!turn.waiting) return;
+    if (!turn.waiting) {
+      turn.quietMs += checkMs;
+      show(turn);
+      // Some computers bring the sound back only to a newly opened stream.
+      if (turn.quietMs >= silentMs && !turn.renewed) {
+        turn.renewed = true;
+        void reopenCapture(turn);
+      }
+      return;
+    }
     turn.waitedMs += checkMs;
-    if (turn.waitedMs >= waitLimitMs) stop('השיחה נסגרה כי לא נקלט קול מהמיקרופון', turn);
-    // Some computers bring the microphone back only to a newly opened stream.
+    turn.captureMs += checkMs;
+    if (turn.waitedMs >= waitLimitMs) stop('השיחה נסגרה כי לא נמצא מיקרופון פעיל', turn);
     else if (turn.captureMs >= reopenMs) {
       turn.captureMs = 0;
-      void mayReopen().then(allowed => { if (allowed) reopenCapture(turn); });
+      void reopenCapture(turn);
     }
   }
 
-  function reopenCapture(turn) {
-    if (current !== turn || !turn.waiting || turn.capturing) return;
-    openCapture(turn).catch(error => stop(captureFailure(error), turn));
+  async function reopenCapture(turn, expected = false) {
+    if (!expected && !await mayReopen() || current !== turn || turn.capturing) return;
+    try { await openCapture(turn); } catch (error) {
+      // A working call keeps the stream it already has.
+      if (turn.waiting) stop(captureFailure(error), turn);
+    }
   }
 
+  // The previous stream keeps feeding the call until its replacement is connected.
   async function openCapture(turn) {
     turn.capturing = true;
-    releaseCapture(turn);
+    let tracks;
     try {
       const capture = await navigator.mediaDevices.getUserMedia(captureOptions);
-      turn.tracks = capture.getTracks();
-      if (turn.cancel.signal.aborted) { releaseCapture(turn); return; }
+      tracks = capture.getTracks();
+      if (turn.cancel.signal.aborted) { tracks.forEach(track => track.stop()); return; }
+      const source = turn.context.createMediaStreamSource(capture);
+      if (turn.node) source.connect(turn.node);
+      releaseCapture(turn);
+      Object.assign(turn, { tracks, source, waiting: undefined });
       turn.captures++;
-      const track = turn.track = turn.tracks.find(item => item.kind === 'audio') ?? turn.tracks[0];
+      const track = turn.track = tracks.find(item => item.kind === 'audio') ?? tracks[0];
       const settings = track.getSettings?.() ?? {};
       turn.captureSettings = Object.fromEntries(['echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'sampleRate'].filter(key => typeof settings[key] === 'boolean' || typeof settings[key] === 'number').map(key => [key, settings[key]]));
       track.addEventListener('ended', () => {
         if (current !== turn || turn.track !== track) return;
         releaseCapture(turn);
         waitForMicrophone(turn, 'missing');
+        void reopenCapture(turn); // another microphone may already be the default
       }, { once: true });
-      turn.source = turn.context.createMediaStreamSource(capture);
-      if (turn.node) turn.source.connect(turn.node);
+      if (turn.node && !turn.speaker) void openSpeaker(turn);
     } catch (error) {
+      if (turn.tracks !== tracks) tracks?.forEach(track => track.stop());
       if (turn.cancel.signal.aborted) return;
       const reason = captureProblems[error.name];
       if (!reason) throw error;
-      waitForMicrophone(turn, reason);
+      if (!turn.track) waitForMicrophone(turn, reason);
     } finally {
       turn.captureMs = 0;
       turn.capturing = false;
@@ -458,9 +486,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       };
       turn.checks = setInterval(checkMicrophone, checkMs, turn);
       // A microphone that was plugged in or switched on appears as a new device.
-      turn.devicesChanged = () => reopenCapture(turn);
+      turn.devicesChanged = () => { if (turn.waiting || turn.quietMs >= mutedMs) void reopenCapture(turn, Boolean(turn.waiting)); };
       navigator.mediaDevices.addEventListener?.('devicechange', turn.devicesChanged);
       turn.source?.connect(turn.node);
+      if (turn.track) void openSpeaker(turn);
     } catch (error) {
       stop(captureFailure(error), turn);
     }
