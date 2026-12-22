@@ -68,7 +68,7 @@ test('Hub reads the authorized shadow configuration and accepts its withdrawal',
   data = { ...view, lighting: view.climate };
   await assert.rejects(readClusterConfiguration(signal), /אינה תקינה/);
   assert.equal(allowedWebCommand('cluster-configuration'), true);
-  for (const command of ['cluster-shadow', 'cluster-pair', 'cluster-observe', 'cluster-sign-out', 'cluster-owner']) {
+  for (const command of ['cluster-shadow', 'cluster-pair', 'cluster-observe', 'cluster-sign-out', 'cluster-pause', 'cluster-resume', 'cluster-owner']) {
     assert.equal(allowedWebCommand(command), false);
   }
 });
