@@ -3,16 +3,15 @@ import { optional, write } from './paths.mjs';
 import { rejected } from './operation-coordinator.mts';
 import type { GatewayConfiguration } from './gateway-listeners.mts';
 
-// What the desktop shortcut and Start.cmd open. The cloud site shows the same HomeHub
-// through this computer's own gateway, so on its own the shortcut chooses the site only
-// when gateways.json has the "local" listener in this-pc mode, with the site configured,
-// and that listener is listening now. The launcher then checks over HTTPS that the site
-// answers before it opens it, and opens the local address otherwise. A pin overrides the
-// choice on this computer: "local" never opens the site, "site" opens it without the checks.
+// The shortcut checks the site over HTTPS and falls back to the local Hub if it cannot
+// reach it. Gateway configuration belongs to the server and is independent of this choice.
+// An explicit pin overrides the automatic choice on this computer.
+
+export const defaultCloudOrigin = 'https://home.bargig-furniture.com';
 
 export const openPins = ['auto', 'local', 'site'] as const;
 export type OpenPin = typeof openPins[number];
-export type OpenReason = 'thisPcGateway' | 'pinnedLocal' | 'pinnedSite' | 'noSite' | 'noThisPcGateway' | 'gatewayDown';
+export type OpenReason = 'sitePreferred' | 'pinnedLocal' | 'pinnedSite';
 export interface OpenTarget {
   readonly pin: OpenPin;
   readonly target: 'site' | 'local';
@@ -20,7 +19,7 @@ export interface OpenTarget {
   readonly url: string;
   /** This computer's HomeHub, the fallback when the site does not answer. */
   readonly local: string;
-  /** The cloud site configured on this computer's gateway, when there is one. */
+  /** The configured cloud site or the project default. */
   readonly site: string | null;
   /** Whether the launcher must see the site answer over HTTPS before it opens it. */
   readonly check: boolean;
@@ -31,22 +30,18 @@ export const usage = 'Use open-target local, site or auto.';
 const isPin = (value: unknown): value is OpenPin => openPins.some(pin => pin === value);
 
 /**
- * `gateways` is gateways.json (or lan.json) as Platform reads it; `listening` names the
- * listeners whose socket is open now. Every listener that frames a site frames the same
- * one, since gateways.json refuses two different sites.
+ * Every listener that frames a site frames the same origin. Without gateway settings,
+ * use the project default so a new installation can still open the site.
  */
-export function chooseOpenTarget(pin: OpenPin, local: string, gateways: GatewayConfiguration, listening: ReadonlySet<string>): OpenTarget {
+export function chooseOpenTarget(pin: OpenPin, local: string, gateways: GatewayConfiguration): OpenTarget {
   let origin: string | undefined;
   for (const entry of gateways.listeners.values()) origin ??= entry.settings?.cloudOrigin;
-  const site = origin === undefined ? null : origin + '/';
-  const own = gateways.listeners.get('local')?.settings;
+  const site = (origin ?? defaultCloudOrigin) + '/';
   const report = (target: 'site' | 'local', reason: OpenReason, check = false): OpenTarget =>
-    ({ pin, target, url: target === 'site' && site !== null ? site : local, local, site, check, reason });
+    ({ pin, target, url: target === 'site' ? site : local, local, site, check, reason });
   if (pin === 'local') return report('local', 'pinnedLocal');
-  if (site === null) return report('local', 'noSite');
   if (pin === 'site') return report('site', 'pinnedSite');
-  if (own?.scope !== 'this-pc' || own.cloudOrigin === undefined) return report('local', 'noThisPcGateway');
-  return listening.has('local') ? report('site', 'thisPcGateway', true) : report('local', 'gatewayDown');
+  return report('site', 'sitePreferred', true);
 }
 
 /** The pin of this computer. A missing, unreadable or unknown pin is the default, auto. */

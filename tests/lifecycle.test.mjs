@@ -689,15 +689,17 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     // The Platform launcher behind the entry program names what the shortcut would open.
     const runtime = await platform();
     const checked = await exec(join(runtime, 'HomeHub.exe'), ['--check'], { cwd: runtime, env, windowsHide: true });
-    assert.deepEqual({ stdout: checked.stdout, stderr: checked.stderr }, { stdout: url + '/', stderr: '' });
+    assert.equal(checked.stderr, '');
+    assert.ok([url + '/', 'https://home.bargig-furniture.com/'].includes(checked.stdout));
   });
 
-  await t.test('without a site the shortcut opens this computer, and its pin is kept per computer', async () => {
-    const home = { hub: 'ready', pin: 'auto', target: 'local', url: url + '/', local: url + '/', site: null, check: false, reason: 'noSite' };
+  await t.test('the default site is checked without a gateway, and its pin is kept per computer', async () => {
+    const site = 'https://home.bargig-furniture.com/';
+    const home = { hub: 'ready', pin: 'auto', target: 'site', url: site, local: url + '/', site, check: true, reason: 'sitePreferred' };
     assert.deepEqual(await cli('open-target'), home);
     await ps('Manage', ['open-target', 'site']);
     assert.deepEqual(await state('open-target'), { pin: 'site' });
-    assert.deepEqual(await cli('open-target'), { ...home, pin: 'site' });
+    assert.deepEqual(await cli('open-target'), { ...home, pin: 'site', check: false, reason: 'pinnedSite' });
     await assert.rejects(ps('Manage', ['open-target', 'remote']), /Use open-target, or open-target local, site or auto/);
     await assert.rejects(cli('open-target-pin', 'Site'), /Use open-target local, site or auto/);
     assert.deepEqual(JSON.parse((await ps('Manage', ['open-target', 'auto'])).stdout), home);

@@ -264,8 +264,7 @@ async function openTarget() {
     readOpenPin(openPinFile),
     agent.shadow ? noGateway : readGatewayConfiguration(data, Object.values(registry.ports)).catch(() => noGateway),
   ]);
-  const listening = new Set(lan.status().listeners.filter(listener => listener.listening).map(listener => listener.id));
-  return { hub: hub.status, ...chooseOpenTarget(pin, hub.url, gateways, listening) };
+  return { hub: hub.status, ...chooseOpenTarget(pin, hub.url, gateways) };
 }
 
 const webUi = gatewayWebUi(data);
