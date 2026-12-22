@@ -4,6 +4,7 @@ import { decodeArchiveCatalog, decodeArchiveEvents, readArchiveJson } from './ar
 import { recordingConnection } from './archive-media-lifecycle.js';
 import { recordingPlayer } from './recording-player.js';
 import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, personPlaybackStart, coveredPersonTimes, findPersonAcrossDays } from './archive-timeline.js';
+import { neighbourDays } from './archive-neighbours.js';
 import { archivePresentation } from './archive-presentation.js';
 import { archiveEventImages } from './archive-event-images.js';
 import { archiveExport } from './archive-export.js';
@@ -31,16 +32,31 @@ export function archiveController(workspace, {
   const screen = element('.archive-screen');
   let eventRequest, eventResult, eventDay, eventTimer, eventRetryAt = 0, eventError;
   const eventCache = new Map();
-  let personSearch, eventScope;
+  let personSearch, eventScope, nearbyDays = [];
   const lifetime = new AbortController();
   const eventImages = archiveEventImages(eventPanel);
   let timelineVisible = active && !externalFullscreen;
   let player;
+  const neighbours = neighbourDays({
+    async readClips(date, signal) {
+      if (!camera || blocked()) return;
+      const result = await lookupCache(camera, new URLSearchParams({ date }), signal);
+      if (result.catalogStatus !== 'miss' && result.date === date &&
+          (!eventScope || !result.catalogScope || result.catalogScope === eventScope)) return result.clips;
+    },
+    async readPeople(date, clips, signal) {
+      return coveredPersonTimes(date, clips, (await fetchDayEvents(camera, date, signal)).events);
+    },
+    // The selected day and an explicit search come first.
+    mayReadPeople: () => Boolean(eventPanel && camera?.features?.eventMetadata && timelineVisible && !document.hidden && !eventRequest && !personSearch),
+    show: days => rail.setNeighbours(days),
+  });
+
   const presentation = archivePresentation(workspace, {
     onFullscreenChange: full => player?.setZoomMode(zoomMode?.() ?? (full ? 'fullscreen' : 'page')),
     initiallyActive: active, externalFullscreen, onTimelineVisibility: visible => {
       timelineVisible = visible;
-      if (visible) scheduleEvents();
+      if (visible) { scheduleEvents(); neighbours.want(nearbyDays); }
       else clearTimeout(eventTimer);
     },
   });
@@ -65,6 +81,10 @@ export function archiveController(workspace, {
     onSeek: navigateTo,
     onPerson: navigateToPerson,
     onPersonSearch: searchPerson,
+    onDays(days) {
+      nearbyDays = days;
+      if (timelineVisible && !document.hidden) neighbours.want(days);
+    },
     onPreview: at => presentation.preview(at, value => {
       const parts = localParts(value);
       return parts.date === data?.date ? parts.time : parts.date.slice(8) + '/' + parts.date.slice(5, 7) + ' · ' + parts.time;
@@ -189,8 +209,12 @@ export function archiveController(workspace, {
       cancelPersonSearch();
       eventRequest?.abort();
       eventCache.clear();
+      neighbours.clear();
       eventDay = eventRequest = eventResult = eventError = undefined;
       eventRetryAt = 0;
+    } else if (data?.date && data.date !== result.date && data.catalogStatus !== 'miss') {
+      neighbours.keep(data.date, data.clips, eventResult && eventDay === data.date
+        ? coveredPersonTimes(data.date, data.clips, eventResult.events) : undefined);
     }
     if (result.catalogScope) eventScope = result.catalogScope;
     data = result;
@@ -278,6 +302,7 @@ export function archiveController(workspace, {
 
   function scheduleEvents() {
     clearTimeout(eventTimer);
+    if (!lifetime.signal.aborted && timelineVisible && !document.hidden) neighbours.resume();
     if (lifetime.signal.aborted || !eventDay || !camera?.features?.eventMetadata || eventRequest || personSearch || !timelineVisible || document.hidden) return;
     eventTimer = setTimeout(loadCameraEvents, Math.max(0, eventRetryAt - Date.now()));
   }
@@ -540,7 +565,8 @@ export function archiveController(workspace, {
         return value;
       });
       void player.play(match, pathFor(target) + '/' + match.start + '?' + params, at - match.start, reopen,
-        !mount && target.features?.archiveRecording ? target.id : undefined);
+        !mount && target.features?.archiveRecording ? target.id : undefined,
+        { nearestFrame: !clip && !continuing && !restoring && !preservePrecision });
     } catch (error) {
       if (!signal.aborted) {
         if (person !== undefined && data?.date !== localParts(person).date) rail.anchorPerson(undefined);
@@ -638,6 +664,7 @@ export function archiveController(workspace, {
     mode = 'continuous';
     if (!keepCatalog) {
       rail.hide();
+      neighbours.clear();
       eventRequest?.abort();
       clearTimeout(eventTimer);
       eventRequest = eventDay = eventResult = eventError = undefined;

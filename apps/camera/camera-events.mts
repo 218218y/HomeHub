@@ -46,8 +46,11 @@ export function createCameraEvents<T extends EventTarget>({ secret, currentRevis
   const eventCache = new Map<string, { data: EventResult; expires: number }>();
   const refs = new Map<string, ImageReference>();
   const images = new Map<string, Buffer>();
-  const eventRefresh = recordingCatalogRefresh<EventResult>({ now, maxRetry: 90000, capacity: 100, activeCapacity: 2 });
+  const eventRefresh = recordingCatalogRefresh<EventResult>({ now, maxRetry: 90000, capacity: 100, activeCapacity: 26 });
   const imageRefresh = recordingCatalogRefresh<Buffer>({ now, retryAfter: 10000, maxRetry: 60000, capacity: 512, activeCapacity: 26 });
+  // Several timelines may ask at once. Let them wait for a turn instead of
+  // failing, which left a timeline without markers until its next retry.
+  const eventPool = boundedCameraWork(2, 24);
   const imagePool = boundedCameraWork(2, 24);
   let imageBytes = 0;
   let closed = false;
@@ -97,8 +100,10 @@ export function createCameraEvents<T extends EventTarget>({ secret, currentRevis
     const value = await eventRefresh.refresh(key, signal, {
       cancelWhenUnobserved: true, fallback,
       async read(workerSignal) {
-        await validateRevision(revision, workerSignal);
-        const data = decodeEvents(await runTool(target, 'cameraEvents', { eventWindow: { beginMs, endMs } }, workerSignal), beginMs, endMs);
+        const data = await eventPool.run(workerSignal, async () => {
+          await validateRevision(revision, workerSignal);
+          return decodeEvents(await runTool(target, 'cameraEvents', { eventWindow: { beginMs, endMs } }, workerSignal), beginMs, endMs);
+        });
         await validateRevision(revision, workerSignal);
         const checkedAt = now();
         const value: EventResult = { partial: data.partial, scope: target.model === 'mxiang.camera.c500os' ? 'device' : 'lens', checkedAt,

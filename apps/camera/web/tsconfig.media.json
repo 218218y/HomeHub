@@ -14,6 +14,7 @@
     "../public/layout-preference.js",
     "../public/archive-media-lifecycle.js",
     "../public/archive-window.js",
+    "../public/archive-neighbours.js",
     "../public/archive-timeline-model.js",
     "../public/archive-timeline.js",
     "../public/archive-stream.js",

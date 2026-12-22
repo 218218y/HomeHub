@@ -92,7 +92,7 @@ function environment(t) {
 function railFixture() {
   const root = new Element(); root.hidden = true;
   const track = new Element(), range = new Element('INPUT');
-  const seeks = [], previews = [], dates = [];
+  const seeks = [], previews = [], dates = [], wanted = [];
   let chooseDate, disposed = false;
   const state = {};
   const rail = archiveTimeline(root, {
@@ -103,10 +103,10 @@ function railFixture() {
         dispose() { disposed = true; },
       };
     },
-    onSeek: at => seeks.push(at), onDate: date => dates.push(date), onPerson() {}, onPreview: at => previews.push(at),
+    onSeek: at => seeks.push(at), onDate: date => dates.push(date), onPerson() {}, onPreview: at => previews.push(at), onDays: days => wanted.push(days),
   });
   const show = () => rail.setDay({ date: day, days: [day, '2026-11-23'], clips: [{ start, duration: 100 }] }, start);
-  return { root, track, range, seeks, previews, dates, rail, show, state, chooseDate, disposed: () => disposed };
+  return { root, track, range, seeks, previews, dates, wanted, rail, show, state, chooseDate, disposed: () => disposed };
 }
 
 test('hidden timeline cancels pending paint and pointer gesture without seeking; reopen stays usable', t => {
@@ -153,6 +153,31 @@ test('dragging the entire day rail crosses midnight in both directions and seeks
   const later = drag(450, 50);
   assert.ok(later >= currentStart && later < currentEnd);
   assert.deepEqual(seeks, [earlier, later]);
+  rail.dispose();
+});
+
+test('dragging into another day shows its coverage and markers before the pointer is released', t => {
+  const { frames } = environment(t);
+  const { track, rail, seeks, show, state, wanted } = railFixture();
+  const previous = '2026-11-23';
+  const [previousStart, previousEnd] = dayBounds(previous);
+  const paint = () => { const pending = [...frames.values()]; frames.clear(); for (const run of pending) run(); };
+  show();
+  assert.deepEqual(wanted.at(-1), [previous], 'the closest recorded day is requested before any drag');
+  event(track, 'pointerdown', { pointerType: 'mouse', button: 0, pointerId: 1, clientX: 50, clientY: 0 });
+  event(track, 'pointermove', { pointerId: 1, clientX: 450, clientY: 0 });
+  paint();
+  assert.ok(state.projection.segments.some(segment => segment.kind === 'unloaded'));
+  rail.setNeighbours([{ day: previous, people: [previousEnd - 1800],
+    clips: [{ start: previousEnd - 3600, duration: 3600, event: true }] }]);
+  paint();
+  const kinds = state.projection.segments.map(segment => segment.kind);
+  assert.equal(kinds.includes('unloaded'), false, 'a day that was read is no longer drawn as unknown');
+  assert.ok(kinds.includes('coverage') && kinds.includes('event') && kinds.includes('person'));
+  assert.deepEqual(seeks, [], 'showing the neighbouring day must not start a recording');
+  assert.equal(state.day, day);
+  event(track, 'pointerup', { pointerId: 1 });
+  assert.ok(seeks[0] >= previousStart && seeks[0] < previousEnd);
   rail.dispose();
 });
 

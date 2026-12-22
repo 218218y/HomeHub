@@ -420,21 +420,26 @@ func main() {
 	if !found {
 		stop("profileUnavailable")
 	}
-	restoreCall, cancelRestore := context.WithTimeout(opening, 6*time.Second)
-	account, err := cloud.NewRegistry().RestoreContext(restoreCall, profile.user, profile.region, profile.token)
-	cancelRestore()
-	if err != nil {
-		stop(openingIssue(opening, err, "profileSignIn"))
+	signedIn := newAccountSession(profile, req.DID)
+	// Media and event reads may continue a kept sign-in and repeat after a real
+	// one. Changes, address lookups and experiments start from a confirmed one.
+	reusable := slices.Contains([]string{"session", "sharedLive", "catalog", "step", "cameraEvents", "cameraEventImage"}, req.Operation)
+	var account *cloud.Account
+	if !reusable {
+		if err := signedIn.open(opening, true); err != nil {
+			stop(openingIssue(opening, err, "profileSignIn"))
+		}
+		account = signedIn.account
 	}
-	if account == nil || !matchesCloudAccount(profile.user, account.UserID) {
-		stop("profileSignIn")
-	}
-	// Restore and proof negotiation are distinct cloud operations. Each gets
+	// Sign-in and proof negotiation are distinct cloud operations. Each gets
 	// its own bounded budget, still within the original opening deadline.
-	cloudCall, cancelCloud := context.WithTimeout(opening, 6*time.Second)
-	defer cancelCloud()
+	readIssue := func(err error, fallback string) string {
+		if errors.Is(err, errAccountSignIn) {
+			fallback = "profileSignIn"
+		}
+		return openingIssue(opening, err, fallback)
+	}
 	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
-		cancelCloud()
 		report, err := runPowerLab(opening, account, req.DID, *req.PowerLab)
 		if err != nil {
 			stop(openingIssue(opening, err, "powerUnverified"))
@@ -443,7 +448,6 @@ func main() {
 		return
 	}
 	if req.Operation == "cameraSettings" {
-		cancelCloud()
 		settings, err := runCameraSettings(opening, account, req.DID, req.Model, req.Settings)
 		if errors.Is(err, errSettingRejected) {
 			stop("cameraSettingRejected")
@@ -455,19 +459,25 @@ func main() {
 		return
 	}
 	if req.Operation == "cameraEvents" {
-		cancelCloud()
-		result, err := readCameraEvents(opening, account, req.DID, req.Model, *req.EventWindow)
+		var result cameraEvents
+		err := signedIn.read(opening, func(account *cloud.Account) (err error) {
+			result, err = readCameraEvents(opening, account, req.DID, req.Model, *req.EventWindow)
+			return err
+		})
 		if err != nil {
-			stop(openingIssue(opening, err, "cameraEventsUnavailable"))
+			stop(readIssue(err, "cameraEventsUnavailable"))
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(result)
 		return
 	}
 	if req.Operation == "cameraEventImage" {
-		cancelCloud()
-		image, err := account.CameraEventImageContext(opening, req.DID, req.EventImage.FileID, req.EventImage.StoreID)
+		var image []byte
+		err := signedIn.read(opening, func(account *cloud.Account) (err error) {
+			image, err = account.CameraEventImageContext(opening, req.DID, req.EventImage.FileID, req.EventImage.StoreID)
+			return err
+		})
 		if err != nil {
-			stop(openingIssue(opening, err, "cameraEventsUnavailable"))
+			stop(readIssue(err, "cameraEventsUnavailable"))
 		}
 		if _, err = os.Stdout.Write(image); err != nil {
 			stop("cameraEventsUnavailable")
@@ -475,13 +485,14 @@ func main() {
 		return
 	}
 	if req.Operation == "locate" {
+		cloudCall, cancelCloud := context.WithTimeout(opening, 6*time.Second)
+		defer cancelCloud()
 		locateCamera(opening, cloudCall, account, req)
 		return
 	}
-	keys, err := account.MissVendorContext(cloudCall, req.DID)
-	cancelCloud()
+	keys, keptProof, err := signedIn.proof(opening, !reusable)
 	if err != nil {
-		stop(openingIssue(opening, err, "profileUnavailable"))
+		stop(readIssue(err, "profileUnavailable"))
 	}
 	if keys.Vendor != "cs2" {
 		stop("unsupported")
@@ -497,9 +508,7 @@ func main() {
 	// Every retry obtains fresh proof from the same account and DID under
 	// the existing deadline. Only the HLC7 live policy may select UDP.
 	refreshBase := func() (miss.Config, error) {
-		call, cancel := context.WithTimeout(opening, 6*time.Second)
-		defer cancel()
-		fresh, err := account.MissVendorContext(call, req.DID)
+		fresh, _, err := signedIn.proof(opening, true)
 		if err != nil || fresh.Vendor != "cs2" ||
 			!validCameraProof(fresh.DevicePublic, fresh.ClientPublic, fresh.ClientPrivate, fresh.Sign) {
 			return miss.Config{}, errFreshCameraCredentials
@@ -518,7 +527,7 @@ func main() {
 		return
 	}
 	if req.Operation == "step" {
-		client, err := openWithFreshAuthentication(opening, miss.ErrAuthentication, func(refresh bool) (*miss.Client, error) {
+		client, err := openWithFreshProof(opening, func(err error) bool { return needsFreshProof(err, keptProof) }, func(refresh bool) (*miss.Client, error) {
 			cfg := base
 			if refresh {
 				fresh, err := refreshBase()
@@ -603,6 +612,12 @@ func main() {
 		})
 		return
 	}
+	if req.Operation == "session" {
+		// A reachable camera answers the search well within a second and each
+		// second repeats it. Waiting longer only delays looking for the camera
+		// at another address.
+		cs2.HandshakeTimeout = 6 * time.Second
+	}
 	openStream := func(open func(stream.Config) (*stream.Session, error)) (*stream.Session, error) {
 		// Keep experiments single-attempt so their measurements stay comparable.
 		if !slices.Contains([]string{"session", "sharedLive", "catalog"}, req.Operation) {
@@ -613,7 +628,7 @@ func main() {
 			var dial *cs2.DialError
 			var retry bool
 			transport, retry = retryMediaTransport(req.Model, req.Operation, req.Review, req.Talk, p.Transport,
-				errors.Is(err, miss.ErrAuthentication), errors.As(err, &dial) || errors.Is(err, cs2.ErrPeerClosed))
+				needsFreshProof(err, keptProof), errors.As(err, &dial) || errors.Is(err, cs2.ErrPeerClosed))
 			return retry
 		}, func(refresh bool) (*stream.Session, error) {
 			cfg := p
@@ -669,6 +684,13 @@ func main() {
 	if req.Operation == "session" {
 		cancelOpening()
 		defer session.Close()
+		defer func() {
+			// A camera that authenticated a kept proof but sent nothing gets a
+			// new one next time.
+			if keptProof && session.Stats().Frames == 0 {
+				signedIn.forgetProof()
+			}
+		}()
 		if req.Managed && !req.Review {
 			sessionOutput{os.Stdout}.send('R', 0, []byte(session.ArchiveDiagnosticTransport()))
 		}

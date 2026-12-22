@@ -169,9 +169,9 @@ export function timelineDates(day, days = []) {
 /** @typedef {{kind: 'coverage' | 'event' | 'person' | 'unloaded', left: number, right?: number}} TimelineSegment */
 /** @typedef {{kind: 'hour' | 'half' | 'quarter' | 'minor', left: number, caption?: {text: string, leftPx: number}}} TimelineTick */
 /** The view projection contains only data, not nodes, events or browser state.
- * @param {{start: number, end?: number, from: number, to: number, trackWidth: number, coverage: readonly Span[], events: readonly Span[], people: readonly number[]}} input
+ * @param {{start: number, end?: number, from: number, to: number, trackWidth: number, loaded?: readonly Span[], coverage: readonly Span[], events: readonly Span[], people: readonly number[]}} input
  * @returns {{segments: TimelineSegment[], ticks: TimelineTick[]}} */
-export function timelineProjection({ start, end, from, to, trackWidth, coverage, events, people }) {
+export function timelineProjection({ start, end, from, to, trackWidth, loaded = [], coverage, events, people }) {
   /** @type {TimelineSegment[]} */
   const segments = [];
   /** @type {TimelineTick[]} */
@@ -180,11 +180,19 @@ export function timelineProjection({ start, end, from, to, trackWidth, coverage,
   if (![start, from, to, trackWidth].every(Number.isFinite) || width <= 0 || trackWidth <= 0) return { segments, ticks };
   /** @param {number} at */
   const percent = at => (at - from) * 100 / width;
-  // Only the selected catalogue day is authoritative. Outside it, indicate
+  // Outside the selected day and the neighbouring days already read, indicate
   // that coverage has not yet been loaded rather than implying an empty card.
   if (end !== undefined) {
-    if (from < start) segments.push({ kind: 'unloaded', left: 0, right: 100 - Math.min(100, percent(start)) });
-    if (to > end) segments.push({ kind: 'unloaded', left: Math.max(0, percent(end)), right: 0 });
+    let known = from;
+    /** @param {number} until */
+    const unloaded = until => {
+      if (until > known) segments.push({ kind: 'unloaded', left: percent(known), right: 100 - percent(until) });
+    };
+    for (const span of [{ start, end }, ...loaded].filter(value => value.start < to && value.end > from).sort((a, b) => a.start - b.start)) {
+      unloaded(span.start);
+      known = Math.max(known, span.end);
+    }
+    unloaded(to);
   }
   /** @param {readonly Span[]} values @param {'coverage' | 'event'} kind */
   function addSpans(values, kind) {

@@ -1,5 +1,5 @@
 export const workerErrors = new Set(['invalidRequest', 'invalidCamera', 'profileUnavailable', 'profileSignIn',
-  'cameraUnavailable', 'unsupported', 'cameraBusy', 'archiveUnavailable', 'archiveCatalogInvalid',
+  'cameraUnavailable', 'unsupported', 'cameraBusy', 'archiveUnavailable', 'archiveCatalogInvalid', 'archiveCardMissing',
   'clipMissing', 'clipIncomplete', 'sessionExpired', 'timedOut',
   'addressLookupFailed', 'clipTooLarge', 'transport', 'deviceAuthentication', 'deviceAuthResponse', 'cameraCancelled', 'powerUnverified', 'cameraSettingsUnverified', 'cameraSettingRejected',
   'cameraEventsUnavailable', 'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']);

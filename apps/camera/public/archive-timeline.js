@@ -16,8 +16,8 @@ export { archiveHours, localParts, localInstants, localSeconds, dayBounds, cover
  * }) => {track: HTMLElement, range: HTMLInputElement, update: (change: Partial<TimelineViewState>) => void, dispose: () => void}} TimelineViewFactory */
 
 /** @param {HTMLElement} container
- * @param {{onSeek: (at: number) => void, onDate: (date: string, position: number) => void, onPerson: (at: number) => void, onPersonSearch?: (direction: number, reference: number, anchor: number | undefined, day: string | undefined) => void, onPreview?: (at: number | null) => void, controlsRoot?: HTMLElement, createView: TimelineViewFactory}} options */
-export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonSearch, onPreview = () => {}, controlsRoot = container, createView }) {
+ * @param {{onSeek: (at: number) => void, onDate: (date: string, position: number) => void, onPerson: (at: number) => void, onPersonSearch?: (direction: number, reference: number, anchor: number | undefined, day: string | undefined) => void, onPreview?: (at: number | null) => void, onDays?: (days: string[]) => void, controlsRoot?: HTMLElement, createView: TimelineViewFactory}} options */
+export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonSearch, onPreview = () => {}, onDays = () => {}, controlsRoot = container, createView }) {
   const lifetime = new AbortController();
   /** @template {keyof HTMLElementEventMap} K @param {HTMLElement} target @param {K} type @param {(event: HTMLElementEventMap[K]) => void} handler @param {AddEventListenerOptions} [options] */
   const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, { ...options, signal: lifetime.signal });
@@ -35,6 +35,12 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
   /** @type {Span[]} */ let coverage = [];
   /** @type {Span[]} */ let events = [];
   /** @type {number[]} */ let people = [];
+  /** @type {readonly Clip[]} */ let clips = [];
+  /** @type {readonly import('./archive-neighbours.js').KnownDay[]} */ let neighbours = [];
+  /** @type {Span[]} */ let loaded = [];
+  /** @type {number[]} */ let otherPeople = [];
+  /** @type {{day: string, start: number, end: number}[]} */ let otherDays = [];
+  /** @type {Map<string, [number, number]>} */ const boundsOf = new Map();
   /** @type {number | undefined} */ let personBefore;
   /** @type {number | undefined} */ let personAfter;
   /** @type {number | undefined} */ let personAnchor;
@@ -62,11 +68,34 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
         markerHidden: at < from || at >= to, markerLeft: percent(at) },
     });
   }
+  /** @param {string} date */
+  function boundsFor(date) {
+    const known = boundsOf.get(date) ?? dayBounds(date);
+    boundsOf.set(date, known);
+    return known;
+  }
+  // The selected day stays authoritative. Other days only add what is drawn.
+  function combine() {
+    const others = neighbours.filter(item => item.day !== day);
+    loaded = others.map(item => { const [first, last] = boundsFor(item.day); return { start: first, end: last }; });
+    const all = [...clips, ...others.flatMap(item => item.clips)];
+    coverage = mergeCoverage(all);
+    events = mergeCoverage(all.filter(clip => clip.event));
+    otherPeople = others.flatMap(item => item.people);
+  }
+  function requestDays() {
+    const center = midpoint();
+    const closest = otherDays.map(item => ({ day: item.day, distance: Math.max(item.start - center, center - item.end) }))
+      .sort((a, b) => a.distance - b.distance);
+    onDays(closest.slice(0, from >= start && to <= end ? 2 : 3).map(item => item.day));
+  }
   function paint() {
     frame = undefined;
     if (lifetime.signal.aborted || container.hidden || !Number.isFinite(from)) return;
-    view.update({ projection: timelineProjection({ start, end, from, to, trackWidth: Math.max(1, track.clientWidth), coverage, events, people }) });
+    view.update({ projection: timelineProjection({ start, end, from, to, trackWidth: Math.max(1, track.clientWidth), loaded, coverage, events,
+      people: [...people, ...otherPeople] }) });
     place(preview ?? position);
+    requestDays();
   }
   function schedulePaint() { if (!lifetime.signal.aborted && !container.hidden && frame === undefined) frame = requestAnimationFrame(paint); }
 
@@ -278,8 +307,15 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
       if (at !== undefined) personAnchor = undefined;
       updatePersonNavigation();
     },
+    /** @param {readonly import('./archive-neighbours.js').KnownDay[]} known */
+    setNeighbours(known) {
+      if (lifetime.signal.aborted) return;
+      neighbours = known;
+      combine();
+      schedulePaint();
+    },
     /** @param {{date?: string, days?: readonly string[], clips: readonly Clip[], catalogStatus?: string}} catalog @param {number | undefined} [at] */
-    setDay({ date, days, clips, catalogStatus }, at, { preservePosition = false } = {}) {
+    setDay({ date, days, clips: dayClips, catalogStatus }, at, { preservePosition = false } = {}) {
       if (lifetime.signal.aborted) return;
       if (!date) return hide();
       const bounds = dayBounds(date);
@@ -296,7 +332,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
       const last = dates.at(-1)?.value ?? date;
       navigationStart = dayBounds(first)[0];
       navigationEnd = dayBounds(last)[1];
-      const chosen = sameDay && preservePosition ? position : at ?? clips[0]?.start ?? start;
+      const chosen = sameDay && preservePosition ? position : at ?? dayClips[0]?.start ?? start;
       position = clamp(Math.floor(Number.isFinite(chosen) ? chosen : start), start, end - 1);
       earlierPersonDay = (days ?? []).some(value => value < date);
       laterPersonDay = (days ?? []).some(value => value > date);
@@ -304,14 +340,17 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
         if (personAnchor !== undefined && localParts(personAnchor).date !== day) personAnchor = undefined;
         setPersonEvents([]);
       } else updatePersonNavigation();
-      coverage = mergeCoverage(clips);
-      events = mergeCoverage(clips.filter(clip => clip.event));
+      clips = dayClips;
+      otherDays = dates.filter(item => item.value !== date).map(({ value }) => {
+        const [first, last] = boundsFor(value);
+        return { day: value, start: first, end: last };
+      });
+      combine();
       view.update({ day, dates });
       if (container.hidden) resize.observe(track);
       container.hidden = false;
       if (!sameDay) {
-        // Keep the zoom across midnight, while loading only one verified
-        // day of coverage at a time.
+        // Keep the zoom across midnight.
         const duration = Number.isFinite(previousWidth) ? Math.min(previousWidth, end - start) : end - start;
         ({ from, to } = timelineViewport(start, end, position, duration));
       }

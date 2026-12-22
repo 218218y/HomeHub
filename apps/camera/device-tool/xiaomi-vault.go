@@ -149,6 +149,7 @@ func removeXiaomiAccount(id string) (bool, error) {
 		if account.id() != id {
 			continue
 		}
+		forgetXiaomiSessions()
 		if len(vault.Accounts) == 1 {
 			path, err := vaultPath()
 			if err != nil {

@@ -230,6 +230,9 @@ func runXiaomiDiscovery(ctx, lifetime context.Context, operation, selected strin
 	}
 	report := discoverySummary{ConfiguredAccounts: len(vault.Accounts), Completeness: "unconfirmed"}
 	completeAccounts := 0
+	// A refresh signs in anyway. Keeping that sign-in means the next camera
+	// that opens does not repeat it, even when the pass token has changed.
+	var keep []func()
 	for i := range vault.Accounts {
 		if ctx.Err() != nil {
 			break
@@ -252,6 +255,10 @@ func runXiaomiDiscovery(ctx, lifetime context.Context, operation, selected strin
 		if account.Token != "" {
 			stored.Token = account.Token
 		}
+		keep = append(keep, func() {
+			keeper := newSessionKeeper()
+			keeper.write(keeper.path("session", stored.profile(), ""), account.ServiceSession())
+		})
 		discovery, err := account.DiscoverDevicesContext(ctx)
 		if err != nil {
 			stored.recordDiscovery(time.Now().UTC(), discoveryFailure(err), nil)
@@ -287,6 +294,9 @@ func runXiaomiDiscovery(ctx, lifetime context.Context, operation, selected strin
 		}
 		if err := saveXiaomiVault(vault); err != nil {
 			stop("profileUnavailable")
+		}
+		for _, write := range keep {
+			write()
 		}
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(report)

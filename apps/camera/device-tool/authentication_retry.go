@@ -5,6 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss/cs2"
 )
 
 var errFreshCameraCredentials = errors.New("fresh camera credentials unavailable")
@@ -29,6 +32,16 @@ func openWithFreshProof[T any](ctx context.Context, retry func(error) bool, open
 		return value, err
 	}
 	return open(true)
+}
+
+// A kept proof can be refused in more ways than a new one: the camera may close
+// or ignore the exchange. Only an unreachable camera says nothing about it.
+func needsFreshProof(err error, kept bool) bool {
+	if errors.Is(err, miss.ErrAuthentication) {
+		return true
+	}
+	var dial *cs2.DialError
+	return kept && err != nil && !errors.As(err, &dial)
 }
 
 // Do not dial a physical camera unless the authenticated Xiaomi account has

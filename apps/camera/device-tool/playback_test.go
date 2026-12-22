@@ -229,6 +229,47 @@ func TestArchiveSeekRejectsFramesFromPreviousRelativeRecording(t *testing.T) {
 	}
 }
 
+func TestFileSentPastItsAcknowledgedLengthContinuesIntoTheNextFile(t *testing.T) {
+	const start = 1797617159
+	for _, tc := range []struct {
+		model                         string
+		indexed, acknowledged, wanted int64
+	}{
+		{"isa.camera.hlc9a", 60, 59, 60},
+		{"mxiang.camera.c301", 60, 61, 61},
+		{"isa.camera.hlc9a", 60, 30, 30},
+		{"isa.camera.hlc9a", 60, 0, 60},
+		{"isa.camera.hlc7", 60, 59, 59},
+	} {
+		if got := recordingDuration(tc.model, tc.indexed, tc.acknowledged); got != tc.wanted {
+			t.Fatalf("%+v = %d", tc, got)
+		}
+	}
+	clip := newRecording(1, start, recordingDuration("isa.camera.hlc9a", 60, 59), 0, 0)
+	clip.setFollowing([]recordings.Clip{{Start: start + 60, Duration: 60}})
+	frame := func(pts int64, sequence uint32, key bool) bool {
+		return clip.accept(nil, &stream.Frame{Kind: stream.KindVideo, Keyframe: key, PTS: pts, Sequence: sequence})
+	}
+	for index, pts := range []int64{56972, 58972, 59021, 59972} {
+		if frame(pts, uint32(index+1), index == 0) {
+			t.Fatalf("playback ended at %d ms of a 60 second file", pts)
+		}
+	}
+	if pts, ok := clip.advance(&stream.Frame{Keyframe: true}, 59972); !ok || pts != 60000 {
+		t.Fatalf("did not continue into the next file: %+v", clip.clock)
+	}
+}
+
+func TestSeekAcceptsThePrecedingKeyframeOfAFourSecondGroup(t *testing.T) {
+	const start = 1794434100
+	clip := newRecording(1, start, 60, 560000, 2400)
+	clip.seek = planArchiveSeek("chuangmi.camera.061a03", 48000, 60)
+	clip.accept(nil, &stream.Frame{Kind: stream.KindVideo, Keyframe: true, PTS: 44098, Sequence: 9})
+	if !clip.clock.started || clip.latestVideoPTS() != 44098 {
+		t.Fatal("waited for a keyframe this camera never sends")
+	}
+}
+
 func TestNativeSeekFallsBackToAnEarlierKeyframeBeforeReadingFromZero(t *testing.T) {
 	const model = "mxiang.camera.c500os"
 	original := archiveReadSeek(model, 52000, 60, 1)
