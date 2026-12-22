@@ -70,6 +70,33 @@ export function aircareScheduleEndpoint(port:number):Local {
     scheduled:(id,settings,budgetMs)=>request('/api/devices/'+id+'/scheduled-command',{power:true,settings,budgetMs})};
 }
 
+const israelMinute = new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Jerusalem',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function minuteMatches(value:Schedule, at:number) {
+  const time=Object.fromEntries(israelMinute.formatToParts(at).map(part=>[part.type,part.value]));
+  const day=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(time.weekday ?? '');
+  return value.enabled && day>=0 && Boolean(value.days & (1<<day)) && value.minute===Number(time.hour)*60+Number(time.minute);
+}
+
+// A schedule fires only in the first seconds of its minute, so the replica must read the cloud
+// then even if nothing changed. This looks at the last cloud copy on disk, with no request.
+export async function aircareScheduleMinute(directory:string, now=Date.now()) {
+  let items:unknown;
+  try {
+    const cached=await optional(join(directory,'aircare-schedule-cloud.json'),undefined);
+    if (cached===undefined) return false;
+    items=jsonObject(cached).items;
+  } catch { return false; }
+  if (!items || typeof items!=='object') return false;
+  for (const input of Object.values(items as Record<string,unknown>)) {
+    try {
+      const value=schedule(jsonObject(input).value);
+      // Three seconds early absorbs a clock that is a little behind the server's.
+      if (value && (minuteMatches(value,now) || minuteMatches(value,now+3000))) return true;
+    } catch { /* an invalid cached row is handled by the next real read */ }
+  }
+  return false;
+}
+
 export async function syncAircareSchedules(directory:string,api:Api,local:Local) {
   const file=join(directory,'aircare-schedule-cloud.json');
   const scope=JSON.stringify([api.origin,api.home]);

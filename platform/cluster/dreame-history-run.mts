@@ -28,6 +28,8 @@ export class DreameHistoryWorker {
   #active: { link: Link; engine: string; phase: string; until: number } | null = null;
   #health: { engine: string; until: number; stageIntent: boolean; mapHold: boolean } | null = null;
   #heartbeat: Promise<void> | null = null;
+  #pulseAfter = 0;
+  #wasIdle = false;
   #manual: Promise<void> | null = null;
   #manualWatch: Promise<void> | null = null;
   #manualWatchRetryAt = 0;
@@ -287,6 +289,7 @@ export class DreameHistoryWorker {
       dreamePassPreset(payload, request, true);
     if (parsed.format === 4 && parsed.release && !parsed.native) return null;
     return this.#operatorCommand(async () => {
+      this.#ledger.invalidate();
       const prior = await this.#rpc(context, { operation: 'read', runId: request });
       if (prior) {
         const original = context.access.open(request, prior.checkpoint).plan;
@@ -357,20 +360,25 @@ export class DreameHistoryWorker {
         if (!this.#closed && !this.#roleChange) await context.bridge.projectUnknown?.().catch(() => {});
       }).finally(() => { this.#view = null; });
     }
+    // Idle means the cloud says the ledger is unchanged and this computer has no run to drive.
+    const idle = context.quiet?.() === true && !this.#pending && !this.#operator &&
+      (!this.#run || ['complete', 'cancelled'].includes(this.#run.state));
+    if (this.#wasIdle && !idle) this.#ledger.invalidate();
+    this.#wasIdle = idle;
     this.#serviceManual(context);
     if (this.#role === 'executor' && this.#run?.state === 'dispatching' && this.#run.owner === context.node && !this.#remoteControl) {
       this.#remoteControl = this.#controls.deliver(context, this.#run).catch(() => {}).finally(() => { this.#remoteControl = null; });
     }
-    if (this.#role === 'executor' && !this.#heartbeat) {
-      this.#heartbeat = this.#pulse(context).catch(() => { this.#health = null; })
-        .finally(() => { this.#heartbeat = null; });
+    if (this.#role === 'executor' && !this.#heartbeat && (!idle || !this.#health || performance.now() >= this.#pulseAfter)) {
+      this.#heartbeat = this.#pulse(context, idle).catch(() => { this.#health = null; })
+        .finally(() => { this.#heartbeat = null; this.#pulseAfter = performance.now() + (idle ? 5000 : 0); });
     }
     if (this.#work || this.#operator) return this.#heartbeat;
     return this.#serial(async () => {
       try {
         if (this.#pending) await this.#submit(context);
         if (this.#role === 'executor' && !this.#health) await this.#heartbeat;
-        const run = await this.#read(context);
+        const run = idle ? this.#run : await this.#read(context);
         if (!run || ['complete', 'cancelled'].includes(run.state)) {
           await this.#reconcileClosed(context, run);
           return;
@@ -531,7 +539,7 @@ export class DreameHistoryWorker {
     this.#manual = this.#admission.authorize(context).catch(() => {}).finally(() => { this.#manual = null; });
   }
 
-  async #pulse(context: Context) {
+  async #pulse(context: Context, idle = false) {
     const status = jsonObject(await context.bridge.readiness());
     const engine = status.engine;
     if (!isUuid(engine)) throw new Error('Dreame recovery bridge is unavailable');
@@ -542,15 +550,15 @@ export class DreameHistoryWorker {
     }
     const canExecuteExtended = status.regularPlans === true && await this.#ledger.supportsExtendedPlans(context);
     const hold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2
-      ? await this.#ledger.mapHoldAvailability(context) : null;
+      ? await this.#ledger.mapHoldAvailability(context, idle) : null;
     if (hold && !hold.reachable) throw new Error('Dreame map hold availability could not be verified');
     const mapHold = hold?.supported === true;
-    const guarded = mapHold && status.shortcutProtocol === 2 && (await this.#ledger.shortcutCapability(context)).supported;
-    const area = guarded && status.regularAreaProtocol === 1 && (await this.#ledger.areaCapability(context)).supported;
+    const guarded = mapHold && status.shortcutProtocol === 2 && (await this.#ledger.shortcutCapability(context, idle)).supported;
+    const area = guarded && status.regularAreaProtocol === 1 && (await this.#ledger.areaCapability(context, idle)).supported;
     const event = area ? 'area-plan-v1' : guarded ? 'shortcut-v2' : mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
       status.regularRooms === true ? 'regular-rooms-v1' : undefined;
     await this.#rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
-    this.#health = { engine, until: performance.now() + 6500, stageIntent: status.stageIntentProtocol === 1, mapHold };
+    this.#health = { engine, until: performance.now() + (idle ? 8500 : 6500), stageIntent: status.stageIntentProtocol === 1, mapHold };
     const run = this.#run;
     const active = this.#active;
     if (!run || this.#closed || run.owner !== context.node || run.generation !== engine ||
@@ -778,6 +786,12 @@ export class DreameHistoryWorker {
   }
 
   async #read(context: Context) {
+    context.ledgerRead?.();
+    try { return await this.#readLedger(context); }
+    catch (error) { context.ledgerFailed?.(); throw error; }
+  }
+
+  async #readLedger(context: Context) {
     const found = await this.#ledger.readActive(context);
     const previous = this.#run?.runId ?? this.#last;
     this.#run = found ?? (previous ? await this.#ledger.read(context, previous) : null);
