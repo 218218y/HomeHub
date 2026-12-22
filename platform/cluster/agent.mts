@@ -9,7 +9,7 @@ import { shadowSnapshot } from './shadow-snapshot.mts';
 import type { ShadowRevisions } from './shadow-snapshot.mts';
 import type { DreameScope } from './dreame-sync.mts';
 import { localAuthorityHost } from './project-transport.mts';
-import { RealtimeBell } from './realtime-bell.mts';
+import { RealtimeBell, type Connect } from './realtime-bell.mts';
 import { isScope, parseHeads, SyncGate } from './sync-gate.mts';
 
 type Config = { format: 1; origin: string; home: string; publishableKey: string; name: string };
@@ -64,8 +64,11 @@ export class ShadowAgent {
   #heard = false;
   #headsFailures = 0;
   #wake: (() => void) | null = null;
+  #connect: Connect | undefined;
 
-  constructor(stateDirectory: string, installDirectory: string) {
+  // A test passes its own connect, so that a fixture never reaches a hosted project.
+  constructor(stateDirectory: string, installDirectory: string, connect?: Connect) {
+    this.#connect = connect;
     this.#folder = join(stateDirectory, 'cluster');
     this.#marker = join(stateDirectory, 'cluster-shadow.json');
     this.#replicaMarker = join(stateDirectory, 'cluster-replica.json');
@@ -104,7 +107,7 @@ export class ShadowAgent {
   #ensureBell(settings: Config) {
     if (this.#bell || this.#paused || this.#closing || !settings.origin.startsWith('https://')) return;
     this.#bell = new RealtimeBell({ origin: settings.origin, publishableKey: settings.publishableKey, home: settings.home,
-      token: () => this.#session?.accessToken ?? null }, scope => this.#ring(scope));
+      token: () => this.#session?.accessToken ?? null }, scope => this.#ring(scope), this.#connect);
     this.#bell.start();
   }
 

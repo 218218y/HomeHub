@@ -195,7 +195,12 @@ test('a transient catalogue failure leaves the separately authorized Dreame ledg
   const root = await testWorkspace(t, 'replica-ledger-connection');
   const installed = join(root, 'installed');
   await fs.mkdir(installed);
-  const agent = new ShadowAgent(root, installed);
+  // This fixture uses the hosted project's address, so its bell must not open a real connection.
+  const bells = [];
+  const agent = new ShadowAgent(root, installed, async address => {
+    bells.push(new URL(address).hostname);
+    throw new Error('No network in tests');
+  });
   t.after(() => agent.close());
   let status = 504;
   let refreshStatus = 200;
@@ -239,6 +244,7 @@ test('a transient catalogue failure leaves the separately authorized Dreame ledg
   await agent.tick(performance.now() + 12000);
   assert.equal(agent.status().state, 'denied');
   assert.equal(agent.dreameHistoryContext(), null);
+  assert.ok(bells.length > 0, 'the bell was attempted through the fixture transport');
 });
 
 const headsFixture = (overrides = {}) => ({ catalog: '1', climate: '1:a', lighting: '0:b', camera: 'c1', 'dreame-default': 'd1',

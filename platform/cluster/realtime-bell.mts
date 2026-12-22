@@ -12,7 +12,7 @@ export type BellConfig = {
   token: () => string | null;
 };
 
-type Connect = typeof connectWebSocket;
+export type Connect = typeof connectWebSocket;
 const scopePattern = /^[a-z][a-z-]{0,31}$/;
 const heartbeatEvery = 25_000;
 const heartbeatGrace = 10_000;
