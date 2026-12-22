@@ -38,6 +38,11 @@ cloud. An idle Dreame executor keeps its presence heartbeat (every 5 s) but stop
 ledger and the "who is ready" answers until the `dreame-run` head moves; a computer with a run to
 drive polls as before.
 
+The local app's view of the ledger and of who is ready is refreshed about twice a minute while the
+household is idle (every turn while a run is in play). A computer whose Dreame engine is not ready
+reports "unavailable" once per minute instead of every turn: the server treats a missing readiness
+row as unavailable anyway. The Dreame cloud-handoff fixture is read every 10 s when it has no run.
+
 ## Safety properties
 
 - A missed bell delays a sync; it never changes what is read. The safety interval and the heads

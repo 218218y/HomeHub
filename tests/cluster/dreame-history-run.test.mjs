@@ -1464,3 +1464,34 @@ test('a returning computer checks the closed cloud run before releasing a stale 
   assert.equal(reconciled, 1);
   assert.deepEqual(fixture.motion, [{ node: original.node, stage: 0 }]);
 });
+
+test('an executor that cannot run reports "unavailable" once instead of every turn, and an idle one reads the ledger rarely', async t => {
+  const { makeNode } = await scenario(t);
+  const executor = await makeNode('executor');
+  const engine = randomUUID();
+  const { api, bridge } = executor.context;
+  const calls = [];
+  const original = api.dreameHistoryRun;
+  api.dreameHistoryRun = async (device, query) => { calls.push(query.operation); return original(device, query); };
+  bridge.readiness = async () => ({ ready: false, reason: 'robotOffline', engine });
+  await ticks(executor, 6);
+  await new Promise(done => setTimeout(done, 20));
+  assert.equal(calls.filter(operation => operation === 'unavailable').length, 1, 'a missing readiness row already means unavailable');
+
+  bridge.readiness = async () => ({ ready: true, engine, stopDispatch: null, mapHoldProtocol: null });
+  calls.length = 0;
+  executor.context.quiet = () => true;
+  await ticks(executor, 1);
+  await new Promise(done => setTimeout(done, 20));
+  const first = calls.filter(operation => operation === 'presence').length;
+  assert.equal(first, 1, 'becoming ready is reported at once');
+  calls.length = 0;
+  await ticks(executor, 6);
+  assert.ok(calls.filter(operation => operation === 'presence').length <= 1, 'an idle executor pulses every few seconds, not every turn');
+  assert.equal(calls.filter(operation => operation === 'read').length, 0, 'an idle executor does not read the ledger while its head is unchanged');
+
+  executor.context.quiet = () => false;
+  calls.length = 0;
+  await ticks(executor, 2);
+  assert.ok(calls.some(operation => operation === 'read'), 'a changed head resumes reading at once');
+});

@@ -20,6 +20,7 @@ export class DreameCloudPilot {
   #work: Promise<unknown> | null = null;
   #closed = false;
   #next = 0;
+  #quiet = false;
 
   constructor(path: string) { this.#file = path; }
 
@@ -78,6 +79,7 @@ export class DreameCloudPilot {
       try {
         const current = await this.#read(context);
         this.#state = 'ready';
+        this.#quiet = !current;
         if (!current) return;
         if (Date.parse(current.leaseUntil) <= Date.now()) {
           if (role !== 'standby' || (current.state !== 'ready' && current.state !== 'dispatching')) return;
@@ -99,7 +101,10 @@ export class DreameCloudPilot {
       } catch (error) {
         const http = error instanceof Error && 'status' in error ? error.status : null;
         this.#state = http === 401 || http === 403 ? 'waitingForApproval' : http === 404 ? 'migrationRequired' : 'retrying';
-      } finally { this.#next = performance.now() + (this.#state === 'ready' ? 0 : 2500); }
+      } finally {
+        // With no run to drive the fixture is read about every ten seconds instead of every turn.
+        this.#next = performance.now() + (this.#state !== 'ready' ? 2500 : this.#quiet ? 10_000 : 0);
+      }
     });
   }
 
