@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, cp, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -14,7 +14,7 @@ const distribution = resolve(process.env.HOMEHUB_TEST_DISTRIBUTION || source);
 const exec = promisify(execFile);
 const newId = () => crypto.randomUUID().replaceAll('-', '');
 
-test('a registered synthetic component installs, updates, backs up, rolls back and restores', { timeout: 140000 }, async t => {
+test('a registered synthetic component installs, updates, backs up, rolls back and restores', { timeout: 280000 }, async t => {
   let close;
   const workspace = await testWorkspace(t, 'registered-component', () => close?.());
   const data = join(workspace, 'data');
@@ -43,17 +43,22 @@ test('a registered synthetic component installs, updates, backs up, rolls back a
   const pointer = (await readFile(join(distribution, 'artifacts', 'platform.latest'), 'utf8')).trim();
   const original = join(distribution, 'artifacts', pointer);
   const { files, ...base } = await release(original, 'platform');
-  const platformBuild = newId();
-  const platformName = 'platform-' + platformBuild;
-  const platformBundle = join(artifacts, platformName);
-  await cp(original, platformBundle, { recursive: true });
-  const config = JSON.parse(await readFile(join(platformBundle, 'apps.json'), 'utf8'));
+  const config = JSON.parse(await readFile(join(original, 'apps.json'), 'utf8'));
+  // Only the fixture has a package here, and like AirCare it is not part of a first default installation.
+  for (const app of Object.values(config.apps)) app.installDefault = false;
   config.apps[id] = { label: 'Synthetic device', adapter: 'node', entry: 'server.mjs', page: '/', health: '/health',
-    service: id, dataSchema: 1, gateway: false, persistent: ['state.json'], requiredPersistent: ['state.json'] };
+    service: id, dataSchema: 1, gateway: false, persistent: ['state.json'], requiredPersistent: ['state.json'], installDefault: false };
   config.ports[id] = port;
-  await writeFile(join(platformBundle, 'apps.json'), JSON.stringify(config));
-  await seal(platformBundle, { ...base, buildId: platformBuild });
-  await writeFile(join(artifacts, 'platform.latest'), platformName);
+  async function platformFixture() {
+    const build = newId();
+    const folder = join(artifacts, 'platform-' + build);
+    await cp(original, folder, { recursive: true });
+    await writeFile(join(folder, 'apps.json'), JSON.stringify(config));
+    await seal(folder, { ...base, buildId: build });
+    await writeFile(join(artifacts, 'platform.latest'), 'platform-' + build);
+    return build;
+  }
+  await platformFixture();
 
   async function fixture(version) {
     const build = newId();
@@ -77,9 +82,11 @@ test('a registered synthetic component installs, updates, backs up, rolls back a
     await writeFile(join(artifacts, id + '.latest'), id + '-' + build);
     return build;
   }
-  const runtime = join(install, 'runtime', platformBuild);
-  const cli = async (command, ...args) => JSON.parse((await exec(join(runtime, 'node.exe'), ['--no-warnings',
-    join(runtime, 'cli.mjs'), command, ...args], options)).stdout);
+  const activePlatform = async () => (await readFile(join(install, 'platform.active'), 'utf8')).trim();
+  const cli = async (command, ...args) => {
+    const runtime = join(install, 'runtime', await activePlatform());
+    return JSON.parse((await exec(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), command, ...args], options)).stdout);
+  };
   close = async () => { await cli('shutdown').catch(() => {}); await cli('wait-exit').catch(() => {}); };
   const ps = (script, ...args) => exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(scripts, script + '.ps1'), ...args], options);
   const state = async () => JSON.parse(await readFile(join(data, 'state', id + '.json'), 'utf8'));
@@ -102,4 +109,21 @@ test('a registered synthetic component installs, updates, backs up, rolls back a
   await writeFile(stateFile(await state()), '{"value":"later"}');
   assert.deepEqual((await cli('restore-portable', id, backup.id)).restored, [id]);
   assert.equal(await readFile(stateFile(await state()), 'utf8'), '{"value":"saved"}');
+
+  // An uninstall removes the program files and keeps the state and the data.
+  await cli('shutdown');
+  await cli('wait-exit');
+  await rm(join(install, 'releases', id), { recursive: true, maxRetries: 10, retryDelay: 200 });
+  const nextPlatform = await platformFixture();
+  const { stdout } = await ps('Update', 'platform', '-PackagesOnly');
+  assert.match(stdout, new RegExp(`The files of ${id} are missing`), 'the missing component is named');
+  assert.equal(await activePlatform(), nextPlatform, 'a component without files does not block a Platform update');
+  const v3 = await fixture('1.0.2');
+  await ps('Install', 'all', '-PackagesOnly');
+  const restored = await state();
+  assert.equal(restored.active.buildId, v3, 'a reinstall brings back an optional component that was in use');
+  assert.equal(restored.desired, 'running');
+  assert.equal(await readFile(stateFile(restored), 'utf8'), '{"value":"saved"}', 'its data is kept');
+  assert.equal((await cli('status')).apps.find(app => app.id === id).status, 'ready');
+  await assert.rejects(access(join(data, 'state', 'camera.json')), { code: 'ENOENT' });
 });
