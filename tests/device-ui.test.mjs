@@ -117,16 +117,16 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
     await open.click();
     await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.microphoneRequests), 2);
-    // A microphone that goes silent releases the speaker, and its sound opens a new lease.
-    const starts = () => commands.filter(item => item.action === 'start');
-    const silenced = starts().at(-1).lease;
+    // A silent microphone changes the status only. The call keeps its lease and
+    // the camera keeps receiving ordinary packets instead of empty ones.
+    const before = commands.length;
     await page.evaluate(() => window.setMicrophoneLevel(0));
-    await page.getByText(/^לא נקלט קול מהמיקרופון/).waitFor({ timeout: 12000 });
-    assert.equal(commands.at(-1).action, 'stop');
-    assert.equal(commands.at(-1).lease, silenced);
+    await page.getByText(/^השיחה פתוחה, אבל לא נקלט קול/).waitFor({ timeout: 12000 });
     await page.evaluate(() => window.setMicrophoneLevel(0.01));
     await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
-    assert.notEqual(starts().at(-1).lease, silenced);
+    const during = commands.slice(before);
+    assert.ok(during.length > 10 && during.every(item => item.action === 'frames'));
+    assert.ok(during.flatMap(item => item.packets).every(packet => Buffer.from(packet, 'base64').length > 15));
     await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
     await open.waitFor();
   } catch (error) {
