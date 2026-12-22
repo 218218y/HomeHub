@@ -81,7 +81,15 @@ function savePreference(key: string, value: string) {
 // The demonstration opens only when this browser chose it. A browser or origin
 // without a saved choice (localStorage returns null) starts with the real vacuum.
 const initialDemo = readPreference('dreame.mode') === 'demo';
-const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'coordinatedQueued', 'editSaved', 'editAccepted', 'mapRefreshConfirmed']);
+// Progress and confirmations leave by themselves: the page keeps showing the live state of a run
+// or a temporary zone in its own place. Every other notice is a fault and waits to be acknowledged.
+const routineNotices: Partial<Record<TextKey, 'success' | 'info' | 'pending'>> = {
+  verified: 'success', mapRefreshConfirmed: 'success', editSaved: 'success', nativeStartObserved: 'success', coordinatedControlConfirmed: 'success',
+  accepted: 'info', submitted: 'info', coordinatedQueued: 'info', localExecutionQueued: 'info', editAccepted: 'info',
+  mapHoldApplying: 'info', mapHoldRemoving: 'info', coordinatedControlAccepted: 'info', coordinatedStopAccepted: 'info',
+  // Replaced by the answer to the stop itself, which always arrives.
+  stopRequested: 'pending',
+};
 
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
 const noDemoPhotos = async () => [];
@@ -1168,7 +1176,7 @@ export function App() {
         close={() => setConfirmation(undefined)} confirm={() => void confirmWork()}/>}
       <NoticeStack className="dreame-notices">
         <FloatingNotice message={notice && !sharedRunNotice ? t(notice) : undefined}
-          kind={notice === 'verified' || notice === 'mapRefreshConfirmed' ? 'success' : notice && transientNotices.has(notice) ? 'info' : 'warning'}
+          kind={notice && routineNotices[notice] || 'warning'}
           ackLabel={t('acknowledgeNotice')} closeLabel={t('close')}
           action={!demo && notice && ['accepted', 'submitted', 'unknownReceipt', 'stopUnconfirmed', 'partial', 'settingsChanged', 'scheduleBlocked'].includes(notice)
             ? { label: t('commandJournal'), run: openJournal } : undefined}

@@ -458,7 +458,7 @@ pub(crate) async fn project_run(
     };
     if !app.update(epoch, |live| {
         let previous = &live.snapshot["sharedRun"];
-        refresh_map = !previous["mapHold"].is_null() && previous["id"] != snapshot["id"];
+        refresh_map = temporary_zone_changed(previous, &snapshot);
         live.snapshot["sharedRun"] = snapshot;
         live.snapshot["coordinatedPlansAvailable"] = json!(regular_plans_available);
         live.snapshot["coordinatedPlansReady"] = json!(regular_plans_ready);
@@ -477,4 +477,13 @@ pub(crate) async fn project_run(
         app.map_updates.send_modify(|n| *n += 1);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether the robot's map now differs from the one this computer last read because a temporary
+/// zone was added or taken away. Usually another computer wrote it, so this projection is the
+/// only sign here; the computer that wrote it has already read its own result.
+pub(super) fn temporary_zone_changed(previous: &Value, next: &Value) -> bool {
+    let same = previous["id"] == next["id"];
+    let held = |run: &Value| run["mapHold"] == "held";
+    !same && !previous["mapHold"].is_null() || held(next) && !(same && held(previous))
 }
