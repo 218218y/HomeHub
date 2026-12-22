@@ -147,6 +147,19 @@ func newRecording(id uint32, start, duration, lastLive, priorClip int64) *sessio
 
 const recordingFollowingLimitMs = 600000
 
+// recordingDuration joins the card index with the camera's acknowledgement. The
+// HLC9A acknowledges 59 seconds for a 60 second file and then sends all of it.
+// Taking the shorter value ended playback at every file, a second too early.
+func recordingDuration(model string, indexed, acknowledged int64) int64 {
+	if acknowledged <= 0 || acknowledged > 900 {
+		return indexed
+	}
+	if model != "isa.camera.hlc7" && indexed > acknowledged && indexed-acknowledged <= 2 {
+		return indexed
+	}
+	return acknowledged
+}
+
 func (r *sessionRecording) setFollowing(clips []recordings.Clip) {
 	r.extendFollowing(clips, recordingFollowingLimitMs)
 }
@@ -388,8 +401,13 @@ func planArchiveSeek(model string, offset, duration int64) archiveSeek {
 			known: true, absolute: model == "isa.camera.hlc7"}
 	case "chuangmi.camera.061a03", "chuangmi.camera.046c04", "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
 		// These cameras go back to the preceding keyframe when necessary.
-		seconds := offset / 1000
-		return archiveSeek{seconds: seconds, first: seconds*1000 - 3500, last: seconds*1000 + 350, known: true}
+		seconds, preroll := offset/1000, int64(3500)
+		if model == "chuangmi.camera.061a03" {
+			// Its keyframes are four seconds apart. Refusing the one before the
+			// requested instant cost a three second wait and a second request.
+			preroll = 4500
+		}
+		return archiveSeek{seconds: seconds, first: seconds*1000 - preroll, last: seconds*1000 + 350, known: true}
 	default:
 		return archiveSeek{}
 	}

@@ -1,7 +1,7 @@
 {
   "revision": "707c1458dd1b771dd5af79646e81e91b1e678996",
-  "internalSha256": "6987851d006185b1c223d962538ca6fef2d257cfe3b62cbd052f4a91932ba6cd",
-  "archiveSha256": "3b16c75db72f48b272afe9f727781b8098a1f09c19679903f03b2a6723fa8645",
+  "internalSha256": "7d5f8ab89b9cac1d9a62891532a5a384dfd44c095cdb85f29b3b89a0c108c400",
+  "archiveSha256": "0768d360bf49020fc5365adeaa3939c8dd0b2451fa1e82b37feb43852d2de996",
   "go": "1.26.12",
   "go2rtc": "1.11.0",
   "backportRevision": "0024ebe8a550f8bbcf7f2ec8c96ee48878409a49",

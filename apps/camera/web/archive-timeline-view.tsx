@@ -40,7 +40,7 @@ const Coverage = memo(function Coverage({ projection }: Pick<TimelineViewState, 
   return <>
     <div className="day-rail-spans" aria-hidden="true">{projection.segments.map((segment, index) =>
       <span key={index} className={segment.kind === 'coverage' ? undefined : 'day-rail-' + segment.kind}
-        title={segment.kind === 'unloaded' ? 'כיסוי ההקלטות ייטען לאחר בחירת נקודת הזמן' : undefined}
+        title={segment.kind === 'unloaded' ? 'ההקלטות של היום הזה עדיין לא נטענו' : undefined}
         style={{ left: segment.left + '%', right: segment.right === undefined ? undefined : segment.right + '%' }} />)}</div>
     <div className="day-rail-ticks" aria-hidden="true">{projection.ticks.map((tick, index) =>
       <Fragment key={index}>

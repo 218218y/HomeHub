@@ -10,7 +10,7 @@ import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 import { groupKey, viewId } from './device-request.mjs';
 import { bindDeviceSession } from './device-session.mjs';
 import { runTool, startTool } from './device-tool.mjs';
-import { catalogDay, needsPlaybackCatalog } from './recording-catalog.mts';
+import { catalogDay, needsLookupCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
 
 export function createArchiveRoutes({ sessions, catalogs, idleReads, archives, files, recordings, recordingRoutes,
   backgroundRecovery, exclusive, waitCamera, headers, origin, send }) {
@@ -290,10 +290,16 @@ export function createArchiveRoutes({ sessions, catalogs, idleReads, archives, f
       throw new DeviceError('invalidRequest', 400);
     }
     if (owner) currentSession(target, session, id, owner);
-    if (catalogs.needsRefresh(index) || refresh) index = await refreshIndex(undefined, refresh);
+    if (refresh || (instant === null ? catalogs.needsRefresh(index)
+      : needsLookupCatalog(index, Number(instant), catalogs.needsRefresh))) index = await refreshIndex(undefined, refresh);
     if (abort.signal.aborted) return;
     catalogs.touch(indexKey, index);
+    // A list that only aged, without a failed read, is still the complete list
+    // of its checkedAt time and needs no warning after a jump.
+    const aged = instant !== null && index.stale && !index.partial && index.attemptedAt === index.verifiedAt &&
+      Date.now() - index.verifiedAt < 600000;
     json({ ...catalogDay(index, url.searchParams.get('date'), instant === null ? undefined : Number(instant)),
+      ...(aged && { catalogStatus: 'complete' }),
       ...catalogState() });
   };
 }

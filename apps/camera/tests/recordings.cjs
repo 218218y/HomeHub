@@ -319,6 +319,9 @@ async function startFixture() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []);
     await exercisePersonDays(browser);
+    await exerciseNeighbourDays(browser);
+    await exercisePointerDuringLoad(browser);
+    await exerciseNearestFrame(browser);
     await exerciseMultipleCameras(browser);
     await exerciseReviewRefresh(browser);
     await exerciseContinuous(browser);
@@ -386,6 +389,154 @@ async function exercisePersonDays(browser) {
     assert.equal(await day.inputValue(), days[0]);
     assert.ok(cacheReads.includes(days[2]) && cacheReads.includes(days[3]));
     assert.equal(eventReads.filter(value => value === days[3]).length, 1);
+  } finally { await page.close(); }
+}
+
+// Drag into another day without releasing: its coverage and person markers have
+// to be on the ruler already, and nothing may start playing meanwhile.
+async function exerciseNeighbourDays(browser) {
+  const page = await browser.newPage();
+  const id = '1'.repeat(24);
+  const days = ['2026-11-24', '2026-11-23', '2026-11-22', '2026-11-21'];
+  const midnight = day => Date.parse(day + 'T00:00:00+02:00') / 1000;
+  const localDay = seconds => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(seconds * 1000));
+  const seeks = [];
+  let reading = 0, mostReading = 0;
+  try {
+    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
+      cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true, eventMetadata: true } }] } }));
+    await page.route('**/events?*', async route => {
+      const day = localDay(Number(new URL(route.request().url()).searchParams.get('begin')) / 1000);
+      mostReading = Math.max(mostReading, ++reading);
+      await delay(60);
+      reading--;
+      await route.fulfill({ json: { scope: 'lens', partial: false,
+        events: [{ atMs: (midnight(day) + 43200) * 1000, kind: 'person' }] } }).catch(() => {});
+    });
+    await page.route(url => url.pathname.endsWith('/archive'), route => {
+      const query = new URL(route.request().url()).searchParams;
+      const at = Number(query.get('at'));
+      const day = query.get('date') ?? (at ? localDay(at) : days[0]);
+      if (at) seeks.push(at);
+      const entries = Array.from({ length: 60 }, (_, index) => ({ start: midnight(day) + 36000 + index * 600, duration: 600, event: index % 2 === 0 }));
+      return route.fulfill({ json: { date: day, days, clips: entries, catalogStatus: 'complete',
+        match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null } });
+    });
+    await page.route(/\/archive\/\d+/, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
+    await page.goto(origin + '/cameras/');
+    await page.locator('#open-recordings').click();
+    await page.locator('#review-date').fill(days[0]);
+    await page.locator('#review-time').fill('12:00:00');
+    await page.locator('#review-show').click();
+    const track = page.locator('.day-rail-track');
+    await page.waitForFunction(value => document.querySelector('.day-rail-dates').value === value, days[0]);
+    await track.locator('.day-rail-person').waitFor({ state: 'attached' });
+    const before = seeks.length;
+    const box = await track.boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 10, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 10, y, { steps: 6 });
+    await page.waitForFunction(() => document.querySelector('.day-rail-person') && document.querySelector('.day-rail-event') &&
+      !document.querySelector('.day-rail-unloaded'), undefined, { timeout: 8000 });
+    assert.equal(await page.locator('.day-rail-dates').inputValue(), days[0], 'the selected day changes only on release');
+    assert.equal(seeks.length, before, 'drawing the other day must not open a recording');
+    await page.mouse.up();
+    await page.waitForFunction(value => document.querySelector('.day-rail-dates').value === value, days[1]);
+    assert.equal(seeks.length, before + 1);
+    assert.equal(mostReading, 1, 'markers are read one day at a time');
+  } finally { await page.close(); }
+}
+
+// Connecting to the card takes seconds. Moving the pointer away, over another
+// camera and back must neither cancel that connection nor start a second one.
+async function exercisePointerDuringLoad(browser) {
+  const page = await browser.newPage({ viewport: { width: 1240, height: 820 } });
+  const ids = ['1', '2'].map(value => value.repeat(24));
+  const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
+  const opened = Promise.withResolvers(), connected = Promise.withResolvers();
+  const cancelled = [];
+  let sessions = 0;
+  page.on('requestfailed', request => { if (request.url().includes('/session?')) cancelled.push(request.failure()?.errorText); });
+  try {
+    await page.addInitScript(() => localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ policy: 'keep', groupRooms: false })));
+    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true, cameras: ids.map((id, index) => ({
+      id, layoutId: id, name: 'מצלמה ' + (index + 1), features: { recordings: true, direct: true, group: id } })) } }));
+    await page.route('**/session?*', async route => {
+      if (new URL(route.request().url()).searchParams.get('mode') !== 'archive') return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
+      sessions++;
+      opened.resolve();
+      await connected.promise;
+      await route.fulfill({ status: 200, body: '' }).catch(() => {});
+    });
+    await page.route(url => url.pathname.endsWith('/archive'), route => {
+      const cached = new URL(route.request().url()).searchParams.has('cacheOnly');
+      return route.fulfill({ json: cached ? { date: null, days: [], clips: [], catalogStatus: 'miss' }
+        : { date: '2026-11-24', days: ['2026-11-24'], clips: [{ start, duration: 60 }], catalogStatus: 'complete', match: null } });
+    });
+    await page.goto(origin + '/cameras/');
+    const [tile, peer] = ids.map(id => page.locator('.camera-card[data-id="' + id + '"]'));
+    await tile.locator('.archive-timeline-trigger').click();
+    await tile.locator('.camera-archive-load').click();
+    await opened.promise;
+    await page.mouse.move(2, 2);
+    await delay(700);
+    await peer.locator('.archive-timeline-trigger').hover();
+    await delay(700);
+    await tile.locator('.archive-timeline-trigger').hover();
+    assert.equal(sessions, 1);
+    assert.deepEqual(cancelled, []);
+    connected.resolve();
+    await tile.locator('.day-rail-track').waitFor();
+    assert.equal(await tile.locator('.camera-archive-alert').isVisible(), false);
+    assert.deepEqual(cancelled, []);
+  } finally { await page.close(); }
+}
+
+// A camera sends from the keyframe before the chosen second and only at its
+// natural rate. The picture has to start there at once instead of waiting for
+// the exact second, and then build a reserve for the silence between files.
+async function exerciseNearestFrame(browser) {
+  const page = await browser.newPage();
+  const id = '1'.repeat(24);
+  const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
+  const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4')).toString('base64');
+  try {
+    await page.addInitScript(encoded => {
+      const request = window.fetch;
+      window.fetch = (href, options) => {
+        if (!/\/archive\/\d+\?/.test(String(href))) return request(href, options);
+        const media = Uint8Array.from(atob(encoded), value => value.charCodeAt(0));
+        const packet = new Uint8Array(media.length + 5);
+        packet[0] = 77;
+        new DataView(packet.buffer).setUint32(1, media.length);
+        packet.set(media, 5);
+        // The camera is still recording into this answer: it never ends here.
+        const body = new ReadableStream({ start(stream) {
+          stream.enqueue(packet);
+          options.signal.addEventListener('abort', () => stream.error(options.signal.reason), { once: true });
+        } });
+        return Promise.resolve(new Response(body, { headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }));
+      };
+    }, file);
+    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
+      cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true } }] } }));
+    await page.route(url => url.pathname.endsWith('/archive'), route => {
+      const clips = [{ start, duration: 60 }];
+      return route.fulfill({ json: { date: '2026-11-24', days: ['2026-11-24'], clips, catalogStatus: 'complete', match: clips[0] } });
+    });
+    await page.goto(origin + '/cameras/recordings/?camera=' + id + '&at=' + (start + 4));
+    const video = page.locator('.archive-screen video');
+    await page.waitForFunction(() => {
+      const player = document.querySelector('.archive-screen video');
+      return player && !player.hidden && player.currentTime > 0.1;
+    }, undefined, { timeout: 5000 });
+    assert.ok(await video.evaluate(player => player.currentTime) < 2, 'playback starts at the frames the camera sent');
+    // Close to the end of what arrived, it slows slightly instead of running dry.
+    await page.waitForFunction(() => {
+      const { playbackRate } = document.querySelector('.archive-screen video');
+      return playbackRate < 1 && playbackRate >= 0.9;
+    }, undefined, { timeout: 5000 });
   } finally { await page.close(); }
 }
 

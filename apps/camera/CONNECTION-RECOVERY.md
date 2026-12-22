@@ -45,3 +45,7 @@ Validation in Linux: 196 camera Node tests without failures or skips (including 
 בכשל אימות שמגיע מ־go2rtc, דף המצלמות המקומי יכול להחיל מחדש את המקור המאומת פעם אחת על הכתובת המחויבת. הוא ממתין לשחרור כל העדשות של המצלמה ומשתמש בהגבלת האיתור הקיימת. אם ההגדרה תוקנה, הדפדפן מנסה לצפות שוב. אם האימות עדיין נכשל אחרי הניסיון, ההודעה על האימות נשארת גלויה.
 
 לאחר כשל תעבורה, האיתור מבקש מהחשבון את הכתובת של אותו DID ודגם. אם הכתובת חסרה, ישנה או לא נפתחת, השירות יכול לחפש ברשת המקומית באמצעות כתובת החומרה שאותו חשבון דיווח. כל כתובת חדשה חייבת לספק פריים מפתח בחיבור MISS שקיבל אישור מהמצלמה. רק אז היא מוחלת על כל העדשות הקיימות ונשמרת מול הזהות המקורית. [תיעוד מקור Xiaomi ב־go2rtc](https://go2rtc.org/internal/xiaomi/)
+
+## Moved cameras when recordings open
+
+A direct live or recordings session that ends with `transport` before it is ready now runs one address lookup on the server and one more attempt. Remote pages could never ask for a lookup themselves, so a stale address used to return 502 until somebody opened the camera locally. The lookup keeps the existing 60 second limit per physical camera, and the new address is accepted only after the usual identity check. The LAN handshake of a session is limited to 6 seconds so that the second attempt still fits the page's connection limit.

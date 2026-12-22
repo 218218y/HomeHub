@@ -153,24 +153,78 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         }
         return onLive(kind, bytes);
       } : onLive;
-      const session = bindDeviceSession(await startTool(target, 'session', { review, liveQuality, ...(talk && { talk }) }, signal),
-        { signal, review, onLive: observe });
-      trace?.('nativeWorkerStarted');
-      Object.assign(session, { id, owner, talk, talkPCMA: talk && target.model === 'isa.camera.hlc7', tab, revision, recordingSource, catalogueSource });
-      sessions.set(target.group, session);
-      try {
-        await session.ready;
-        backgroundRecovery.authenticated(target);
-        if (review && !signal.aborted) onReady();
-        const error = await session.closed;
-        if (error) throw error;
-        if (!signal.aborted) throw new DeviceError('cameraUnavailable');
-      } finally {
-        await session.stop();
-        sessions.delete(target.group);
-        trace?.('nativeWorkerReleased');
-      }
+      const run = async () => {
+        const session = bindDeviceSession(await startTool(target, 'session', { review, liveQuality, ...(talk && { talk }) }, signal),
+          { signal, review, onLive: observe });
+        trace?.('nativeWorkerStarted');
+        Object.assign(session, { id, owner, talk, talkPCMA: talk && target.model === 'isa.camera.hlc7', tab, revision, recordingSource, catalogueSource });
+        sessions.set(target.group, session);
+        let opened = false;
+        try {
+          await session.ready;
+          opened = true;
+          backgroundRecovery.authenticated(target);
+          if (review && !signal.aborted) onReady();
+          const error = await session.closed;
+          if (error) throw error;
+          if (!signal.aborted) throw new DeviceError('cameraUnavailable');
+        } catch (error) {
+          if (opened || seenMedia || signal.aborted || error?.message !== 'transport') throw error;
+          return error;
+        } finally {
+          await session.stop();
+          sessions.delete(target.group);
+          trace?.('nativeWorkerReleased');
+        }
+      };
+      // Nothing answered at the saved address. A router may have moved the
+      // camera, and a page on another computer has no way to ask for a lookup.
+      const unreachable = await run();
+      if (!unreachable) return;
+      if (!await relocate(target, configured, signal)) throw unreachable;
+      const again = await run();
+      if (again) throw again;
     }, { owner, review, ticket, id, tab });
+  }
+
+  // One lookup for a camera whose lease the caller already holds. It reports
+  // whether a different, verified address is now in use.
+  async function relocate(target, configured, signal) {
+    if (!target.singleSource || addressAttempts.reserve(target.group)) return false;
+    try {
+      if (await addresses.issue()) return false;
+      const { addressChanged } = await locate(target, configured, signal);
+      return addressChanged;
+    } catch (error) {
+      signal.throwIfAborted();
+      rememberError(error, signal, target, 'locate');
+      return false;
+    }
+  }
+
+  async function locate(target, configured, signal, repair = false) {
+    const { host } = repair
+      ? { host: target.connect || target.host }
+      : JSON.parse(await runTool(target, 'locate', {}, signal));
+    signal.throwIfAborted();
+    if (!privateAddress(host)) throw new DeviceError('addressLookupFailed');
+    const currentSources = await readEngineStreams({ signal });
+    signal.throwIfAborted();
+    const previous = target.connect;
+    const moved = host !== (previous || target.host);
+    if (!currentSources || target.unprojected) {
+      if (repair) throw new DeviceError('engineUnavailable', 503);
+      if (moved) await addresses.save(target, host);
+      target.connect = host;
+      return { changed: moved, addressChanged: moved };
+    }
+    try {
+      const updated = await applyCameraAddress(configured, currentSources, target, host, previous, updateSource, streams,
+        moved ? () => addresses.save(target, host) : undefined,
+        recovery.transaction(target, host, previous ?? target.host), repair);
+      target.connect = host;
+      return { changed: moved || updated, addressChanged: moved };
+    } catch { throw await addressFailure(target); }
   }
 
   async function exclusive(target, signal, task, session, warming = false) {
@@ -687,25 +741,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           const retryInMs = addressAttempts.reserve(target.group);
           if (retryInMs) return deferred(retryInMs);
           await waitCamera(target.did, configured, abort.signal);
-          const { host } = repair
-            ? { host: target.connect || target.host }
-            : JSON.parse(await runTool(target, 'locate', {}, abort.signal));
-          abort.signal.throwIfAborted();
-          if (!privateAddress(host)) throw new DeviceError('addressLookupFailed');
-          const currentSources = await readEngineStreams({ signal: abort.signal });
-          abort.signal.throwIfAborted();
-          const moved = host !== (target.connect || target.host);
-          if (!currentSources || target.unprojected) {
-            if (repair) throw new DeviceError('engineUnavailable', 503);
-            if (moved) await addresses.save(target, host);
-            return { changed: moved, addressChanged: moved };
-          }
-          try {
-            const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource, streams,
-              moved ? () => addresses.save(target, host) : undefined,
-              recovery.transaction(target, host, target.connect ?? target.host), repair);
-            return { changed: moved || updated, addressChanged: moved };
-          } catch { throw await addressFailure(target); }
+          return locate(target, configured, abort.signal, repair);
         });
         json(result);
         return true;

@@ -11,6 +11,13 @@ import { bindMediaRecording } from './live-recording.js';
 const archiveRecordingTab = crypto.randomUUID();
 
 const boundaryFrameLookback = 0.25; // A final frame precedes the exclusive source end.
+// Cameras send recordings at their natural rate and go silent for up to a second
+// and a half between files. Playing slightly slower until this much is buffered
+// lets the picture continue through that silence.
+const reserveRate = 0.94;
+const reserveLow = 1.2;
+const reserveFull = 2;
+const keyframeLeadSeconds = 4.5; // The longest measured keyframe group, with its seek margin.
 const bufferedGapLookahead = 0.25; // The decoder can stall before the end of the current range.
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
 const provisionalLimit = 16 * 1024 * 1024; // Match the Camera Device whole-file budget.
@@ -101,6 +108,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   let autoplayMuted = false;
   let wantsPlay = true;
   let readyToPlay = false;
+  let startNearby = false, buildingReserve = false;
   let reportedReady = false, held = false, sharedRate = false, sharedPlaying;
   let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery, lastAutomaticRecovery;
   let firstFrameTimer, firstFrameTarget, firstFrameProgress, firstFrameHardDeadline;
@@ -153,12 +161,26 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   function setPlaybackRate() {
+    buildingReserve = false;
     try {
       video.playbackRate = Number(speed.value) / mediaSpeed;
       video.defaultPlaybackRate = video.playbackRate;
     } catch {
       status.textContent = 'הדפדפן אינו תומך במהירות שנבחרה.';
     }
+  }
+
+  // Only for ordinary single-camera viewing: a shared clock, a scan or a stream
+  // that has already arrived keeps its exact rate.
+  function keepReserve() {
+    const last = video.buffered.length - 1;
+    const applies = continuous && !streamFinished && !held && !sharedRate && mediaSpeed === 1 && Number(speed.value) === 1 &&
+      readyToPlay && !decoderRecovery && last >= 0 && video.currentTime >= video.buffered.start(last);
+    const ahead = applies ? video.buffered.end(last) - video.currentTime : Infinity;
+    const building = ahead < (buildingReserve ? reserveFull : reserveLow);
+    if (building === buildingReserve) return;
+    buildingReserve = building;
+    video.playbackRate = building ? reserveRate : Number(speed.value) / mediaSpeed;
   }
 
   function changeSpeed() {
@@ -315,6 +337,19 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       playVideo();
       return;
     }
+    // The camera starts at the keyframe before the chosen second and then sends
+    // at the natural rate. Waiting for the exact second would show nothing for
+    // up to a whole keyframe group, so a time picked on the ruler starts there.
+    if (startNearby && !held && !streamFinished && video.buffered.length === 1) {
+      const start = video.buffered.start(0);
+      const early = (wanted - start) * mediaSpeed;
+      if (early > 0 && early <= keyframeLeadSeconds && video.buffered.end(0) - start >= 0.3 / mediaSpeed) {
+        startNearby = false;
+        pendingSeek = startOffset + start * mediaSpeed;
+        applySeek();
+        return;
+      }
+    }
     // When native seeking falls back to an earlier timestamp, the camera
     // may deliver the verified prefix at its natural recording rate. Keep
     // waiting only while that prefix demonstrably grows towards the target.
@@ -389,7 +424,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     restartFrameWatch?.();
   }
 
-  async function play(next, path, offset = 0, reopen, captureCamera) {
+  async function play(next, path, offset = 0, reopen, captureCamera, { nearestFrame = false } = {}) {
     if (lifetime.signal.aborted) return;
     const intent = video.ended || wantsPlay;
     reset(true);
@@ -408,6 +443,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     clip = next;
     offset = archiveSeekOffset(offset, next.duration);
     pendingSeek = offset;
+    startNearby = nearestFrame;
     startOffset = 0;
     wantsPlay = intent;
     waitForFirstFrame(controller, next.start + offset);
@@ -803,6 +839,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     lastAutomaticRecovery = undefined;
     renderIntent();
     pendingSeek = offset;
+    startNearby = false;
     rejectedSeek = undefined;
     scanRefilling = false;
     readyToPlay = false;
@@ -1069,6 +1106,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     playVideo();
   });
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) listen(video, event, update);
+  listen(video, 'timeupdate', keepReserve);
   listen(video, 'waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
       // A queued waiting event may arrive after an append has already restored

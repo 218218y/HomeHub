@@ -16,6 +16,10 @@ type ArchiveCatalog struct {
 
 var ErrArchiveCatalogInvalid = errors.New("recordings: invalid index reply")
 
+// ErrArchiveCatalogEmpty is an answer with no index at all. A camera without a
+// memory card answers this way; a card without recordings sends an empty index.
+var ErrArchiveCatalogEmpty = errors.New("recordings: camera returned no index")
+
 // ArchiveEventIndexProbe compares a labelled instant against an experimental
 // event-index response. It discards raw bytes and never changes SD coverage.
 func (s *Session) ArchiveEventIndexProbe(ctx context.Context, channel uint32, at int64) (map[string]any, error) {
@@ -49,6 +53,9 @@ func (s *Session) ArchiveIndexContext(ctx context.Context, channel uint32) (Arch
 
 func decodeArchiveIndex(payload []byte) (ArchiveCatalog, error) {
 	const header, row = 4, 8
+	if len(payload) == 0 {
+		return ArchiveCatalog{}, ErrArchiveCatalogEmpty
+	}
 	if len(payload) < header {
 		return ArchiveCatalog{}, ErrArchiveCatalogInvalid
 	}

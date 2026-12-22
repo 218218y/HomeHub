@@ -30,7 +30,7 @@ test('preempting a warm-up leaves the global slot occupied until physical cleanu
   await scheduler.close();
   assert.equal(scheduler.run('camera-a', viewer.signal, () => assert.fail()), undefined);
 });
-import { cachedCatalog, catalogDay, recordingCatalog, needsPlaybackCatalog } from '../recording-catalog.mts';
+import { cachedCatalog, catalogDay, recordingCatalog, needsLookupCatalog, needsPlaybackCatalog } from '../recording-catalog.mts';
 import { recordingCatalogRefresh } from '../recording-catalog-refresh.mts';
 import { recordingCatalogDisk } from '../recording-catalog-disk.mts';
 
@@ -294,6 +294,22 @@ test('continuous playback revalidates an exact miss after absolute retention wit
   assert.equal(missing(), true);
   store.stale('lens');
   assert.equal(missing(), false);
+});
+
+test('jumping to a settled recording does not read the card again, while a recent or unknown time does', () => {
+  let now = 0;
+  const store = recordingCatalog({ now: () => now });
+  const clips = Array.from({ length: 60 }, (_, index) => ({ start: 1794434100 + index * 60, duration: 60, event: false }));
+  store.replace('lens', { clips, partial: false });
+  const needed = at => needsLookupCatalog(store.get('lens'), at, store.needsRefresh, now);
+  assert.equal(needed(clips[0].start - 5), false, 'a list just read is never read again');
+  now = 120000;
+  assert.equal(needed(clips[3].start + 7), false);
+  assert.equal(needed(clips.at(-2).start), true, 'the newest recordings may have continued');
+  assert.equal(needed(clips[0].start - 5), true, 'an unknown time needs the card');
+  now = 600000;
+  assert.equal(needed(clips[3].start + 7), true, 'an old list is confirmed once');
+  assert.equal(needsLookupCatalog(undefined, clips[3].start, store.needsRefresh, now), true);
 });
 
 test('cache-only distinguishes absent, empty, partial and stale indexes without extending retention', () => {

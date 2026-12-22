@@ -99,6 +99,9 @@ func (cmd sessionCommand) validPlayback() bool {
 }
 
 func catalogIssue(err error) string {
+	if errors.Is(err, stream.ErrArchiveCatalogEmpty) {
+		return "archiveCardMissing"
+	}
 	if errors.Is(err, stream.ErrArchiveCatalogInvalid) {
 		return "archiveCatalogInvalid"
 	}
@@ -322,10 +325,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			reply.Lens != nil && *reply.Lens != int(channel) {
 			return nil, "clipMissing"
 		}
-		duration := cmd.Duration
-		if reply.Duration > 0 && reply.Duration <= 900 {
-			duration = int64(reply.Duration)
-		}
+		duration := recordingDuration(model, cmd.Duration, int64(reply.Duration))
 		current := newRecording(cmd.ID, cmd.Start, duration, lastLive, priorClip)
 		if cmd.Diagnostics {
 			current.evidence = &archiveInputEvidence{Version: 1}

@@ -123,6 +123,16 @@ export function needsPlaybackCatalog(index: RecordingIndex | undefined, start: n
   return !index?.starts.has(start) && needsRefresh(index);
 }
 
+/** Finding a recording well before the newest one does not depend on what was
+ * recorded in the last minutes. Reading the whole card again first added about
+ * a second to every jump on the ruler. */
+export function needsLookupCatalog(index: RecordingIndex | undefined, at: number, needsRefresh: (index: RecordingIndex | undefined) => boolean, now = Date.now()) {
+  if (!needsRefresh(index)) return false;
+  if (!index || now - index.verifiedAt >= 600000) return true;
+  const newest = index.ordered.at(-1);
+  return !newest || newest.start - at < 900 || !index.ordered.some(clip => clip.start <= at && at < clip.start + clip.duration);
+}
+
 export function catalogDay(index: RecordingIndex, requestedDate: string | null, at?: number) {
   const { days, eventDays } = index;
   const date = at === undefined ? requestedDate ?? days[0] ?? null : localDate(at);

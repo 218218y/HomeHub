@@ -2,6 +2,7 @@ package stream
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 )
 
@@ -12,6 +13,9 @@ func TestArchiveIndexDistinguishesEmptyPartialAndInvalidReplies(t *testing.T) {
 		if err != nil || catalog.Clips == nil || len(catalog.Clips) != 0 || catalog.Partial {
 			t.Fatalf("empty index = %+v, %v", catalog, err)
 		}
+	}
+	if _, err := decodeArchiveIndex(nil); !errors.Is(err, ErrArchiveCatalogEmpty) {
+		t.Fatalf("a camera without a card reported %v", err)
 	}
 	valid := make([]byte, 20)
 	binary.LittleEndian.PutUint32(valid[4:], start)

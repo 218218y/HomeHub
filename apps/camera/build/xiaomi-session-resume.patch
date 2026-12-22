@@ -1,0 +1,80 @@
+diff --git a/bridge/internal/cloud/session_resume.go b/bridge/internal/cloud/session_resume.go
+new file mode 100644
+index 0000000..503a2a3
+--- /dev/null
++++ b/bridge/internal/cloud/session_resume.go
+@@ -0,0 +1,32 @@
++package cloud
++
++import (
++	"bytes"
++	"errors"
++)
++
++// ServiceSession is what one successful sign-in yields: the cookies and the
++// request secret. Xiaomi expires it on its own schedule, so whoever keeps it
++// must be ready to sign in again with the pass token.
++type ServiceSession struct {
++	UserID   string `json:"user"`
++	Cookies  string `json:"cookies"`
++	Security []byte `json:"security"`
++}
++
++// ServiceSession returns the state worth keeping for the next process.
++func (a *Account) ServiceSession() ServiceSession {
++	a.cloud.mu.Lock()
++	defer a.cloud.mu.Unlock()
++	return ServiceSession{UserID: a.UserID, Cookies: a.cloud.cookies, Security: bytes.Clone(a.cloud.ssecurity)}
++}
++
++// ResumeAccount continues a kept session without contacting the sign-in service.
++func ResumeAccount(region string, kept ServiceSession) (*Account, error) {
++	if kept.UserID == "" || kept.Cookies == "" || len(kept.Security) == 0 {
++		return nil, errors.New("xiaomi: incomplete service session")
++	}
++	c := NewCloud(AppXiaomiHome)
++	c.userID, c.cookies, c.ssecurity = kept.UserID, kept.Cookies, bytes.Clone(kept.Security)
++	return &Account{UserID: kept.UserID, Region: region, cloud: c}, nil
++}
+diff --git a/bridge/internal/cloud/session_resume_test.go b/bridge/internal/cloud/session_resume_test.go
+new file mode 100644
+index 0000000..a8c27ac
+--- /dev/null
++++ b/bridge/internal/cloud/session_resume_test.go
+@@ -0,0 +1,36 @@
++package cloud
++
++import (
++	"context"
++	"net/http"
++	"testing"
++)
++
++func TestResumedAccountSignsWithTheKeptSession(t *testing.T) {
++	first := &Account{UserID: "123", Region: "de", cloud: &Cloud{cookies: "serviceToken=kept", ssecurity: []byte("0123456789abcdef")}}
++	kept := first.ServiceSession()
++	resumed, err := ResumeAccount("de", kept)
++	if err != nil || resumed.UserID != "123" || resumed.Region != "de" {
++		t.Fatalf("resume: %v", err)
++	}
++	clear(kept.Security)
++	calls := 0
++	resumed.cloud.client = &http.Client{Transport: imageTransport(func(r *http.Request) (*http.Response, error) {
++		calls++
++		if r.URL.Host != "de.api.io.mi.com" || r.Header.Get("Cookie") != "serviceToken=kept" {
++			t.Fatal("unexpected endpoint or cookies")
++		}
++		return &http.Response{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized", Body: http.NoBody}, nil
++	})}
++	if _, err := resumed.MissVendorContext(context.Background(), "camera"); err == nil || calls != 1 {
++		t.Fatalf("expired session: err=%v calls=%d", err, calls)
++	}
++	if string(resumed.cloud.ssecurity) != "0123456789abcdef" {
++		t.Fatal("the account shares the caller's secret buffer")
++	}
++	for _, broken := range []ServiceSession{{}, {UserID: "123", Cookies: "x"}, {UserID: "123", Security: []byte{1}}, {Cookies: "x", Security: []byte{1}}} {
++		if _, err := ResumeAccount("de", broken); err == nil {
++			t.Fatal("accepted an incomplete session")
++		}
++	}
++}
