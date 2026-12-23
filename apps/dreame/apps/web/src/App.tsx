@@ -27,6 +27,8 @@ import releaseManifest from '../../../package.json' with { type: 'json' };
 import { Maintenance } from './Maintenance';
 import { FaultAlerts } from './FaultAlerts';
 import { CleaningProgress } from './CleaningProgress';
+import { DryingProgress } from './DryingProgress';
+import { cleaningView } from './cleaningView';
 import { CleaningLevels } from './CleaningLevels';
 import { useLiveMap } from './useLiveMap';
 import { rememberChosenDevice, useDreameSession } from './useDreameSession';
@@ -914,7 +916,8 @@ export function App() {
             <MapView map={map} live={live} liveDock={liveDock} liveProgressStale={liveProgressStale}
               savedCatalogue={onActiveMap && snapshot.activeMapSource === 'savedCatalogue'}
               hideSavedRobot={!demo && (snapshot.activeMapSource === 'savedCatalogue' || !onActiveMap)}
-              progress={!demo && <CleaningProgress snapshot={snapshot} coordinatedFresh={coordinationFresh} t={t}/>}
+              progress={!demo && (cleaningView(snapshot, coordinationFresh)
+                ? <CleaningProgress snapshot={snapshot} coordinatedFresh={coordinationFresh} t={t}/> : <DryingProgress snapshot={snapshot} t={t}/>)}
               dockedOnMap={onActiveMap && mapCurrent && !mapIsStale && snapshot.connection === 'online' && phase === 'docked' && snapshot.charging === true}
               deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={displayedScope ?? 'all'} rooms={displayedRooms} scopeLocked={scopeLocked} activeZones={displayedZones}
               cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}
@@ -1086,11 +1089,8 @@ export function App() {
           {page === 'station' && <div className="secondary-content station-layout">
             <div className="station-controls-column">
               <section className="panel detail"><h2>{t('station')}</h2>
-                {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
-                {snapshot.stationStatus === 'stationDrying' && snapshot.dryingProgress != null && <div className="setting-line">
-                  <label htmlFor="station-drying-progress">{t('dryingProgress')} · {snapshot.dryingProgress}%</label>
-                  <progress id="station-drying-progress" max={100} value={snapshot.dryingProgress}/>
-                </div>}
+                {snapshot.stationStatus === 'stationDrying' ? <DryingProgress snapshot={snapshot} t={t}/>
+                  : snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
                 {Boolean(snapshot.supplies?.length) && <dl>{snapshot.supplies?.map(item =>
                   <div className="supply-line" key={item.name}><dt>{t(item.name as TextKey)}</dt><dd>{t(item.state as TextKey)}</dd></div>)}</dl>}
                 {Boolean(stationActions.length || cancelButton) && <div className="station-actions">{stationActions}{cancelButton}</div>}

@@ -153,10 +153,13 @@ test('only pad drying that the robot offers to stop gives way to another action'
 
 test('the drying is stopped once and the next step waits until the robot is seen to be free', async () => {
   const limits = { stopLimitMs: 40, readyLimitMs: 40, stepMs: 5 };
-  let on = true, stops = 0, free = false;
-  const stop = async () => { stops++; setTimeout(() => { on = false; }, 10); setTimeout(() => { free = true; }, 25); return { id: 'x', status: 'accepted' }; };
-  assert.equal(await yieldDrying({ ...limits, stop, drying: () => on, ready: () => free }), 'ready');
+  // The robot's reports advance with each look at them, so a loaded machine cannot run out the limit.
+  const patient = { stopLimitMs: 10_000, readyLimitMs: 10_000, stepMs: 1 };
+  let stops = 0, dryingReports = 0, busyReports = 0;
+  const stop = async () => { stops++; return { id: 'x', status: 'accepted' }; };
+  assert.equal(await yieldDrying({ ...patient, stop, drying: () => !stops || dryingReports++ < 3, ready: () => busyReports++ >= 3 }), 'ready');
   assert.equal(stops, 1);
+  assert.ok(dryingReports > 3 && busyReports > 3, 'it waited for the drying to end and then for the robot to be free');
   assert.equal(await yieldDrying({ ...limits, stop, drying: () => false, ready: () => true }), 'ready');
   assert.equal(stops, 1, 'a drying that already ended is not stopped');
   assert.equal(await yieldDrying({ ...limits, stop: async () => undefined, drying: () => true, ready: () => true }), 'stopFailed');
