@@ -49,7 +49,7 @@ async function testPort() {
     assert.ok(engine.ok, 'The isolated watchdog test uses the running local go2rtc');
     watcher = spawn(
       'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher, '-Watch', '-NoBrowser', '-CamerasOnly'],
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher, '-Watch', '-NoBrowser'],
       {
         cwd: directory,
         env: { ...process.env, CAMERA_HUB_PORT: String(port) },

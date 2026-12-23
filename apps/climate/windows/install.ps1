@@ -43,6 +43,7 @@ function StartClimate([string]$Executable) {
     }
 
     Start-Service $service
+    $lastFailure = ''
     $until = [DateTime]::UtcNow.AddSeconds(25)
     do {
         try {
@@ -52,10 +53,10 @@ function StartClimate([string]$Executable) {
             $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 38733 | Select-Object -ExpandProperty OwningProcess -Unique)
             if ($listeners.Count -ne 1 -or $listeners[0] -ne $serviceProcess.ProcessId) { throw 'The service does not own its port.' }
             if ($page.StatusCode -eq 200 -and $health.running -and (!$version -or $health.version -eq $version)) { return }
-        } catch {}
+        } catch { $lastFailure = $_.Exception.Message }
         Start-Sleep -Milliseconds 700
     } while ([DateTime]::UtcNow -lt $until)
-    throw 'Climate service did not respond on its local address.'
+    throw "Climate service did not respond on its local address. $lastFailure"
 }
 
 $stateFile = Join-Path $installRoot 'install.json'

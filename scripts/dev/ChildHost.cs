@@ -21,17 +21,18 @@ internal static class ChildHost
             };
             using (var child = Process.Start(info))
             {
-                var stopping = new ManualResetEvent(false);
+                // Not an event object: the thread below can outlive this block.
+                var stopping = 0;
                 var watchParent = new Thread(() =>
                 {
-                    try { Console.OpenStandardInput().ReadByte(); }
+                    try { using (var input = Console.OpenStandardInput()) input.ReadByte(); }
                     catch (System.IO.IOException) {}
-                    stopping.Set();
+                    Interlocked.Exchange(ref stopping, 1);
                 }) { IsBackground = true };
                 watchParent.Start();
                 while (!child.WaitForExit(100))
                 {
-                    if (!stopping.WaitOne(0)) continue;
+                    if (Volatile.Read(ref stopping) == 0) continue;
                     try { child.StandardInput.Close(); }
                     catch (System.IO.IOException) {}
                     return child.WaitForExit(6000) ? child.ExitCode : 124;

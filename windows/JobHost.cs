@@ -102,6 +102,6 @@ internal static class JobHost
     private static void WaitForRelease()
     {
         Console.WriteLine("ready");
-        Console.OpenStandardInput().ReadByte();
+        using (var input = Console.OpenStandardInput()) input.ReadByte();
     }
 }

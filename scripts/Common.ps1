@@ -96,8 +96,8 @@ function ConfirmHomeHubPublisher([string]$Manifest, [string]$Digest, [string]$Bu
     $requiresSignature = [bool]$BuildPublisher
     foreach ($file in "$Manifest.p7s", "$DataRoot/release-publisher.sha256", "$DataRoot/release-production") {
         try { [IO.File]::GetAttributes($file) | Out-Null; $requiresSignature = $true }
-        catch [IO.FileNotFoundException] {}
-        catch [IO.DirectoryNotFoundException] {}
+        catch [IO.FileNotFoundException] { continue }
+        catch [IO.DirectoryNotFoundException] { continue }
     }
     if (!$requiresSignature) { return }
     if (!('DistributionTrust' -as [type])) {
@@ -370,7 +370,8 @@ function UpdatePlatform {
         } finally {
             try {
                 if (!$committed -and $trial -and !$trial.HasExited) {
-                    try { InvokeHomeHub 'shutdown' -Runtime $candidate | Out-Null; InvokeHomeHub 'wait-exit' -Runtime $candidate | Out-Null } catch {}
+                    try { InvokeHomeHub 'shutdown' -Runtime $candidate | Out-Null; InvokeHomeHub 'wait-exit' -Runtime $candidate | Out-Null }
+                    catch { Write-Warning ('The Platform trial did not confirm its stop. ' + $_.Exception.Message) }
                     if (!$trial.WaitForExit(5000)) { throw 'The Platform trial is still stopping. It will exit when this updater closes.' }
                 }
             } finally {
@@ -423,7 +424,7 @@ function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagn
 function StopExistingHomeHub([string]$Runtime) {
     $running = $false
     if ($Runtime) {
-        try { InvokeHomeHub 'ping' -Runtime $Runtime | Out-Null; $running = $true } catch {}
+        try { InvokeHomeHub 'ping' -Runtime $Runtime | Out-Null; $running = $true } catch { $running = $false }
         if ($running) {
             InvokeHomeHub 'shutdown' -Runtime $Runtime | Out-Null
             InvokeHomeHub 'wait-exit' -Runtime $Runtime | Out-Null
@@ -476,7 +477,7 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
 function StartHomeHubSupervisor {
     if (!(Test-Path -LiteralPath $Node)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
     try { InvokeHomeHub 'ping' | Out-Null; return }
-    catch {}
+    catch { Write-Verbose 'HomeHub is not running yet.' }
     $launcher = Join-Path $Platform 'HomeHub.exe'
     if (Test-Path -LiteralPath $launcher) {
         $watcher = Start-Process -FilePath $launcher -ArgumentList '--supervise' -WorkingDirectory $Platform -WindowStyle Hidden -PassThru

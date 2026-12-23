@@ -27,7 +27,7 @@ $samples = 0
 $unavailable = 0
 $metrics = @{}
 
-function Sample-Process($Target, $Next, $Elapsed) {
+function Measure-HomeHubProcess($Target, $Next, $Elapsed) {
     $record = @{ id=$Target.id; status=$Target.status; processId=$Target.processId }
     if (!$Target.processId) { return $record }
     $process = Get-Process -Id $Target.processId -ErrorAction SilentlyContinue
@@ -54,7 +54,7 @@ function Sample-Process($Target, $Next, $Elapsed) {
     return $record
 }
 
-function Track-Metric($Name, $Value) {
+function Add-Metric($Name, $Value) {
     if ($null -eq $Value) { return }
     if (!$metrics.ContainsKey($Name)) { $metrics[$Name] = New-Object 'System.Collections.Generic.List[double]' }
     $metrics[$Name].Add($Value)
@@ -95,7 +95,7 @@ try {
                     }
                 }
                 $workerProbeAvailable = $true
-            } catch { }
+            } catch { $workerProbeAvailable = $false }
             if ($BrowserProcessId) {
                 try {
                     $browser = Get-Process -Id $BrowserProcessId -ErrorAction Stop
@@ -113,7 +113,7 @@ try {
                             $targets += @{ id='browser'; processId=$browserId; status='running'; started=$started }
                         }
                     }
-                } catch { }
+                } catch { Write-Verbose 'The browser sample is missing.' }
             }
             if ($camera.processId -and $cameraPort) {
                 try {
@@ -122,7 +122,7 @@ try {
                         $cameraHealth = @{ sessions=$device.sessions; workers=$device.processes; leases=$device.cameraLeases;
                             liveClients=$device.liveClients; archiveRequests=$device.archiveRequests; archiveCacheBytes=$device.archiveCache.bytes }
                     }
-                } catch { }
+                } catch { Write-Verbose 'The Camera health sample is missing.' }
             }
             $next = @{}
             $observed = @{}
@@ -130,7 +130,7 @@ try {
             $processes = foreach ($target in $targets) {
                 if ($target.processId -and $observed[[int]$target.processId]) { continue }
                 if ($target.processId) { $observed[[int]$target.processId] = $true }
-                Sample-Process $target $next $elapsed
+                Measure-HomeHubProcess $target $next $elapsed
             }
             $previous = $next
         } else { $previous = @{} }
@@ -146,7 +146,7 @@ try {
                             $gpuDecode += [int]$gpu.UtilizationPercentage
                         }
                     }
-                    Track-Metric 'browser.videoDecodeEnginePercentSum' $gpuDecode
+                    Add-Metric 'browser.videoDecodeEnginePercentSum' $gpuDecode
                 } catch { $gpuDecode = $null }
             }
         }
@@ -159,22 +159,22 @@ try {
                     $scale = 8000 / ($sampleTime - $previousNetwork.At)
                     $network = @{ receivedBitsPerSecond=[math]::Round(($adapter.ReceivedBytes - $previousNetwork.Received) * $scale);
                         sentBitsPerSecond=[math]::Round(($adapter.SentBytes - $previousNetwork.Sent) * $scale) }
-                    foreach ($key in $network.Keys) { Track-Metric "adapter.$key" $network[$key] }
+                    foreach ($key in $network.Keys) { Add-Metric "adapter.$key" $network[$key] }
                 }
                 $previousNetwork = if ($adapter) { @{ At=$sampleTime; Received=$adapter.ReceivedBytes; Sent=$adapter.SentBytes } }
             } catch { $previousNetwork = $null }
         }
         foreach ($id in @('camera', 'go2rtc', 'camera-worker', 'camera-worker-untracked', 'browser')) {
             $rows = @($processes | Where-Object { $_.id -eq $id -and $_.startUtcTicks })
-            if ($workerProbeAvailable -and $id -in @('camera-worker', 'camera-worker-untracked')) { Track-Metric "$id.count" $rows.Count }
+            if ($workerProbeAvailable -and $id -in @('camera-worker', 'camera-worker-untracked')) { Add-Metric "$id.count" $rows.Count }
             if (!$rows.Count) { continue }
             foreach ($field in @('workingSetBytes','privateBytes','cpuPercent','handleCount','threadCount')) {
                 $values = @($rows | Where-Object { $null -ne $_[$field] } | ForEach-Object { $_[$field] })
-                if ($values.Count -eq $rows.Count) { Track-Metric "$id.$field" (($values | Measure-Object -Sum).Sum) }
+                if ($values.Count -eq $rows.Count) { Add-Metric "$id.$field" (($values | Measure-Object -Sum).Sum) }
             }
         }
         if ($cameraHealth) {
-            foreach ($key in $cameraHealth.Keys) { Track-Metric "device.$key" $cameraHealth[$key] }
+            foreach ($key in $cameraHealth.Keys) { Add-Metric "device.$key" $cameraHealth[$key] }
         }
         $writer.WriteLine((@{ at=$at; elapsedSeconds=[math]::Round($clock.Elapsed.TotalSeconds, 2);
             available=[bool]$status; workerProbeAvailable=$workerProbeAvailable; device=$cameraHealth;

@@ -1,0 +1,24 @@
+<!-- Only for the analyzers: scripts/Test-WindowsSources.ps1. The programs are built by Build.ps1 with the compiler of Windows. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <LangVersion>5</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <AnalysisLevel>10-recommended</AnalysisLevel>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsAsErrors>CA2000;CA2213;CA5350;CA5351</WarningsAsErrors>
+    <!-- Small programs without namespaces, versions or hot paths. -->
+    <NoWarn>CA1016;CA1050;CA1861</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs;../scripts/dev/ChildHost.cs;../apps/camera/QuietStart.cs" />
+    <Reference Include="System.Windows.Forms;System.Drawing;System.Web.Extensions;System.Security" />
+    <Reference Include="System.IO.Compression;System.IO.Compression.FileSystem" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
