@@ -13,7 +13,7 @@ use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::{Duration, Instant};
 use uuid::Uuid;
@@ -398,14 +398,56 @@ impl Drive {
             })
     }
 
+    pub(super) fn poisoned(&self) -> bool {
+        let Self {
+            active,
+            last,
+            last_confirmed_stop,
+            arrival,
+        } = self;
+        active.is_poisoned()
+            || last.is_poisoned()
+            || last_confirmed_stop.is_poisoned()
+            || arrival.is_poisoned()
+            || stop_path(active)
+                .as_ref()
+                .is_some_and(|lease| lease.intent.is_poisoned())
+    }
+
     pub(super) fn revoke(&self) {
-        if let Some(current) = self.active.lock().unwrap().as_ref() {
+        if let Some(current) = stop_path(&self.active).as_ref() {
             current.cancel.send_replace(true);
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn held_for_test(&self) -> watch::Receiver<bool> {
+        let lease = Lease {
+            id: Uuid::new_v4(),
+            device: Uuid::new_v4(),
+            epoch: 0,
+            started: Instant::now(),
+            reverse_enabled: false,
+            intent: Mutex::new(None),
+            cancel: watch::channel(false).0,
+            outcome: watch::channel(None).0,
+        };
+        let cancelled = lease.cancel.subscribe();
+        *self.active.lock().unwrap() = Some(Arc::new(lease));
+        cancelled
+    }
+
+    #[cfg(test)]
+    pub(super) fn damage_for_test(&self) {
+        let hold = std::panic::AssertUnwindSafe(|| {
+            let _held = self.active.lock().unwrap();
+            panic!("active lease");
+        });
+        assert!(std::panic::catch_unwind(hold).is_err());
+    }
+
     pub(super) async fn drain(&self) {
-        let active = self.active.lock().unwrap().clone();
+        let active = stop_path(&self.active).clone();
         if let Some(active) = active {
             active.cancel.send_replace(true);
             let _ = tokio::time::timeout(Duration::from_secs(6), wait_for_stop(&active)).await;
@@ -526,7 +568,7 @@ pub(super) async fn command(
             Ok(Json(json!({ "accepted": true })))
         }
         Request::Stop { lease } => {
-            let active = app.drive.active.lock().unwrap().clone();
+            let active = stop_path(&app.drive.active).clone();
             if let Some(current) = active.filter(|current| current.id == lease) {
                 current.cancel.send_replace(true);
                 let result = tokio::time::timeout(Duration::from_secs(6), wait_for_stop(&current))
@@ -534,7 +576,7 @@ pub(super) async fn command(
                     .unwrap_or("uncertain");
                 return Ok(Json(json!({ "state": result })));
             }
-            let last = app.drive.last.lock().unwrap();
+            let last = stop_path(&app.drive.last);
             let outcome = last
                 .filter(|(id, _)| *id == lease)
                 .map(|(_, result)| result)
@@ -918,8 +960,18 @@ async fn leave_dock_gated(
     ))
 }
 
+/// A lock on the way to stopping a robot. These values are only replaced whole, so a panic
+/// elsewhere cannot leave one half changed, and a stop must be sent even then. Everything that
+/// permits a movement keeps refusing a damaged lock; see `fault.rs`.
+fn stop_path<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn healthy(app: &Bridge, robot: &Robot, epoch: u64) -> bool {
-    let live = app.live.read().unwrap();
+    // Ends the hold, which sends the stop. A panic here would skip it.
+    let Ok(live) = app.live.read() else {
+        return false;
+    };
     live.epoch == epoch
         && live.snapshot["connection"] == "online"
         && live
@@ -961,7 +1013,7 @@ async fn run(
             _ = tick.tick() => {
                 let instant = Instant::now();
                 if instant.duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
-                let intent = *lease.intent.lock().unwrap();
+                let Ok(intent) = lease.intent.lock().map(|intent| *intent) else { break; };
                 let Some(intent) = intent else {
                     if instant.duration_since(started) >= HEARTBEAT { break; }
                     continue;
@@ -976,7 +1028,7 @@ async fn run(
                 }
                 // Creating a durable record can take time. Re-read the newest intent so a
                 // direction superseded during the disk write is not sent to the robot.
-                let Some(intent) = *lease.intent.lock().unwrap() else { break; };
+                let Ok(Some(intent)) = lease.intent.lock().map(|intent| *intent) else { break; };
                 // Creating a durable record can take time. Recheck before dispatching.
                 if *cancel.borrow() || *shutdown.borrow() || explicit_stop.has_changed().unwrap_or(true) ||
                     Instant::now().duration_since(intent.updated) >= HEARTBEAT ||
@@ -1018,7 +1070,7 @@ async fn run(
         outcome = "uncertain";
     }
     if outcome != "noMovement" {
-        *app.drive.last_confirmed_stop.lock().unwrap() =
+        *stop_path(&app.drive.last_confirmed_stop) =
             (outcome == "stopAcknowledged").then(|| ConfirmedStop {
                 device,
                 epoch,
@@ -1027,8 +1079,8 @@ async fn run(
     }
     // Publish the terminal result only once the command gate is free. A late Stop
     // must not observe a completed lease while a new Arm would still get 409.
-    let mut active = app.drive.active.lock().unwrap();
-    *app.drive.last.lock().unwrap() = Some((lease.id, outcome));
+    let mut active = stop_path(&app.drive.active);
+    *stop_path(&app.drive.last) = Some((lease.id, outcome));
     drop(gate);
     *active = None;
     lease.outcome.send_replace(Some(outcome));

@@ -4,7 +4,7 @@
 
 | שיטה ונתיב | קלט ותוצאה |
 |---|---|
-| `GET /health` בשורש האתר | מזהה שירות, גרסת מנוע, גרסת API, מזהה תהליך Windows ו־`supervised` |
+| `GET /health` בשורש האתר | מזהה שירות, גרסת מנוע, גרסת API, מזהה תהליך Windows, `supervised` ו־`localReady`. כשמצב המנוע נפגע התשובה היא 503 עם `fault`: ‏`lockPoisoned` או `workerFailed`, והמנוע נסגר בצורה מסודרת בקוד יציאה שונה מאפס |
 | `GET /session` | יוצר עוגיית דפדפן ומחזיר `csrf`, `snapshot`, `devices`, `engineVersion`, `apiVersion`, `deviceRouting` ו־`defaultDevice` (`{id,conflict}`: שואב ברירת המחדל לבית או `null`, ו־`conflict` כשמחשב אחר שינה אותו לפני שהבחירה של המחשב הזה התקבלה). קיצור בדף הבית מעביר `homeShortcut` כמזהה השואב ומקבל את המצב מהמנוע שכבר נטען |
 | `POST /login` | `{email,password,region}`, אזור ריק לזיהוי אוטומטי. מחזיר רשימת שואבים |
 | `POST /device` | `{id}` מתוך רשימת השואבים. מעדכן את השואב שהמנוע במחשב הזה בוחר ומחזיר מצב חיבור. `viewOnly:true` פותח את השואב לתצוגה בכרטיסייה בלי לשנות את בחירת המנוע |

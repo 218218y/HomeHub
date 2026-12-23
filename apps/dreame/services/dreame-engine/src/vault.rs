@@ -1,6 +1,6 @@
 use dreame_cloud::{StoredSession, TokenStore};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum VaultIssue {
@@ -49,8 +49,14 @@ impl Vault {
         }
     }
 
+    // The state is only replaced whole, and a logout is committed to disk before it, so a
+    // panic elsewhere cannot leave it half changed. Refusing here would block the logout.
+    fn access(&self) -> MutexGuard<'_, Access> {
+        self.access.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn suspend(&self) {
-        *self.access.lock().unwrap() = Access::Suspended;
+        *self.access() = Access::Suspended;
     }
 
     fn revocation(&self) -> PathBuf {
@@ -58,7 +64,7 @@ impl Vault {
     }
 
     pub fn disable(&self) -> std::io::Result<bool> {
-        let mut access = self.access.lock().unwrap();
+        let mut access = self.access();
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -135,7 +141,7 @@ impl Vault {
     }
 
     pub fn promote(&self) -> Result<(), VaultIssue> {
-        let mut access = self.access.lock().unwrap();
+        let mut access = self.access();
         let Access::Staging(Some(session)) = &*access else {
             return Err(VaultIssue::Invalid);
         };
@@ -167,7 +173,7 @@ impl TokenStore for Vault {
     }
 
     fn save(&self, session: &StoredSession) {
-        match &mut *self.access.lock().unwrap() {
+        match &mut *self.access() {
             Access::Active if cfg!(windows) => {
                 if self.persist(session).is_err() {
                     eprintln!("Could not persist the protected Dreamehome session");
@@ -179,7 +185,7 @@ impl TokenStore for Vault {
     }
 
     fn clear(&self) {
-        let mut access = self.access.lock().unwrap();
+        let mut access = self.access();
         if matches!(*access, Access::Active) {
             let _ = self.remove();
         }
