@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { optional, write } from '../paths.mjs';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
+import { isRevision, replicaScope, sendEdits, type Edit } from './settings-replica.mts';
 
 // The home's default Dreame robot, shared by its computers. The engine writes
 // default-device.json, this computer's latest choice, and never the projection.
@@ -10,69 +11,66 @@ import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
 // local choice until then. Neither file selects a robot or sends it anything.
 type Api = Pick<ControlPlane, 'origin' | 'home' | 'dreameDefaultDevice' | 'changeDreameDefaultDevice'>;
 type Shared = { device: string | null; revision: number };
-type Processed = { editId: string; conflict: boolean };
-type Local = {
-  device: string | null;
-  editId: string;
-  editScope: string | null;
-  baseRevision: number;
-  priorEdit: string | null;
-};
+// One home has one default, so its only row and edit use a fixed key.
+const key = 'home';
 
 const robot = (value: unknown): value is string | null => value === null || isUuid(value);
-const revision = (value: unknown, min: number): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= 0x7fffffff;
 
-function shared(value: unknown): Shared | null {
-  if (value === null) return null;
-  const { device, revision: current } = jsonObject(value);
-  if (!robot(device) || !revision(current, 1)) throw new Error('Invalid Dreame default robot');
-  return { device, revision: current };
+function shared(value: unknown): Shared {
+  const { device, revision } = jsonObject(value);
+  if (!robot(device) || !isRevision(revision, 1)) throw new Error('Invalid Dreame default robot');
+  return { device, revision };
 }
 
-function localChoice(value: unknown): Local | null {
-  if (value === null) return null;
-  const { device, editId, editScope, baseRevision, priorEdit } = jsonObject(value);
-  if (
-    !robot(device) ||
-    !isUuid(editId) ||
-    (editScope !== null && typeof editScope !== 'string') ||
-    !revision(baseRevision, 0) ||
-    (priorEdit !== null && !isUuid(priorEdit))
-  )
-    throw new Error('Invalid local Dreame default robot');
-  return { device, editId, editScope, baseRevision, priorEdit };
+/** The engine ignores a choice it cannot read, so it is not published either. */
+async function localChoice(directory: string): Promise<Edit | null> {
+  try {
+    const { device, editId, editScope, baseRevision, priorEdit } = jsonObject(
+      await optional(join(directory, 'default-device.json'), null),
+    );
+    const readable =
+      robot(device) &&
+      isUuid(editId) &&
+      (editScope === null || typeof editScope === 'string') &&
+      isRevision(baseRevision) &&
+      (priorEdit === null || isUuid(priorEdit));
+    return readable ? { value: device, editId, editScope, baseRevision, priorEdit } : null;
+  } catch {
+    return null;
+  }
 }
 
-function receipt(value: unknown): Processed | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { editId, conflict } = value as Record<string, unknown>;
-  return isUuid(editId) && typeof conflict === 'boolean' ? { editId, conflict } : null;
+/** The projection is rewritten when it cannot be read. */
+async function readProjection(file: string) {
+  try {
+    return jsonObject(await optional(file, {}));
+  } catch {
+    return {};
+  }
 }
 
 export async function syncDreameDefaultDevice(directory: string, api: Api) {
   const file = join(directory, 'default-device-cloud.json');
-  const scope = JSON.stringify([api.origin, api.home]);
-  const stored: unknown = await optional(file, null).catch(() => null);
-  const previous =
-    stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
-  const acknowledged = previous.scope === scope ? receipt(previous.processed) : null;
-  let value = shared(await api.dreameDefaultDevice());
-  // The engine ignores a choice it cannot read, so it is not published either.
-  const local = await optional(join(directory, 'default-device.json'), null)
-    .then(localChoice, () => null)
-    .catch(() => null);
-  let processed: Processed | null = null;
-  if (local && acknowledged?.editId === local.editId) {
-    processed = acknowledged;
-  } else if (local && (local.editScope === null || local.editScope === scope)) {
-    const result = jsonObject(
-      await api.changeDreameDefaultDevice(local.device, local.baseRevision, local.editId, local.priorEdit),
-    );
-    if (typeof result.conflict !== 'boolean') throw new Error('Invalid Dreame default robot result');
-    value = shared(result.row);
-    processed = { editId: local.editId, conflict: result.conflict };
-  }
-  const next = { format: 1, scope, value, processed };
+  const scope = replicaScope(api);
+  const previous = await readProjection(file);
+  const row = await api.dreameDefaultDevice();
+  const items: Record<string, Shared> = row === null ? {} : { [key]: shared(row) };
+  const edit = await localChoice(directory);
+  const { processed, complete } = await sendEdits(
+    {
+      name: 'Dreame default robot',
+      value: input => input as string | null,
+      row: shared,
+      change: (_key, device, ...change) => api.changeDreameDefaultDevice(device, ...change),
+    },
+    edit ? [[key, edit]] : [],
+    {
+      items,
+      receipts: { [key]: previous.scope === scope ? previous.processed : null },
+      accepts: editScope => editScope === null || editScope === scope,
+    },
+  );
+  const next = { format: 1, scope, value: items[key] ?? null, processed: processed[key] ?? null };
   if (!isDeepStrictEqual(previous, next)) await write(file, next);
+  return complete;
 }

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { optional, write } from '../paths.mjs';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
+import { isRevision, previousReceipts, replicaScope, sendEdits, WriteBudget, type Edit } from './settings-replica.mts';
 
 type Api = Pick<
   ControlPlane,
@@ -18,7 +19,6 @@ type Schedule = {
   settings?: Settings;
 };
 type Row = { value: Schedule | null; revision: number; last: { at: number; outcome: string } | null };
-type Receipt = { editId: string; conflict: boolean };
 const models = new Set(['zhimi.airp.mb5', 'zhimi.airp.mb5a']);
 const number = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
@@ -67,7 +67,7 @@ function schedule(input: unknown): Schedule | null {
 }
 function row(input: unknown): Row {
   const entry = jsonObject(input);
-  if (!number(entry.revision, 1, 0x7fffffff)) throw new Error('Invalid AirCare schedule revision');
+  if (!isRevision(entry.revision, 1)) throw new Error('Invalid AirCare schedule revision');
   const last = entry.last == null ? null : jsonObject(entry.last);
   if (
     last &&
@@ -181,12 +181,11 @@ export async function aircareScheduleMinute(directory: string, now = Date.now())
 
 export async function syncAircareSchedules(directory: string, api: Api, local: Local) {
   const file = join(directory, 'aircare-schedule-cloud.json');
-  const scope = JSON.stringify([api.origin, api.home]);
+  const scope = replicaScope(api);
   const richScope = scope + '|aircare-settings-v2';
-  const old = jsonObject(await optional(file, {}));
-  const processed: Record<string, Receipt> = {};
-  const acknowledged = old.scope === scope ? jsonObject(old.processed) : {};
+  const previous = jsonObject(await optional(file, {}));
   const receivedAt = performance.now();
+  const budget = new WriteBudget(6000);
   const snapshot = jsonObject(await api.aircareSchedules());
   if (typeof snapshot.serverNow !== 'number' || !Number.isFinite(snapshot.serverNow))
     throw new Error('AirCare clock unavailable');
@@ -205,43 +204,29 @@ export async function syncAircareSchedules(directory: string, api: Api, local: L
     );
   const localView = extended ? jsonObject(await local.devices()) : undefined;
   const compatible = !extended || localView?.scheduleProtocol === 2;
-  let writes = 0;
-  let complete = true;
+  const changes: [string, Edit][] = [];
   for (const [id, input] of Object.entries(edits)) {
     const edit = jsonObject(input);
-    if (
-      !isUuid(id) ||
-      !isUuid(edit.editId) ||
-      !number(edit.baseRevision, 0, 0x7fffffff) ||
-      (edit.priorEdit !== null && !isUuid(edit.priorEdit))
-    )
-      throw new Error('Invalid AirCare schedule edit');
-    if (
-      !compatible &&
-      (edit.editScope === richScope || items[id]?.value?.settings || (edit.value && jsonObject(edit.value).settings))
-    )
-      continue;
-    const receipt = acknowledged[id] as Receipt | undefined;
-    if (receipt?.editId === edit.editId && typeof receipt.conflict === 'boolean') {
-      processed[id] = receipt;
-      continue;
-    }
-    if (![scope, richScope].includes(String(edit.editScope))) continue;
-    if (writes >= 8 || performance.now() - receivedAt >= 6000) {
-      complete = false;
-      continue;
-    }
-    writes++;
-    const result = jsonObject(
-      await api.changeAircareSchedule(id, schedule(edit.value), edit.baseRevision, edit.editId, edit.priorEdit),
-    );
-    if (typeof result.conflict !== 'boolean') throw new Error('Invalid AirCare schedule result');
-    if (result.row !== null) {
-      const replacement = row(result.row);
-      items[id] = { ...replacement, last: items[id]?.last ?? null };
-    }
-    processed[id] = { editId: edit.editId, conflict: result.conflict };
+    if (!isUuid(id)) throw new Error('Invalid AirCare schedule edit');
+    const needsSettings =
+      edit.editScope === richScope || items[id]?.value?.settings || (edit.value && jsonObject(edit.value).settings);
+    if (compatible || !needsSettings) changes.push([id, edit]);
   }
+  const { processed, complete } = await sendEdits(
+    {
+      name: 'AirCare schedule',
+      value: schedule,
+      row: (input, id) => ({ ...row(input), last: items[id]?.last ?? null }),
+      change: (...change) => api.changeAircareSchedule(...change),
+    },
+    changes,
+    {
+      items,
+      receipts: previousReceipts(previous, scope),
+      accepts: editScope => editScope === scope || editScope === richScope,
+      budget,
+    },
+  );
   const projected = compatible
     ? items
     : Object.fromEntries(Object.entries(items).filter(([, item]) => !item.value?.settings));
