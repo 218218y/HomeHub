@@ -1394,12 +1394,14 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const candidate = await variant('platform', async folder => {
         const path = join(folder, 'supervisor.mts');
         const script = await fs.readFile(path, 'utf8');
+        assert.equal(script.split('await init();').length, 2, 'the supervisor has one place to hold the trial');
+        // The held trial uses nothing that the supervisor imports. A trial that crashes tests another path.
+        const hold =
+          `(await import('node:fs')).writeFileSync(${JSON.stringify(trace)}, String(process.pid));\n` +
+          'await new Promise(resolve => setTimeout(resolve, 20000));\n';
         await fs.writeFile(
           path,
-          script.replace(
-            'await init();',
-            "await fs.writeFile(join(data, 'trial-seen'), String(process.pid)); await delay(20000);\nawait init();",
-          ),
+          script.replace('await init();', () => hold + 'await init();'),
         );
       });
       const update = await platformUpdate(candidate);
