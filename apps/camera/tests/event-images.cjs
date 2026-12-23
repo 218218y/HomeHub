@@ -31,7 +31,8 @@ async function exerciseEventImages(browser) {
       return name ? route.fulfill({ contentType: 'text/javascript', body: publicFile(name) }) : route.abort();
     });
     await page.goto(origin);
-    await page.addStyleTag({ content: readFileSync(join(__dirname, '../../../shared/ui/base.css'), 'utf8') });
+    for (const name of ['presentation.css', 'base.css'])
+      await page.addStyleTag({ content: readFileSync(join(__dirname, '../../../shared/ui', name), 'utf8') });
     await page.addStyleTag({ content: publicFile('style.css') });
     await page.evaluate(async () => {
       const { archiveEventImages } = await import('/assets/archive-event-images.js');

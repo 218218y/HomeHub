@@ -15,7 +15,7 @@ async function exerciseVideoZoom(browser) {
   try {
     const read = path => readFileSync(join(__dirname, path), 'utf8');
     await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-      <style>${read('../../../shared/ui/base.css')}</style><style>${read('../public/style.css')}
+      <style>${read('../../../shared/ui/presentation.css')}</style><style>${read('../../../shared/ui/base.css')}</style><style>${read('../public/style.css')}
       body { margin: 0; min-height: 1800px; } #live { width: 100%; height: 280px; } #archive { width: 100%; height: 100%; }
       </style></head><body><div class="camera-card"><div id="live" class="tile-screen"><div id="picture" class="video-layer"></div>
       <div id="archive" class="archive-screen"><video id="recording"></video></div></div></div>
@@ -165,7 +165,7 @@ async function exerciseStableZoom(browser) {
   try {
     const read = path => readFileSync(join(__dirname, path), 'utf8');
     await page.setContent(`<!doctype html><html dir="rtl"><head>
-      <style>${read('../../../shared/ui/base.css')}</style><style>${read('../public/style.css')}
+      <style>${read('../../../shared/ui/presentation.css')}</style><style>${read('../../../shared/ui/base.css')}</style><style>${read('../public/style.css')}
       body { margin: 0; } .test-surface { width: 800px; height: 450px; border: 0; }
       </style></head><body><div id="live" class="tile-screen test-surface"><div id="picture" class="video-layer"></div></div>
       <div id="archive" class="archive-screen test-surface"><video id="recording"></video></div>
@@ -349,6 +349,8 @@ async function exercisePlayingZoom(browser) {
   assert.doesNotMatch(archiveMarkup, /style=\{\{ display: "contents" \}\}/);
   const hash = source => `'sha256-${createHash('sha256').update(source).digest('base64')}'`;
   const css =
+    read('../../../shared/ui/presentation.css') +
+    '\n' +
     read('../../../shared/ui/base.css') +
     '\n' +
     read('../public/style.css') +

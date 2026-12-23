@@ -6,12 +6,12 @@ body.homehub-cloud-page { margin: 0; }
 #homehub-shell {
   color-scheme: light;
   font: 16px system-ui;
-  --bg: #f5f3ee;
+  --page: #f5f3ee;
   --surface: #fffdf9;
-  --border: #d6d0c6;
+  --edge: #d6d0c6;
   --accent: #895021;
-  --accent-ink: #fffaf3;
-  background: var(--bg);
+  --accent-text: #fffaf3;
+  background: var(--page);
   color: CanvasText;
   min-height: 100dvh;
   display: flex;
@@ -24,14 +24,14 @@ body.homehub-cloud-page { margin: 0; }
   justify-content: space-between;
   gap: 1rem;
   padding: .65rem clamp(.8rem, 3vw, 2rem);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--edge);
   background: var(--surface);
   flex-wrap: wrap;
 }
 #connection-header > h1 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.35rem; }
 #connection-header > .actions { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
 #connect, #direct, #try-other, #starting-cancel { font: inherit; color: inherit; }
-#connect { border: 1px solid transparent; background: var(--accent); color: var(--accent-ink); min-height: 44px; padding: .55rem .9rem; border-radius: .65rem; cursor: pointer; font-weight: 650; }
+#connect { border: 1px solid transparent; background: var(--accent); color: var(--accent-text); min-height: 44px; padding: .55rem .9rem; border-radius: .65rem; cursor: pointer; font-weight: 650; }
 #direct { text-underline-offset: 3px; }
 #connect:disabled { opacity: .6; cursor: default; }
 #homehub-shell > #homehub-content { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -45,19 +45,19 @@ body.homehub-cloud-page { margin: 0; }
   justify-content: center;
   gap: 1rem;
   padding: 1.5rem;
-  background: var(--bg);
+  background: var(--page);
   text-align: center;
 }
 #starting > #starting-text { margin: 0; font-size: 1.15rem; font-weight: 600; }
 #starting > .starting-progress {
   width: 2rem;
   height: 2rem;
-  border: 3px solid var(--border);
+  border: 3px solid var(--edge);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: homehub-spin 1s linear infinite;
 }
-#starting > #starting-cancel { min-height: 44px; padding: .45rem 1rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); cursor: pointer; }
+#starting > #starting-cancel { min-height: 44px; padding: .45rem 1rem; border: 1px solid var(--edge); border-radius: .65rem; background: var(--surface); cursor: pointer; }
 @keyframes homehub-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { #starting > .starting-progress { animation-duration: 3s; } }
 /* Until site.js decides, the welcome is not shown. If the script never runs, a timed animation
@@ -83,7 +83,7 @@ body.homehub-cloud-page { margin: 0; }
   width: min(42rem, calc(100% - 2rem));
   margin: clamp(1.5rem, 6vw, 4rem) auto;
   padding: clamp(1rem, 5vw, 2rem);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: 1rem;
   background: var(--surface);
   line-height: 1.65;
@@ -105,7 +105,7 @@ body.homehub-cloud-page { margin: 0; }
   border: 0;
   width: 100%;
   height: 100dvh;
-  background: var(--bg);
+  background: var(--page);
 }
 /* The connection path indicator. It follows the gateway frame in the document, so it is
    painted above it without a z-index, and keeps to a small corner of the viewport. */
@@ -119,7 +119,7 @@ body.homehub-cloud-page { margin: 0; }
   min-width: 44px;
   min-height: 44px;
   padding: .4rem .75rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: 999px;
   background: var(--surface);
   color: CanvasText;
@@ -139,7 +139,7 @@ body.homehub-cloud-page { margin: 0; }
   max-width: calc(100vw - 1.5rem);
   margin: 0;
   padding: .45rem .8rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: .6rem;
   background: var(--surface);
   color: CanvasText;
@@ -157,14 +157,14 @@ body.homehub-cloud-page { margin: 0; }
   max-height: calc(100dvh - 5rem);
   overflow-y: auto;
   padding: .35rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: .75rem;
   background: var(--surface);
   color: CanvasText;
   font: 15px system-ui;
   box-shadow: 0 6px 24px rgb(0 0 0 / .25);
 }
-#path-menu > div { display: flex; flex-direction: column; margin-top: .3rem; padding-top: .3rem; border-top: 1px solid var(--border); }
+#path-menu > div { display: flex; flex-direction: column; margin-top: .3rem; padding-top: .3rem; border-top: 1px solid var(--edge); }
 #path-menu button, #path-menu a { display: block; min-height: 40px; padding: .5rem .7rem; border: 0; border-radius: .5rem; background: none; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
 #path-menu button:hover, #path-menu a:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 #path-menu [aria-checked="true"]::after { content: " \2713"; }
@@ -185,6 +185,6 @@ body.homehub-cloud-page { margin: 0; }
   font: 15px system-ui;
 }
 #lost-banner > #lost-text { flex: 1 1 12rem; }
-#lost-banner > button { min-height: 40px; padding: .4rem .8rem; border: 1px solid var(--border); border-radius: .5rem; background: none; color: inherit; font: inherit; cursor: pointer; }
+#lost-banner > button { min-height: 40px; padding: .4rem .8rem; border: 1px solid var(--edge); border-radius: .5rem; background: none; color: inherit; font: inherit; cursor: pointer; }
 #connection-header[hidden], #welcome[hidden], #gateway[hidden], #direct[hidden], #diagnostics[hidden], #local-home[hidden], #try-other[hidden], #path-badge[hidden], #path-note[hidden], #path-menu[hidden], #via-note[hidden], #lost-banner[hidden], #lost-switch[hidden], #menu-switch[hidden], #via-remote-first[hidden], #via-local-first[hidden], #via-local[hidden], #via-remote[hidden] { display: none !important; }
 #connect:focus-visible, #direct:focus-visible, #try-other:focus-visible, #starting-cancel:focus-visible, #local-home-link:focus-visible, #path-badge:focus-visible, #path-menu :focus-visible, #lost-banner > button:focus-visible { outline: 2px solid #b78753; outline-offset: 3px; }
