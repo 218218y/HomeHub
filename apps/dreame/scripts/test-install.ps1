@@ -1,3 +1,6 @@
+# The shortcut check runs functions of install.ps1 with replaced scheduler commands. They read its variables.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'A simulated scheduler failure')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '', Justification = 'Read by functions of install.ps1')]
 param(
     [Parameter(Mandatory)][string] $Package,
     [Parameter(Mandatory)][string] $Previous,
@@ -8,14 +11,14 @@ $Package = (Resolve-Path -LiteralPath $Package).Path
 $Previous = (Resolve-Path -LiteralPath $Previous).Path
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $sandbox = Join-Path $temp ('dreame-install-test-' + [guid]::NewGuid().ToString('N'))
-$profile = Join-Path $sandbox 'profile'
-$installed = Join-Path $profile 'Programs\DreameWebControl\DreameBridge.exe'
+$profileRoot = Join-Path $sandbox 'profile'
+$installed = Join-Path $profileRoot 'Programs\DreameWebControl\DreameBridge.exe'
 $savedEnv = @{}
 foreach ($key in 'LOCALAPPDATA', 'DREAME_DATA_DIR', 'DREAME_PORT', 'DREAME_WEB_DIR') {
     $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key)
 }
-$env:LOCALAPPDATA = $profile
-$env:DREAME_DATA_DIR = Join-Path $profile 'DreameWebControl'
+$env:LOCALAPPDATA = $profileRoot
+$env:DREAME_DATA_DIR = Join-Path $profileRoot 'DreameWebControl'
 
 function Get-TestPort {
     $socket = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback), 0
@@ -30,19 +33,20 @@ function Get-TestHealth {
 }
 
 function Wait-Supervised([int] $DifferentFrom, [int] $Seconds) {
+    $lastFailure = ''
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt $Seconds) {
         try {
             $state = Get-TestHealth
             if ($state.supervised -and $state.processId -ne $DifferentFrom) { return $state }
-        } catch { }
+        } catch { $lastFailure = $_.Exception.Message }
         Start-Sleep -Milliseconds 500
     }
-    throw 'The isolated bridge did not report active supervision in time.'
+    throw "The isolated bridge did not report active supervision in time. $lastFailure"
 }
 
 $env:DREAME_PORT = Get-TestPort
-New-Item -ItemType Directory -Path $profile -Force | Out-Null
+New-Item -ItemType Directory -Path $profileRoot -Force | Out-Null
 $supervisor = $null
 $second = $null
 $probeTask = $null

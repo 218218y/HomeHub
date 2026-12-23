@@ -33,9 +33,9 @@ function Restore-LightingSandbox {
     $python = (Get-Command python.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $pythonVersion = & $python -I -c 'import platform; print(platform.python_version())'
     if ($LASTEXITCODE) { throw 'Cannot read the Python version.' }
-    $profile = & $node @nodeFlags $main python-home $pythonVersion $python
+    $pythonHome = & $node @nodeFlags $main python-home $pythonVersion $python
     if ($LASTEXITCODE) { throw 'Cannot locate the Lighting Sandbox environment.' }
-    $folder = ($profile | ConvertFrom-Json).directory
+    $folder = ($pythonHome | ConvertFrom-Json).directory
     $environment = Join-Path $folder 'venv'
     $interpreter = Join-Path $environment 'Scripts/python.exe'
     $stamp = Join-Path $folder 'ready'

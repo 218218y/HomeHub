@@ -3,7 +3,6 @@ param(
     [switch]$NoBrowser,
     [switch]$Watch,
     [switch]$Managed,
-    [switch]$CamerasOnly,
     [string]$Go2RtcDirectory = 'C:\go2rtc_win64'
 )
 

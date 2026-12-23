@@ -93,6 +93,7 @@ const qualityReports = new Map(
     ['windows-browser (camera-archive)', 'windows-browser-camera-archive'],
     ['javascript-lint', 'javascript-lint'],
     ['python-lint', 'python-lint'],
+    ['windows-lint', 'windows-lint'],
     ['source-dev', 'source-dev'],
     ['dreame', 'dreame'],
     ['dreame-rust', 'dreame-rust'],

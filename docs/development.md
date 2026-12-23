@@ -46,6 +46,10 @@
 
 קוד ה־Python נבדק באותה צורה באמצעות Ruff (`python-lint`). התקינו פעם אחת עם `python -m pip install -r .github/python-lint.txt`, והריצו מהשורש `ruff format .`, ‏`ruff check .` ו־`python scripts/check-python-types.py` (mypy על כל חבילה בנפרד, כולל גוף של פונקציות ללא הצהרת טיפוסים). בדיקת הטיפוסים צריכה גם את הספריות של היישומים: `python -m pip install -r apps/<app>/requirements.txt`. הכללים נמצאים ב־`pyproject.toml` הראשי. התחביר נשמר תואם ל־Python 3.12, כי סקריפטי הבנייה רצים גם על שרתי Linux של GitHub.
 
+קוד ה־PowerShell וה־C# נבדק באמצעות `scripts/Test-WindowsSources.ps1` ‏(`windows-lint`): ‏PSScriptAnalyzer לפי `.github/PSScriptAnalyzerSettings.psd1`, ומנתחי ‎.NET לפי `windows/Analyzers.csproj`. הקובץ הזה משמש לבדיקה בלבד; התוכניות עצמן נבנות ב־`windows/Build.ps1`.
+
+במנוע Dreame‏ (Rust) אסורים `unwrap`,‏ `expect` ו־`panic` מחוץ לבדיקות, כי קריסה עוצרת את המנוע כולו. נעילה נלקחת עם `.intact()` (ההסבר ב־`fault.rs`), וחריגה שנבדקה מסומנת ב־`#[expect(…, reason = "…")]`.
+
 1. מפעילים פעם אחת את DEV ומשאירים את חלון הטרמינל פתוח.
 2. עורכים את קובצי המקור הרגילים בתוך apps, hub או shared/ui — אין תיקיית העתק של קוד הייצור.
 3. שומרים. Vite מעדכן CSS ומודולי ממשק, ובמקום שלא קיים גבול HMR הוא מבצע טעינת דף אוטומטית. React Fast Refresh מעדכן רכיבי TSX ששומרים על מבנה תואם. שינויים בתבניות SSR ובסקריפטים עצמאיים של Camera עשויים לבצע טעינה מחדש. שינוי מרשם האפליקציות או הגדרות הפורטים מסיים את ההפעלה ומציג הודעה להפעיל שוב.

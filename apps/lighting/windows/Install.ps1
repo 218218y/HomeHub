@@ -40,6 +40,7 @@ function Start-LightingService([string]$Executable) {
     }
 
     Start-Service $service
+    $lastFailure = ''
     for ($attempt = 0; $attempt -lt 25; $attempt++) {
         try {
             $serviceProcess = Get-CimInstance Win32_Service -Filter "Name='HomeLighting'"
@@ -47,10 +48,10 @@ function Start-LightingService([string]$Executable) {
             if ($listeners.Count -ne 1 -or $listeners[0] -ne $serviceProcess.ProcessId) { throw 'The service does not own its port.' }
             $health = Invoke-RestMethod -Uri 'http://127.0.0.1:38734/health' -TimeoutSec 1
             if ($health.service -eq 'lighting-diagnostics' -and (!$version -or ($health.running -and $health.version -eq $version))) { return }
-        } catch {}
+        } catch { $lastFailure = $_.Exception.Message }
         Start-Sleep -Milliseconds 350
     }
-    throw 'The lighting service did not respond.'
+    throw "The lighting service did not respond. $lastFailure"
 }
 
 if ($Uninstall) {

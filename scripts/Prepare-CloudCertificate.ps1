@@ -47,7 +47,7 @@ try {
         if ($allowUser) { $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')) }
         Set-Acl -LiteralPath $path -AclObject $acl
     }
-    function Ensure-PrivateDirectory($path, [bool]$allowUser) {
+    function Confirm-PrivateDirectory($path, [bool]$allowUser) {
         if (!(Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null; Set-PrivateDirectory $path $allowUser }
         Assert-Directory $path
         # Refuse reuse under a different identity or with unexpected access rules.
@@ -71,16 +71,16 @@ try {
     Write-Host "PEM export directory: $certDir"
     Write-Host 'This prepares win-acme and opens its interactive certificate wizard. No root CA or firewall changes.'
     if ((Read-Host 'Type PREPARE to continue') -cne 'PREPARE') { throw 'Cancelled.' }
-    Ensure-PrivateDirectory $root $true
+    Confirm-PrivateDirectory $root $true
     $lock = [IO.File]::Open((Join-Path $root 'prepare.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-    Ensure-PrivateDirectory $state $false
-    Ensure-PrivateDirectory $certRoot $true
-    Ensure-PrivateDirectory $certDir $true
+    Confirm-PrivateDirectory $state $false
+    Confirm-PrivateDirectory $certRoot $true
+    Confirm-PrivateDirectory $certDir $true
     if (!(Test-Path -LiteralPath $client)) {
         $stage = Join-Path $root ('install-' + [guid]::NewGuid().ToString('N'))
-        Ensure-PrivateDirectory $stage $false
+        Confirm-PrivateDirectory $stage $false
         $payload = Join-Path $stage 'payload'
-        Ensure-PrivateDirectory $payload $false
+        Confirm-PrivateDirectory $payload $false
         foreach ($asset in $assets) {
             $zip = Join-Path $stage $asset.Name
             $url = 'https://github.com/win-acme/win-acme/releases/download/v2.4.1/' + $asset.Name
@@ -100,7 +100,7 @@ try {
         [IO.File]::WriteAllText((Join-Path $payload 'settings.json'), ($settings | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
         Move-Item -LiteralPath $payload -Destination $client
     }
-    Ensure-PrivateDirectory $client $false
+    Confirm-PrivateDirectory $client $false
     $saved = Get-Content -LiteralPath (Join-Path $client 'settings.json') -Raw | ConvertFrom-Json
     if ($saved.Client.ClientName -cne 'HomeHub-ACME' -or $saved.Client.ConfigurationPath -cne $state -or $saved.Acme.DefaultBaseUri -cne $endpoint -or (Split-Path -Parent ([string]$saved.Store.PemFiles.DefaultPath)) -cne $certRoot) { throw 'Unexpected win-acme settings. Inspect existing dedicated configuration before continuing.' }
     $wacs = Join-Path $client 'wacs.exe'

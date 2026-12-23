@@ -22,7 +22,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 New-Item -ItemType Directory -Path (Split-Path -Parent $launcher) -Force | Out-Null
 if (!(Test-Path -LiteralPath $launcher -PathType Leaf) -or
     (Get-Item -LiteralPath $source).LastWriteTimeUtc -gt (Get-Item -LiteralPath $launcher).LastWriteTimeUtc) {
-    & $compiler /nologo /optimize+ /target:winexe "/out:$launcher" $source
+    & $compiler /nologo /warnaserror /optimize+ /target:winexe "/out:$launcher" $source
     if ($LASTEXITCODE) { throw 'Could not build the Home Hub launcher.' }
 }
 $arguments = '"{0}" -Managed -NoBrowser -Go2RtcDirectory "{1}"' -f $script, $Go2RtcDirectory
