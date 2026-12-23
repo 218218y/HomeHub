@@ -254,6 +254,7 @@ export function MapView(props: Props) {
     const flush = () => flushView(viewPath);
     window.addEventListener('pagehide', flush);
     return () => { controller.abort(); window.removeEventListener('pagehide', flush); flush(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- The saved view is read once for a map; later edits are sent by updateView.
   }, [mapKey, viewPath]);
   useEffect(() => {
     setDraft(undefined);
@@ -378,6 +379,7 @@ export function MapView(props: Props) {
     };
     svg.addEventListener('wheel', handleWheel, { passive: false });
     return () => svg.removeEventListener('wheel', handleWheel);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- zoom and zoomAt are derived from these on every render.
   }, [map, view, size, viewPending]);
 
   function rotate(amount: number) {

@@ -112,6 +112,7 @@ function Schedules({device, control}:{device:Device; control:boolean}) {
   const [epoch,setEpoch]=useState(0);
   const [draft,setDraft]=useState<{row?:ScheduleRow; value:ScheduleValue}>();
   const operation=useOperation();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
   const load=useCallback((signal:AbortSignal)=>api('/schedules',scheduleState,'GET',undefined,signal),[epoch]);
   const status=usePolling(load,3500);
   const state=status.value;
@@ -226,7 +227,8 @@ export function App() {
   const [confirm, setConfirm] = useState(false);
   const operation = useOperation();
   const [feedback, setFeedback] = useState<{ tone: NoticeTone; source?: string }>({ tone: 'warning' });
-  const dismissNotice = useCallback(() => operation.setNotice(''), [operation.setNotice]);
+  const { setNotice: setOperationNotice } = operation;
+  const dismissNotice = useCallback(() => setOperationNotice(''), [setOperationNotice]);
   // Keep the originating device attached to the message even if the user switches cards.
   function perform<T>(source: string | undefined, task: () => Promise<T>, describe: (value: T) => Feedback) {
     if (operation.busy) return;
@@ -247,6 +249,7 @@ export function App() {
     const path = '/devices' + (visible ? '?viewing=' + encodeURIComponent(selection ?? 'first') : '');
     const { devices } = await api(path, overview, 'GET', undefined, signal);
     return { devices, selection };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
   }, [epoch, selection, visible]);
   const stream = usePolling(load, 2500);
   const devices = stream.value?.devices ?? [];
@@ -257,7 +260,7 @@ export function App() {
     if (!shortcut && stream.freshness === 'current' && stream.value.selection === selection && (id ?? null) !== selection) {
       select(id ?? null);
     }
-  }, [id, select, selection, stream]);
+  }, [id, select, selection, shortcut, stream]);
   useEffect(() => { setSettings(false); setConfirm(false); }, [id]);
   const controllable = (field: string) => mountedControl && stream.freshness === 'current' && device?.availability === 'online' && device.controls.includes(field);
   const values = device?.values ?? {};

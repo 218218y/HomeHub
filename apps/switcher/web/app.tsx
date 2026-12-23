@@ -116,11 +116,13 @@ function Diagnostics() {
   </> : <p role="status">{error || 'טוען אבחון…'}</p>;
 }
 
+const noDevices: never[] = [];
+
 export function App() {
   const shortcut = shortcutMode();
   const feed = useDeviceFeed(connect, snapshot, 16000);
   const connected = feed.freshness === 'current';
-  const devices = feed.value?.devices ?? [];
+  const devices = feed.value?.devices ?? noDevices;
   const alerts = feed.value?.alerts ?? [];
   const operation = useOperation();
   const [filter, setFilter] = useState<Filter>(() => {
@@ -139,7 +141,7 @@ export function App() {
   function openPanel(next?: Panel) {
     setPanel(next);
   }
-  useEffect(() => { if (!shortcut) try { localStorage.setItem('switcher-filter', filter); } catch {} }, [filter, shortcut]);
+  useEffect(() => { if (!shortcut) try { localStorage.setItem('switcher-filter', filter); } catch { /* The choice still applies in this page. */ } }, [filter, shortcut]);
   useEffect(() => {
     const missing = devices.some(device => device.online && !device.busy && ((device.auto_shutdown && device.auto_seconds === null) ||
       (device.schedules && (!device.schedule_summary || device.schedule_summary.stale))));

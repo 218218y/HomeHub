@@ -157,6 +157,7 @@ export function XiaomiWizard({ close, manual, imported }: { close: () => void; m
   const observed = useRef<string | null>(null);
   const reload = (next?: Attempt | null) => { setLatest(next); revise(value => value + 1); };
   const operation = useOperation();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
   const load = useCallback((signal: AbortSignal) => api('', current, 'GET', undefined, signal), [revision]);
   const poll = usePolling(load, 1000);
   const flow = poll.freshness === 'current' ? poll.value?.attempt : latest;

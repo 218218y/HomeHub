@@ -34,7 +34,7 @@ test('a failed eviction stays charged until a later removal succeeds', async t =
   async function capture(key) {
     const clip = await files.begin(key);
     assert.ok(clip);
-    clip.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
+    void clip.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
     return clip.commit(metadata);
   }
 
@@ -94,8 +94,8 @@ test('spools downloads above 16 MiB, retains earlier clips, and removes cancelle
   const capture = await files.begin('first');
   assert.ok(capture, 'The download test needs free temporary space');
   const part = Buffer.alloc(MiB, 0x56);
-  capture.append(init);
-  capture.append(header('mdat', 8 + 18 * MiB));
+  void capture.append(init);
+  void capture.append(header('mdat', 8 + 18 * MiB));
   const producer = new AbortController();
   for (let i = 0; i < 18; i++) {
     const pending = capture.append(part, producer.signal);
@@ -104,14 +104,14 @@ test('spools downloads above 16 MiB, retains earlier clips, and removes cancelle
   }
   assert.equal(await capture.commit(metadata), true);
   const second = await files.begin('second');
-  second.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
+  void second.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
   assert.equal(await second.commit(metadata), true);
   const cancelled = await files.begin('cancelled');
-  cancelled.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(1)]));
+  void cancelled.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(1)]));
   assert.equal(await cancelled.commit(metadata), false);
   assert.equal(files.get('cancelled'), undefined);
   const partial = await files.begin('partial');
-  partial.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
+  void partial.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
   assert.equal(await partial.commit(metadata, () => false), false);
   assert.equal(files.get('partial'), undefined);
   assert.equal((await readdir(dir)).length, 2);
@@ -121,7 +121,7 @@ test('spools downloads above 16 MiB, retains earlier clips, and removes cancelle
   for await (const chunk of files.read(first, first.bytes - 16, first.bytes - 1)) bytes.push(chunk);
   assert.deepEqual(Buffer.concat(bytes), part.subarray(0, 16));
   const pending = await files.begin('shutdown');
-  pending.append(init);
+  void pending.append(init);
   await files.close();
   assert.deepEqual(await readdir(dir), []);
   assert.equal(await files.begin('after-shutdown'), null);

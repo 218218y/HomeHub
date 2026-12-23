@@ -29,7 +29,7 @@ export async function setupOwnerMfa(args: string[], input: unknown) {
     if (verified) activeToken = verified;
     return { state: verified ? 'verified' : 'canceled', factorId };
   } catch (error) {
-    if (error instanceof AuthRejected) throw new Error('Owner sign-in or authenticator operation was rejected.');
+    if (error instanceof AuthRejected) throw new Error('Owner sign-in or authenticator operation was rejected.', { cause: error });
     throw error;
   } finally {
     if (activeToken) await auth.signOut(activeToken).catch(() => {});
@@ -165,7 +165,7 @@ export async function manageOwner(args: string[], input: unknown) {
     await api.approve({ nodeId: target, publicKey: proof, code });
     return { nodeId: target, approved: true };
   } catch (error) {
-    if (error instanceof AuthRejected) throw new Error('Owner sign-in or MFA was rejected.');
+    if (error instanceof AuthRejected) throw new Error('Owner sign-in or MFA was rejected.', { cause: error });
     throw error;
   } finally {
     syncKey?.fill(0);

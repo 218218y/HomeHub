@@ -122,7 +122,7 @@ function addTile(camera) {
     },
     onNavigate(at, { person } = {}) {
       if (!multi()) return false;
-      seekAll(at, { person, source: tile });
+      void seekAll(at, { person, source: tile });
       return true;
     },
     onRequest(at) {
@@ -356,7 +356,7 @@ element('#review-time-form').addEventListener('submit', event => {
   const requested = requestedInstant();
   if (!validInstant(requested)) { message.textContent = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.'; return; }
   message.textContent = '';
-  seekAll(requested);
+  void seekAll(requested);
 });
 for (const input of [date, time]) input.addEventListener('input', () => {
   editedTime = true;
@@ -385,7 +385,7 @@ window.addEventListener('pageshow', event => {
   if (!inventoryReady) { void load(); return; }
   if (!tiles.size) return;
   for (const tile of tiles.values()) tile.archive.presentation.open();
-  if (validInstant(restore?.at)) seekAll(restore.at, { paused: restore.paused });
+  if (validInstant(restore?.at)) void seekAll(restore.at, { paused: restore.paused });
   else if (!multi()) void tiles.values().next().value.archive.load();
 });
 
@@ -415,7 +415,7 @@ async function load() {
       updatePicker();
       inventoryReady = true;
       message.textContent = '';
-      if (validInstant(requested)) seekAll(requested);
+      if (validInstant(requested)) void seekAll(requested);
       else if (!multi()) void tiles.values().next().value.archive.load();
     }) === 'cancelled';
   } catch (error) {

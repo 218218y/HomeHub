@@ -851,7 +851,7 @@ async function requestFocus(id) {
   try {
     const ticket = await controlTicket(camera, AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]));
     if (controller.signal.aborted || !pageActive || devices.get(id) !== camera || !canUseNativeActions(camera)) {
-      releaseControl(camera, ticket);
+      void releaseControl(camera, ticket);
       return;
     }
     camera.controlTicket = ticket;
@@ -898,7 +898,7 @@ async function mountPlayback(camera) {
     }
     if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera) ||
         dual !== (native && usesShared(camera))) {
-      releaseControl(camera, ticket);
+      void releaseControl(camera, ticket);
       return;
     }
     camera.controlTicket = undefined;
@@ -1073,7 +1073,7 @@ function setWanted(camera, wanted, retry = false) {
   if (wanted && catalogueWarmup && !catalogueWarmup.viaLive &&
       (catalogueWarmup.camera === camera || samePhysical(catalogueWarmup.camera, camera))) catalogueWarmup.controller.abort();
   if (!wanted && allStreams?.remaining.has(camera.id)) allStreams.cancelled = true;
-  if (!wanted) { camera.controlOpening?.abort(); releaseControl(camera); }
+  if (!wanted) { camera.controlOpening?.abort(); void releaseControl(camera); }
   if (wanted !== camera.wanted || retry) {
     camera.locating?.abort();
     camera.locating = undefined;
@@ -1109,7 +1109,7 @@ function setFocus(id) {
   const leaving = devices.get(previous);
   if (previous !== id) {
     closeTileActions();
-    releaseControl(leaving);
+    void releaseControl(leaving);
     leaving?.controlOpening?.abort();
   }
   if (previous !== id && leaving?.focusAutoplay) {
@@ -2133,7 +2133,7 @@ window.addEventListener('pagehide', () => {
     void camera.fullscreen.close(false);
     camera.recording.suspend();
     camera.controlOpening?.abort();
-    releaseControl(camera);
+    void releaseControl(camera);
   }
   if (allStreams?.remaining.size) allStreams.cancelled = true;
   clearTimeout(hiddenTimer);

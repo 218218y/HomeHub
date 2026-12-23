@@ -454,7 +454,7 @@ const plainStart = (detail: NativeShortcutDetail, floor: { id: string; revision:
 
 test('another hold is never taken for the one this start asked for', async ({ page }) => {
   const { sent, publishHeld, open } = await zoneFixture(page);
-  const dialog = await open();
+  await open();
   await startShortcut(page);
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true, 'someone-elses-hold');
@@ -578,7 +578,7 @@ test('declining the question about going on without the zone sends nothing', asy
 
 test('turning the zone off starts without the question even when no computer could apply it', async ({ page }) => {
   const { detail, floor, sent, open } = await zoneFixture(page, { supported: false, remembered: { enabled: false } });
-  const dialog = await open();
+  await open();
   await startShortcut(page);
   await expect.poll(() => sent).toEqual(plainStart(detail, floor));
 });

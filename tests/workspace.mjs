@@ -12,6 +12,7 @@ export async function testWorkspace(test, prefix, beforeRemove) {
     try { await beforeRemove?.(); }
     finally {
       const actual = await fs.realpath(workspace);
+      // eslint-disable-next-line no-unsafe-finally -- Never delete another folder, whatever failed before.
       if (actual !== workspace || dirname(actual) !== parent) throw new Error('Test workspace path changed');
       await fs.rm(actual, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
     }

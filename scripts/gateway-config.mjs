@@ -41,7 +41,7 @@ export async function currentListeners(directory) {
     return { source: 'gateways.json', listeners: { ...file.listeners } };
   }
   const legacy = await optionalJson(join(directory, 'lan.json'));
-  let usable = null;
+  let usable;
   try { usable = gatewaySettings(legacy ?? null); } catch { usable = null; }
   return { source: legacy === undefined ? null : 'lan.json', listeners: usable ? { [legacyListenerId(legacy)]: legacy } : {} };
 }

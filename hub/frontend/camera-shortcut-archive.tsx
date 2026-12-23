@@ -56,6 +56,7 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
       connection.close();
       binding.current = undefined;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- The player calls play later, when it is assigned; it reads its state from refs.
   }, [camera, gateway, iconAsset, local, mount]);
 
   useEffect(() => { binding.current?.player.setZoomMode(expanded ? 'fullscreen' : 'page'); }, [expanded, camera, gateway, iconAsset, local, mount]);

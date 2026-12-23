@@ -72,7 +72,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
   let idleTimer;
   const readyTimer = setTimeout(() => {
     openFailure = new DeviceError(connected ? 'initialFrameTimeout' : 'timedOut', 504);
-    stop();
+    void stop();
   }, openTimeout).unref();
 
   function resetIdle() {
@@ -97,7 +97,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
       const issue = bytes.toString('ascii');
       const code = workerErrors.has(issue) ? issue : 'cameraUnavailable';
       openFailure = new DeviceError(code, errorStatuses[code]);
-      stop();
+      void stop();
       return;
     }
     if (kind === 'R') {
@@ -114,7 +114,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
   });
   const drained = transport.drained.catch(error => {
     if (!stopping) openFailure = error;
-    stop();
+    void stop();
   });
   const ended = done.then(error => {
     // A dead producer cannot make further progress against a paused response.
@@ -123,14 +123,14 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
   });
   const closed = Promise.all([ended, drained]).then(([error]) => {
     const failure = openFailure ?? error;
-    stop();
+    void stop();
     opened.reject(failure ?? new DeviceError('sessionExpired', 410));
     const issue = failure instanceof DeviceError ? failure : new DeviceError('sessionExpired', 410);
     for (const request of requests.values()) request.finish(issue);
     return failure;
   });
   signal.addEventListener('abort', stop, { once: true });
-  if (signal.aborted) stop();
+  if (signal.aborted) void stop();
 
   return {
     ready: opened.promise,
@@ -166,7 +166,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
             // Late RDT data cannot be assigned to a different SD operation.
             // Only a review worker may be stopped by a catalogue deadline.
             archiveFault = true;
-            if (review) stop();
+            if (review) void stop();
           }
           return finish(error);
         }

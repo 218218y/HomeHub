@@ -69,6 +69,7 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
     const payload = await exchange(gateway ? '/apps/dreame' + dreameSessionPath(id) : local, signal);
     const snapshot = decodeDreameShortcut(id, payload);
     return { snapshot, csrf: gateway && control && snapshot ? dreameCsrf(payload) : undefined };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
   }, [id, local, gateway, control, revision, visible]);
   const observation = usePolling(read, 4000, 9000, id);
   const snapshot = observation.value?.snapshot;

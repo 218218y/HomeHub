@@ -5,15 +5,15 @@ import { HomeShortcutSettings, ShortcutCard } from '../../../../../shared/ui/rea
 import { shortcutMode } from '../../../../../shared/ui/home-shortcuts.js';
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
-  Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3, Droplet,
+  Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3,
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
-  ShieldCheck, Sparkles, Square, Waves, Wind, X,
+  ShieldCheck, Sparkles, Square, Waves, Wind,
 } from 'lucide-react';
-import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt, ReceiptRecord,
+import type { Bounds, Command, History, MapEdit, Receipt, ReceiptRecord,
   SavedLivingKitchen, StationAction } from '../../../packages/api-contracts';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
-import { localizedRoom, MapView } from './MapView';
+import { MapView } from './MapView';
 import type { Scope } from './MapView';
 import { PlanCalibration } from './PlanCalibration';
 import { modeIcons } from './modeIcons';
@@ -205,6 +205,7 @@ export function App() {
   const deviceId = snapshot.device?.id;
   const cleaningDefaults = useCleaningDefaults(demo || !available ? undefined : deviceId, csrf);
   const runtimeGeneration = snapshot.runtimeGeneration;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runtimePath reads only the identity and generation of the snapshot.
   const scopedPath = useCallback((path: string) => runtimePath(path, snapshot), [deviceId, runtimeGeneration]);
   const loadHistoryMap = useCallback((id: string, signal: AbortSignal) =>
     read(scopedPath(`/history/${encodeURIComponent(id)}/map`), decodeHistoryMap, 'GET', undefined, undefined, signal), [scopedPath]);
@@ -223,6 +224,7 @@ export function App() {
   useLayoutEffect(() => {
     currentView.current = view;
     scopeContext.current++;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- A counter, not a node: the cleanup must raise its newest value.
     return () => { scopeContext.current++; };
   }, [view]);
   const [mapRepository] = useState(() => new MapRepository(loadLiveMap));
@@ -343,6 +345,7 @@ export function App() {
       .then(records => { if (!controller.signal.aborted) setHistory({ deviceId, records }); })
       .catch(() => { if (!controller.signal.aborted) setHistory({ deviceId, failed: true }); });
     return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runtimePath reads only the identity and generation of the snapshot.
   }, [page, demo, deviceId, snapshot.runtimeGeneration, historyAttempt]);
   useEffect(() => {
     if (!demo || demoState.phase !== 'cleaning') return;
