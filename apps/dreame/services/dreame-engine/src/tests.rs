@@ -2,6 +2,7 @@ use super::*;
 use crate::account::switch_device;
 use crate::command_api::{CommandRequest, execute};
 use crate::device_runtime::update_freshness;
+use axum::body::Body;
 use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
 use tower::ServiceExt;
 

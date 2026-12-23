@@ -1,12 +1,13 @@
 //! Read-side coordination endpoints: readiness, stage evidence and the projected shared run.
 
 use super::*;
+use crate::fault::Intact;
 
 pub(crate) async fn readiness(
     State(app): State<App>,
     Path((device, floor)): Path<(Uuid, i64)>,
 ) -> Api<Value> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     let selected = live.snapshot["activeMap"]
         .as_str()
         .is_some_and(|id| id == floor.to_string())
@@ -81,7 +82,7 @@ pub(crate) async fn verify_coordinated(
 ) -> Api<Value> {
     if proof.len() != 64
         || !proof.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || app.live.read().unwrap().selected_device() != Some(device)
+        || app.live.read().intact().selected_device() != Some(device)
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -89,7 +90,7 @@ pub(crate) async fn verify_coordinated(
     let events = crate::history_api::completion_proofs(&robot, run, |_| true)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     Ok(Json(json!({"verified": events.contains(&proof)})))
@@ -163,7 +164,7 @@ pub(crate) async fn observe_coordinated_stage(
 ) -> Api<Value> {
     let (robot, epoch) = robot_context(&app)?;
     let same_device = || {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         live.epoch == epoch && live.selected_device() == Some(device)
     };
     let link = &input.snapshot.link;
@@ -283,7 +284,7 @@ pub(crate) async fn coordinated_identity(
     State(app): State<App>,
     Path((device, run)): Path<(Uuid, Uuid)>,
 ) -> Api<Value> {
-    if app.live.read().unwrap().selected_device() != Some(device) {
+    if app.live.read().intact().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
     let (robot, _) = robot_context(&app)?;
@@ -418,7 +419,7 @@ pub(crate) async fn project_run(
     }
     if unavailable {
         let epoch = {
-            let live = app.live.read().unwrap();
+            let live = app.live.read().intact();
             if live.selected_device() != Some(device) {
                 return Err(StatusCode::CONFLICT);
             }
@@ -447,7 +448,7 @@ pub(crate) async fn project_run(
     let updated_at = timestamp();
     let mut refresh_map = false;
     let epoch = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.selected_device() != Some(device) {
             return Err(StatusCode::CONFLICT);
         }

@@ -583,8 +583,10 @@ pub(super) async fn prepare(
                 .into_iter()
                 .find(|m| mode_key(*m) == value)
                 .ok_or_else(|| anyhow::anyhow!("unsupported mode"))?;
-            let command =
-                wire::set_mop_mode(&status.cleaning_mode.unwrap(), chosen, status.ctx.polarity)?;
+            let current = status
+                .cleaning_mode
+                .ok_or_else(|| anyhow::anyhow!("current mode unavailable"))?;
+            let command = wire::set_mop_mode(&current, chosen, status.ctx.polarity)?;
             let Command::SetProperty { value, .. } = &command else {
                 unreachable!()
             };

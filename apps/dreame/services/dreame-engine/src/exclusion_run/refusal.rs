@@ -4,6 +4,7 @@
 //! retrying a stage that cannot start, instead of waiting for its lease to end.
 
 use super::*;
+use crate::fault::Intact;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StageRefusal {
@@ -73,7 +74,7 @@ pub(crate) struct RefusedStage {
 }
 
 fn store(app: &Bridge, device: Uuid, link: &StageLink, reason: &'static str, permanent: bool) {
-    *app.stage_refusal.lock().unwrap() = Some(RefusedStage {
+    *app.stage_refusal.lock().intact() = Some(RefusedStage {
         device,
         link: link.clone(),
         reason,
@@ -103,7 +104,7 @@ pub(super) fn record_unsupported(app: &Bridge, device: Uuid, link: &StageLink) {
 }
 
 pub(super) fn clear_refusal(app: &Bridge, link: &StageLink) {
-    let mut current = app.stage_refusal.lock().unwrap();
+    let mut current = app.stage_refusal.lock().intact();
     if current.as_ref().is_some_and(|old| &old.link == link) {
         *current = None;
     }
@@ -117,7 +118,7 @@ pub(crate) async fn read_refusal(
 ) -> Result<Json<RefusedStage>, StatusCode> {
     app.stage_refusal
         .lock()
-        .unwrap()
+        .intact()
         .clone()
         .filter(|refused| refused.device == device)
         .map(Json)

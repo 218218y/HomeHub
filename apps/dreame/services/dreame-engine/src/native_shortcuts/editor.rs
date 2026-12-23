@@ -1,5 +1,6 @@
 //! Qualified L20 room shortcut writes. No arbitrary vendor action endpoint.
 use super::*;
+use crate::fault::Intact;
 use crate::{commands, drive, exclusion_run, manual_control};
 use anyhow::{Context, ensure};
 use serde::Deserialize;
@@ -390,7 +391,7 @@ pub(crate) async fn save(
     Json(edit): Json<Edit>,
 ) -> Api<ResultView> {
     let (robot, epoch) = robot_context(&app)?;
-    check_device(&app.live.read().unwrap(), device, epoch)?;
+    check_device(&app.live.read().intact(), device, epoch)?;
     if !known_model(&robot) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -445,7 +446,7 @@ async fn save_inner(
     let _gate = tokio::time::timeout(Duration::from_secs(2), app.commands.lock())
         .await
         .map_err(|_| StatusCode::CONFLICT)?;
-    check_device(&app.live.read().unwrap(), device, epoch)?;
+    check_device(&app.live.read().intact(), device, epoch)?;
     let path = path(app, device);
     let intent = if matches!(edit, Edit::Reconcile) {
         let mut bytes = Vec::new();
@@ -490,7 +491,7 @@ async fn save_inner(
                 Ok::<_, anyhow::Error>(result)
             }) => result.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::CONFLICT)?,
         };
-        check_device(&app.live.read().unwrap(), device, epoch)?;
+        check_device(&app.live.read().intact(), device, epoch)?;
         if stop.has_changed().unwrap_or(true)
             || !ready(app, device)
             || !authority()
@@ -514,7 +515,7 @@ async fn save_inner(
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if stop.has_changed().unwrap_or(true)
             || !authority()
-            || check_device(&app.live.read().unwrap(), device, epoch).is_err()
+            || check_device(&app.live.read().intact(), device, epoch).is_err()
             || tokio::time::Instant::now() >= deadline
         {
             // The vendor call has not been made. Only this known-not-sent
@@ -546,7 +547,7 @@ async fn save_inner(
             => result.is_ok_and(|result| result.is_ok_and(|verified| verified)),
     };
     let verified = observed
-        && check_device(&app.live.read().unwrap(), device, epoch).is_ok()
+        && check_device(&app.live.read().intact(), device, epoch).is_ok()
         && fs::remove_file(&path).is_ok();
     if verified && let Some(permit) = permit {
         permit.mark_settled();

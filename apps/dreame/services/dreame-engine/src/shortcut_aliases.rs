@@ -2,6 +2,7 @@
 //! live only in HomeHub's data folder, and reading or changing them sends nothing
 //! to the robot.
 
+use crate::fault::Intact;
 use crate::{Api, App, views};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -264,7 +265,7 @@ fn report(root: &FilePath, device: Uuid) -> io::Result<serde_json::Value> {
 }
 /// The names belong to one robot, so only the selected robot's can be read or written.
 fn selected(app: &App, device: Uuid) -> Result<(), StatusCode> {
-    match app.live.read().unwrap().selected_device() {
+    match app.live.read().intact().selected_device() {
         None => Err(StatusCode::SERVICE_UNAVAILABLE),
         Some(id) if id == device => Ok(()),
         Some(_) => Err(StatusCode::CONFLICT),
@@ -287,7 +288,7 @@ pub(super) async fn list(
     Path(device): Path<Uuid>,
     Query(options): Query<ReadOptions>,
 ) -> Api<serde_json::Value> {
-    let _gate = app.map_views.lock().unwrap();
+    let _gate = app.map_views.lock().intact();
     selected(&app, device)?;
     if options.shared {
         report(&app.data_dir, device)
@@ -313,7 +314,7 @@ pub(super) async fn change(
     {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let _gate = app.map_views.lock().unwrap();
+    let _gate = app.map_views.lock().intact();
     selected(&app, device)?;
     apply(&app.data_dir, device, change)
         .map(Json)

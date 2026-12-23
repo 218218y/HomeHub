@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{
     Api, App, RuntimeEntry, device_routes,
     device_runtime::run_worker,
@@ -74,7 +75,7 @@ impl Account {
     fn idle_runtimes(app: &App) -> Result<Vec<tokio::sync::OwnedMutexGuard<()>>, StatusCode> {
         app.runtimes
             .read()
-            .unwrap()
+            .intact()
             .values()
             .map(|runtime| {
                 runtime
@@ -89,7 +90,7 @@ impl Account {
 
     async fn retire_runtimes(&mut self, app: &App) {
         app.selected.send_replace(None);
-        let runtimes = std::mem::take(&mut *app.runtimes.write().unwrap());
+        let runtimes = std::mem::take(&mut *app.runtimes.write().intact());
         for (_, runtime) in runtimes {
             runtime.bridge.view_active.store(false, Ordering::Release);
             runtime.bridge.reset(empty("signedOut"));
@@ -137,7 +138,7 @@ fn register(
 }
 
 fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) -> RuntimeEntry {
-    if let Some(runtime) = app.runtimes.read().unwrap().get(&id).cloned() {
+    if let Some(runtime) = app.runtimes.read().intact().get(&id).cloned() {
         return runtime;
     }
     let runtime = app.device_runtime(id);
@@ -146,6 +147,10 @@ fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
     crate::exclusion_run::project_authority(&app.data_dir, id, &mut snapshot);
     snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
     let epoch = runtime.reset(snapshot);
+    #[expect(
+        clippy::expect_used,
+        reason = "devices are listed only while the account has a client"
+    )]
     let client = account.client.clone().expect("worker requires an account");
     let worker_app = runtime.clone();
     let watch = crate::fault::WorkerWatch(runtime.clone());
@@ -160,7 +165,7 @@ fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
         router: device_routes(runtime.clone()),
         bridge: runtime,
     };
-    app.runtimes.write().unwrap().insert(id, entry.clone());
+    app.runtimes.write().intact().insert(id, entry.clone());
     entry
 }
 
@@ -176,11 +181,11 @@ fn select_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
         previous.drive.revoke();
     }
     runtime.bridge.view_active.store(true, Ordering::Release);
-    let epoch = runtime.bridge.live.read().unwrap().epoch;
+    let epoch = runtime.bridge.live.read().intact().epoch;
     runtime.bridge.update(epoch, |live| {
         crate::exclusion_run::project_authority(&app.data_dir, id, &mut live.snapshot);
     });
-    let snapshot = runtime.bridge.live.read().unwrap().snapshot.clone();
+    let snapshot = runtime.bridge.live.read().intact().snapshot.clone();
     app.selected.send_replace(Some(runtime));
     snapshot
 }
@@ -220,13 +225,16 @@ pub(super) async fn restore(app: App) {
     let mut resumed_client = None;
     loop {
         let attempt_restore = async {
-            if resumed_client.is_none() {
-                resumed_client = Some(Arc::new(
-                    CloudClient::from_store(config(vault.clone())).await?,
-                ));
-            }
-            let client = resumed_client.as_ref().unwrap();
-            Ok::<_, dreame_cloud::Error>((client.clone(), client.list_devices().await?))
+            let client = match &resumed_client {
+                Some(client) => Arc::clone(client),
+                None => {
+                    let client = Arc::new(CloudClient::from_store(config(vault.clone())).await?);
+                    resumed_client = Some(client.clone());
+                    client
+                }
+            };
+            let devices = client.list_devices().await?;
+            Ok::<_, dreame_cloud::Error>((client, devices))
         };
         let result = tokio::select! {
             _ = &mut cancelled => return,
@@ -234,7 +242,7 @@ pub(super) async fn restore(app: App) {
         };
         let mut account = app.account.lock().await;
         if account.attempt.as_ref().map(|restore| restore.epoch) != Some(epoch)
-            || app.live.read().unwrap().epoch != epoch
+            || app.live.read().intact().epoch != epoch
         {
             return;
         }
@@ -542,7 +550,7 @@ async fn open_device(app: &App, target: Uuid, view_only: bool) -> Api<Value> {
     // cancellation or wait for the previously selected robot belongs here.
     if view_only {
         let runtime = ensure_runtime(app, &mut account, id, info);
-        let snapshot = runtime.bridge.live.read().unwrap().snapshot.clone();
+        let snapshot = runtime.bridge.live.read().intact().snapshot.clone();
         return Ok(Json(snapshot));
     }
     persist_device(&app.data_dir, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -582,7 +590,7 @@ pub(super) async fn logout(State(app): State<App>) -> Api<Value> {
     account.retire_runtimes(&app).await;
     *account = Account::default();
     let _ = std::fs::remove_file(app.data_dir.join("device"));
-    app.receipts.lock().unwrap().clear();
+    app.receipts.lock().intact().clear();
     let mut snapshot = empty("signedOut");
     let mut response = json!({ "disconnected": true });
     if !removed {

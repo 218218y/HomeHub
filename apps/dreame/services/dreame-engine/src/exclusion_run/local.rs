@@ -1,5 +1,6 @@
 //! Programs run by the computer that holds the device's local reservation.
 use super::*;
+use crate::fault::Intact;
 
 pub(crate) async fn start_local_program(
     app: App,
@@ -77,7 +78,7 @@ pub(crate) async fn start_local_program(
     .map_err(|_| StatusCode::CONFLICT)?
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
     .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-    if stopped(&stop).is_err() || app.live.read().unwrap().epoch != epoch {
+    if stopped(&stop).is_err() || app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     if let Some((selection, _)) = &native {
@@ -121,7 +122,7 @@ pub(crate) async fn start_local_program(
         ..Default::default()
     };
     {
-        let _definitions = app.map_views.lock().unwrap();
+        let _definitions = app.map_views.lock().intact();
         if let Some(area) = &expected
             && !living_kitchen::saved(&app, device, floor)?.contains(area)
         {

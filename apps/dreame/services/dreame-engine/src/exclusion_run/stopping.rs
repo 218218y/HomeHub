@@ -1,6 +1,7 @@
 //! Stopping a coordinated stage, locally or as the backup computer.
 
 use super::*;
+use crate::fault::Intact;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -32,7 +33,7 @@ pub(crate) async fn backup_stop(
         .and_then(|stages| stages.get(snapshot.link.stage).copied())
         .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     let same_device = || {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         live.epoch == epoch && live.selected_device() == Some(device)
     };
     let matching_local = || -> Result<bool, StatusCode> {
@@ -70,11 +71,11 @@ pub(crate) async fn backup_stop(
     };
     let _gate = if let Some(deadline) = expiry {
         if local_stage {
-            let live = app.live.read().unwrap();
+            let live = app.live.read().intact();
             if live.epoch != epoch || live.selected_device() != Some(device) {
                 return Err(StatusCode::CONFLICT);
             }
-            let mut lease = app.dreame_run_lease.lock().unwrap();
+            let mut lease = app.dreame_run_lease.lock().intact();
             if lease.as_ref().is_some_and(|lease| {
                 lease.device != device
                     || lease.link.run != snapshot.link.run
@@ -213,7 +214,7 @@ pub(crate) async fn stop_coordinated(
     State(app): State<App>,
     Path((device, floor, run_id, stage)): Path<(Uuid, i64, Uuid, usize)>,
 ) -> Api<Value> {
-    if app.live.read().unwrap().selected_device() != Some(device) {
+    if app.live.read().intact().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
     let last = coordinated_receipt(&app, device, floor).map_err(|_| StatusCode::CONFLICT)?;
@@ -226,11 +227,11 @@ pub(crate) async fn stop_coordinated(
         return Ok(Json(json!({"resolved": true})));
     }
     {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.selected_device() != Some(device) || !coordination_bound(&app.data_dir, device) {
             return Err(StatusCode::CONFLICT);
         }
-        let mut lease = app.dreame_run_lease.lock().unwrap();
+        let mut lease = app.dreame_run_lease.lock().intact();
         if lease.as_ref().is_some_and(|lease| {
             lease.device != device || lease.link.run != run_id || lease.link.stage != stage
         }) {
@@ -264,7 +265,7 @@ pub(crate) async fn stop_coordinated(
         return Ok(Json(json!({"resolved": true})));
     }
     let drying = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         live.snapshot["stationStatus"] == "stationDrying"
             && live.snapshot["charging"] == true
             && live.snapshot["cleaningJob"] == false

@@ -3,6 +3,7 @@
 //! Every executing generation has to acquire its own fresh evidence, including
 //! after takeover, a telemetry gap, or an admission during the initial idle period.
 use super::*;
+use crate::fault::Intact;
 
 const QUIET: Duration = Duration::from_secs(5 * 60);
 const NEVER_STARTED: Duration = Duration::from_secs(20 * 60);
@@ -328,7 +329,7 @@ fn confirmed(expected: bool, history: &HistoryAfterHold) -> bool {
 
 pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &Arc<Robot>) {
     let (held, activity) = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.epoch != epoch || live.selected_device() != Some(device) {
             return;
         }
@@ -346,17 +347,17 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
         )
     };
     let Some((run, guard)) = held else {
-        *app.release_watch.lock().unwrap() = ReleaseWatch::default();
+        *app.release_watch.lock().intact() = ReleaseWatch::default();
         return;
     };
     let Some(held_at) = guard.held else {
         return;
     };
     let now = Instant::now();
-    let wanted = app.release_watch.lock().unwrap().wants_dispatch_read(now);
+    let wanted = app.release_watch.lock().intact().wants_dispatch_read(now);
     let sent = wanted.then(|| start_was_sent(&app.journal, device, held_at));
     let Some(Due { expected, .. }) = ({
-        let mut watch = app.release_watch.lock().unwrap();
+        let mut watch = app.release_watch.lock().intact();
         if let Some(sent) = sent {
             watch.note_dispatch(sent, now);
         }
@@ -392,8 +393,8 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
         // Everything above waited. The hold may have ended, been replaced or moved to another
         // robot meanwhile, so it is looked up again before anything is requested.
         let removing = {
-            let live = app.live.read().unwrap();
-            let mut watch = app.release_watch.lock().unwrap();
+            let live = app.live.read().intact();
+            let mut watch = app.release_watch.lock().intact();
             if live.epoch != epoch
                 || live.selected_device() != Some(device)
                 || live.shortcut_hold != Some((run, guard))

@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{App, Bridge};
 use axum::Json;
 use axum::Router;
@@ -86,7 +87,7 @@ pub(super) fn validate_scope(app: &Bridge, req: &Request) -> Result<(), RouteRej
     let Some(scope) = req.extensions().get::<RuntimeScope>() else {
         return Ok(());
     };
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.selected_device() != scope.runtime_device {
         return Err(RouteRejection::DeviceMismatch);
     }
@@ -100,10 +101,12 @@ fn request_router(state: &DispatchState, req: &mut Request) -> Router {
     let app = &state.root;
     match public_scope(req.uri()) {
         Ok(Some(scope)) => {
-            let id = scope.runtime_device.expect("validated device scope");
+            let router = scope
+                .runtime_device
+                .and_then(|id| Some(app.runtimes.read().intact().get(&id)?.router.clone()));
             req.extensions_mut().insert(scope);
-            if let Some(runtime) = app.runtimes.read().unwrap().get(&id) {
-                return runtime.router.clone();
+            if let Some(router) = router {
+                return router;
             }
             req.extensions_mut().insert(RouteRejection::DeviceMismatch);
             return state.root_router.clone();
@@ -120,7 +123,7 @@ fn request_router(state: &DispatchState, req: &mut Request) -> Router {
             .split('/')
             .nth(1)
             .and_then(|part| part.parse::<Uuid>().ok());
-        if let Some(runtime) = device.and_then(|id| app.runtimes.read().unwrap().get(&id).cloned())
+        if let Some(runtime) = device.and_then(|id| app.runtimes.read().intact().get(&id).cloned())
         {
             return runtime.router;
         }
@@ -140,14 +143,14 @@ fn request_router(state: &DispatchState, req: &mut Request) -> Router {
                 .map(|Query(query)| query.device_id)
         });
     if let Some(id) = addressed_device {
-        if let Some(runtime) = app.runtimes.read().unwrap().get(&id) {
+        if let Some(runtime) = app.runtimes.read().intact().get(&id) {
             return runtime.router.clone();
         }
         if app.selected_runtime().is_some()
             || app
                 .live
                 .read()
-                .unwrap()
+                .intact()
                 .selected_device()
                 .is_some_and(|selected| selected != id)
         {

@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{Api, App};
 use axum::{
     Json,
@@ -132,7 +133,7 @@ pub(super) struct Change {
 fn selected(app: &App, device: Uuid) -> Result<(), StatusCode> {
     // The public path is routed to the robot runtime. Only the root bridge
     // owns the account's device list.
-    match app.live.read().unwrap().selected_device() {
+    match app.live.read().intact().selected_device() {
         Some(id) if id == device => Ok(()),
         Some(_) => Err(StatusCode::CONFLICT),
         None => Err(StatusCode::SERVICE_UNAVAILABLE),

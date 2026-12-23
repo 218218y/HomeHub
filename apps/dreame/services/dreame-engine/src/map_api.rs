@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{Api, App, Live, maps, robot_context, views};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -45,7 +46,7 @@ pub(super) async fn get_map(
     Path(id): Path<i64>,
     Query(query): Query<MapQuery>,
 ) -> Api<Value> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     let mut map = query.geometry(&live, id)?.clone();
     map["deviceId"] = serde_json::json!(query.device_id);
     Ok(Json(map))
@@ -61,7 +62,7 @@ pub(super) struct RefreshResult {
 pub(super) async fn refresh_map(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     let mut results = app.map_refresh_result.subscribe();
     let (epoch, request) = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.selected_device() != Some(device) {
             return Err(StatusCode::CONFLICT);
         }
@@ -82,7 +83,7 @@ pub(super) async fn refresh_map(State(app): State<App>, Path(device): Path<Uuid>
         }),
     )
     .await;
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.epoch != epoch || live.selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
@@ -107,7 +108,7 @@ pub(super) async fn get_room_profiles(
     Query(query): Query<MapQuery>,
 ) -> Api<Value> {
     let (robot, epoch) = robot_context(&app)?;
-    query.check_active(&app.live.read().unwrap(), id, epoch)?;
+    query.check_active(&app.live.read().intact(), id, epoch)?;
     let profiles = tokio::time::timeout(
         Duration::from_secs(12),
         maps::room_profiles(&robot, id, &query.revision),
@@ -115,12 +116,12 @@ pub(super) async fn get_room_profiles(
     .await
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
     .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    query.check_active(&app.live.read().unwrap(), id, epoch)?;
+    query.check_active(&app.live.read().intact(), id, epoch)?;
     Ok(Json(profiles))
 }
 
 fn known_view(app: &App, device: Uuid, id: i64) -> Result<(), StatusCode> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.selected_device() != Some(device) || !live.geometry.contains_key(&id) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -147,7 +148,7 @@ pub(super) async fn save_view(
     Path((device, id)): Path<(Uuid, i64)>,
     Json(view): Json<views::View>,
 ) -> Result<Response, StatusCode> {
-    let _gate = app.map_views.lock().unwrap();
+    let _gate = app.map_views.lock().intact();
     known_view(&app, device, id)?;
     if !view.valid() {
         return Err(StatusCode::BAD_REQUEST);
@@ -178,7 +179,7 @@ pub(super) async fn save_shortcuts(
     Path((device, id)): Path<(Uuid, i64)>,
     Json(change): Json<views::ShortcutChange>,
 ) -> Api<Vec<views::Shortcut>> {
-    let _gate = app.map_views.lock().unwrap();
+    let _gate = app.map_views.lock().intact();
     known_view(&app, device, id)?;
     views::update_shortcuts(&app.data_dir, device, id, change)
         .map(Json)

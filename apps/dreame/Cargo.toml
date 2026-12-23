@@ -29,3 +29,12 @@ dreame-model = { git = "https://github.com/rrgmc/dreame-control", rev = "8000662
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
+# A panic ends the engine (services/dreame-engine/src/fault.rs), so outside tests each one is a reviewed exception.
+[lints.clippy]
+await_holding_lock = "warn"
+dbg_macro = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"

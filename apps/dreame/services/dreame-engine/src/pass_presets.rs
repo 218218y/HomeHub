@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{Api, App, exclusion_run, living_kitchen};
 use axum::{
     Json,
@@ -214,7 +215,7 @@ pub(super) async fn replica_get(
     State(app): State<App>,
     Path((device, floor)): Path<(Uuid, i64)>,
 ) -> Api<Vec<Preset>> {
-    let _maps = app.map_views.lock().unwrap();
+    let _maps = app.map_views.lock().intact();
     saved(&app, device, floor).map(Json)
 }
 
@@ -223,7 +224,7 @@ pub(super) async fn replica_put(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<Replace>,
 ) -> Result<StatusCode, StatusCode> {
-    let _maps = app.map_views.lock().unwrap();
+    let _maps = app.map_views.lock().intact();
     if saved(&app, device, floor)? != change.expected {
         return Err(StatusCode::CONFLICT);
     }
@@ -235,8 +236,8 @@ pub(super) async fn list(
     State(app): State<App>,
     Path((device, floor)): Path<(Uuid, i64)>,
 ) -> Api<Vec<Preset>> {
-    let _maps = app.map_views.lock().unwrap();
-    living_kitchen::active(&app.live.read().unwrap(), device, floor, None, None)?;
+    let _maps = app.map_views.lock().intact();
+    living_kitchen::active(&app.live.read().intact(), device, floor, None, None)?;
     saved(&app, device, floor).map(Json)
 }
 
@@ -245,8 +246,8 @@ pub(super) async fn change(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<Change>,
 ) -> Api<Vec<Preset>> {
-    let _maps = app.map_views.lock().unwrap();
-    let live = app.live.read().unwrap();
+    let _maps = app.map_views.lock().intact();
+    let live = app.live.read().intact();
     let revision = match &change {
         Change::Save { preset, .. } => Some(preset.map_revision.as_str()),
         _ => None,
