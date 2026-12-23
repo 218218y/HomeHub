@@ -4,6 +4,13 @@ function Get-HomeHubTestReporter([string]$Path) {
         "--test-reporter-destination=$([IO.Path]::GetFullPath($Path))"
 }
 
+# Includes the processes that a test starts. Used by Measure-Coverage.ps1.
+function Get-HomeHubCoverageReporter([string]$Path) {
+    '--experimental-test-coverage', '--test-coverage-exclude=**/tests/**', '--test-coverage-exclude=**/*.test.mjs',
+        '--test-reporter=spec', '--test-reporter-destination=stdout',
+        '--test-reporter=lcov', "--test-reporter-destination=$([IO.Path]::GetFullPath($Path))"
+}
+
 function Invoke-HomeHubNodeTests([string]$NodeBinary, [string[]]$Arguments) {
     # Node writes UTF-8 when Windows PowerShell captures the test output in a pipeline.
     $encoding = [Console]::OutputEncoding

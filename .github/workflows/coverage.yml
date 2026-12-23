@@ -1,0 +1,90 @@
+name: Coverage
+
+# Measures only. It is not part of the checks that an update relies on.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'
+  pull_request:
+    paths:
+      - '.github/workflows/coverage.yml'
+      - 'scripts/Measure-Coverage.ps1'
+      - 'scripts/coverage-summary.mjs'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: coverage (${{ matrix.suite }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [platform, camera, python, dreame-engine]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: matrix.suite == 'camera'
+        with:
+          go-version: 1.26.12
+          cache-dependency-path: apps/camera/build/go.sum
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: matrix.suite == 'python'
+        with:
+          python-version: '3.14.10'
+          cache: pip
+          cache-dependency-path: |
+            .github/python-lint.txt
+            apps/*/python-build.lock
+      - name: Install the Python libraries
+        if: matrix.suite == 'python'
+        run: |
+          foreach ($lock in Get-ChildItem apps/*/python-build.lock) {
+            python -m pip install --disable-pip-version-check --quiet --require-hashes -r $lock.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python -m pip install --disable-pip-version-check --quiet -r .github/python-lint.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install the Rust toolchain
+        if: matrix.suite == 'dreame-engine'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.suite == 'dreame-engine'
+        with:
+          workspaces: apps/dreame -> target
+          env-vars: ImageVersion
+      - name: Install the Rust coverage tool
+        if: matrix.suite == 'dreame-engine'
+        run: |
+          cargo install cargo-llvm-cov --version 0.9.4 --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Measure
+        run: ./scripts/Measure-Coverage.ps1 -Suite ${{ matrix.suite }} -OutputDirectory "$env:RUNNER_TEMP/coverage"
+      - name: Summary
+        run: |
+          node ./scripts/coverage-summary.mjs "$env:RUNNER_TEMP/coverage" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: coverage-${{ matrix.suite }}-${{ github.sha }}
+          path: ${{ runner.temp }}/coverage/*.lcov
