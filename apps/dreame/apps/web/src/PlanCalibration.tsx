@@ -8,14 +8,18 @@ import { MapView } from './MapView';
 import { Modal } from './Modal';
 import { usableZones, zoneCovered } from './nativeShortcutZone';
 import { useZonePreference } from './useZonePreference';
+import { stoppableDrying, yieldDrying } from './dryingYield';
+import { WorkConfirmation } from './WorkConfirmation';
 
 type RunState = ReturnType<typeof decodeExclusionRun>;
 const runLabels: Record<RunState['phase'], TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', native: 'planNativeLocal', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
-export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canChooseArea, selectedArea, chooseArea, verifyShortcutStop, run, cancel }: {
+export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, snapshot, mapReady, readOnly, canStart, canStop, canHold, canYield, canChooseArea, selectedArea, chooseArea, verifyShortcutStop, run, cancel }: {
   device: string; floor: string; map?: MapData; csrf: string; t: (key: TextKey) => string;
   open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; readOnly?: boolean; snapshot: Snapshot;
-  canStart: boolean; canStop: boolean; canHold: boolean; run: (command: Command) => Promise<Receipt | undefined>; cancel: () => Promise<unknown>;
+  canStart: boolean; canStop: boolean; canHold: boolean;
+  // The pads are drying and an approved change may stop that first.
+  canYield: boolean; run: (command: Command) => Promise<Receipt | undefined>; cancel: () => Promise<unknown>;
   canChooseArea: boolean; selectedArea?: SavedLivingKitchen; chooseArea: (entry?: SavedLivingKitchen) => void;
   verifyShortcutStop?: (run: string) => void;
 }) {
@@ -41,8 +45,17 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
   const sharedHold = snapshot.sharedRun?.mapHold;
   const held = runState?.phase === 'held';
   const localActive = !!runState && !['idle', 'completed', 'interrupted', 'held'].includes(runState.phase);
+  const coordinationKnown = snapshot.coordinationUnknown !== true && !!snapshot.coordinationUpdatedAt;
   const active = Boolean(snapshot.sharedRun || snapshot.exclusionBusy || localActive);
   const locked = busy || readOnly || !map || !mapReady || saved === undefined;
+  // The zone waiting for approval to stop the drying.
+  const [dryingZone, setDryingZone] = useState<SavedLivingKitchen>();
+  const flight = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => flight.current?.abort(), []);
+  const canApply = canStart && !active && !held && !!map?.revision && mapReady && !!runState && (!coordinated || canHold);
+  // What a change that first waits for the drying to stop must see: the newest props.
+  const latest = useRef({ canApply, snapshot, map, run });
+  latest.current = { canApply, snapshot, map, run };
   const owner = (entry: SavedLivingKitchen) => held && runState?.plan === entry.id && runState.floor === floor;
 
   useEffect(() => {
@@ -101,7 +114,8 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
     } finally { generation.current++; inFlight.current = false; setBusy(false); }
   }
   async function perform(entry: SavedLivingKitchen, action: 'apply' | 'remove') {
-    if (inFlight.current || readOnly || (action === 'apply' && (!canStart || active || held || !map?.revision || !mapReady || !runState || coordinated && !canHold)) ||
+    const { map, run } = latest.current;
+    if (inFlight.current || readOnly || (action === 'apply' && !latest.current.canApply) ||
       (action === 'remove' && (!owner(entry) || !canStop))) return;
     inFlight.current = true; generation.current++; setBusy(true); setProblem(undefined); setNotice(undefined);
     try {
@@ -113,6 +127,20 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
       }
     } catch { setProblem('planManualFailed'); setRunState(undefined); }
     finally { generation.current++; inFlight.current = false; setBusy(false); }
+  }
+  async function applyAfterDrying(entry: SavedLivingKitchen) {
+    if (inFlight.current || readOnly || !canYield) return;
+    const controller = flight.current = new AbortController();
+    inFlight.current = true; setBusy(true); setProblem(undefined); setNotice('zoneStoppingDrying');
+    let outcome: Awaited<ReturnType<typeof yieldDrying>> = 'stopFailed';
+    try {
+      outcome = await yieldDrying({ stop: () => latest.current.run({ kind: 'stopDry' }), signal: controller.signal,
+        drying: () => stoppableDrying(latest.current.snapshot), ready: () => latest.current.canApply });
+    } catch { /* Not seen to stop. */ }
+    inFlight.current = false; setBusy(false); setNotice(undefined);
+    if (controller.signal.aborted) return;
+    if (outcome === 'ready') await perform(entry, 'apply');
+    else setProblem(outcome === 'stopFailed' ? 'zoneDryingNotStopped' : 'zoneDryingNotReady');
   }
   const clearance = margin === '' ? NaN : Number(margin);
   const marginValid = Number.isInteger(clearance) && clearance >= 0 && clearance <= 65535;
@@ -136,12 +164,14 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
   const ownsCurrent = !!current && owner(current);
   const applied = !!sharedHold || ownsCurrent && !coordinated;
   const coveredCurrent = !!current && !!map && zoneCovered(current, map);
+  const yields = canYield && !active && !held && !!runState && (!coordinated || coordinationKnown);
   const toggleDisabled = sharedHold ? !canStop || busy || sharedHold === 'removing'
     : applied ? busy || !canStop
-    : locked || !!current && (!runState || !canStart || active || held || coveredCurrent || !usable.includes(current) || coordinated && !canHold);
+    : locked || !!current && (!(canApply || yields) || coveredCurrent || !usable.includes(current));
   function toggle() {
     if (sharedHold) void run({ kind: snapshot.sharedRun!.nativeHoldControl ? 'removeMapHold' : 'coordinatedStop', run: snapshot.sharedRun!.id });
     else if (current && applied) void perform(current, 'remove');
+    else if (current && yields) setDryingZone(current);
     else if (current) void perform(current, 'apply');
     else if (saved?.length) setOptionsOpen(true);
     else choose();
@@ -164,9 +194,9 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
     {!sharedHold && localActive && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {coveredCurrent && !applied && <p className="info-copy">{t('planRestrictionPermanent')}</p>}
     {mapReady && current && !usable.includes(current) && <p className="info-copy">{t('zoneInvalidGeometry')}</p>}
-    {!active && snapshot.workActive === true && <p className="info-copy">{t('zoneRobotBusy')}</p>}
+    {!active && !busy && snapshot.workActive === true && <p className="info-copy">{t(yields ? 'zoneDryingFirst' : 'zoneRobotBusy')}</p>}
     {coordinated && !canHold && !active && snapshot.workActive !== true && mapReady && <p className="info-copy">
-      {t(snapshot.coordinationUnknown || !snapshot.coordinationUpdatedAt ? 'mapHoldCoordinationReconnect' : 'mapHoldUnavailable')}
+      {t(coordinationKnown ? 'mapHoldUnavailable' : 'mapHoldCoordinationReconnect')}
     </p>}
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
     {selectedArea && !optionsOpen && <p className="info-copy" role="status">{t('zoneIncludeInPlan')}: <bdi>{selectedArea.name}</bdi></p>}
@@ -194,6 +224,10 @@ export function PlanCalibration({ device, floor, map, csrf, t, open, setOpen, sn
     </div>}
     {!open && problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
     {!open && notice && <p role="status">{t(notice)}</p>}
+    {dryingZone && <WorkConfirmation title={t('zoneStopDryingTitle')} description={t('zoneStopDryingHelp')}
+      target={dryingZone.name} targetLabel={t('planManualApply')} keepLabel={t('keepDrying')} keepHint={t('keepWorkHint')}
+      closeLabel={t('close')} confirmLabel={t('zoneStopDryingApply')} disabled={busy || !(yields || canApply)}
+      close={() => setDryingZone(undefined)} confirm={() => { setDryingZone(undefined); void (canApply ? perform(dryingZone, 'apply') : applyAfterDrying(dryingZone)); }}/>}
     {open && <Modal title={t('zoneTitle')} closeLabel={t('close')} close={() => { if (!busy) setOpen(false); }} className="plan-calibration">
       <p className="info-copy">{t('zoneInstructions')}</p>
       {map && <form onSubmit={event => { event.preventDefault(); if (fits && !editLocked && !drawing && name.trim()) void changeDefinition({action:'saveZone', revision:map.revision, bounds, marginMm:clearance, previous:editing?.id ?? null, expected:editing, name:name.trim()}); }}>

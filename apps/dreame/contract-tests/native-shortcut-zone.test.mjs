@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chosenZone, mapZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneBlocks, zoneCommand, zoneCovered, zoneHeld, zoneNeedsDecision, zoneStatus, zoneSupported } from '../apps/web/src/nativeShortcutZone.ts';
+import { stoppableDrying, yieldDrying } from '../apps/web/src/dryingYield.ts';
+import { chosenZone, mapZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneAfterDrying, zoneBlocks, zoneCommand, zoneCovered, zoneHeld, zoneNeedsDecision, zoneNeedsUpdate, zoneStatus, zoneSupported } from '../apps/web/src/nativeShortcutZone.ts';
 import { emptySnapshot } from '../packages/api-contracts/index.ts';
 
 const map = { id: '7', revision: 'rev', noGo: [], rooms: [{ id: 1 }], bounds: [-1000, -1000, 1000, 1000] };
@@ -124,4 +125,42 @@ test('only a zone that was asked for and can be applied adds anything; the rest 
   assert.equal(status({ preference: { enabled: false }, failed: true }), 'off');
   for (const kind of ['loading', 'error', 'missing', 'unavailable']) assert.equal(zoneNeedsDecision(kind), true, kind);
   for (const kind of ['off', 'none', 'covered', 'ready']) assert.equal(zoneNeedsDecision(kind), false, kind);
+});
+
+test('a busy robot is told apart from a computer that cannot apply a zone', () => {
+  const input = { preference: { enabled: true }, plans: [entry('a')], failed: false, map, supported: false };
+  assert.equal(zoneStatus({ ...input, busy: true }).status, 'busy');
+  assert.equal(zoneStatus({ ...input, busy: true, supported: true }).status, 'ready');
+  assert.equal(zoneStatus({ ...input, busy: true, preference: { enabled: false } }).status, 'off');
+  // Nothing can start on a busy robot, so going on without the zone is not offered.
+  assert.equal(zoneNeedsDecision('busy'), false);
+  const armed = { ...emptySnapshot, coordinationArmed: true };
+  assert.equal(zoneNeedsUpdate(armed), false);
+  assert.equal(zoneNeedsUpdate({ ...armed, coordinatedPlansReady: true }), true);
+  assert.equal(zoneNeedsUpdate({ ...armed, mapHoldReady: true }), true);
+});
+
+const drying = { ...emptySnapshot, coordinationArmed: true, phase: 'stationBusy', stationStatus: 'stationDrying', station: ['stopDry'], workActive: true };
+
+test('only pad drying that the robot offers to stop gives way to another action', () => {
+  assert.equal(stoppableDrying(drying), true);
+  for (const patch of [{ stationStatus: 'stationWashing', station: ['stopWash'] }, { station: [] }, { phase: 'cleaning' }, { cleaningJob: true }])
+    assert.equal(stoppableDrying({ ...drying, ...patch }), false);
+  assert.equal(zoneAfterDrying(drying, true), true);
+  assert.equal(zoneAfterDrying(drying, false), false);
+  assert.equal(zoneAfterDrying({ ...drying, sharedRun: { id: 'r' } }, true), false);
+});
+
+test('the drying is stopped once and the next step waits until the robot is seen to be free', async () => {
+  const limits = { stopLimitMs: 40, readyLimitMs: 40, stepMs: 5 };
+  let on = true, stops = 0, free = false;
+  const stop = async () => { stops++; setTimeout(() => { on = false; }, 10); setTimeout(() => { free = true; }, 25); return { id: 'x', status: 'accepted' }; };
+  assert.equal(await yieldDrying({ ...limits, stop, drying: () => on, ready: () => free }), 'ready');
+  assert.equal(stops, 1);
+  assert.equal(await yieldDrying({ ...limits, stop, drying: () => false, ready: () => true }), 'ready');
+  assert.equal(stops, 1, 'a drying that already ended is not stopped');
+  assert.equal(await yieldDrying({ ...limits, stop: async () => undefined, drying: () => true, ready: () => true }), 'stopFailed');
+  assert.equal(await yieldDrying({ ...limits, stop: async () => ({ id: 'x', status: 'verified' }), drying: () => true, ready: () => true }), 'stopFailed');
+  assert.equal(await yieldDrying({ ...limits, stop, drying: () => false, ready: () => false }), 'notReady');
+  assert.equal(await yieldDrying({ ...limits, stop, drying: () => false, ready: () => true, signal: AbortSignal.abort() }), 'notReady');
 });
