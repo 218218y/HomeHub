@@ -5,9 +5,9 @@ import { appendFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { signWebUiPreview, verifyWebUiPreview } from '../scripts/web-ui-preview.mjs';
-import { openWebUiPreviewCache } from '../scripts/web-ui-preview-cache.mjs';
-import { startWebUiPreviewOrigin } from '../scripts/web-ui-preview-origin.mjs';
+import { signWebUiPreview, verifyWebUiPreview } from '../scripts/web-ui-preview.mts';
+import { openWebUiPreviewCache } from '../scripts/web-ui-preview-cache.mts';
+import { startWebUiPreviewOrigin } from '../scripts/web-ui-preview-origin.mts';
 import { testWorkspace } from './workspace.mjs';
 
 test('the compiled dashboard is an independently verifiable preview release', { timeout: 45000 }, async t => {

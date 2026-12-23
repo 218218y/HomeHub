@@ -9,7 +9,7 @@ on:
     paths:
       - '.github/workflows/coverage.yml'
       - 'scripts/Measure-Coverage.ps1'
-      - 'scripts/coverage-summary.mjs'
+      - 'scripts/coverage-summary.mts'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
@@ -81,7 +81,7 @@ jobs:
         run: ./scripts/Measure-Coverage.ps1 -Suite ${{ matrix.suite }} -OutputDirectory "$env:RUNNER_TEMP/coverage"
       - name: Summary
         run: |
-          node ./scripts/coverage-summary.mjs "$env:RUNNER_TEMP/coverage" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          node ./scripts/coverage-summary.mts "$env:RUNNER_TEMP/coverage" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

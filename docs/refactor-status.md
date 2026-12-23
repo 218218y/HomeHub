@@ -229,7 +229,7 @@
 - `portal-session.js` מסנכרן auth mutations, פוסל תוצאות ישנות ב-pagehide/logout, לא פותח מחדש controls בזמן status לא מאומת. 15s לקריאת status כולל import, 20s לפעולת auth. logout לא ודאי משאיר דרך logout מפורשת, לא הרשאה ישנה. הרשאת שרת נשארת סמכות יחידה. תשובת status מאומתת לפי מזהה, תפקיד, route, app, health.
 - polling: `current` מסמיך כתיבה לפי הרשאות וזמינות; `refreshing` שומר מידע קודם של אותו resource לתצוגה בלבד; `stale`/`unavailable` הם כשל ממשי. resource חדש לא מקבל מידע של הקודם. timeout פוסל late result; worker לא חופף לעצמו עד settlement. קורא שאינו מתבטל עלול לעכב מחזור הבא; לא לפתוח workers ללא גבול. התרעות היסטוריות נשמרות עד acknowledgement, בנפרד מהודעת פעולה.
 - canonical app entry redirects הם GET/HEAD לאחר auth/authorization בלבד, עם query; Camera נכנס ל-`/apps/camera/cameras/`, recordings עם trailing slash. לא להרחיב API allowlist. `mountedHtml` ו-`mountedCss` עדיין קיימים; הסרתם מותנית ב-base-path parity.
-- `gateway-network.mts` מפריד LAN/this-pc/tailnet; TLS trust-boundary/source change סוגר listener ישן לפני ניסיון חדש, invalid settings מנקים דיווח ישן, expiry נבדק לפני backoff. שרשרת תקפה עד התפוגה המוקדמת בין התעודות. בהחלפה רגילה באותו trust boundary ניתן לשמור הקשר קודם תקף במהלך mismatch זמני, לא אחרי פקיעה. הגדרות אטומיות וגיבוי באמצעות `gateway-config.mjs`.
+- `gateway-network.mts` מפריד LAN/this-pc/tailnet; TLS trust-boundary/source change סוגר listener ישן לפני ניסיון חדש, invalid settings מנקים דיווח ישן, expiry נבדק לפני backoff. שרשרת תקפה עד התפוגה המוקדמת בין התעודות. בהחלפה רגילה באותו trust boundary ניתן לשמור הקשר קודם תקף במהלך mismatch זמני, לא אחרי פקיעה. הגדרות אטומיות וגיבוי באמצעות `gateway-config.mts`.
 
 ### מצלמות (03–05, 13–14)
 

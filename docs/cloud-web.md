@@ -190,7 +190,7 @@ openssl pkey -in 'C:\Signing\homehub-ui-private.pem' -pubout -out 'C:\Signing\ho
 מתוך עותק נקי של המאגר, לאחר התקנת תלויות הבנייה, חתמו על גרסה עם מספר הפצה עולה. שני הערכים שאחרי מספר ההפצה הם גבול תחתון ועליון של גרסת ממשק השער. עבור השער הנוכחי השתמשו ב־1 בשניהם:
 
 ```powershell
-node .\scripts\publish-web-ui.mjs 'C:\Release\homehub-ui-1' 1 1 1 'C:\Signing\homehub-ui-private.pem'
+node .\scripts\publish-web-ui.mts 'C:\Release\homehub-ui-1' 1 1 1 'C:\Signing\homehub-ui-private.pem'
 ```
 
 יש ליצור מראש את תיקיית האב `C:\Release`. תיקיית הפלט עצמה נוצרת בפקודה. מזהה ההפצה יודפס בסוף בניית חמשת הקבצים וחתימתם. לפרסום דרך HTTPS העלו את תוכן תיקיית הפלט לנתיב ייעודי, תחילה את `releases/<release-id>/` ואחר כך את `web-ui.json` ו־`web-ui.sig`. הגדירו ללא מטמון לשני קובצי השורש ושמרו את נתיבי ההפצות הקודמות יציבים. השער דוחה זוג קבצים שאינו תואם, הפניות HTTP וקבצים עם גודל או גיבוב שגויים.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planAddresses } from '../../../scripts/Sync-CameraAddresses.mjs';
+import { planAddresses } from '../../../scripts/Sync-CameraAddresses.mts';
 
 const source = (host, lens = '0', did = 'fixture') => ({
   did,

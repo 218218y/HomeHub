@@ -604,17 +604,17 @@ foreach ($scenario in $cases) {
         'pointer-reorder.d.ts',
         'floating-notice.css',
       ].map(path => changed(`shared/ui/${path}`, all)),
-      changed('scripts/cloud-web-artifact.mjs', ['platform'], 'export {};'),
+      changed('scripts/cloud-web-artifact.mts', ['platform'], 'export {};'),
       ...[
-        'scripts/gateway-config.mjs',
-        'scripts/configure-tailnet.mjs',
-        'scripts/tailnet-setup.mjs',
+        'scripts/gateway-config.mts',
+        'scripts/configure-tailnet.mts',
+        'scripts/tailnet-setup.mts',
         'config/lan-tailnet.example.json',
         'config/gateways.example.json',
         'Configure-Tailnet.bat',
         'Setup-Tailnet.bat',
       ].map(path => changed(path, ['platform'])),
-      changed('scripts/build-device-web.mjs', ['camera', 'lighting', 'switcher', 'aircare'], 'export {};'),
+      changed('scripts/build-device-web.mts', ['camera', 'lighting', 'switcher', 'aircare'], 'export {};'),
       // Platform embeds the Gateway dashboard and its shared UI dependencies.
       changed('hub/frontend/gateway-home.tsx', ['platform', 'hub'], 'export {};'),
     ]);

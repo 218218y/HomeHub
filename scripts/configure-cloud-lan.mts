@@ -1,9 +1,21 @@
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { networkInterfaces } from 'node:os';
-import { currentListeners, saveGatewayListener } from './gateway-config.mjs';
-import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mjs';
+import type { NetworkInterfaceInfo } from 'node:os';
+import { currentListeners, dataDirectory, saveGatewayListener } from './gateway-config.mts';
+import { hasCode } from './error-code.mts';
+import type { Listener } from './gateway-config.mts';
+import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mts';
 
+type CloudLanOptions = {
+  configPath: string;
+  directory: string;
+  address?: string | undefined;
+  subnet?: string | undefined;
+  thisPC?: boolean;
+  acme?: boolean;
+  interfaces?: NodeJS.Dict<NetworkInterfaceInfo[]>;
+};
 // Sets only the "local" listener of gateways.json; a "remote" (Tailscale) listener is kept.
 export async function configureCloudLan({
   configPath,
@@ -13,7 +25,7 @@ export async function configureCloudLan({
   thisPC = false,
   acme = false,
   interfaces = networkInterfaces(),
-}) {
+}: CloudLanOptions) {
   const { cloudOrigin, gateways } = await readCloudConfig(configPath);
   if (!gateways.local) throw new Error('The cloud configuration has no "local" gateway');
   const gateway = new URL(gateways.local);
@@ -39,11 +51,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const acme = args[0] === '--acme';
     if (acme) args.shift();
     const configPath = await defaultCloudConfig();
-    const directory = resolve(process.env.HOMEHUB_DATA || join(process.env.LOCALAPPDATA, 'HomeHub'));
+    const directory = dataDirectory();
     if (!acme && args.length === 1 && args[0] === '--describe') {
       // The cloud configuration, and where this computer's listeners answer (none on a client computer).
-      const found = await currentListeners(directory).catch(error => {
-        if (error.code === 'ENOENT') return { listeners: {} };
+      const found = await currentListeners(directory).catch((error): { listeners: Record<string, Listener> } => {
+        if (hasCode(error, 'ENOENT')) return { listeners: {} };
         throw error;
       });
       const listeners = Object.fromEntries(
@@ -65,7 +77,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       'Local listener saved in gateways.json; any remote listener is unchanged. Check Manage.cmd lan-status, DNS, certificate trust and firewall before use.',
     );
   } catch (error) {
-    console.error('LAN configuration failed: ' + error.message);
+    console.error('LAN configuration failed: ' + (error instanceof Error ? error.message : error));
     process.exitCode = 1;
   }
 }

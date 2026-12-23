@@ -8,7 +8,7 @@ try {
         throw 'Right-click Setup-CloudLocal.bat and Run as administrator using the SAME Windows account as HomeHub.'
     }
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
-    $configure = Join-Path $PSScriptRoot 'configure-cloud-lan.mjs'
+    $configure = Join-Path $PSScriptRoot 'configure-cloud-lan.mts'
     $raw = & $node $configure --describe
     if ($LASTEXITCODE) { throw 'Cloud configuration validation failed.' }
     $config = $raw | ConvertFrom-Json

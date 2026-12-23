@@ -1,18 +1,28 @@
 // Deliberately in-memory demo data. No imports from hardware, storage or production services.
 import { randomUUID } from 'node:crypto';
-import { components } from './config.mjs';
+import { components } from './config.mts';
+import type { DreameShortcutSnapshot } from '../../hub/frontend/dreame-shortcut-contract.mts';
+import type { Unchecked } from '../../platform/unchecked.mts';
 import {
   dreameIdentity,
   dreameShortcutActions,
   readDreameIntent,
 } from '../../hub/frontend/dreame-shortcut-contract.mts';
+/** What a browser sent. The demo stores it as it is, like the simple editors it stands for. */
+type Body = Record<string, Unchecked>;
+type Reply = { status: number; body: unknown };
+type Item = { id: string; [field: string]: Unchecked };
+type AirDevice = ReturnType<typeof fixtureAir>;
+type Slot = { id: string; enabled: boolean; [field: string]: unknown };
+export type CameraFixture = { id: string; name: string; alias: string; room: string; layoutId: string };
+
 const now = () => Math.floor(Date.now() / 1000);
 const verified = () => ({ state: 'verified', code: 'verified', retryable: false });
 const success = () => ({ status: 'verified', result: 'verified', outcome: verified() });
-const missing = () => ({ status: 404, body: { detail: 'devUnsupported' } });
-const reply = (body, status = 200) => ({ status, body });
+const missing = (): Reply => ({ status: 404, body: { detail: 'devUnsupported' } });
+const reply = (body: unknown, status = 200): Reply => ({ status, body });
 const identifier = () => randomUUID().replaceAll('-', '');
-const fixtureAir = (id, name, room, pm25) => ({
+const fixtureAir = (id: string, name: string, room: string, pm25: number) => ({
   id,
   name,
   room,
@@ -32,7 +42,7 @@ const fixtureAir = (id, name, room, pm25) => ({
     sound: true,
     childLock: false,
     brightness: 2,
-  },
+  } as Record<string, boolean | number>,
   controls: ['power', 'mode', 'favoriteLevel', 'sound', 'childLock', 'brightness'],
 });
 const lamp = {
@@ -48,7 +58,7 @@ const lamp = {
   ambient_saturation: 60,
   ambient_mode: 2,
 };
-const switchDevice = {
+const switchDevice: Item = {
   id: '000000000000000000000001',
   name: 'Switcher Demo',
   alias: 'מתג לדוגמה',
@@ -71,7 +81,7 @@ const switchDevice = {
   auto_seconds: 3600,
   schedule_summary: { active: 0, stale: false, next: null },
 };
-const climateDevice = {
+const climateDevice: Item = {
   id: 'demo-climate',
   name: 'מזגן לדוגמה',
   area: 'סלון',
@@ -95,6 +105,7 @@ const climateDevice = {
     energy: 0,
   },
 };
+const phaseAfter = { start: 'cleaning', pause: 'paused', resume: 'cleaning', dock: 'docked', stop: 'idle' } as const;
 export const dreameShortcutFixtureId = '00000000-0000-4000-8000-000000000001';
 const ruleDefaults = {
   kind: 'weekly',
@@ -107,19 +118,20 @@ const ruleDefaults = {
   next: null,
   skipping: false,
 };
-function collection(items, path, method, body, defaults = {}) {
+function collection(items: Item[], path: string[], method: string, body: Body, defaults: Body = {}) {
   const id = path[1];
   const index = items.findIndex(item => item.id === id);
+  const found = items[index];
   if (method === 'GET' && !id) return reply(items);
   if (method === 'POST' && !id) {
     const item = { ...defaults, ...body, id: identifier() };
     items.push(item);
     return reply(item, 201);
   }
-  if (index < 0) return missing();
+  if (!found) return missing();
   if (method === 'PATCH' && path.length === 2) {
-    Object.assign(items[index], body);
-    return reply(items[index]);
+    Object.assign(found, body);
+    return reply(found);
   }
   if (method === 'DELETE' && path.length === 2) {
     items.splice(index, 1);
@@ -127,8 +139,16 @@ function collection(items, path, method, body, defaults = {}) {
   }
   return missing();
 }
-export function createFixtures(id, selected = Object.keys(components), map = components, reportStatus) {
-  let air = [fixtureAir('386af412', 'מטהר לדוגמה', 'סלון', 8), fixtureAir('786af400', 'מטהר נוסף', 'חדר עבודה', 22)];
+export function createFixtures(
+  id: string,
+  selected: string[] = Object.keys(components),
+  map = components,
+  reportStatus?: (id: string) => string,
+) {
+  let air: AirDevice[] = [
+    fixtureAir('386af412', 'מטהר לדוגמה', 'סלון', 8),
+    fixtureAir('786af400', 'מטהר נוסף', 'חדר עבודה', 22),
+  ];
   const lighting = {
     name: 'תאורה לדוגמה',
     online: true,
@@ -142,10 +162,10 @@ export function createFixtures(id, selected = Object.keys(components), map = com
       ip: '192.0.2.10',
       commands: ['cron_get', 'cron_add', 'cron_del'],
     },
-    profiles: [],
-    schedules: [],
+    profiles: [] as Item[],
+    schedules: [] as Item[],
     history: [],
-    active_profile: null,
+    active_profile: null as string | null,
     health: { components: {} },
   };
   const switcher = {
@@ -156,24 +176,24 @@ export function createFixtures(id, selected = Object.keys(components), map = com
   };
   const climate = {
     devices: [structuredClone(climateDevice)],
-    schedules: [],
-    groups: [],
+    schedules: [] as Item[],
+    groups: [] as Item[],
     display: { theme: 'system', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
     discovery: null,
     health: { running: true, components: {} },
     history: [],
   };
-  const cameras = ['כניסה לדוגמה', 'חצר לדוגמה', 'מחסן לדוגמה'].map((name, n) => ({
+  const cameras: CameraFixture[] = ['כניסה לדוגמה', 'חצר לדוגמה', 'מחסן לדוגמה'].map((name, n) => ({
     id: String(n + 1).padStart(24, '0'),
     name,
     alias: '',
     room: '',
     layoutId: String(n + 1).padStart(24, '0'),
   }));
-  let timer = [],
-    preview = null;
-  const switchPlans = [];
-  const dreame = {
+  let timer: { delay: unknown }[] = [];
+  let preview: typeof lamp | null = null;
+  const switchPlans: Slot[] = [];
+  const dreame: Omit<DreameShortcutSnapshot, 'cleaningScope'> & { cleaningScope: 'all' | null } = {
     device: { id: dreameShortcutFixtureId, name: 'שואב לדוגמה' },
     phase: 'idle',
     connection: 'online',
@@ -183,10 +203,10 @@ export function createFixtures(id, selected = Object.keys(components), map = com
     canCancel: false,
   };
   const dreameCsrf = randomUUID();
-  const dreameReceipts = new Map();
+  const dreameReceipts = new Map<string, unknown>();
   const eventSnapshot = () =>
     id === 'lighting' ? lighting : id === 'climate' ? climate : id === 'switcher' ? switcher : null;
-  function handle(method, url, body = {}) {
+  function handle(method: string, url: URL, body: Body = {}): Reply {
     const path = url.pathname.split('/').filter(Boolean);
     if (url.pathname === '/health' || url.pathname === '/health/homehub')
       return reply(
@@ -330,7 +350,8 @@ export function createFixtures(id, selected = Object.keys(components), map = com
       if (method === 'GET' && p[0] === 'summary') return reply({ ...success(), ...switcher });
       if (method === 'GET' && p[0] === 'history') return reply([]);
       if (p[0] === 'devices' && p[1] === switchDevice.id) {
-        const d = switcher.devices[0];
+        const [d] = switcher.devices;
+        if (!d) return missing();
         if (p[2] === 'power' && method === 'POST') {
           d.state = body.on ? 'on' : 'off';
           d.watts = body.on ? 1500 : 0;
@@ -350,6 +371,7 @@ export function createFixtures(id, selected = Object.keys(components), map = com
           if (method === 'GET') return reply({ items: switchPlans, revision, read_at: now() });
           if (body.revision !== revision) return reply({ detail: 'schedule_changed' }, 409);
           const index = switchPlans.findIndex(slot => slot.id === p[3]);
+          const plan = switchPlans[index];
           if (method === 'POST' && !p[3]) {
             const id = Array.from({ length: 16 }, (_, n) => String(n)).find(
               id => !switchPlans.some(slot => slot.id === id),
@@ -365,10 +387,10 @@ export function createFixtures(id, selected = Object.keys(components), map = com
               editable: true,
               enabled: true,
             });
-          } else if (index < 0) return missing();
+          } else if (!plan) return missing();
           else if (method === 'PATCH')
             Object.assign(
-              switchPlans[index],
+              plan,
               Object.fromEntries(
                 Object.entries(body).filter(([key]) => ['start', 'end', 'days', 'enabled'].includes(key)),
               ),
@@ -434,7 +456,7 @@ export function createFixtures(id, selected = Object.keys(components), map = com
       if (p[0] === 'cameras' && p[2] === 'presentation' && method === 'PATCH') {
         const c = cameras.find(c => c.id === p[1]);
         if (!c) return missing();
-        for (const key of ['alias', 'room']) if (typeof body[key] === 'string') c[key] = body[key];
+        for (const key of ['alias', 'room'] as const) if (typeof body[key] === 'string') c[key] = body[key];
         return reply(c);
       }
       return missing();
@@ -450,21 +472,22 @@ export function createFixtures(id, selected = Object.keys(components), map = com
         return reply({ apiVersion: 1, snapshot: dreame, csrf: dreameCsrf });
       }
       if (p[0] === 'v1' && p[1] === 'commands') {
-        if (method === 'GET' && p.length === 3 && dreameIdentity(p[2])) {
-          return dreameReceipts.has(p[2]) ? reply(dreameReceipts.get(p[2])) : missing();
+        const wanted = p[2];
+        if (method === 'GET' && p.length === 3 && wanted && dreameIdentity(wanted)) {
+          return dreameReceipts.has(wanted) ? reply(dreameReceipts.get(wanted)) : missing();
         }
         if (method === 'POST' && p.length === 2 && body?.deviceId === dreameShortcutFixtureId) {
           try {
             const intent = readDreameIntent({ id: body.id, issuedAt: body.issuedAt, kind: body.command?.kind });
-            if (!dreameShortcutActions(dreame).includes(intent.kind)) return reply({ detail: 'commandConflict' }, 409);
-            dreame.phase = { start: 'cleaning', pause: 'paused', resume: 'cleaning', dock: 'docked', stop: 'idle' }[
-              intent.kind
-            ];
+            const { cleaningScope, ...shown } = dreame;
+            const allowed = dreameShortcutActions(cleaningScope ? { ...shown, cleaningScope } : shown);
+            if (!allowed.includes(intent.kind)) return reply({ detail: 'commandConflict' }, 409);
+            dreame.phase = phaseAfter[intent.kind];
             dreame.workActive = dreame.canCancel = ['cleaning', 'paused'].includes(dreame.phase);
             dreame.cleaningScope = dreame.workActive ? 'all' : null;
             const receipt = { id: intent.id, status: 'verified' };
             dreameReceipts.set(intent.id, receipt);
-            if (dreameReceipts.size > 32) dreameReceipts.delete(dreameReceipts.keys().next().value);
+            if (dreameReceipts.size > 32) dreameReceipts.delete(dreameReceipts.keys().next().value ?? '');
             return reply(receipt);
           } catch {
             return reply({ detail: 'invalidCommand' }, 400);

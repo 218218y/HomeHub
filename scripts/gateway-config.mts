@@ -1,31 +1,48 @@
 import { readFile, readdir, lstat, copyFile, constants } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
+import type { NetworkInterfaceInfo } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { gatewayTls } from '../platform/gateway-access.mts';
 import { gatewaySettings, listenerIdPattern, verifyGatewayInterface } from '../platform/gateway-network.mts';
 import { gatewayConfiguration, legacyListenerId, maxListeners } from '../platform/gateway-listeners.mts';
+import { loadFailureReason } from '../platform/gateway-host.mts';
 import { runtimeRegistry } from '../platform/runtime-contract.mts';
 import { writeAtomicJson } from '../shared/node/atomic-json.mts';
+import type { Unchecked } from '../platform/unchecked.mts';
+import { hasCode } from './error-code.mts';
+
+/** One listener as gateways.json holds it. gatewaySettings checks it before anything uses it. */
+export type Listener = Record<string, Unchecked>;
+export type Listeners = Record<string, Listener>;
+type Interfaces = NodeJS.Dict<NetworkInterfaceInfo[]>;
 
 // The one persistence path of the configuration tools. They write gateways.json and change
 // one named listener at a time; lan.json is never modified, so an older Platform keeps
 // its own configuration after a rollback.
 
-const readJson = async path => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
-async function optionalJson(path) {
+/** The data directory of the HomeHub that these tools configure. */
+export function dataDirectory() {
+  if (process.env.HOMEHUB_DATA) return resolve(process.env.HOMEHUB_DATA);
+  if (!process.env.LOCALAPPDATA) throw new Error('Set HOMEHUB_DATA to the data directory of HomeHub');
+  return resolve(process.env.LOCALAPPDATA, 'HomeHub');
+}
+
+const readJson = async (path: string | URL): Promise<Unchecked> =>
+  JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+async function optionalJson(path: string): Promise<Unchecked> {
   const info = await lstat(path).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
+    if (!hasCode(error, 'ENOENT')) throw error;
   });
   if (!info) return undefined;
   if (!info.isFile()) throw new Error('Unsafe existing ' + basename(path));
   return readJson(path);
 }
 
-export async function reservedPorts(directory) {
+export async function reservedPorts(directory: string) {
   const defaults = await readJson(new URL('../config/apps.json', import.meta.url));
   const overrides = await readJson(join(directory, 'homehub.json')).catch(error => {
-    if (error.code === 'ENOENT') return {};
+    if (hasCode(error, 'ENOENT')) return {};
     throw error;
   });
   return Object.values(runtimeRegistry(defaults, overrides).ports);
@@ -36,7 +53,9 @@ export async function reservedPorts(directory) {
  * describes, under the name Platform reads it by; a disabled or unusable lan.json is not
  * taken over, as Platform does not use it either.
  */
-export async function currentListeners(directory) {
+export async function currentListeners(
+  directory: string,
+): Promise<{ source: 'gateways.json' | 'lan.json' | null; listeners: Listeners }> {
   const file = await optionalJson(join(directory, 'gateways.json'));
   if (file !== undefined) {
     gatewayConfiguration({ gateways: file }); // Refuse to build on a malformed file.
@@ -56,7 +75,7 @@ export async function currentListeners(directory) {
 }
 
 /** The listener's own preflight: its address on this computer, and a certificate that is valid now. */
-async function preflight(directory, id, value, reserved, interfaces) {
+async function preflight(directory: string, id: string, value: Listener, reserved: number[], interfaces: Interfaces) {
   const settings = gatewaySettings(value, reserved, id);
   if (!settings) throw new Error('Configuration tool requires an enabled gateway');
   if (settings.scope === 'tailnet') verifyGatewayInterface(settings, interfaces);
@@ -75,21 +94,30 @@ async function preflight(directory, id, value, reserved, interfaces) {
 }
 
 /** Every listener must be valid and free of conflicts before the file is written. */
-function validateAll(listeners, reserved) {
+function validateAll(listeners: Listeners, reserved: number[]) {
   const invalid = [...gatewayConfiguration({ gateways: { format: 2, listeners } }, reserved).listeners.values()].filter(
     entry => entry.error,
   );
   if (invalid.length) {
     throw new Error(
       'gateways.json would not be valid (' +
-        invalid.map(entry => entry.id + ': ' + (entry.error?.reason ?? 'invalid')).join(', ') +
+        invalid.map(entry => entry.id + ': ' + loadFailureReason(entry.error)).join(', ') +
         '). Nothing changed.',
     );
   }
 }
 
+type SavedListener = {
+  path: string;
+  id: string;
+  origin: string;
+  expiresAt: string;
+  tookOver?: string[];
+  backup?: string;
+};
 /** Replace one listener and keep the others. A backup of the previous gateways.json is kept. */
-export async function saveGatewayListener({ directory, id, value, interfaces = networkInterfaces() }) {
+type SaveOptions = { directory: string; id: string; value: Listener; interfaces?: Interfaces };
+export async function saveGatewayListener({ directory, id, value, interfaces = networkInterfaces() }: SaveOptions) {
   if (!(await lstat(directory)).isDirectory()) throw new Error('Install HomeHub and use its existing data directory');
   if (!listenerIdPattern.test(id)) throw new Error('Invalid gateway listener name');
   const reserved = await reservedPorts(directory);
@@ -100,7 +128,7 @@ export async function saveGatewayListener({ directory, id, value, interfaces = n
     throw new Error('At most ' + maxListeners + ' gateway listeners are supported');
   validateAll(listeners, reserved);
   const path = join(directory, 'gateways.json');
-  const result = {
+  const result: SavedListener = {
     path,
     id,
     origin: settings.origin,
@@ -125,17 +153,22 @@ const backupName = /^lan-before-(?:tailnet|cloud)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-
  * the remote listener from the newest tailnet configuration. The remote listener takes the
  * site's sibling name only when a valid ACME certificate for that name exists; otherwise it
  * keeps its Tailscale name and is opened directly, as before.
- * @param {{ directory: string, remote?: { hostname: string, port: number, cloudOrigin: string } | undefined }} options
  */
-export async function planGatewayMigration({ directory, remote }) {
+export async function planGatewayMigration({
+  directory,
+  remote,
+}: {
+  directory: string;
+  remote?: { hostname: string; port: number; cloudOrigin: string } | undefined;
+}) {
   if ((await optionalJson(join(directory, 'gateways.json'))) !== undefined)
     throw new Error(
       'gateways.json already exists; nothing to migrate. Change a listener with Setup-CloudLocal.bat or Setup-Tailnet.bat prepare.',
     );
   const reserved = await reservedPorts(directory);
-  const candidate = async name => {
+  const candidate = async (name: string) => {
     try {
-      const value = await readJson(join(directory, name));
+      const value: Listener = await readJson(join(directory, name));
       const settings = gatewaySettings(value, reserved);
       return settings ? { name, value, scope: settings.scope } : null;
     } catch {
@@ -153,8 +186,8 @@ export async function planGatewayMigration({ directory, remote }) {
   ].filter(entry => entry !== null);
   const local = found.find(entry => entry.scope !== 'tailnet');
   const tailnet = found.find(entry => entry.scope === 'tailnet');
-  const listeners = {};
-  const notes = [];
+  const listeners: Listeners = {};
+  const notes: string[] = [];
   if (local) {
     listeners.local = local.value;
     notes.push('local: ' + local.scope + ' listener from ' + local.name);
@@ -201,7 +234,15 @@ export async function planGatewayMigration({ directory, remote }) {
 }
 
 /** Write the proposed gateways.json after the same preflight every listener gets on its own. */
-export async function applyGatewayMigration({ directory, listeners, interfaces = networkInterfaces() }) {
+export async function applyGatewayMigration({
+  directory,
+  listeners,
+  interfaces = networkInterfaces(),
+}: {
+  directory: string;
+  listeners: Listeners;
+  interfaces?: Interfaces;
+}) {
   const reserved = await reservedPorts(directory);
   validateAll(listeners, reserved);
   const results = [];

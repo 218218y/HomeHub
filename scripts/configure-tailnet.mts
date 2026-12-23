@@ -1,9 +1,21 @@
-import { join, resolve } from 'node:path';
+import type { NetworkInterfaceInfo } from 'node:os';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { saveGatewayListener } from './gateway-config.mjs';
+import { dataDirectory, saveGatewayListener } from './gateway-config.mts';
 import { publishTailnetCertificate } from '../platform/gateway-access.mts';
-import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mjs';
+import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mts';
 
+type TailnetListener = {
+  directory: string;
+  address: string | undefined;
+  hostname: string | undefined;
+  port: number;
+  interfaceName: string | undefined;
+  peers: string[];
+  tlsSource?: 'acme' | 'tailscale';
+  cloudOrigin?: string | undefined;
+  interfaces?: NodeJS.Dict<NetworkInterfaceInfo[]>;
+};
 // Sets only the "remote" listener of gateways.json; the local listener is kept. No changes
 // to Tailscale, Windows Firewall, DNS, certificates or hardware ownership are made here.
 // tlsSource "tailscale": the MagicDNS name and Tailscale's certificate, opened directly.
@@ -18,7 +30,7 @@ export async function configureTailnet({
   tlsSource = 'tailscale',
   cloudOrigin,
   interfaces,
-}) {
+}: TailnetListener) {
   if (!Array.isArray(peers) || !peers.length || !peers.every(peer => typeof peer === 'string' && !peer.includes('/')))
     throw new Error('Specify exact peer IPv4 addresses');
   const value = {
@@ -32,15 +44,15 @@ export async function configureTailnet({
     ...(cloudOrigin !== undefined && { cloudOrigin }),
     subnets: peers.map(peer => peer + '/32'),
   };
-  return saveGatewayListener({ directory, id: 'remote', value, interfaces });
+  return saveGatewayListener({ directory, id: 'remote', value, ...(interfaces && { interfaces }) });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const [mode, ...args] = process.argv.slice(2);
-    const directory = resolve(process.env.HOMEHUB_DATA || join(process.env.LOCALAPPDATA, 'HomeHub'));
-    if (mode === '--publish-certificate' && args.length === 3 && args.every(Boolean)) {
-      const [hostname, certificatePath, keyPath] = args;
+    const directory = dataDirectory();
+    const [hostname, certificatePath, keyPath] = args;
+    if (mode === '--publish-certificate' && args.length === 3 && hostname && certificatePath && keyPath) {
       console.log(
         JSON.stringify(await publishTailnetCertificate(directory, hostname, certificatePath, keyPath), null, 2),
       );
@@ -72,7 +84,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       );
     }
   } catch (error) {
-    console.error('Tailnet configuration failed: ' + error.message);
+    console.error('Tailnet configuration failed: ' + (error instanceof Error ? error.message : error));
     process.exitCode = 1;
   }
 }

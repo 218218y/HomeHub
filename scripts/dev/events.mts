@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
+import type { DevComponent } from './config.mts';
 
 // A deliberately small, read-only event transport for the two existing browser
 // clients. No application data is accepted over WebSocket. HMR uses Vite's own socket.
-export function frame(payload, opcode = 1) {
+export function frame(payload: string | Uint8Array, opcode = 1) {
   const data = Buffer.from(payload);
   const header = Buffer.alloc(data.length < 126 ? 2 : data.length <= 65535 ? 4 : 10);
   header[0] = 0x80 | opcode;
@@ -16,9 +19,13 @@ export function frame(payload, opcode = 1) {
   }
   return Buffer.concat([header, data]);
 }
-export function eventTransport(server, component, snapshot) {
-  const streams = new Set();
-  const sockets = new Set();
+export function eventTransport(
+  server: Server,
+  component: Pick<DevComponent, 'id' | 'port' | 'origin'>,
+  snapshot: () => unknown,
+) {
+  const streams = new Set<ServerResponse>();
+  const sockets = new Set<Duplex>();
   function send() {
     const data = JSON.stringify(snapshot());
     for (const res of streams) {
@@ -30,7 +37,7 @@ export function eventTransport(server, component, snapshot) {
       else socket.write(frame(data));
     }
   }
-  function sse(req, res) {
+  function sse(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-store',
@@ -40,7 +47,7 @@ export function eventTransport(server, component, snapshot) {
     res.on('close', () => streams.delete(res));
     res.write(`data: ${JSON.stringify(snapshot())}\n\n`);
   }
-  function upgrade(req, socket, head) {
+  function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     if (req.headers['sec-websocket-protocol'] === 'vite-hmr') return;
     if (component.id === 'camera' && (req.url?.startsWith('/stream?') || req.url?.startsWith('/api/devices/'))) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
@@ -67,18 +74,20 @@ export function eventTransport(server, component, snapshot) {
     socket.on('close', () => sockets.delete(socket));
     socket.on('error', () => socket.destroy());
     let pending = Buffer.alloc(0);
-    function incoming(chunk) {
+    function incoming(chunk: Buffer) {
       pending = Buffer.concat([pending, chunk]);
       if (pending.length > 4096) return socket.destroy();
       while (pending.length >= 2) {
-        const op = pending[0] & 15,
-          length = pending[1] & 127;
+        const first = pending.readUInt8(0);
+        const second = pending.readUInt8(1);
+        const op = first & 15;
+        const length = second & 127;
         // Clients only need close, ping and pong control frames; reject everything else.
-        if (pending[0] !== (0x80 | op) || ![8, 9, 10].includes(op) || !(pending[1] & 128) || length > 125)
+        if (first !== (0x80 | op) || ![8, 9, 10].includes(op) || !(second & 128) || length > 125)
           return socket.destroy();
         if (pending.length < 6 + length) return;
         const data = Buffer.from(pending.subarray(6, 6 + length));
-        for (let i = 0; i < data.length; i++) data[i] ^= pending[2 + (i % 4)];
+        for (let i = 0; i < data.length; i++) data[i] = data.readUInt8(i) ^ pending.readUInt8(2 + (i % 4));
         pending = pending.subarray(6 + length);
         if (op === 8) {
           socket.end(frame(data, 8));

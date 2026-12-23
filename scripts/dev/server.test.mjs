@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath } from 'vite';
-import { components, root } from './config.mjs';
-import { startComponent } from './server.mjs';
+import { components, root } from './config.mts';
+import { startComponent } from './server.mts';
 const selected = Object.keys(components);
 const expected = {
   hub: '/home-client.tsx',

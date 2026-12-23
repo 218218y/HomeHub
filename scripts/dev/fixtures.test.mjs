@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { components, describeComponents, parseStartArgs, registry, selectComponents } from './config.mjs';
-import { createFixtures } from './fixtures.mjs';
-import { frame } from './events.mjs';
+import { components, describeComponents, parseStartArgs, registry, selectComponents } from './config.mts';
+import { createFixtures } from './fixtures.mts';
+import { frame } from './events.mts';
 const request = (api, method, path, body) => api.handle(method, new URL(path, 'http://127.0.0.1'), body);
 test('DEV ports do not overlap production and selections include the hub', () => {
   assert.equal(new Set(Object.values(components).map(c => c.port)).size, 7);
@@ -67,7 +67,7 @@ test('event transport delivers SSE snapshots and rejects a foreign WebSocket ori
   const { createServer } = await import('node:http');
   const { once } = await import('node:events');
   const { connect } = await import('node:net');
-  const { eventTransport } = await import('./events.mjs');
+  const { eventTransport } = await import('./events.mts');
   let events;
   const http = createServer((req, res) => events.sse(req, res));
   http.listen(0, '127.0.0.1');

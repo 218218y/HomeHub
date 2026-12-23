@@ -8,10 +8,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { components, root } from './config.mjs';
-import { sandboxDirectory } from './control.mjs';
-import { startLightingSandbox } from './lighting.mjs';
-import { startComponent } from './server.mjs';
+import { components, root } from './config.mts';
+import { sandboxDirectory } from './control.mts';
+import { startLightingSandbox } from './lighting.mts';
+import { startComponent } from './server.mts';
 
 async function freePort() {
   const socket = createServer();

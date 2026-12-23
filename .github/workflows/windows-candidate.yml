@@ -33,7 +33,7 @@ on:
       - '!Dev.cmd'
       - '!scripts/dev/**'
       # The packaging run executes these itself.
-      - 'scripts/dev/dependencies.mjs'
+      - 'scripts/dev/dependencies.mts'
       - 'tests/lifecycle.test.mjs'
       - 'tests/registered-component.test.mjs'
       - 'tests/setup.test.mjs'
@@ -68,7 +68,7 @@ on:
       - '!Dev.cmd'
       - '!scripts/dev/**'
       # The packaging run executes these itself.
-      - 'scripts/dev/dependencies.mjs'
+      - 'scripts/dev/dependencies.mts'
       - 'tests/lifecycle.test.mjs'
       - 'tests/registered-component.test.mjs'
       - 'tests/setup.test.mjs'

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 /** Where the relative paths of a report start, and which tracked files its suite is responsible for. */
-const areas = {
+const areas: Record<string, { base: string; files: RegExp }> = {
   platform: { base: '.', files: /^platform\/.+\.m[jt]s$/ },
   camera: { base: '.', files: /^apps\/camera\/(?!tests\/|build\/).+\.(?:mjs|mts|js|ts)$/ },
   aircare: { base: 'apps/aircare', files: /^apps\/aircare\/[^/]+\.py$/ },
@@ -18,14 +18,12 @@ const areas = {
   'dreame-engine': { base: 'apps/dreame', files: /^apps\/dreame\/services\/.+\.rs$/ },
 };
 
-/**
- * @param {string} report
- * @param {string} base
- * @returns {Map<string, Map<number, boolean>>} The lines of every file, and whether a test ran them.
- */
-export function readReport(report, base) {
-  const files = new Map();
-  let lines = new Map();
+/** The lines of every file, and whether a test ran them. */
+type Report = Map<string, Map<number, boolean>>;
+
+export function readReport(report: string, base: string): Report {
+  const files: Report = new Map();
+  let lines = new Map<number, boolean>();
   for (const row of report.split(/\r?\n/)) {
     if (row.startsWith('SF:')) {
       const path = row.slice(3);
@@ -34,21 +32,17 @@ export function readReport(report, base) {
       lines = files.get(name) ?? new Map();
       files.set(name, lines);
     } else if (row.startsWith('DA:')) {
-      const [line, hits] = row.slice(3).split(',').map(Number);
+      const [line = 0, hits] = row.slice(3).split(',').map(Number);
       lines.set(line, Boolean(hits) || lines.get(line) === true);
     }
   }
   return files;
 }
 
-/**
- * @param {Map<string, Map<number, boolean>>} report
- * @param {string[]} tracked
- */
-export function summarize(report, tracked) {
+export function summarize(report: Report, tracked: string[]) {
   let covered = 0;
   let total = 0;
-  const unloaded = [];
+  const unloaded: string[] = [];
   for (const file of tracked) {
     const lines = report.get(file);
     if (!lines) unloaded.push(file);
@@ -60,17 +54,17 @@ export function summarize(report, tracked) {
   return { covered, total, unloaded };
 }
 
-async function main(/** @type {string} */ directory) {
+async function main(directory: string) {
   const tracked = execFileSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 26 }).split(
     '\0',
   );
   const reports = (await readdir(directory)).filter(name => name.endsWith('.lcov')).sort();
   if (!reports.length) throw new Error('There are no coverage reports in ' + directory);
   const rows = ['| Area | Lines run by tests | Files that no test loads |', '| --- | --- | --- |'];
-  const missing = [];
+  const missing: string[] = [];
   for (const name of reports) {
     const id = name.slice(0, -'.lcov'.length);
-    const area = areas[/** @type {keyof typeof areas} */ (id)];
+    const area = areas[id];
     if (!area) throw new Error('Unknown coverage area ' + id);
     const report = readReport(await readFile(join(directory, name), 'utf8'), area.base);
     const { covered, total, unloaded } = summarize(

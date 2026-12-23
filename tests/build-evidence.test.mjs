@@ -716,7 +716,7 @@ test('npm build cache rejects changed package bytes, locks and missing native de
   const modules = join(directory, 'node_modules');
   const packagePath = join(modules, 'example');
   const nativePath = join(modules, 'native-example');
-  const checker = fileURLToPath(new URL('../scripts/dev/dependencies.mjs', import.meta.url));
+  const checker = fileURLToPath(new URL('../scripts/dev/dependencies.mts', import.meta.url));
   const run = promisify(execFile);
   const check = async (...args) => (await run(process.execPath, [checker, directory, ...args])).stdout.trim();
   await mkdir(packagePath, { recursive: true });
@@ -771,7 +771,7 @@ test('npm build cache covers every workspace, its own packages and its link', as
   const modules = join(directory, 'node_modules');
   const workspace = join(directory, 'apps/example');
   const link = join(modules, 'example-app');
-  const checker = fileURLToPath(new URL('../scripts/dev/dependencies.mjs', import.meta.url));
+  const checker = fileURLToPath(new URL('../scripts/dev/dependencies.mts', import.meta.url));
   const run = promisify(execFile);
   const check = async (...args) => (await run(process.execPath, [checker, directory, ...args])).stdout.trim();
   await mkdir(modules, { recursive: true });

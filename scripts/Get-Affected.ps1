@@ -19,7 +19,7 @@ function CompareSource([string]$Revision) {
         '^apps/camera/(public/(archive-(contracts|coverage|media-lifecycle|scan-buffer|stream|timeline-model|window)|bounded-json|camera-(inventory|http)|fullscreen|layout-preference|mse-player|live-session|live-talk|live-recording|playback-controls|recording-player|talk-capture|live-quality-preference|video-zoom)\.js|web/live-quality\.tsx)$' { $null = $selected.Add('hub'); $null = $selected.Add('platform') }
         '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$|(?:Build-ConfigTool|Get-GoModuleDirectory)\.ps1$)' { $null = $selected.Add('platform') }
         '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
-        '^(shared/ui/react/|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mjs)$)' {
+        '^(shared/ui/react/|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mts)$)' {
             foreach ($id in 'camera','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/bounded-json\.(js|d\.ts)$' { foreach ($id in $order) { $null = $selected.Add($id) } }
@@ -36,13 +36,13 @@ function CompareSource([string]$Revision) {
         }
         '^(hub/(frontend/|build-gateway\.mts$|tsconfig\.json$)|shared/ui/)' { $null = $selected.Add('platform') }
         '^(hub/|platform/(rpc|upstream-websocket)\.mts$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
-        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet|gateways)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config)\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway(?:-listeners)?\.test\.mjs$)' { $null = $selected.Add('platform') }
-        '^(package(-lock)?\.json|tsconfig\.(base|web)\.json|scripts/(Build-Dependencies\.ps1|dev/dependencies\.mjs))$' {
+        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet|gateways)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config|error-code)\.mts$|scripts/tailnet-setup\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway(?:-listeners)?\.test\.mjs$)' { $null = $selected.Add('platform') }
+        '^(package(-lock)?\.json|tsconfig\.(base|web)\.json|scripts/(Build-Dependencies\.ps1|dev/dependencies\.mts))$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }
         '^scripts/(Provision-FFprobe|Test-Evidence)\.ps1$' { $null = $selected.Add('camera') }
         '^scripts/Build-Cache\.ps1$' { $null = $selected.Add('dreame') }
-        '^scripts/render-web\.mjs$' { $null = $selected.Add('hub'); $null = $selected.Add('camera') }
+        '^scripts/render-web\.mts$' { $null = $selected.Add('hub'); $null = $selected.Add('camera') }
         '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
         '^shared/python/local_home/' {
             foreach ($id in $pythonApps) { $null = $selected.Add($id) }

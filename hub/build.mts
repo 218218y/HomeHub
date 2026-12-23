@@ -2,7 +2,7 @@ import { build } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { renderWeb } from '../scripts/render-web.mjs';
+import { renderWeb } from '../scripts/render-web.mts';
 
 // frontend/home-render.tsx, built and loaded by renderWeb.
 type HubRenderer = { renderHubPage(page: 'index' | 'manage', html: string): string };

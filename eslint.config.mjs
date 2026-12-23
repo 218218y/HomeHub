@@ -16,6 +16,7 @@ const declared = [
   'hub/frontend/home-shortcut-order.mjs',
   'platform/cli.mjs',
   'platform/verify-package.mjs',
+  'scripts/tailnet-setup.mjs',
   'shared/ui/bounded-json.js',
   'shared/ui/home-shortcuts.js',
   'shared/ui/pointer-reorder.js',

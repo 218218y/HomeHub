@@ -1,27 +1,47 @@
 import { execFile, spawn } from 'node:child_process';
+import type { ChildProcessByStdio } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, watch } from 'node:fs';
+import type { FSWatcher } from 'node:fs';
+import type { Readable, Writable } from 'node:stream';
 import { lstat, mkdir, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { root } from './config.mjs';
-import { sandboxDirectory } from './control.mjs';
-import { windowsChildHost } from './child-host.mjs';
-import { loopbackBackend } from './loopback-backend.mjs';
+import { hasCode } from '../error-code.mts';
+import { root } from './config.mts';
+import type { DevComponent } from './config.mts';
+import { sandboxDirectory } from './control.mts';
+import type { BackendStatus } from './control.mts';
+import type { Resource } from './resources.mts';
+import { windowsChildHost } from './child-host.mts';
+import { loopbackBackend } from './loopback-backend.mts';
 
 const exec = promisify(execFile);
 const settings = { windowsHide: true, cwd: root };
 
+type SandboxOptions = { workspace?: string; profile?: string; register?: (resource: Resource) => void };
+/** One run of the Python backend. */
+type Run = {
+  child: ChildProcessByStdio<Writable, Readable, Readable>;
+  ended: boolean;
+  error: string;
+  listening: boolean;
+  exited: Promise<void>;
+};
+export type LightingSandbox = Awaited<ReturnType<typeof startLightingSandbox>>;
+
 export async function startLightingSandbox(
-  component,
-  python,
-  { workspace = root, profile = 'lighting-' + component.port, register } = {},
+  component: DevComponent,
+  interpreter: string | undefined,
+  { workspace = root, profile = 'lighting-' + component.port, register }: SandboxOptions = {},
 ) {
   const source = join(workspace, 'apps/lighting');
   const shared = join(workspace, 'shared/python/local_home/local_home');
   const entry = join(workspace, 'scripts/dev/lighting_sandbox.py');
-  if (!python) throw new Error('Start Lighting Sandbox through Dev.cmd to prepare its isolated Python environment.');
+  if (!interpreter)
+    throw new Error('Start Lighting Sandbox through Dev.cmd to prepare its isolated Python environment.');
+  const python: string = interpreter;
   const hostExecutable = process.platform === 'win32' ? await windowsChildHost() : null;
   const directory = await sandboxDirectory(profile);
   const data = join(directory, 'lighting.sqlite3');
@@ -33,7 +53,7 @@ export async function startLightingSandbox(
     'index.html',
   ]) {
     const stat = await lstat(join(directory, file)).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
+      if (!hasCode(error, 'ENOENT')) throw error;
     });
     if (stat && (!stat.isFile() || stat.nlink !== 1))
       throw new Error('Lighting Sandbox requires private regular data files.');
@@ -42,24 +62,24 @@ export async function startLightingSandbox(
   const env = Object.fromEntries(
     ['SystemRoot', 'WINDIR', 'TEMP', 'TMP'].filter(name => process.env[name]).map(name => [name, process.env[name]]),
   );
-  const watchers = [];
-  let running,
-    phase = 'starting',
-    closed = false,
-    timer,
-    rebuild,
-    pending = false;
-  let reason = null;
-  let saving;
+  const watchers: FSWatcher[] = [];
+  let running: Run | null = null;
+  let phase: string = 'starting';
+  let closed = false;
+  let timer: NodeJS.Timeout | undefined;
+  let rebuild: Promise<void> | null = null;
+  let pending = false;
+  let reason: string | null = null;
+  let saving: Promise<{ path: string }> | null = null;
   let generation = 0;
-  let lastReadyAt = null;
+  let lastReadyAt: string | null = null;
   const transport = loopbackBackend(component, {
     routes: [{ path: '/api/lighting/', prefix: true }, { path: '/api/events', ws: true }, { path: '/health' }],
     cookieName: 'homehub_dev_lighting_' + component.port,
     ready: () => phase === 'ready',
   });
 
-  function snapshot() {
+  function snapshot(): BackendStatus {
     return {
       phase,
       reason,
@@ -90,18 +110,18 @@ export async function startLightingSandbox(
       env: { ...env, HOMEHUB_DEV_PROXY_KEY: transport.key },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    const process = { child, ended: false, error: '', listening: false };
+    const process: Run = { child, ended: false, error: '', listening: false, exited: Promise.resolve() };
     let readyLine = '';
-    child.stdout.setEncoding('utf8').on('data', chunk => {
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       readyLine = (readyLine + chunk).slice(-256);
       if (readyLine.includes('homehub-lighting-listening\r\n') || readyLine.includes('homehub-lighting-listening\n'))
         process.listening = true;
     });
     child.stdin.on('error', () => {});
-    child.stderr.setEncoding('utf8').on('data', chunk => {
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       process.error = (process.error + chunk).slice(-4000);
     });
-    process.exited = new Promise(resolve => {
+    process.exited = new Promise<void>(resolve => {
       const end = () => {
         process.ended = true;
         if (running === process && phase === 'ready') {
@@ -189,13 +209,14 @@ export async function startLightingSandbox(
         }
       } catch (error) {
         reason = failure;
-        console.error(reason + '\n' + (error.stderr || error.message));
+        const detail = error instanceof Error && 'stderr' in error && error.stderr;
+        console.error(failure + '\n' + (detail || (error instanceof Error ? error.message : error)));
         try {
           await stopChild();
           phase = 'error';
         } catch (closeError) {
           phase = 'recovery-required';
-          reason = closeError.message;
+          reason = closeError instanceof Error ? closeError.message : String(closeError);
           console.error(closeError);
         }
       }
@@ -216,11 +237,12 @@ export async function startLightingSandbox(
   try {
     await launch();
     phase = 'ready';
-    for (const [directory, recursive] of [
+    const watched: [folder: string, recursive: boolean][] = [
       [source, false],
       [shared, true],
       [join(workspace, 'scripts/dev'), false],
-    ]) {
+    ];
+    for (const [directory, recursive] of watched) {
       const watcher = watch(directory, { recursive }, (_event, file) => {
         if (file?.endsWith('.py') && (directory !== join(workspace, 'scripts/dev') || file === 'lighting_sandbox.py'))
           schedule();

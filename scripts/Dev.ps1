@@ -8,7 +8,7 @@ if ($LASTEXITCODE -or ([version]$version -lt [version]'22.12.0') -or (([version]
     throw 'HomeHub DEV requires Node.js 22.12+ or Node.js 24+ (use the project-pinned Node version when possible).'
 }
 $nodeFlags = @(if ([version]$version -lt [version]'22.18.0') { '--experimental-strip-types' })
-$main = Join-Path $PSScriptRoot 'dev/main.mjs'
+$main = Join-Path $PSScriptRoot 'dev/main.mts'
 if ($devArgs.Count -eq 1 -and $devArgs[0] -eq 'check') {
     & $node @nodeFlags --test (Join-Path $PSScriptRoot 'dev/fixtures.test.mjs')
     exit $LASTEXITCODE

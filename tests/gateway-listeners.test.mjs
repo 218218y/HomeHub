@@ -641,7 +641,7 @@ test(
 
 test('The first gateways.json is proposed from lan.json and the kept backups, and is written only after every listener passes', async t => {
   const { planGatewayMigration, applyGatewayMigration, currentListeners, saveGatewayListener } =
-    await import('../scripts/gateway-config.mjs');
+    await import('../scripts/gateway-config.mts');
   const folder = await testWorkspace(t, 'gateway-migration');
   const local = {
     enabled: true,
@@ -692,7 +692,7 @@ test('The first gateways.json is proposed from lan.json and the kept backups, an
 });
 
 test('Tailnet check names the DNS record, the ACME certificate and both listeners in the site mode', async () => {
-  const { readTailscaleStatus, tailnetFindings } = await import('../scripts/tailnet-setup.mjs');
+  const { readTailscaleStatus, tailnetFindings } = await import('../scripts/tailnet-setup.mts');
   const now = Date.parse('2026-12-18T00:00:00Z');
   const status = readTailscaleStatus({
     BackendState: 'Running',

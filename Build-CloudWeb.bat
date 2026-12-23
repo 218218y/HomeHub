@@ -8,9 +8,9 @@ if errorlevel 1 (
     exit /b 1
 )
 if "%~1"=="" (
-    node.exe "%root%scripts\build-cloud-web.mjs"
+    node.exe "%root%scripts\build-cloud-web.mts"
 ) else (
-    node.exe "%root%scripts\build-cloud-web.mjs" "%~f1"
+    node.exe "%root%scripts\build-cloud-web.mts" "%~f1"
 )
 set "result=%errorlevel%"
 if not "%result%"=="0" (

@@ -22,7 +22,7 @@ import {
 } from '../platform/gateway-access.mts';
 import { gatewayHost } from '../platform/gateway-host.mts';
 import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mts';
-import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
+import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
 import { mountedHtml, mountedCss } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { appPolicy } from '../platform/gateway-policy.mts';
@@ -1874,8 +1874,8 @@ test('Cloud dist rejects unrelated files and concurrent builders without deletin
 
 test('Cloud deployment validates account project and production domain, uploads only isolated public assets and fails closed', async t => {
   const { deployCloudWeb, deploySettings, productionBranch, snapshotPublicFiles, wranglerArgs } =
-    await import('../scripts/deploy-cloud-web.mjs');
-  const { publicFiles } = await import('../scripts/build-cloud-web.mjs');
+    await import('../scripts/deploy-cloud-web.mts');
+  const { publicFiles } = await import('../scripts/build-cloud-web.mts');
   const folder = await testWorkspace(t, 'cloud-deploy');
   const configPath = join(folder, 'cloud.json'),
     deployConfigPath = join(folder, 'deploy.json');
@@ -1951,7 +1951,7 @@ test('Cloud deployment validates account project and production domain, uploads 
 });
 
 test('Cloud LAN configuration validates address subnet and certificate before writing the local listener and keeps lan.json for a rollback', async t => {
-  const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mjs');
+  const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mts');
   const folder = await testWorkspace(t, 'cloud-lan-config');
   const configPath = join(folder, 'cloud.json');
   const cloudOrigin = 'https://home.example.test',
@@ -2020,7 +2020,7 @@ test('Explicit this-PC gateway is bound only to loopback and requires the config
 });
 
 test('Same-PC configuration validates TLS and does not depend on network adapters', async t => {
-  const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mjs');
+  const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mts');
   const folder = await testWorkspace(t, 'cloud-this-pc');
   const configPath = join(folder, 'cloud.json');
   await fs.writeFile(
@@ -2040,7 +2040,7 @@ test('Same-PC configuration validates TLS and does not depend on network adapter
 
 test('Wrangler OAuth and API token are accepted without exposing credential output; account discovery is unambiguous', async () => {
   const { authToken, discoverProject, productionBranch, deploySettings } =
-    await import('../scripts/deploy-cloud-web.mjs');
+    await import('../scripts/deploy-cloud-web.mts');
   const token = 'cfoat_' + 'x'.repeat(40),
     cloud = 'https://home.example.test';
   const good = { name: 'home', source: null, domains: ['home.example.test'], production_branch: 'main' };
@@ -2127,7 +2127,7 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
 });
 
 test('Default cloud site configuration is present in source and matches the deployed domain', async () => {
-  const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
+  const { readCloudConfig } = await import('../scripts/build-cloud-web.mts');
   const config = await readCloudConfig(new URL('../config/cloud-web.example.json', import.meta.url));
   assert.deepEqual(config, {
     cloudOrigin: 'https://home.bargig-furniture.com',
@@ -2141,7 +2141,7 @@ test('Default cloud site configuration is present in source and matches the depl
 });
 
 test('Cloud build validates the preferred path order and the local Hub address and publishes them to the site', async t => {
-  const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
+  const { readCloudConfig } = await import('../scripts/build-cloud-web.mts');
   const folder = await testWorkspace(t, 'cloud-order');
   const config = join(folder, 'config.json');
   const gateways = { local: 'https://home-lan.example.test:38739', remote: 'https://home-remote.example.test:38739' };
@@ -2338,7 +2338,7 @@ test(
         configPath,
         JSON.stringify({ cloudOrigin: 'https://home.example.test', gatewayOrigin: 'https://' + host + ':38739' }),
       );
-      const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mjs');
+      const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mts');
       await fs.writeFile(join(folder, 'lan.json'), '{"enabled":false}');
       await assert.rejects(
         configureCloudLan({ configPath, directory: folder, thisPC: true, acme: true }),
@@ -3011,7 +3011,7 @@ test('portal reports a failed signed dashboard load without switching versions o
 });
 
 test('Cloud artifact verifies actual navigation paths, manifest icons and generated configuration', async t => {
-  const { verifyCloudArtifact } = await import('../scripts/cloud-web-artifact.mjs');
+  const { verifyCloudArtifact } = await import('../scripts/cloud-web-artifact.mts');
   const folder = await testWorkspace(t, 'cloud-artifact');
   const config = join(folder, 'config.json');
   await fs.writeFile(
@@ -3021,7 +3021,7 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
       gateways: { local: 'https://home-lan.example.test:38739', remote: 'https://home-remote.example.test:38739' },
     }),
   );
-  const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
+  const { readCloudConfig } = await import('../scripts/build-cloud-web.mts');
   const origins = await readCloudConfig(config);
   const output = await buildCloudWeb(config, folder);
   const receipt = await verifyCloudArtifact(output, origins);
@@ -3065,7 +3065,7 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
 });
 
 test('Cloud upload snapshot refuses changed public bytes even when filenames are unchanged', async t => {
-  const { snapshotPublicFiles } = await import('../scripts/cloud-web-artifact.mjs');
+  const { snapshotPublicFiles } = await import('../scripts/cloud-web-artifact.mts');
   const folder = await testWorkspace(t, 'cloud-snapshot');
   const config = join(folder, 'config.json');
   await fs.writeFile(
@@ -3375,7 +3375,7 @@ test(
   'Tailnet configuration rejects unavailable or untrusted certificates and conflicting installed ports without changing LAN settings',
   { timeout: 30000 },
   async t => {
-    const { configureTailnet } = await import('../scripts/configure-tailnet.mjs');
+    const { configureTailnet } = await import('../scripts/configure-tailnet.mts');
     const folder = await testWorkspace(t, 'tailnet-config');
     const old = '{"enabled":false}';
     await fs.writeFile(join(folder, 'lan.json'), old);
@@ -3460,7 +3460,7 @@ const tailscaleAdapters = {
 
 test('Tailnet setup plans only from live Tailscale facts and exact named clients', async () => {
   const { readTailscaleStatus, planTailnet, resolvePeers, firewallScript, remoteGateway } =
-    await import('../scripts/tailnet-setup.mjs');
+    await import('../scripts/tailnet-setup.mts');
   const status = readTailscaleStatus(structuredClone(tailscaleOutput));
   assert.equal(status.self.name, 'hub.tail1234.ts.net');
   assert.equal(status.self.address, '100.80.1.20');
@@ -3600,7 +3600,7 @@ test('Tailnet setup plans only from live Tailscale facts and exact named clients
 });
 
 test('Tailnet check reports what blocks remote use and never claims a relay or an expiring key is fine', async () => {
-  const { readTailscaleStatus, tailnetFindings } = await import('../scripts/tailnet-setup.mjs');
+  const { readTailscaleStatus, tailnetFindings } = await import('../scripts/tailnet-setup.mts');
   const now = Date.parse('2026-12-17T00:00:00Z');
   const gateway = gatewaySettings({
     ...tailnetConfig,
@@ -3689,7 +3689,7 @@ test(
       publishTailnetCertificate(folder, hostname, renewed.certificatePath, renewed.keyPath),
       /public root/,
     );
-    const script = new URL('../scripts/configure-tailnet.mjs', import.meta.url);
+    const script = new URL('../scripts/configure-tailnet.mts', import.meta.url);
     await assert.rejects(
       promisify(execFile)(
         process.execPath,

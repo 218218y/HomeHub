@@ -556,7 +556,7 @@ test(
     const cert = await testCertificate(workspace);
     const key = await readFile(join(workspace, 'lan-key.pem'));
     const apps = ['lighting', 'switcher'];
-    for (const app of apps) await run(process.execPath, ['scripts/build-device-web.mjs', app, join(workspace, app)]);
+    for (const app of apps) await run(process.execPath, ['scripts/build-device-web.mts', app, join(workspace, app)]);
     const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
     t.after(() => browser.close());
     for (const app of apps)
@@ -1164,7 +1164,7 @@ test(
   async t => {
     const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
     const workspace = await testWorkspace(t, 'camera-ui');
-    await run(process.execPath, ['scripts/build-device-web.mjs', 'camera', workspace]);
+    await run(process.execPath, ['scripts/build-device-web.mts', 'camera', workspace]);
     const mount = '/apps/camera';
     let source = 'configured';
     const cameras = [
