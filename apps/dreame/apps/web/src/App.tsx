@@ -550,13 +550,13 @@ export function App() {
       () =>
         setDemoState(current => {
           const area = (current.area ?? 0) + 1;
-          const position = [158 + (area % 13) * 18, 162 + (Math.floor(area / 13) % 5) * 32];
+          const robot = { x: 158 + (area % 13) * 18, y: 162 + (Math.floor(area / 13) % 5) * 32, angle: 0 };
           return {
             ...current,
             area,
             minutes: Math.ceil(area * 1.4),
             updatedAt: Date.now(),
-            live: current.live && { ...current.live, robot: { x: position[0], y: position[1], angle: 0 } },
+            live: current.live && { ...current.live, robot },
           };
         }),
       2300,
@@ -872,7 +872,7 @@ export function App() {
     )
       return;
     if (demo) {
-      setDemoGeometry(current => ({ ...current, [mapId]: editDemoMap(current[mapId], edit) }));
+      setDemoGeometry(current => ({ ...current, [mapId]: editDemoMap(current[mapId] ?? map, edit) }));
       setNotice('editSaved');
       return { id: crypto.randomUUID(), status: 'verified' };
     }

@@ -92,7 +92,7 @@ const messages = {
 
 function privateAddress(value: string): boolean {
   if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(value)) return false;
-  const [a, b, c, d] = value.split('.').map(Number);
+  const [a = -1, b = -1, c = -1, d = -1] = value.split('.').map(Number);
   return (
     [a, b, c, d].every(n => n >= 0 && n <= 255) &&
     d !== 0 &&

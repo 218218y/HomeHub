@@ -41,5 +41,6 @@ export function cleaningZoneCommand(
   passes?: number,
 ): Extract<Command, { kind: 'zone' }> {
   // Keep single-zone requests compatible with previously installed bridges.
-  return { kind: 'zone', mapId, revision, passes, ...(zones.length === 1 ? { zone: zones[0] } : { zones }) };
+  const [zone] = zones;
+  return { kind: 'zone', mapId, revision, passes, ...(zone && zones.length === 1 ? { zone } : { zones }) };
 }

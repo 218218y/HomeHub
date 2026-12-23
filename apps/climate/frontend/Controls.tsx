@@ -107,9 +107,8 @@ function cardStatus(d: Device, connected: boolean) {
   if (!d.online) return { tone: 'offline', label: 'לא זמין', Icon: Power };
   if (d.state.power === 0) return { tone: 'off', label: 'כבוי', Icon: Power };
   if (d.state.power !== 1) return { tone: 'unknown', label: 'מצב לא ידוע', Icon: CircleGauge };
-  if (typeof d.state.mode === 'number' && deviceModes[d.state.mode]) {
-    return { ...deviceModes[d.state.mode], label: `פועל · ${modes[d.state.mode]}` };
-  }
+  const mode = typeof d.state.mode === 'number' ? deviceModes[d.state.mode] : undefined;
+  if (mode) return { ...mode, label: `פועל · ${modes[Number(d.state.mode)]}` };
   return { tone: 'running', label: 'פועל', Icon: Fan };
 }
 
@@ -540,17 +539,16 @@ export function DeviceControl({
           {supports('mode') && (
             <fieldset className="mode-picker mode-tiles" disabled={disabled}>
               <legend>מצב עבודה</legend>
-              {modes.map((label, value) => {
-                const { Icon } = deviceModes[value];
+              {deviceModes.map(({ Icon, tone }, value) => {
                 return (
                   <button
                     key={value}
-                    data-mode={deviceModes[value].tone}
+                    data-mode={tone}
                     aria-pressed={d.state.mode === value}
                     onClick={() => control({ mode: value })}
                   >
                     <Icon size={20} aria-hidden="true" />
-                    {label}
+                    {modes[value]}
                   </button>
                 );
               })}

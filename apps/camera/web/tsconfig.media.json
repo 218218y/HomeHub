@@ -1,7 +1,6 @@
 {
-  "extends": "../../../hub/tsconfig.json",
+  "extends": "../../../tsconfig.web.json",
   "compilerOptions": {
-    "allowJs": true,
     "checkJs": true,
     "exactOptionalPropertyTypes": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"]

@@ -144,6 +144,8 @@ test('React, CSS and shared component edits refresh AirCare with local state int
     cp(components.aircare.source, source, { recursive: true }),
     cp(join(root, 'shared/ui'), sharedDirectory, { recursive: true }),
     cp(join(root, 'hub/tsconfig.json'), join(workspace, 'hub/tsconfig.json')),
+    cp(join(root, 'tsconfig.base.json'), join(workspace, 'tsconfig.base.json')),
+    cp(join(root, 'tsconfig.web.json'), join(workspace, 'tsconfig.web.json')),
   ]);
   const app = { ...(await isolatedPort(components.aircare)), source };
   server = await startComponent(

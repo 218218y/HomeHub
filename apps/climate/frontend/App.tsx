@@ -403,7 +403,7 @@ export function App() {
       const positions = new Set(visible.map(d => d.id));
       if (ids.length !== positions.size || ids.some(id => !positions.has(id))) return;
       let next = 0;
-      changeDisplay({ sort: 'manual', order: sorted.map(d => (positions.has(d.id) ? ids[next++] : d.id)) });
+      changeDisplay({ sort: 'manual', order: sorted.map(d => (positions.has(d.id) ? (ids[next++] ?? d.id) : d.id)) });
     };
   });
   useLayoutEffect(() => {
@@ -1000,30 +1000,33 @@ function GroupEditor({
           שם התרחיש
           <input required maxLength={80} value={name} onChange={e => setName(e.target.value)} />
         </label>
-        {devices.map(d => (
-          <fieldset key={d.id}>
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={Boolean(actions[d.id])}
-                onChange={e => {
-                  const updated = { ...actions };
-                  if (e.target.checked) updated[d.id] = { power: 1 };
-                  else delete updated[d.id];
-                  setActions(updated);
-                }}
-              />
-              {d.name}
-            </label>
-            {actions[d.id] && (
-              <ActionFields
-                action={actions[d.id]}
-                set={action => setActions({ ...actions, [d.id]: action })}
-                allowed={d.capabilities}
-              />
-            )}
-          </fieldset>
-        ))}
+        {devices.map(d => {
+          const action = actions[d.id];
+          return (
+            <fieldset key={d.id}>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={Boolean(action)}
+                  onChange={e => {
+                    const updated = { ...actions };
+                    if (e.target.checked) updated[d.id] = { power: 1 };
+                    else delete updated[d.id];
+                    setActions(updated);
+                  }}
+                />
+                {d.name}
+              </label>
+              {action && (
+                <ActionFields
+                  action={action}
+                  set={next => setActions({ ...actions, [d.id]: next })}
+                  allowed={d.capabilities}
+                />
+              )}
+            </fieldset>
+          );
+        })}
         {error && (
           <p className="error" role="alert">
             {error}

@@ -16,13 +16,13 @@ export function resizeRectangle(
   minimumSize = 100,
 ): Bounds {
   if (!validRectangle(original) || !validRectangle(limits)) return original;
-  const opposite = (edge + 2) % 4;
-  const axis = edge % 2;
+  const [axis, far] = edge % 2 === 0 ? ([0, 2] as const) : ([1, 3] as const);
+  const opposite = edge < 2 ? far : axis;
   // Never invert the rectangle or move any other edge. Existing small
   // selections may grow but cannot be made smaller by dragging.
-  const minimum = Math.min(Math.max(1, minimumSize), original[axis + 2] - original[axis]);
+  const minimum = Math.min(Math.max(1, minimumSize), original[far] - original[axis]);
   const low = edge < 2 ? limits[axis] : original[opposite] + minimum;
-  const high = edge < 2 ? original[opposite] - minimum : limits[axis + 2];
+  const high = edge < 2 ? original[opposite] - minimum : limits[far];
   if (low > high || !Number.isFinite(delta[axis]) || delta[axis] === 0) return original;
   const next: Bounds = [...original];
   next[edge] = Math.max(low, Math.min(high, Math.round(original[edge] + delta[axis])));

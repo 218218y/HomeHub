@@ -40,6 +40,8 @@
 
 ### בדיקת איכות הקוד
 
+כל פרויקטי TypeScript יורשים מ־`tsconfig.base.json` את רמת הקפדנות, כולל `noUncheckedIndexedAccess`: איבר שנשלף ממערך לפי אינדקס עשוי להיות חסר, והקוד צריך לטפל בזה. ממשקי הדפדפן יורשים אותה דרך `tsconfig.web.json`.
+
 `npm run format` מעצב את כל קוד ה־JavaScript וה־TypeScript באמצעות Prettier, ו־`npm run lint` בודק אותו. שניהם נבדקים גם ב־GitHub (`javascript-lint`). הכללים נמצאים ב־`eslint.config.mjs`. החשובים שבהם: Promise שלא טופל, תלויות חסרות ב־React hooks ומשתנים שאינם בשימוש. חריגה נרשמת בשורה עצמה עם הסיבה, וחריגה שכבר אינה נחוצה נחשבת לשגיאה.
 
 1. מפעילים פעם אחת את DEV ומשאירים את חלון הטרמינל פתוח.

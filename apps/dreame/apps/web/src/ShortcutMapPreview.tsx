@@ -39,7 +39,9 @@ export function ShortcutMapPreview({
       );
     const box = element.getBoundingClientRect();
     measure(box.width, box.height);
-    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width, entry.contentRect.height));
+    const observer = new ResizeObserver(
+      ([entry]) => entry && measure(entry.contentRect.width, entry.contentRect.height),
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, [map]);

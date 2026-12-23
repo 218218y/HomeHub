@@ -400,8 +400,8 @@ export function Schedules({
                       <div key={task.room}>
                         <strong>{demo ? (names.get(task.room) ?? `#${task.room}`) : `#${task.room}`}</strong>
                         <span>
-                          {t(modes[task.mode])} · {t('passes')}: {task.passes}
-                          {task.mode !== 1 ? ` · ${t(suction[task.suction])}` : ''}
+                          {t(modes[task.mode] ?? 'unknown')} · {t('passes')}: {task.passes}
+                          {task.mode !== 1 ? ` · ${t(suction[task.suction] ?? 'unknown')}` : ''}
                           {task.mode !== 0 ? ` · ${t('wetness')}: ${task.wetness}/32` : ''}
                         </span>
                       </div>

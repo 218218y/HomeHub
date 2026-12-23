@@ -1,16 +1,4 @@
 {
-  "compilerOptions": {
-    "target": "ES2023",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "resolveJsonModule": true,
-    "jsx": "react-jsx",
-    "strict": true,
-    "noEmit": true,
-    "allowImportingTsExtensions": true,
-    "allowJs": true,
-    "noUncheckedIndexedAccess": true,
-    "types": []
-  },
+  "extends": "../tsconfig.web.json",
   "include": ["frontend/*.ts", "frontend/*.tsx"]
 }

@@ -105,7 +105,8 @@ type EditableArea = {
   onChange: (bounds: Bounds) => void;
   onRemove: () => void;
 };
-const palette = [
+type RoomColours = [fill: string, outline: string];
+const palette: [RoomColours, ...RoomColours[]] = [
   ['#c3dfd1', '#93bba9'],
   ['#c5dce7', '#a3bfcb'],
   ['#e1d6eb', '#c5b3d7'],
@@ -120,7 +121,7 @@ const toolSize = 17;
 const minZoom = 0.65;
 const maxZoom = 4;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-const colorFor = (id: number) => palette[(((id - 1) % palette.length) + palette.length) % palette.length];
+const colorFor = (id: number) => palette[(((id - 1) % palette.length) + palette.length) % palette.length] ?? palette[0];
 
 const defaultView: View = { zoom: 1, offset: [0, 0], rotation: 0 };
 const unmeasuredSize: Point = [1, 1];
@@ -171,7 +172,8 @@ export function savedMapAngle(map: MapData, deviceId: string) {
 }
 
 export function localizedRoom(room: MapData['rooms'][number], demo: boolean, t: Props['t']) {
-  if (demo && room.type !== 0) return t(demoRoomKeys[room.id]);
+  const demoKey = demo && room.type !== 0 ? demoRoomKeys[room.id] : undefined;
+  if (demoKey) return t(demoKey);
   const keys: Record<string, TextKey> = {
     'Living Room': 'living',
     'Primary Bedroom': 'masterBedroom',
@@ -512,7 +514,9 @@ export function MapView(props: Props) {
         parseFloat(css.paddingTop) -
         parseFloat(css.paddingBottom),
     );
-    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width, entry.contentRect.height));
+    const observer = new ResizeObserver(
+      ([entry]) => entry && measure(entry.contentRect.width, entry.contentRect.height),
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -735,9 +739,9 @@ export function MapView(props: Props) {
     if (event.pointerType === 'touch') {
       if (touches.current.size >= 2) return;
       touches.current.set(event.pointerId, start);
-      if (touches.current.size === 2) {
-        const { center, span } = touchGeometry();
-        pinch.current = { center, span, initial: view, latest: view };
+      const touch = touchGeometry();
+      if (touch) {
+        pinch.current = { ...touch, initial: view, latest: view };
         drag.current = null;
         setDraft(undefined);
         setRectangleDraft(undefined);
@@ -778,14 +782,14 @@ export function MapView(props: Props) {
   function pointerMove(event: ReactPointer<SVGSVGElement>) {
     if (touches.current.has(event.pointerId)) {
       touches.current.set(event.pointerId, cursor(event));
-      if (pinch.current && touches.current.size === 2) {
-        const gesture = pinch.current;
-        const { center, span } = touchGeometry();
+      const gesture = pinch.current;
+      const touch = touchGeometry();
+      if (gesture && touch) {
         gesture.latest = scaledView(
           gesture.initial,
-          (gesture.initial.zoom * span) / gesture.span,
+          (gesture.initial.zoom * touch.span) / gesture.span,
           gesture.center,
-          center,
+          touch.center,
         );
         updateView(gesture.latest, false);
         return;
@@ -1009,8 +1013,10 @@ export function MapView(props: Props) {
       </g>
     );
   }
+  /** The middle of two fingers and the distance between them. */
   function touchGeometry() {
-    const [a, b] = touches.current.values();
+    const [a, b, ...others] = touches.current.values();
+    if (!a || !b || others.length) return;
     return {
       center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Point,
       span: Math.max(1, Math.hypot(b[0] - a[0], b[1] - a[1])),

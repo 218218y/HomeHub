@@ -25,15 +25,15 @@ const shapes = [
   { id: 5, d: 'M 563 371 H 755 V 532 H 563 Z' },
   { id: 6, d: 'M 458 72 H 503 V 201 H 652 V 359 H 551 V 484 H 402 V 371 H 445 V 235 H 458 Z' },
   { id: 7, d: 'M 664 213 H 755 V 359 H 664 Z' },
-];
-export const demoMaps: Record<string, MapData> = {
+] as const;
+export const demoMaps: Record<string, MapData> & { main: MapData; upper: MapData } = {
   main: {
     id: 'main',
     name: 'Main floor',
     rotation: 0,
     bounds: [100, 8, 763, 578],
     gridSize: 5,
-    shapes,
+    shapes: [...shapes],
     rooms: [
       { id: 1, name: 'Living room', center: [277, 224] },
       { id: 2, name: 'Kitchen', center: [544, 297] },
@@ -231,7 +231,8 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
         // Demo-only opaque revision; match the wire revision shape.
         const token = crypto.randomUUID();
         const revision = `${token.slice(0, 14)}5${token.slice(15)}`;
-        const daily = tasks.length === 1 && tasks[0].weekdays === 127 ? tasks[0] : undefined;
+        const [first] = tasks;
+        const daily = tasks.length === 1 && first?.weekdays === 127 ? first : undefined;
         return {
           ...next,
           deviceSettings: {

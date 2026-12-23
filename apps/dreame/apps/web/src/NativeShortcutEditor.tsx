@@ -24,10 +24,11 @@ import {
 
 type EditorStage = NativeShortcutStage & { editorKey: number };
 type Translate = (key: TextKey) => string;
-function moved<T>(items: T[], index: number, delta: number): T[] {
+function moved<T extends object>(items: T[], index: number, delta: number): T[] {
   const next = [...items];
   const target = index + delta;
-  if (target >= 0 && target < next.length) [next[index], next[target]] = [next[target], next[index]];
+  const [item, other] = [items[index], items[target]];
+  if (item && other) [next[index], next[target]] = [other, item];
   return next;
 }
 
