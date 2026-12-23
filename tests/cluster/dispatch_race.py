@@ -1,10 +1,10 @@
 """Race three synthetic installations on independent PostgreSQL connections."""
 
-import subprocess
-import os
-import time
 import json
+import os
+import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty, Queue
 from uuid import uuid4
@@ -13,7 +13,7 @@ from uuid import uuid4
 def psql(sql):
     result = subprocess.run(
         ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"], input=sql, text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=False,
+        capture_output=True, timeout=30, check=False,
     )
     if result.returncode:
         raise RuntimeError(result.stderr)

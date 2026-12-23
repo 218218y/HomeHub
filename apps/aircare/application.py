@@ -10,18 +10,17 @@ import pywintypes
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
-from local_home.navigation import home_redirect, shortcut_frame_ancestor
-from local_home.request_log import RequestLog
-from local_home.supervision import Worker, service_health, stop_workers
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, field_validator
 
 from devices import DeviceError, Devices, Vault
+from local_home.navigation import home_redirect, shortcut_frame_ancestor
+from local_home.request_log import RequestLog
+from local_home.supervision import Worker, service_health, stop_workers
 from miot import ConnectionFailure, IdentityMismatch, UnsupportedModel, local_address
+from schedules import ScheduleEdit, ScheduleLibrary, ScheduleSettings
 from xiaomi_cloud import CloudError
 from xiaomi_import import XiaomiImport
 from xiaomi_routes import register_xiaomi_routes
-from schedules import ScheduleEdit, ScheduleLibrary, ScheduleSettings
-
 
 VERSION = "0.3.2"
 COOKIE = "homehub_aircare"

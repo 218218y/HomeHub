@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import json
 from collections import deque
 from contextlib import suppress
@@ -8,12 +9,12 @@ from time import monotonic, time
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from local_home.scheduler import event_time, wall_time
-from local_home.command_state import CommandAttempt, recovered_receipts
-from local_home.storage import SQLiteStore
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
 import lan
+from local_home.command_state import CommandAttempt, recovered_receipts
+from local_home.scheduler import event_time, wall_time
+from local_home.storage import SQLiteStore
 
 OFF = {"main_power": False, "ambient_power": False}
 ON = {"main_power": True, "ambient_power": True}
@@ -419,7 +420,7 @@ class Controller:
                     interrupted = True
                     break
                 checked.update(fields)
-                await attempt.send(lambda: self.send(method, params))
+                await attempt.send(functools.partial(self.send, method, params))
             if attempt.writes:
                 await asyncio.sleep(max(.12, duration / 1000 + .08))
             current = await self.refresh(external=False) if attempt.writes else before

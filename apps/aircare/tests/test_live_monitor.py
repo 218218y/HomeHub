@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from threading import Event
-from types import SimpleNamespace
 from time import time
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from devices import Devices
@@ -42,7 +42,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
 
     async def wait_for(self, predicate):
         async with asyncio.timeout(4):
-            while not predicate():
+            while not predicate():  # noqa: ASYNC110 - any state may be awaited
                 await asyncio.sleep(.02)
 
     async def test_visible_device_refreshes_without_post_and_others_keep_background_cadence(self):

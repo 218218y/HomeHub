@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Generic, TypedDict, TypeVar
+from typing import TypedDict
 
 
 class CommandState(StrEnum):
@@ -49,17 +49,14 @@ class CommandAttempt:
         return uncertain
 
 
-T = TypeVar("T")
-
-
 @dataclass(frozen=True)
-class Readback(Generic[T]):
+class Readback[T]:
     value: T | None
     matched: bool
     failed: bool = False
 
 
-async def verify_readback(
+async def verify_readback[T](
     read: Callable[[], Awaitable[T]], matches: Callable[[T], bool], *,
     delays: Iterable[float], errors: tuple[type[Exception], ...], stop_on_error=False,
 ) -> Readback[T]:

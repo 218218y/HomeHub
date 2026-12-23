@@ -102,7 +102,7 @@ test('every tracked file that does not build the installer is excluded for a kno
     /^apps\/dreame\/(?:contract-tests|research)\//,
     /^shared\/python\/local_home\/tests\//,
     /^scripts\/dev\//,
-    /^(?:\.git-blame-ignore-revs|\.prettierrc\.json|eslint\.config\.mjs|tsconfig\.lint\.json)$/,
+    /^(?:\.git-blame-ignore-revs|\.prettierrc\.json|pyproject\.toml|eslint\.config\.mjs|tsconfig\.lint\.json)$/,
   ];
   const unexplained = files
     .split('\0')
@@ -155,6 +155,7 @@ test('every tracked top-level entry has been classified', t => {
     'Dev.cmd',
     '.prettierrc.json',
     'eslint.config.mjs',
+    'pyproject.toml',
     'tsconfig.lint.json',
     'Build-CloudWeb.bat',
     'Deploy-CloudWeb.bat',

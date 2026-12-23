@@ -1,8 +1,8 @@
 import asyncio
 from collections import namedtuple
 from copy import deepcopy
-from itertools import combinations
 from datetime import UTC, datetime, timedelta
+from itertools import combinations
 from time import monotonic, time
 from zoneinfo import ZoneInfo
 
@@ -266,7 +266,7 @@ class Scheduler:
                         results[receipt["id"]] = "conflict"
                     break
 
-                def guard():
+                def guard(relevant=relevant):
                     return not superseded() and all(eligible(r, rev) for r, rev, _ in relevant)
 
                 action = {}
@@ -287,7 +287,7 @@ class Scheduler:
                         outcome = "unknown"
                         try:
                             outcome = await self.controller.command(device, action,
-                                guard=lambda: monotonic() < until and guard(), report=report)
+                                guard=lambda until=until, guard=guard: monotonic() < until and guard(), report=report)
                         finally:
                             self.household.finish(identity, outcome)
                     # A shared permit is consumed before sending; another

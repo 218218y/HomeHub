@@ -21,6 +21,7 @@ class TestDiscovery(unittest.TestCase):
 class TestIsolatedTransport(unittest.IsolatedAsyncioTestCase):
     async def test_offline_scope_blocks_all_physical_entry_points(self):
         from contextlib import nullcontext
+
         from coordinated_power import verified_power_connection
 
         address = "192.168.10.20"

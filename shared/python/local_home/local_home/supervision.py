@@ -9,7 +9,6 @@ from time import monotonic, time
 from .request_log import report_warnings
 from .task_lifecycle import cancel_tasks
 
-
 LOG = logging.getLogger(__name__)
 
 
@@ -20,7 +19,8 @@ async def serve_managed(server):
     report_warnings()
 
     async def watch_stop():
-        while not Path(stop_file).is_file():
+        # The supervisor creates a local file. Nothing in this process can signal it.
+        while not Path(stop_file).is_file():  # noqa: ASYNC110, ASYNC240
             await asyncio.sleep(0.3)
         server.should_exit = True
 

@@ -1,6 +1,6 @@
 import importlib.util
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("resolve_locks", Path(__file__).with_name("Resolve-PythonLocks.py"))
 locks = importlib.util.module_from_spec(spec)

@@ -1,0 +1,24 @@
+# Tools for all Python in the repository. The packaged applications have their own locks.
+
+[tool.ruff]
+# The applications ship with Python 3.14, but build scripts also run on the
+# Python 3.12 of the Linux runners.
+target-version = "py312"
+line-length = 120
+extend-exclude = [".venv*", "research", "fixtures"]
+# Each application imports its own modules by their bare names.
+src = ["apps/aircare", "apps/climate", "apps/lighting", "apps/switcher", "shared/python/local_home", "scripts", "apps/*/tests"]
+
+[tool.ruff.lint]
+# E9 and F are errors in any style. B finds likely bugs, UP outdated syntax,
+# I sorts the imports and ASYNC finds calls that block the event loop.
+select = ["E9", "F", "B", "UP", "I", "ASYNC"]
+# A timeout here belongs to one network exchange and is passed on to it.
+ignore = ["ASYNC109"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.per-file-ignores]
+# A fake that is defined inside a loop is used before the next turn.
+"**/tests/**" = ["B023"]

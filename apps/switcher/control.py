@@ -9,11 +9,20 @@ from datetime import datetime
 
 from aioswitcher.api import Command
 from aioswitcher.device import DeviceCategory, DeviceState, SwitcherBase, SwitcherPowerBase, SwitcherTimedBase
-from local_home.command_state import CommandAttempt, verify_readback
 
+from local_home.command_state import CommandAttempt, verify_readback
 from protocol import (
-    ISRAEL, DeviceApi, DeviceError, DiscoveryBridge, local_clock_stamp, next_schedule,
-    schedule_creation_fields, schedule_records, schedule_revision, schedule_view, weekly_record,
+    ISRAEL,
+    DeviceApi,
+    DeviceError,
+    DiscoveryBridge,
+    local_clock_stamp,
+    next_schedule,
+    schedule_creation_fields,
+    schedule_records,
+    schedule_revision,
+    schedule_view,
+    weekly_record,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,7 +125,8 @@ class Control:
                 await self.bridge.start()
                 self.discovery = "listening"
                 self.notify()
-                while getattr(self.bridge, "listening", True):
+                # The bridge reports a closed socket only through this attribute.
+                while getattr(self.bridge, "listening", True):  # noqa: ASYNC110
                     await asyncio.sleep(5)
                 raise RuntimeError("a discovery socket closed")
             except Exception as error:

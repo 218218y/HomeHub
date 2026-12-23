@@ -165,7 +165,7 @@ async def read(bulb):
     values = await command(bulb, "get_prop", list(PROPERTIES))
     if len(values) != len(PROPERTIES):
         raise ValueError("תשובת מצב חלקית")
-    state = {key: str(value)[:160] for key, value in zip(PROPERTIES, values)
+    state = {key: str(value)[:160] for key, value in zip(PROPERTIES, values, strict=True)
              if type(value) in (str, int) and value != ""}
     if not any(state.get(key) in {"on", "off"} for key in ("power", "bg_power")):
         raise ValueError("לא התקבל מצב הפעלה של מנורה")

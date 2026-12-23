@@ -111,7 +111,7 @@ class Session:
         reply = await self.request({"t": "status", "cols": PROPERTIES})
         if reply.get("t") != "dat" or not isinstance(reply.get("cols"), list) or not isinstance(reply.get("dat"), list):
             raise protocol.EwpeProtocolError("תשובת מצב לא תקינה")
-        fields = {key: value for key, value in zip(reply["cols"], reply["dat"])
+        fields = {key: value for key, value in zip(reply["cols"], reply["dat"], strict=False)
                   if isinstance(key, str) and type(value) in (int, str)}
         if not all(type(fields.get(key)) is int for key in ("Pow", "Mod", "SetTem")):
             raise protocol.EwpeProtocolError("תשובת מצב חסרה")

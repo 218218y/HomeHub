@@ -4,7 +4,6 @@ import argparse
 import ensurepip
 import hashlib
 import json
-from pathlib import Path
 import platform
 import shutil
 import stat
@@ -12,8 +11,19 @@ import subprocess
 import sys
 import tempfile
 import venv
+from pathlib import Path
 
-from python_lock_contract import APPS, INDEX, LOCK_NAME, PYTHON_VERSION, ROOT, canonical, pip_environment, shared_metadata, validate_lock
+from python_lock_contract import (
+    APPS,
+    INDEX,
+    LOCK_NAME,
+    PYTHON_VERSION,
+    ROOT,
+    canonical,
+    pip_environment,
+    shared_metadata,
+    validate_lock,
+)
 
 
 def require_windows():
@@ -47,7 +57,7 @@ def run(python, *args):
     # Keep stdout reserved for the machine-readable path even under Windows
     # PowerShell 5.1; show subprocess diagnostics only on failure.
     result = subprocess.run([str(python), "-I", "-X", "utf8", *args], env=pip_environment(),
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            capture_output=True,
                             text=True, encoding="utf-8", errors="replace")
     if result.returncode:
         for message in (result.stdout, result.stderr):

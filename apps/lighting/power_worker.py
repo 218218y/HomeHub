@@ -2,8 +2,8 @@
 
 import asyncio
 import json
-from time import perf_counter
 from contextlib import nullcontext
+from time import perf_counter
 
 import lan
 from coordinated_power import verified_power_connection

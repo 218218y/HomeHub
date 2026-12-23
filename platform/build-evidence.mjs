@@ -92,6 +92,7 @@ const qualityReports = new Map(
     ['windows-browser (device-display)', 'windows-browser-device-display'],
     ['windows-browser (camera-archive)', 'windows-browser-camera-archive'],
     ['javascript-lint', 'javascript-lint'],
+    ['python-lint', 'python-lint'],
     ['source-dev', 'source-dev'],
     ['dreame', 'dreame'],
     ['dreame-rust', 'dreame-rust'],

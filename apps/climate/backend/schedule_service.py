@@ -2,6 +2,7 @@
 
 from time import time
 from uuid import uuid4
+
 from local_home.household_schedules import schedule_source
 
 from . import scheduler

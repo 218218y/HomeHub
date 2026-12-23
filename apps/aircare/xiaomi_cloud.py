@@ -12,15 +12,14 @@ import re
 import secrets
 import ssl
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from time import time
-from urllib.parse import urlsplit, urljoin, parse_qs
+from datetime import UTC, datetime
 from html import unescape
+from time import time
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 from cryptography.hazmat.decrepit.ciphers.algorithms import ARC4
 from cryptography.hazmat.primitives.ciphers import Cipher
-
 
 REGIONS = frozenset({"cn", "de", "us", "ru", "tw", "sg", "in", "i2"})
 ACCOUNT = "https://account.xiaomi.com"
@@ -225,7 +224,7 @@ class XiaomiCloud:
                         # A filtering CA identifies the TLS route, not the source
                         # of a 403. Preserve the evidence independently of the error.
                         via_netfree = uses_netfree(result)
-                        occurred_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                        occurred_at = datetime.now(UTC).isoformat(timespec="seconds")
                         endpoint = urlsplit(url)
                         response_type = await rejection_type(result) if status in {403, 418} else None
                         code = "xiaomiNetFree" if status == 418 and via_netfree else codes.get(status, "xiaomiUnavailable")

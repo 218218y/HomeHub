@@ -47,7 +47,7 @@ class HouseholdScheduleTest(unittest.IsolatedAsyncioTestCase):
             stores = [Store(), Store()]
             replicas = [HouseholdSchedules(path, store, Controller(), "climate",
                 lambda form, devices: {**form, "devices": devices})
-                for path, store in zip((first, second), stores)]
+                for path, store in zip((first, second), stores, strict=True)]
             a, b = replicas
             identity = str(uuid4())
             value = {"name": "Example", "devices": ["aabbccddeeff"], "cadence": "weekly",

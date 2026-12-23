@@ -32,7 +32,7 @@ class BrowserFaultTests(IsolatedAsyncioTestCase):
 
     async def wait_entered(self, name):
         async def wait():
-            while not (self.root / name).exists():
+            while not (self.root / name).exists():  # noqa: ASYNC110 - the marker is a file
                 await asyncio.sleep(.001)
         await asyncio.wait_for(wait(), 1)
 
