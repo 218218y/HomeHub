@@ -3949,11 +3949,31 @@ test('manual drying duration sends a single setting and wash frequency is read-o
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dryingTime', value: 4 } }]);
 });
 
-test('drying progress is displayed only during station drying', async ({ page }) => {
+test('pad drying fills a bar by its reported percentage on the main and station pages', async ({ page }) => {
   await mockBridge(page, { phase: 'stationBusy', stationStatus: 'stationDrying', dryingProgress: 42 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Dock station', exact: true }).click();
-  await expect(page.getByRole('progressbar', { name: 'Drying progress · 42%' })).toHaveAttribute('value', '42');
+  const card = page.getByRole('region', { name: 'Drying pads', exact: true });
+  const bar = card.getByRole('progressbar', { name: 'Drying progress' });
+  // The part that is still to come must be visibly empty, not only named by the number.
+  const share = () => bar.evaluate(track => {
+    const fill = track.firstElementChild!;
+    return { filled: Math.round(fill.getBoundingClientRect().width / track.getBoundingClientRect().width * 100), height: fill.getBoundingClientRect().height,
+      distinct: getComputedStyle(fill).backgroundColor !== getComputedStyle(track).backgroundColor };
+  });
+  for (const open of [async () => {}, () => page.getByRole('button', { name: 'Dock station', exact: true }).click()]) {
+    await open();
+    await expect(card).toContainText('42%');
+    await expect(bar).toHaveAttribute('aria-valuenow', '42');
+    await expect.poll(share).toEqual({ filled: 42, height: 10, distinct: true });
+  }
+  const publish = (patch: Partial<Snapshot>) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+    { ...emptySnapshot, connection: 'online', device, phase: 'stationBusy', stationStatus: 'stationDrying', ...patch } satisfies Snapshot);
+  await publish({ dryingProgress: null });
+  await expect(card).toContainText('The percentage appears with the robot’s next report');
+  await expect(bar).not.toHaveAttribute('aria-valuenow');
+  await expect.poll(async () => (await share()).filled).toBe(0);
+  await publish({ phase: 'docked', stationStatus: 'stationIdle', dryingProgress: 42 });
+  await expect(card).toHaveCount(0);
 });
 
 
