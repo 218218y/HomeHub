@@ -479,13 +479,20 @@ function StartHomeHubSupervisor {
     catch {}
     $launcher = Join-Path $Platform 'HomeHub.exe'
     if (Test-Path -LiteralPath $launcher) {
-        Start-Process -FilePath $launcher -ArgumentList '--supervise' -WorkingDirectory $Platform -WindowStyle Hidden
+        $watcher = Start-Process -FilePath $launcher -ArgumentList '--supervise' -WorkingDirectory $Platform -WindowStyle Hidden -PassThru
     } else {
         $watch = Join-Path $Platform 'Watch.ps1'
         $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -DataRoot "{2}"' -f $watch,$InstallRoot,$DataRoot
-        Start-Process -FilePath $PowerShellExe -ArgumentList $arguments -WorkingDirectory $Platform -WindowStyle Hidden
+        $watcher = Start-Process -FilePath $PowerShellExe -ArgumentList $arguments -WorkingDirectory $Platform -WindowStyle Hidden -PassThru
     }
-    InvokeHomeHub 'wait' | Out-Null
+    # Windows PowerShell reports the exit code only when the handle was opened before the exit.
+    $null = $watcher.Handle
+    try { InvokeHomeHub 'wait' | Out-Null }
+    catch {
+        $state = if ($watcher.HasExited) { "exited with code $($watcher.ExitCode)" } else { 'is still running' }
+        $events = try { @(Get-Content -LiteralPath (Join-Path $DataRoot 'host.log') -Tail 5 -ErrorAction Stop) -join '; ' } catch { 'none' }
+        throw "$($_.Exception.Message) The HomeHub host $state. Last host events: $events"
+    } finally { $watcher.Dispose() }
 }
 function TestHomeHubStartupConflicts {
     $legacy = @(Get-ScheduledTask | Where-Object {

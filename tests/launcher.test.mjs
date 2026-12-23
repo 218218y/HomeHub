@@ -66,3 +66,25 @@ else process.exitCode = 2;
   ];
   for (const reply of cases) assert.deepEqual(await check(reply), refused, JSON.stringify(reply));
 });
+
+test('a HomeHub that does not start names the state of its host and the last host events', { skip: process.platform !== 'win32', timeout: 60000 }, async t => {
+  const workspace = await testWorkspace(t, 'launcher-start');
+  const platform = join(workspace, 'install', 'platform');
+  const data = join(workspace, 'data');
+  await fs.mkdir(platform, { recursive: true });
+  await fs.mkdir(data);
+  await fs.copyFile(process.execPath, join(platform, 'node.exe'));
+  // Stands in for a Platform that never answers, with a host that gives up at once.
+  await fs.writeFile(join(platform, 'cli.mjs'), `const [command] = process.argv.slice(2);
+if (command === 'wait') await new Promise(resolve => setTimeout(resolve, 5000));
+console.error('Timed out: ' + command);
+process.exitCode = 1;
+`);
+  await fs.writeFile(join(platform, 'Watch.ps1'), "[IO.File]::AppendAllText((Join-Path $env:HOMEHUB_DATA 'host.log'), \"Supervisor host exit 9`r`n\")\nexit 7\n");
+  const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const { stdout } = await exec(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+    '. $env:HOMEHUB_COMMON_SCRIPT; try { StartHomeHubSupervisor; "started" } catch { $_.Exception.Message }'],
+  { windowsHide: true, timeout: 50000, env: { ...process.env, HOMEHUB_INSTALL: join(workspace, 'install'), HOMEHUB_DATA: data,
+    HOMEHUB_COMMON_SCRIPT: join(root, 'scripts/Common.ps1') } });
+  assert.equal(stdout.trim(), 'HomeHub wait failed. Timed out: wait The HomeHub host exited with code 7. Last host events: Supervisor host exit 9');
+});
