@@ -9,13 +9,11 @@
   },
   "dreame": {
     "web": "apps/dreame/apps/web",
-    "port": 39731,
-    "packageRoot": "apps/dreame"
+    "port": 39731
   },
   "climate": {
     "web": "apps/climate/frontend",
-    "port": 39733,
-    "packageRoot": "apps/climate"
+    "port": 39733
   },
   "lighting": {
     "web": "apps/lighting/web",

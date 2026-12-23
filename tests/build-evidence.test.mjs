@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -758,6 +758,64 @@ test('npm build cache rejects changed package bytes, locks and missing native de
   await writeFile(installedPath, JSON.stringify({ packages }));
   await unlink(join(nativePath, 'package.json'));
   assert.equal(await check(), '');
+});
+
+test('npm build cache covers every workspace, its own packages and its link', async t => {
+  const scratch = await testWorkspace(t, 'npm-workspace-cache');
+  const directory = join(scratch, 'checkout');
+  const other = join(scratch, 'other');
+  const modules = join(directory, 'node_modules');
+  const workspace = join(directory, 'apps/example');
+  const link = join(modules, 'example-app');
+  const checker = fileURLToPath(new URL('../scripts/dev/dependencies.mjs', import.meta.url));
+  const run = promisify(execFile);
+  const check = async (...args) => (await run(process.execPath, [checker, directory, ...args])).stdout.trim();
+  await mkdir(modules, { recursive: true });
+  await mkdir(workspace, { recursive: true });
+  await mkdir(other);
+  const packages = {
+    'apps/example': { name: 'example-app', version: '1.0.0' },
+    'node_modules/example-app': { resolved: 'apps/example', link: true },
+  };
+  const manifest = JSON.stringify({ name: 'example-app', version: '1.0.0' });
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'fixture', workspaces: ['apps/example'] }));
+  await writeFile(join(directory, 'package-lock.json'), JSON.stringify({ packages: { '': {}, ...packages } }));
+  await writeFile(join(modules, '.package-lock.json'), JSON.stringify({ packages }));
+  await writeFile(join(workspace, 'package.json'), manifest);
+  await writeFile(join(other, 'package.json'), manifest);
+  await symlink(workspace, link, 'junction');
+  await check('--stamp');
+  const receipt = await check();
+  assert.match(receipt, /^[a-f0-9]{64}$/);
+
+  // The sources of an application are not installed packages; its manifest is.
+  await writeFile(join(workspace, 'index.js'), 'export default 1');
+  assert.equal(await check(), receipt);
+  await writeFile(join(workspace, 'package.json'), manifest + '\n');
+  assert.equal(await check(), '');
+  await writeFile(join(workspace, 'package.json'), manifest);
+  assert.equal(await check(), receipt);
+
+  // An older installation left React in the application's folder, where it wins.
+  const left = join(workspace, 'node_modules/react');
+  await mkdir(left, { recursive: true });
+  await writeFile(join(left, 'index.js'), 'old copy');
+  assert.equal(await check(), '');
+  await rm(join(workspace, 'node_modules'), { recursive: true });
+  assert.equal(await check(), receipt);
+
+  // A copied checkout keeps links to the original one.
+  await rm(link);
+  await symlink(other, link, 'junction');
+  assert.equal(await check(), '');
+  await assert.rejects(check('--stamp'), /do not match the npm lockfile/);
+  await rm(link);
+  await symlink(workspace, link, 'junction');
+  assert.equal(await check(), receipt);
+
+  // Any other link may lead outside the checkout.
+  await symlink(other, join(modules, 'foreign'), 'junction');
+  await assert.rejects(check(), /Refusing linked npm dependency: foreign/);
 });
 
 test(

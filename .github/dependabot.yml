@@ -3,7 +3,8 @@ updates:
   # Group related maintenance across the monorepo, not one PR per app.
   # Keep security updates enabled; do not auto-merge anything.
   - package-ecosystem: npm
-    directories: ["/", "/apps/camera", "/apps/climate", "/apps/dreame"]
+    # One lockfile covers the applications too: they are workspaces of the root package.
+    directory: "/"
     schedule: { interval: weekly, day: monday }
     open-pull-requests-limit: 2
     ignore:

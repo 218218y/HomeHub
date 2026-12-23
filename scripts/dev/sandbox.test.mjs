@@ -107,8 +107,7 @@ test(
       401,
     );
 
-    const playwright =
-      process.env.PLAYWRIGHT_PATH ?? join(components.dreame.packageRoot, 'node_modules/playwright/index.mjs');
+    const playwright = process.env.PLAYWRIGHT_PATH ?? join(root, 'node_modules/playwright/index.mjs');
     const { chromium } = await import(pathToFileURL(playwright).href);
     const executablePath =
       process.env.BROWSER_PATH ??

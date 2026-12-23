@@ -6,7 +6,7 @@ $homeHubWebAccess = Open-HomeHubWebAccess (Split-Path -Parent $PSScriptRoot)
 try {
 $root = Split-Path -Parent $PSScriptRoot
 . "$PSScriptRoot/Build-Dependencies.ps1"
-Restore-HomeHubNpm $root
+Restore-HomeHubNpm
 & node.exe "$root/node_modules/typescript/bin/tsc" --project "$root/apps/$Component/web/tsconfig.json"
 if ($LASTEXITCODE) { throw "$Component TypeScript check failed." }
 if ($Component -eq 'camera') {

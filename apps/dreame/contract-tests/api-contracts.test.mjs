@@ -19,11 +19,11 @@ import {
 test('release versions agree across the web manifest and both dependency locks', () => {
   const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
   const manifest = JSON.parse(read('package.json'));
-  const npmLock = JSON.parse(read('package-lock.json'));
+  const npmLock = JSON.parse(read('../../package-lock.json'));
   const cargoVersion = read('Cargo.toml').match(/^version = "([^"\n]+)"\r?$/m)?.[1];
   const cargoLockVersion = read('Cargo.lock').match(/^name = "dreame-bridge"\r?\nversion = "([^"\n]+)"\r?$/m)?.[1];
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  for (const version of [npmLock.version, npmLock.packages[''].version, cargoVersion, cargoLockVersion]) {
+  for (const version of [npmLock.packages['apps/dreame'].version, cargoVersion, cargoLockVersion]) {
     assert.equal(version, manifest.version);
   }
 });

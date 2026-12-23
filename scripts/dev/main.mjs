@@ -44,9 +44,10 @@ if (command === 'python-home') {
   const { stageLightingProfile } = await import('./lighting-profile.mjs');
   console.log(JSON.stringify(await stageLightingProfile(id, mode, process.env.HOMEHUB_DEV_PYTHON), null, 2));
 } else if (command === 'plan') {
-  const { selected, offset, mode } = parseStartArgs(args.slice(1));
-  const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
-  launcherJson({ packages: [...new Set(selected.map(id => map[id].packageRoot))], mode });
+  const { offset, mode } = parseStartArgs(args.slice(1));
+  // Refuses a port that is taken before anything is installed or started.
+  describeComponents(undefined, { offset, installedPorts: productionPorts() });
+  launcherJson({ mode });
 } else if (command === 'doctor') {
   const { selected, offset, mode } = parseStartArgs(args.slice(1));
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });

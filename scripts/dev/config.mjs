@@ -50,19 +50,10 @@ export function describeComponents(
   return Object.freeze(
     Object.fromEntries(
       Object.entries(source.apps).map(([id, app]) => {
-        const {
-          web: frontend,
-          packageRoot,
-          port: defaultPort,
-          backendPort: internal,
-        } = Object.hasOwn(web, id) ? web[id] : {};
+        const { web: frontend, port: defaultPort, backendPort: internal } = Object.hasOwn(web, id) ? web[id] : {};
         const port = defaultPort + offset;
         const backendPort = internal === undefined ? undefined : internal + offset;
-        if (
-          !relativePath(frontend) ||
-          (packageRoot !== undefined && !relativePath(packageRoot)) ||
-          !Number.isInteger(defaultPort)
-        ) {
+        if (!relativePath(frontend) || !Number.isInteger(defaultPort)) {
           throw new Error(`Invalid DEV descriptor for ${id}.`);
         }
         for (const assigned of [port, backendPort].filter(value => value !== undefined)) {
@@ -78,7 +69,6 @@ export function describeComponents(
           Object.freeze({
             id,
             source: join(root, frontend),
-            packageRoot: packageRoot ? join(root, packageRoot) : root,
             port,
             backendPort,
             page: app.page,

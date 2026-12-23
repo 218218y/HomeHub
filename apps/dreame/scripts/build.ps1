@@ -19,7 +19,7 @@ Push-Location (Split-Path $PSScriptRoot)
 try {
     if ($TestSuite -ne 'Rust') {
         if (!$env:CI -and !$env:npm_config_cache) { $env:npm_config_cache = Join-Path $env:TEMP 'HomeHub-npm' }
-        Restore-HomeHubNpm (Get-Location).Path
+        Restore-HomeHubNpm
         npm.cmd run build
         if ($LASTEXITCODE) { throw 'Web build failed' }
         if ($RunTests -or $TestOnly) {

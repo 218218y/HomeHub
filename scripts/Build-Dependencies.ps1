@@ -1,7 +1,8 @@
 # A common receipt for DEV, local build and test. Call under the existing
 # workspace web lock. npm ci is always the fallback, never npm install.
-function Restore-HomeHubNpm([string]$Directory) {
-    $directory = (Resolve-Path -LiteralPath $Directory).Path
+# One lockfile at the root covers every application, so there is one installation.
+function Restore-HomeHubNpm {
+    $directory = Split-Path -Parent $PSScriptRoot
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $checker = Join-Path $PSScriptRoot 'dev/dependencies.mjs'
     $timer = [Diagnostics.Stopwatch]::StartNew()

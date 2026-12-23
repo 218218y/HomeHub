@@ -56,7 +56,7 @@ function Restore-LightingSandbox {
 . "$PSScriptRoot/WorkspaceWebAccess.ps1"
 $homeHubWebAccess = Open-HomeHubWebAccess $root
 try {
-    foreach ($directory in $plan.packages) { Restore-HomeHubNpm $directory }
+    if ($plan) { Restore-HomeHubNpm }
     if ($sandbox -or $profileCommand -or $plan.mode -eq 'sandbox') { Restore-LightingSandbox }
     if ($verify) {
         & $node @nodeFlags --test --test-concurrency=1 (Join-Path $PSScriptRoot 'dev/server.test.mjs') (Join-Path $PSScriptRoot 'dev/manager.test.mjs')

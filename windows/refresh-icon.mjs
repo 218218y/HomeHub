@@ -1,7 +1,7 @@
 // Install the pinned Playwright dependency and its Chromium with
-// apps/dreame/node_modules/.bin/playwright install chromium
+// npx.cmd playwright install chromium
 import { readFile, writeFile } from 'node:fs/promises';
-import { chromium } from '../apps/dreame/node_modules/playwright/index.mjs';
+import { chromium } from 'playwright';
 
 const source = await readFile(new URL('../shared/ui/favicon.svg', import.meta.url), 'utf8');
 const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];

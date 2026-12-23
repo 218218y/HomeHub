@@ -316,7 +316,6 @@ export async function startComponent(
       });
     },
   };
-  const packageRoot = c.packageRoot;
   const server = await createServer({
     root: c.source,
     configFile: false,
@@ -378,9 +377,8 @@ export async function startComponent(
               ]
             : []),
           join(root, 'node_modules'),
-          join(packageRoot, 'node_modules'),
           join(root, 'config/apps.json'),
-          ...(c.id === 'dreame' ? [join(packageRoot, 'packages')] : []),
+          ...(c.id === 'dreame' ? [join(root, 'apps/dreame/packages')] : []),
         ],
       },
     },
