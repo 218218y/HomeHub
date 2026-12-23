@@ -8,7 +8,7 @@ import test from 'node:test';
 import { requireGatewayPolicies, appPolicy } from '../platform/gateway-policy.mts';
 import { componentPort, componentSpec, runtimeRegistry } from '../platform/runtime-contract.mts';
 import { isBackupManifest } from '../platform/backup-contract.mts';
-import { buildSuites } from '../platform/build-evidence.mjs';
+import { buildSuites } from '../platform/build-evidence.mts';
 
 const root = new URL('../', import.meta.url);
 const load = async file => await readFile(new URL(file, root), 'utf8');
@@ -128,13 +128,14 @@ test('Hub server and protected camera modules belong to strict checked TypeScrip
   const ts = (await import('typescript')).default;
   const cwd = fileURLToPath(root);
   const server = (await readdir(new URL('hub/', root))).filter(
-    name => /\.[cm]?[jt]s$/.test(name) && !['build.mjs', 'build-gateway.mjs'].includes(name),
+    // server.mjs is only the name that starts server.mts.
+    name => /\.[cm]?[jt]s$/.test(name) && !['build.mts', 'build-gateway.mts', 'server.mjs'].includes(name),
   );
   const protectedFiles = {
     'tsconfig.platform.json': [
       ...server.map(name => 'hub/' + name),
-      'shared/node/managed-http.mjs',
-      'platform/upstream-websocket.mjs',
+      'shared/node/managed-http.mts',
+      'platform/upstream-websocket.mts',
     ],
     'apps/camera/web/tsconfig.media.json': [
       'shared/ui/bounded-json.js',

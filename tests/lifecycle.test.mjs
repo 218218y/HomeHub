@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { release, seal, sha256 } from '../platform/integrity.mjs';
+import { release, seal, sha256 } from '../platform/integrity.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 import { PortReader } from '../platform/port-reader.mts';
@@ -658,7 +658,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const tls = join(workspace, 'test-lan');
     await testCertificate(tls);
     const running = await platform();
-    const { gatewayAccess } = await import(pathToFileURL(join(running, 'gateway-access.mjs')));
+    const { gatewayAccess } = await import(pathToFileURL(join(running, 'gateway-access.mts')));
     const { listenGateway } = await import(pathToFileURL(join(running, 'gateway.mts')));
     const { lanPage } = await import(pathToFileURL(join(running, 'gateway-policy.mts')));
     const access = await gatewayAccess(tls);
@@ -1259,7 +1259,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   await t.test('recover an unresponsive process and leave a responsive degraded process running', async () => {
     const control = join(workspace, 'test-health.json');
     const candidate = await variant('hub', async folder => {
-      const file = join(folder, 'server.mjs');
+      const file = join(folder, 'server.mts');
       const source = await fs.readFile(file, 'utf8');
       const anchor = "if (get && path === '/health') {";
       assert.ok(source.includes(anchor));
@@ -1304,7 +1304,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal((await status('hub')).processId, old.processId);
     const allowStartup = join(workspace, 'allow-committed-hub-startup');
     const badActivation = await variant('hub', async folder => {
-      const entry = join(folder, 'server.mjs');
+      const entry = join(folder, 'server.mts');
       const script = await fs.readFile(entry, 'utf8');
       await fs.writeFile(
         entry,
@@ -1392,7 +1392,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const committed = prior.platformBuildId;
       const trace = join(data, 'trial-seen');
       const candidate = await variant('platform', async folder => {
-        const path = join(folder, 'supervisor.mjs');
+        const path = join(folder, 'supervisor.mts');
         const script = await fs.readFile(path, 'utf8');
         await fs.writeFile(
           path,
@@ -1511,7 +1511,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const eventFile = join(data, 'events.json');
       const retained = await fs.readFile(eventFile);
       const candidate = await variant('hub', async folder => {
-        const path = join(folder, 'server.mjs');
+        const path = join(folder, 'server.mts');
         const script = await fs.readFile(path, 'utf8');
         await fs.writeFile(
           path,
@@ -1756,7 +1756,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const { files, ...manifest } = await release(newer.folder, 'hub');
     await seal(newer.folder, { ...manifest, dataSchema: 2 });
     const damaged = await variant('hub', async folder => {
-      const server = join(folder, 'server.mjs');
+      const server = join(folder, 'server.mts');
       const original = await fs.readFile(server, 'utf8');
       await fs.writeFile(
         server,

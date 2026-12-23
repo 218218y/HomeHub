@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import type { ShadowAgent } from './agent.mts';
 import { ControlPlane, isUuid, projectOrigin } from './control-plane.mts';
 import { document } from './definition-contract.mts';

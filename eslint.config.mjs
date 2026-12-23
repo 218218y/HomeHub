@@ -10,9 +10,12 @@ import tseslint from 'typescript-eslint';
 
 const here = (/** @type {string} */ path) => fileURLToPath(new URL(path, import.meta.url));
 
-// A project never holds a source that has its own hand-written declaration beside it.
+// A project never holds a source that has its own hand-written declaration, or its module, beside it.
 const declared = [
+  'hub/server.mjs',
   'hub/frontend/home-shortcut-order.mjs',
+  'platform/cli.mjs',
+  'platform/verify-package.mjs',
   'shared/ui/bounded-json.js',
   'shared/ui/home-shortcuts.js',
   'shared/ui/pointer-reorder.js',

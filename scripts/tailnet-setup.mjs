@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { connect } from 'node:tls';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { gatewaySettings, gatewayTls, publishTailnetCertificate } from '../platform/gateway-access.mjs';
+import { gatewaySettings, gatewayTls, publishTailnetCertificate } from '../platform/gateway-access.mts';
 import { isTailnetHostname } from '../platform/gateway-network.mts';
 import { configureTailnet } from './configure-tailnet.mjs';
 import { applyGatewayMigration, currentListeners, planGatewayMigration } from './gateway-config.mjs';

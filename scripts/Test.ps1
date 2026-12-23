@@ -44,7 +44,7 @@ foreach ($id in $targets) {
                 & $NodeBinary "$root/node_modules/typescript/bin/tsc" --project "$root/hub/tsconfig.json"
                 if ($LASTEXITCODE) { throw 'Hub strict type check failed.' }
                 $hubDestination = if ($HubOutputDirectory) { (Resolve-Path -LiteralPath $HubOutputDirectory).Path } else { '--check' }
-                & $NodeBinary "$root/hub/build.mjs" $hubDestination
+                & $NodeBinary "$root/hub/build.mts" $hubDestination
                 if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
                 if ($BuildOnly) { return }
                 & $NodeBinary --test "$root/tests/hub-contracts.test.mjs" "$root/tests/native-shortcuts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
@@ -60,7 +60,7 @@ foreach ($id in $targets) {
                 # A packaging caller can retain the exact build that was checked,
                 # just as the Hub build does. CI alone still uses a no-write check.
                 $gatewayDestination = if ($GatewayOutputDirectory) { (Resolve-Path -LiteralPath $GatewayOutputDirectory).Path } else { '--check' }
-                & $NodeBinary "$root/hub/build-gateway.mjs" $gatewayDestination
+                & $NodeBinary "$root/hub/build-gateway.mts" $gatewayDestination
                 if ($LASTEXITCODE) { throw 'Gateway dashboard build check failed.' }
                 if ($BuildOnly) { return }
                 $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/gateway-listeners.test.mjs", "$root/tests/gateway-routes.test.mjs", "$root/tests/gateway-web-ui.test.mjs", "$root/tests/presentation-assets.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/native-shortcuts.test.mjs", "$root/tests/maintenance.test.mjs", "$root/tests/safety-state.test.mjs", "$root/tests/candidate-inputs.test.mjs", "$root/tests/device-client.test.mjs",

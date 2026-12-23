@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { read, write } from './paths.mjs';
+import { read, write } from './paths.mts';
 import { snapshotSpec, versionOk } from './schema-contract.mts';
 import type { ComponentSchema, SnapshotSpec } from './schema-contract.mts';
 import type { DataTransform } from './data-migrations.mts';

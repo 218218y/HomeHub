@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { optional, safeId, write } from './paths.mjs';
+import { optional, safeId, write } from './paths.mts';
 import { safelyReportFailure } from './rpc.mts';
 import type { Failure } from './rpc.mts';
 

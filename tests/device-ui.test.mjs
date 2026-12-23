@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { mountedHtml } from '../platform/gateway-proxy.mjs';
+import { mountedHtml } from '../platform/gateway-proxy.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 import {

@@ -1,7 +1,7 @@
 import { productionDreamePilotDevice } from './control-plane.mts';
 import { decodeDreameRun, dreameRunFence, simulateDreameHandoff, simulateDreameStage } from './dreame-lan.mts';
 import type { DreameRun, LanApi } from './dreame-lan.mts';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 
 type Role = 'primary' | 'standby' | 'lose-ack';
 type Context = { node: string; api: LanApi };

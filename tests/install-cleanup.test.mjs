@@ -270,8 +270,8 @@ test('a local backup of a removed version is restored to the active version', as
   process.env.HOMEHUB_DATA = join(workspace, 'data');
   process.env.HOMEHUB_INSTALL = join(workspace, 'install');
   const { restoreBackup } = await import('../platform/restore-service.mts');
-  const { codeDir } = await import('../platform/paths.mjs');
-  const { seal } = await import('../platform/integrity.mjs');
+  const { codeDir } = await import('../platform/paths.mts');
+  const { seal } = await import('../platform/integrity.mts');
   const { runtimeRegistry } = await import('../platform/runtime-contract.mts');
   const registry = runtimeRegistry(apps, {});
   const schema = registry.apps.lighting.dataSchema;

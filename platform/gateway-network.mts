@@ -1,7 +1,7 @@
 import { isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import type { NetworkInterfaceInfo } from 'node:os';
-import { cloudOrigins } from './cloud-origin.mjs';
+import { cloudOrigins } from './cloud-origin.mts';
 
 export type GatewayScope = 'lan' | 'this-pc' | 'tailnet';
 export type GatewayTlsSource = 'acme' | 'tailscale';

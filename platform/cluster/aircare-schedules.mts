@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
 import { isRevision, previousReceipts, replicaScope, sendEdits, WriteBudget, type Edit } from './settings-replica.mts';
 

@@ -46,7 +46,7 @@ if ($SigningThumbprint -and !$certificate.HasPrivateKey) { throw 'The signing ce
 function CheckExit([string]$step) {
     if ($LASTEXITCODE) { throw "$step exited with $LASTEXITCODE." }
 }
-$evidenceTool = "$root/platform/build-evidence.mjs"
+$evidenceTool = "$root/platform/build-evidence.mts"
 $buildSource = & $NodeBinary $evidenceTool --source
 CheckExit 'Source verification fingerprint'
 $snapshot = $buildSource | ConvertFrom-Json
@@ -89,11 +89,11 @@ foreach ($id in $components) {
                 & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage -LocalToolDirectory $localTools
                 $verification = if ($runTests) { @{ReportPath="$bundle/test-results.json"} } else { @{BuildOnly=$true} }
                 & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -GatewayOutputDirectory $bundle @verification
-                Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
-                Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
+                Copy-Item -Path "$root/platform/*.mjs" -Destination $bundle
+                Copy-Item -Path "$root/platform/*.mts" -Exclude 'seal-build.mts','build-evidence.mts' -Destination $bundle
                 $cluster = New-Item -ItemType Directory -Path "$bundle/cluster"
                 Copy-Item -Path "$root/platform/cluster/*.mts" -Exclude 'lab.mts','definition-preview.mts' -Destination $cluster.FullName
-                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/request-log.mjs","$root/config/home.json" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mts","$root/shared/node/request-log.mts","$root/config/home.json" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
                 # Check the mounted gateway against the flattened runtime layout before building the remaining packages.
                 & $bundledNode --input-type=module -e "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]));" (Join-Path $bundle 'gateway.mts')
@@ -110,8 +110,8 @@ foreach ($id in $components) {
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
-                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/shortcut-http.mjs","$root/platform/rpc.mts" -Destination $bundle
-                Copy-Item -LiteralPath "$root/platform/upstream-websocket.mjs" -Destination "$bundle/stream-relay.mjs"
+                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/server.mts","$root/hub/shortcut-http.mts","$root/platform/rpc.mts" -Destination $bundle
+                Copy-Item -LiteralPath "$root/platform/upstream-websocket.mts" -Destination "$bundle/stream-relay.mts"
                 Copy-Item -LiteralPath "$root/apps/camera/public/camera-inventory.js","$root/apps/camera/public/camera-http.js","$root/shared/ui/bounded-json.js" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
                 Copy-Item -LiteralPath "$root/apps/camera/public/talk-capture.js" -Destination $frontend.FullName
@@ -121,7 +121,7 @@ foreach ($id in $components) {
                     Copy-Item -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png" -Destination $frontend.FullName
                 & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary -HubOutputDirectory $frontend.FullName -BuildOnly:(!$runTests)
-                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs","$root/shared/node/request-log.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/node/managed-http.mts","$root/shared/node/request-log.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/presentation.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/frontend"
             }
@@ -151,8 +151,8 @@ foreach ($id in $components) {
                 & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir -BuildOnly:(!$runTests)
                 New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
                 Copy-Item -Path "$source/*.mjs","$source/*.mts" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
-                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs","$root/shared/node/request-log.mjs" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mts","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/managed-http.mts","$root/shared/node/request-log.mts" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
                 Copy-Item -LiteralPath "$root/shared/ui/bounded-json.js" -Destination "$bundle/public/bounded-json.js" -Force
                 & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$bundle/public"
@@ -205,7 +205,7 @@ foreach ($id in $components) {
             [IO.File]::WriteAllText("$bundle/update-ci.json", $ciReceipt)
             $verification = @('--update-ci')
         }
-        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle $sourceEvidence @verification
+        & $NodeBinary "$root/platform/seal-build.mts" $id $version $build $bundle $sourceEvidence @verification
         CheckExit 'Package manifest'
         if ($certificate) { SignHomeHubDigest "$bundle/release.json" $certificate -ReleaseManifest }
         $releasePath = Join-Path $artifacts "$id-$build"

@@ -79,13 +79,13 @@ try {
                 if ($LASTEXITCODE) { throw "Package validation failed for $id." }
             }
             if ($id -in 'platform','camera') {
-                & $verifyNode "$RootDirectory/platform/build-evidence.mjs" --component-test-report "$bundle/artifacts/$name" $id
+                & $verifyNode "$RootDirectory/platform/build-evidence.mts" --component-test-report "$bundle/artifacts/$name" $id
                 if ($LASTEXITCODE) { throw "Rebuild $id with a test report verified by the distribution's Node.js runtime." }
             }
             if ($certificate) { $componentSignatures["$manifestPath.p7s"] = [IO.File]::ReadAllBytes("$manifestPath.p7s") }
         }
     } finally { if ($sourceLock) { $sourceLock.Dispose() } }
-    $evidenceTool = "$RootDirectory/platform/build-evidence.mjs"
+    $evidenceTool = "$RootDirectory/platform/build-evidence.mts"
     $sourceSnapshot = "$stage/distribution-source.json"
     & $verifyNode $evidenceTool $sourceSnapshot
     if ($LASTEXITCODE) { throw 'Could not capture the distribution source.' }

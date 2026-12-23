@@ -143,7 +143,7 @@ test('a shutdown that begins during a turn starts no further step', async () => 
 });
 
 test('the supervisor loop awaits nothing outside the contained turn', async () => {
-  const source = await readFile(new URL('../platform/supervisor.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../platform/supervisor.mts', import.meta.url), 'utf8');
   const loop = source.slice(source.indexOf('while (true) {')).replaceAll('\r\n', '\n');
   assert.equal(
     loop,
@@ -152,6 +152,6 @@ test('the supervisor loop awaits nothing outside the contained turn', async () =
 });
 
 test('the supervisor ignores no failure without a stated reason', async () => {
-  const source = await readFile(new URL('../platform/supervisor.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../platform/supervisor.mts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /\.catch\(\(\) => \{\s*\}\)|catch(?: \(\w+\))? \{\s*\}/);
 });

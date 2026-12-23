@@ -1,7 +1,7 @@
 import { readFile, writeFile, mkdir, mkdtemp, copyFile, rm, lstat, rename, realpath, readdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
-import { cloudOrigins } from '../platform/cloud-origin.mjs';
+import { cloudOrigins } from '../platform/cloud-origin.mts';
 
 import {
   cloudAssets as assets,

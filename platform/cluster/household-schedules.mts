@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { promises as fs } from 'node:fs';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
 import { isRevision, previousReceipts, replicaScope, sendEdits } from './settings-replica.mts';
 

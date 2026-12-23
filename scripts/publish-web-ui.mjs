@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { manifestName, readBounded, sha256, signWebUi, signatureName } from '../platform/web-ui-release.mjs';
+import { manifestName, readBounded, sha256, signWebUi, signatureName } from '../platform/web-ui-release.mts';
 
 export async function publishGatewayWebUi(bundle, output, options) {
   const files = await signWebUi(bundle, { ...options, channel: 'gateway' });
@@ -44,7 +44,7 @@ async function main() {
   const stage = await mkdtemp(join(tmpdir(), 'homehub-signed-ui-'));
   try {
     const bundle = join(stage, 'bundle');
-    execFileSync(process.execPath, ['hub/build-gateway.mjs', bundle], { cwd, stdio: 'inherit', windowsHide: true });
+    execFileSync(process.execPath, ['hub/build-gateway.mts', bundle], { cwd, stdio: 'inherit', windowsHide: true });
     if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain'))
       throw new Error('Checkout changed while building');
     const destination = join(await realpath(dirname(resolve(output))), basename(resolve(output)));

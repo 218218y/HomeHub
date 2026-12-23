@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import { clientKey, ControlPlane, isUuid, jsonObject, projectOrigin } from './control-plane.mts';
 import { protect, readNodeIdentity } from './identity.mts';
 import { AuthRejected, NodeAuth, refreshCredential } from './node-auth.mts';

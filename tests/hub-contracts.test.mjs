@@ -185,7 +185,7 @@ test(
     await once(reserve, 'listening');
     const port = reserve.address().port;
     await new Promise(resolve => reserve.close(resolve));
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url))], {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mts', import.meta.url))], {
       env: {
         ...process.env,
         HOMEHUB_PORT: String(port),

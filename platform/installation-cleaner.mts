@@ -2,10 +2,10 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { cleanInstallation } from './install-cleanup.mts';
-import { sha256 } from './integrity.mjs';
+import { sha256 } from './integrity.mts';
 import { withNativeLock } from './native-lock.mts';
 import type { OperationCoordinator } from './operation-coordinator.mts';
-import { codeDir, exists, install } from './paths.mjs';
+import { codeDir, exists, install } from './paths.mts';
 import type { ComponentId, Registry } from './runtime-contract.mts';
 import { state } from './state.mts';
 

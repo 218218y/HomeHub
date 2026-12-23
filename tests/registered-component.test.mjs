@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { release, seal } from '../platform/integrity.mjs';
+import { release, seal } from '../platform/integrity.mts';
 import { testWorkspace } from './workspace.mjs';
 
 const source = fileURLToPath(new URL('../', import.meta.url));

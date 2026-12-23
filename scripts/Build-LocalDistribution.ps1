@@ -37,7 +37,7 @@ $buildLock = [IO.File]::Open((Join-Path $artifacts '.local-build.lock'), 'OpenOr
 $logging = $false
 try {
     $registry = ReadHomeHubRegistry
-    $evidenceTool = Join-Path $RootDirectory 'platform/build-evidence.mjs'
+    $evidenceTool = Join-Path $RootDirectory 'platform/build-evidence.mts'
     $toolCache = Get-BuildToolCache
     $tempTools = Join-Path $env:TEMP "HomeHub-Node-$($registry.node.version)"
     $NodeBinary = Resolve-PinnedBuildNode $registry.node $NodeBinary $Node

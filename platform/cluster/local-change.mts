@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import { jsonObject } from './control-plane.mts';
 
 // A cheap, network-free answer to "did this computer change the files a replica pushes?".

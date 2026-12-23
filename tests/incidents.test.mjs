@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SyncGate } from '../platform/cluster/sync-gate.mts';
-import { faultCode } from '../platform/faults.mjs';
+import { faultCode } from '../platform/faults.mts';
 import { Incidents } from '../platform/incidents.mts';
 import { rejected } from '../platform/operation-coordinator.mts';
 

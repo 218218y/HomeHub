@@ -19,11 +19,11 @@ import {
   publishTailnetCertificate,
   validateAcmeChain,
   sessionAge,
-} from '../platform/gateway-access.mjs';
-import { gatewayHost } from '../platform/gateway-host.mjs';
-import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mjs';
+} from '../platform/gateway-access.mts';
+import { gatewayHost } from '../platform/gateway-host.mts';
+import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mts';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
-import { mountedHtml, mountedCss } from '../platform/gateway-proxy.mjs';
+import { mountedHtml, mountedCss } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { appPolicy } from '../platform/gateway-policy.mts';
 import { gatewayBinding } from '../platform/gateway-network.mts';
@@ -2893,7 +2893,7 @@ test('portal stops waiting for a module import at cancellation and handles its l
   assert.equal(await waitForPortalTask(Promise.resolve('ready'), new AbortController().signal), 'ready');
 });
 test('portal page wiring does not publish a login completed after pagehide until pageshow', async () => {
-  const { script } = await import('../platform/gateway-page.mjs');
+  const { script } = await import('../platform/gateway-page.mts');
   const portal = await import('../platform/portal-session.mjs');
   const events = new Map(),
     renderings = [];
@@ -2962,7 +2962,7 @@ test('portal page wiring does not publish a login completed after pagehide until
 });
 
 test('portal reports a failed signed dashboard load without switching versions or reloading', async () => {
-  const { script } = await import('../platform/gateway-page.mjs');
+  const { script } = await import('../platform/gateway-page.mts');
   const portal = await import('../platform/portal-session.mjs');
   const nodes = new Map(
     ['#theme', '#login', '#logout', '#gateway-route', '#notice', '#apps', '#home-shortcuts'].map(id => [
