@@ -45,17 +45,41 @@ class HouseholdScheduleTest(unittest.IsolatedAsyncioTestCase):
             first.mkdir()
             second.mkdir()
             stores = [Store(), Store()]
-            replicas = [HouseholdSchedules(path, store, Controller(), "climate",
-                lambda form, devices: {**form, "devices": devices})
-                for path, store in zip((first, second), stores, strict=True)]
+            replicas = [
+                HouseholdSchedules(
+                    path, store, Controller(), "climate", lambda form, devices: {**form, "devices": devices}
+                )
+                for path, store in zip((first, second), stores, strict=True)
+            ]
             a, b = replicas
             identity = str(uuid4())
-            value = {"name": "Example", "devices": ["aabbccddeeff"], "cadence": "weekly",
-                "days": [0], "time": "12:30", "end": None, "at": None, "action": {"power": 0},
-                "profile": None, "enabled": False, "pausedUntil": None, "skipUtc": None}
+            value = {
+                "name": "Example",
+                "devices": ["aabbccddeeff"],
+                "cadence": "weekly",
+                "days": [0],
+                "time": "12:30",
+                "end": None,
+                "at": None,
+                "action": {"power": 0},
+                "profile": None,
+                "enabled": False,
+                "pausedUntil": None,
+                "skipUtc": None,
+            }
+
             def project(replica, revision, items, processed=None, scope="home"):
-                save(replica.cloud, {"scope": scope, "revision": revision, "items": items,
-                    "processed": processed or {}, "readAt": time()*1000})
+                save(
+                    replica.cloud,
+                    {
+                        "scope": scope,
+                        "revision": revision,
+                        "items": items,
+                        "processed": processed or {},
+                        "readAt": time() * 1000,
+                    },
+                )
+
             project(a, 0, {})
             project(b, 0, {})
             a.reconcile()
@@ -79,11 +103,17 @@ class HouseholdScheduleTest(unittest.IsolatedAsyncioTestCase):
             pending = json.loads(a.edits.read_text())[identity]
             self.assertEqual(pending["baseRevision"], 1)
             edited = {**value, "name": "Cloud edit"}
-            project(a, 2, {identity: {"revision": 2, "value": edited}},
-                    {identity: {"editId": pending["editId"], "conflict": True}})
+            project(
+                a,
+                2,
+                {identity: {"revision": 2, "value": edited}},
+                {identity: {"editId": pending["editId"], "conflict": True}},
+            )
             a.reconcile()
             self.assertEqual(a.definition(stores[0].get("schedules", identity)), edited)
-            self.assertEqual(stores[0].get("settings", "household_schedule_sync")["conflicts"][identity]["name"], "Local edit")
+            self.assertEqual(
+                stores[0].get("settings", "household_schedule_sync")["conflicts"][identity]["name"], "Local edit"
+            )
             project(b, 3, {identity: {"revision": 3, "value": None}})
             b.reconcile()
             self.assertIsNone(stores[1].get("schedules", identity))

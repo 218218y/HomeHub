@@ -33,7 +33,9 @@ class XiaomiPassword(XiaomiRegion):
     @classmethod
     def valid_secret(cls, value):
         text = value.get_secret_value()
-        if not 1 <= len(text) <= 256 or any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in text):
+        if not 1 <= len(text) <= 256 or any(
+            ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in text
+        ):
             raise ValueError("Invalid credential")
         return value
 
@@ -89,8 +91,11 @@ def register_xiaomi_routes(app):
 
     @app.post("/api/xiaomi/password", status_code=202)
     async def xiaomi_password(body: XiaomiPassword):
-        return xiaomi_view(app.state.xiaomi.start(body.region, username=body.username.get_secret_value(),
-                                                 password=body.password.get_secret_value()))
+        return xiaomi_view(
+            app.state.xiaomi.start(
+                body.region, username=body.username.get_secret_value(), password=body.password.get_secret_value()
+            )
+        )
 
     @app.get("/api/xiaomi/{flow_id}/captcha/{challenge}")
     async def xiaomi_captcha_image(flow_id: str, challenge: int):

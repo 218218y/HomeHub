@@ -1,4 +1,5 @@
 """Shared contract for Windows build/test dependency resolution and consumption."""
+
 import os
 import re
 import tomllib
@@ -36,7 +37,12 @@ def inputs_for(app, root=ROOT):
         raise ValueError(f"Unknown Python build application: {app}")
     project = root / "apps" / app
     shared = shared_metadata(root)
-    extras = ["pyinstaller==6.22.3", "httpx==0.28.1", *shared["project"]["dependencies"], *shared["build-system"]["requires"]]
+    extras = [
+        "pyinstaller==6.22.3",
+        "httpx==0.28.1",
+        *shared["project"]["dependencies"],
+        *shared["build-system"]["requires"],
+    ]
     if app == "lighting":
         extras.append("pywin32==312")
     requirements = project / ("requirements-dev.txt" if app == "switcher" else "requirements.txt")
@@ -97,9 +103,12 @@ def validate_lock(app, text, root=ROOT):
             valid = actual == version
         else:
             # The sole current minimum is the local setuptools build backend.
-            valid = (canonical(name) == "setuptools" and actual is not None
-                     and re.fullmatch(r"\d+(?:\.\d+)*", actual) is not None
-                     and tuple(map(int, actual.split("."))) >= tuple(map(int, version.split("."))))
+            valid = (
+                canonical(name) == "setuptools"
+                and actual is not None
+                and re.fullmatch(r"\d+(?:\.\d+)*", actual) is not None
+                and tuple(map(int, actual.split("."))) >= tuple(map(int, version.split(".")))
+            )
         if not valid:
             raise ValueError(f"{app}: {requirement} is not satisfied by {actual}; regenerate {LOCK_NAME}")
     return entries

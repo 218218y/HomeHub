@@ -78,8 +78,13 @@ class Library:
             upcoming = next_run(item, upcoming[0])
         # Schedules saved by earlier versions still hold the settings they do not change as nulls.
         form = {**item["form"], "action": present(item["form"].get("action"))}
-        return {"id": identity, **form, "next": upcoming[0] if upcoming else None,
-                "skipping": skipping, "source": schedule_source(self.store(), identity)}
+        return {
+            "id": identity,
+            **form,
+            "next": upcoming[0] if upcoming else None,
+            "skipping": skipping,
+            "source": schedule_source(self.store(), identity),
+        }
 
     def schedules(self):
         items = [self.schedule_view(identity, item) for identity, item in self.store().all("schedules").items()]
@@ -125,9 +130,14 @@ class Library:
         self._erase("schedules", identity)
 
     def export_backup(self):
-        return {"version": 1, "name": self.name(),
-                "profiles": {id: {k: v for k, v in p.items() if k != "updated"} for id, p in self.store().all("profiles").items()},
-                "schedules": {id: s["form"] for id, s in self.store().all("schedules").items()}}
+        return {
+            "version": 1,
+            "name": self.name(),
+            "profiles": {
+                id: {k: v for k, v in p.items() if k != "updated"} for id, p in self.store().all("profiles").items()
+            },
+            "schedules": {id: s["form"] for id, s in self.store().all("schedules").items()},
+        }
 
     def restore_backup(self, body):
         if body.version != 1:

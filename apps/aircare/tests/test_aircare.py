@@ -25,28 +25,52 @@ class LaunchPathsTest(unittest.TestCase):
         self.assertEqual(import_module(spec["versionModule"]).VERSION, VERSION)
 
     def test_explicit_credentials_do_not_follow_production_data(self):
-        with tempfile.TemporaryDirectory() as tmp, patch("run.create_app") as create, \
-                patch("run.uvicorn"), patch("run.serve_managed", new=lambda _server: None), patch("run.asyncio.run"):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("run.create_app") as create,
+            patch("run.uvicorn"),
+            patch("run.serve_managed", new=lambda _server: None),
+            patch("run.asyncio.run"),
+        ):
             root = Path(tmp)
             with patch.dict("os.environ", {"LOCALAPPDATA": str(root), "HOMEHUB_DATA": str(root / "installed")}):
                 data, vault = root / "sandbox" / "data", root / "sandbox" / "vault"
                 main(["--data", str(data), "--credentials", str(vault)])
                 self.assertEqual(create.call_args.args[1:], (data / "aircare.sqlite3", vault))
                 main(["--data", str(data)])
-                self.assertEqual(create.call_args.args[1:],
-                                 (data / "aircare.sqlite3", root / "installed" / "aircare-credentials"))
+                self.assertEqual(
+                    create.call_args.args[1:], (data / "aircare.sqlite3", root / "installed" / "aircare-credentials")
+                )
                 main(["--pilot"])
-                self.assertEqual(create.call_args.args[1:],
-                                 (root / "HomeHub-AirCare" / "data" / "aircare.sqlite3",
-                                  root / "HomeHub-AirCare" / "aircare-credentials"))
+                self.assertEqual(
+                    create.call_args.args[1:],
+                    (
+                        root / "HomeHub-AirCare" / "data" / "aircare.sqlite3",
+                        root / "HomeHub-AirCare" / "aircare-credentials",
+                    ),
+                )
 
 
 class Transport:
     def __init__(self):
-        self.states = {"192.168.1.20": {"id": "386af412", "model": "zhimi.airp.mb5", "power": True, "mode": 0,
-                                        "pm25": 8, "temperature": 24.0, "humidity": 48, "filterRemaining": 78,
-                                        "favoriteLevel": 4, "favoriteSpeed": 800, "fanLevel": 1, "manualLevel": 2, "sound": True},
-                       "192.168.1.21": {"id": "786af400", "model": "zhimi.airp.mb5a", "power": False, "pm25": 22}}
+        self.states = {
+            "192.168.1.20": {
+                "id": "386af412",
+                "model": "zhimi.airp.mb5",
+                "power": True,
+                "mode": 0,
+                "pm25": 8,
+                "temperature": 24.0,
+                "humidity": 48,
+                "filterRemaining": 78,
+                "favoriteLevel": 4,
+                "favoriteSpeed": 800,
+                "fanLevel": 1,
+                "manualLevel": 2,
+                "sound": True,
+            },
+            "192.168.1.21": {"id": "786af400", "model": "zhimi.airp.mb5a", "power": False, "pm25": 22},
+        }
         self.writes = []
         self.searches = []
         self.apply = True
@@ -59,6 +83,7 @@ class Transport:
 
     def connect(self, ip, token, expected):
         fake = self
+
         class Device:
             def __enter__(self):
                 if token != SECRET or ip not in fake.states:
@@ -75,7 +100,11 @@ class Transport:
                 return self.data["id"], self.data["model"]
 
             def read(self, fields):
-                return {name: self.data[name] for name in fields if name in self.data and FIELDS[name].valid(self.data[name])}
+                return {
+                    name: self.data[name]
+                    for name in fields
+                    if name in self.data and FIELDS[name].valid(self.data[name])
+                }
 
             def write(self, field, value):
                 fake.writes.append((self.data["id"], field, value))
@@ -88,6 +117,7 @@ class Transport:
                 if fake.drop_ack:
                     raise ConnectionFailure()
                 return 0
+
         return Device()
 
 
@@ -96,7 +126,10 @@ class WireTests(unittest.TestCase):
         wire = Wire(SECRET)
         message = {"id": 23456, "method": "miIO.info", "params": []}
         packet = wire.encode(0x12345678, 7200, message)
-        self.assertEqual(packet.hex(), "21310050000000001234567800001c20dc5996fe1160ac9d6ac351c4224b2385da0cdb293203ea508bd57663cedc92645755cf182724e2e0f8b4e13c1d7aee60c2e990000d0bddc146cc85de2099af11")
+        self.assertEqual(
+            packet.hex(),
+            "21310050000000001234567800001c20dc5996fe1160ac9d6ac351c4224b2385da0cdb293203ea508bd57663cedc92645755cf182724e2e0f8b4e13c1d7aee60c2e990000d0bddc146cc85de2099af11",
+        )
         self.assertEqual(wire.decode(packet, 0x12345678), message)
         self.assertIsNone(wire.decode(packet, 0x12345679))
         self.assertIsNone(wire.decode(packet[:-1] + bytes([packet[-1] ^ 1]), 0x12345678))
@@ -114,15 +147,26 @@ class LocalApiTests(unittest.TestCase):
         self.web.mkdir()
         (self.web / "index.html").write_text("AirCare", encoding="utf8")
         self.transport = Transport()
-        self.app = create_app(38738, self.folder / "store" / "aircare.sqlite3", self.folder / "vault",
-                              web=self.web, device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect, locator=self.transport.locate))
+        self.app = create_app(
+            38738,
+            self.folder / "store" / "aircare.sqlite3",
+            self.folder / "vault",
+            web=self.web,
+            device_factory=lambda path, vault: Devices(
+                path, vault, connection=self.transport.connect, locator=self.transport.locate
+            ),
+        )
         self.client = self.enterContext(TestClient(self.app, base_url=HOST))
 
     def enroll(self, ip="192.168.1.20", token=TOKEN_HEX):
-        return self.client.post("/api/devices", headers=HEADERS, json={"ip": ip, "token": token, "name": "מטהר", "room": "סלון"})
+        return self.client.post(
+            "/api/devices", headers=HEADERS, json={"ip": ip, "token": token, "name": "מטהר", "room": "סלון"}
+        )
 
     def command(self, identity, field, value):
-        return self.client.post(f"/api/devices/{identity}/command", headers=HEADERS, json={"field": field, "value": value})
+        return self.client.post(
+            f"/api/devices/{identity}/command", headers=HEADERS, json={"field": field, "value": value}
+        )
 
     def test_scheduled_settings_use_one_ordered_device_operation(self):
         self.client.get("/")
@@ -132,7 +176,9 @@ class LocalApiTests(unittest.TestCase):
         body = {"power": True, "settings": {"mode": 2, "field": "favoriteLevel", "value": 7}, "budgetMs": 12000}
         result = self.client.post(url, headers=HEADERS, json=body)
         self.assertEqual(result.json()["outcome"]["state"], "verified")
-        self.assertEqual(self.transport.writes, [(identity, "power", True), (identity, "mode", 2), (identity, "favoriteLevel", 7)])
+        self.assertEqual(
+            self.transport.writes, [(identity, "power", True), (identity, "mode", 2), (identity, "favoriteLevel", 7)]
+        )
         self.assertEqual(self.client.post(url, headers=HEADERS, json=body).json()["outcome"]["state"], "verified")
         self.assertEqual(len(self.transport.writes), 3)
         invalid = {**body, "settings": {"mode": 1, "field": "favoriteLevel", "value": 8}}

@@ -36,8 +36,13 @@ async def main():
     authority = urlsplit(parameters["origin"])
     if authority.scheme != "http" or authority.hostname != "127.0.0.1" or not authority.port:
         raise ValueError("Use a disposable loopback authority.")
-    project = InterruptibleProject(lambda: http.client.HTTPConnection(authority.hostname, authority.port, timeout=5),
-                                   parameters["home"], parameters["node"], parameters["key"], parameters["token"])
+    project = InterruptibleProject(
+        lambda: http.client.HTTPConnection(authority.hostname, authority.port, timeout=5),
+        parameters["home"],
+        parameters["node"],
+        parameters["key"],
+        parameters["token"],
+    )
     project.stop_at = parameters.get("stopAt")
     reader, writer = await asyncio.open_connection("127.0.0.1", parameters["lampPort"], limit=8192)
     try:

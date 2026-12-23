@@ -66,8 +66,10 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
         self.controller.command.side_effect = command
         await self.tick(now)
         self.assertEqual(dispatched, [{"power": 1}])
-        self.assertEqual({r["schedule"]: r["status"] for r in self.store.receipts()},
-                         {"power": "verified", "temperature": "canceled"})
+        self.assertEqual(
+            {r["schedule"]: r["status"] for r in self.store.receipts()},
+            {"power": "verified", "temperature": "canceled"},
+        )
 
     async def test_partial_readback_verifies_only_matching_receipt(self):
         now = time()
@@ -80,8 +82,10 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
 
         self.controller.command.side_effect = command
         await self.tick(now)
-        self.assertEqual({r["schedule"]: r["status"] for r in self.store.receipts()},
-                         {"power": "verified", "temperature": "unverified"})
+        self.assertEqual(
+            {r["schedule"]: r["status"] for r in self.store.receipts()},
+            {"power": "verified", "temperature": "unverified"},
+        )
 
     async def test_manual_change_between_claim_and_dispatch(self):
         now = time()
@@ -94,8 +98,9 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
 
     async def test_detecting_remote_change_during_preflight_blocks_retry(self):
         with self.store.transaction():
-            self.store.put("devices", DEVICE, {"name": "משרד", "ip": "192.168.1.5", "version": 2,
-                                              "last_state": {"power": 0}})
+            self.store.put(
+                "devices", DEVICE, {"name": "משרד", "ip": "192.168.1.5", "version": 2, "last_state": {"power": 0}}
+            )
         fake = AsyncMock()
         fake.version = 2
         fake.read.return_value = {"Pow": 1, "Mod": 1, "SetTem": 23}
@@ -113,8 +118,9 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
         self.once("on", now - 16, {"power": 1})
         await self.tick(now)
         self.controller.command.assert_not_awaited()
-        self.assertEqual({r["schedule"]: r["status"] for r in self.store.receipts()},
-                         {"off": "superseded", "on": "missed"})
+        self.assertEqual(
+            {r["schedule"]: r["status"] for r in self.store.receipts()}, {"off": "superseded", "on": "missed"}
+        )
 
     async def test_crash_after_claim_recovers_as_unknown_without_replaying(self):
         now = time()

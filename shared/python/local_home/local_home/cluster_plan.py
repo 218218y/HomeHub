@@ -35,8 +35,12 @@ def _rows(snapshot):
     result = {}
     for row in rows:
         identity = _uuid(row["id"])
-        if (identity in result or type(row["revision"]) is not int or not 1 <= row["revision"] <= cursor
-                or not isinstance(row["value"], dict)):
+        if (
+            identity in result
+            or type(row["revision"]) is not int
+            or not 1 <= row["revision"] <= cursor
+            or not isinstance(row["value"], dict)
+        ):
             raise ValueError("Invalid configuration snapshot row")
         result[identity] = row
     return result
@@ -45,8 +49,13 @@ def _rows(snapshot):
 def _schedule(item, devices, normalize):
     form = item["value"]
     targets = form["devices"]
-    if (not isinstance(targets, list) or not targets or len(set(targets)) != len(targets)
-            or any(target not in devices for target in targets) or type(form["enabled"]) is not bool):
+    if (
+        not isinstance(targets, list)
+        or not targets
+        or len(set(targets)) != len(targets)
+        or any(target not in devices for target in targets)
+        or type(form["enabled"]) is not bool
+    ):
         raise ValueError("Invalid planned device binding")
     skip = form["skipUtc"]
     if skip is not None and (type(skip) not in (float, int) or not isfinite(skip)):
@@ -68,8 +77,13 @@ def _group_occurrences(events, actions_conflict):
     blocked = set()
     for (device, minute), entries in minutes.items():
         if any(actions_conflict(left["action"], right["action"]) for left, right in combinations(entries, 2)):
-            conflicts.append({"deviceId": device, "minuteUtc": minute + ":00Z",
-                              "scheduleIds": sorted({event["scheduleId"] for event in entries})})
+            conflicts.append(
+                {
+                    "deviceId": device,
+                    "minuteUtc": minute + ":00Z",
+                    "scheduleIds": sorted({event["scheduleId"] for event in entries}),
+                }
+            )
             blocked.add((device, minute))
             continue
         by_instant = defaultdict(list)
@@ -79,29 +93,44 @@ def _group_occurrences(events, actions_conflict):
             action = {}
             for event in same_time:
                 action.update(event["action"])
-            operations.append({
-                "deviceId": device, "occurrenceUtc": stamp, "action": action,
-                "dispatchDeadlineUtc": same_time[0]["dispatchDeadlineUtc"],
-                "startGraceSeconds": min(event["startGraceSeconds"] for event in same_time),
-                "members": [{key: event[key] for key in ("scheduleId", "edge", "definitionRevision", "profileId", "profileRevision")}
-                            for event in same_time],
-            })
-    eligible = [event for event in events if event["skipped"] or (event["deviceId"], event["occurrenceUtc"][:16]) not in blocked]
+            operations.append(
+                {
+                    "deviceId": device,
+                    "occurrenceUtc": stamp,
+                    "action": action,
+                    "dispatchDeadlineUtc": same_time[0]["dispatchDeadlineUtc"],
+                    "startGraceSeconds": min(event["startGraceSeconds"] for event in same_time),
+                    "members": [
+                        {
+                            key: event[key]
+                            for key in ("scheduleId", "edge", "definitionRevision", "profileId", "profileRevision")
+                        }
+                        for event in same_time
+                    ],
+                }
+            )
+    eligible = [
+        event for event in events if event["skipped"] or (event["deviceId"], event["occurrenceUtc"][:16]) not in blocked
+    ]
     operations.sort(key=lambda operation: (operation["occurrenceUtc"], operation["deviceId"]))
     return conflicts, eligible, operations
 
 
 def _without_superseded_deferrals(events, deferred, actions_conflict):
     """Drop a shutdown moved out of a clock gap when a placed rule claims that minute."""
+
     def moved(event):
         return (event["scheduleId"], event["deviceId"], event["occurrenceUtc"]) in deferred
 
     def superseded(event):
         return moved(event) and any(
-            not moved(other) and not other["skipped"] and other["deviceId"] == event["deviceId"]
+            not moved(other)
+            and not other["skipped"]
+            and other["deviceId"] == event["deviceId"]
             and other["occurrenceUtc"][:16] == event["occurrenceUtc"][:16]
             and actions_conflict(event["action"], other["action"])
-            for other in events)
+            for other in events
+        )
 
     return [event for event in events if not superseded(event)]
 
@@ -113,13 +142,19 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
     after, through = _utc(request["afterUtc"]), _utc(request["throughUtc"])
     if not 0 < through - after <= timedelta(days=8).total_seconds():
         raise ValueError("Plan interval must be positive and no longer than eight days")
-    devices = {key: row["value"]["vendorRef"] for key, row in _rows(request["catalog"]).items()
-               if row["value"]["adapter"] == adapter}
+    devices = {
+        key: row["value"]["vendorRef"]
+        for key, row in _rows(request["catalog"]).items()
+        if row["value"]["adapter"] == adapter
+    }
     if len(set(devices.values())) != len(devices):
         raise ValueError("Duplicate vendor identities in catalog")
     rows = _rows(definitions)
-    profiles = {key: (parse_profile(row["value"]), row["revision"]) for key, row in rows.items()
-                if parse_profile and row["kind"] == "profile"}
+    profiles = {
+        key: (parse_profile(row["value"]), row["revision"])
+        for key, row in rows.items()
+        if parse_profile and row["kind"] == "profile"
+    }
     rules = []
     for identity, row in rows.items():
         if row["kind"] != "schedule":
@@ -143,20 +178,35 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
             for device_id in sorted(row["value"]["devices"]):
                 if moved:
                     deferred.add((schedule_id, device_id, _iso(stamp)))
-                occurrences.append({
-                    "scheduleId": schedule_id, "deviceId": device_id, "occurrenceUtc": _iso(stamp), "edge": edge,
-                    "definitionRevision": row["revision"], "profileId": profile_id, "profileRevision": profile_revision, "skipped": stamp == skip,
-                    "startGraceSeconds": RETRY_WINDOW if is_shutdown(raw_action) else START_GRACE,
-                    "dispatchDeadlineUtc": _iso(stamp + RETRY_WINDOW), "action": dict(action),
-                })
+                occurrences.append(
+                    {
+                        "scheduleId": schedule_id,
+                        "deviceId": device_id,
+                        "occurrenceUtc": _iso(stamp),
+                        "edge": edge,
+                        "definitionRevision": row["revision"],
+                        "profileId": profile_id,
+                        "profileRevision": profile_revision,
+                        "skipped": stamp == skip,
+                        "startGraceSeconds": RETRY_WINDOW if is_shutdown(raw_action) else START_GRACE,
+                        "dispatchDeadlineUtc": _iso(stamp + RETRY_WINDOW),
+                        "action": dict(action),
+                    }
+                )
                 if len(occurrences) > 10000:
                     raise ValueError("Plan exceeded the lab occurrence limit")
             event = next_event(rule, stamp)
     occurrences = _without_superseded_deferrals(occurrences, deferred, actions_conflict)
     occurrences.sort(key=lambda item: (item["occurrenceUtc"], item["deviceId"], item["scheduleId"], item["edge"]))
     conflicts, eligible, operations = _group_occurrences(occurrences, actions_conflict)
-    return {"adapter": adapter, "definitionCursor": definitions["cursor"], "catalogCursor": request["catalog"]["cursor"],
-            "conflicts": conflicts, "occurrences": eligible, "operations": operations}
+    return {
+        "adapter": adapter,
+        "definitionCursor": definitions["cursor"],
+        "catalogCursor": request["catalog"]["cursor"],
+        "conflicts": conflicts,
+        "occurrences": eligible,
+        "operations": operations,
+    }
 
 
 def plan_from_stdin(plan):
@@ -166,6 +216,9 @@ def plan_from_stdin(plan):
             raise ValueError("Plan input exceeded the lab size limit")
         print(json.dumps(plan(json.loads(payload))))
     except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
-        print("Invalid HomeHub plan input. Review the synchronized catalog, definitions and UTC plan window.", file=sys.stderr)
+        print(
+            "Invalid HomeHub plan input. Review the synchronized catalog, definitions and UTC plan window.",
+            file=sys.stderr,
+        )
         return 1
     return 0

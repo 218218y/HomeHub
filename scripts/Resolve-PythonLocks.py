@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Resolve and verify Windows build/test dependency lock candidates, without modifying source."""
+
 import argparse
 import json
 import os
@@ -38,10 +39,16 @@ def lock_from_report(report):
         download = item["download_info"]
         url = urlsplit(download["url"])
         digest = download.get("archive_info", {}).get("hashes", {}).get("sha256", "")
-        if (not NAME.fullmatch(name) or not VERSION.fullmatch(version)
-                or item.get("is_direct") or item.get("is_yanked")
-                or url.scheme != "https" or url.netloc != "files.pythonhosted.org"
-                or not url.path.lower().endswith(".whl") or not SHA256.fullmatch(digest)):
+        if (
+            not NAME.fullmatch(name)
+            or not VERSION.fullmatch(version)
+            or item.get("is_direct")
+            or item.get("is_yanked")
+            or url.scheme != "https"
+            or url.netloc != "files.pythonhosted.org"
+            or not url.path.lower().endswith(".whl")
+            or not SHA256.fullmatch(digest)
+        ):
             raise ValueError(f"Unapproved package artifact in report: {name}")
         canonical = re.sub(r"[-_.]+", "-", name).lower()
         if canonical in entries:
@@ -55,14 +62,23 @@ def lock_from_report(report):
 def pip(python, *args):
     # Isolated ignores ambient PIP_* and user configuration. Explicit index and
     # wheel-only policy prevent an unexpected source build during resolution.
-    subprocess.run([str(python), "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-input", *args], check=True, env=pip_environment())
+    subprocess.run(
+        [str(python), "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-input", *args],
+        check=True,
+        env=pip_environment(),
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/python-lock-candidates")
     args = parser.parse_args()
-    if sys.platform != "win32" or platform.machine().lower() not in ("amd64", "x86_64") or sys.maxsize <= 2**32 or platform.python_version() != PYTHON_VERSION:
+    if (
+        sys.platform != "win32"
+        or platform.machine().lower() not in ("amd64", "x86_64")
+        or sys.maxsize <= 2**32
+        or platform.python_version() != PYTHON_VERSION
+    ):
         parser.error("Run with the pinned Windows x64 Python 3.14.10 interpreter")
     output = args.output.resolve()
     if output.exists():
@@ -78,11 +94,34 @@ def main():
             venv.EnvBuilder(with_pip=True).create(env)
             python = env / "Scripts/python.exe"
             report = scratch / f"{app}.json"
-            pip(python, "install", "--index-url", INDEX, "--dry-run", "--ignore-installed", "--only-binary=:all:", "--report", str(report), *inputs_for(app))
+            pip(
+                python,
+                "install",
+                "--index-url",
+                INDEX,
+                "--dry-run",
+                "--ignore-installed",
+                "--only-binary=:all:",
+                "--report",
+                str(report),
+                *inputs_for(app),
+            )
             candidate = result / f"{app}.lock.txt"
-            candidate.write_text(lock_from_report(json.loads(report.read_text(encoding="utf-8"))), encoding="utf-8", newline="\n")
+            candidate.write_text(
+                lock_from_report(json.loads(report.read_text(encoding="utf-8"))), encoding="utf-8", newline="\n"
+            )
             validate_lock(app, candidate.read_text(encoding="utf-8"))
-            pip(python, "install", "--index-url", INDEX, "--ignore-installed", "--require-hashes", "--only-binary=:all:", "-r", str(candidate))
+            pip(
+                python,
+                "install",
+                "--index-url",
+                INDEX,
+                "--ignore-installed",
+                "--require-hashes",
+                "--only-binary=:all:",
+                "-r",
+                str(candidate),
+            )
             pip(python, "check")
         # Publish only when every candidate has actually installed successfully.
         os.rename(result, output)

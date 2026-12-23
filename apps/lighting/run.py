@@ -37,12 +37,26 @@ class Scan(BaseModel):
     address: str | None = Field(default=None, max_length=15)
 
 
-def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, cookie=COOKIE,
-               controller_factory=Controller, hardware_guard=hold_hardware):
+def create_app(
+    port=PORT,
+    data=None,
+    *,
+    preflight=False,
+    web_directory=STATIC,
+    cookie=COOKIE,
+    controller_factory=Controller,
+    hardware_guard=hold_hardware,
+):
     data = data or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YeelightDiagnostics" / "lighting.sqlite3"
-    app = FastAPI(title="Local Lighting", docs_url=None, redoc_url=None, openapi_url=None,
-                  lifespan=service_lifespan(data, preflight=preflight, controller_factory=controller_factory,
-                                            hardware_guard=hardware_guard))
+    app = FastAPI(
+        title="Local Lighting",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=service_lifespan(
+            data, preflight=preflight, controller_factory=controller_factory, hardware_guard=hardware_guard
+        ),
+    )
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
     session = secrets.token_urlsafe(32)
@@ -60,24 +74,33 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, c
             token = request.cookies.get(cookie, "")
             if not hmac.compare_digest(token.encode(), session.encode()):
                 return JSONResponse({"detail": "יש לרענן את דף התאורה"}, 401)
-            if ((request.method not in {"GET", "HEAD"} and headers.get("origin") != origin) or
-                    headers.get("x-lighting-client") != "web" or
-                    headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+            if (
+                (request.method not in {"GET", "HEAD"} and headers.get("origin") != origin)
+                or headers.get("x-lighting-client") != "web"
+                or headers.get("sec-fetch-site", "same-origin") != "same-origin"
+            ):
                 return Response(status_code=403)
             length = headers.get("content-length", "0")
-            if (not length.isascii() or not length.isdecimal() or len(length) > 6 or int(length) > 256 * 1024
-                    or headers.get("transfer-encoding")):
+            if (
+                not length.isascii()
+                or not length.isdecimal()
+                or len(length) > 6
+                or int(length) > 256 * 1024
+                or headers.get("transfer-encoding")
+            ):
                 return Response(status_code=413)
         response = await next_handler(request)
-        response.headers.update({
-            "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-                                       f"connect-src 'self' ws://{host}; style-src-attr 'unsafe-inline'; "
-                                       f"manifest-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
-            "Cross-Origin-Resource-Policy": "same-origin",
-            "Referrer-Policy": "no-referrer",
-            "X-Content-Type-Options": "nosniff",
-        })
+        response.headers.update(
+            {
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                f"connect-src 'self' ws://{host}; style-src-attr 'unsafe-inline'; "
+                f"manifest-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            }
+        )
         return response
 
     app.add_middleware(RequestLog)
@@ -93,10 +116,17 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, c
     @app.get("/health")
     async def health():
         health = service_health(app.state.store, app.state.workers)
-        return JSONResponse({"service": "lighting-diagnostics", "version": VERSION,
-                             **health, "preflight": preflight, "online": app.state.controller.online,
-                             "websocket_clients": len(app.state.controller.events)},
-                            status_code=200 if health["running"] else 503)
+        return JSONResponse(
+            {
+                "service": "lighting-diagnostics",
+                "version": VERSION,
+                **health,
+                "preflight": preflight,
+                "online": app.state.controller.online,
+                "websocket_clients": len(app.state.controller.events),
+            },
+            status_code=200 if health["running"] else 503,
+        )
 
     @app.get("/assets/{name}", include_in_schema=False)
     async def asset(name: str):
@@ -147,8 +177,12 @@ async def diagnostic(args):
         device = devices.get(args.verify_brightness.lower())
         if not device:
             raise ValueError("המזהה לא זוהה בתשובת UDP עדכנית. לא נשלחה פקודת שינוי.")
-        return {"id": device.id, "ip": device.ip, "model": device.model,
-                "brightness_test": await lan.test_brightness(device)}
+        return {
+            "id": device.id,
+            "ip": device.ip,
+            "model": device.model,
+            "brightness_test": await lan.test_brightness(device),
+        }
 
 
 async def power_preflight(address, identity):
@@ -175,6 +209,7 @@ def main():
         return
     if "--service" in sys.argv:
         from windows_service import dispatch
+
         dispatch(create_app, PORT)
         return
     parser = argparse.ArgumentParser(description="Local Yeelight diagnostics")
@@ -183,10 +218,14 @@ def main():
     parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnose", action="store_true", help="Print a hardware report as JSON")
     parser.add_argument("--ip", help="Probe one private IPv4 address")
-    parser.add_argument("--expect-id", metavar="DEVICE_ID",
-                        help="Require a confirmed Yeelight identity for a read-only diagnostic")
-    parser.add_argument("--verify-brightness", metavar="DEVICE_ID",
-                        help="Temporarily adjust brightness on the identified lamp and verify restoration")
+    parser.add_argument(
+        "--expect-id", metavar="DEVICE_ID", help="Require a confirmed Yeelight identity for a read-only diagnostic"
+    )
+    parser.add_argument(
+        "--verify-brightness",
+        metavar="DEVICE_ID",
+        help="Temporarily adjust brightness on the identified lamp and verify restoration",
+    )
     parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
     parser.add_argument("--homehub-observe", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
     parser.add_argument("--homehub-power-preflight", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
@@ -210,8 +249,9 @@ def main():
         except (*lan.ERRORS, RuntimeError):
             parser.exit(2, "Lighting identity or readback was not verified.\n")
         return
-    if args.expect_id is not None and (not args.diagnose or not args.ip or
-                                       args.verify_brightness is not None or args.backup_to is not None):
+    if args.expect_id is not None and (
+        not args.diagnose or not args.ip or args.verify_brightness is not None or args.backup_to is not None
+    ):
         parser.error("--expect-id requires --diagnose and --ip and is only valid for the read-only diagnostic")
     if args.backup_to:
         source = args.data or Path(os.environ["LOCALAPPDATA"]) / "YeelightDiagnostics" / "lighting.sqlite3"
@@ -236,10 +276,18 @@ def main():
             logging.basicConfig(level=logging.INFO, handlers=[handler])
             settings = {"log_config": None}
         preflight = os.environ.get("HOMEHUB_PREFLIGHT") == "1"
-        config = uvicorn.Config(create_app(args.port, args.data, preflight=preflight),
-                                host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False,
-                                timeout_keep_alive=5, timeout_graceful_shutdown=10, limit_concurrency=32,
-                                ws_max_size=2048, **settings)
+        config = uvicorn.Config(
+            create_app(args.port, args.data, preflight=preflight),
+            host="127.0.0.1",
+            port=args.port,
+            proxy_headers=False,
+            access_log=False,
+            timeout_keep_alive=5,
+            timeout_graceful_shutdown=10,
+            limit_concurrency=32,
+            ws_max_size=2048,
+            **settings,
+        )
         asyncio.run(serve_managed(uvicorn.Server(config)), loop_factory=config.get_loop_factory())
 
 

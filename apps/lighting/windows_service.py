@@ -32,10 +32,18 @@ class LightingService(win32serviceutil.ServiceFramework):
         handler = RotatingFileHandler(path / "service.log", maxBytes=1024 * 1024, backupCount=2, encoding="utf-8")
         try:
             logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
-            self.server = uvicorn.Server(uvicorn.Config(
-                type(self).create_app(self.port, path / "lighting.sqlite3"), host="127.0.0.1", port=self.port,
-                proxy_headers=False, access_log=False, timeout_graceful_shutdown=5, log_config=None, ws_max_size=2048,
-            ))
+            self.server = uvicorn.Server(
+                uvicorn.Config(
+                    type(self).create_app(self.port, path / "lighting.sqlite3"),
+                    host="127.0.0.1",
+                    port=self.port,
+                    proxy_headers=False,
+                    access_log=False,
+                    timeout_graceful_shutdown=5,
+                    log_config=None,
+                    ws_max_size=2048,
+                )
+            )
             self.server.should_exit = self.stopping
             self.server.run()
         finally:

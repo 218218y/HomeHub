@@ -71,33 +71,34 @@ def module_versions(path: Path) -> dict[str, str]:
             library_versions.append(requirement[1:])
     if in_require:
         raise SystemExit(f"{path}: unclosed require block.")
-    if (len(go_versions) != 1 or len(go_versions[0]) != 1
-            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", go_versions[0][0])):
+    if (
+        len(go_versions) != 1
+        or len(go_versions[0]) != 1
+        or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", go_versions[0][0])
+    ):
         raise SystemExit(f"{path}: expected one exact Go release (major.minor.patch).")
-    if (len(library_versions) != 1 or len(library_versions[0]) != 1
-            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", library_versions[0][0])):
+    if (
+        len(library_versions) != 1
+        or len(library_versions[0]) != 1
+        or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", library_versions[0][0])
+    ):
         raise SystemExit(f"{path}: expected one exact stable go2rtc release.")
     return {"go": go_versions[0][0], "go2rtc": library_versions[0][0][1:]}
 
 
-def build_pin(base_pin: bytes, internal: list[tuple[str, bytes]], archive: bytes,
-              module_path: Path) -> bytes:
+def build_pin(base_pin: bytes, internal: list[tuple[str, bytes]], archive: bytes, module_path: Path) -> bytes:
     pin = json.loads(base_pin)
     pin.update(module_versions(module_path))
     pin["backportRevision"] = BACKPORT_REVISION
     pin["baseVersion"] = "0.7.11"
     pin["backportVersion"] = "0.7.13"
-    pin["internalSha256"] = sha256(
-        "\n".join(f"{path}={sha256(data)}" for path, data in internal).encode("utf-8")
-    )
+    pin["internalSha256"] = sha256("\n".join(f"{path}={sha256(data)}" for path, data in internal).encode("utf-8"))
     pin["archiveSha256"] = sha256(archive)
     return (json.dumps(pin, indent=2) + "\n").encode("utf-8")
 
 
 def snapshot() -> tuple[bytes, bytes]:
-    source = subprocess.check_output(
-        ["git", "-C", str(BUILD), "show", f"{BASE}:apps/camera/build/{ARCHIVE}"]
-    )
+    source = subprocess.check_output(["git", "-C", str(BUILD), "show", f"{BASE}:apps/camera/build/{ARCHIVE}"])
     if sha256(source) != BASE_SHA:
         raise SystemExit("The base Xiaomi archive does not match the reviewed snapshot.")
     with tempfile.TemporaryDirectory(prefix="homehub-xiaomi-source-") as folder:
@@ -129,9 +130,7 @@ def snapshot() -> tuple[bytes, bytes]:
                 entry.create_system = 3
                 entry.external_attr = 0o100644 << 16
                 archive.writestr(entry, data)
-    base_pin = subprocess.check_output(
-        ["git", "-C", str(BUILD), "show", f"{BASE}:apps/camera/build/{PIN}"]
-    )
+    base_pin = subprocess.check_output(["git", "-C", str(BUILD), "show", f"{BASE}:apps/camera/build/{PIN}"])
     archive = contents.getvalue()
     return archive, build_pin(base_pin, internal, archive, BUILD / "go.mod")
 
@@ -146,9 +145,11 @@ def verify_snapshot(archive: bytes, pin: bytes) -> None:
     actual_pin = json.loads((BUILD / PIN).read_bytes())
     expected_pin = json.loads(pin)
     if actual_pin != expected_pin:
-        fields = sorted(key for key in actual_pin.keys() | expected_pin.keys()
-                        if key not in actual_pin or key not in expected_pin
-                        or actual_pin[key] != expected_pin[key])
+        fields = sorted(
+            key
+            for key in actual_pin.keys() | expected_pin.keys()
+            if key not in actual_pin or key not in expected_pin or actual_pin[key] != expected_pin[key]
+        )
         raise SystemExit("The pinned Xiaomi bridge metadata differs: " + ", ".join(fields) + ".")
 
 

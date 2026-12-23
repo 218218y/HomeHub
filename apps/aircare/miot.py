@@ -57,7 +57,7 @@ def hello(packet):
     if len(packet) != 32:
         return None
     magic, size, _, identity, stamp = HEADER.unpack_from(packet)
-    return (identity, stamp) if magic == 0x2131 and size == 32 and 0 < identity < 0xffffffff else None
+    return (identity, stamp) if magic == 0x2131 and size == 32 and 0 < identity < 0xFFFFFFFF else None
 
 
 def locate(last_ip, identity, *, port=54321, timeout=1.5):
@@ -83,8 +83,13 @@ def locate(last_ip, identity, *, port=54321, timeout=1.5):
                 except ConnectionResetError:
                     continue  # Windows reports an earlier unreachable probe here.
                 reply = hello(packet)
-                if (reply and f"{reply[0]:08x}" == identity and source == port and address not in found
-                        and ipaddress.IPv4Address(address) in network):
+                if (
+                    reply
+                    and f"{reply[0]:08x}" == identity
+                    and source == port
+                    and address not in found
+                    and ipaddress.IPv4Address(address) in network
+                ):
                     found.append(address)
     except OSError:
         pass  # Includes the receive timeout.
@@ -116,7 +121,9 @@ class Property:
                 return False
         elif type(value) is not self.kind:
             return False
-        return (not self.choices or value in self.choices) and (not self.bounds or self.bounds[0] <= value <= self.bounds[1])
+        return (not self.choices or value in self.choices) and (
+            not self.bounds or self.bounds[0] <= value <= self.bounds[1]
+        )
 
 
 # Both released Xiaomi MIoT profiles expose these same addresses. Firmware must
@@ -167,7 +174,7 @@ class Wire:
         padder = padding.PKCS7(128).padder()
         encryptor = self.cipher.encryptor()
         body = encryptor.update(padder.update(clear) + padder.finalize()) + encryptor.finalize()
-        head = HEADER.pack(0x2131, 32 + len(body), 0, device, stamp & 0xffffffff)
+        head = HEADER.pack(0x2131, 32 + len(body), 0, device, stamp & 0xFFFFFFFF)
         return head + digest(head + self.token + body) + body
 
     def decode(self, packet, device):
@@ -175,8 +182,12 @@ class Wire:
             return None
         magic, length, _, reported, _ = HEADER.unpack_from(packet)
         body = packet[32:]
-        if magic != 0x2131 or length != len(packet) or reported != device or not hmac.compare_digest(
-                packet[16:32], digest(packet[:16] + self.token + body)):
+        if (
+            magic != 0x2131
+            or length != len(packet)
+            or reported != device
+            or not hmac.compare_digest(packet[16:32], digest(packet[:16] + self.token + body))
+        ):
             return None
         try:
             decryptor = self.cipher.decryptor()
@@ -217,9 +228,11 @@ class Session:
         self.sequence += 1
         request = {"id": self.sequence, "method": method, "params": params}
         frame = self.wire.encode(self.device, self.stamp + int(monotonic() - self.synced), request)
+
         def matching(packet):
             response = self.wire.decode(packet, self.device)
             return response if response and response.get("id") == self.sequence else None
+
         return exchange(self.sock, self.timeout, frame, matching).get("result")
 
     @staticmethod
@@ -230,8 +243,15 @@ class Session:
     @staticmethod
     def matching(result, name):
         prop = FIELDS[name]
-        rows = [item for item in result if isinstance(item, dict) and
-                item.get("siid") == prop.siid and item.get("piid") == prop.piid] if isinstance(result, list) else []
+        rows = (
+            [
+                item
+                for item in result
+                if isinstance(item, dict) and item.get("siid") == prop.siid and item.get("piid") == prop.piid
+            ]
+            if isinstance(result, list)
+            else []
+        )
         return rows[0] if len(rows) == 1 else {}
 
     def identify(self):

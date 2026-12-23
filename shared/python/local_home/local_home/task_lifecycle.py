@@ -4,6 +4,7 @@ Cancel producers explicitly; never cancel an operation merely because its
 owner is waiting for it to finish. In particular, a thread-backed operation
 must keep its resources until its executor work has actually completed.
 """
+
 import asyncio
 from collections.abc import Iterable
 

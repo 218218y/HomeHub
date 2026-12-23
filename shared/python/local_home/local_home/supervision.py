@@ -60,8 +60,13 @@ class Worker:
 
     def health(self):
         stale = self.deadline is not None and monotonic() >= self.deadline
-        state = ("stopped" if self.task.done() else "stalled"
-                 if stale and self.state in {"starting", "running"} else self.state)
+        state = (
+            "stopped"
+            if self.task.done()
+            else "stalled"
+            if stale and self.state in {"starting", "running"}
+            else self.state
+        )
         return {"state": state, "last_progress": self.last_progress, "failures": self.failures}
 
     async def run(self):

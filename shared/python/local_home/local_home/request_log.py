@@ -29,7 +29,14 @@ def route_name(path):
 def log_activity(action, code, *, level="info", request=None, run=None, ms=None):
     if os.environ.get("HOMEHUB_LOG") != "1" or sys.stdout is None:
         return
-    fields = {"level": level, "action": action, "code": code, "request": request or _current.get(), "run": run, "ms": ms}
+    fields = {
+        "level": level,
+        "action": action,
+        "code": code,
+        "request": request or _current.get(),
+        "run": run,
+        "ms": ms,
+    }
     line = json.dumps({name: value for name, value in fields.items() if value is not None})
     # The log is never a reason to stop: without a reader the line is lost.
     with suppress(OSError, ValueError):
@@ -63,15 +70,23 @@ class RequestLog:
             _current.reset(token)
             code = "aborted" if status is None else f"http{status}"
             level = "error" if status is None or status >= 500 else "warn" if status >= 400 else "info"
-            log_activity(f"{scope['method']} {route_name(scope['path'])}", code, level=level, request=request,
-                         ms=round((monotonic() - started) * 1000))
+            log_activity(
+                f"{scope['method']} {route_name(scope['path'])}",
+                code,
+                level=level,
+                request=request,
+                ms=round((monotonic() - started) * 1000),
+            )
 
 
 class _ActivityHandler(logging.Handler):
     def emit(self, record):
         kind = record.exc_info[0].__name__ if record.exc_info and record.exc_info[0] else record.levelname.lower()
-        log_activity("log." + re.sub(r"[^A-Za-z0-9._-]", "_", record.name)[:80], re.sub(r"[^A-Za-z0-9]", "", kind)[:60],
-                     level="error" if record.levelno >= logging.ERROR else "warn")
+        log_activity(
+            "log." + re.sub(r"[^A-Za-z0-9._-]", "_", record.name)[:80],
+            re.sub(r"[^A-Za-z0-9]", "", kind)[:60],
+            level="error" if record.levelno >= logging.ERROR else "warn",
+        )
 
 
 def report_warnings():

@@ -17,13 +17,32 @@ import hardware_scope
 PORT = 55443
 GROUP = "239.255.255.250"
 SEARCH_PORT = 1982
-SEARCH = (f'M-SEARCH * HTTP/1.1\r\nHOST: {GROUP}:{SEARCH_PORT}\r\n'
-          'MAN: "ssdp:discover"\r\nST: wifi_bulb\r\n\r\n').encode("ascii")
+SEARCH = (
+    f'M-SEARCH * HTTP/1.1\r\nHOST: {GROUP}:{SEARCH_PORT}\r\nMAN: "ssdp:discover"\r\nST: wifi_bulb\r\n\r\n'
+).encode("ascii")
 PRIVATE_LANS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 PROPERTIES = (
-    "power", "main_power", "bright", "ct", "color_mode", "rgb", "hue", "sat", "flowing", "delayoff", "name",
-    "bg_power", "bg_bright", "bg_ct", "bg_lmode", "bg_rgb", "bg_hue", "bg_sat", "bg_flowing",
-    "nl_br", "active_mode",
+    "power",
+    "main_power",
+    "bright",
+    "ct",
+    "color_mode",
+    "rgb",
+    "hue",
+    "sat",
+    "flowing",
+    "delayoff",
+    "name",
+    "bg_power",
+    "bg_bright",
+    "bg_ct",
+    "bg_lmode",
+    "bg_rgb",
+    "bg_hue",
+    "bg_sat",
+    "bg_flowing",
+    "nl_br",
+    "active_mode",
 )
 ERRORS = (OSError, BulbException, ValueError)
 OP_TIMEOUT = 2.5
@@ -79,8 +98,14 @@ def parse_discovery(payload, source):
     identity = headers.get("id", "").lower()
     if headers.get("location") != f"yeelight://{source}:{PORT}" or not DEVICE_ID.fullmatch(identity):
         return None
-    return Device(identity, local_ipv4(source), headers.get("model", "")[:100], headers.get("fw_ver", "")[:30],
-                  headers.get("name", "")[:120], tuple(sorted(set(headers.get("support", "").split()))))
+    return Device(
+        identity,
+        local_ipv4(source),
+        headers.get("model", "")[:100],
+        headers.get("fw_ver", "")[:30],
+        headers.get("name", "")[:120],
+        tuple(sorted(set(headers.get("support", "").split()))),
+    )
 
 
 async def search(ip, destinations, duration, address=None):
@@ -121,12 +146,15 @@ async def discover(address=None):
     if hardware_scope.TEST_SCOPE is not None:
         return {}, 0, 0
     networks = interfaces()
-    results = await asyncio.gather(*(
-        # Some lamps answer the standard discovery destinations only. A targeted
-        # probe still accepts replies solely from the requested address.
-        search(ip, (address, GROUP, broadcast) if address else (GROUP, broadcast), 1.3 if address else 2.5, address)
-        for ip, broadcast in networks.items()
-    ), return_exceptions=True)
+    results = await asyncio.gather(
+        *(
+            # Some lamps answer the standard discovery destinations only. A targeted
+            # probe still accepts replies solely from the requested address.
+            search(ip, (address, GROUP, broadcast) if address else (GROUP, broadcast), 1.3 if address else 2.5, address)
+            for ip, broadcast in networks.items()
+        ),
+        return_exceptions=True,
+    )
     devices = {}
     for result in results:
         if isinstance(result, dict):
@@ -165,8 +193,11 @@ async def read(bulb):
     values = await command(bulb, "get_prop", list(PROPERTIES))
     if len(values) != len(PROPERTIES):
         raise ValueError("תשובת מצב חלקית")
-    state = {key: str(value)[:160] for key, value in zip(PROPERTIES, values, strict=True)
-             if type(value) in (str, int) and value != ""}
+    state = {
+        key: str(value)[:160]
+        for key, value in zip(PROPERTIES, values, strict=True)
+        if type(value) in (str, int) and value != ""
+    }
     if not any(state.get(key) in {"on", "off"} for key in ("power", "bg_power")):
         raise ValueError("לא התקבל מצב הפעלה של מנורה")
     return state
@@ -174,15 +205,28 @@ async def read(bulb):
 
 async def probe(address, device=None):
     started = monotonic()
-    info = {**asdict(device), "identity_confirmed": True} if device else {
-        "id": None, "ip": address, "model": None, "firmware": None, "name": "", "commands": None,
-        "identity_confirmed": False,
-    }
+    info = (
+        {**asdict(device), "identity_confirmed": True}
+        if device
+        else {
+            "id": None,
+            "ip": address,
+            "model": None,
+            "firmware": None,
+            "name": "",
+            "commands": None,
+            "identity_confirmed": False,
+        }
+    )
     try:
         async with connection(address) as bulb:
             state = await read(bulb)
-            info.update(lan="verified", state=state, name=state.get("name") or info["name"],
-                        read_ms=round((monotonic() - started) * 1000))
+            info.update(
+                lan="verified",
+                state=state,
+                name=state.get("name") or info["name"],
+                read_ms=round((monotonic() - started) * 1000),
+            )
             if device and "cron_get" in device.commands:
                 try:
                     info["device_off_timer"] = await command(bulb, "cron_get", [0])
@@ -217,13 +261,18 @@ async def diagnose(address=None, *, expected_id=None):
         checked = [await probe(address)]
     else:
         checked = await asyncio.gather(*(probe(device.ip, device) for device in found[:8]))
-    return {"interfaces": interface_count, "searched": working_interfaces, "discovered": len(found),
-            "address": address, "devices": checked}
+    return {
+        "interfaces": interface_count,
+        "searched": working_interfaces,
+        "discovered": len(found),
+        "address": address,
+        "devices": checked,
+    }
 
 
 async def observe(address, expected):
     report = await diagnose(address, expected_id=expected)
-    device, = report["devices"]
+    (device,) = report["devices"]
     return {"vendorRef": device["id"], "capabilities": list(device["commands"])}
 
 
@@ -236,9 +285,14 @@ async def test_brightness(device):
             field = prefix + "bright"
             before = await read(bulb)
             raw = before.get(field, "")
-            if (method not in device.commands or before.get(prefix + "power") != "on" or
-                before.get(prefix + "flowing") != "0" or (not prefix and before.get("active_mode") == "1") or
-                not re.fullmatch(r"[0-9]{1,3}", raw) or not 1 <= int(raw) <= 100):
+            if (
+                method not in device.commands
+                or before.get(prefix + "power") != "on"
+                or before.get(prefix + "flowing") != "0"
+                or (not prefix and before.get("active_mode") == "1")
+                or not re.fullmatch(r"[0-9]{1,3}", raw)
+                or not 1 <= int(raw) <= 100
+            ):
                 results[prefix or "main"] = {"status": "skipped", "reason": "unsupported_or_not_in_steady_on_state"}
                 continue
             previous = int(raw)
@@ -263,9 +317,14 @@ async def test_brightness(device):
                         restored = current == before
                 except ERRORS as problem:
                     error = error or str(problem)
-            results[prefix or "main"] = {"observed": observed, "before": before, "target_brightness": requested,
-                                         "channel_isolation_verified": observed == expected,
-                                         "original_state_verified": restored, "error": error}
+            results[prefix or "main"] = {
+                "observed": observed,
+                "before": before,
+                "target_brightness": requested,
+                "channel_isolation_verified": observed == expected,
+                "original_state_verified": restored,
+                "error": error,
+            }
             if not restored:
                 break
     return results

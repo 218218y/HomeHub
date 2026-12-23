@@ -23,8 +23,9 @@ class HardwareScopeTests(unittest.TestCase):
         ):
             with self.subTest(environment=environment), self.assertRaises(ValueError):
                 scope.read_test_scope(environment)
-        self.assertEqual(scope.read_test_scope({"HOMEHUB_TEST_LOCAL_ONLY": "1",
-                                                "HOMEHUB_LIGHTING_TEST_SCOPE": token}), token)
+        self.assertEqual(
+            scope.read_test_scope({"HOMEHUB_TEST_LOCAL_ONLY": "1", "HOMEHUB_LIGHTING_TEST_SCOPE": token}), token
+        )
 
     def test_test_reservation_is_separate_and_physical_transport_is_denied(self):
         name = "Global\\Lighting"

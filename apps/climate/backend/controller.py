@@ -42,10 +42,16 @@ class Controller:
         live = self.current.get(id, {})
         state = live.get("state", entry.pop("last_state", {}))
         return {
-            "id": id, **entry, "online": False, "state": state, "last_seen": entry.get("last_seen"),
-            "native_schedules": "unavailable", **live,
-            "capabilities": sorted(key for key in lan.FIELDS if key in state and
-                                   (key != "temperature" or not state.get("fahrenheit"))),
+            "id": id,
+            **entry,
+            "online": False,
+            "state": state,
+            "last_seen": entry.get("last_seen"),
+            "native_schedules": "unavailable",
+            **live,
+            "capabilities": sorted(
+                key for key in lan.FIELDS if key in state and (key != "temperature" or not state.get("fahrenheit"))
+            ),
         }
 
     async def scan(self, host=None):
@@ -63,9 +69,14 @@ class Controller:
                     if previous and previous.get("hidden") and not host:
                         continue
                     entry = previous or {"name": f"מזגן {id[-4:].upper()}", "area": "", "favorite": False}
-                    updated = {**entry, "ip": reply["address"], "version": reply["_version"],
-                               "firmware": str(reply.get("ver") or "")[:40],
-                               "model": str(reply.get("model") or "")[:40], "hidden": False}
+                    updated = {
+                        **entry,
+                        "ip": reply["address"],
+                        "version": reply["_version"],
+                        "firmware": str(reply.get("ver") or "")[:40],
+                        "model": str(reply.get("model") or "")[:40],
+                        "hidden": False,
+                    }
                     if updated != previous:
                         with self.store.transaction():
                             self.store.put("devices", id, updated)
@@ -102,8 +113,10 @@ class Controller:
             with self.store.transaction():
                 self.store.put("devices", id, {**saved, "last_seen": last_seen, "last_state": state})
         previous_state = prior.get("state") or saved.get("last_state") or {}
-        if external and any(key in state and key in previous_state and state[key] != previous_state[key]
-                            for key in (*lan.FIELDS, "unit", "fraction", "sleep_mode")):
+        if external and any(
+            key in state and key in previous_state and state[key] != previous_state[key]
+            for key in (*lan.FIELDS, "unit", "fraction", "sleep_mode")
+        ):
             self.override(id)
         if not prior.get("online") or prior.get("state") != state:
             self.changed()
@@ -129,10 +142,11 @@ class Controller:
 
     async def poll_loop(self, beat=lambda: None):
         while True:
-            await asyncio.gather(*(self.poll(d["id"]) for d in self.devices()
-                                   if self.poll_after.get(d["id"], 0) <= monotonic()))
+            await asyncio.gather(
+                *(self.poll(d["id"]) for d in self.devices() if self.poll_after.get(d["id"], 0) <= monotonic())
+            )
             beat()
-            await asyncio.sleep(.5)
+            await asyncio.sleep(0.5)
 
     async def discovery_loop(self, beat=lambda: None):
         while True:
@@ -179,18 +193,20 @@ class Controller:
             except lan.ERRORS:
                 # A lost acknowledgement does not establish whether the write reached the device.
                 pass
+
             def matches_all(reading):
                 return all(reading.get(key) == value for key, value in fields.items())
 
             read = lambda: self.read_locked(id, external=False)
-            observed = await verify_readback(read, matches_all, delays=(0, .35), errors=lan.ERRORS, stop_on_error=True)
+            observed = await verify_readback(read, matches_all, delays=(0, 0.35), errors=lan.ERRORS, stop_on_error=True)
             if observed.failed:
                 self.offline(id)
             if observed.matched:
                 if action.get("clean") == 1:
                     # These controllers can echo AutoClean=1 and then roll it back.
-                    settled = await verify_readback(read, matches_all, delays=(CLEAN_CONFIRM_DELAY,),
-                                                    errors=lan.ERRORS, stop_on_error=True)
+                    settled = await verify_readback(
+                        read, matches_all, delays=(CLEAN_CONFIRM_DELAY,), errors=lan.ERRORS, stop_on_error=True
+                    )
                     if settled.failed:
                         self.offline(id)
                     if settled.value is not None and settled.value.get("AutoClean") == 0:
@@ -201,12 +217,14 @@ class Controller:
                 return attempt.finish()
             reported = observed.value
             if report and reported is not None and "clean" not in action:
+
                 def matches(fields):
                     if "sleep" in fields and reported.get("SlpMod", fields["sleep"]) != fields["sleep"]:
                         return False
                     if "temperature" in fields and reported.get("TemRec", 0) != 0:
                         return False
                     return all(reported.get(lan.FIELDS[key][0]) == value for key, value in fields.items())
+
                 report(matches)
             return attempt.finish()
 
@@ -214,8 +232,14 @@ class Controller:
         # A refusal from here on would claim that nothing was sent, so validate first.
         validate_action(action)
         receipt_id = str(uuid4())
-        receipt = {"id": receipt_id, "device": id, "time": time(), "action": action,
-                   "name": "שליטה ידנית", "status": "sending"}
+        receipt = {
+            "id": receipt_id,
+            "device": id,
+            "time": time(),
+            "action": action,
+            "name": "שליטה ידנית",
+            "status": "sending",
+        }
         with self.store.transaction():
             self.store.record(receipt_id, receipt)
         try:

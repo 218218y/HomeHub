@@ -41,9 +41,16 @@ class SilentBridge:
 
 def plug(ip="192.168.1.20", state=DeviceState.OFF):
     return SwitcherPowerPlug(
-        device_type=DeviceType.POWER_PLUG, device_state=state, device_id="fake-id",
-        device_key="test-private-key", ip_address=ip, mac_address="00:00:00:00:00:11",
-        name="שקע בדיקה", token_needed=False, power_consumption=0, electric_current=0.0,
+        device_type=DeviceType.POWER_PLUG,
+        device_state=state,
+        device_id="fake-id",
+        device_key="test-private-key",
+        ip_address=ip,
+        mac_address="00:00:00:00:00:11",
+        name="שקע בדיקה",
+        token_needed=False,
+        power_consumption=0,
+        electric_current=0.0,
     )
 
 
@@ -53,8 +60,11 @@ def slot(number, start="14:00", end="15:00", mask=0, enabled=False, day=date(202
 
 
 def schedules_response(*records):
-    return SimpleNamespace(unparsed_response=bytes(45) + b"".join(records) + bytes(4), successful=True,
-                           schedules=[SimpleNamespace(schedule_id=str(record[0])) for record in records])
+    return SimpleNamespace(
+        unparsed_response=bytes(45) + b"".join(records) + bytes(4),
+        successful=True,
+        schedules=[SimpleNamespace(schedule_id=str(record[0])) for record in records],
+    )
 
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
@@ -167,8 +177,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(self.control, "call", call):
                 result = await self.control.schedules(self.uid, expected=expected, toggle=("10", True))
             self.assertEqual(result, wanted)
-            self.assertEqual(calls, [("get_schedules", ()), ("update_schedule", (updated,)),
-                                     ("get_schedules", ())])
+            self.assertEqual(calls, [("get_schedules", ()), ("update_schedule", (updated,)), ("get_schedules", ())])
 
     async def test_auto_shutdown_verifies_short_and_disabled_settings(self):
         seconds = 3660
@@ -192,11 +201,11 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
 
     def test_address_changes_and_stale_state(self):
         self.control.observe(plug(ip="192.168.1.88", state=DeviceState.ON))
-        row, = self.control.snapshot()["devices"]
+        (row,) = self.control.snapshot()["devices"]
         self.assertEqual(row["id"], self.uid)
         self.assertEqual(self.control.target(self.uid).device.ip_address, "192.168.1.88")
         self.control.live[self.uid].seen -= 90
-        row, = self.control.snapshot()["devices"]
+        (row,) = self.control.snapshot()["devices"]
         self.assertEqual((row["state"], row["online"]), (None, False))
         self.assertTrue(timer_matches("00:29:59", 30))
         self.assertFalse(timer_matches("01:00:00", 30))
@@ -272,10 +281,12 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.control, "call", call):
             self.assertEqual((await self.control.refresh(self.uid))["state"], "off")
         self.assertEqual(call.await_args.args[1:], ("get_state",))
+
         async def reject(live, method, *args):
             if method == "control_device":
                 raise DeviceError("not_sent")
             return SimpleNamespace(state=DeviceState.OFF)
+
         with patch.object(self.control, "call", reject):
             self.assertEqual(await self.control.power(self.uid, False), "failed")
 
@@ -294,17 +305,19 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                 await task
         self.assertFalse(self.control.target(self.uid).busy)
         self.assertEqual(self.store.history(alerts=True)[0]["result"], "unverified")
-        with patch.object(self.store, "begin", side_effect=sqlite3.OperationalError), patch.object(
-            self.control, "call", AsyncMock()
-        ) as call:
+        with (
+            patch.object(self.store, "begin", side_effect=sqlite3.OperationalError),
+            patch.object(self.control, "call", AsyncMock()) as call,
+        ):
             with self.assertRaisesRegex(DeviceError, "storage_unavailable"):
                 await self.control.power(self.uid, False)
             call.assert_not_awaited()
 
     async def test_failed_journal_completion_keeps_hardware_result_and_pending_record(self):
         state = SimpleNamespace(state=DeviceState.ON)
-        with patch.object(self.control, "call", AsyncMock(return_value=state)), patch.object(
-            self.store, "finish", side_effect=sqlite3.OperationalError
+        with (
+            patch.object(self.control, "call", AsyncMock(return_value=state)),
+            patch.object(self.store, "finish", side_effect=sqlite3.OperationalError),
         ):
             self.assertEqual(await self.control.power(self.uid, True), "verified")
         snap = self.control.snapshot()
@@ -346,7 +359,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(150):
                 if self.control.discovery == "listening":
                     break
-                await asyncio.sleep(.01)
+                await asyncio.sleep(0.01)
             self.assertEqual(self.control.discovery, "listening")
             self.assertEqual(self.control.discovery_restarts, 1)
         finally:
@@ -358,8 +371,14 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         api = DeviceApi(DeviceType.POWER_PLUG, "192.168.1.20", "abcd", "00000000")
         record = slot(10, mask=2, extra=b"test")
         send = AsyncMock(return_value=b"ok")
-        with patch.object(api, "_login", AsyncMock(return_value=("00000000", SimpleNamespace(
-                successful=True, session_id="00000000")))), patch.object(api, "_send_packet", send):
+        with (
+            patch.object(
+                api,
+                "_login",
+                AsyncMock(return_value=("00000000", SimpleNamespace(successful=True, session_id="00000000"))),
+            ),
+            patch.object(api, "_send_packet", send),
+        ):
             await api.update_schedule(record)
         self.assertTrue(send.await_args.args[1].endswith("00070c00" + record[:12].hex()))
 
@@ -410,9 +429,11 @@ class ApiTests(unittest.TestCase):
         origin = "http://127.0.0.1:38735"
         legit = {"Origin": origin, "X-Switcher-Client": "web"}
         with tempfile.TemporaryDirectory() as folder:
-            app = create_app(Path(folder) / "test.sqlite3", control_factory=lambda store, token:
-                             Control(store, token, bridge_factory=SilentBridge),
-                             web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", WEB)))
+            app = create_app(
+                Path(folder) / "test.sqlite3",
+                control_factory=lambda store, token: Control(store, token, bridge_factory=SilentBridge),
+                web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", WEB)),
+            )
             with TestClient(app, base_url=origin) as client:
                 page = client.get("/")
                 self.assertEqual(page.status_code, 200)
@@ -427,16 +448,27 @@ class ApiTests(unittest.TestCase):
                 route = f"/api/devices/{uid}/power"
                 self.assertEqual(client.get("/api/devices", headers={"Host": "example.com:38735"}).status_code, 403)
                 self.assertEqual(client.post(route, json={"on": True}).status_code, 403)
-                self.assertEqual(client.post(route, json={"on": True},
-                                             headers={**legit, "Origin": "https://example.com"}).status_code, 403)
+                self.assertEqual(
+                    client.post(
+                        route, json={"on": True}, headers={**legit, "Origin": "https://example.com"}
+                    ).status_code,
+                    403,
+                )
                 self.assertEqual(client.post(route, json={"on": "false"}, headers=legit).status_code, 422)
                 self.assertEqual(client.post(route, json={"on": False, "minutes": 3}, headers=legit).status_code, 422)
-                saved = client.patch(f"/api/devices/{uid}/preferences", headers=legit,
-                                     json={"alias": "מטבח", "room": "", "favorite": True})
+                saved = client.patch(
+                    f"/api/devices/{uid}/preferences",
+                    headers=legit,
+                    json={"alias": "מטבח", "room": "", "favorite": True},
+                )
                 self.assertEqual(saved.status_code, 200)
                 self.assertEqual(client.get("/api/devices").json()["devices"][0]["alias"], "מטבח")
-                self.assertEqual(client.patch(f"/api/devices/{uid}/preferences", headers=legit,
-                                              json={"favorite": False}).status_code, 200)
+                self.assertEqual(
+                    client.patch(
+                        f"/api/devices/{uid}/preferences", headers=legit, json={"favorite": False}
+                    ).status_code,
+                    200,
+                )
                 backup = client.get("/api/backup").json()
                 self.assertEqual(backup["devices"][0]["alias"], "מטבח")
                 self.assertEqual(client.put("/api/backup", headers=legit, json=backup).json(), {"restored": 1})

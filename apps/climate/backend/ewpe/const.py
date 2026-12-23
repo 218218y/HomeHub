@@ -1,4 +1,3 @@
-
 # Network
 DEFAULT_PORT = 7000
 DEFAULT_TIMEOUT = 5.0

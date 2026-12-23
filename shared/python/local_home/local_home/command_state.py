@@ -57,8 +57,12 @@ class Readback[T]:
 
 
 async def verify_readback[T](
-    read: Callable[[], Awaitable[T]], matches: Callable[[T], bool], *,
-    delays: Iterable[float], errors: tuple[type[Exception], ...], stop_on_error=False,
+    read: Callable[[], Awaitable[T]],
+    matches: Callable[[T], bool],
+    *,
+    delays: Iterable[float],
+    errors: tuple[type[Exception], ...],
+    stop_on_error=False,
 ) -> Readback[T]:
     """Retry observation only. The actuator write is owned by the caller."""
     value = None

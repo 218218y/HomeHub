@@ -21,8 +21,14 @@ def utc(*parts):
 
 
 def weekly(clock, day, end=None):
-    item = {"enabled": True, "paused_until": None, "days": [day], "time": clock,
-            "kind": "range" if end else "weekly", "action": {"power": 1}}
+    item = {
+        "enabled": True,
+        "paused_until": None,
+        "days": [day],
+        "time": clock,
+        "kind": "range" if end else "weekly",
+        "action": {"power": 1},
+    }
     if end:
         item["end"] = end
     return item
@@ -127,8 +133,7 @@ class OccurrenceTests(unittest.TestCase):
         self.assertEqual(next_event(item, start)[::2], (utc(2027, 3, 26, 0, 0), "start"))
 
     def test_a_one_time_schedule_inside_the_gap_never_fires(self):
-        item = {"enabled": True, "paused_until": None, "kind": "once",
-                "at": "2027-03-26T02:30", "action": {"power": 1}}
+        item = {"enabled": True, "paused_until": None, "kind": "once", "at": "2027-03-26T02:30", "action": {"power": 1}}
         self.assertIsNone(next_occurrence(item, utc(2027, 3, 25)))
 
 
@@ -176,8 +181,7 @@ class DeferredDispatchTests(unittest.IsolatedAsyncioTestCase):
     due = utc(2027, 3, 26, 0, 0)
 
     def rule(self, item):
-        return {**item, "name": "rule", "devices": ["ac"], "revision": 1,
-                "cursor": self.due - 60, "skip": None}
+        return {**item, "name": "rule", "devices": ["ac"], "revision": 1, "cursor": self.due - 60, "skip": None}
 
     async def run_tick(self, rules, before_dispatch=lambda store: None):
         store = Store({key: self.rule(item) for key, item in rules.items()})
@@ -195,8 +199,9 @@ class DeferredDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(statuses, {"night": "verified"})
 
     async def test_it_gives_way_to_a_rule_placed_at_three(self):
-        sent, statuses = await self.run_tick({"night": weekly("01:30", FRIDAY, end="02:30"),
-                                              "dawn": weekly("03:00", FRIDAY)})
+        sent, statuses = await self.run_tick(
+            {"night": weekly("01:30", FRIDAY, end="02:30"), "dawn": weekly("03:00", FRIDAY)}
+        )
         self.assertEqual(sent, [{"power": 1}])
         self.assertEqual(statuses, {"night": "superseded", "dawn": "verified"})
 
@@ -204,8 +209,9 @@ class DeferredDispatchTests(unittest.IsolatedAsyncioTestCase):
         def disable(store):
             store.rows["schedules"]["dawn"]["enabled"] = False
 
-        sent, statuses = await self.run_tick({"night": weekly("01:30", FRIDAY, end="02:30"),
-                                              "dawn": weekly("03:00", FRIDAY)}, disable)
+        sent, statuses = await self.run_tick(
+            {"night": weekly("01:30", FRIDAY, end="02:30"), "dawn": weekly("03:00", FRIDAY)}, disable
+        )
         self.assertEqual(sent, [{"power": 0}])
         self.assertEqual(statuses, {"night": "verified", "dawn": "canceled"})
 
@@ -223,33 +229,60 @@ class ClusterPlanTests(unittest.TestCase):
 
     def plan(self, rules):
         def row(identity, cadence, clock, end):
-            return {"id": identity, "kind": "schedule", "revision": 1, "value": {
-                "name": "rule", "devices": [self.device], "cadence": cadence, "days": [FRIDAY], "time": clock,
-                "end": end, "at": None, "enabled": True, "action": {"power": 1}, "pausedUntil": None, "skipUtc": None}}
+            return {
+                "id": identity,
+                "kind": "schedule",
+                "revision": 1,
+                "value": {
+                    "name": "rule",
+                    "devices": [self.device],
+                    "cadence": cadence,
+                    "days": [FRIDAY],
+                    "time": clock,
+                    "end": end,
+                    "at": None,
+                    "enabled": True,
+                    "action": {"power": 1},
+                    "pausedUntil": None,
+                    "skipUtc": None,
+                },
+            }
 
         request = {
-            "afterUtc": "2027-03-25T23:45:00+00:00", "throughUtc": "2027-03-26T00:30:00+00:00",
-            "catalog": {"cursor": 1, "items": [{"id": self.device, "revision": 1,
-                                                "value": {"adapter": "climate", "vendorRef": "ac"}}]},
+            "afterUtc": "2027-03-25T23:45:00+00:00",
+            "throughUtc": "2027-03-26T00:30:00+00:00",
+            "catalog": {
+                "cursor": 1,
+                "items": [{"id": self.device, "revision": 1, "value": {"adapter": "climate", "vendorRef": "ac"}}],
+            },
             "definitions": {"adapter": "climate", "cursor": 1, "items": [row(*rule) for rule in rules]},
         }
 
         def normalize(form, _devices):
             return {key: value for key, value in form.items() if value is not None or key == "paused_until"}
 
-        return compile_plan(request, "climate", normalize=normalize, actions_conflict=conflicts,
-                            is_shutdown=lambda action: action == {"power": 0})
+        return compile_plan(
+            request,
+            "climate",
+            normalize=normalize,
+            actions_conflict=conflicts,
+            is_shutdown=lambda action: action == {"power": 0},
+        )
 
     def test_the_plan_carries_the_deferred_shutdown(self):
         plan = self.plan([(self.night, "range", "01:30", "02:30")])
-        self.assertEqual([(op["occurrenceUtc"], op["action"]) for op in plan["operations"]],
-                         [("2027-03-26T00:00:00.000000Z", {"power": 0})])
+        self.assertEqual(
+            [(op["occurrenceUtc"], op["action"]) for op in plan["operations"]],
+            [("2027-03-26T00:00:00.000000Z", {"power": 0})],
+        )
 
     def test_the_plan_prefers_a_rule_placed_at_three(self):
         plan = self.plan([(self.night, "range", "01:30", "02:30"), (self.dawn, "weekly", "03:00", None)])
         self.assertEqual(plan["conflicts"], [])
-        self.assertEqual([(op["action"], [m["scheduleId"] for m in op["members"]]) for op in plan["operations"]],
-                         [({"power": 1}, [self.dawn])])
+        self.assertEqual(
+            [(op["action"], [m["scheduleId"] for m in op["members"]]) for op in plan["operations"]],
+            [({"power": 1}, [self.dawn])],
+        )
 
 
 if __name__ == "__main__":

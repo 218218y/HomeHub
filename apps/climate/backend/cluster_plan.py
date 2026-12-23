@@ -9,7 +9,9 @@ def _normalize(form, devices):
 
 
 def plan(request):
-    return compile_plan(request, "climate", normalize=_normalize, actions_conflict=actions_conflict, is_shutdown=is_shutdown)
+    return compile_plan(
+        request, "climate", normalize=_normalize, actions_conflict=actions_conflict, is_shutdown=is_shutdown
+    )
 
 
 if __name__ == "__main__":

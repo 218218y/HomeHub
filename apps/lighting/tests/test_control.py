@@ -5,12 +5,22 @@ from control import Action, actions_conflict, capture, equal, normalized
 
 class TestLampState(unittest.TestCase):
     def test_aggregate_power_does_not_count_as_main_power(self):
-        actual = normalized({"power": "on", "main_power": "off", "bg_power": "on", "bg_bright": "32",
-                             "bg_lmode": "2", "bg_ct": "4000", "bg_rgb": "16731498"})
+        actual = normalized(
+            {
+                "power": "on",
+                "main_power": "off",
+                "bg_power": "on",
+                "bg_bright": "32",
+                "bg_lmode": "2",
+                "bg_ct": "4000",
+                "bg_rgb": "16731498",
+            }
+        )
         self.assertFalse(actual["main_power"])
         profile = capture(actual)
-        self.assertEqual(profile, {"main_power": False, "ambient_power": True,
-                                   "ambient_brightness": 32, "ambient_kelvin": 4000})
+        self.assertEqual(
+            profile, {"main_power": False, "ambient_power": True, "ambient_brightness": 32, "ambient_kelvin": 4000}
+        )
         self.assertTrue(equal(profile, actual))
         self.assertFalse(equal({"ambient_rgb": 16731498}, actual))
         self.assertNotIn("main_power", normalized({"power": "on", "bg_power": "on"}))

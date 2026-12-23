@@ -1,4 +1,5 @@
 """Ephemeral Xiaomi account access and explicit local device enrollment."""
+
 import asyncio
 import logging
 import re
@@ -29,9 +30,16 @@ class Candidate:
     availability: str = "noAddress"
 
     def public(self, devices):
-        return {"key": self.key, "model": self.model, "name": self.name, "room": self.room, "shared": self.shared,
-                "availability": self.availability, "registered": bool(devices.active(self.identity)),
-                "selectable": self.ip is not None and self.token is not None and self.availability != "addressConflict"}
+        return {
+            "key": self.key,
+            "model": self.model,
+            "name": self.name,
+            "room": self.room,
+            "shared": self.shared,
+            "availability": self.availability,
+            "registered": bool(devices.active(self.identity)),
+            "selectable": self.ip is not None and self.token is not None and self.availability != "addressConflict",
+        }
 
 
 @dataclass
@@ -60,17 +68,29 @@ class Flow:
     expiry: asyncio.Task | None = field(default=None, repr=False)
 
     def public(self, devices):
-        return {"id": self.id, "phase": self.phase, "error": self.error, "errorStage": self.error_stage, "method": self.method,
-                "challenge": self.password_login.challenge if self.phase == "captcha" and self.password_login else None,
-                "emailSent": bool(self.password_login and self.password_login.email_sends),
-                "emailRetrySeconds": max(0, int(self.email_retry_at - monotonic() + 0.999)) if self.phase == "email" else 0,
-                "emailCanSend": bool(self.phase == "email" and self.password_login and self.password_login.email_sends < 3),
-                "emailError": self.email_error if self.phase == "email" else None,
-                "errorStatus": self.error_status, "errorTarget": self.error_target, "errorResponseType": self.error_response_type,
-                "errorViaNetFree": self.error_via_netfree, "errorAt": self.error_at, "restricted": self.restricted,
-                "seconds": max(0, int(self.expires - monotonic())) if self.phase == "qr" and self.expires else None,
-                "devices": [entry.public(devices) for entry in self.catalog.values()] if self.phase in {"ready", "importing", "done"} else [],
-                "results": self.results.copy()}
+        return {
+            "id": self.id,
+            "phase": self.phase,
+            "error": self.error,
+            "errorStage": self.error_stage,
+            "method": self.method,
+            "challenge": self.password_login.challenge if self.phase == "captcha" and self.password_login else None,
+            "emailSent": bool(self.password_login and self.password_login.email_sends),
+            "emailRetrySeconds": max(0, int(self.email_retry_at - monotonic() + 0.999)) if self.phase == "email" else 0,
+            "emailCanSend": bool(self.phase == "email" and self.password_login and self.password_login.email_sends < 3),
+            "emailError": self.email_error if self.phase == "email" else None,
+            "errorStatus": self.error_status,
+            "errorTarget": self.error_target,
+            "errorResponseType": self.error_response_type,
+            "errorViaNetFree": self.error_via_netfree,
+            "errorAt": self.error_at,
+            "restricted": self.restricted,
+            "seconds": max(0, int(self.expires - monotonic())) if self.phase == "qr" and self.expires else None,
+            "devices": [entry.public(devices) for entry in self.catalog.values()]
+            if self.phase in {"ready", "importing", "done"}
+            else [],
+            "results": self.results.copy(),
+        }
 
 
 def label(value):
@@ -79,7 +99,7 @@ def label(value):
 
 def candidate(row, room, shared):
     model = row.get("model")
-    identity = numeric(row.get("did"), 0xfffffffe)
+    identity = numeric(row.get("did"), 0xFFFFFFFE)
     if not isinstance(model, str) or model not in MODELS or identity is None:
         return None
     try:
@@ -91,8 +111,15 @@ def candidate(row, room, shared):
     secret = bytes.fromhex(token) if isinstance(token, str) and re.fullmatch(r"[a-fA-F0-9]{32}", token) else None
     if secret == bytes(16) or secret == b"\xff" * 16:
         secret = None
-    return Candidate(f"{identity:08x}", model, label(row.get("name")) or "Xiaomi Smart Air Purifier 4",
-                     label(room) or label(row.get("room_name")), shared, ip, secret)
+    return Candidate(
+        f"{identity:08x}",
+        model,
+        label(row.get("name")) or "Xiaomi Smart Air Purifier 4",
+        label(room) or label(row.get("room_name")),
+        shared,
+        ip,
+        secret,
+    )
 
 
 class XiaomiImport:
@@ -143,12 +170,23 @@ class XiaomiImport:
         stage = error.stage or stage
         if error.code == "xiaomiRateLimit":
             self.next_start = max(self.next_start, monotonic() + 60)
-        LOG.warning("AirCare Xiaomi connection stage=%s reason=%s status=%s endpoint=%s response=%s netfree_tls=%s at=%s",
-                    stage, error.code, error.status or "none", error.target or "none", error.response_type or "none",
-                    error.via_netfree, error.occurred_at or "none")
+        LOG.warning(
+            "AirCare Xiaomi connection stage=%s reason=%s status=%s endpoint=%s response=%s netfree_tls=%s at=%s",
+            stage,
+            error.code,
+            error.status or "none",
+            error.target or "none",
+            error.response_type or "none",
+            error.via_netfree,
+            error.occurred_at or "none",
+        )
         self.fail(flow, error.code, stage)
         flow.error_status, flow.error_target = error.status, error.target
-        flow.error_response_type, flow.error_via_netfree, flow.error_at = error.response_type, error.via_netfree, error.occurred_at
+        flow.error_response_type, flow.error_via_netfree, flow.error_at = (
+            error.response_type,
+            error.via_netfree,
+            error.occurred_at,
+        )
 
     async def stop(self, flow_id=None):
         flow = self.flow if flow_id is None else self.get(flow_id)
@@ -172,8 +210,11 @@ class XiaomiImport:
     async def password_sign_in(self, flow, captcha=None):
         try:
             login = flow.password_login
-            flow.account = (await self.cloud.begin_password(login) if captcha is None else
-                            await self.cloud.submit_password(login, captcha))
+            flow.account = (
+                await self.cloud.begin_password(login)
+                if captcha is None
+                else await self.cloud.submit_password(login, captcha)
+            )
             if flow.account is None:
                 if login.email_context:
                     flow.phase = "email"
@@ -242,7 +283,7 @@ class XiaomiImport:
                             if error.stage != "approval" or error.code != "xiaomiTransport" or failures >= 2:
                                 raise
                             failures += 1
-                            await asyncio.sleep(self.poll_delay * (2 ** failures))
+                            await asyncio.sleep(self.poll_delay * (2**failures))
                             continue
                         failures = 0
                         if flow.account is not None:
@@ -269,7 +310,10 @@ class XiaomiImport:
                     if item is None:
                         continue
                     prior = unique.get(item.identity)
-                    if prior is None or (not item.shared, bool(item.ip and item.token)) > (not prior.shared, bool(prior.ip and prior.token)):
+                    if prior is None or (not item.shared, bool(item.ip and item.token)) > (
+                        not prior.shared,
+                        bool(prior.ip and prior.token),
+                    ):
                         unique[item.identity] = item
                 if len(unique) > 64:
                     raise CloudError("xiaomiInventory")
@@ -280,10 +324,15 @@ class XiaomiImport:
                         return
                     async with limiter:
                         found = await asyncio.to_thread(self.probe, item.ip)
-                    item.availability = "offline" if found is None else "reachable" if found == item.identity else "addressConflict"
+                    item.availability = (
+                        "offline" if found is None else "reachable" if found == item.identity else "addressConflict"
+                    )
 
                 await asyncio.gather(*(check(item) for item in unique.values()))
-                flow.catalog = {item.key: item for item in sorted(unique.values(), key=lambda item: (item.name.casefold(), item.identity))}
+                flow.catalog = {
+                    item.key: item
+                    for item in sorted(unique.values(), key=lambda item: (item.name.casefold(), item.identity))
+                }
                 flow.phase = "ready"
         except TimeoutError:
             self.fail(flow, "xiaomiTimeout", "inventory")
@@ -318,8 +367,14 @@ class XiaomiImport:
                 code = error.code
             except (OSError, pywintypes.error, sqlite3.Error):
                 code = "vaultUnavailable"
-            flow.results.append({"key": item.key, "name": item.name, "code": code,
-                                 "id": item.identity if code in {"verified", "pending", "retained"} else None})
+            flow.results.append(
+                {
+                    "key": item.key,
+                    "name": item.name,
+                    "code": code,
+                    "id": item.identity if code in {"verified", "pending", "retained"} else None,
+                }
+            )
         flow.phase = "done"
 
     async def enroll_one(self, item):

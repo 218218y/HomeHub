@@ -1,4 +1,5 @@
 """Launch the production Lighting app with a network-free Yeelight adapter."""
+
 import asyncio
 import hmac
 import os
@@ -39,8 +40,7 @@ from run import create_app
 
 class Lamp:
     def __init__(self, *_args, **_kwargs):
-        self.properties = {"power": "on", "bright": "45", "ct": "4000",
-                           "active_mode": "0", "name": "Sandbox Lighting"}
+        self.properties = {"power": "on", "bright": "45", "ct": "4000", "active_mode": "0", "name": "Sandbox Lighting"}
 
     async def async_listen(self, _push):
         pass
@@ -67,8 +67,14 @@ class Transport:
 
     @staticmethod
     async def discover(address):
-        device = lan.Device("0xdeadbeef", "192.0.2.42", "ceiling", "sandbox", "Sandbox Lighting",
-                            ("get_prop", "set_power", "set_bright", "set_ct_abx", "set_name"))
+        device = lan.Device(
+            "0xdeadbeef",
+            "192.0.2.42",
+            "ceiling",
+            "sandbox",
+            "Sandbox Lighting",
+            ("get_prop", "set_power", "set_bright", "set_ct_abx", "set_name"),
+        )
         found = {device.id: device} if address in (None, device.ip) else {}
         return found, 0, []
 
@@ -78,8 +84,14 @@ async def main():
     data, web = map(Path, sys.argv[3:5])
     secret = os.environ.pop("HOMEHUB_DEV_PROXY_KEY").encode()
     cookie = f"homehub_dev_lighting_{public_port}"
-    app = create_app(public_port, data, web_directory=web, cookie=cookie,
-                     controller_factory=lambda store: Controller(store, transport=Transport()), hardware_guard=nullcontext)
+    app = create_app(
+        public_port,
+        data,
+        web_directory=web,
+        cookie=cookie,
+        controller_factory=lambda store: Controller(store, transport=Transport()),
+        hardware_guard=nullcontext,
+    )
 
     async def protected(scope, receive, send):
         if scope["type"] != "lifespan":
@@ -93,9 +105,17 @@ async def main():
                 return
         await app(scope, receive, send)
 
-    config = uvicorn.Config(protected, host="127.0.0.1", port=backend_port, proxy_headers=False,
-                            access_log=False, timeout_graceful_shutdown=4, limit_concurrency=32,
-                            ws_max_size=2048, log_level="warning")
+    config = uvicorn.Config(
+        protected,
+        host="127.0.0.1",
+        port=backend_port,
+        proxy_headers=False,
+        access_log=False,
+        timeout_graceful_shutdown=4,
+        limit_concurrency=32,
+        ws_max_size=2048,
+        log_level="warning",
+    )
     server = uvicorn.Server(config)
     loop = asyncio.get_running_loop()
 
@@ -108,8 +128,15 @@ async def main():
 
     def restrict_network(event, args):
         # Uvicorn needs only the local listener. The simulation never opens an outbound socket.
-        if event in {"socket.connect", "socket.sendto", "socket.sendmsg", "socket.getaddrinfo",
-                     "socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo"}:
+        if event in {
+            "socket.connect",
+            "socket.sendto",
+            "socket.sendmsg",
+            "socket.getaddrinfo",
+            "socket.gethostbyname",
+            "socket.gethostbyaddr",
+            "socket.getnameinfo",
+        }:
             # The event loop resolves its numeric listening address during bind.
             if event != "socket.getaddrinfo" or args[:2] != ("127.0.0.1", backend_port):
                 raise PermissionError("Sandbox outbound network is disabled")

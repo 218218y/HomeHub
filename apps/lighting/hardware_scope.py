@@ -12,8 +12,7 @@ def read_test_scope(environment):
     scope = environment.get("HOMEHUB_LIGHTING_TEST_SCOPE")
     if scope is None:
         return None
-    if (environment.get("HOMEHUB_TEST_LOCAL_ONLY") != "1"
-            or not re.fullmatch(r"[0-9a-f]{32}", scope)):
+    if environment.get("HOMEHUB_TEST_LOCAL_ONLY") != "1" or not re.fullmatch(r"[0-9a-f]{32}", scope):
         raise ValueError("Invalid isolated Lighting test scope.")
     return scope
 

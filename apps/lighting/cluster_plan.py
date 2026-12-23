@@ -13,8 +13,14 @@ def _profile(value):
 
 
 def plan(request):
-    return compile_plan(request, "lighting", normalize=_normalize,
-                        actions_conflict=actions_conflict, is_shutdown=is_shutdown, parse_profile=_profile)
+    return compile_plan(
+        request,
+        "lighting",
+        normalize=_normalize,
+        actions_conflict=actions_conflict,
+        is_shutdown=is_shutdown,
+        parse_profile=_profile,
+    )
 
 
 if __name__ == "__main__":

@@ -61,8 +61,7 @@ class Groups:
         saved = self._saved(id)
         if revision is not None and revision != group_revision(saved):
             raise Conflict("התרחיש השתנה מאז שהוצג. בדקו את הפעולות שלו והפעילו אותו מחדש.")
-        selected = {device: action for device, action in saved["actions"].items()
-                    if retry is None or device in retry}
+        selected = {device: action for device, action in saved["actions"].items() if retry is None or device in retry}
         # The devices are commanded concurrently. One invalid saved action must refuse
         # the whole scene before any of them is sent, not while the others are running.
         for action in selected.values():

@@ -22,9 +22,14 @@ class Schedules:
         if upcoming and upcoming[0] == item.get("skip"):
             upcoming = scheduler.next_run(item, upcoming[0])
         clean = {k: v for k, v in item.items() if k not in PRIVATE}
-        return {"id": id, "source": schedule_source(self.store, id), **clean,
-                "next": upcoming[0] if upcoming else None, "next_action": upcoming[1] if upcoming else None,
-                "skipping": bool(item.get("skip"))}
+        return {
+            "id": id,
+            "source": schedule_source(self.store, id),
+            **clean,
+            "next": upcoming[0] if upcoming else None,
+            "next_action": upcoming[1] if upcoming else None,
+            "skipping": bool(item.get("skip")),
+        }
 
     def list(self):
         return [self.describe(id, item) for id, item in self.store.all("schedules").items()]
@@ -37,7 +42,7 @@ class Schedules:
         peers = self.store.all("schedules") if existing is None else existing
         for other_id, other in peers.items():
             if other_id != id and scheduler.conflicting(item, other) and scheduler.next_run(other, time()):
-                raise Conflict(f'התזמון מתנגש עם ״{other["name"]}״')
+                raise Conflict(f"התזמון מתנגש עם ״{other['name']}״")
         return {**item, "cursor": time(), "revision": str(uuid4()), "skip": None}
 
     def _save(self, id, item):
@@ -79,8 +84,10 @@ class Schedules:
         self.controller.changed()
 
     def set_all_enabled(self, enabled):
-        replacement = {id: {**{k: v for k, v in item.items() if k not in PRIVATE}, "enabled": enabled}
-                       for id, item in self.store.all("schedules").items()}
+        replacement = {
+            id: {**{k: v for k, v in item.items() if k not in PRIVATE}, "enabled": enabled}
+            for id, item in self.store.all("schedules").items()
+        }
         with self.store.transaction():
             for id, item in replacement.items():
                 self.store.put("schedules", id, self.prepare(Schedule(**item), id, replacement))

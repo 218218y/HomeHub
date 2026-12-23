@@ -55,10 +55,22 @@ def service_lifespan(data, *, preflight=False, controller_factory=Controller, ha
                 app.state.store = store
                 app.state.controller = controller
                 if not preflight:
-                    household = HouseholdSchedules(data.parent, store, controller, "lighting",
-                        lambda form, devices: schedule_definition(Schedule(**form), devices[0]), controller.resolve_action)
-                    engine = Scheduler(store, controller, actions_conflict, is_shutdown=is_shutdown,
-                                       resolve_action=controller.resolve_action, household=household)
+                    household = HouseholdSchedules(
+                        data.parent,
+                        store,
+                        controller,
+                        "lighting",
+                        lambda form, devices: schedule_definition(Schedule(**form), devices[0]),
+                        controller.resolve_action,
+                    )
+                    engine = Scheduler(
+                        store,
+                        controller,
+                        actions_conflict,
+                        is_shutdown=is_shutdown,
+                        resolve_action=controller.resolve_action,
+                        household=household,
+                    )
                     app.state.workers.append(Worker("scheduler", engine.run, 5, controller.changed))
                     app.state.workers.append(Worker("device_monitor", controller.loop, 45, controller.changed))
                 yield
@@ -74,6 +86,7 @@ def service_lifespan(data, *, preflight=False, controller_factory=Controller, ha
                         await stop_workers(app.state.workers)
                     finally:
                         store.db.close()
+
     return lifespan
 
 
@@ -92,6 +105,7 @@ def add_controls(app, api, origin, cookie, session):
     def refusal(status):
         async def respond(_request, error):
             return JSONResponse({"detail": str(error)}, status)
+
         return respond
 
     for kind, status in ((Invalid, 422), (NotFound, 404), (Conflict, 409)):
@@ -102,9 +116,15 @@ def add_controls(app, api, origin, cookie, session):
         profiles = library.profiles()
         active = next((p["id"] for p in profiles if equal(p["action"], ctl.state)), None) if ctl.online else None
         return {
-            "device": ctl.device, "name": library.name(),
-            "state": ctl.state, "online": ctl.online, "seen": ctl.seen, "pending": ctl.pending,
-            "active_profile": active, "profiles": profiles, "schedules": library.schedules(),
+            "device": ctl.device,
+            "name": library.name(),
+            "state": ctl.state,
+            "online": ctl.online,
+            "seen": ctl.seen,
+            "pending": ctl.pending,
+            "active_profile": active,
+            "profiles": profiles,
+            "schedules": library.schedules(),
             "health": service_health(store(), app.state.workers),
             "history": sorted(store().all("history").values(), key=lambda item: item["time"], reverse=True)[:35],
         }
@@ -120,10 +140,16 @@ def add_controls(app, api, origin, cookie, session):
         def report(matches):
             verified[:] = [key for key, value in fields.items() if matches({key: value})]
 
-        result = await ctl.command(identity, action, guard=lambda: ctl.generations[identity] == generation,
-                                   report=report, external=False)
-        return {"status": result, "outcome": command_outcome(result), "state": ctl.state, "verified_fields": verified,
-                "unverified_fields": [key for key in fields if key not in verified]}
+        result = await ctl.command(
+            identity, action, guard=lambda: ctl.generations[identity] == generation, report=report, external=False
+        )
+        return {
+            "status": result,
+            "outcome": command_outcome(result),
+            "state": ctl.state,
+            "verified_fields": verified,
+            "unverified_fields": [key for key in fields if key not in verified],
+        }
 
     preview = None
     preview_task = None
@@ -140,14 +166,20 @@ def add_controls(app, api, origin, cookie, session):
             preview_task = None
             try:
                 current = await ctl.refresh()
+
                 def unchanged():
                     return ctl.generations.get(saved["device"], 0) == saved["generation"]
+
                 if current != saved["after"] or not unchanged():
                     return {"status": "superseded"}
                 ctl.override(saved["device"])
                 generation = ctl.generations[saved["device"]]
-                return {"status": await ctl.apply(saved["before"],
-                        lambda: ctl.generations.get(saved["device"], 0) == generation and ctl.state == current)}
+                return {
+                    "status": await ctl.apply(
+                        saved["before"],
+                        lambda: ctl.generations.get(saved["device"], 0) == generation and ctl.state == current,
+                    )
+                }
             except (RateLimit, *lan.ERRORS):
                 return {"status": "unverified"}
 
@@ -192,7 +224,9 @@ def add_controls(app, api, origin, cookie, session):
             if "main_kelvin" in fields:
                 expected_changes.add("main_night")
             if {"ambient_rgb", "ambient_kelvin", "ambient_hue"} & fields.keys():
-                expected_changes.update(("ambient_mode", "ambient_rgb", "ambient_kelvin", "ambient_hue", "ambient_saturation"))
+                expected_changes.update(
+                    ("ambient_mode", "ambient_rgb", "ambient_kelvin", "ambient_hue", "ambient_saturation")
+                )
             edited = {key for key in original.keys() | after.keys() if original.get(key) != after.get(key)}
             for channel in ("main", "ambient"):
                 power = channel + "_power"
@@ -203,8 +237,7 @@ def add_controls(app, api, origin, cookie, session):
             if edited - expected_changes:
                 return {"status": "superseded"}
             token = str(uuid4())
-            preview = {"token": token, "before": before, "after": after,
-                       "device": identity, "generation": generation}
+            preview = {"token": token, "before": before, "after": after, "device": identity, "generation": generation}
             preview_task = asyncio.create_task(preview_timeout(token))
             return {"status": result, "token": token}
 
@@ -219,8 +252,7 @@ def add_controls(app, api, origin, cookie, session):
     @app.get(api + "/devices")
     async def devices():
         value = overview()
-        return ([{key: value[key] for key in ("device", "name", "state", "online", "seen")}]
-                if value["device"] else [])
+        return [{key: value[key] for key in ("device", "name", "state", "online", "seen")}] if value["device"] else []
 
     @app.get(api + "/devices/{id}")
     async def device(id: str):
@@ -230,8 +262,13 @@ def add_controls(app, api, origin, cookie, session):
     @app.get(api + "/devices/{id}/capabilities")
     async def capabilities(id: str):
         info = require_device(id)
-        return {"model": info["model"], "firmware": info["firmware"], "methods": info["commands"],
-                "state_fields": sorted(selected().state), "local_timezone": "Asia/Jerusalem"}
+        return {
+            "model": info["model"],
+            "firmware": info["firmware"],
+            "methods": info["commands"],
+            "state_fields": sorted(selected().state),
+            "local_timezone": "Asia/Jerusalem",
+        }
 
     @app.patch(api + "/devices/{id}/state")
     async def state(id: str, action: Action):
@@ -270,9 +307,16 @@ def add_controls(app, api, origin, cookie, session):
                     await ctl.send(writer, [0, *parameters])
                 await ctl.rate()
                 values = await ctl.transport.command(ctl.bulb, "cron_get", [0])
-                if not isinstance(values, list) or len(values) > 1 or any(
-                    not isinstance(item, dict) or item.get("type") != 0
-                    or type(item.get("delay")) is not int or item["delay"] < 0 for item in values
+                if (
+                    not isinstance(values, list)
+                    or len(values) > 1
+                    or any(
+                        not isinstance(item, dict)
+                        or item.get("type") != 0
+                        or type(item.get("delay")) is not int
+                        or item["delay"] < 0
+                        for item in values
+                    )
                 ):
                     raise ValueError("Invalid cron_get reply")
                 verified = True
@@ -313,8 +357,11 @@ def add_controls(app, api, origin, cookie, session):
                 status = "partial" if saved else "unverified"
                 return {"status": status, "outcome": command_outcome(status), "accepted": saved}
         status = "accepted" if saved else "unsupported"
-        return {"status": status, "accepted": saved, "outcome":
-                command_outcome(status, state=CommandState.ACKNOWLEDGED if saved else CommandState.REJECTED)}
+        return {
+            "status": status,
+            "accepted": saved,
+            "outcome": command_outcome(status, state=CommandState.ACKNOWLEDGED if saved else CommandState.REJECTED),
+        }
 
     @app.get(api + "/profiles")
     async def profiles():
@@ -373,8 +420,9 @@ def add_controls(app, api, origin, cookie, session):
 
     @app.get(api + "/backup")
     async def export():
-        return JSONResponse(library.export_backup(),
-                            headers={"Content-Disposition": 'attachment; filename="lighting-backup.json"'})
+        return JSONResponse(
+            library.export_backup(), headers={"Content-Disposition": 'attachment; filename="lighting-backup.json"'}
+        )
 
     @app.post(api + "/backup")
     async def restore(body: Backup):
@@ -385,8 +433,12 @@ def add_controls(app, api, origin, cookie, session):
     async def updates(ws: WebSocket):
         ctl = selected()
         provided = ws.cookies.get(cookie, "")
-        if (ws.headers.get("origin") != origin or ws.headers.get("host") != origin.removeprefix("http://")
-                or not hmac.compare_digest(provided.encode(), session.encode()) or len(ctl.events) >= 12):
+        if (
+            ws.headers.get("origin") != origin
+            or ws.headers.get("host") != origin.removeprefix("http://")
+            or not hmac.compare_digest(provided.encode(), session.encode())
+            or len(ctl.events) >= 12
+        ):
             await ws.close(code=1008)
             return
         await ws.accept()
