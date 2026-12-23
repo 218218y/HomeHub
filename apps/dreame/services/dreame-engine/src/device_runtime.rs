@@ -610,13 +610,10 @@ pub(super) fn update_freshness(live: &mut Live) {
             telemetry.is_stale(id)
         });
     }
-    live.snapshot["dryingProgress"] = if stale
-        || live.telemetry.is_stale(commands::DRYING_PROGRESS)
-        || live.telemetry.is_stale(PropId::new(4, 25))
-    {
+    live.snapshot["dryingProgress"] = if stale {
         Value::Null
     } else {
-        json!(commands::drying_progress(&live.telemetry.status))
+        json!(live.telemetry.drying_progress())
     };
     let maintenance_stale = stale
         || commands::MAINTENANCE_READINESS_PROPERTIES
