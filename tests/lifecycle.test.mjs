@@ -646,6 +646,18 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.deepEqual(support.apps.map(app => app.id), registered);
     assert.ok(support.processes.some(process => process.id === 'camera' && process.kind === 'start'));
     assert.equal(JSON.stringify(support).includes(workspace), false);
+    // One ID leads from the request in the Hub to the work that Platform did for it.
+    const request = accepted.headers.get('x-homehub-request');
+    let trace;
+    await waitFor(async () => (trace = await cli('trace', request)).some(entry => entry.code === 'completed'));
+    const run = job.id.replaceAll('-', '');
+    assert.deepEqual(trace.map(({ component, action, code }) => [component, action, code]).sort(), [
+      ['hub', 'POST /api/v1/system/backups', 'http202'], ['hub', 'operation', 'queued'],
+      ['platform', 'backup', 'completed'], ['platform', 'backup', 'started'],
+    ].sort());
+    assert.deepEqual([...new Set(trace.flatMap(entry => entry.run ?? []))], [run]);
+    assert.deepEqual(await cli('trace', job.id), trace);
+    assert.ok(support.activity.some(entry => entry.component === 'camera' && entry.action === 'process' && entry.code === 'start'));
   });
 
   await t.test('copy existing browser preferences across camera origins', async () => {

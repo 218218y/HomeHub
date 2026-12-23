@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 mod account;
+mod activity;
 mod attention;
 mod cleaning_defaults;
 mod command_api;
@@ -924,6 +925,7 @@ fn routes(app: App) -> Router {
     let root_router = device_routes(app.clone());
     Router::new()
         .fallback(runtime_router::dispatch)
+        .layer(middleware::from_fn(activity::observe))
         .with_state(DispatchState {
             root: app,
             root_router,
@@ -1249,7 +1251,7 @@ async fn serve(
             tokio::select! {
                 () = stop_requested(stop_file) => {}
                 reason = fault::wait(&app) => {
-                    eprintln!("Dreame engine state is damaged ({reason}). Stopping for a clean restart.");
+                    activity::record(activity::Level::Error, "engine-state", reason, None);
                     let _ = deadline.set(fault::Deadline::start());
                 }
             }

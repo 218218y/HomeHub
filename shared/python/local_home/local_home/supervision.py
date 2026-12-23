@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, time
 
+from .request_log import report_warnings
 from .task_lifecycle import cancel_tasks
 
 
@@ -16,6 +17,7 @@ async def serve_managed(server):
     stop_file = os.environ.get("HOMEHUB_STOP_FILE")
     if not stop_file:
         return await server.serve()
+    report_warnings()
 
     async def watch_stop():
         while not Path(stop_file).is_file():

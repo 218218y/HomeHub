@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { rpc } from './rpc.mts';
 import { cameraShortcutStreams, handleShortcut } from './shortcut-http.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
+import { logActivity, observeRequest } from './request-log.mjs';
 
 const port = Number(process.env.HOMEHUB_PORT || 38732);
 const origin = 'http://127.0.0.1:' + port;
@@ -65,7 +66,7 @@ function call(command, args, timeout = 10000) {
   return rpc(pipe, token, command, args, timeout);
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer((req, res) => observeRequest(req, res, async () => {
   const get = req.method === 'GET' || req.method === 'HEAD';
   let url;
   try { url = new URL(req.url ?? '', origin); }
@@ -134,6 +135,7 @@ const server = createServer(async (req, res) => {
         const job = key ? await call('queue-operation-clock', [...command, key]) : await call('queue-operation', command);
         if (!job || typeof job !== 'object' || !('id' in job) || typeof job.id !== 'string' || !/^[a-f0-9]{32}$/.test(job.id))
           throw new Error('Invalid operation receipt');
+        logActivity({ action: 'operation', code: 'queued', run: job.id });
         res.setHeader('Location', '/api/v1/system/operations/' + job.id);
         return json(res, 202, job);
       }
@@ -170,7 +172,7 @@ const server = createServer(async (req, res) => {
     }
     return json(res, 503, { error: 'unavailable' });
   }
-});
+}));
 if (!preflight) server.on('upgrade', cameraShortcutStreams(origin, shortcutPorts.camera));
 managedShutdown(server);
 server.listen(port, '127.0.0.1');

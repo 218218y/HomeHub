@@ -12,6 +12,8 @@ import { portalPage, style, script } from './gateway-page.mjs';
 import { gatewayDashboardApi } from './web-ui-release.mjs';
 import { cloudFramePolicy } from './cloud-origin.mjs';
 import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
+import type { Activity } from './activity-log.mts';
+import { newRequestId, routeName, statusLevel } from './request-log.mjs';
 
 interface Settings {
   /** The listener name; a configuration without one is the single legacy listener, "local". */
@@ -42,6 +44,7 @@ interface Resources {
     selection(): Promise<string | undefined>;
     asset(id: string, name: string): Promise<Buffer | undefined>;
   };
+  activity?: (activity: Activity) => void;
 }
 
 const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -160,6 +163,15 @@ export async function listenGateway(settings: Settings, directory: string, acces
     let forwarding = false;
     const refusal = () => (forwarding ? {} : { 'X-HomeHub-Dispatch': 'none' });
     const fail = (code: FailureCode) => send(res, code, undefined, undefined, refusal());
+    // The ID is always issued here: a remote page cannot choose what the applications will log.
+    const request = safe(req.method) || req.method === 'OPTIONS' ? undefined : newRequestId();
+    if (request) {
+      const started = performance.now();
+      res.setHeader('X-HomeHub-Request', request);
+      res.once('close', () => resources.activity?.({ request, action: req.method + ' ' + routeName(req.url ?? ''),
+        ms: Math.round(performance.now() - started),
+        ...(res.writableFinished ? { level: statusLevel(res.statusCode), code: 'http' + res.statusCode } : { level: 'warn', code: 'aborted' }) }));
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -253,7 +265,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (!stillCurrent(req, session)) return fail(401);
       if (!origin) return fail(503);
       forwarding = true;
-      await forwardHttp(req, res, { ...match, origin, search: url.search }, settings, session, fail, () => stillCurrent(req, session));
+      await forwardHttp(req, res, { ...match, origin, search: url.search, ...(request && { request }) }, settings, session, fail, () => stillCurrent(req, session));
     } catch { fail(400); }
   });
   server.maxConnections = 160;

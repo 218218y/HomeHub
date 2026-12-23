@@ -425,6 +425,7 @@ foreach ($scenario in $cases) {
     changed('platform/gateway-page.mjs', ['platform']),
     changed('platform/upstream-websocket.mjs', ['platform', 'hub'], 'export {};'),
     changed('shared/node/managed-http.mjs', ['hub', 'camera'], 'export {};'),
+    changed('shared/node/request-log.mjs', ['platform', 'hub', 'camera'], 'export {};'),
     ...['react/HomeShortcuts.tsx', 'react/home-shortcuts.css', 'react/FloatingNotice.tsx', 'home-shortcuts.js',
       'home-shortcuts.d.ts', 'pointer-reorder.js', 'pointer-reorder.d.ts', 'floating-notice.css']
       .map(path => changed(`shared/ui/${path}`, all)),
@@ -506,7 +507,7 @@ writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
     ...['native-shortcut-contract.mts', 'dreame-shortcut-contract.mts', 'camera-shortcut-contract.mts', 'index.html'].map(name => 'hub/frontend/' + name),
     ...['homehub.webmanifest', 'homehub-192.png', 'homehub-512.png', 'base.css', 'theme.js', 'icons.svg', 'favicon.svg',
       'presentation.css', 'presentation.js', 'floating-notice.css', 'bounded-json.js'].map(name => 'shared/ui/' + name),
-    'shared/node/managed-http.mjs', 'config/apps.json']) await write(file);
+    'shared/node/managed-http.mjs', 'shared/node/request-log.mjs', 'config/apps.json']) await write(file);
   await write('verify.ps1', `
 $ErrorActionPreference = 'Stop'
 foreach ($case in 'passed','missing','dirty') {

@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codeDir, data, exists, generation, install, local, optional, pipe, read, registry as loadRegistry, runtime, safeId, stateDir, write } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { alive, assertFree, closePortReader, enablePortReader, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
+import { alive, assertFree, closePortReader, enablePortReader, health, listeners, onActivity, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
 import { rpcServer } from './rpc.mts';
 import { maintenanceRequest } from './supervisor-policy.mts';
 import { argument, createSupervisorDispatcher } from './supervisor-dispatch.mts';
@@ -38,7 +38,8 @@ import { OperationCoordinator, rejected } from './operation-coordinator.mts';
 import { LightingPreparation } from './lighting-preparation.mts';
 import { RestoreCoordinator } from './restore-coordinator.mts';
 import { TransactionManager } from './transaction-manager.mts';
-import { event, eventJournal, events } from './events.mjs';
+import { event, eventJournal, events, onEvent } from './events.mjs';
+import { openActivityLog, readActivity } from './activity.mjs';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
 import { ShadowAgent } from './cluster/agent.mts';
 import { LightingPilot } from './cluster/lighting-pilot.mts';
@@ -85,8 +86,16 @@ const webToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().r
 /** @type {Map<ComponentId, ManagedGroup>} */
 const groups = new Map();
 // Every failure that is contained here and not shown to whoever asked goes through this.
-const incidents = new Incidents((id, action, error) => { void event(id, action, faultCode(error)); },
+const incidents = new Incidents((id, action, error) => { void event(id, action, faultCode(error), 'error'); },
   (id, action) => { void event(id, action, 'recovered'); });
+const activityLog = openActivityLog(error => {
+  // Through the event journal alone would be circular: the incident itself is another line here.
+  if (error === undefined) incidents.succeeded('system', 'activity-log');
+  else incidents.failed('system', 'activity-log', error);
+});
+const source = (/** @type {string} */ id) => id === 'go2rtc' || ids.includes(id) ? id : 'platform';
+onEvent((id, action, code, level) => activityLog.record(source(id), { level, action, code }));
+onActivity((id, activity) => activityLog.record(id, activity));
 // A cloud read, or a reader that Windows restarts, may fail for a moment without being a fault.
 const readerPatience = 15_000;
 const syncPatience = 300_000;
@@ -128,7 +137,7 @@ const restoreState = new RestoreCoordinator(ids, {
       const original = await state(id).catch(() => null); // The next turn reads it again and reports it.
       if (original?.desired === 'running') await start(id, original.active).catch(error => {
         healthState.fail(id, 'rollbackRestartFailed');
-        return event(id, 'recovery', startupReason(error));
+        return event(id, 'recovery', startupReason(error), 'error');
       });
     }
   },
@@ -189,7 +198,7 @@ async function reportFailure(error, action, component, id) {
   const result = publicFault(error, record);
   try { await recordFault(record); }
   catch {
-    await event('system', 'diagnostics', 'faultJournalUnavailable');
+    await event('system', 'diagnostics', 'faultJournalUnavailable', 'error');
     result.error = (error instanceof Error && 'expose' in error && error.expose === true ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
     result.errorCode = 'diagnosticsUnavailable';
     delete result.errorId;
@@ -276,6 +285,7 @@ async function support() {
     processes: await processEvents(),
     // An unreadable journal is reported as faultJournalUnavailable by the next failure.
     faults: (await faults().catch(() => [])).slice(-40),
+    activity: await readActivity().catch(() => []), // Unavailable is reported when a line is written.
   };
 }
 
@@ -309,6 +319,7 @@ const lan = gatewayListeners({
     if (!lanAccess) throw new Error('LAN account storage is unavailable');
     return listenGateway({ ...settings, homeOrigin: local(componentPort(registry, 'hub')) }, data, lanAccess, {
       webUi,
+      activity: activity => activityLog.record('gateway', activity),
       target: async id => (await inspect(id, await portRows())).target,
       status: async permitted => {
         const rows = await portRows();
@@ -465,7 +476,7 @@ async function supervisorTick() {
           await stop(id);
           const reason = result.reason ?? 'unhealthy';
           healthState.fail(id, reason);
-          await event(id, 'watchdog', reason);
+          await event(id, 'watchdog', reason, 'error');
           return;
         }
         await heartbeat(id, group);
@@ -474,7 +485,7 @@ async function supervisorTick() {
       if (group) {
         await stop(id);
         healthState.fail(id, 'processExited');
-        await event(id, 'watchdog', 'processExited');
+        await event(id, 'watchdog', 'processExited', 'error');
         return;
       }
       if (healthState.isBackoff(id)) return;
@@ -484,7 +495,7 @@ async function supervisorTick() {
       } catch (error) {
         const reason = startupReason(error);
         healthState.fail(id, reason);
-        await event(id, 'watchdog', reason);
+        await event(id, 'watchdog', reason, 'error');
       }
     });
   }
@@ -501,7 +512,7 @@ function verifyPlatformTrial() {
       trialChecks.set(id, 'verified');
     }).catch(error => {
       trialChecks.set(id, 'failed');
-      return event(id, 'preflight', startupReason(error));
+      return event(id, 'preflight', startupReason(error), 'error');
     });
   }
 }
@@ -726,9 +737,10 @@ async function shutdown() {
   await dreameReplica.close();
   await dreamePilot.close();
   await agent.close();
-  await Promise.all(ids.map(id => stop(id).catch(error => event(id, 'shutdown', faultCode(error)))));
+  await Promise.all(ids.map(id => stop(id).catch(error => event(id, 'shutdown', faultCode(error), 'error'))));
   closePortReader();
   const eventsPending = await eventJournal.drain();
+  await activityLog.flush();
   if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
   setTimeout(() => process.exit(0), 120);
   return { supervisor: false, ...(eventsPending && { eventsPending }) };
@@ -766,7 +778,9 @@ async function checkMaintenanceJournal() {
   if (Date.now() < nextJournalRead) return;
   nextJournalRead = Date.now() + 5000;
   try {
-    maintenance = await operations(stateDir, (action, args) => dispatch(action, args, 'web'), reportFailure);
+    maintenance = await operations(stateDir, (action, args) => dispatch(action, args, 'web'), reportFailure,
+      ({ id, action, args: [target = ''] }, code) => activityLog.record(source(target),
+        { level: ['started', 'completed'].includes(code) ? 'info' : 'error', action, code, run: id }));
     incidents.succeeded('system', 'operations-journal', 0);
   } catch (error) { incidents.failed('system', 'operations-journal', error); }
 }
@@ -784,7 +798,7 @@ try {
   if (automaticPolicy) backupScheduler = { status: 'waiting' };
 } catch {
   backupScheduler = { status: 'invalidPolicy' };
-  await event('system', 'backup-auto', 'invalidPolicy');
+  await event('system', 'backup-auto', 'invalidPolicy', 'error');
 }
 if (!trial) await checkMaintenanceJournal();
 async function initializeRecovery() {

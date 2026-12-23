@@ -148,12 +148,12 @@ impl Vault {
         self.persist(session).map_err(|_| VaultIssue::Unreadable)?;
         match std::fs::remove_file(self.revocation()) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => {
+            Err(error) => {
                 // The revocation is still authoritative. Discard the inactive
                 // credential where possible and require a new explicit sign-in.
                 *access = Access::Suspended;
                 let _ = self.remove();
-                eprintln!("Could not clear the Dreame session revocation after sign-in");
+                crate::activity::failed("session-revocation", &error);
                 return Err(VaultIssue::CleanupPending);
             }
             Ok(()) => (),
@@ -175,8 +175,8 @@ impl TokenStore for Vault {
     fn save(&self, session: &StoredSession) {
         match &mut *self.access() {
             Access::Active if cfg!(windows) => {
-                if self.persist(session).is_err() {
-                    eprintln!("Could not persist the protected Dreamehome session");
+                if let Err(error) = self.persist(session) {
+                    crate::activity::failed("session-save", error.as_ref());
                 }
             }
             Access::Staging(staged) => *staged = Some(session.clone()),

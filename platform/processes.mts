@@ -9,6 +9,7 @@ import { data, exists, ffprobePath, install, local, pipe, runtime } from './path
 import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
+import type { Activity } from './activity-log.mts';
 import { observeProcess } from './diagnostics.mjs';
 import { applicationHealth, portOwnership } from './health-monitor.mts';
 import { parsePortListeners, PortReader } from './port-reader.mts';
@@ -24,6 +25,10 @@ let portReader: PortReader | undefined;
 
 // Only the long-running supervisor keeps the private helper alive. Standalone
 // operator commands retain the existing one-shot executable contract.
+let reportActivity: (id: ComponentId | 'go2rtc', entry: Activity) => void = () => {};
+/** Where the lines that the applications write about their actions go. */
+export function onActivity(report: typeof reportActivity) { reportActivity = report; }
+
 export function enablePortReader() {
   portReader ??= new PortReader(join(runtime, 'HomeHub-Job.exe'));
 }
@@ -80,7 +85,7 @@ function launch(executable: string, args: readonly string[], env: NodeJS.Process
   id: ComponentId | 'go2rtc', buildId: string, preflight: boolean) {
   const child: ManagedProcess = spawn(executable, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   child.on('error', (error: NodeJS.ErrnoException) => { if (error.code) child.launchError = error.code; });
-  observeProcess(child, id, buildId, preflight);
+  observeProcess(child, id, buildId, preflight, entry => reportActivity(id, entry));
   return child;
 }
 
@@ -153,6 +158,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   delete env.HOMEHUB_DREAME_REPLICA_TOKEN;
   delete env.HOMEHUB_CLUSTER_STATE;
   delete env.HOMEHUB_SWITCHER_TEST;
+  env.HOMEHUB_LOG = '1';
   delete env.CAMERA_GO2RTC_FIREWALL_RULE;
   if (group.offline) env.HOMEHUB_PREFLIGHT = '1';
   if (release.gracefulStop === 1 && id !== 'switcher') {

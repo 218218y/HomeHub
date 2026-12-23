@@ -4,6 +4,7 @@ import { request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { cookieValue } from './gateway-access.mjs';
 import { lanPath } from './gateway-policy.mts';
+import { requestHeader } from './request-log.mjs';
 import { relayWebSocket } from './upstream-websocket.mjs';
 
 const inbound = ['accept', 'content-type', 'content-length', 'range', 'if-range'];
@@ -14,7 +15,7 @@ const sessionValue = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
  * @typedef {import('./gateway-policy.mts').LanApp} LanApp
- * @typedef {NonNullable<ReturnType<typeof import('./gateway-policy.mts').appPolicy>> & { origin: string, search: string }} Target
+ * @typedef {NonNullable<ReturnType<typeof import('./gateway-policy.mts').appPolicy>> & { origin: string, search: string, request?: string }} Target
  * @typedef {{ origin: string, homeOrigin: string, cloudOrigin?: string | undefined }} ProxySettings
  * @typedef {(status: 400 | 502) => void} Fail
  */
@@ -31,6 +32,7 @@ function upstreamHeaders(req, target) {
     const value = req.headers[name];
     if (typeof value === 'string') headers[name] = value;
   }
+  if (target.request) headers[requestHeader] = target.request;
   if (target.spec.cookie) {
     const value = cookieValue(req.headers, '__Secure-hh-' + target.spec.cookie);
     if (value && sessionValue.test(value)) headers.cookie = target.spec.cookie + '=' + value;

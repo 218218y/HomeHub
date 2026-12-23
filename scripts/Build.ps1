@@ -93,7 +93,7 @@ foreach ($id in $components) {
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
                 $cluster = New-Item -ItemType Directory -Path "$bundle/cluster"
                 Copy-Item -Path "$root/platform/cluster/*.mts" -Exclude 'lab.mts','definition-preview.mts' -Destination $cluster.FullName
-                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/request-log.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
                 # Check the mounted gateway against the flattened runtime layout before building the remaining packages.
                 & $bundledNode --input-type=module -e "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]));" (Join-Path $bundle 'gateway.mts')
@@ -121,7 +121,7 @@ foreach ($id in $components) {
                     Copy-Item -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png" -Destination $frontend.FullName
                 & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary -HubOutputDirectory $frontend.FullName -BuildOnly:(!$runTests)
-                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs","$root/shared/node/request-log.mjs" -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/presentation.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/frontend"
             }
@@ -152,7 +152,7 @@ foreach ($id in $components) {
                 New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
                 Copy-Item -Path "$source/*.mjs","$source/*.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
-                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs","$root/shared/node/request-log.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
                 Copy-Item -LiteralPath "$root/shared/ui/bounded-json.js" -Destination "$bundle/public/bounded-json.js" -Force
                 & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$bundle/public"

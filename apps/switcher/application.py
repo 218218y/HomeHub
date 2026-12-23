@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
 from control import Control, DeviceError
+from local_home.request_log import RequestLog
 from local_home.command_state import command_outcome
 from local_home.navigation import shortcut_frame_ancestor
 from local_home.task_lifecycle import cancel_tasks
@@ -163,6 +164,8 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
             f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'"
         )
         return response
+
+    app.add_middleware(RequestLog)
 
     @app.exception_handler(DeviceError)
     async def unavailable(request: Request, error: DeviceError):

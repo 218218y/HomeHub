@@ -76,7 +76,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     try { await start(id, candidate, record, await isolatedRegistry(registry, id), { probe: true }); }
     catch (error) {
       const reason = startupReason(error);
-      await event(id, 'preflight', reason);
+      await event(id, 'preflight', reason, 'error');
       throw rejected('The new build failed isolated startup: ' + reason);
     }
   }
@@ -160,7 +160,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
         }
       }
       if (!options.systemRestore) await transactions.finish(id);
-      if (!options.systemRestore) await event(id, 'activate', old ? 'rolledBack' : 'failed');
+      if (!options.systemRestore) await event(id, 'activate', old ? 'rolledBack' : 'failed', 'error');
       if (error instanceof Error && 'expose' in error && error.expose) throw error;
       const outcome = options.systemRestore ? '' : old ? ' The previous build and data were restored.' : ' No release was selected.';
       throw rejected('Activation failed (' + startupReason(error) + ').' + outcome);
@@ -227,7 +227,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
           catch (error) {
             const reason = startupReason(error);
             healthState.fail(id, reason);
-            await event(id, action, reason);
+            await event(id, action, reason, 'error');
             throw rejected(reason === 'portConflict' ? 'Port conflict' : 'Startup failed. Retry scheduled.');
           }
         }

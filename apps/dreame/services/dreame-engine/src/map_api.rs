@@ -128,11 +128,7 @@ fn known_view(app: &App, device: Uuid, id: i64) -> Result<(), StatusCode> {
 }
 
 fn view_storage_error(operation: &str, error: std::io::Error) -> StatusCode {
-    eprintln!(
-        "Map view {operation} failed: {:?}, OS code {:?}",
-        error.kind(),
-        error.raw_os_error()
-    );
+    crate::activity::failed(&format!("map-view-{operation}"), &error);
     StatusCode::INTERNAL_SERVER_ERROR
 }
 

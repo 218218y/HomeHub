@@ -39,6 +39,7 @@ export async function operations(
   reportFailure: (error: unknown, action: string, component: string | undefined, id: string) => Failure | Promise<Failure> =
     error => ({ error: error instanceof Error && 'expose' in error && error.expose
       ? error.message : 'Operation failed. See the local event log.' }),
+  progress: (entry: Readonly<Pick<Entry, 'id' | 'action' | 'args'>>, code: string) => void = () => {},
 ) {
   const file = join(directory, 'operations.json');
   const expiration = join(directory, 'operations-expiry.json');
@@ -115,6 +116,7 @@ export async function operations(
       await set(entry.id, { status: 'interrupted', endedAt: new Date().toISOString(), error: 'Maintenance could not start because its journal is unavailable.' }, true);
       return;
     }
+    progress(entry, 'started');
     let outcome: { status: 'completed'; result: unknown } | ({ status: 'failed' } & Failure);
     try {
       outcome = { status: 'completed', result: await run(entry.action, entry.args) };
@@ -122,6 +124,7 @@ export async function operations(
       const failure = await safelyReportFailure(() => reportFailure(error, entry.action, entry.args[0], entry.id));
       outcome = { status: 'failed', ...failure };
     }
+    progress(entry, outcome.status === 'failed' ? outcome.errorCode ?? 'failed' : 'completed');
     await set(entry.id, { ...outcome, endedAt: new Date().toISOString() }, true);
   }
   return {

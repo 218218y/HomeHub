@@ -1156,13 +1156,13 @@ async fn execute_with_permit(
         && let Err(error) =
             crate::exclusion_run::record_local_shortcut_stop(app, input.device_id, input.issued_at)
     {
-        eprintln!("Could not record local Dreame stop: {error}");
+        crate::activity::failed("record-local-stop", error.as_ref());
     }
     let expedite = stop
         && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified))
         && crate::exclusion_run::expedite_verified_stop(app, input.device_id).unwrap_or_else(
             |error| {
-                eprintln!("Could not expedite exclusion recovery: {error}");
+                crate::activity::failed("expedite-recovery", error.as_ref());
                 false
             },
         );
@@ -1209,7 +1209,7 @@ async fn execute_with_permit(
         }
     }
     if app.journal.finish(input.id, &entry).is_err() {
-        eprintln!("Could not update the command receipt");
+        // The journal has reported it.
         if matches!(input.command, commands::Request::StartNativeShortcut { .. }) {
             receipt = Err(StatusCode::SERVICE_UNAVAILABLE);
         }

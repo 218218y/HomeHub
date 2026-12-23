@@ -322,7 +322,7 @@ async fn dispatch(
     };
     if let Err(error) = attempts::settle(&app.data_dir, device, request, delivery) {
         // The record stays "sending", which holds like an unknown reply.
-        eprintln!("Could not record the voice install reply: {error}");
+        crate::activity::failed("voice-reply", error.as_ref());
     }
     Ok(Json(json!({"outcome":outcome,"id":id})))
 }

@@ -1,6 +1,8 @@
 // @ts-check
 import { join } from 'node:path';
 import { data, optional, safeId, write } from './paths.mjs';
+import { parseActivityLine } from './activity-log.mts';
+import { linePrefix } from './request-log.mjs';
 import { isComponentId } from './runtime-contract.mts';
 
 const location = join(data, 'process-events.json');
@@ -54,8 +56,9 @@ function processEvent(id, buildId, kind, details = {}) {
  * @param {string} id
  * @param {string} buildId
  * @param {unknown} preflight
+ * @param {(activity: import('./activity-log.mts').Activity) => void} [activity]
  */
-export function observeProcess(child, id, buildId, preflight) {
+export function observeProcess(child, id, buildId, preflight, activity) {
   if (preflight) {
     child.stdout?.resume();
     child.stderr?.resume();
@@ -69,24 +72,35 @@ export function observeProcess(child, id, buildId, preflight) {
     child[stream]?.on('data', (/** @type {Buffer} */ bytes) => {
       const count = /** @type {const} */ (`${stream}Bytes`);
       counts[count] = Math.min(limit, counts[count] + bytes.length);
-      if (examined >= limit) return;
-      const lines = (fragment + bytes.subarray(0, limit - examined).toString('utf8')).split(/\r?\n/);
-      examined += bytes.length;
-      fragment = (lines.pop() ?? '').slice(0, 1024);
+      const lines = (fragment + bytes.toString('utf8')).split(/\r?\n/);
+      fragment = (lines.pop() ?? '').slice(0, 1100);
       for (const line of lines) {
+        if (stream === 'stdout' && line.startsWith(linePrefix)) {
+          const entry = parseActivityLine(line.slice(linePrefix.length));
+          if (entry) activity?.(entry);
+          continue;
+        }
+        if (examined >= limit) continue;
+        examined += line.length + 1;
         for (const [pattern, name] of lineTypes) {
           if (!messages.has(name) && pattern.test(line.slice(0, 1024))) {
             messages.add(name);
             processEvent(id, buildId, 'output', { pid: child.pid, ...counts, messages: [name] });
+            activity?.({ level: 'error', action: 'process', code: name });
           }
         }
       }
     });
   }
-  child.once('spawn', () => processEvent(id, buildId, 'start', { pid: child.pid }));
+  child.once('spawn', () => {
+    processEvent(id, buildId, 'start', { pid: child.pid });
+    activity?.({ level: 'info', action: 'process', code: 'start' });
+  });
   child.once('error', (/** @type {NodeJS.ErrnoException} */ error) => processEvent(id, buildId, 'spawnError', { errorCode: error.code }));
-  child.once('close', (exitCode, signal) => processEvent(id, buildId, 'exit',
-    { pid: child.pid, exitCode, signal, ...counts, messages: [...messages] }));
+  child.once('close', (exitCode, signal) => {
+    processEvent(id, buildId, 'exit', { pid: child.pid, exitCode, signal, ...counts, messages: [...messages] });
+    activity?.({ level: exitCode === 0 ? 'info' : 'error', action: 'process', code: 'exit' });
+  });
 }
 
 export async function processEvents() {

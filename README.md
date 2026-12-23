@@ -23,6 +23,7 @@
 | `Manage.cmd status` | מצב נוכחי, תהליכים וגרסאות |
 | `Manage.cmd open-target` | מה קיצור הדרך פותח במחשב זה ולמה. `local`, `site` או `auto` אחרי הפקודה מצמידים בחירה |
 | `Manage.cmd faults` | חיפוש תקלות תחזוקה לפי המזהה שמופיע במסך הניהול |
+| `Manage.cmd log` | [יומן הפעילות](docs/activity-log.md) של כל הרכיבים. `Manage.cmd trace ID` מציג פעולה אחת לכל אורכה |
 | `Manage.cmd transfer-export all DESTINATION` | ייצוא מוצפן של מכשירים והגדרות למחשב נוסף (ללא החלפת גרסאות) |
 | `Manage.cmd transfer-import ARCHIVE` | ייבוא העברת מכשירים, הצגת הרכיבים ואישור החלה |
 | `Manage.cmd backup all` | גיבוי נתוני כל הרכיבים המותקנים |
