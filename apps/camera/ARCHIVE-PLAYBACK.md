@@ -121,7 +121,7 @@ flowchart LR
 אפשר למדוד מצלמה תחת Camera Hub פעיל באמצעות כלי האבחון בשורש המאגר. בדוגמה, `channel` הוא המיקום ברשימת המצלמות במסך ההקלטות, החל מ־1. החליפו את התאריך והזמן בנקודה ידועה בתוך הקלטה, עם היסט אזור הזמן שמתאים לאותו תאריך.
 
 ```powershell
-npm.cmd --prefix apps/camera ci --ignore-scripts --no-audit
+npm.cmd ci --ignore-scripts --no-audit
 node .\apps\camera\tests\measure-archive.cjs --channel 1 --at '2026-11-24T10:12:30+02:00' --seconds 3600 --speed 1 --port 38737
 ```
 

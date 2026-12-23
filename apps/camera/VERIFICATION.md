@@ -142,7 +142,7 @@
 ```powershell
 ./scripts/Test.ps1 -Component camera
 $env:HOMEHUB_RECORDINGS_FIXTURE = '1'
-$env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.js').Path
+$env:PLAYWRIGHT_PATH = (Resolve-Path 'node_modules/playwright/index.js').Path
 node apps/camera/tests/recordings.cjs
 cmd /c Build-HomeHub.cmd -Plan
 ```

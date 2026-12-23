@@ -11,8 +11,7 @@ import { startComponent } from './server.mjs';
 const executablePath =
   process.env.BROWSER_PATH ??
   join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe');
-const playwright =
-  process.env.PLAYWRIGHT_PATH ?? join(components.dreame.packageRoot, 'node_modules/playwright/index.mjs');
+const playwright = process.env.PLAYWRIGHT_PATH ?? join(root, 'node_modules/playwright/index.mjs');
 const { chromium } = await import(pathToFileURL(playwright).href);
 const browserTimeout = 12_000;
 

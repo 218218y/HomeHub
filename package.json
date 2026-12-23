@@ -1,6 +1,12 @@
 {
   "name": "homehub-platform-tools",
+  "version": "0.0.0",
   "private": true,
+  "workspaces": [
+    "apps/camera",
+    "apps/climate",
+    "apps/dreame"
+  ],
   "scripts": {
     "check:platform": "tsc --project tsconfig.platform.json",
     "lint": "eslint . --max-warnings 0",

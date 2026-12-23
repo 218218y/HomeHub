@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig, searchForWorkspaceRoot } from 'vite';
+import { defineConfig } from 'vite';
 import manifest from './package.json' with { type: 'json' };
 import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
 
@@ -21,7 +21,12 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     strictPort: true,
-    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../shared/ui/', import.meta.url))] },
+    // The workspace root also holds data and backups, so name what the page may read.
+    fs: {
+      allow: ['./', '../../node_modules/', '../../shared/ui/'].map(path =>
+        fileURLToPath(new URL(path, import.meta.url)),
+      ),
+    },
   },
   plugins: [
     presentationAssets({ versioned: true, relative: true }),

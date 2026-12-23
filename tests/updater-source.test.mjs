@@ -585,6 +585,7 @@ foreach ($scenario in $cases) {
       ),
       changed('shared/ui/react/device-client.ts', all, 'export {};'),
       changed('shared/ui/bounded-json.js', all),
+      changed('package-lock.json', all, '{}'),
       changed('platform/gateway-page.mjs', ['platform']),
       changed('platform/upstream-websocket.mjs', ['platform', 'hub'], 'export {};'),
       changed('shared/node/managed-http.mjs', ['hub', 'camera'], 'export {};'),

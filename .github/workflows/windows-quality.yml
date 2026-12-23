@@ -131,14 +131,8 @@ jobs:
         with:
           node-version: 24.22.3
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            apps/*/package-lock.json
-      - name: Install every workspace, whose types the rules read
-        run: |
-          for directory in . apps/camera apps/climate apps/dreame; do
-            npm --prefix "$directory" ci --ignore-scripts --no-audit --no-fund
-          done
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Formatting
         shell: bash
         run: npm run format:check 2>&1 | tee "$RUNNER_TEMP/homehub-lint.log"
@@ -225,10 +219,7 @@ jobs:
         with:
           node-version: 24.22.3
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            apps/climate/package-lock.json
-            apps/dreame/package-lock.json
+          cache-dependency-path: package-lock.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.14.10'
@@ -366,12 +357,7 @@ jobs:
       fail-fast: false
       # The media timing tests need an isolated Edge instance on their own runner.
       matrix:
-        include:
-          - suite: device-display
-            playwright-app: dreame
-            extra-lockfile: apps/climate/package-lock.json
-          - suite: camera-archive
-            playwright-app: camera
+        suite: [device-display, camera-archive]
     defaults:
       run:
         shell: pwsh
@@ -383,26 +369,17 @@ jobs:
         with:
           node-version: 24.22.3
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            apps/${{ matrix.playwright-app }}/package-lock.json
-            ${{ matrix.extra-lockfile }}
+          cache-dependency-path: package-lock.json
       - name: Install the browser test driver
-        env:
-          PLAYWRIGHT_APP: ${{ matrix.playwright-app }}
         run: |
-          npm.cmd --prefix "apps/$env:PLAYWRIGHT_APP" ci --ignore-scripts --prefer-offline --no-audit --no-fund
+          npm.cmd ci --ignore-scripts --prefer-offline --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $driver = Resolve-Path "apps/$env:PLAYWRIGHT_APP/node_modules/playwright/index.mjs"
+          $driver = Resolve-Path 'node_modules/playwright/index.mjs'
           "PLAYWRIGHT_PATH=$($driver.Path)" >> $env:GITHUB_ENV
           "BROWSER_PATH=$(Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe')" >> $env:GITHUB_ENV
       - name: Lighting, Switcher, Camera and display browser contracts
         if: matrix.suite == 'device-display'
         run: |
-          npm.cmd ci --ignore-scripts --prefer-offline --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm.cmd --prefix apps/climate ci --ignore-scripts --prefer-offline --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:HOMEHUB_DISPLAY_REPORT = "$env:RUNNER_TEMP/homehub-display"
           node --test --test-concurrency=1 tests/device-ui.test.mjs tests/display-stability.test.mjs |
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
@@ -416,7 +393,7 @@ jobs:
           HOMEHUB_RECORDINGS_FIXTURE: '1'
         run: |
           ./scripts/Build-DeviceWeb.ps1 -Component camera -OutputDirectory "$env:GITHUB_WORKSPACE/apps/camera/.web"
-          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/camera/node_modules/playwright/index.js').Path
+          $env:PLAYWRIGHT_PATH = (Resolve-Path 'node_modules/playwright/index.js').Path
           node apps/camera/tests/recordings.cjs *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log" -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -441,7 +418,7 @@ jobs:
         with:
           node-version: 24.22.3
           cache: npm
-          cache-dependency-path: apps/dreame/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Dreame frontend, API contracts and browser regression
         run: ./apps/dreame/scripts/build.ps1 -TestOnly -TestSuite Web *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -514,9 +491,7 @@ jobs:
         with:
           node-version: 24.22.3
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            apps/climate/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Python static checks
         env:
           HOMEHUB_TEST_COMPONENT: ${{ matrix.component }}
@@ -546,19 +521,18 @@ jobs:
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-python.log" -Append
       - name: Climate TypeScript and frontend build
         if: matrix.component == 'climate'
-        working-directory: apps/climate
         run: |
-          npm ci --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          npm run build
+          npm --workspace apps/climate run build
       - name: AirCare and Climate browser regression
         if: matrix.component == 'aircare' || matrix.component == 'climate'
         env:
           HOMEHUB_TEST_COMPONENT: ${{ matrix.component }}
         run: |
-          npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
+          npm.cmd ci --ignore-scripts --prefer-offline --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
+          $env:PLAYWRIGHT_PATH = (Resolve-Path 'node_modules/playwright/index.mjs').Path
           . ./shared/powershell/InstallLocalHome.ps1
           $env:HOMEHUB_BUILD_PYTHON = Get-HomeHubBuildPython "apps/$env:HOMEHUB_TEST_COMPONENT"
           $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'

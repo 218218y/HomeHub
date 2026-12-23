@@ -14,7 +14,6 @@ on:
     paths:
       - '.github/workflows/dependency-audit.yml'
       - 'package-lock.json'
-      - 'apps/*/package-lock.json'
       - 'apps/*/python-build.lock'
       - 'apps/dreame/Cargo.lock'
       - 'apps/camera/build/**'
@@ -29,10 +28,6 @@ jobs:
   npm:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        project: ['.', 'apps/camera', 'apps/climate', 'apps/dreame']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -42,36 +37,22 @@ jobs:
           node-version: 24.22.3
       - name: Audit the locked dependency tree
         shell: bash
-        env:
-          PROJECT: ${{ matrix.project }}
         run: |
           set -euo pipefail
-          name=$(printf '%s' "$PROJECT" | tr './' '-_')
           mkdir -p "$RUNNER_TEMP/audit"
-          report="$RUNNER_TEMP/audit/npm$name.txt"
+          report="$RUNNER_TEMP/audit/npm.txt"
           {
             date -u +%FT%TZ
             echo "commit $GITHUB_SHA"
-            sha256sum "$PROJECT/package-lock.json"
+            sha256sum package-lock.json
             npm --version
           } | tee "$report"
-          cd "$PROJECT"
-          # npm cannot name a root package that has no version, and the private ones have none.
-          inventory="$RUNNER_TEMP/sbom$name"
-          mkdir -p "$inventory"
-          cp package.json package-lock.json "$inventory/"
-          node -e '
-            const fs = require("node:fs");
-            const file = process.argv[1] + "/package.json";
-            const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
-            fs.writeFileSync(file, JSON.stringify({ version: "0.0.0", ...manifest }));
-          ' "$inventory"
-          (cd "$inventory" && npm sbom --package-lock-only --sbom-format cyclonedx) > "$RUNNER_TEMP/audit/npm$name.cdx.json"
+          npm sbom --package-lock-only --sbom-format cyclonedx > "$RUNNER_TEMP/audit/npm.cdx.json"
           npm audit --package-lock-only 2>&1 | tee -a "$report"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: audit-npm-${{ strategy.job-index }}-${{ github.sha }}
+          name: audit-npm-${{ github.sha }}
           path: ${{ runner.temp }}/audit
 
   python:

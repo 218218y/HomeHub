@@ -36,7 +36,7 @@ try {
     }
     $version = & $python -c 'from backend.app import VERSION; print(VERSION)'
     CheckExit
-    Restore-HomeHubNpm $project
+    Restore-HomeHubNpm
     & npm.cmd run build
     CheckExit
     $freeze = @(

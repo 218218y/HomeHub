@@ -38,7 +38,7 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw "Syntax check failed for $($file.Name)." }
             }
             if ($id -eq 'hub') {
-                Restore-HomeHubNpm $root
+                Restore-HomeHubNpm
                 & $NodeBinary "$root/node_modules/typescript/bin/tsc" --project "$root/hub/tsconfig.json"
                 if ($LASTEXITCODE) { throw 'Hub strict type check failed.' }
                 $hubDestination = if ($HubOutputDirectory) { (Resolve-Path -LiteralPath $HubOutputDirectory).Path } else { '--check' }
@@ -49,7 +49,7 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw 'Hub system contracts failed.' }
             }
             if ($id -eq 'platform') {
-                Restore-HomeHubNpm $root
+                Restore-HomeHubNpm
                 $compiler = Join-Path $root 'node_modules/typescript/bin/tsc'
                 & $NodeBinary $compiler --project "$root/tsconfig.platform.json"
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
@@ -113,8 +113,8 @@ foreach ($id in $targets) {
                     $restore[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
                 }
                 if ($Distribution) { $env:HOMEHUB_TEST_DISTRIBUTION = [IO.Path]::GetFullPath($Distribution) }
-                if (!$env:PLAYWRIGHT_PATH) { $env:PLAYWRIGHT_PATH = Join-Path $root 'apps/dreame/node_modules/playwright/index.mjs' }
-                if (!(Test-Path -LiteralPath $env:PLAYWRIGHT_PATH -PathType Leaf)) { throw 'Build Dreame or set PLAYWRIGHT_PATH.' }
+                if (!$env:PLAYWRIGHT_PATH) { $env:PLAYWRIGHT_PATH = Join-Path $root 'node_modules/playwright/index.mjs' }
+                if (!(Test-Path -LiteralPath $env:PLAYWRIGHT_PATH -PathType Leaf)) { throw 'Run npm ci or set PLAYWRIGHT_PATH.' }
                 if (!$env:BROWSER_PATH) {
                     $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
                     if (Test-Path -LiteralPath $edge) { $env:BROWSER_PATH = $edge }
