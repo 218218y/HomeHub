@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { findUpdateCi, qualityEvidence, sourceEvidence, updateCiEvidence, validateTestReport, verifyComponentTestReport } from '../platform/build-evidence.mjs';
+import { findUpdateCi, qualityEvidence, sourceEvidence, updateCiEvidence, validateTestReport, verifyComponentTestReport, qualityJobs } from '../platform/build-evidence.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { testWorkspace } from './workspace.mjs';
 
@@ -101,6 +101,19 @@ test('required release test identities match literal declarations in every suite
     }
   }
   assert.deepEqual(problems, [], problems.join('\n'));
+});
+
+// A job that is added to the workflow alone makes every later update distrust its own passing run.
+test('an update knows every job of the quality workflow', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/windows-quality.yml', import.meta.url), 'utf8');
+  const jobs = [
+    ...workflow
+      .replaceAll('\r', '')
+      .split('\njobs:\n')[1]
+      .matchAll(/^ {2}([a-z][\w-]*):$/gm),
+  ].map(match => match[1]);
+  assert.ok(jobs.length > 5);
+  assert.deepEqual([...new Set(qualityJobs.map(name => name.split(' (')[0]))].sort(), jobs.sort());
 });
 
 // Tests of what protects a device from a wrong or repeated command. A release must
@@ -204,7 +217,7 @@ test('a Python component manifest preserves a single test suite label', async t 
 });
 
 const qualityJobNames = ['platform-and-camera', 'windows-browser (device-display)', 'windows-browser (camera-archive)',
-  'source-dev', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-apps (climate)', 'python-apps (lighting)',
+  'source-dev', 'javascript-lint', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-apps (climate)', 'python-apps (lighting)',
   'python-apps (switcher)', 'python-apps (aircare)', 'portable-streams (22.16.0)', 'portable-streams (24.11.1)', 'portable-streams (24.22.3)'];
 
 test('distribution source evidence requires every passing CI lane and report from the package commit', async t => {
@@ -212,7 +225,7 @@ test('distribution source evidence requires every passing CI lane and report fro
   const file = join(folder, 'source-ci.json');
   const commit = 'b'.repeat(40);
   const reports = ['platform-camera', 'windows-browser-device-display', 'windows-browser-camera-archive',
-    'source-dev', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-climate', 'python-lighting', 'python-switcher', 'python-aircare',
+    'source-dev', 'javascript-lint', 'dreame', 'dreame-rust', 'cluster-auth', 'cluster-database', 'python-climate', 'python-lighting', 'python-switcher', 'python-aircare',
     'streams-22.16.0', 'streams-24.11.1', 'streams-24.22.3'];
   const report = { headSha: commit, run: 'https://github.com/example/HomeHub/actions/runs/1234', conclusion: 'success',
     jobs: qualityJobNames.map(name => ({ name, conclusion: 'success' })),
