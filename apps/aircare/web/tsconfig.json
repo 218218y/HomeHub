@@ -1,1 +1,4 @@
-{"extends":"../../../hub/tsconfig.json","include":["*.ts","*.tsx"]}
+{
+  "extends": "../../../tsconfig.web.json",
+  "include": ["*.ts", "*.tsx"]
+}

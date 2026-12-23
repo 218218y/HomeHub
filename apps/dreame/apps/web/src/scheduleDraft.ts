@@ -42,9 +42,11 @@ export function withScheduleRooms(draft: ScheduleDraft, rooms: number[]): Schedu
 
 export function moveScheduleRoom(draft: ScheduleDraft, index: number, offset: -1 | 1): ScheduleDraft {
   const next = index + offset;
-  if (index < 0 || index >= draft.rooms.length || next < 0 || next >= draft.rooms.length) return draft;
+  const room = draft.rooms[index];
+  const other = draft.rooms[next];
+  if (room === undefined || other === undefined) return draft;
   const rooms = [...draft.rooms];
-  [rooms[index], rooms[next]] = [rooms[next], rooms[index]];
+  [rooms[index], rooms[next]] = [other, room];
   return withScheduleRooms(draft, rooms);
 }
 

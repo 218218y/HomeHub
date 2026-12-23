@@ -59,6 +59,8 @@ test(
       cp(join(root, 'shared/ui'), shared, { recursive: true }),
       cp(components.lighting.source, join(sourceRoot, 'web'), { recursive: true }),
       copyFile(join(root, 'hub/tsconfig.json'), join(workspace, 'hub/tsconfig.json')),
+      copyFile(join(root, 'tsconfig.base.json'), join(workspace, 'tsconfig.base.json')),
+      copyFile(join(root, 'tsconfig.web.json'), join(workspace, 'tsconfig.web.json')),
       copyFile(join(root, 'scripts/dev/lighting_sandbox.py'), join(workspace, 'scripts/dev/lighting_sandbox.py')),
       ...(await readdir(join(root, 'apps/lighting')))
         .filter(file => file.endsWith('.py'))

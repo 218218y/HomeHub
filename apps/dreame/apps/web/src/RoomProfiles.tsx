@@ -240,7 +240,7 @@ export function RoomProfiles({
                     >
                       {profile.routes.map(value => (
                         <option value={value} key={value}>
-                          {t(routeKeys[value - 1])}
+                          {t(routeKeys[value - 1] ?? 'unknown')}
                         </option>
                       ))}
                     </select>

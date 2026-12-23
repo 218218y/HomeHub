@@ -99,6 +99,31 @@ test('every CI action is pinned to a commit and checkouts keep no credentials', 
   }
 });
 
+test('every TypeScript project takes its strictness from the one base', async () => {
+  const ts = (await import('typescript')).default;
+  const cwd = fileURLToPath(root);
+  const host = { ...ts.sys, onUnRecoverableConfigFileDiagnostic: error => assert.fail(String(error.messageText)) };
+  const projects = ts.sys
+    .readDirectory(
+      cwd,
+      ['.json'],
+      ['**/node_modules', '**/.*', 'artifacts', '**/dist', '**/target'],
+      ['**/tsconfig*.json'],
+    )
+    .map(path => path.slice(cwd.length).replaceAll('\\', '/'));
+  assert.ok(projects.length > 10, projects.join());
+  for (const project of projects) {
+    const { options } = ts.getParsedCommandLineOfConfigFile(resolve(cwd, project), {}, host);
+    assert.equal(options.strict, true, project);
+    assert.equal(options.noUncheckedIndexedAccess, true, project);
+    const own = JSON.parse(await load(project));
+    if (project === 'tsconfig.base.json') continue;
+    assert.ok(own.extends, project + ' extends the base');
+    for (const name of ['strict', 'noUncheckedIndexedAccess'])
+      assert.ok(!Object.hasOwn(own.compilerOptions ?? {}, name), project);
+  }
+});
+
 test('Hub server and protected camera modules belong to strict checked TypeScript projects', async () => {
   const ts = (await import('typescript')).default;
   const cwd = fileURLToPath(root);

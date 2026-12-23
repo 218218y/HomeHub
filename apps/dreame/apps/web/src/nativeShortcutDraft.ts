@@ -100,12 +100,18 @@ export function sameNativeRoom(a: NativeShortcutTask, b: NativeShortcutTask): bo
 export function sameNativeStages(a: NativeShortcutStage[], b: NativeShortcutStage[]): boolean {
   return (
     a.length === b.length &&
-    a.every(
-      (stage, i) =>
-        stage.source === b[i].source &&
-        stage.rooms.length === b[i].rooms.length &&
-        stage.rooms.every((room, j) => sameNativeRoom(room, b[i].rooms[j])),
-    )
+    a.every((stage, i) => {
+      const other = b[i];
+      return (
+        other !== undefined &&
+        stage.source === other.source &&
+        stage.rooms.length === other.rooms.length &&
+        stage.rooms.every((room, j) => {
+          const match = other.rooms[j];
+          return match !== undefined && sameNativeRoom(room, match);
+        })
+      );
+    })
   );
 }
 
