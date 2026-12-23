@@ -12,16 +12,15 @@ const here = (/** @type {string} */ path) => fileURLToPath(new URL(path, import.
 
 // A project never holds a source that has its own hand-written declaration, or its module, beside it.
 const declared = [
-  'hub/server.mjs',
   'hub/frontend/home-shortcut-order.mjs',
-  'platform/cli.mjs',
-  'platform/verify-package.mjs',
-  'scripts/tailnet-setup.mjs',
   'shared/ui/bounded-json.js',
   'shared/ui/home-shortcuts.js',
   'shared/ui/pointer-reorder.js',
   'shared/ui/vite-presentation.mjs',
 ];
+
+// The names that installed versions start. Each only starts the module beside it, so there are no types to consult.
+const entries = ['hub/server.mjs', 'platform/cli.mjs', 'platform/verify-package.mjs', 'scripts/tailnet-setup.mjs'];
 
 export default defineConfig(
   includeIgnoreFile(here('.gitignore')),
@@ -66,5 +65,6 @@ export default defineConfig(
     files: declared,
     languageOptions: { parserOptions: { project: null, projectService: { allowDefaultProject: declared } } },
   },
+  { files: entries, ...tseslint.configs.disableTypeChecked },
   { files: ['**/*.cjs'], rules: { '@typescript-eslint/no-require-imports': 'off' } },
 );
