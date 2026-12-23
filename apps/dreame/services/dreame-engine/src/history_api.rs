@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{Api, App, maps, robot_context};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -62,7 +63,7 @@ pub(super) async fn handoff_history(
         .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     let starts = starts.ok().and_then(Result::ok);
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     Ok(Json(handoff_report(
@@ -211,6 +212,7 @@ fn handoff_report(
     }
     let unique_ids = evidence.len();
     let records: Vec<_> = evidence.into_values().flatten().collect();
+    #[expect(clippy::expect_used, reason = "the records hold only plain values")]
     let sample =
         serde_json::to_vec(&records).expect("history report contains serializable primitives");
     HandoffHistory {
@@ -232,7 +234,7 @@ fn handoff_report(
 
 pub(super) async fn get_history(State(app): State<App>) -> Api<Vec<Value>> {
     let (robot, epoch) = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         (live.robot.clone().ok_or(StatusCode::CONFLICT)?, live.epoch)
     };
     let jobs = tokio::time::timeout(
@@ -242,7 +244,7 @@ pub(super) async fn get_history(State(app): State<App>) -> Api<Vec<Value>> {
     .await
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
     .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let mut live = app.live.write().unwrap();
+    let mut live = app.live.write().intact();
     if live.epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
@@ -270,7 +272,7 @@ pub(super) async fn get_history(State(app): State<App>) -> Api<Vec<Value>> {
 
 pub(super) async fn get_history_map(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Value> {
     let (robot, job, epoch) = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         (
             live.robot.clone().ok_or(StatusCode::CONFLICT)?,
             live.history
@@ -284,7 +286,7 @@ pub(super) async fn get_history_map(State(app): State<App>, Path(id): Path<Uuid>
     let map = maps::historical_map(&robot, &job)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     Ok(Json(map.map_or(Value::Null, |map| {

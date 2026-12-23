@@ -373,7 +373,10 @@ fn apply_profile(
             route_choices(status, &recorded).contains(&route),
             "route unavailable"
         );
-        let effect = (recorded.mop_effect.unwrap() & !15) | route;
+        let current = recorded
+            .mop_effect
+            .ok_or_else(|| anyhow::anyhow!("route unavailable"))?;
+        let effect = (current & !15) | route;
         entry[5] = effect;
         Some(effect)
     } else {
@@ -512,7 +515,9 @@ pub async fn prepare_edit(
                 merged: false,
             }
         }
-        MapEdit::RoomProfile { .. } => profile_verification.unwrap(),
+        MapEdit::RoomProfile { .. } => {
+            profile_verification.ok_or_else(|| anyhow::anyhow!("room profile check missing"))?
+        }
         _ => VerifyEdit::Applied(edit),
     };
     anyhow::ensure!(

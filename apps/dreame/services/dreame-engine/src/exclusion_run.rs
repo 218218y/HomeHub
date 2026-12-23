@@ -1,6 +1,7 @@
 //! A device-owned cleaning transaction. No browser timer, no map cloning, no
 //! automatic resumption of motion after a restart. The recovery record precedes
 //! the first map write and remains until the original restriction group is read back.
+use crate::fault::Intact;
 use crate::pass_presets::{StageMode, Target};
 use crate::{
     Api, App, Bridge, commands, journal,
@@ -179,7 +180,7 @@ pub(super) async fn request_shortcut_control(
     }
     let (result, receive) = oneshot::channel();
     {
-        let control = app.shortcut_control.lock().unwrap();
+        let control = app.shortcut_control.lock().intact();
         let control = control
             .as_ref()
             .filter(|active| active.device == input.device_id)
@@ -218,8 +219,8 @@ impl<'a> LiveShortcutStage<'a> {
         mode: StageMode,
     ) -> Self {
         let (sender, controls) = mpsc::channel(1);
-        *app.shortcut_control.lock().unwrap() = Some(ShortcutControl { device, sender });
-        let epoch = app.live.read().unwrap().epoch;
+        *app.shortcut_control.lock().intact() = Some(ShortcutControl { device, sender });
+        let epoch = app.live.read().intact().epoch;
         app.update(epoch, |live| {
             live.snapshot["exclusionCanPause"] = json!(true)
         });
@@ -303,8 +304,8 @@ impl<'a> LiveShortcutStage<'a> {
 
 impl Drop for LiveShortcutStage<'_> {
     fn drop(&mut self) {
-        *self.app.shortcut_control.lock().unwrap() = None;
-        let epoch = self.app.live.read().unwrap().epoch;
+        *self.app.shortcut_control.lock().intact() = None;
+        let epoch = self.app.live.read().intact().epoch;
         self.app.update(epoch, |live| {
             live.snapshot["exclusionCanPause"] = json!(false)
         });
@@ -495,7 +496,7 @@ pub(crate) fn project_authority(data: &FsPath, device: Uuid, snapshot: &mut Valu
 
 fn check_lease(app: &Bridge, device: Uuid, link: Option<&StageLink>) -> anyhow::Result<()> {
     if let Some(link) = link {
-        let state = app.dreame_run_lease.lock().unwrap();
+        let state = app.dreame_run_lease.lock().intact();
         anyhow::ensure!(
             state.as_ref().is_some_and(|lease| lease.device == device
                 && &lease.link == link
@@ -525,7 +526,7 @@ async fn await_shared_intent(
         if app
             .dreame_run_lease
             .lock()
-            .unwrap()
+            .intact()
             .as_ref()
             .is_some_and(|lease| {
                 lease.device == device
@@ -787,7 +788,7 @@ pub(super) async fn authorize_held_native(
     }
 }
 fn publish_lock(app: &Bridge, device: Uuid) {
-    let epoch = app.live.read().unwrap().epoch;
+    let epoch = app.live.read().intact().epoch;
     app.update(epoch, |live| {
         if live.selected_device() == Some(device) {
             live.snapshot["exclusionBusy"] = json!(controls_locked(&app.data_dir, device));
@@ -1119,9 +1120,9 @@ pub(super) fn coordinated_shortcut(
     expected: &living_kitchen::Saved,
     levels: &ShortcutOverrides,
 ) -> Result<living_kitchen::Saved, StatusCode> {
-    let _definitions = app.map_views.lock().unwrap();
+    let _definitions = app.map_views.lock().intact();
     living_kitchen::active(
-        &app.live.read().unwrap(),
+        &app.live.read().intact(),
         device,
         floor,
         Some(revision),
@@ -1249,7 +1250,7 @@ pub(super) async fn status(
     State(app): State<App>,
     Path((device, _floor)): Path<(Uuid, i64)>,
 ) -> Api<Value> {
-    if app.live.read().unwrap().selected_device() != Some(device) {
+    if app.live.read().intact().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
     match load(&app.data_dir, device) {
@@ -1264,7 +1265,7 @@ pub(super) async fn status(
                     let still_held = load(&app.data_dir, device).ok().flatten().is_some_and(|r| {
                         r.phase == "held" && r.updated == record.updated && r.plan == record.plan
                     });
-                    if !still_held || app.live.read().unwrap().epoch != epoch {
+                    if !still_held || app.live.read().intact().epoch != epoch {
                         "unknown"
                     } else {
                         match observation {
@@ -1482,7 +1483,7 @@ pub(super) async fn start(
         return Err(StatusCode::CONFLICT);
     }
     let (robot, epoch) = robot_context(&app)?;
-    if app.live.read().unwrap().selected_device() != Some(device) {
+    if app.live.read().intact().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
     let existing = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
@@ -1563,7 +1564,7 @@ pub(super) async fn start(
     if input.action == Operation::Apply && record.added.is_none() {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    if app.live.read().unwrap().epoch != epoch || stopped(&stop).is_err() {
+    if app.live.read().intact().epoch != epoch || stopped(&stop).is_err() {
         return Err(StatusCode::CONFLICT);
     }
     record.phase = if input.action == Operation::Remove {
@@ -1587,7 +1588,7 @@ pub(super) async fn start(
         completed: Vec::new(),
     });
     {
-        let _definitions = app.map_views.lock().unwrap();
+        let _definitions = app.map_views.lock().intact();
         // Sync/edit may change the definition during the network preflight.
         // Compare the original, not the temporary settings, under the same
         // lock used for definition mutations. Removal restores the held map.
@@ -1661,7 +1662,7 @@ pub(crate) fn recover_if_needed(app: &App, device: Uuid, epoch: u64, robot: &Arc
         return;
     }
     if record.local_shortcut.is_some()
-        && release::Activity::of(&app.live.read().unwrap().snapshot) != release::Activity::Quiet
+        && release::Activity::of(&app.live.read().intact().snapshot) != release::Activity::Quiet
     {
         return;
     }
@@ -1672,7 +1673,7 @@ pub(crate) fn recover_if_needed(app: &App, device: Uuid, epoch: u64, robot: &Arc
     let robot = robot.clone();
     tokio::spawn(async move {
         let _gate = gate;
-        if app.live.read().unwrap().epoch != epoch {
+        if app.live.read().intact().epoch != epoch {
             return;
         }
         let stop = app.stop.subscribe();

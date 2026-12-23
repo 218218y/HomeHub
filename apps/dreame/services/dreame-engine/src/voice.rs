@@ -1,5 +1,6 @@
 //! Voice prompts, not the voice assistant. Vendor wire mapping: Tasshack
 //! dreame-vacuum/dreame/{types,device}.py: VOICE_PACKET_ID / VOICE_CHANGE_STATUS / VOICE_CHANGE.
+use crate::fault::Intact;
 use crate::{Api, App, commands, robot_context, timestamp};
 
 mod attempts;
@@ -59,6 +60,10 @@ struct CatalogPack {
     md5: String,
     size: usize,
 }
+#[expect(
+    clippy::expect_used,
+    reason = "the catalogs are part of the program and tests read each of them"
+)]
 fn catalog(profile: VoiceProfile) -> Vec<CatalogPack> {
     serde_json::from_str(profile.catalog_json).expect("checked bundled catalog")
 }
@@ -200,7 +205,7 @@ fn scoped(
     device: Uuid,
 ) -> Result<(std::sync::Arc<dreame::Robot>, u64, VoiceProfile), StatusCode> {
     let (robot, epoch) = robot_context(app)?;
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.selected_device() != Some(device) || live.epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
@@ -215,7 +220,7 @@ fn hold(app: &App, device: Uuid, current: &Value) -> Result<Hold, StatusCode> {
 pub async fn status(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
     let (robot, epoch, profile) = scoped(&app, device)?;
     let status = observe(&robot).await?;
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     let current = property(&status, PACK);
@@ -294,7 +299,7 @@ async fn dispatch(
     ) {
         return Err(StatusCode::CONFLICT);
     }
-    if stop.has_changed().unwrap_or(true) || app.live.read().unwrap().epoch != epoch {
+    if stop.has_changed().unwrap_or(true) || app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     let payload = json!({"id":id,"url":url,"md5":md5,"size":size}).to_string();

@@ -1,4 +1,8 @@
-use crate::{account, commands, drive::MotionRecord, lock_data_store};
+use crate::{
+    account, commands,
+    drive::{MotionRecord, nonce},
+    lock_data_store,
+};
 use dreame_model::commands::{RemoteMove, remote_move};
 use serde_json::json;
 use std::path::PathBuf;
@@ -118,7 +122,7 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
         let motion = MotionRecord::begin(&data, selected)
             .map_err(|_| anyhow::anyhow!("motion is blocked by the persistent stop interlock"))?;
 
-        let nonce = u16::from_le_bytes(Uuid::new_v4().as_bytes()[..2].try_into().unwrap());
+        let nonce = nonce(Uuid::new_v4());
         let started = Instant::now();
         let turn = remote_move(RemoteMove::LEFT, false, nonce);
         let moved = tokio::time::timeout(Duration::from_millis(1500), commands::send_once(&robot, &turn))

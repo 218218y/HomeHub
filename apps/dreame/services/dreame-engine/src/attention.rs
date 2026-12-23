@@ -1,4 +1,5 @@
 //! Durable attention notices belong to a robot, not to a page or a command.
+use crate::fault::Intact;
 use crate::{Api, App, telemetry::ROBOT_MAX_AGE, timestamp, views};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -223,19 +224,15 @@ impl Attention {
     }
 
     fn acknowledge(&mut self, root: &path::Path, device: Uuid, id: Uuid) -> io::Result<()> {
-        if let Some(notice) = self
+        if let Some(index) = self
             .notices
-            .iter_mut()
-            .find(|notice| notice.id == id && !notice.acknowledged)
+            .iter()
+            .position(|notice| notice.id == id && !notice.acknowledged)
         {
-            notice.acknowledged = true;
+            self.notices[index].acknowledged = true;
             self.dirty = true;
             if let Err(error) = self.persist(root, device) {
-                self.notices
-                    .iter_mut()
-                    .find(|notice| notice.id == id)
-                    .unwrap()
-                    .acknowledged = false;
+                self.notices[index].acknowledged = false;
                 return Err(error);
             }
         }
@@ -248,7 +245,7 @@ pub(super) async fn acknowledge(
     Path((device, id)): Path<(Uuid, Uuid)>,
 ) -> Api<Value> {
     let epoch = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.selected_device() != Some(device) {
             return Err(StatusCode::CONFLICT);
         }

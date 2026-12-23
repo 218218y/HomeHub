@@ -2,14 +2,15 @@
 //! commits and cleans up a coordinated stage.
 
 use super::*;
+use crate::fault::Intact;
 
 pub(crate) async fn arm_coordinated(
     State(app): State<App>,
     Path(device): Path<Uuid>,
 ) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let _binding = app.coordination_binding.lock().unwrap();
-    if app.live.read().unwrap().selected_device() != Some(device)
+    let _binding = app.coordination_binding.lock().intact();
+    if app.live.read().intact().selected_device() != Some(device)
         || blocked(&app.data_dir, device)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
         || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
@@ -28,7 +29,7 @@ pub(crate) async fn arm_coordinated(
         // manual registration and lease grants check the durable binding under a
         // read guard, so arming must exclude them until the lock file exists.
         #[allow(clippy::readonly_write_lock)]
-        let live = app.live.write().unwrap();
+        let live = app.live.write().intact();
         durable_json(&receipts, "coordinated.lock", &json!({"device": device}))
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         live.epoch
@@ -44,8 +45,8 @@ pub(crate) async fn disarm_coordinated(
     Path(device): Path<Uuid>,
 ) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let _binding = app.coordination_binding.lock().unwrap();
-    if app.live.read().unwrap().selected_device() != Some(device) || blocked(&app.data_dir, device)
+    let _binding = app.coordination_binding.lock().intact();
+    if app.live.read().intact().selected_device() != Some(device) || blocked(&app.data_dir, device)
     {
         return Err(StatusCode::CONFLICT);
     }
@@ -58,13 +59,13 @@ pub(crate) async fn disarm_coordinated(
         // Serialize disarming with manual registration and lease grants. Both
         // acquire a live read guard before checking the durable binding.
         #[allow(clippy::readonly_write_lock)]
-        let live = app.live.write().unwrap();
+        let live = app.live.write().intact();
         match fs::remove_file(arm_file(&app.data_dir)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
         }
-        *app.dreame_run_lease.lock().unwrap() = None;
+        *app.dreame_run_lease.lock().intact() = None;
         app.manual_control.cancel_pending(device);
         live.epoch
     };
@@ -123,10 +124,10 @@ pub(crate) async fn set_execution_authority(
     if !idle || stopped(&stop).is_err() {
         return Err(StatusCode::CONFLICT);
     }
-    let _binding = app.coordination_binding.lock().unwrap();
+    let _binding = app.coordination_binding.lock().intact();
     {
         #[allow(clippy::readonly_write_lock)]
-        let live = app.live.write().unwrap();
+        let live = app.live.write().intact();
         if live.epoch != epoch
             || live.selected_device() != Some(device)
             || !(coordination_bound(&app.data_dir, device)
@@ -144,7 +145,7 @@ pub(crate) async fn set_execution_authority(
         };
         durable_json(&receipts, "coordinated.lock", &marker)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        *app.dreame_run_lease.lock().unwrap() = None;
+        *app.dreame_run_lease.lock().intact() = None;
         app.manual_control.cancel_pending(device);
     }
     app.update(epoch, |live| {
@@ -182,11 +183,11 @@ pub(crate) async fn grant_coordinated(
     Path(device): Path<Uuid>,
     Json(grant): Json<Option<Grant>>,
 ) -> Api<Value> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if !coordination_bound(&app.data_dir, device) || live.selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
-    let mut current = app.dreame_run_lease.lock().unwrap();
+    let mut current = app.dreame_run_lease.lock().intact();
     let Some(grant) = grant else {
         *current = None;
         return Ok(Json(json!({"granted": false})));
@@ -285,7 +286,7 @@ pub(crate) async fn read_coordinated(
     State(app): State<App>,
     Path((device, floor)): Path<(Uuid, i64)>,
 ) -> Api<Value> {
-    if app.live.read().unwrap().selected_device() != Some(device) {
+    if app.live.read().intact().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
     coordinated_receipt(&app, device, floor)
@@ -331,7 +332,7 @@ pub(crate) async fn reconcile_closed_run(
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let (robot, epoch) = robot_context(&app)?;
     if !coordination_bound(&app.data_dir, device)
-        || app.live.read().unwrap().selected_device() != Some(device)
+        || app.live.read().intact().selected_device() != Some(device)
         || crate::history_api::device_proof(&robot, closed.run) != closed.device_proof
     {
         return Err(StatusCode::CONFLICT);
@@ -373,7 +374,7 @@ pub(crate) async fn reconcile_closed_run(
     ) {
         return Ok(Json(json!({"state": "idleUnconfirmed"})));
     }
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.epoch != epoch || live.selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
@@ -509,7 +510,7 @@ pub(crate) async fn start_coordinated(
         .as_ref()
         .is_some_and(|record| replaceable_checkpoint(record, floor, &input.link));
     if !coordination_bound(&app.data_dir, device)
-        || app.live.read().unwrap().selected_device() != Some(device)
+        || app.live.read().intact().selected_device() != Some(device)
     {
         return Err(refuse(StatusCode::CONFLICT, "bindingUnavailable"));
     }
@@ -608,7 +609,7 @@ pub(crate) async fn start_coordinated(
                 return;
             }
         };
-        if app.live.read().unwrap().epoch != epoch
+        if app.live.read().intact().epoch != epoch
             || check_lease(&app, device, Some(&input.link)).is_err()
         {
             record_refusal(&app, device, &link, None, "leaseExpired");
@@ -645,7 +646,7 @@ pub(crate) async fn commit_coordinated(
         .map_err(|_| StatusCode::CONFLICT)?;
     let (robot, epoch) = robot_context(&app)?;
     if !coordination_bound(&app.data_dir, device)
-        || app.live.read().unwrap().selected_device() != Some(device)
+        || app.live.read().intact().selected_device() != Some(device)
         || check_lease(&app, device, Some(&input.link)).is_err()
     {
         return Err(StatusCode::CONFLICT);
@@ -694,7 +695,7 @@ pub(crate) async fn commit_coordinated(
     let stop = app.stop.subscribe();
     tokio::spawn(async move {
         let _gate = gate;
-        if app.live.read().unwrap().epoch != epoch {
+        if app.live.read().intact().epoch != epoch {
             return;
         }
         if record.map_only {
@@ -729,14 +730,14 @@ pub(crate) async fn classify_coordinated(
     let (robot, epoch) = robot_context(&app)?;
     if snapshot.schema != 1
         || snapshot.floor != floor.to_string()
-        || app.live.read().unwrap().selected_device() != Some(device)
+        || app.live.read().intact().selected_device() != Some(device)
     {
         return Err(StatusCode::CONFLICT);
     }
     let map = current(&robot, floor)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     let position =
@@ -774,7 +775,7 @@ pub(crate) async fn cleanup_coordinated(
         || snapshot.schema != 1
         || snapshot.floor != floor.to_string()
         || !coordination_bound(&app.data_dir, device)
-        || app.live.read().unwrap().selected_device() != Some(device)
+        || app.live.read().intact().selected_device() != Some(device)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
         || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
     {
@@ -788,7 +789,7 @@ pub(crate) async fn cleanup_coordinated(
         return Err(StatusCode::CONFLICT);
     }
     let released = || {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         let run = snapshot.link.run;
         match input.shortcut {
             Some(guard) => {
@@ -805,7 +806,7 @@ pub(crate) async fn cleanup_coordinated(
                     // apply before the restriction is removed.
                     && (guard.admitted.is_none() || guard.stopped.is_some()
                         || (Activity::of(&live.snapshot) == Activity::Quiet
-                            && app.release_watch.lock().unwrap().allows(
+                            && app.release_watch.lock().intact().allows(
                                 run,
                                 guard,
                                 Instant::now(),
@@ -827,7 +828,7 @@ pub(crate) async fn cleanup_coordinated(
             Instant::now() < deadline
                 && timestamp() < input.expires
                 && released()
-                && app.live.read().unwrap().epoch == epoch,
+                && app.live.read().intact().epoch == epoch,
             "Dreame cleanup authority expired"
         );
         stopped(&stop)
@@ -926,7 +927,7 @@ pub(crate) async fn cleanup_coordinated(
             return Ok(Json(json!({"state": "settingsPending"})));
         }
     }
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     let next_signature = signature(&verified_map).map_err(|_| StatusCode::BAD_GATEWAY)?;

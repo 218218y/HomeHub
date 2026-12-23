@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{Api, App, robot_context};
 use axum::{Json, extract::State, http::StatusCode};
 use dreame::Robot;
@@ -23,13 +24,13 @@ pub(super) async fn get_schedules(State(app): State<App>) -> Api<Value> {
             result.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
         }
     };
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     let device = app
         .live
         .read()
-        .unwrap()
+        .intact()
         .selected_device()
         .ok_or(StatusCode::NOT_FOUND)?;
     let blocked = app

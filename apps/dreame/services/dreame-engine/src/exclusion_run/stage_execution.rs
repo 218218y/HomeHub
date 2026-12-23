@@ -1,6 +1,7 @@
 //! Running one cleaning stage: settings, history evidence, station service and restoration.
 
 use super::*;
+use crate::fault::Intact;
 
 pub(super) fn stopped(stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
     anyhow::ensure!(!stop.has_changed().unwrap_or(true), "shortcut cancelled");
@@ -469,7 +470,7 @@ pub(super) async fn empty_after_sweep(
 }
 
 pub(super) async fn confirm_idle(app: &Bridge, robot: &Robot) -> anyhow::Result<()> {
-    let epoch = app.live.read().unwrap().epoch;
+    let epoch = app.live.read().intact().epoch;
     let observed = std::time::Instant::now();
     let status =
         tokio::time::timeout(Duration::from_secs(8), commands::idle_observation(robot)).await??;

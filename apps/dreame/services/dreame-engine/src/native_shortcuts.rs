@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{Api, App, Live, maps, robot_context};
 use axum::{
     Json,
@@ -303,13 +304,13 @@ async fn read_timeout<T>(
 
 pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Catalogue> {
     let (robot, epoch) = robot_context(&app)?;
-    check_device(&app.live.read().unwrap(), device, epoch)?;
+    check_device(&app.live.read().intact(), device, epoch)?;
     let _read = app
         .shortcut_reads
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let raw = read_timeout(catalog(&robot)).await?;
-    check_device(&app.live.read().unwrap(), device, epoch)?;
+    check_device(&app.live.read().intact(), device, epoch)?;
     match raw {
         None => Ok(Json(Catalogue {
             status: "unsupported",
@@ -343,7 +344,7 @@ pub(super) async fn detail(
     Path((device, id)): Path<(Uuid, u32)>,
 ) -> Api<Detail> {
     let (robot, epoch) = robot_context(&app)?;
-    check_device(&app.live.read().unwrap(), device, epoch)?;
+    check_device(&app.live.read().intact(), device, epoch)?;
     let _read = app
         .shortcut_reads
         .try_acquire()
@@ -366,7 +367,7 @@ pub(super) async fn detail(
     })
     .await
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
-    check_device(&app.live.read().unwrap(), device, epoch)?;
+    check_device(&app.live.read().intact(), device, epoch)?;
     Ok(Json(detail_view(
         known_model(&robot),
         entry,
@@ -415,7 +416,7 @@ pub(super) async fn resolve_stopped_starts(
         "native shortcut still active"
     );
     anyhow::ensure!(
-        check_device(&app.live.read().unwrap(), device, epoch).is_ok(),
+        check_device(&app.live.read().intact(), device, epoch).is_ok(),
         "device changed"
     );
     for (id, mut entry) in blocked {
@@ -435,7 +436,7 @@ pub(super) async fn resolve_coordinated_stop(
     let (robot, current_epoch) =
         robot_context(app).map_err(|_| anyhow::anyhow!("robot unavailable"))?;
     anyhow::ensure!(
-        current_epoch == epoch && check_device(&app.live.read().unwrap(), device, epoch).is_ok(),
+        current_epoch == epoch && check_device(&app.live.read().intact(), device, epoch).is_ok(),
         "device changed"
     );
     if !known_model(&robot)

@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{
     Api, App, Bridge,
     command_api::IssueError,
@@ -17,6 +18,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::{Duration, Instant};
 use uuid::Uuid;
+
+/// A starting counter for remote moves.
+pub(super) fn nonce(id: Uuid) -> u16 {
+    let [low, high, ..] = *id.as_bytes();
+    u16::from_le_bytes([low, high])
+}
 
 const HEARTBEAT: Duration = Duration::from_millis(750);
 const MAX_HOLD: Duration = Duration::from_secs(30);
@@ -41,7 +48,7 @@ pub(super) async fn send_leave_dock_steps(
     prompt: bool,
     interrupt: impl std::future::Future<Output = ()>,
 ) -> LeaveDockSteps {
-    let nonce = u16::from_le_bytes(Uuid::new_v4().as_bytes()[..2].try_into().unwrap());
+    let nonce = nonce(Uuid::new_v4());
     let started = Instant::now();
     let first = tokio::time::timeout(
         Duration::from_millis(1500),
@@ -151,7 +158,7 @@ struct Lease {
 
 impl Lease {
     fn hold(&self, sequence: u64, direction: Direction, now: Instant) -> bool {
-        let mut intent = self.intent.lock().unwrap();
+        let mut intent = self.intent.lock().intact();
         if *self.cancel.borrow()
             || sequence == 0
             || now.saturating_duration_since(intent.map_or(self.started, |old| old.updated))
@@ -308,7 +315,9 @@ impl MotionRecord {
     }
 
     fn begin_at(path: PathBuf) -> io::Result<Self> {
-        fs::create_dir_all(path.parent().unwrap())?;
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
         OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -356,18 +365,18 @@ impl NavigationRecord {
 impl Drive {
     // Map tracking is observational and scoped to the same robot/session.
     pub(super) fn navigation_accepted(&self, arrival: NavigationArrival) {
-        *self.arrival.lock().unwrap() = Some(arrival);
+        *self.arrival.lock().intact() = Some(arrival);
     }
 
     pub(super) fn forget_navigation(&self) {
-        *self.arrival.lock().unwrap() = None;
+        *self.arrival.lock().intact() = None;
     }
 
     pub(super) fn tracking_pose(&self, device: Uuid, epoch: u64) -> bool {
         if self
             .arrival
             .lock()
-            .unwrap()
+            .intact()
             .as_ref()
             .is_some_and(|arrival| {
                 arrival.device == device
@@ -381,7 +390,7 @@ impl Drive {
         if self
             .active
             .lock()
-            .unwrap()
+            .intact()
             .as_ref()
             .is_some_and(|lease| lease.device == device && lease.epoch == epoch)
         {
@@ -389,7 +398,7 @@ impl Drive {
         }
         self.last_confirmed_stop
             .lock()
-            .unwrap()
+            .intact()
             .as_ref()
             .is_some_and(|stop| {
                 stop.device == device
@@ -489,7 +498,7 @@ fn supports_go_to(
 pub(super) async fn status(State(app): State<App>) -> Api<Value> {
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
     let (selected, available, go_to_available) = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         let selected = live.selected_device();
         let available = selected
             .zip(live.robot.as_ref())
@@ -516,7 +525,7 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
         .drive
         .active
         .lock()
-        .unwrap()
+        .intact()
         .as_ref()
         .is_some_and(|lease| Some(lease.device) == selected);
     let reverse_available = available
@@ -557,7 +566,7 @@ pub(super) async fn command(
             sequence,
             direction,
         } => {
-            let active = app.drive.active.lock().unwrap();
+            let active = app.drive.active.lock().intact();
             let current = active
                 .as_ref()
                 .filter(|current| current.id == lease)
@@ -600,11 +609,11 @@ async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<V
             && Instant::now() < arrival.expires
     };
     let position = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.epoch != epoch || live.selected_device() != Some(device) {
             return Err(StatusCode::CONFLICT);
         }
-        let mut arrival = app.drive.arrival.lock().unwrap();
+        let mut arrival = app.drive.arrival.lock().intact();
         let Some(current) = arrival.as_mut().filter(|arrival| matches_run(arrival)) else {
             return Err(StatusCode::CONFLICT);
         };
@@ -633,8 +642,8 @@ async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<V
     if !matches!(fresh, Ok(Ok(Some(status))) if commands::phase(&status) == "idle") {
         return pending();
     }
-    let live = app.live.read().unwrap();
-    let mut arrival = app.drive.arrival.lock().unwrap();
+    let live = app.live.read().intact();
+    let mut arrival = app.drive.arrival.lock().intact();
     let Some(current) = arrival.as_mut().filter(|arrival| matches_run(arrival)) else {
         return Err(StatusCode::CONFLICT);
     };
@@ -669,7 +678,7 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
     // a stale motion record could keep both readiness and recovery blocked.
     let mut stop = app.stop.subscribe();
     let (robot, epoch) = crate::robot_context(app)?;
-    if app.live.read().unwrap().selected_device() != Some(device) {
+    if app.live.read().intact().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
     let mut records = Vec::new();
@@ -694,7 +703,7 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
             reply.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
         }
     };
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if !ready
         || live.epoch != epoch
         || live.selected_device() != Some(device)
@@ -727,7 +736,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
     let (robot, epoch) = crate::robot_context(&app)?;
     let attached = &robot.cloud_link().device;
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
-    if app.live.read().unwrap().selected_device() != Some(device)
+    if app.live.read().intact().selected_device() != Some(device)
         || !supports_drive(
             device,
             &attached.model,
@@ -747,7 +756,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         .drive
         .last_confirmed_stop
         .lock()
-        .unwrap()
+        .intact()
         .as_ref()
         .is_some_and(|stop| stop.permits_resume(device, epoch, Instant::now()));
     let mut explicit_stop = app.stop.subscribe();
@@ -785,7 +794,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         outcome: watch::channel(None).0,
     });
     {
-        let mut active = app.drive.active.lock().unwrap();
+        let mut active = app.drive.active.lock().intact();
         // Selection can change during the network qualification. Pair this
         // check with revoke() under the same active-lease mutex so a hidden
         // view cannot arm a new manual-drive lease after leaving it.
@@ -810,7 +819,7 @@ async fn leave_dock(app: App, device: Uuid) -> Result<Json<Value>, IssueError> {
     let (robot, epoch) = crate::robot_context(&app)?;
     let attached = &robot.cloud_link().device;
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
-    if app.live.read().unwrap().selected_device() != Some(device)
+    if app.live.read().intact().selected_device() != Some(device)
         || !supports_drive(
             device,
             &attached.model,
@@ -915,7 +924,7 @@ async fn leave_dock_gated(
     // As for arming: a view that is no longer shown cannot start a movement, and the selection must
     // be the one that was qualified.
     {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.epoch != epoch
             || live.selected_device() != Some(device)
             || live.snapshot["connection"] != "online"
@@ -948,7 +957,7 @@ async fn leave_dock_gated(
         if let Some(permit) = permit {
             permit.mark_settled();
         }
-        *app.drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop {
+        *app.drive.last_confirmed_stop.lock().intact() = Some(ConfirmedStop {
             device,
             epoch,
             at: Instant::now(),
@@ -996,7 +1005,7 @@ async fn run(
     let mut cancel = lease.cancel.subscribe();
     let started = lease.started;
     let mut next = started;
-    let mut nonce = u16::from_le_bytes(lease.id.as_bytes()[..2].try_into().unwrap());
+    let mut nonce = nonce(lease.id);
     let mut last_direction = None;
     let mut record = None;
     let mut storage_uncertain = false;

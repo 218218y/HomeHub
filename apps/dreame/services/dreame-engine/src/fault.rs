@@ -1,7 +1,7 @@
 //! What happens when the engine's own state is damaged.
 //!
 //! A panic while a lock is held leaves a value that may be half changed. Every later
-//! `lock().unwrap()` then refuses, so no permission, receipt or run state is used in
+//! `lock().intact()` then refuses, so no permission, receipt or run state is used in
 //! part. That alone would leave an engine that looks healthy and refuses commands for
 //! good, so a damaged lock, or a device worker that died, stops the whole engine in an
 //! orderly way and the supervisor starts a clean one from the durable records.
@@ -10,12 +10,28 @@
 //! lock: the path that stops a moving robot (`drive.rs`) and the session vault (`vault.rs`).
 
 use crate::{App, Bridge};
-use std::sync::{atomic::Ordering, mpsc};
+use std::sync::{LockResult, atomic::Ordering, mpsc};
 use std::time::Duration;
 
 /// Longer than two drains of a held drive, shorter than the supervisor's own 18 seconds.
 const STOP_LIMIT: Duration = Duration::from_secs(15);
 const INTERVAL: Duration = Duration::from_millis(500);
+
+/// The one way to take a standard lock whose damage must not be passed over.
+pub(super) trait Intact<T> {
+    fn intact(self) -> T;
+}
+
+impl<T> Intact<T> for LockResult<T> {
+    #[track_caller]
+    fn intact(self) -> T {
+        #[expect(
+            clippy::expect_used,
+            reason = "a damaged lock refuses every use until the engine restarts"
+        )]
+        self.expect("an earlier panic damaged this state")
+    }
+}
 
 /// Marks the engine as damaged when the device worker that owns it panics. A worker that
 /// ends by itself or is cancelled is part of the ordinary account lifecycle.

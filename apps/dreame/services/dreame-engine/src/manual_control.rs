@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{Api, App, commands::Outcome, journal, timestamp};
 use axum::{
     Json,
@@ -210,21 +211,19 @@ impl ManualControl {
     // A request waiting for admission must not keep a different robot busy.
     // Already-issued permits remain fenced by the selected-device epoch.
     pub(super) fn cancel_pending(&self, device: Uuid) {
-        let mut commands = self.0.lock().unwrap();
+        let mut commands = self.0.lock().intact();
         let mut index = 0;
         while index < commands.ordinary.len() {
             if commands.ordinary[index].device == device {
-                commands.ordinary.remove(index).unwrap().cancel();
+                if let Some(item) = commands.ordinary.remove(index) {
+                    item.cancel();
+                }
             } else {
                 index += 1;
             }
         }
-        if commands
-            .stop
-            .as_ref()
-            .is_some_and(|item| item.device == device)
-        {
-            commands.stop.take().unwrap().cancel();
+        if let Some(item) = commands.stop.take_if(|item| item.device == device) {
+            item.cancel();
         }
     }
 
@@ -265,14 +264,14 @@ impl ManualControl {
         let (reply, response) = oneshot::channel();
         {
             // Register against the exact selection; reset uses the same lock order.
-            let live = app.live.read().unwrap();
+            let live = app.live.read().intact();
             if live.epoch != epoch
                 || live.selected_device() != Some(device)
                 || !crate::exclusion_run::coordination_bound(&app.data_dir, device)
             {
                 return Err(StatusCode::CONFLICT);
             }
-            self.0.lock().unwrap().submit(Pending {
+            self.0.lock().intact().submit(Pending {
                 device,
                 request,
                 action,
@@ -283,7 +282,7 @@ impl ManualControl {
         }
         self.1.notify_waiters();
         let result = tokio::time::timeout(duration, response).await;
-        let mut commands = self.0.lock().unwrap();
+        let mut commands = self.0.lock().intact();
         if action == Some("stop") {
             if commands
                 .stop
@@ -319,7 +318,7 @@ impl ManualControl {
         if shortcut_proof.is_some()
             || permit.settled.load(Ordering::Relaxed) && permit.deadline > Instant::now()
         {
-            let mut pending = self.0.lock().unwrap();
+            let mut pending = self.0.lock().intact();
             pending
                 .completed
                 .retain(|item| item.deadline > Instant::now());
@@ -363,7 +362,7 @@ pub(super) async fn submit_run_control(
     issued_at: u64,
 ) -> Result<Outcome, StatusCode> {
     {
-        let mut pending = app.manual_control.0.lock().unwrap();
+        let mut pending = app.manual_control.0.lock().intact();
         let prior = app
             .journal
             .get(request)
@@ -442,7 +441,7 @@ pub(super) async fn wait_pending(State(app): State<App>, Path(device): Path<Uuid
 }
 
 pub(super) async fn completed(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
-    let commands = app.manual_control.0.lock().unwrap();
+    let commands = app.manual_control.0.lock().intact();
     Ok(Json(
         commands
             .completed
@@ -471,7 +470,7 @@ pub(super) async fn acknowledge(
     Path(device): Path<Uuid>,
     Json(ack): Json<Acknowledgment>,
 ) -> StatusCode {
-    let mut commands = app.manual_control.0.lock().unwrap();
+    let mut commands = app.manual_control.0.lock().intact();
     commands
         .completed
         .retain(|item| item.device != device || item.request != ack.request);
@@ -479,13 +478,13 @@ pub(super) async fn acknowledge(
 }
 
 pub(super) async fn pending(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.selected_device() != Some(device)
         || !crate::exclusion_run::coordination_bound(&app.data_dir, device)
     {
         return Err(StatusCode::CONFLICT);
     }
-    let mut commands = app.manual_control.0.lock().unwrap();
+    let mut commands = app.manual_control.0.lock().intact();
     if let Some((id, entry)) = commands
         .next_run_control(&app.journal, device, timestamp())
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -536,13 +535,13 @@ pub(super) async fn decide(
     Path(device): Path<Uuid>,
     Json(decision): Json<Decision>,
 ) -> Api<Value> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.selected_device() != Some(device)
         || !crate::exclusion_run::coordination_bound(&app.data_dir, device)
     {
         return Err(StatusCode::CONFLICT);
     }
-    let mut commands = app.manual_control.0.lock().unwrap();
+    let mut commands = app.manual_control.0.lock().intact();
     if let Some(mut entry) = app
         .journal
         .get(decision.request)

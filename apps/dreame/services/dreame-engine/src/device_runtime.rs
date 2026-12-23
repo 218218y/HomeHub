@@ -1,3 +1,4 @@
+use crate::fault::Intact;
 use crate::{
     App, Bridge, Live, account::device, commands, device_settings, maps, recovery, telemetry,
     timestamp,
@@ -122,7 +123,7 @@ pub(super) async fn run_worker(
     let mut events = robot.events().ok();
     loop {
         let (current_job, current_scope, moving_cleaner, returning, working, charging, paused) = {
-            let live = app.live.read().unwrap();
+            let live = app.live.read().intact();
             if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
                 break;
             }
@@ -275,7 +276,7 @@ pub(super) async fn run_worker(
             }
             _ = refresh_tick.tick() => {
                 let (mqtt, last_state) = {
-                    let live = app.live.read().unwrap();
+                    let live = app.live.read().intact();
                     (live.snapshot["freshness"]["mqtt"] == "online",
                      live.snapshot["freshness"]["robotAt"].as_u64())
                 };
@@ -395,7 +396,7 @@ pub(super) async fn run_worker(
                 let mut changed = HashMap::new();
                 let mut changed_dock_context = changed_floor;
                 {
-                    let live = app.live.read().unwrap();
+                    let live = app.live.read().intact();
                     for (floor, item) in floors.entries.into_iter().zip(&listing) {
                         if let Some(saved) = live.geometry.get(&floor.id).filter(|saved| {
                             saved["revision"] == item["revision"] && saved["name"] == item["name"] && saved["rotation"] == floor.map.rotation

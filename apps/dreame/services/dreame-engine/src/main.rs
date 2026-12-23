@@ -31,8 +31,8 @@ mod vault;
 mod views;
 mod voice;
 
+use crate::fault::Intact;
 use account::Account;
-use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -127,9 +127,13 @@ impl Live {
 
 impl Bridge {
     fn new(addr: String, web_dir: PathBuf, data_dir: PathBuf) -> App {
+        Arc::new(Self::unshared(addr, web_dir, data_dir))
+    }
+
+    fn unshared(addr: String, web_dir: PathBuf, data_dir: PathBuf) -> Self {
         let snapshot = empty("signedOut");
         let (publish, _) = watch::channel(Arc::new(snapshot.to_string()));
-        Arc::new(Self {
+        Self {
             addr,
             journal: Arc::new(journal::Journal::new(&data_dir)),
             data_dir,
@@ -178,11 +182,11 @@ impl Bridge {
             shutdown: watch::channel(false).0,
             startup: OnceLock::new(),
             worker_failed: AtomicBool::new(false),
-        })
+        }
     }
 
     fn device_gate(&self, id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
-        let mut gates = self.device_gates.lock().unwrap();
+        let mut gates = self.device_gates.lock().intact();
         gates.retain(|_, gate| gate.strong_count() != 0);
         if let Some(gate) = gates.get(&id).and_then(Weak::upgrade) {
             return gate;
@@ -193,12 +197,11 @@ impl Bridge {
     }
 
     fn device_runtime(&self, id: Uuid) -> App {
-        let mut runtime = Self::new(
+        let mut bridge = Self::unshared(
             self.addr.clone(),
             self.web_dir.clone(),
             self.data_dir.clone(),
         );
-        let bridge = Arc::get_mut(&mut runtime).expect("new device runtime is not shared");
         // One HTTP session and one persistent store, not separate credentials
         // or independent locks over the same disk files.
         bridge.view_active.store(false, Ordering::Release);
@@ -211,7 +214,7 @@ impl Bridge {
         bridge.map_views = self.map_views.clone();
         bridge.coordination_binding = self.coordination_binding.clone();
         bridge.shutdown = self.shutdown.clone();
-        runtime
+        Arc::new(bridge)
     }
 
     fn selected_runtime(&self) -> Option<App> {
@@ -229,13 +232,13 @@ impl Bridge {
             .unwrap_or(self)
             .live
             .read()
-            .unwrap()
+            .intact()
             .snapshot
             .clone()
     }
 
     fn update(&self, epoch: u64, change: impl FnOnce(&mut Live)) -> bool {
-        let mut live = self.live.write().unwrap();
+        let mut live = self.live.write().intact();
         if live.epoch != epoch {
             return false;
         }
@@ -257,8 +260,8 @@ impl Bridge {
 
     fn reset(&self, mut snapshot: Value) -> u64 {
         self.drive.revoke();
-        let mut live = self.live.write().unwrap();
-        *self.dreame_run_lease.lock().unwrap() = None;
+        let mut live = self.live.write().intact();
+        *self.dreame_run_lease.lock().intact() = None;
         if let Some(device) = live.selected_device() {
             self.manual_control.cancel_pending(device);
         }
@@ -438,10 +441,12 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
     let policy = format!(
         "default-src 'self'; base-uri 'none'; frame-ancestors {ancestor}; form-action 'self'; object-src 'none'; style-src 'self'"
     );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_str(&policy).expect("validated local frame policy"),
-    );
+    #[expect(
+        clippy::expect_used,
+        reason = "the only variable part is a port number"
+    )]
+    let policy = HeaderValue::from_str(&policy).expect("validated local frame policy");
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     headers
         .entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
@@ -459,9 +464,9 @@ async fn session(State(app): State<App>, uri: axum::http::Uri) -> Response {
     let mut snapshot = if let Some(device) = shortcut_device {
         app.runtimes
             .read()
-            .unwrap()
+            .intact()
             .get(&device)
-            .map(|entry| entry.bridge.live.read().unwrap().snapshot.clone())
+            .map(|entry| entry.bridge.live.read().intact().snapshot.clone())
             .unwrap_or_else(|| empty("selectDevice"))
     } else {
         app.visible_snapshot()
@@ -482,9 +487,9 @@ async fn session(State(app): State<App>, uri: axum::http::Uri) -> Response {
         "dreame_local={}; HttpOnly; SameSite=Strict; Path=/api/v1",
         app.cookie
     );
-    response
-        .headers_mut()
-        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
+    #[expect(clippy::expect_used, reason = "the only variable part is a UUID")]
+    let cookie = HeaderValue::from_str(&cookie).expect("a UUID is valid in a header");
+    response.headers_mut().insert(header::SET_COOKIE, cookie);
     response
 }
 
@@ -579,7 +584,7 @@ fn dnd_presentation(snapshot: &Value) -> Value {
 }
 
 async fn diagnostics(State(app): State<App>) -> Json<Value> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     let status = &live.snapshot;
     Json(json!({
         "engineVersion": env!("CARGO_PKG_VERSION"), "connection": status["connection"],
@@ -628,7 +633,7 @@ async fn camera_diagnostics(State(app): State<App>) -> Api<Value> {
                 .cached_properties(&link.device.did, &vendor_properties)
         ),
     );
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     let response_state = match &reply {
@@ -678,7 +683,7 @@ async fn hardware_probe(State(app): State<App>) -> Api<Value> {
             read.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
         }
     };
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     let device = &robot.cloud_link().device;
@@ -745,7 +750,7 @@ fn camera_diagnostic_summary(reply: &Value, cached_vendor: Option<&Value>) -> Va
 }
 
 fn robot_context(app: &Bridge) -> Result<(Arc<Robot>, u64), StatusCode> {
-    let live = app.live.read().unwrap();
+    let live = app.live.read().intact();
     if live.snapshot["connection"] != "online" {
         return Err(StatusCode::SERVICE_UNAVAILABLE);
     }
@@ -761,7 +766,7 @@ async fn get_obstacle_photos(State(app): State<App>) -> Api<Value> {
         .obstacles()
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let mut live = app.live.write().unwrap();
+    let mut live = app.live.write().intact();
     if live.epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
@@ -792,7 +797,7 @@ async fn get_obstacle_photo(
 ) -> Result<Response, StatusCode> {
     let (robot, epoch) = robot_context(&app)?;
     let photo = {
-        let live = app.live.read().unwrap();
+        let live = app.live.read().intact();
         if live.epoch != epoch {
             return Err(StatusCode::CONFLICT);
         }
@@ -805,7 +810,7 @@ async fn get_obstacle_photo(
         .obstacle_photo(&photo)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if app.live.read().unwrap().epoch != epoch {
+    if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
     if !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -880,11 +885,14 @@ async fn web(State(app): State<App>, req: Request) -> Response {
         )
     };
     match tokio::task::spawn_blocking(move || std::fs::read(file)).await {
-        Ok(Ok(bytes)) => Response::builder()
-            .header(header::CONTENT_TYPE, media)
-            .header(header::CACHE_CONTROL, cache)
-            .body(Body::from(bytes))
-            .unwrap(),
+        Ok(Ok(bytes)) => (
+            [
+                (header::CONTENT_TYPE, media),
+                (header::CACHE_CONTROL, cache),
+            ],
+            bytes,
+        )
+            .into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -1162,7 +1170,10 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "38731".into())
         .parse::<u16>()?;
     anyhow::ensure!(port != 0, "DREAME_PORT must be nonzero");
-    let exe_dir = std::env::current_exe()?.parent().unwrap().to_path_buf();
+    let exe_dir = std::env::current_exe()?
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("the program has no folder"))?
+        .to_path_buf();
     let web_dir = std::env::var_os("DREAME_WEB_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
