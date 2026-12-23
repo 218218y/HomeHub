@@ -10,7 +10,7 @@ import { gatewayAccess } from '../platform/gateway-access.mts';
 import { gatewayWebUi } from '../platform/gateway-web-ui.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { signWebUi, webUiAssets } from '../platform/web-ui-release.mts';
-import { publishGatewayWebUi } from '../scripts/publish-web-ui.mjs';
+import { publishGatewayWebUi } from '../scripts/publish-web-ui.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 

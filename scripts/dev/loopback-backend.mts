@@ -1,15 +1,23 @@
 import { randomBytes } from 'node:crypto';
 import { get } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ProxyOptions } from 'vite';
+import type { DevComponent } from './config.mts';
 
-export function loopbackBackend(component, { routes, cookieName, ready }) {
+export type BackendRoute = { path: string; prefix?: boolean; ws?: boolean };
+type Backend = { routes: readonly BackendRoute[]; cookieName: string; ready: () => boolean };
+type Answer = { ok: boolean; cookies: string[]; body: string };
+
+export function loopbackBackend(component: DevComponent, { routes, cookieName, ready }: Backend) {
   const key = randomBytes(32).toString('hex');
   const host = new URL(component.origin).host;
   const target = 'http://127.0.0.1:' + component.backendPort;
   const headers = { Host: host, 'X-HomeHub-Dev-Proxy': key };
-  const matches = (route, path) => (route.prefix ? path.startsWith(route.path) : path === route.path);
+  const matches = (route: BackendRoute, path: string) =>
+    route.prefix ? path.startsWith(route.path) : path === route.path;
 
-  function request(path) {
-    return new Promise((resolve, reject) => {
+  function request(path: string) {
+    return new Promise<Answer>((resolve, reject) => {
       const req = get(target + path, { headers, signal: AbortSignal.timeout(1500) }, async res => {
         try {
           let body = '';
@@ -26,14 +34,14 @@ export function loopbackBackend(component, { routes, cookieName, ready }) {
     });
   }
 
-  const proxy = Object.fromEntries(
+  const proxy: Record<string, ProxyOptions> = Object.fromEntries(
     routes.map(route => [
       '^' + route.path + (route.prefix ? '' : '$'),
       {
         target,
         ws: route.ws === true,
         proxyTimeout: 12000,
-        bypass(req, res) {
+        bypass(req: IncomingMessage, res: ServerResponse | undefined) {
           if (
             !res &&
             (req.headers.host !== host ||
@@ -51,7 +59,8 @@ export function loopbackBackend(component, { routes, cookieName, ready }) {
             .split(';')
             .map(value => value.trim())
             .filter(value => value.startsWith(cookieName + '='));
-          if (cookies.length === 1) req.headers.cookie = cookies[0];
+          const [cookie] = cookies;
+          if (cookies.length === 1 && cookie) req.headers.cookie = cookie;
           else delete req.headers.cookie;
           delete req.headers.authorization;
           delete req.headers.forwarded;
@@ -80,12 +89,13 @@ export function loopbackBackend(component, { routes, cookieName, ready }) {
     key,
     request,
     proxy,
-    accepts: path => routes.some(route => matches(route, path)),
+    accepts: (path: string) => routes.some(route => matches(route, path)),
     async bootstrap() {
       if (!ready()) return null;
       try {
         const { ok, cookies } = await request('/');
-        return ok && cookies.length === 1 && cookies[0].startsWith(cookieName + '=') ? cookies[0] : null;
+        const [cookie] = cookies;
+        return ok && cookies.length === 1 && cookie?.startsWith(cookieName + '=') ? cookie : null;
       } catch {
         return null;
       }

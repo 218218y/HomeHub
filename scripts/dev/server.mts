@@ -1,14 +1,20 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer, normalizePath } from 'vite';
+import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { viteCache } from './control.mjs';
-import { components, root } from './config.mjs';
+import { viteCache } from './control.mts';
+import { componentOf, components, root } from './config.mts';
+import type { DevComponent } from './config.mts';
 import { handleShortcut } from '../../hub/shortcut-http.mts';
-import { createFixtures } from './fixtures.mjs';
-import { eventTransport } from './events.mjs';
-import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mjs';
+import { createFixtures } from './fixtures.mts';
+import type { CameraFixture } from './fixtures.mts';
+import type { LightingSandbox } from './lighting.mts';
+import type { Resource } from './resources.mts';
+import { eventTransport } from './events.mts';
+import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mts';
 import { catalogShell } from '../../apps/camera/catalog-html.mjs';
 import { cameraPublicAssets } from '../../apps/camera/camera-public-assets.mjs';
 import { cameraLayoutId } from '../../apps/camera/public/camera-inventory.js';
@@ -28,7 +34,14 @@ const sharedAssets = [
   'floating-notice.css',
 ];
 const hubInstallAssets = ['homehub.webmanifest', 'homehub-192.png', 'homehub-512.png'];
-const types = {
+type StartOptions = {
+  sharedDirectory?: string;
+  cacheDirectory?: string;
+  sandbox?: Pick<LightingSandbox, 'accepts' | 'bootstrap' | 'proxy'>;
+  register?: (resource: Resource) => void;
+  reportStatus?: (id: string) => string;
+};
+const types: Record<string, string> = {
   webmanifest: 'application/manifest+json',
   png: 'image/png',
   css: 'text/css',
@@ -36,7 +49,7 @@ const types = {
   svg: 'image/svg+xml',
   html: 'text/html',
 };
-function send(res, status, body, type = 'application/json') {
+function send(res: ServerResponse, status: number, body: unknown, type = 'application/json') {
   res.writeHead(status, {
     'Content-Type': `${type}; charset=utf-8`,
     'Cache-Control': 'no-store',
@@ -45,22 +58,23 @@ function send(res, status, body, type = 'application/json') {
   });
   res.end(status === 204 ? undefined : type === 'application/json' ? JSON.stringify(body) : body);
 }
-function redirect(res, target) {
+function redirect(res: ServerResponse, target: string) {
   res.writeHead(302, { Location: target, 'Cache-Control': 'no-store' });
   res.end();
 }
-function validRequest(req, c) {
+function validRequest(req: IncomingMessage, c: DevComponent) {
+  const site = req.headers['sec-fetch-site'];
   return (
     req.headers.host === `127.0.0.1:${c.port}` &&
     (!req.headers.origin || req.headers.origin === c.origin) &&
     (req.method === 'GET' || req.method === 'HEAD' || req.headers.origin === c.origin) &&
-    (!['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']) ||
+    ((site !== 'cross-site' && site !== 'same-site') ||
       (req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate'))
   );
 }
-async function jsonBody(req) {
+async function jsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   if (req.method === 'GET' || req.method === 'HEAD') return {};
-  const chunks = [];
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
@@ -73,7 +87,7 @@ async function jsonBody(req) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('JSON object required');
   return value;
 }
-function staticFile(c, path, sharedDirectory) {
+function staticFile(c: DevComponent, path: string, sharedDirectory: string) {
   if (c.id !== 'hub' && c.id !== 'camera') return null;
   const name = path.startsWith('/assets/') ? path.slice(8) : path.slice(1);
   if (c.id === 'hub' && hubInstallAssets.includes(name)) return join(sharedDirectory, name);
@@ -85,14 +99,14 @@ function staticFile(c, path, sharedDirectory) {
   return null;
 }
 export async function startComponent(
-  c,
-  selected,
+  c: DevComponent,
+  selected: string[],
   map = components,
-  { sharedDirectory = ui, cacheDirectory, sandbox, register, reportStatus } = {},
+  { sharedDirectory = ui, cacheDirectory, sandbox, register, reportStatus }: StartOptions = {},
 ) {
   const fixture = sandbox ? null : createFixtures(c.id, selected, map, reportStatus);
-  const hub = map.hub;
-  const shortcutComponents = selected.filter(id => id !== 'hub').map(id => map[id]);
+  const hub = componentOf(map, 'hub');
+  const shortcutComponents = selected.filter(id => id !== 'hub').map(id => componentOf(map, id));
   const nonce = randomBytes(18).toString('base64');
   const csp = [
     "default-src 'none'",
@@ -113,14 +127,14 @@ export async function startComponent(
         ? ['frame-src ' + shortcutComponents.map(app => app.origin).join(' ')]
         : []),
   ].join('; ');
-  function useViteCss(html, page) {
-    return html.replace(/href="((?:\/|(?:\.\.\/)+)assets\/[^"]+\.css)"/g, (match, href) => {
+  function useViteCss(html: string, page: string) {
+    return html.replace(/href="((?:\/|(?:\.\.\/)+)assets\/[^"]+\.css)"/g, (match, href: string) => {
       const file = staticFile(c, new URL(href, c.origin + page).pathname, sharedDirectory);
       return file ? 'href="/@fs/' + normalizePath(file) + '"' : match;
     });
   }
-  let events;
-  const plugin = {
+  let events: ReturnType<typeof eventTransport> | undefined;
+  const plugin: Plugin = {
     name: 'homehub-source-preview',
     transformIndexHtml: {
       order: 'post',
@@ -141,7 +155,8 @@ export async function startComponent(
       },
     },
     configureServer(server) {
-      if (!sandbox) events = eventTransport(server.httpServer, c, fixture.eventSnapshot);
+      // The development server speaks plain HTTP/1.1.
+      if (fixture) events = eventTransport(server.httpServer as Server, c, fixture.eventSnapshot);
       server.watcher.add([sharedDirectory, ...(c.id === 'camera' ? [cameraPublic] : [])]);
       const standalone = new Set(
         sharedAssets.filter(file => !file.endsWith('.css')).map(file => join(sharedDirectory, file)),
@@ -155,7 +170,7 @@ export async function startComponent(
         for (const asset of ['index.html', 'manage.html', 'home-render.tsx', 'camera-browser-state.js'])
           standalone.add(join(c.source, asset));
       }
-      function reloadStatic(file) {
+      function reloadStatic(file: string) {
         if (standalone.has(join(file))) (server.hot ?? server.ws).send({ type: 'full-reload', path: '*' });
       }
       for (const event of ['add', 'change', 'unlink']) server.watcher.on(event, reloadStatic);
@@ -163,9 +178,10 @@ export async function startComponent(
         try {
           res.setHeader('Content-Security-Policy', csp);
           if (!validRequest(req, c)) return send(res, 403, { detail: 'devForbidden' });
-          const url = new URL(req.url, c.origin),
-            path = url.pathname;
+          const url = new URL(req.url ?? '/', c.origin);
+          const path = url.pathname;
           const ids = url.searchParams.getAll('homeShortcut');
+          const [chosen = ''] = ids;
           if (
             c.id !== 'hub' &&
             path === c.page &&
@@ -173,7 +189,7 @@ export async function startComponent(
             req.headers['sec-fetch-dest'] === 'iframe' &&
             req.headers['sec-fetch-site'] === 'same-site' &&
             ids.length === 1 &&
-            /^[A-Za-z0-9_:-]{1,96}$/.test(ids[0])
+            /^[A-Za-z0-9_:-]{1,96}$/.test(chosen)
           ) {
             res.setHeader(
               'Content-Security-Policy',
@@ -193,7 +209,8 @@ export async function startComponent(
                 { mock: true },
               );
             const app = /^\/apps\/([a-z]+)\/?$/.exec(path)?.[1] ?? (path.startsWith('/cameras') ? 'camera' : null);
-            if (app && Object.hasOwn(map, app)) {
+            const known = app && Object.hasOwn(map, app) ? map[app] : undefined;
+            if (app && known) {
               if (!selected.includes(app))
                 return send(
                   res,
@@ -203,8 +220,8 @@ export async function startComponent(
                 );
               return redirect(
                 res,
-                map[app].origin +
-                  (app === 'camera' && path.includes('/recordings') ? '/cameras/recordings/' : map[app].page) +
+                known.origin +
+                  (app === 'camera' && path.includes('/recordings') ? '/cameras/recordings/' : known.page) +
                   url.search,
               );
             }
@@ -215,7 +232,7 @@ export async function startComponent(
             res.setHeader('Set-Cookie', cookie);
             return next();
           }
-          if (sandbox?.accepts(req.url)) return next();
+          if (sandbox?.accepts(req.url ?? '/')) return next();
           if (
             path === '/api' ||
             path.startsWith('/api/') ||
@@ -224,16 +241,16 @@ export async function startComponent(
             path === '/stream'
           ) {
             if (!fixture) return send(res, 404, { detail: 'notFound' });
-            if (path === '/api/events' && c.id === 'switcher' && req.method === 'GET') return events.sse(req, res);
-            let body;
+            if (path === '/api/events' && c.id === 'switcher' && req.method === 'GET') return events?.sse(req, res);
+            let body: Record<string, unknown>;
             try {
               body = await jsonBody(req);
             } catch {
               return send(res, 400, { detail: 'invalidInput' });
             }
-            const result = fixture.handle(req.method, url, body);
+            const result = fixture.handle(req.method ?? 'GET', url, body);
             send(res, result.status, result.body);
-            if (req.method !== 'GET' && result.status < 300 && fixture.eventSnapshot()) events.send();
+            if (req.method !== 'GET' && result.status < 300 && fixture.eventSnapshot()) events?.send();
             return;
           }
           if (c.id === 'camera' && ['/assets/runtime.js', '/runtime.js'].includes(path)) {
@@ -249,8 +266,13 @@ export async function startComponent(
             return next();
           }
           const file = staticFile(c, path, sharedDirectory);
-          if (file && ['GET', 'HEAD'].includes(req.method))
-            return send(res, 200, req.method === 'HEAD' ? '' : await readFile(file), types[file.split('.').at(-1)]);
+          if (file && (req.method === 'GET' || req.method === 'HEAD'))
+            return send(
+              res,
+              200,
+              req.method === 'HEAD' ? '' : await readFile(file),
+              types[file.split('.').at(-1) ?? ''],
+            );
           if (c.id === 'hub' && ['/', '/manage', '/manage/', '/manage.html', '/camera-browser-state'].includes(path)) {
             const name = path === '/' ? 'index' : path === '/camera-browser-state' ? 'camera-browser-state' : 'manage';
             let html = await readFile(join(c.source, name + '.html'), 'utf8');
@@ -258,7 +280,7 @@ export async function startComponent(
               .replace('/assets/home.js', '/home-client.tsx')
               .replace('/assets/manage.js', '/manage-client.tsx');
             if (name === 'camera-browser-state') {
-              const ancestor = selected.includes('camera') ? map.camera.origin : "'none'";
+              const ancestor = selected.includes('camera') ? componentOf(map, 'camera').origin : "'none'";
               res.setHeader(
                 'Content-Security-Policy',
                 csp.replace("frame-ancestors 'none'", 'frame-ancestors ' + ancestor),
@@ -281,23 +303,25 @@ export async function startComponent(
           if (c.id === 'camera' && ['/cameras/', '/cameras/recordings/'].includes(path)) {
             const { renderPage } = await server.ssrLoadModule('/shell.tsx');
             const live = !path.includes('recordings');
-            const choices = url.searchParams.getAll('homeShortcut');
+            const choices = ids;
             const shortcut =
               live &&
               req.headers['sec-fetch-dest'] === 'iframe' &&
               req.headers['sec-fetch-site'] === 'same-site' &&
               choices.length === 1 &&
-              cameraLayoutId(choices[0]) &&
+              cameraLayoutId(chosen) &&
               url.searchParams.get('shortcutParent') === hub.origin
-                ? choices[0]
+                ? chosen
                 : undefined;
             let html = renderPage(live ? 'cameras' : 'recordings');
             if (live && fixture) {
-              const { body } = fixture.handle('GET', new URL('/api/cameras', c.origin));
+              const { cameras } = fixture.handle('GET', new URL('/api/cameras', c.origin)).body as {
+                cameras: CameraFixture[];
+              };
               html = catalogShell(
                 html,
-                { cameras: new Map(body.cameras.map(row => [row.id, row])) },
-                new Map(body.cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])),
+                { cameras: new Map(cameras.map(row => [row.id, row])) },
+                new Map(cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])),
                 shortcut,
               );
             }
@@ -309,7 +333,7 @@ export async function startComponent(
           }
           return next();
         } catch (error) {
-          server.config.logger.error(`[${c.id}] ${error.stack || error}`);
+          server.config.logger.error(`[${c.id}] ${(error instanceof Error && error.stack) || error}`);
           if (!res.headersSent) send(res, 500, { detail: 'devServerError' });
           else res.end();
         }
@@ -320,7 +344,7 @@ export async function startComponent(
     root: c.source,
     configFile: false,
     base: '/',
-    publicDir: usesServerRenderedPages(c.id) ? false : undefined,
+    ...(usesServerRenderedPages(c.id) ? { publicDir: false as const } : {}),
     cacheDir: cacheDirectory ?? (await viteCache(c.id)),
     clearScreen: false,
     html: { cspNonce: nonce },
@@ -340,7 +364,7 @@ export async function startComponent(
       strictPort: true,
       cors: false,
       open: false,
-      proxy: sandbox?.proxy,
+      ...(sandbox ? { proxy: sandbox.proxy } : {}),
       watch: { awaitWriteFinish: { stabilityThreshold: 120, pollInterval: 30 } },
       fs: {
         strict: true,

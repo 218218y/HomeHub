@@ -7,7 +7,7 @@ function Fail($message) { Write-Host "[FAIL] $message" -ForegroundColor Red; $sc
 function Note($message) { Write-Host "[INFO] $message" }
 try {
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
-    $raw = & $node (Join-Path $PSScriptRoot 'configure-cloud-lan.mjs') --describe
+    $raw = & $node (Join-Path $PSScriptRoot 'configure-cloud-lan.mts') --describe
     if ($LASTEXITCODE) { throw 'Cloud configuration validation failed.' }
     $config = $raw | ConvertFrom-Json
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'

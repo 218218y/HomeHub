@@ -8,24 +8,36 @@ import { execFile } from 'node:child_process';
 import { promisify, isDeepStrictEqual } from 'node:util';
 import { privateAddress } from '../shared/node/camera-persistence.mts';
 import { retryFileAccess } from '../shared/node/atomic-json.mts';
+import { hasCode } from './error-code.mts';
+
+/** One stream of the inventory that camera-config.exe reads from the YAML. */
+type Source = { singleSource: boolean; did: string; model: string; lens: string; host: string };
+type Inventory = Record<string, Source>;
+type Change = { name: string; previous: string | null; address: string };
+type Plan = { result: string; expected: Inventory; changes: Change[]; initialize?: boolean };
 
 const run = promisify(execFile);
-const id = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
-const identity = ({ did, model, lens }) => JSON.stringify([did, model, lens]);
-const physical = ({ did, model }) => JSON.stringify([did, model]);
-const files = ['go2rtc.yaml', 'camera-addresses.json', 'camera-address-recovery.json'];
-const optional = file =>
+const id = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+const identity = ({ did, model, lens }: { did: string | null; model: string | null; lens: string }) =>
+  JSON.stringify([did, model, lens]);
+const physical = ({ did, model }: Source) => JSON.stringify([did, model]);
+const files: readonly [yaml: string, addresses: string, recovery: string] = [
+  'go2rtc.yaml',
+  'camera-addresses.json',
+  'camera-address-recovery.json',
+];
+const optional = (file: string) =>
   fs.readFile(file).catch(error => {
-    if (error.code === 'ENOENT') return null;
+    if (hasCode(error, 'ENOENT')) return null;
     throw error;
   });
-const readJson = async file => JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
+const readJson = async (file: string) => JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
 
-function catalog(value) {
+function catalog(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid camera inventory');
-  const devices = new Map();
-  const hosts = new Map();
-  for (const source of Object.values(value)) {
+  const devices = new Map<string, Source>();
+  const hosts = new Map<string, string>();
+  for (const source of Object.values(value) as Source[]) {
     if (
       !source?.singleSource ||
       !source.did ||
@@ -46,7 +58,7 @@ function catalog(value) {
   return devices;
 }
 
-function referenceCatalog(reference) {
+function referenceCatalog(reference: unknown) {
   const next = catalog(reference);
   if (!next.size) throw new Error('Reference contains no supported cameras');
   if (new Set([...next.values()].map(physical)).size !== new Set([...next.values()].map(s => s.host)).size) {
@@ -55,7 +67,7 @@ function referenceCatalog(reference) {
   return next;
 }
 
-export function planAddresses(text, current, reference, referenceText) {
+export function planAddresses(text: string, current: Inventory, reference: Inventory, referenceText?: string): Plan {
   const old = catalog(current);
   const next = referenceCatalog(reference);
   if (!old.size && /^\uFEFF?\s*streams:[ \t]*\{[ \t]*\}\s*$/u.test(text) && typeof referenceText === 'string') {
@@ -70,7 +82,10 @@ export function planAddresses(text, current, reference, referenceText) {
     throw new Error('Camera/lens inventories differ; no files changed. Review the configurations before importing.');
   }
   const expected = Object.fromEntries(
-    Object.entries(current).map(([name, source]) => [name, { ...source, host: next.get(identity(source)).host }]),
+    Object.entries(current).map(([name, source]) => [
+      name,
+      { ...source, host: next.get(identity(source))?.host ?? source.host },
+    ]),
   );
   // Only replace the authority host of ordinary, single-line scalar YAML
   // sources. Comments, names, tokens, URL parameters and encoding stay intact.
@@ -88,7 +103,7 @@ export function planAddresses(text, current, reference, referenceText) {
       if (!inStreams || /^\s*#/.test(content)) return line;
       return line.replace(
         /^([ \t]*(?:-[ \t]+|[^#\r\n]+?:[ \t]+))(["']?)(xiaomi:\/\/[^\s"'#]+)\2([ \t]*(?:#[^\r\n]*)?)(?=\r?$)/gm,
-        (line, prefix, quote, raw, suffix) => {
+        (line: string, prefix: string, quote: string, raw: string, suffix: string) => {
           let url;
           try {
             url = new URL(raw);
@@ -101,10 +116,10 @@ export function planAddresses(text, current, reference, referenceText) {
           const key = identity({ did, model, lens });
           const source = old.get(key);
           const target = next.get(key);
-          if (!source || url.hostname !== source.host || source.host === target.host) return line;
+          if (!source || !target || url.hostname !== source.host || source.host === target.host) return line;
           const replacement = raw.replace(
             /^(xiaomi:\/\/[^/?#]*@)([^:/?#]+)(?=[:/?#]|$)/,
-            (_, authority) => authority + target.host,
+            (_, authority: string) => authority + target.host,
           );
           return prefix + quote + replacement + quote + suffix;
         },
@@ -112,12 +127,12 @@ export function planAddresses(text, current, reference, referenceText) {
     })
     .join('');
   const changes = Object.entries(expected)
-    .filter(([name, source]) => source.host !== current[name].host)
-    .map(([name, source]) => ({ name, previous: current[name].host, address: source.host }));
+    .map(([name, source]) => ({ name, previous: current[name]?.host ?? null, address: source.host }))
+    .filter(change => change.address !== change.previous);
   return { result, expected, changes };
 }
 
-async function atomic(file, bytes) {
+async function atomic(file: string, bytes: string | Uint8Array) {
   const temp = file + '.' + randomUUID() + '.tmp';
   try {
     const handle = await fs.open(temp, 'wx', 0o600);
@@ -135,11 +150,13 @@ async function atomic(file, bytes) {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length < 1 || args.length > 2 || (args.length === 2 && args[1] !== '--apply')) {
-    throw new Error('Usage: node scripts/Sync-CameraAddresses.mjs REFERENCE_YAML [--apply]');
+  const [snapshot] = args;
+  if (!snapshot || args.length > 2 || (args.length === 2 && args[1] !== '--apply')) {
+    throw new Error('Usage: node scripts/Sync-CameraAddresses.mts REFERENCE_YAML [--apply]');
   }
   const apply = args[1] === '--apply';
-  const local = process.env.LOCALAPPDATA;
+  const local = process.env.LOCALAPPDATA ?? '';
+  if (!local && !(process.env.HOMEHUB_DATA && process.env.HOMEHUB_INSTALL)) throw new Error('LOCALAPPDATA is missing');
   const data = resolve(process.env.HOMEHUB_DATA || join(local, 'HomeHub'));
   const install = resolve(process.env.HOMEHUB_INSTALL || join(local, 'Programs', 'HomeHub'));
   const stateFile = join(data, 'state', 'camera.json');
@@ -161,9 +178,13 @@ async function main() {
   const directory = join(data, 'apps', 'camera', state.active.generation);
   const pointer = await optional(join(install, 'platform.active'));
   const release = pointer?.toString('utf8').trim();
-  if (pointer && !id(release)) throw new Error('Invalid Platform pointer');
-  const validator = join(install, ...(pointer ? ['runtime', release] : ['platform']), 'camera-config.exe');
-  const inventory = async path => {
+  if (release !== undefined && !id(release)) throw new Error('Invalid Platform pointer');
+  const validator = join(
+    install,
+    ...(release === undefined ? ['platform'] : ['runtime', release]),
+    'camera-config.exe',
+  );
+  const inventory = async (path: string): Promise<Inventory> => {
     try {
       const { stdout } = await run(validator, [path], {
         windowsHide: true,
@@ -176,15 +197,18 @@ async function main() {
     }
   };
   const config = join(directory, files[0]);
-  const reference = resolve(args[0]);
-  const originals = await Promise.all(files.map(name => optional(join(directory, name))));
-  if (!originals[0]) throw new Error('Active go2rtc.yaml is missing');
+  const reference = resolve(snapshot);
+  const originals = await Promise.all(
+    files.map(async name => ({ name, bytes: await optional(join(directory, name)) })),
+  );
+  const [yaml, ...derived] = originals;
+  if (!yaml?.bytes) throw new Error('Active go2rtc.yaml is missing');
   const current = await inventory(config);
   const referenceBytes = await fs.readFile(reference);
   const discovered = await inventory(reference);
   if (!isDeepStrictEqual(await fs.readFile(reference), referenceBytes))
     throw new Error('Reference changed during validation; retry');
-  const plan = planAddresses(originals[0].toString('utf8'), current, discovered, referenceBytes.toString('utf8'));
+  const plan = planAddresses(yaml.bytes.toString('utf8'), current, discovered, referenceBytes.toString('utf8'));
   if (plan.initialize && resolve(reference) === resolve(config))
     throw new Error('Reference must be an external discovery snapshot');
   const candidate = join(directory, '.camera-address-preview-' + randomUUID() + '.yaml');
@@ -201,7 +225,7 @@ async function main() {
         channels: Object.keys(plan.expected).length,
         initialize: Boolean(plan.initialize),
         changes: plan.changes,
-        resetAddressState: files.slice(1).filter((_, index) => originals[index + 1] !== null),
+        resetAddressState: derived.filter(file => file.bytes !== null).map(file => file.name),
         mode: apply ? 'apply' : 'preview',
       },
       null,
@@ -210,34 +234,33 @@ async function main() {
   );
   if (!apply) return;
   await assertStopped();
-  for (let i = 0; i < files.length; i++) {
-    if (!isDeepStrictEqual(await optional(join(directory, files[i])), originals[i]))
+  for (const { name, bytes } of originals) {
+    if (!isDeepStrictEqual(await optional(join(directory, name)), bytes))
       throw new Error('Camera configuration changed during preview; retry');
   }
   // All known Xiaomi channels matched. Address overrides and the old journal
   // describe the previous network, not user preferences. Back up before resetting.
   const backup = join(data, 'camera-address-maintenance', randomUUID());
   await fs.mkdir(backup, { recursive: true, mode: 0o700 });
-  for (let i = 0; i < files.length; i++)
-    if (originals[i] !== null) {
-      await fs.writeFile(join(backup, files[i]), originals[i], { flag: 'wx', mode: 0o600 });
-    }
+  for (const { name, bytes } of originals)
+    if (bytes !== null) await fs.writeFile(join(backup, name), bytes, { flag: 'wx', mode: 0o600 });
   console.log('Backup: ' + backup);
-  const touched = [];
+  const touched: { name: string; bytes: Buffer }[] = [];
   try {
     await assertStopped();
     // Reset derived state before publishing YAML. An interrupted run can be
     // repeated while stopped; the original files remain in the backup.
-    for (const i of [1, 2, 0]) {
-      if (originals[i] === null) continue;
-      await atomic(join(directory, files[i]), i === 0 ? plan.result : '{}\n');
-      touched.push(i);
+    for (const file of [...derived, yaml]) {
+      const { name, bytes } = file;
+      if (bytes === null) continue;
+      await atomic(join(directory, name), file === yaml ? plan.result : '{}\n');
+      touched.push({ name, bytes });
     }
     if (!isDeepStrictEqual(await inventory(config), plan.expected))
       throw new Error('Installed inventory verification failed');
   } catch {
     const restored = await Promise.allSettled(
-      touched.reverse().map(i => atomic(join(directory, files[i]), originals[i])),
+      touched.reverse().map(({ name, bytes }) => atomic(join(directory, name), bytes)),
     );
     throw new Error(
       restored.every(r => r.status === 'fulfilled')
@@ -250,7 +273,7 @@ async function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(error => {
-    console.error(error.message);
+    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
 }

@@ -1,13 +1,13 @@
-import { dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
+import { dreameShortcutFixtureId } from '../scripts/dev/fixtures.mts';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { components } from '../scripts/dev/config.mjs';
-import { startComponent } from '../scripts/dev/server.mjs';
+import { components } from '../scripts/dev/config.mts';
+import { startComponent } from '../scripts/dev/server.mts';
 import { installMockLiveTransport } from './camera-playback-fixture.mjs';
-import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
+import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
 import { testWorkspace } from './workspace.mjs';
 
 const screens = [

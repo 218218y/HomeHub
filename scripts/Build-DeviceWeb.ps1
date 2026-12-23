@@ -13,7 +13,7 @@ if ($Component -eq 'camera') {
     & node.exe "$root/node_modules/typescript/bin/tsc" --project "$root/apps/camera/web/tsconfig.media.json"
     if ($LASTEXITCODE) { throw 'Camera media strict type check failed.' }
 }
-& node.exe "$PSScriptRoot/build-device-web.mjs" $Component $OutputDirectory
+& node.exe "$PSScriptRoot/build-device-web.mts" $Component $OutputDirectory
 if ($LASTEXITCODE) { throw "$Component frontend build failed." }
 } finally {
     if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() }

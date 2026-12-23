@@ -50,7 +50,7 @@
 
 במנוע Dreame‏ (Rust) אסורים `unwrap`,‏ `expect` ו־`panic` מחוץ לבדיקות, כי קריסה עוצרת את המנוע כולו. נעילה נלקחת עם `.intact()` (ההסבר ב־`fault.rs`), וחריגה שנבדקה מסומנת ב־`#[expect(…, reason = "…")]`.
 
-פעם בשבוע GitHub מודד אילו שורות קוד הבדיקות מריצות (`coverage.yml`). המדידה אינה חוסמת שינוי, והטבלה מופיעה בסיכום הריצה. מדידה מקומית: `scripts/Measure-Coverage.ps1 -Suite <platform|camera|python|dreame-engine> -OutputDirectory <folder>` ואחריה `node scripts/coverage-summary.mjs <folder>`. קוד שרץ בדפדפן ונבדק עם Playwright אינו נמדד.
+פעם בשבוע GitHub מודד אילו שורות קוד הבדיקות מריצות (`coverage.yml`). המדידה אינה חוסמת שינוי, והטבלה מופיעה בסיכום הריצה. מדידה מקומית: `scripts/Measure-Coverage.ps1 -Suite <platform|camera|python|dreame-engine> -OutputDirectory <folder>` ואחריה `node scripts/coverage-summary.mts <folder>`. קוד שרץ בדפדפן ונבדק עם Playwright אינו נמדד.
 
 1. מפעילים פעם אחת את DEV ומשאירים את חלון הטרמינל פתוח.
 2. עורכים את קובצי המקור הרגילים בתוך apps, hub או shared/ui — אין תיקיית העתק של קוד הייצור.

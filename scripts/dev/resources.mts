@@ -1,9 +1,11 @@
 // Keep ownership until the resource confirms that it closed. Close operations
 // may run concurrently, and a retry must only act on resources still held.
+/** Anything that DEV opened and has to close. */
+export type Resource = { close: () => unknown };
 export function ownedResources() {
-  const active = new Map();
+  const active = new Map<string, Resource>();
   return {
-    add(label, resource) {
+    add(label: string, resource: Resource) {
       if (active.has(label)) throw new Error('DEV resource already exists: ' + label);
       active.set(label, resource);
     },

@@ -12,7 +12,7 @@ try {
     if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run Prepare-CloudCertificate.bat as Administrator, using the same Windows account as HomeHub.' }
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'This pinned package is for native x64 Windows only. Use native x64 PowerShell on an x64 PC.' }
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
-    $raw = & $node (Join-Path $PSScriptRoot 'configure-cloud-lan.mjs') --describe
+    $raw = & $node (Join-Path $PSScriptRoot 'configure-cloud-lan.mts') --describe
     if ($LASTEXITCODE) { throw 'Cloud configuration validation failed.' }
     $config = $raw | ConvertFrom-Json
     $origin = [string]$config.gateways.$Gateway

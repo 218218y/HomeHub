@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { presentationAssets } from '../shared/ui/vite-presentation.mjs';
-import { sourcePresentationPlugins, usesServerRenderedPages } from '../scripts/dev/presentation.mjs';
+import { sourcePresentationPlugins, usesServerRenderedPages } from '../scripts/dev/presentation.mts';
 
 const html = '<html><head><!-- homehub-presentation --></head></html>';
 

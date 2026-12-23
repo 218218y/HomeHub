@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { testWorkspace } from '../../tests/workspace.mjs';
-import { components, root } from './config.mjs';
-import { startComponent } from './server.mjs';
+import { components, root } from './config.mts';
+import { startComponent } from './server.mts';
 
 const executablePath =
   process.env.BROWSER_PATH ??

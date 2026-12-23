@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { seal } from '../platform/integrity.mts';
-import { windowsChildHost } from '../scripts/dev/child-host.mjs';
+import { windowsChildHost } from '../scripts/dev/child-host.mts';
 import { testWorkspace } from './workspace.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));

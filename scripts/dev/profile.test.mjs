@@ -6,8 +6,8 @@ import { promisify } from 'node:util';
 import test from 'node:test';
 import { seal, sha256 } from '../../platform/integrity.mts';
 import { testWorkspace } from '../../tests/workspace.mjs';
-import { root } from './config.mjs';
-import { stageLightingProfile } from './lighting-profile.mjs';
+import { root } from './config.mts';
+import { stageLightingProfile } from './lighting-profile.mts';
 
 test(
   'A sealed Lighting backup prepares a private profile with disabled schedules and no replay state',

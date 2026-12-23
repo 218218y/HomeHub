@@ -8,15 +8,15 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { components, describeComponents, productionPorts, root } from './config.mjs';
-import { ownedResources } from './resources.mjs';
+import { components, describeComponents, productionPorts, root } from './config.mts';
+import { ownedResources } from './resources.mts';
 import { testWorkspace } from '../../tests/workspace.mjs';
-import { windowsChildHost } from './child-host.mjs';
+import { windowsChildHost } from './child-host.mts';
 
 const run = promisify(execFile);
 const args = [
   ...(process.versions.node.startsWith('22.') ? ['--experimental-strip-types'] : []),
-  'scripts/dev/main.mjs',
+  'scripts/dev/main.mts',
 ];
 const options = { cwd: root, windowsHide: true, timeout: 15000 };
 const cli = (...extra) => run(process.execPath, [...args, ...extra], options);
@@ -176,10 +176,11 @@ test(
     await mkdir(profile, { recursive: true });
     const files = [
       'config/apps.json',
-      'scripts/dev/main.mjs',
-      'scripts/dev/config.mjs',
-      'scripts/dev/control.mjs',
-      'scripts/dev/resources.mjs',
+      'scripts/dev/main.mts',
+      'scripts/dev/config.mts',
+      'scripts/dev/control.mts',
+      'scripts/dev/resources.mts',
+      'scripts/error-code.mts',
       'scripts/dev/workspaces.json',
       'platform/runtime-contract.mts',
       'platform/schema-contract.mts',
@@ -193,7 +194,7 @@ test(
       [
         "$ErrorActionPreference = 'Stop'",
         '[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(862)',
-        "$launcher = Join-Path $PSScriptRoot 'scripts/dev/main.mjs'",
+        "$launcher = Join-Path $PSScriptRoot 'scripts/dev/main.mts'",
         "$flags = @(if ($env:DEV_NODE_VERSION.StartsWith('22.')) { '--experimental-strip-types' })",
         '$plan = & $env:DEV_NODE @flags $launcher plan lighting --mode sandbox',
         "if ($LASTEXITCODE -or ($plan | ConvertFrom-Json).mode -cne 'sandbox') { throw 'Wrong plan' }",

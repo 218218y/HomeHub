@@ -20,7 +20,7 @@ import {
   decodeCameraShortcut,
   projectCameraShortcut,
 } from '../hub/frontend/camera-shortcut-contract.mts';
-import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
+import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mts';
 import { request as requestShortcut } from '../hub/frontend/shortcut-request.mts';
 import { refusedRequest, pageRole } from '../shared/ui/react/device-client.ts';
 import { appPolicy } from '../platform/gateway-policy.mts';

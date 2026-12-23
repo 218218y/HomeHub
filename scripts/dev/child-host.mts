@@ -3,12 +3,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { root } from './config.mjs';
-import { sandboxDirectory } from './control.mjs';
+import { hasCode } from '../error-code.mts';
+import { root } from './config.mts';
+import { sandboxDirectory } from './control.mts';
 
 const exec = promisify(execFile);
-const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-let pending;
+const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+let pending: Promise<string> | undefined;
 
 export function windowsChildHost() {
   return (pending ??= prepare().catch(error => {
@@ -18,7 +19,7 @@ export function windowsChildHost() {
 }
 
 async function prepare() {
-  const compiler = join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
+  const compiler = join(process.env.SystemRoot ?? 'C:/Windows', 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
   const sources = ['windows/WindowsProcess.cs', 'scripts/dev/ChildHost.cs'].map(path => join(root, path));
   const revision = digest(
     JSON.stringify(await Promise.all([compiler, ...sources].map(async path => digest(await readFile(path))))),
@@ -34,7 +35,7 @@ async function prepare() {
     if ((await readFile(receipt, 'utf8')).trim() === digest(await readFile(executable))) return executable;
     throw new Error('DEV child host cache failed its integrity check.');
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (!hasCode(error, 'ENOENT')) throw error;
   }
   const temporary = join(directory, randomUUID());
   try {

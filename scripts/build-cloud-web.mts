@@ -2,6 +2,8 @@ import { readFile, writeFile, mkdir, mkdtemp, copyFile, rm, lstat, rename, realp
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { cloudOrigins } from '../platform/cloud-origin.mts';
+import type { Unchecked } from '../platform/unchecked.mts';
+import { hasCode } from './error-code.mts';
 
 import {
   cloudAssets as assets,
@@ -10,36 +12,42 @@ import {
   publicFiles,
   cloudGeneratedFiles,
   verifyCloudArtifact,
-} from './cloud-web-artifact.mjs';
-export { gatewayPaths, publicFiles } from './cloud-web-artifact.mjs';
+} from './cloud-web-artifact.mts';
+import type { CloudReceipt, CloudSite, GatewayPath, Gateways } from './cloud-web-artifact.mts';
+export { gatewayPaths, publicFiles } from './cloud-web-artifact.mts';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const plain = (value: unknown): value is Record<string, Unchecked> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 // {cloudOrigin, gateways: {local, remote}, preferredOrder?, localHome?}: "local" is the gateway on
 // this computer, "remote" the home computer over Tailscale. preferredOrder is the site's default
 // order of the two (each browser may choose its own); without it local comes first. localHome is
 // the local HomeHub address offered on a failure screen, by default the Hub on this computer.
 // The earlier {cloudOrigin, gatewayOrigin} is still accepted and means a local gateway only.
 const optionalKeys = ['preferredOrder', 'localHome'];
-export async function readCloudConfig(configPath) {
-  const config = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
+export async function readCloudConfig(configPath: string): Promise<CloudSite> {
+  const config: Unchecked = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
   const keys = plain(config) ? Object.keys(config) : [];
   const required = keys.includes('gateways') ? ['cloudOrigin', 'gateways'] : ['cloudOrigin', 'gatewayOrigin'];
   const shaped =
     required.every(key => keys.includes(key)) &&
     keys.every(key => required.includes(key) || optionalKeys.includes(key));
-  const requested = !shaped ? null : keys.includes('gateways') ? config.gateways : { local: config.gatewayOrigin };
+  const requested: unknown = !shaped
+    ? null
+    : keys.includes('gateways')
+      ? config.gateways
+      : { local: config.gatewayOrigin };
   if (
     !plain(requested) ||
     !Object.keys(requested).length ||
-    Object.keys(requested).some(path => !gatewayPaths.includes(path))
+    Object.keys(requested).some(path => !gatewayPaths.some(known => known === path))
   ) {
     throw new Error(
       'Invalid cloud web configuration: use {"cloudOrigin": ..., "gateways": {"local": ..., "remote": ...}, "preferredOrder": [...]}',
     );
   }
   const registry = JSON.parse(await readFile(join(root, 'config/apps.json'), 'utf8'));
-  let cloudOrigin;
-  const gateways = {};
+  let cloudOrigin = '';
+  const gateways: Gateways = {};
   for (const path of gatewayPaths.filter(name => Object.hasOwn(requested, name))) {
     const pair = cloudOrigins(config.cloudOrigin, requested[path]);
     if (Object.values(registry.ports).includes(Number(new URL(pair.gatewayOrigin).port)))
@@ -50,9 +58,9 @@ export async function readCloudConfig(configPath) {
   const hosts = Object.values(gateways).map(origin => new URL(origin).hostname);
   if (new Set(hosts).size !== hosts.length) throw new Error('Each gateway path needs its own hostname');
   const configured = gatewayPaths.filter(path => Object.hasOwn(gateways, path));
-  let preferredOrder = configured;
+  let preferredOrder: readonly GatewayPath[] = configured;
   if (Object.hasOwn(config, 'preferredOrder')) {
-    const listed = config.preferredOrder;
+    const listed: GatewayPath[] = config.preferredOrder;
     if (
       !Array.isArray(listed) ||
       !listed.length ||
@@ -84,16 +92,17 @@ export async function readCloudConfig(configPath) {
   return { cloudOrigin, gateways: Object.freeze(gateways), preferredOrder: Object.freeze(preferredOrder), localHome };
 }
 
-export async function buildCloudWeb(configPath, workspacePath = root, afterPublish) {
+type AfterPublish = (output: string, site: CloudSite, receipt: CloudReceipt) => Promise<void>;
+export async function buildCloudWeb(configPath: string, workspacePath = root, afterPublish?: AfterPublish) {
   const site = await readCloudConfig(configPath);
   await mkdir(workspacePath, { recursive: true });
   if ((await lstat(workspacePath)).isSymbolicLink()) throw new Error('Workspace directory must not be a link');
   const workspace = await realpath(workspacePath);
   const lock = join(workspace, '.cloud-web-build.lock');
   await mkdir(lock); // Exclusive; never overwrite another build.
-  let stage,
-    previous,
-    published = false;
+  let stage: string | undefined;
+  let previous: string | undefined;
+  let published = false;
   const destination = join(workspace, 'dist');
   try {
     stage = await mkdtemp(join(workspace, '.cloud-web-stage-'));
@@ -103,7 +112,7 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
       await writeFile(join(stage, name), content);
     const receipt = await verifyCloudArtifact(stage, site);
     const existing = await lstat(destination).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
+      if (!hasCode(error, 'ENOENT')) throw error;
     });
     if (existing) {
       if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error('Unsafe cloud-web output directory');
@@ -135,7 +144,7 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
       published ||
       !previous ||
       !(await lstat(previous).catch(error => {
-        if (error.code !== 'ENOENT') throw error;
+        if (!hasCode(error, 'ENOENT')) throw error;
       }))
     ) {
       await rm(lock, { recursive: true, force: true });
@@ -148,7 +157,7 @@ export async function defaultCloudConfig() {
     await lstat(local);
     return local;
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (!hasCode(error, 'ENOENT')) throw error;
     return join(root, 'config/cloud-web.example.json');
   }
 }
