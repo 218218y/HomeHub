@@ -196,7 +196,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       }
     } catch (error) {
       if (stopping !== turn) return;
-      if (turn.detached) { clearStop('חיבור הצפייה נסגר; סגירת הרמקול לא אומתה'); return; }
+      if (turn.detached) { clearStop(turn.message); return; }
       button.removeAttribute('aria-busy');
       turn.phase = error.reconnect || turn.attempts >= 2 ? 'reconnect' : 'retry';
       if (turn.phase === 'retry') showAction('נסה שוב לסגור את הדיבור', true);
@@ -509,14 +509,16 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     await stopping?.confirmed;
     return !stopping;
   }, playerClosed(player) {
-    // A closed native transport is guarded server-side and by the worker
-    // watchdog. Do not strand the entire tab on a removed/paused tile.
+    // The speaker belongs to the viewing connection and closes with it, even if
+    // the reply is lost: the worker stops a speaker that receives no frames.
+    // The person closed the picture, so there is nothing left to report or retry.
     if (!stopping || !player || stopping.player !== player) return;
     stopping.detached = true;
-    if (stopping.phase === 'retry' || stopping.phase === 'reconnect') clearStop('חיבור הצפייה נסגר; סגירת הרמקול לא אומתה');
+    if (stopping.phase === 'closing') message(stopping.message);
+    else clearStop(stopping.message);
   }, playing(player) {
     // The server cannot open a new native player until the old worker releases its lease.
-    if (stopping && player && player !== stopping.player) clearStop('חיבור המצלמה חודש. אפשר לפתוח דיבור מחדש.');
+    if (stopping && player && player !== stopping.player) clearStop(stopping.detached ? stopping.message : 'חיבור המצלמה חודש. אפשר לפתוח דיבור מחדש.');
   }, metrics() {
     return current ? turnMetrics(current) : lastMetrics;
   } };

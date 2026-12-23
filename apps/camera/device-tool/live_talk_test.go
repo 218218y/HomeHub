@@ -123,6 +123,20 @@ func TestLiveTalkExpiresWithoutFramesAndRejectsLatePackets(t *testing.T) {
 	}
 }
 
+func TestLiveTalkClosesTheSpeakerWithItsViewingSession(t *testing.T) {
+	s := fakeSpeaker{written: make(chan []byte, 8), stopped: make(chan struct{}, 2)}
+	talk := newLiveTalk(context.Background(), s, true, talkProfileFor(""), nil)
+	if message := talk.submit(sessionCommand{Operation: "talkStart", TalkLease: "00000000-0000-0000-0000-000000000002"}); message != "" {
+		t.Fatal(message)
+	}
+	<-talk.results
+	// The camera connection is closed only after close returns.
+	talk.close()
+	if len(s.stopped) != 1 {
+		t.Fatal("the viewing session ended with an open speaker")
+	}
+}
+
 func TestLiveTalkReportsUnconfirmedStop(t *testing.T) {
 	s := fakeSpeaker{stopped: make(chan struct{}, 1), stopErr: errors.New("transport closed")}
 	talk := newLiveTalk(context.Background(), s, true, talkProfileFor(""), nil)

@@ -11,6 +11,9 @@ function withoutProbe(result) {
   const { probe: _capture, ...receipt } = result;
   return receipt;
 }
+// The worker stops its speaker before it leaves the camera. The end of a viewing
+// session therefore is the end of its call, not an unconfirmed stop.
+const endedReceipt = () => ({ accepted: true, ended: true });
 export const talkRequestLimit = 11000;
 
 export function talkActive(session) {
@@ -49,7 +52,12 @@ export async function talkCommand(session, id, value, signal) {
   if (invalidProbe) {
     throw new DeviceError('invalidRequest', 400);
   }
-  if (session?.id !== id || session.owner !== view || !session.talk || session.closing) {
+  const current = session?.id === id && session.owner === view;
+  if (action === 'stop' && (!current || session.closing)) {
+    if (current) await session.closed;
+    return endedReceipt();
+  }
+  if (!current || !session.talk || session.closing) {
     throw new DeviceError('sessionExpired', 410);
   }
   if ((action === 'start' && (codec === 'pcma') !== (session.talkPCMA === true)) ||
@@ -88,6 +96,11 @@ export async function talkCommand(session, id, value, signal) {
         const result = requireReceipt(await session.command(commands.stop, { talkLease: lease }, signal));
         turn.state = 'stopped';
         return turn.probe ? result : withoutProbe(result);
+      } catch (error) {
+        if (!session.closing) throw error;
+        await session.closed;
+        turn.state = 'stopped';
+        return endedReceipt();
       } finally {
         if (turn.state === 'stopping') turn.state = 'unconfirmed';
       }

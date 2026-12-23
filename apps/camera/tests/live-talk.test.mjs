@@ -337,6 +337,28 @@ test('failed stop keeps ownership until transport is detached, without stranding
   assert.equal(coordinator.acquire({}), false);
   f.call.playerClosed(f.camera.player);
   assert.equal(coordinator.acquire({}), true);
+  assert.equal(f.status.hidden, true);
+  assert.equal(f.attributes.get('aria-label'), 'פתח דיבור דו־צדדי');
+});
+
+test('closing the picture during a call ends it without a warning, whatever the reply', async t => {
+  for (const reply of [
+    () => Response.json({ accepted: true, ended: true }),
+    () => Response.json({ error: 'sessionExpired' }, { status: 410 }),
+    () => { throw new Error('offline'); },
+  ]) {
+    const coordinator = createTalkCoordinator();
+    const f = fixture(t, null, ({ action }) => action === 'stop' ? reply() : Response.json({ accepted: true }), { coordinator });
+    f.button.dispatchEvent(new Event('click')); await settle();
+    f.call.stop();
+    f.call.playerClosed(f.camera.player);
+    assert.equal(f.status.hidden, true); // nothing flashes over the closed picture
+    await settle();
+    assert.equal(f.status.hidden, true);
+    assert.equal(f.microphone.stopped, 1);
+    assert.equal(f.attributes.get('aria-label'), 'פתח דיבור דו־צדדי');
+    assert.equal(coordinator.acquire({}), true);
+  }
 });
 
 test('lab opt-in goes only on start and audio capture never enters ordinary metrics', async t => {

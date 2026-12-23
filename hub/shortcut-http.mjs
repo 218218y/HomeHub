@@ -160,8 +160,11 @@ async function cameraTalkExchange(upstream, layoutId, intent, signal) {
     if (talkTurns.size >= 32 || talkTurns.has(key)) return { status: 429, value: { error: 'cameraBusy' } };
   } else {
     const turn = talkTurns.get(key);
-    if (!turn || (turn.stopped && body.action !== 'stop')) return { status: 410, value: { error: 'sessionExpired' } };
-    if (turn.stopped) return { status: 200, value: { accepted: true } };
+    // A stop is always forwarded: it may overtake its own start, and Camera
+    // confirms it also after the viewing connection has ended.
+    if (body.action !== 'stop' && (!turn || turn.stopped)) return { status: 410, value: { error: 'sessionExpired' } };
+    if (!turn && talkTurns.size >= 32) return { status: 429, value: { error: 'cameraBusy' } };
+    if (turn?.stopped) return { status: 200, value: { accepted: true } };
   }
 
   signal.throwIfAborted();

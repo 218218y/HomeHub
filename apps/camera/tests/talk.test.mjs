@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { bindDeviceSession } from '../device-session.mjs';
 import { supportsTalk, talkCommand, otherTalkActive } from '../camera-talk.mjs';
 
 test('qualified talk is bound to the native view, accepts bounded packets and checks expiry', async () => {
@@ -23,7 +26,81 @@ test('qualified talk is bound to the native view, accepts bounded packets and ch
   assert.deepEqual(await talkCommand(session, id, action(), signal), { accepted: true });
   assert.deepEqual(calls, [['talkStart', { talkLease: lease }], ['talkFrames', { talkLease: lease, talkFrames: ['+AE='] }]]);
   session.closing = true;
-  await assert.rejects(talkCommand(session, id, action({ action: 'stop', packets: undefined }), signal), { status: 410 });
+  await assert.rejects(talkCommand(session, id, action(), signal), { status: 410 });
+});
+
+test('closing the picture confirms the speaker only after its worker has left the camera', async () => {
+  const id = 'e'.repeat(24), view = crypto.randomUUID(), lease = crypto.randomUUID();
+  const signal = new AbortController().signal;
+  const stop = { action: 'stop', view, lease, generation: 1 };
+  const ended = { accepted: true, ended: true };
+  for (const order of ['picture first', 'stop first']) {
+    const closed = Promise.withResolvers();
+    let leave;
+    const session = { id, owner: view, talk: true, closing: false, closed: closed.promise,
+      command: name => name === 'talkStop' ? new Promise((_, reject) => { leave = reject; }) : { accepted: true } };
+    await talkCommand(session, id, { ...stop, action: 'start' }, signal);
+    if (order === 'picture first') session.closing = true;
+    let reply;
+    const stopping = talkCommand(session, id, stop, signal).then(value => { reply = value; });
+    session.closing = true;
+    leave?.(new Error('worker left'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reply, undefined, order);
+    closed.resolve();
+    await stopping;
+    assert.deepEqual(reply, ended, order);
+  }
+  // The session may already be gone, or belong to a newer view of the camera.
+  assert.deepEqual(await talkCommand(undefined, id, stop, signal), ended);
+  const other = { id, owner: crypto.randomUUID(), talk: true, command: assert.fail };
+  assert.deepEqual(await talkCommand(other, id, stop, signal), ended);
+  await assert.rejects(talkCommand(undefined, id, { ...stop, action: 'start' }, signal), { status: 410 });
+});
+
+test('a real viewing session that is closed during a call waits for its worker and confirms', async () => {
+  const id = 'd'.repeat(24), view = crypto.randomUUID(), lease = crypto.randomUUID();
+  const viewing = new AbortController(), exited = Promise.withResolvers();
+  const worker = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(),
+    exitCode: null, signalCode: null, kill: assert.fail });
+  const send = (kind, command, text) => {
+    const header = Buffer.alloc(9);
+    header.write(kind);
+    header.writeUInt32BE(command, 1);
+    header.writeUInt32BE(text.length, 5);
+    worker.stdout.write(Buffer.concat([header, Buffer.from(text)]));
+  };
+  const commands = [];
+  worker.stdin.on('data', bytes => {
+    for (const line of bytes.toString().trim().split('\n')) {
+      const command = JSON.parse(line);
+      commands.push(command.operation);
+      // Leaving the camera overtakes the reply to the stop command.
+      if (command.operation === 'talkStart') send('J', command.id, '{"accepted":true}');
+    }
+  });
+  let left = false;
+  worker.stdin.on('end', () => setTimeout(() => {
+    left = true;
+    worker.exitCode = 0;
+    worker.stdout.end();
+    worker.emit('close');
+    exited.resolve(null);
+  }, 40));
+  const session = Object.assign(bindDeviceSession({ worker, done: exited.promise }, { signal: viewing.signal }),
+    { id, owner: view, talk: true });
+  send('F', 0, '');
+  await session.ready;
+  const signal = new AbortController().signal;
+  const call = action => talkCommand(session, id, { action, view, lease, generation: 1 }, signal);
+  await call('start');
+  const stopping = call('stop');
+  await new Promise(resolve => setImmediate(resolve));
+  viewing.abort();
+  assert.deepEqual(await stopping, { accepted: true, ended: true });
+  assert.equal(left, true);
+  assert.deepEqual(commands, ['talkStart', 'talkStop']);
+  assert.deepEqual(await call('stop'), { accepted: true, ended: true });
 });
 
 test('a stop that arrives before start fences that turn without closing a later one', async () => {

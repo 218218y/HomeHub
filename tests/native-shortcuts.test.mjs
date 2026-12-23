@@ -300,6 +300,10 @@ test('Camera shortcut relays scoped power, talk, recording tickets and archive s
   talkPCMA = true;
   const state = await fetch(endpoint, { headers: header }).then(response => response.json());
   assert.equal(state.camera.talkPCMA, true);
+  // A stop whose start never arrived is still confirmed, and fences that start.
+  const overtaken = { ...talk, lease: randomUUID(), generation: 9 };
+  assert.equal((await post('/talk', { ...overtaken, action: 'stop' })).status, 200);
+  assert.equal((await post('/talk', { ...overtaken, codec: 'pcma' })).status, 429);
   const nextTalk = { ...talk, lease: randomUUID(), generation: 2 };
   assert.equal((await post('/talk', { ...nextTalk, codec: 'pcma' })).status, 200);
   assert.equal(calls.at(-1).body.codec, 'pcma');
