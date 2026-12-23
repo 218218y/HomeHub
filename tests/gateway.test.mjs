@@ -1090,6 +1090,7 @@ test('Cloud build contains only public assets and rejects unsafe configuration w
     ].sort(),
   );
   const headers = await fs.readFile(join(output, '_headers'), 'utf8');
+  assert.match(headers, /^ {2}Strict-Transport-Security: max-age=31536000$/m);
   assert.match(headers, /frame-src https:\/\/lan\.example\.test:38739;/);
   assert.match(headers, /frame-ancestors 'none'/);
   const original = await fs.readFile(join(output, 'site-config.js'), 'utf8');

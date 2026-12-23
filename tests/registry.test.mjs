@@ -137,6 +137,7 @@ test('Hub server and protected camera modules belong to strict checked TypeScrip
       'shared/node/managed-http.mts',
       'platform/upstream-websocket.mts',
     ],
+    'cloud-web/tsconfig.json': ['cloud-web/site.js'],
     'apps/camera/web/tsconfig.media.json': [
       'shared/ui/bounded-json.js',
       'apps/camera/public/camera-http.js',

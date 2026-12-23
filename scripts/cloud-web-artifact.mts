@@ -39,11 +39,13 @@ export function cloudGeneratedFiles({ cloudOrigin, gateways, preferredOrder, loc
     .map(delegated)
     .join(', ');
   const config = Object.fromEntries(paths.map(path => [path, gateways[path]]));
+  // The site has no HTTP version. Its subdomains are not named: the gateways answer for themselves.
+  const transport = 'max-age=31536000';
   return {
     'site-config.js':
       `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gateways = Object.freeze(${JSON.stringify(config)});\n` +
       `export const preferredOrder = Object.freeze(${JSON.stringify(order)});\nexport const localHome = ${JSON.stringify(localHome)};\n`,
-    _headers: `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: ${permissions}\n  Cache-Control: no-store\n`,
+    _headers: `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Strict-Transport-Security: ${transport}\n  Permissions-Policy: ${permissions}\n  Cache-Control: no-store\n`,
   };
 }
 
