@@ -1,7 +1,6 @@
 // @ts-check
 import { promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   codeDir,
   data,
@@ -24,10 +23,9 @@ import {
   assertFree,
   closePortReader,
   enablePortReader,
-  health,
+  heartbeat,
   listeners,
   onActivity,
-  recoverCameraEngine,
   startGroup,
   stopGroup,
   verifyStable,
@@ -47,21 +45,22 @@ import { gatewayListeners, noGateway, readGatewayConfiguration } from './gateway
 import { gatewayBinding, gatewayFailure, verifyGatewayInterface } from './gateway-network.mts';
 import { lanPage } from './gateway-policy.mts';
 import { operations } from './operations.mts';
-import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
-import { backupRoot, manageBackups } from './backup-store.mts';
-import { cleanInstallation } from './install-cleanup.mts';
-import { withNativeLock } from './native-lock.mts';
+import { installationCleaner } from './installation-cleaner.mts';
+import { LightingPilotHost } from './lighting-pilot-host.mts';
 import { requireDataSchema, requireGeneration } from './data-schema.mts';
 import { createLifecycle, startupReason } from './lifecycle.mts';
 import { dreameShortcuts } from './dreame-maintenance.mjs';
 import { chooseOpenTarget, readOpenPin, saveOpenPin } from './open-target.mts';
 import { recoverDirectory } from './directory-replacement.mjs';
-import { sha256 } from './integrity.mjs';
 import { recoverRestore, restoreRecord } from './restore-journal.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { fault, faultCode, faults, publicFault, recordFault } from './faults.mjs';
-import { HealthMonitor, portOwnership, recoveryDecision } from './health-monitor.mts';
+import { HealthMonitor, portOwnership } from './health-monitor.mts';
+import { ApplicationSync, syncPatience } from './application-sync.mts';
+import { AutomaticBackup } from './automatic-backup.mts';
+import { ComponentCycle } from './component-cycle.mts';
 import { sameVersion } from './component-state.mts';
+import { VersionCleanup } from './version-cleanup.mts';
 import { OperationCoordinator, rejected } from './operation-coordinator.mts';
 import { LightingPreparation } from './lighting-preparation.mts';
 import { RestoreCoordinator } from './restore-coordinator.mts';
@@ -70,17 +69,10 @@ import { event, eventJournal, events, onEvent } from './events.mjs';
 import { openActivityLog, readActivity } from './activity.mjs';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
 import { ShadowAgent } from './cluster/agent.mts';
-import { LightingPilot } from './cluster/lighting-pilot.mts';
 import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.mts';
 import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
 import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
-import { syncCameraPresentation } from './cluster/camera-presentation-replica.mts';
-import { syncDreameDefaultDevice } from './cluster/dreame-default-device-replica.mts';
-import { syncDreameCleaningDefaults } from './cluster/dreame-cleaning-defaults.mts';
-import { syncDreameAliases } from './cluster/dreame-alias-replica.mts';
-import { aircareScheduleEndpoint, aircareScheduleMinute, syncAircareSchedules } from './cluster/aircare-schedules.mts';
-import { confirmEvery, confirmProjection, localFingerprint } from './cluster/local-change.mts';
-import { householdScheduleRequests, syncHouseholdSchedules } from './cluster/household-schedules.mts';
+import { applicationTasks } from './cluster/application-tasks.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
 
@@ -88,15 +80,8 @@ import { componentPort, componentSpec } from './runtime-contract.mts';
 /** @typedef {import('./runtime-contract.mts').Registry} Registry */
 /** @typedef {import('./component-state.mts').VersionPointer} VersionPointer */
 /** @typedef {import('./release-contract.mts').ReleaseIdentity} ReleaseIdentity */
-/** @typedef {Awaited<ReturnType<typeof listeners>> | null} PortRows */
-/**
- * @typedef {Awaited<ReturnType<typeof startGroup>> & {
- *   active?: VersionPointer,
- *   startedAt?: string,
- *   stableSince?: number | null,
- *   healthWindow?: ReturnType<typeof recoveryDecision>,
- * }} ManagedGroup
- */
+/** @typedef {import('./component-cycle.mts').ManagedGroup} ManagedGroup */
+/** @typedef {import('./component-cycle.mts').PortRows} PortRows */
 
 const registry = await loadRegistry();
 enablePortReader();
@@ -105,7 +90,6 @@ const agent = new ShadowAgent(stateDir, install);
 const dreameReplica = new DreameReplica(join(stateDir, 'dreame-replica'));
 const dreamePilot = new DreameCloudPilot(join(stateDir, 'dreame-cloud-pilot.json'));
 const dreameHistory = new DreameHistoryWorker(join(stateDir, 'dreame-history-run.json'));
-const lightingPilot = new LightingPilot(join(stateDir, 'cluster-lighting-pilot.json'), agent, lightingPilotRuntime);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
 /** @type {Map<ComponentId, 'checking' | 'verified' | 'failed'>} */
@@ -130,9 +114,8 @@ const activityLog = openActivityLog(error => {
 const source = (/** @type {string} */ id) => (id === 'go2rtc' || ids.includes(id) ? id : 'platform');
 onEvent((id, action, code, level) => activityLog.record(source(id), { level, action, code }));
 onActivity((id, activity) => activityLog.record(id, activity));
-// A cloud read, or a reader that Windows restarts, may fail for a moment without being a fault.
+// A reader that Windows restarts may fail for a moment without being a fault.
 const readerPatience = 15_000;
-const syncPatience = 300_000;
 const healthState = new HealthMonitor();
 const lightingPreparationJournal = join(stateDir, 'lighting.dev-preparation.json');
 const lightingPreparation = new LightingPreparation({
@@ -241,9 +224,20 @@ function runMaintenance(targets, action, task) {
       return task();
     })
     .finally(() => {
-      if (versionActions.has(action)) requestCleanup();
+      if (versionActions.has(action)) versionCleanup.request();
     });
 }
+const lightingPilot = new LightingPilotHost(join(stateDir, 'cluster-lighting-pilot.json'), {
+  agent,
+  coordinator,
+  incidents,
+  trial: () => trial,
+  checkTrial: platformIsTrial,
+  checkTransaction: () => transactions.check('lighting'),
+  held: lightingRecoveryHeld,
+  state: () => state('lighting'),
+  executable: buildId => clusterComponent('lighting', 'clusterPowerWorker', 4, buildId),
+});
 const lifecycle = createLifecycle({
   registry,
   runMaintenance,
@@ -258,12 +252,14 @@ let lanAccess;
 /** @type {Awaited<ReturnType<typeof operations>> | undefined} */
 let maintenance;
 let nextJournalRead = 0;
-let nextBackupCheck = 0;
-/** @type {{ status: string, nextAt?: string, lastBackupId?: string, removed?: number }} */
-let backupScheduler = { status: 'disabled' };
-/** @type {ReturnType<typeof backupPolicy> | undefined} */
-let automaticPolicy;
-let automaticRunning = false;
+const automaticBackup = new AutomaticBackup({
+  registry,
+  components: ids,
+  incidents,
+  busy: () => coordinator.hasMaintenance || lightingPreparation.held,
+  installed: async () => (await Promise.all(ids.map(state))).some(Boolean),
+  maintain: task => runMaintenance(ids, 'backup-auto', task),
+});
 /**
  * @param {unknown} error
  * @param {string} action
@@ -290,12 +286,6 @@ async function reportFailure(error, action, component, id) {
 /** @param {ComponentId} id */
 function validate(id) {
   if (!ids.includes(id)) throw rejected('Unknown component');
-}
-/** @param {ComponentId} id @param {ManagedGroup} group */
-async function heartbeat(id, group) {
-  if (id === 'dreame') {
-    await fs.writeFile(join(group.dataDir, 'supervisor-heartbeat'), group.app.pid + ' ' + Date.now() + '\n');
-  }
 }
 /** Null means that the ownership of the ports is unknown. */
 async function portRows() {
@@ -397,8 +387,8 @@ async function status() {
     supervisorProcessId: process.pid,
     platformTrial: trial,
     lan: lan.status(),
-    automaticBackup: backupScheduler,
-    cluster: { ...agent.status(), lightingPilot: lightingPilotStatus() },
+    automaticBackup: automaticBackup.status,
+    cluster: { ...agent.status(), lightingPilot: lightingPilot.status() },
     restoreRecovery: restoreState.report,
     restoreResumeFailures: restoreState.resumeFailures,
     versionRecovery: transactions.report,
@@ -424,7 +414,7 @@ async function support() {
       version: active?.version,
       buildId: active?.buildId,
     })),
-    automaticBackup: { status: backupScheduler.status },
+    automaticBackup: { status: automaticBackup.status.status },
     restoreRecovery: system.restoreRecovery,
     restoreResumeFailures: system.restoreResumeFailures,
     versionRecovery: system.versionRecovery,
@@ -516,6 +506,14 @@ const lan = gatewayListeners({
   },
 });
 
+/** The running engine whose shortcuts the replica edits. @param {string} device @param {string} floor @param {import('./cluster/dreame-sync.mts').DreameCollection} collection */
+function dreameShortcutEngine(device, floor, collection) {
+  const group = groups.get('dreame');
+  if (!alive(group?.app) || !group.dreameReplicaToken || !group.active) return null;
+  const { dreameReplicaToken: token, active } = group;
+  return dreameReplicaEndpoint(componentPort(registry, 'dreame'), token, active.generation, device, floor, collection);
+}
+
 async function platformIsTrial() {
   if (!trial) return false;
   try {
@@ -591,110 +589,20 @@ async function start(id, active, verified, config = registry, options = {}) {
   }
 }
 
-/**
- * One pass on a component that nobody waits for. Being refused is expected: maintenance or another
- * pass owns the component now, and the loop asks again.
- * @param {ComponentId} id @param {string} action @param {() => unknown} task @param {number} [patience]
- */
-function background(id, action, task, patience) {
-  return coordinator.run([id], 'reconcile', () => incidents.watch(id, action, task, patience)).catch(() => false);
-}
-
-async function supervisorTick() {
-  /** @type {Promise<PortRows> | undefined} */
-  let rows;
-  /** @type {Promise<boolean>[]} */
-  const online = [];
-  for (const id of ids) {
-    if (agent.shadow && id !== 'hub') continue;
-    if (coordinator.onlineMaintenance(id)) {
-      const group = groups.get(id);
-      if (!group || !alive(group.app)) continue;
-      online.push(
-        incidents.watch(id, 'health', async () => {
-          const owners = await (rows ??= portRows());
-          if (!owners) return;
-          const result = await health(id, registry, group, owners);
-          if (groups.get(id) !== group || coordinator.blocksRouting(id)) return;
-          healthState.record(id, result);
-          await heartbeat(id, group);
-        }),
-      );
-      continue;
-    }
-    if (!coordinator.canReconcile(id)) {
-      // Cloud replica work can own reconcile for several consecutive ticks.
-      // Keep independent read-only health samples current in that interval.
-      const group = groups.get(id);
-      if (group && alive(group.app) && !coordinator.blocksRouting(id))
-        online.push(
-          incidents.watch(id, 'health', async () => {
-            const owners = await (rows ??= portRows());
-            if (!owners) return;
-            const result = await health(id, registry, group, owners);
-            if (groups.get(id) === group && !coordinator.blocksRouting(id)) healthState.record(id, result);
-          }),
-        );
-      continue;
-    }
-    void background(id, 'reconcile', async () => {
-      await transactions.check(id);
-      if (transactions.blocksRuntime(id)) {
-        await stop(id);
-        return;
-      }
-      const current = await state(id);
-      const group = groups.get(id);
-      if (group && (current?.desired !== 'running' || !sameVersion(group.active, current.active))) {
-        await stop(id);
-        return;
-      }
-      if (current?.desired !== 'running') return;
-      if (group && alive(group.app)) {
-        const owners = await (rows ??= portRows());
-        if (!owners) {
-          healthState.record(id, { live: null, ready: null, reason: 'networkOwnershipUnavailable' });
-          return;
-        }
-        const result = await health(id, registry, group, owners);
-        healthState.record(id, result);
-        if (id === 'camera') {
-          await incidents.watch(id, 'engine-restart', () => recoverCameraEngine(registry, group, owners, result));
-        }
-        if (result.ready) {
-          group.stableSince ??= Date.now();
-          if (Date.now() - group.stableSince >= 60000) healthState.clearFailure(id);
-        } else group.stableSince = null;
-        group.healthWindow = recoveryDecision(group.healthWindow, result, Date.now());
-        if (group.healthWindow.restart) {
-          await stop(id);
-          const reason = result.reason ?? 'unhealthy';
-          healthState.fail(id, reason);
-          await event(id, 'watchdog', reason, 'error');
-          return;
-        }
-        await heartbeat(id, group);
-        return;
-      }
-      if (group) {
-        await stop(id);
-        healthState.fail(id, 'processExited');
-        await event(id, 'watchdog', 'processExited', 'error');
-        return;
-      }
-      if (healthState.isBackoff(id)) return;
-      try {
-        await start(id, current.active);
-        await event(id, 'watchdog', 'started');
-      } catch (error) {
-        const reason = startupReason(error);
-        healthState.fail(id, reason);
-        await event(id, 'watchdog', reason, 'error');
-      }
-    });
-  }
-  await Promise.all(online);
-}
+const components = new ComponentCycle({
+  registry,
+  components: () => (agent.shadow ? ids.filter(id => id === 'hub') : ids),
+  groups,
+  coordinator,
+  incidents,
+  transactions,
+  monitor: healthState,
+  ports: portRows,
+  state,
+  start,
+  stop,
+  report: (id, outcome, level) => event(id, 'watchdog', outcome, level),
+});
 
 function verifyPlatformTrial() {
   for (const id of ids) {
@@ -713,146 +621,19 @@ function verifyPlatformTrial() {
   }
 }
 
-async function scheduleBackup() {
-  if (!automaticPolicy || automaticRunning || nextBackupCheck > Date.now() || coordinator.closing) return;
-  nextBackupCheck = Date.now() + 60000;
-  automaticRunning = true;
-  try {
-    const [{ date: latest } = {}] = await automaticBackups(backupRoot);
-    const next = latest && latest + automaticPolicy.intervalHours * 3600000;
-    if (next !== undefined && next > Date.now()) {
-      backupScheduler = { status: 'scheduled', nextAt: new Date(next).toISOString() };
-      return;
-    }
-    if ((await freeMiB(data)) < automaticPolicy.minimumFreeMiB) {
-      backupScheduler = { status: 'insufficientSpace' };
-      return;
-    }
-    // Let installations and other maintenance finish before starting the snapshot.
-    if (coordinator.hasMaintenance || lightingPreparation.held || !(await Promise.all(ids.map(state))).some(Boolean)) {
-      nextBackupCheck = Date.now() + 5000;
-      return;
-    }
-    const policy = automaticPolicy;
-    await runMaintenance(ids, 'backup-auto', () =>
-      manageBackups(async backups => {
-        backupScheduler = { status: 'running' };
-        const saved = await backups.create(registry, ids, false, true);
-        const removed = await backups.prune(policy.keep);
-        incidents.succeeded('system', 'backup-auto', 0);
-        backupScheduler = {
-          status: 'scheduled',
-          lastBackupId: saved.id,
-          removed: removed.length,
-          nextAt: new Date(Date.parse(saved.createdAt) + policy.intervalHours * 3600000).toISOString(),
-        };
-      }),
-    );
-  } catch (error) {
-    backupScheduler = { status: 'failed' };
-    incidents.failed('system', 'backup-auto', error);
-  } finally {
-    automaticRunning = false;
-  }
-}
-
-/** @param {ComponentId} id */
-async function selectedVersions(id) {
-  // Recovery decides between the versions that an unfinished operation names.
-  if (restoreState.report.status !== 'clear' || (await restoreRecord(ids)) || (await readTransaction(id))) return null;
-  const current = await state(id);
-  return current && new Set([current.active.buildId, ...(current.previous ? [current.previous.buildId] : [])]);
-}
-
-// Replaced versions are removed when this Platform starts and after a change of the
-// installed versions. Only what an open program kept in place is tried again later.
-let cleanupRunning = false;
-let cleanupDue = true;
-// Let an update that restarted this supervisor finish and close its windows first.
-let nextCleanup = Date.now() + 20000;
-function requestCleanup() {
-  cleanupDue = true;
-  nextCleanup = Math.max(nextCleanup, Date.now() + 20000);
-}
-async function scheduleCleanup() {
-  if (!cleanupDue || cleanupRunning || nextCleanup > Date.now() || coordinator.closing || coordinator.hasMaintenance)
-    return;
-  cleanupRunning = true;
-  cleanupDue = false;
-  let pending = 0;
-  /** @type {unknown} */
-  let failure;
-  try {
-    const { removed, pending: kept } = await cleanInstallation({
-      install,
-      components: ids,
-      closing: () => coordinator.closing,
-      failed: error => {
-        failure ??= error;
-      },
-      async platformSelection() {
-        const active = (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim();
-        return active === platformBuildId && !(await exists(join(install, 'platform.transaction')))
-          ? new Set([active])
-          : null;
-      },
-      platformLock: task =>
-        withNativeLock(
-          '--platform-lock',
-          {
-            busy: { message: 'A HomeHub installation is in progress.', code: 'EBUSY' },
-            unavailable: { message: 'The installation lock is unavailable.', code: 'UNKNOWN' },
-          },
-          task,
-        ).then(
-          () => true,
-          error => {
-            if (error?.code !== 'EBUSY') throw error;
-            return false;
-          },
-        ),
-      componentSelection: selectedVersions,
-      async componentLock(id, task) {
-        const deadline = performance.now() + 10000;
-        while (!coordinator.canReconcile(id)) {
-          if (coordinator.closing || performance.now() >= deadline) return false;
-          await delay(50);
-        }
-        return coordinator.run([id], 'reconcile', task).then(
-          () => true,
-          error => {
-            if (error?.expose !== true) throw error;
-            return false; // Another operation took the component first.
-          },
-        );
-      },
-      async engineSelection() {
-        const versions = await selectedVersions('camera');
-        return (
-          versions &&
-          new Set(
-            await Promise.all(
-              [...versions].map(build => sha256(join(codeDir('camera', build), registry.go2rtc.entry))),
-            ),
-          )
-        );
-      },
-    });
-    pending = kept;
-    if (removed) await event('system', 'install-cleanup', 'completed');
-  } catch (error) {
-    failure ??= error;
-    pending = 1;
-  } finally {
-    cleanupRunning = false;
-    if (failure !== undefined) incidents.failed('system', 'install-cleanup', failure);
-    else incidents.succeeded('system', 'install-cleanup', 0);
-    if (pending) {
-      cleanupDue = true;
-      nextCleanup = Math.max(nextCleanup, Date.now() + 300000);
-    }
-  }
-}
+const versionCleanup = new VersionCleanup({
+  incidents,
+  busy: () => coordinator.closing || coordinator.hasMaintenance,
+  removed: () => event('system', 'install-cleanup', 'completed'),
+  clean: installationCleaner({
+    registry,
+    components: ids,
+    platformBuildId,
+    coordinator,
+    recovering: async id =>
+      restoreState.report.status !== 'clear' || Boolean((await restoreRecord(ids)) || (await readTransaction(id))),
+  }),
+});
 
 /** @param {ComponentId} id @param {string} capability @param {number} [version] @param {string} [expectedBuildId] */
 async function clusterComponent(id, capability, version = 1, expectedBuildId) {
@@ -870,22 +651,6 @@ async function clusterComponent(id, capability, version = 1, expectedBuildId) {
 
 function lightingRecoveryHeld() {
   return restoreState.holds('lighting') || lightingPreparation.held || transactions.blocksRuntime('lighting');
-}
-
-function lightingPilotStatus() {
-  return lightingPilot.status(trial || lightingRecoveryHeld());
-}
-
-async function lightingPilotRuntime() {
-  if (await platformIsTrial()) return null;
-  await transactions.check('lighting');
-  if (lightingRecoveryHeld()) return null;
-  const active = (await state('lighting'))?.active;
-  if (!active) return null;
-  return {
-    buildId: active.buildId,
-    executable: () => clusterComponent('lighting', 'clusterPowerWorker', 4, active.buildId),
-  };
 }
 
 async function ensureEnrollmentReady() {
@@ -974,7 +739,7 @@ async function shutdown() {
   if (maintenance?.pending() || restoreState.active) throw rejected('Component is busy');
   coordinator.beginShutdown();
   try {
-    await lightingPilot.close();
+    await lightingPilot.pilot.close();
     await coordinator.waitForIdle();
   } catch (error) {
     coordinator.cancelShutdown();
@@ -1007,8 +772,8 @@ const dispatch = createSupervisorDispatcher(
       dreamePilot,
       dreameHistory,
       historyContext,
-      pilot: lightingPilot,
-      pilotStatus: lightingPilotStatus,
+      pilot: lightingPilot.pilot,
+      pilotStatus: () => lightingPilot.status(),
       ids,
       runMaintenance,
       ensureEnrollmentReady,
@@ -1069,14 +834,12 @@ await agent.load();
 await dreameReplica.load();
 await dreamePilot.load();
 await dreameHistory.load();
-await lightingPilot.load();
+await lightingPilot.pilot.load();
 await lightingPreparation.load();
 await events();
 try {
-  automaticPolicy = backupPolicy(await optional(join(data, 'backup-policy.json'), null));
-  if (automaticPolicy) backupScheduler = { status: 'waiting' };
+  automaticBackup.configure(await optional(join(data, 'backup-policy.json'), null));
 } catch {
-  backupScheduler = { status: 'invalidPolicy' };
   await event('system', 'backup-auto', 'invalidPolicy', 'error');
 }
 if (!trial) await checkMaintenanceJournal();
@@ -1092,6 +855,26 @@ async function initializeRecovery() {
 function worker(action, pass) {
   if (pass) void incidents.watch('system', action, () => pass);
 }
+const applicationSync = new ApplicationSync(
+  applicationTasks({ aircare: componentPort(registry, 'aircare') }),
+  [
+    {
+      component: 'dreame',
+      name: 'replica',
+      run: () => dreameReplica.tick(scope => agent.replicaApi(scope), dreameShortcutEngine, agent.gate),
+    },
+  ],
+  {
+    gate: agent.gate,
+    coordinator,
+    incidents,
+    folder(id) {
+      const group = groups.get(id);
+      return group && alive(group.app) ? group.dataDir : null;
+    },
+    api: () => (agent.shadow ? null : agent.replicaApi()),
+  },
+);
 const turn = new SupervisorTurn(
   {
     closing: () => coordinator.closing,
@@ -1113,11 +896,7 @@ const turn = new SupervisorTurn(
           ),
       },
       { name: 'dreame-history', run: () => worker('dreame-history', dreameHistory.tick(historyContext())) },
-      { name: 'dreame-replica', run: () => reconcileDreame() },
-      { name: 'climate-schedules', run: () => reconcileHouseholdSchedules('climate') },
-      { name: 'lighting-schedules', run: () => reconcileHouseholdSchedules('lighting') },
-      { name: 'aircare-schedules', run: () => reconcileAircareSchedules() },
-      { name: 'camera-presentation', run: () => reconcileCameraPresentation() },
+      ...applicationSync.steps(),
       {
         name: 'web-ui',
         run: () => {
@@ -1128,13 +907,13 @@ const turn = new SupervisorTurn(
         name: 'automatic-backup',
         detached: true,
         run: () => {
-          if (restoreState.report.status === 'clear') return scheduleBackup();
+          if (restoreState.report.status === 'clear' && !coordinator.closing) return automaticBackup.tick();
         },
       },
-      { name: 'install-cleanup', detached: true, run: scheduleCleanup },
+      { name: 'install-cleanup', detached: true, run: () => versionCleanup.tick() },
       { name: 'restore-recovery', detached: true, run: () => restoreState.tick() },
       { name: 'operations-journal', run: checkMaintenanceJournal },
-      { name: 'components', run: supervisorTick },
+      { name: 'components', run: () => components.tick() },
     ],
   },
   incidents,
@@ -1145,19 +924,11 @@ await new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(pipe, () => resolve(undefined));
 });
-const pilotTimer = setInterval(() => {
-  if (turn.recoveryDone && !trial && lightingPilot.configured && coordinator.canReconcile('lighting')) {
-    void background('lighting', 'pilot', () => lightingPilot.tick());
-  }
-}, 750);
-pilotTimer.unref();
+lightingPilot.start(() => turn.recoveryDone);
 const dreameManualTimer = setInterval(() => {
   void incidents.watch('system', 'dreame-manual', () => dreameHistory.wakeManual(historyContext));
 }, 200);
 dreameManualTimer.unref();
-let aircareSchedulesAfter = 0;
-// When each application's copy of its shared schedules was last confirmed to be current.
-const confirmedAt = new Map();
 // A bell or a changed cloud head wakes the loop instead of waiting out the pause, but never
 // faster than four turns a second.
 let wakeLoop = () => {};
@@ -1176,148 +947,11 @@ const sleepUntilWoken = (/** @type {number} */ milliseconds) =>
     };
   });
 agent.onWake(() => wakeLoop());
-const gate = agent.gate;
-gate.onOutcome((scope, error) => {
+agent.gate.onOutcome((scope, error) => {
   const id = scope.startsWith('dreame') ? 'dreame' : scope;
   if (error === undefined) incidents.succeeded(id, 'sync:' + scope);
   else incidents.failed(id, 'sync:' + scope, error, syncPatience);
 });
-// For work that reads through the gate: the gate has reported a failed read, and being refused the
-// component is expected.
-const reportedByGate = () => {};
-// The applications stop trusting a schedule copy after 15-20 seconds. While the cloud's heads prove
-// the copy is still the latest, its stamp is renewed locally and no request is made.
-/** @typedef {import('./cluster/control-plane.mts').ControlPlane} ControlPlane */
-/** @param {ComponentId} id @param {'climate' | 'lighting' | 'aircare'} scope @param {string} file @param {{ origin: string, home: string }} api */
-function confirmSchedules(id, scope, file, api) {
-  if (!gate.current(scope) || performance.now() - (confirmedAt.get(scope) ?? -Infinity) < confirmEvery) return;
-  void background(
-    id,
-    'confirm:' + scope,
-    async () => {
-      // Asked again under the component's lock: a change may have been announced meanwhile.
-      if (gate.current(scope) && (await confirmProjection(file, JSON.stringify([api.origin, api.home]))))
-        confirmedAt.set(scope, performance.now());
-    },
-    syncPatience,
-  );
-}
-async function reconcileDreame() {
-  if (!coordinator.canReconcile('dreame')) return;
-  const dreameGroup = groups.get('dreame');
-  const running = alive(dreameGroup?.app) && dreameGroup ? dreameGroup : null;
-  if (running) {
-    gate.local('dreame-default', await localFingerprint(running.dataDir, ['default-device.json']));
-    gate.local('dreame-alias', await localFingerprint(running.dataDir, ['shortcut-aliases', 'shortcut-alias-sync']));
-    gate.local('dreame-cleaning', await localFingerprint(running.dataDir, ['cleaning-defaults.json']));
-  }
-  const settingsApi = running ? agent.replicaApi() : null;
-  /** @param {'dreame-default' | 'dreame-alias' | 'dreame-cleaning'} scope @param {(folder: string, api: ControlPlane) => Promise<unknown>} sync */
-  const settings = async (scope, sync) => {
-    if (settingsApi && running && gate.due(scope)) await gate.read(scope, () => sync(running.dataDir, settingsApi));
-  };
-  // One reconcile owns the Dreame data folder at a time, so the home's
-  // default robot is projected in the same turn as the shortcut replica.
-  void coordinator
-    .run(['dreame'], 'reconcile', () =>
-      Promise.allSettled([
-        incidents.watch('dreame', 'replica', () =>
-          dreameReplica.tick(
-            scope => agent.replicaApi(scope),
-            (device, floor, collection) => {
-              const group = groups.get('dreame');
-              return alive(group?.app) && group.dreameReplicaToken && group.active
-                ? dreameReplicaEndpoint(
-                    componentPort(registry, 'dreame'),
-                    group.dreameReplicaToken,
-                    group.active.generation,
-                    device,
-                    floor,
-                    collection,
-                  )
-                : null;
-            },
-            gate,
-          ),
-        ),
-        settings('dreame-default', syncDreameDefaultDevice),
-        settings('dreame-alias', syncDreameAliases),
-        settings('dreame-cleaning', syncDreameCleaningDefaults),
-      ]),
-    )
-    .catch(reportedByGate);
-}
-/** @param {'climate' | 'lighting'} adapter */
-async function reconcileHouseholdSchedules(adapter) {
-  const group = groups.get(adapter);
-  if (!group || !alive(group.app)) return;
-  // The app asks for a claim through request files; those, and local edits, make the scope due.
-  gate.local(
-    adapter,
-    await localFingerprint(group.dataDir, ['household-schedules-edits.json', 'household-schedule-requests']),
-  );
-  if (coordinator.closing || agent.shadow || !alive(group.app) || !coordinator.canReconcile(adapter)) return;
-  const api = agent.replicaApi();
-  if (api && gate.due(adapter)) {
-    void coordinator
-      .run([adapter], 'reconcile', () =>
-        gate.read(adapter, async () => {
-          await householdScheduleRequests(group.dataDir, adapter, api);
-          const complete = await syncHouseholdSchedules(group.dataDir, adapter, api);
-          await householdScheduleRequests(group.dataDir, adapter, api);
-          confirmedAt.set(adapter, performance.now());
-          return complete;
-        }),
-      )
-      .catch(reportedByGate);
-  } else if (api) confirmSchedules(adapter, adapter, join(group.dataDir, 'household-schedules-cloud.json'), api);
-}
-async function reconcileAircareSchedules() {
-  const aircare = groups.get('aircare');
-  if (!aircare || !alive(aircare.app)) return;
-  gate.local('aircare', await localFingerprint(aircare.dataDir, ['aircare-schedule-edits.json']));
-  if (
-    coordinator.closing ||
-    agent.shadow ||
-    performance.now() < aircareSchedulesAfter ||
-    !alive(aircare.app) ||
-    !coordinator.canReconcile('aircare')
-  )
-    return;
-  const api = agent.replicaApi();
-  // A schedule fires in the first seconds of its minute, so that minute always reads the cloud.
-  if (
-    api &&
-    (gate.due('aircare') || (await aircareScheduleMinute(aircare.dataDir))) &&
-    coordinator.canReconcile('aircare')
-  ) {
-    aircareSchedulesAfter = performance.now() + 2500;
-    void coordinator
-      .run(['aircare'], 'reconcile', () =>
-        gate.read('aircare', async () => {
-          const complete = await syncAircareSchedules(
-            aircare.dataDir,
-            api,
-            aircareScheduleEndpoint(componentPort(registry, 'aircare')),
-          );
-          confirmedAt.set('aircare', performance.now());
-          return complete;
-        }),
-      )
-      .catch(reportedByGate);
-  } else if (api) confirmSchedules('aircare', 'aircare', join(aircare.dataDir, 'aircare-schedule-cloud.json'), api);
-}
-async function reconcileCameraPresentation() {
-  const camera = groups.get('camera');
-  if (!camera || !alive(camera.app)) return;
-  gate.local('camera', await localFingerprint(camera.dataDir, ['camera-presentation.json']));
-  if (coordinator.closing || !alive(camera.app) || !gate.due('camera') || !coordinator.canReconcile('camera')) return;
-  const api = agent.replicaApi();
-  if (api)
-    void coordinator
-      .run(['camera'], 'reconcile', () => gate.read('camera', () => syncCameraPresentation(camera.dataDir, api)))
-      .catch(reportedByGate);
-}
 while (true) {
   turnStarted = performance.now();
   await turn.run();

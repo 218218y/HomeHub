@@ -40,7 +40,7 @@ export function closePortReader() {
 }
 
 type ManagedProcess = ChildProcess & { launchError?: string };
-type Group = {
+export type Group = {
   app: ManagedProcess;
   engine?: ManagedProcess;
   engineVersion?: string;
@@ -275,6 +275,12 @@ export async function startGroup(
     preflight,
   );
   return Object.assign(group, { app });
+}
+
+/** The Dreame engine stops a moving robot when its supervisor is gone. */
+export async function heartbeat(id: ComponentId, group: Group) {
+  if (id !== 'dreame') return;
+  await fs.writeFile(join(group.dataDir, 'supervisor-heartbeat'), group.app.pid + ' ' + Date.now() + '\n');
 }
 
 export async function recoverCameraEngine(
