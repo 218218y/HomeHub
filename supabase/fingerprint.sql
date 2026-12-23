@@ -1,11 +1,13 @@
 -- Reads the schema of HomeHub and changes nothing. The result is one JSON object: the name of
 -- every function, column, constraint, index and trigger, with a digest of its definition.
+-- A line that is only a comment does not count.
 -- CI runs it on supabase/migrations. scripts/compare-schema.mts compares that with production.
 with schemas as (
     select oid, nspname from pg_catalog.pg_namespace where nspname in ('public','homehub_private')
 ), functions as (
     select 'function ' || p.oid::regprocedure::text as name,
-        pg_catalog.md5(replace(pg_catalog.pg_get_functiondef(p.oid), chr(13), '') || array_to_string(array(
+        pg_catalog.md5(regexp_replace(
+            replace(pg_catalog.pg_get_functiondef(p.oid), chr(13), ''), '\n[ \t]*--[^\n]*', '', 'g') || array_to_string(array(
             select r.rolname::text from pg_catalog.pg_roles r
             where r.rolname in ('anon','authenticated','service_role')
               and pg_catalog.has_function_privilege(r.oid, p.oid, 'execute') order by 1), ',')) as digest
