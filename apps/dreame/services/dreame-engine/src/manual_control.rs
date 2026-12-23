@@ -203,6 +203,10 @@ impl Permit {
 }
 
 impl ManualControl {
+    pub(super) fn poisoned(&self) -> bool {
+        self.0.is_poisoned()
+    }
+
     // A request waiting for admission must not keep a different robot busy.
     // Already-issued permits remain fenced by the selected-device epoch.
     pub(super) fn cancel_pending(&self, device: Uuid) {

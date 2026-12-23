@@ -67,6 +67,10 @@ impl Journal {
         Self(data_dir.join("command-receipts"), Mutex::new(()))
     }
 
+    pub fn poisoned(&self) -> bool {
+        self.1.is_poisoned()
+    }
+
     fn lock(&self) -> io::Result<MutexGuard<'_, ()>> {
         self.1
             .lock()

@@ -9,8 +9,8 @@ use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -44,10 +44,12 @@ impl Account {
 
     pub(super) async fn shutdown(&mut self, app: &App) {
         self.cancel_sign_in();
+        // Also the way out of a damaged engine: every robot that is being driven must
+        // still get its stop.
         let runtimes: Vec<_> = app
             .runtimes
             .read()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .values()
             .map(|entry| entry.bridge.clone())
             .collect();
@@ -146,9 +148,13 @@ fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
     let epoch = runtime.reset(snapshot);
     let client = account.client.clone().expect("worker requires an account");
     let worker_app = runtime.clone();
+    let watch = crate::fault::WorkerWatch(runtime.clone());
     account.workers.insert(
         id,
-        tokio::spawn(async move { run_worker(&worker_app, epoch, client, id, info).await }),
+        tokio::spawn(async move {
+            let _watch = watch;
+            run_worker(&worker_app, epoch, client, id, info).await
+        }),
     );
     let entry = RuntimeEntry {
         router: device_routes(runtime.clone()),
