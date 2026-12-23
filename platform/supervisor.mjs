@@ -10,6 +10,7 @@ import { maintenanceRequest } from './supervisor-policy.mts';
 import { argument, createSupervisorDispatcher } from './supervisor-dispatch.mts';
 import { backupCommands, lifecycleCommands } from './supervisor-maintenance.mts';
 import { SupervisorTurn } from './supervisor-turn.mts';
+import { Incidents } from './incidents.mts';
 import { clusterCommands } from './cluster/supervisor-commands.mts';
 import { gatewayAccess, gatewayTls } from './gateway-access.mjs';
 import { listenGateway } from './gateway.mts';
@@ -30,7 +31,7 @@ import { recoverDirectory } from './directory-replacement.mjs';
 import { sha256 } from './integrity.mjs';
 import { recoverRestore, restoreRecord } from './restore-journal.mjs';
 import { processEvents } from './diagnostics.mjs';
-import { fault, faults, publicFault, recordFault } from './faults.mjs';
+import { fault, faultCode, faults, publicFault, recordFault } from './faults.mjs';
 import { HealthMonitor, portOwnership, recoveryDecision } from './health-monitor.mts';
 import { sameVersion } from './component-state.mts';
 import { OperationCoordinator, rejected } from './operation-coordinator.mts';
@@ -83,6 +84,12 @@ const trialChecks = new Map();
 const webToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
 /** @type {Map<ComponentId, ManagedGroup>} */
 const groups = new Map();
+// Every failure that is contained here and not shown to whoever asked goes through this.
+const incidents = new Incidents((id, action, error) => { void event(id, action, faultCode(error)); },
+  (id, action) => { void event(id, action, 'recovered'); });
+// A cloud read, or a reader that Windows restarts, may fail for a moment without being a fault.
+const readerPatience = 15_000;
+const syncPatience = 300_000;
 const healthState = new HealthMonitor();
 const lightingPreparationJournal = join(stateDir, 'lighting.dev-preparation.json');
 const lightingPreparation = new LightingPreparation({
@@ -106,7 +113,7 @@ const lightingPreparation = new LightingPreparation({
   async assertFree() {
     if (groups.has('lighting')) throw rejected('The Lighting process has not drained.');
     try { await assertFree('lighting', registry.ports); }
-    catch { throw rejected('The installed Lighting listener is busy or ownership is unavailable.'); }
+    catch (error) { throw rejected('The installed Lighting listener is busy or ownership is unavailable.', error); }
   },
 });
 const transactions = new TransactionManager({ read: readTransaction, write: beginTransaction, remove: endTransaction,
@@ -116,10 +123,13 @@ const restoreState = new RestoreCoordinator(ids, {
   recover: async record => { await recoverRestore(record, stop); },
   async recovered(id, restart) {
     healthState.clearFailure(id);
-    await event(id, 'recovery', 'restoreReverted').catch(() => {});
+    await event(id, 'recovery', 'restoreReverted');
     if (restart) {
-      const original = await state(id).catch(() => null);
-      if (original?.desired === 'running') await start(id, original.active).catch(() => healthState.fail(id, 'rollbackRestartFailed'));
+      const original = await state(id).catch(() => null); // The next turn reads it again and reports it.
+      if (original?.desired === 'running') await start(id, original.active).catch(error => {
+        healthState.fail(id, 'rollbackRestartFailed');
+        return event(id, 'recovery', startupReason(error));
+      });
     }
   },
 });
@@ -161,7 +171,6 @@ let lanAccess;
 /** @type {Awaited<ReturnType<typeof operations>> | undefined} */
 let maintenance;
 let nextJournalRead = 0;
-let journalReported = false;
 let nextBackupCheck = 0;
 /** @type {{ status: string, nextAt?: string, lastBackupId?: string, removed?: number }} */
 let backupScheduler = { status: 'disabled' };
@@ -180,7 +189,7 @@ async function reportFailure(error, action, component, id) {
   const result = publicFault(error, record);
   try { await recordFault(record); }
   catch {
-    await event('system', 'diagnostics', 'faultJournalUnavailable').catch(() => {});
+    await event('system', 'diagnostics', 'faultJournalUnavailable');
     result.error = (error instanceof Error && 'expose' in error && error.expose === true ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
     result.errorCode = 'diagnosticsUnavailable';
     delete result.errorId;
@@ -197,9 +206,20 @@ async function heartbeat(id, group) {
     await fs.writeFile(join(group.dataDir, 'supervisor-heartbeat'), group.app.pid + ' ' + Date.now() + '\n');
   }
 }
+/** Null means that the ownership of the ports is unknown. */
+async function portRows() {
+  try {
+    const rows = await listeners();
+    incidents.succeeded('system', 'port-reader');
+    return rows;
+  } catch (error) {
+    if (!coordinator.closing) incidents.failed('system', 'port-reader', error, readerPatience);
+    return null;
+  }
+}
 /** @param {ComponentId} id @param {PortRows} rows */
 async function inspect(id, rows) {
-  let invalid = false;
+  let invalid = false; // Shown as stateCheckFailed.
   const current = await state(id).catch(() => { invalid = true; return null; });
   const group = groups.get(id);
   const processId = group && alive(group.app) ? group.app.pid ?? null : null;
@@ -219,6 +239,7 @@ async function describe(id, rows) {
   const spec = componentSpec(registry, id);
   const port = componentPort(registry, id);
   const { current, group, desired, processId, target, health: { engineReady, ...health } } = await inspect(id, rows);
+  // Labels only. An installed version that cannot be read is reported when it is started.
   const active = current && await metadata(codeDir(id, current.active.buildId)).catch(() => null);
   const previous = current?.previous && await metadata(codeDir(id, current.previous.buildId)).catch(() => null);
   return {
@@ -232,7 +253,7 @@ async function describe(id, rows) {
 }
 
 async function status() {
-  const rows = await listeners().catch(() => null);
+  const rows = await portRows();
   return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, platformTrial: trial, lan: lan.status(), automaticBackup: backupScheduler,
     cluster: { ...agent.status(), lightingPilot: lightingPilotStatus() },
     restoreRecovery: restoreState.report, restoreResumeFailures: restoreState.resumeFailures, versionRecovery: transactions.report,
@@ -253,6 +274,7 @@ async function support() {
     lan: { enabled: system.lan.enabled, listening: system.lan.listening, error: system.lan.error, configError: system.lan.configError,
       listeners: system.lan.listeners.map(({ id, scope, listening, error, reason }) => ({ id, scope, listening, error, reason })) },
     processes: await processEvents(),
+    // An unreadable journal is reported as faultJournalUnavailable by the next failure.
     faults: (await faults().catch(() => [])).slice(-40),
   };
 }
@@ -261,8 +283,9 @@ const openPinFile = join(stateDir, 'open-target.json');
 /** What the desktop shortcut opens now (see open-target.mts), with the Hub state that CLI open-target waits for. */
 async function openTarget() {
   const [hub, pin, gateways] = await Promise.all([
-    listeners().catch(() => null).then(rows => describe('hub', rows)),
+    portRows().then(rows => describe('hub', rows)),
     readOpenPin(openPinFile),
+    // The listeners read the same files and report what is wrong with them.
     agent.shadow ? noGateway : readGatewayConfiguration(data, Object.values(registry.ports)).catch(() => noGateway),
   ]);
   return { hub: hub.status, ...chooseOpenTarget(pin, hub.url, gateways) };
@@ -286,9 +309,9 @@ const lan = gatewayListeners({
     if (!lanAccess) throw new Error('LAN account storage is unavailable');
     return listenGateway({ ...settings, homeOrigin: local(componentPort(registry, 'hub')) }, data, lanAccess, {
       webUi,
-      target: async id => (await inspect(id, await listeners().catch(() => null))).target,
+      target: async id => (await inspect(id, await portRows())).target,
       status: async permitted => {
-        const rows = await listeners().catch(() => null);
+        const rows = await portRows();
         return Promise.all(permitted.map(async id => {
           const { health, target } = await inspect(id, rows);
           return { id, label: componentSpec(registry, id).label, status: health.status, available: Boolean(target), url: lanPage(id) };
@@ -298,11 +321,18 @@ const lan = gatewayListeners({
   },
   revoke: settings => lanAccess?.shutdown(gatewayBinding(settings)),
   restrict: settings => lanAccess?.restrict(gatewayBinding(settings), peer => settings.accepts(peer)),
-  report: (id, outcome) => { void event('system', 'lan:' + id, outcome).catch(() => {}); },
+  report: (id, outcome) => { void event('system', 'lan:' + id, outcome); },
 });
 
 async function platformIsTrial() {
-  if (trial) trial = (await fs.readFile(join(install, 'platform.active'), 'utf8').catch(() => '')).trim() !== platformBuildId;
+  if (!trial) return false;
+  try {
+    trial = (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim() !== platformBuildId;
+    incidents.succeeded('system', 'platform-selection');
+  } catch (error) {
+    // A first installation has no selection yet. Without a readable one this remains a trial.
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) incidents.failed('system', 'platform-selection', error);
+  }
   return trial;
 }
 /** @param {ComponentId} id */
@@ -361,39 +391,48 @@ async function start(id, active, verified, config = registry, options = {}) {
   }
 }
 
+/**
+ * One pass on a component that nobody waits for. Being refused is expected: maintenance or another
+ * pass owns the component now, and the loop asks again.
+ * @param {ComponentId} id @param {string} action @param {() => unknown} task @param {number} [patience]
+ */
+function background(id, action, task, patience) {
+  return coordinator.run([id], 'reconcile', () => incidents.watch(id, action, task, patience)).catch(() => false);
+}
+
 async function supervisorTick() {
   /** @type {Promise<PortRows> | undefined} */
   let rows;
-  /** @type {Promise<void>[]} */
+  /** @type {Promise<boolean>[]} */
   const online = [];
   for (const id of ids) {
     if (agent.shadow && id !== 'hub') continue;
     if (coordinator.onlineMaintenance(id)) {
       const group = groups.get(id);
       if (!group || !alive(group.app)) continue;
-      online.push((async () => {
-        const owners = await (rows ??= listeners().catch(() => null));
+      online.push(incidents.watch(id, 'health', async () => {
+        const owners = await (rows ??= portRows());
         if (!owners) return;
         const result = await health(id, registry, group, owners);
         if (groups.get(id) !== group || coordinator.blocksRouting(id)) return;
         healthState.record(id, result);
         await heartbeat(id, group);
-      })());
+      }));
       continue;
     }
     if (!coordinator.canReconcile(id)) {
       // Cloud replica work can own reconcile for several consecutive ticks.
       // Keep independent read-only health samples current in that interval.
       const group = groups.get(id);
-      if (group && alive(group.app) && !coordinator.blocksRouting(id)) online.push((async () => {
-        const owners = await (rows ??= listeners().catch(() => null));
+      if (group && alive(group.app) && !coordinator.blocksRouting(id)) online.push(incidents.watch(id, 'health', async () => {
+        const owners = await (rows ??= portRows());
         if (!owners) return;
         const result = await health(id, registry, group, owners);
         if (groups.get(id) === group && !coordinator.blocksRouting(id)) healthState.record(id,result);
-      })());
+      }));
       continue;
     }
-    void coordinator.run([id], 'reconcile', async () => {
+    void background(id, 'reconcile', async () => {
       await transactions.check(id);
       if (transactions.blocksRuntime(id)) {
         await stop(id);
@@ -407,7 +446,7 @@ async function supervisorTick() {
       }
       if (current?.desired !== 'running') return;
       if (group && alive(group.app)) {
-        const owners = await (rows ??= listeners().catch(() => null));
+        const owners = await (rows ??= portRows());
         if (!owners) {
           healthState.record(id, { live: null, ready: null, reason: 'networkOwnershipUnavailable' });
           return;
@@ -415,7 +454,7 @@ async function supervisorTick() {
         const result = await health(id, registry, group, owners);
         healthState.record(id, result);
         if (id === 'camera') {
-          await recoverCameraEngine(registry, group, owners, result).catch(() => event(id, 'watchdog', 'engineRestartFailed'));
+          await incidents.watch(id, 'engine-restart', () => recoverCameraEngine(registry, group, owners, result));
         }
         if (result.ready) {
           group.stableSince ??= Date.now();
@@ -447,9 +486,9 @@ async function supervisorTick() {
         healthState.fail(id, reason);
         await event(id, 'watchdog', reason);
       }
-    }).catch(() => event(id, 'watchdog', 'reconcileFailed').catch(() => {}));
+    });
   }
-  await Promise.allSettled(online);
+  await Promise.all(online);
 }
 
 function verifyPlatformTrial() {
@@ -460,7 +499,10 @@ function verifyPlatformTrial() {
       const current = await state(id);
       if (current?.desired === 'running') await lifecycle.verifyTrial(id, current.active);
       trialChecks.set(id, 'verified');
-    }).catch(() => trialChecks.set(id, 'failed'));
+    }).catch(error => {
+      trialChecks.set(id, 'failed');
+      return event(id, 'preflight', startupReason(error));
+    });
   }
 }
 
@@ -489,12 +531,13 @@ async function scheduleBackup() {
       backupScheduler = { status: 'running' };
       const saved = await backups.create(registry, ids, false, true);
       const removed = await backups.prune(policy.keep);
+      incidents.succeeded('system', 'backup-auto', 0);
       backupScheduler = { status: 'scheduled', lastBackupId: saved.id, removed: removed.length,
         nextAt: new Date(Date.parse(saved.createdAt) + policy.intervalHours * 3600000).toISOString() };
     }));
-  } catch {
+  } catch (error) {
     backupScheduler = { status: 'failed' };
-    await event('system', 'backup-auto', 'failed').catch(() => {});
+    incidents.failed('system', 'backup-auto', error);
   } finally { automaticRunning = false; }
 }
 
@@ -521,9 +564,12 @@ async function scheduleCleanup() {
   cleanupRunning = true;
   cleanupDue = false;
   let pending = 0;
+  /** @type {unknown} */
+  let failure;
   try {
     const { removed, pending: kept } = await cleanInstallation({
       install, components: ids, closing: () => coordinator.closing,
+      failed: error => { failure ??= error; },
       async platformSelection() {
         const active = (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim();
         return active === platformBuildId && !await exists(join(install, 'platform.transaction')) ? new Set([active]) : null;
@@ -531,7 +577,10 @@ async function scheduleCleanup() {
       platformLock: task => withNativeLock('--platform-lock', {
         busy: { message: 'A HomeHub installation is in progress.', code: 'EBUSY' },
         unavailable: { message: 'The installation lock is unavailable.', code: 'UNKNOWN' },
-      }, task).then(() => true, () => false),
+      }, task).then(() => true, error => {
+        if (error?.code !== 'EBUSY') throw error;
+        return false;
+      }),
       componentSelection: selectedVersions,
       async componentLock(id, task) {
         const deadline = performance.now() + 10000;
@@ -539,7 +588,10 @@ async function scheduleCleanup() {
           if (coordinator.closing || performance.now() >= deadline) return false;
           await delay(50);
         }
-        return coordinator.run([id], 'reconcile', task).then(() => true, () => false);
+        return coordinator.run([id], 'reconcile', task).then(() => true, error => {
+          if (error?.expose !== true) throw error;
+          return false; // Another operation took the component first.
+        });
       },
       async engineSelection() {
         const versions = await selectedVersions('camera');
@@ -547,11 +599,14 @@ async function scheduleCleanup() {
       },
     });
     pending = kept;
-    if (removed) await event('system', 'install-cleanup', 'completed').catch(() => {});
-  } catch {
+    if (removed) await event('system', 'install-cleanup', 'completed');
+  } catch (error) {
+    failure ??= error;
     pending = 1;
   } finally {
     cleanupRunning = false;
+    if (failure !== undefined) incidents.failed('system', 'install-cleanup', failure);
+    else incidents.succeeded('system', 'install-cleanup', 0);
     if (pending) {
       cleanupDue = true;
       nextCleanup = Math.max(nextCleanup, Date.now() + 300000);
@@ -598,7 +653,7 @@ async function ensureEnrollmentReady() {
       throw rejected('Stop all managed hardware components before enabling shadow mode.');
     }
   }
-  const rows = await listeners().catch(() => null);
+  const rows = await portRows();
   const hardwarePorts = Object.entries(registry.ports).filter(([component]) => component !== 'hub').map(([, port]) => port);
   if (!rows || rows.some(row => hardwarePorts.includes(row.port))) {
     throw rejected('Hardware ports are in use or their ownership could not be verified.');
@@ -612,7 +667,7 @@ async function lanAccount(args) {
   try { return await lanAccess.update(action, name, role, resources); }
   catch (error) {
     throw rejected(error instanceof Error && /^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message) ?
-      error.message : 'LAN account operation failed');
+      error.message : 'LAN account operation failed', error);
   }
 }
 
@@ -646,12 +701,12 @@ function changeLightingPreparation(command, [id, value]) {
         throw rejected('Platform or component maintenance is in progress.');
       }
       const result = await lightingPreparation.prepare(value);
-      await event(id, 'dev-lighting-prepare', 'quiesced').catch(() => {});
+      await event(id, 'dev-lighting-prepare', 'quiesced');
       return result;
     }
     const result = await lightingPreparation.release(value);
     healthState.clearFailure(id);
-    await event(id, 'dev-lighting-release', 'released').catch(() => {});
+    await event(id, 'dev-lighting-release', 'released');
     return result;
   });
 }
@@ -671,7 +726,7 @@ async function shutdown() {
   await dreameReplica.close();
   await dreamePilot.close();
   await agent.close();
-  await Promise.allSettled(ids.map(stop));
+  await Promise.all(ids.map(id => stop(id).catch(error => event(id, 'shutdown', faultCode(error)))));
   closePortReader();
   const eventsPending = await eventJournal.drain();
   if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
@@ -692,7 +747,7 @@ const dispatch = createSupervisorDispatcher({
   'lan-account': lanAccount,
   'web-ui': args => webUi.command(args).catch(error => {
     if (error?.expose) throw error;
-    throw rejected('Web UI operation failed. Check the configured feed or local release and cache.');
+    throw rejected('Web UI operation failed. Check the configured feed or local release and cache.', error);
   }),
   operations: getOperations,
   'queue-operation': args => enqueueOperation(args, false),
@@ -712,12 +767,8 @@ async function checkMaintenanceJournal() {
   nextJournalRead = Date.now() + 5000;
   try {
     maintenance = await operations(stateDir, (action, args) => dispatch(action, args, 'web'), reportFailure);
-  } catch {
-    if (!journalReported) {
-      journalReported = true;
-      await event('system', 'operations', 'journalUnavailable').catch(() => {});
-    }
-  }
+    incidents.succeeded('system', 'operations-journal', 0);
+  } catch (error) { incidents.failed('system', 'operations-journal', error); }
 }
 
 await init();
@@ -733,14 +784,19 @@ try {
   if (automaticPolicy) backupScheduler = { status: 'waiting' };
 } catch {
   backupScheduler = { status: 'invalidPolicy' };
-  await event('system', 'backup-auto', 'invalidPolicy').catch(() => {});
+  await event('system', 'backup-auto', 'invalidPolicy');
 }
 if (!trial) await checkMaintenanceJournal();
 async function initializeRecovery() {
   await restoreState.check(true);
   await Promise.all(ids.filter(id => !restoreState.holds(id)).map(id => transactions.check(id)));
 }
-// The cloud workers keep their own state and retries, so a rejected pass is theirs to report.
+/**
+ * A pass of a cloud worker that the loop does not wait for. The worker shows a lost connection or a
+ * missing approval as its own state, so what still rejects here is a fault.
+ * @param {string} action @param {Promise<unknown> | null | undefined | void} pass
+ */
+function worker(action, pass) { if (pass) void incidents.watch('system', action, () => pass); }
 const turn = new SupervisorTurn({
   closing: () => coordinator.closing,
   always: [
@@ -751,9 +807,9 @@ const turn = new SupervisorTurn({
   duringTrial: [{ name: 'trial-verification', run: verifyPlatformTrial }],
   recovery: { name: 'recovery', run: initializeRecovery },
   ordinary: [
-    { name: 'cloud-agent', run: () => { void agent.tick()?.catch(() => {}); } },
-    { name: 'dreame-pilot', run: () => { void dreamePilot.tick(() => agent.dreameCloudPilotContext())?.catch(() => {}); } },
-    { name: 'dreame-history', run: () => { void dreameHistory.tick(historyContext())?.catch(() => {}); } },
+    { name: 'cloud-agent', run: () => worker('cloud-agent', agent.tick()) },
+    { name: 'dreame-pilot', run: () => worker('dreame-pilot', dreamePilot.tick(() => agent.dreameCloudPilotContext())) },
+    { name: 'dreame-history', run: () => worker('dreame-history', dreameHistory.tick(historyContext())) },
     { name: 'dreame-replica', run: () => reconcileDreame() },
     { name: 'climate-schedules', run: () => reconcileHouseholdSchedules('climate') },
     { name: 'lighting-schedules', run: () => reconcileHouseholdSchedules('lighting') },
@@ -766,8 +822,7 @@ const turn = new SupervisorTurn({
     { name: 'operations-journal', run: checkMaintenanceJournal },
     { name: 'components', run: supervisorTick },
   ],
-}, (step, error) => { void event('system', 'loop:' + step, fault(error, undefined, undefined).code).catch(() => {}); },
-step => { void event('system', 'loop:' + step, 'recovered').catch(() => {}); });
+}, incidents);
 if (!trial) await turn.recover();
 const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
@@ -776,11 +831,13 @@ await new Promise((resolve, reject) => {
 });
 const pilotTimer = setInterval(() => {
   if (turn.recoveryDone && !trial && lightingPilot.configured && coordinator.canReconcile('lighting')) {
-    void coordinator.run(['lighting'], 'reconcile', () => lightingPilot.tick()).catch(() => {});
+    void background('lighting', 'pilot', () => lightingPilot.tick());
   }
 }, 750);
 pilotTimer.unref();
-const dreameManualTimer = setInterval(() => dreameHistory.wakeManual(historyContext), 200);
+const dreameManualTimer = setInterval(() => {
+  void incidents.watch('system', 'dreame-manual', () => dreameHistory.wakeManual(historyContext));
+}, 200);
 dreameManualTimer.unref();
 let aircareSchedulesAfter = 0;
 // When each application's copy of its shared schedules was last confirmed to be current.
@@ -799,16 +856,24 @@ const sleepUntilWoken = (/** @type {number} */ milliseconds) => new Promise(reso
 });
 agent.onWake(() => wakeLoop());
 const gate = agent.gate;
+gate.onOutcome((scope, error) => {
+  const id = scope.startsWith('dreame') ? 'dreame' : scope;
+  if (error === undefined) incidents.succeeded(id, 'sync:' + scope);
+  else incidents.failed(id, 'sync:' + scope, error, syncPatience);
+});
+// For work that reads through the gate: the gate has reported a failed read, and being refused the
+// component is expected.
+const reportedByGate = () => {};
 // The applications stop trusting a schedule copy after 15-20 seconds. While the cloud's heads prove
 // the copy is still the latest, its stamp is renewed locally and no request is made.
 /** @typedef {import('./cluster/control-plane.mts').ControlPlane} ControlPlane */
 /** @param {ComponentId} id @param {'climate' | 'lighting' | 'aircare'} scope @param {string} file @param {{ origin: string, home: string }} api */
 function confirmSchedules(id, scope, file, api) {
   if (!gate.current(scope) || performance.now() - (confirmedAt.get(scope) ?? -Infinity) < confirmEvery) return;
-  void coordinator.run([id], 'reconcile', async () => {
+  void background(id, 'confirm:' + scope, async () => {
     // Asked again under the component's lock: a change may have been announced meanwhile.
     if (gate.current(scope) && await confirmProjection(file, JSON.stringify([api.origin, api.home]))) confirmedAt.set(scope, performance.now());
-  }).catch(() => {});
+  }, syncPatience);
 }
 async function reconcileDreame() {
   if (!coordinator.canReconcile('dreame')) return;
@@ -827,16 +892,16 @@ async function reconcileDreame() {
   // One reconcile owns the Dreame data folder at a time, so the home's
   // default robot is projected in the same turn as the shortcut replica.
   void coordinator.run(['dreame'], 'reconcile', () => Promise.allSettled([
-    (async () => dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
+    incidents.watch('dreame', 'replica', () => dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
       const group = groups.get('dreame');
       return alive(group?.app) && group.dreameReplicaToken && group.active
         ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
         : null;
-    }, gate))(),
+    }, gate)),
     settings('dreame-default', syncDreameDefaultDevice),
     settings('dreame-alias', syncDreameAliases),
     settings('dreame-cleaning', syncDreameCleaningDefaults),
-  ])).catch(() => {});
+  ])).catch(reportedByGate);
 }
 /** @param {'climate' | 'lighting'} adapter */
 async function reconcileHouseholdSchedules(adapter) {
@@ -853,7 +918,7 @@ async function reconcileHouseholdSchedules(adapter) {
       await householdScheduleRequests(group.dataDir, adapter, api);
       confirmedAt.set(adapter, performance.now());
       return complete;
-    })).catch(() => {});
+    })).catch(reportedByGate);
   } else if (api) confirmSchedules(adapter, adapter, join(group.dataDir, 'household-schedules-cloud.json'), api);
 }
 async function reconcileAircareSchedules() {
@@ -870,7 +935,7 @@ async function reconcileAircareSchedules() {
       const complete = await syncAircareSchedules(aircare.dataDir, api, aircareScheduleEndpoint(componentPort(registry, 'aircare')));
       confirmedAt.set('aircare', performance.now());
       return complete;
-    })).catch(() => {});
+    })).catch(reportedByGate);
   } else if (api) confirmSchedules('aircare', 'aircare', join(aircare.dataDir, 'aircare-schedule-cloud.json'), api);
 }
 async function reconcileCameraPresentation() {
@@ -879,7 +944,7 @@ async function reconcileCameraPresentation() {
   gate.local('camera', await localFingerprint(camera.dataDir, ['camera-presentation.json']));
   if (coordinator.closing || !alive(camera.app) || !gate.due('camera') || !coordinator.canReconcile('camera')) return;
   const api = agent.replicaApi();
-  if (api) void coordinator.run(['camera'], 'reconcile', () => gate.read('camera', () => syncCameraPresentation(camera.dataDir, api))).catch(() => {});
+  if (api) void coordinator.run(['camera'], 'reconcile', () => gate.read('camera', () => syncCameraPresentation(camera.dataDir, api))).catch(reportedByGate);
 }
 while (true) {
   turnStarted = performance.now();

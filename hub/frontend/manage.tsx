@@ -19,12 +19,26 @@ const actions: Readonly<Record<string, string>> = {
   preflight: 'בדיקת גרסה', watchdog: 'פיקוח', recovery: 'התאוששות מעדכון', shutdown: 'סגירה',
   shortcuts: 'שחזור קיצורי Dreame', 'backup-portable': 'גיבוי נייד', 'transfer-create': 'הכנת העברת מכשירים', 'backup-auto': 'גיבוי אוטומטי',
   'install-cleanup': 'ניקוי גרסאות קודמות',
+  reconcile: 'בדיקת מצב הרכיב', health: 'בדיקת בריאות', 'engine-restart': 'הפעלת מנוע המצלמות', replica: 'סנכרון קיצורי Dreame',
+  pilot: 'תאורה מתוזמנת', 'port-reader': 'זיהוי הפורטים בשימוש', 'platform-selection': 'קריאת גרסת הפלטפורמה',
+  'operations-journal': 'יומן המשימות', 'cloud-agent': 'חיבור לענן', 'dreame-pilot': 'ניסוי ריצה בענן',
+  'dreame-history': 'ריצות Dreame', 'dreame-manual': 'שליטה ידנית ב־Dreame', diagnostics: 'יומן התקלות',
 };
+// These actions carry the name of the step or of the shared data after the colon.
+const actionKinds: Readonly<Record<string, string>> = { loop: 'שלב בפיקוח', sync: 'סנכרון', confirm: 'אימות נתונים מסונכרנים' };
+function actionLabel(action: string): string {
+  const [kind = '', name] = action.split(':');
+  return actions[action] ?? (name && actionKinds[kind] ? actionKinds[kind] + ' ' + name : action);
+}
 const outcomes: Readonly<Record<string, string>> = {
   ready: 'הושלם', completed: 'הושלם', started: 'הופעל', rolledBack: 'הגרסה שוחזרה',
   failed: 'נכשל', startupFailed: 'ההפעלה נכשלה', processExited: 'התהליך נסגר', portConflict: 'הפורט תפוס',
   restartPending: 'הפעלה ממתינה', forced: 'סגירה מאולצת', recovered: 'שוחזר',
   previousStateKept: 'הגרסה הקודמת נשמרה', commitRecovered: 'הגרסה החדשה נשמרה',
+  rejected: 'הפעולה נדחתה', operationFailed: 'הפעולה נכשלה', accessDenied: 'אין גישה', fileMissing: 'קובץ חסר',
+  resourceBusy: 'המשאב בשימוש', diskFull: 'אין מקום פנוי', databaseFailed: 'שגיאה במסד הנתונים', ioFailed: 'שגיאה באחסון',
+  timedOut: 'לא התקבלה תשובה בזמן', connectionFailed: 'החיבור נכשל', serviceFailed: 'השירות נכשל', serviceRefused: 'השירות דחה את הבקשה',
+  backupStorageUnavailable: 'תיקיית הגיבויים אינה זמינה', invalidPolicy: 'הגדרת הגיבוי פגומה', faultJournalUnavailable: 'יומן התקלות אינו זמין',
 };
 const states: Record<JobStatus, string> = {
   queued: 'ממתינה', running: 'מתבצעת', completed: 'הושלמה', failed: 'נכשלה', interrupted: 'נקטעה',
@@ -239,7 +253,7 @@ export function Management() {
         {events.value && <ul className="system-feed" id="events">
           {!events.value.length && <li>אין פעולות ביומן.</li>}
           {events.value.slice(-10).reverse().map((entry, index) => <li key={entry.date + entry.id + index}>
-            {[date(entry.date), entry.id, actions[entry.action] ?? entry.action,
+            {[date(entry.date), entry.id, actionLabel(entry.action),
               outcomes[entry.outcome] ?? entry.outcome].join(' · ')}
           </li>)}
         </ul>}

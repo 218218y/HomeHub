@@ -2,8 +2,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const onlineActions = new Set(['backup', 'backup-auto']);
 
-export function rejected(message: string): Error & { expose: true } {
-  return Object.assign(new Error(message), { expose: true as const });
+/** `cause` is for a failure whose own message is not shown: the diagnostics still get its code. */
+export function rejected(message: string, cause?: unknown): Error & { expose: true } {
+  return Object.assign(new Error(message, cause === undefined ? undefined : { cause }), { expose: true as const });
 }
 
 export class OperationCoordinator {

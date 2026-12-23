@@ -1183,6 +1183,24 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await fs.access(join(data, 'backups', (await cli('backup', 'hub')).id, 'backup.json'));
   });
 
+  await t.test('a damaged component state is one event in the journal, however many turns meet it', async () => {
+    const file = join(data, 'state', 'lighting.json');
+    const retained = await fs.readFile(file);
+    const { processId } = await status('lighting');
+    const failures = async () => (await cli('events')).filter(entry => entry.id === 'lighting' && entry.action === 'reconcile')
+      .map(entry => entry.outcome);
+    assert.deepEqual(await failures(), []);
+    try {
+      await fs.writeFile(file, '{"damaged":true}');
+      await waitFor(async () => (await failures()).length > 0);
+      await delay(6000); // At least two more turns.
+      assert.deepEqual(await failures(), ['operationFailed']);
+      assert.equal((await status('lighting')).reason, 'stateCheckFailed');
+    } finally { await fs.writeFile(file, retained); }
+    await waitFor(async () => (await status('lighting')).status === 'ready');
+    assert.equal((await status('lighting')).processId, processId);
+  });
+
   await t.test('a new supervisor holds affected components during a failed rollback and retries after the state file is released', async () => {
     const prior = await Promise.all(['hub', 'lighting'].map(state));
     const entries = ['hub', 'lighting'].map((name, index) => ({ id: name, before: prior[index],

@@ -35,12 +35,15 @@ export class SyncGate {
   #failures = new Map<string, { count: number; until: number }>();
   #pace = 5_000;
   #wake: (() => void) | null = null;
+  #outcome: ((scope: Scope, error?: unknown) => void) | null = null;
 
   // How often each scope is read while there are no trustworthy heads.
   setPace(milliseconds: number) { this.#pace = milliseconds; }
   // Heads older than this are not evidence that nothing changed.
   setTrust(milliseconds: number) { this.#trust = milliseconds; }
   onWake(wake: (() => void) | null) { this.#wake = wake; }
+  // Every read of a scope ends here, so this is the one place that reports a failed one.
+  onOutcome(outcome: ((scope: Scope, error?: unknown) => void) | null) { this.#outcome = outcome; }
 
   get known() { return this.#heads !== null && performance.now() - this.#seen < this.#trust; }
   get age() { return performance.now() - this.#seen; }
@@ -89,11 +92,15 @@ export class SyncGate {
 
   // Marked when a read starts, so a change that lands while it runs stays dirty for the next one.
   started(scope: Scope) { this.#dirty.delete(scope); this.#ran.set(scope, performance.now()); }
-  succeeded(scope: Scope) { this.#failures.delete(scope); }
-  failed(scope: Scope) {
+  succeeded(scope: Scope) {
+    this.#failures.delete(scope);
+    this.#outcome?.(scope);
+  }
+  failed(scope: Scope, error: unknown) {
     this.#dirty.add(scope);
     const count = (this.#failures.get(scope)?.count ?? 0) + 1;
     this.#failures.set(scope, { count, until: performance.now() + Math.min(60_000, 2_500 * 2 ** Math.min(count - 1, 5)) });
+    this.#outcome?.(scope, error ?? new Error('Unknown cloud read failure'));
   }
 
   // One read of a scope. A replica that could not finish its work in one pass answers false.
@@ -104,6 +111,6 @@ export class SyncGate {
       this.succeeded(scope);
       if (result === false) this.touch(scope);
       return result;
-    } catch (error) { this.failed(scope); throw error; }
+    } catch (error) { this.failed(scope, error); throw error; }
   }
 }

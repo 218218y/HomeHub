@@ -264,11 +264,11 @@ export class DreameReplica {
         const state = shown.conflicts.length ? 'conflict' : shown.pending ? 'pending' : 'synced';
         // The saved cloud copy predates this computer's own edit. Reusing it would undo the edit
         // locally until the cloud's announcement arrives, so the next pass reads the cloud.
-        return { state, result: shown, again: published || shown.pending };
+        return { state, result: shown, again: published || shown.pending, error: null };
       } catch (error) {
         const state = error instanceof ProjectionConflict ? 'localConflict' :
           error instanceof Error && 'status' in error && error.status === 403 ? 'writeDenied' : 'retrying';
-        return { state, result: null, again: false };
+        return { state, result: null, again: false, error };
       }
     };
     this.#work = Promise.all([sync('exclusions'), sync('passes')]).then(([exclusions, passes]) => {
@@ -276,7 +276,7 @@ export class DreameReplica {
       this.#result = exclusions.result ?? this.#result;
       this.#passState = passes.state;
       this.#passResult = passes.result ?? this.#passResult;
-      if (this.#state === 'retrying' || this.#passState === 'retrying') { if (!current) gate?.failed('dreame-shortcuts'); }
+      if (this.#state === 'retrying' || this.#passState === 'retrying') { if (!current) gate?.failed('dreame-shortcuts', this.#state === 'retrying' ? exclusions.error : passes.error); }
       else if (!current) gate?.succeeded('dreame-shortcuts');
       if (exclusions.again || passes.again) gate?.touch('dreame-shortcuts');
     }).finally(() => {
