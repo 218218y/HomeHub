@@ -1,4 +1,4 @@
-use super::projection::{coverage, path_svg, pose};
+use super::projection::{activity, coverage, path_svg, pose};
 use dreame_map::Frame;
 use dreame_map::header::{FrameType, Pose};
 use dreame_map::merge::{MapState, PushOutcome};
@@ -141,7 +141,8 @@ impl LiveMap {
         });
         let trace = self.merged.path();
         Some(json!({ "id": floor.to_string(), "robot": robot.map(pose),
-            "path": path_svg(trace), "coverage": coverage(trace), "activeRooms": self.rooms,
+            "path": path_svg(trace), "coverage": coverage(trace), "activity": activity(trace),
+            "activeRooms": self.rooms,
             "activeZones": self.zones }))
     }
 }

@@ -235,6 +235,14 @@
 `{kind:"suction",value:"maximum"}` requests the special Auto-switch SuctionMax, not the regular stored `Level` (`turbo` / `max` semantics are unchanged). Snapshot fields `maximumSuctionActive` (boolean or null) and `maximumSuctionAvailable` (boolean) are optional for old engines. The latter requires an observed switch, a free robot in manual sweep mode, a known fan level, explicit disabled room customization, and fresh dependencies. Unverified extended modes and saved shortcuts do not use this value. The command preserves the neighboring Auto-switch values and packed cleaning settings; readback and the compact durable proof also require customization to remain off. Selecting a regular level uses the existing coordinated shutdown path.
 
 
+### Cleaning program and progress (2026-12-23)
+
+- `cleaningProgress` is optional/nullable, 0–100 integer from push-only 4:63. It is the progress of the current robot task, never of a whole program. Observed on `dreame.vacuum.r2253w` (4.3.6_1639): a native mop-after-vacuum program is two robot tasks. The first counts to 100 while the map holds only vacuum strokes, the robot returns and washes its pads with task status 0, and a second task restarts the count for mopping.
+- The robot sends 4:63 only when the number changes, so a held value is current for as long as its task runs. It is dropped when the task ends or restarts, when MQTT notifications have been lost for 90 seconds, or when the task status itself is stale.
+- `cleaningTask` is optional: `{program,activity,stage,stages,stageDone}`. `program` is the selected mode or `shortcut`, `schedule`, `cleanGenius`, `customized`. `activity` (`sweep`, `mop`, `both`) and `stage` are null when the robot's state and the live map do not establish them; a client must then not name a stage. After the first stage ends, the program is kept for up to 300 seconds while waiting for the second task.
+- `localRun` `{stage,total,program}` describes a multi-stage run owned by the local engine. `sharedRun.program` is the optional program of a coordinated run; an older engine rejects the unknown field, and the coordinator then repeats the projection without it.
+- The whole-program percentage in the web client is an estimate that gives every stage equal weight, and is labelled so. The robot does not report one.
+
 ### Station drying and guarded property writes (2026-12-15)
 
 - `deviceSettings.dryingTime` is optional/nullable. The current conservative profile offers 2, 3 or 4 hours on `dreame.vacuum.r2253w` and `dreame.vacuum.r2416c` only, if 4:40 reports one of those integer values, a self-wash base is observed and AutoDry is enabled. SmartDrying and SilentDrying must be off if reported; disappearance of a previously known dependency blocks the command. Unsupported/unknown models do not inherit these ranges. The range follows upstream's default and published model usage, not verified hardware in this project.

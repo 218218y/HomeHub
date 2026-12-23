@@ -1,6 +1,6 @@
 // The coordinator's port to the local Dreame engine over its loopback API.
 import { boundedJson, jsonObject } from './control-plane.mts';
-import type { Link, Plan, Run, Snapshot } from './dreame-run-protocol.mts';
+import type { Link, Plan, planProgram, Run, Snapshot } from './dreame-run-protocol.mts';
 
 export type ShortcutGuard = NonNullable<Run['shortcut']> & { stages: number };
 
@@ -29,7 +29,7 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     commit: (link: Link, value: Plan['plan'], snapshotProof: string, sharedIntent = false) =>
       call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof, ...(sharedIntent ? { sharedIntent } : {}) }),
     readiness: () => call(`run-readiness/${device}/${floor}`),
-    async project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean, mapHoldReady = false, shortcutReady = false, shortcut: ShortcutGuard | null = null, areaReady = false) {
+    async project(run: Run | null, regularPlansAvailable: boolean, regularPlansReady: boolean, mapHoldReady = false, shortcutReady = false, shortcut: ShortcutGuard | null = null, areaReady = false, program: ReturnType<typeof planProgram> = null) {
       const base = run && !['complete', 'cancelled'].includes(run.state)
         ? { id: run.runId, state: run.state, stage: run.stage, total: run.total, controlPaused: run.controlPaused,
           ...(run.backupStopVerified ? { stopVerified: true } : {}) } : null;
@@ -48,6 +48,15 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
           ...(run.nativeHoldControl ? { nativeHoldControl: true, mapHeld: run.mapHeld } : {}) },
           regularPlansAvailable, regularPlansReady, mapHoldReady,
           ...(run.shortcut?.admitted != null && run.shortcut.stopped == null && run.state === 'cancel_review' ? { shortcutReview: true } : {}), ...(shortcut ? { shortcut } : {}) }, 1500);
+      }
+      if (active && program) {
+        // An engine from before the field refuses the document; the views below fit it.
+        try {
+          return await call(`run-projection/${device}`, { run: { ...active, program }, regularPlansAvailable, regularPlansReady,
+            ...(mapHoldReady ? { mapHoldReady } : {}), ...(shortcutReady ? { shortcutReady } : {}) }, 1500);
+        } catch (error) {
+          if (!error || typeof error !== 'object' || !('status' in error) || error.status !== 422) throw error;
+        }
       }
       if (areaReady) {
         try {

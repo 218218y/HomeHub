@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DreameHistoryWorker, dreameRunAccess } from '../../platform/cluster/dreame-history-run.mts';
-import { mapHoldPlan } from '../../platform/cluster/dreame-run-protocol.mts';
+import { dreameRunEndpoint } from '../../platform/cluster/dreame-run-endpoint.mts';
+import { mapHoldPlan, planProgram } from '../../platform/cluster/dreame-run-protocol.mts';
 import { ControlPlane, productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
 import { scopes, SyncGate } from '../../platform/cluster/sync-gate.mts';
 import { RunLedger } from '../../platform/cluster/dreame-run-ledger.mts';
@@ -1577,4 +1578,34 @@ test('a real outage is reported, is not met with a storm of requests and ends by
   assert.ok(unknown[0] - updates.filter(at => at < unknown[0]).at(-1) > 12_000, 'but only when its last proven view has aged');
   assert.ok(during / 5 <= 25, `${during / 5} requests a minute during the outage`);
   assert.ok(updates.some(at => at >= to && at < to + 20_000), 'the view returns soon after the cloud does');
+});
+
+test('the app receives the program of a coordinated plan and an older engine still receives the run', async t => {
+  assert.equal(planProgram({ format: 3, mode: 'sweepThenMop' }), 'sweepThenMop');
+  assert.equal(planProgram({ format: 2, mode: 'mop', sweepPasses: 1 }), 'sweepThenMop');
+  assert.equal(planProgram({ format: 2, mode: 'mop', sweepPasses: null }), 'mop');
+  assert.equal(planProgram({ format: 4 }), null);
+  const bodies = [];
+  let current = true;
+  const server = createServer(async (request, response) => {
+    let text = '';
+    for await (const chunk of request) text += chunk;
+    const body = JSON.parse(text);
+    bodies.push(body);
+    response.writeHead(!current && body.run?.program ? 422 : 204).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const endpoint = dreameRunEndpoint(server.address().port, 'token', randomUUID(), randomUUID(), '1');
+  const run = { runId: randomUUID(), state: 'dispatching', stage: 0, total: 2, controlPaused: false };
+  await endpoint.project(run, true, true, true, true, null, false, 'sweepThenMop');
+  assert.deepEqual(bodies, [{ run: { id: run.runId, state: 'dispatching', stage: 0, total: 2, controlPaused: false, program: 'sweepThenMop' },
+    regularPlansAvailable: true, regularPlansReady: true, mapHoldReady: true, shortcutReady: true }]);
+  current = false;
+  bodies.length = 0;
+  await endpoint.project(run, true, true, true, true, null, false, 'sweepThenMop');
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].run.program, undefined);
+  assert.equal(bodies[1].run.id, run.runId);
+  assert.equal(bodies[1].shortcutReady, true);
 });

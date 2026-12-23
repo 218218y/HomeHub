@@ -292,6 +292,16 @@ pub(crate) async fn coordinated_identity(
     ))
 }
 
+/// The cleaning mode of the whole plan. Each stage changes the robot's own mode.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Program {
+    Sweep,
+    Mop,
+    Both,
+    SweepThenMop,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SharedRun {
@@ -300,6 +310,8 @@ pub(crate) struct SharedRun {
     stage: u8,
     total: u8,
     control_paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program: Option<Program>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stop_verified: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
