@@ -1,0 +1,5 @@
+# Mechanical changes that git blame should look through.
+# Once per checkout: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format all JavaScript and TypeScript with Prettier
+564f22e0ac0e6b97cb1b7b0626bd19c1ac66c413
