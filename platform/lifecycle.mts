@@ -1,10 +1,10 @@
 import { promises as fs } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { codeDir, exists, generation } from './paths.mjs';
-import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { copyRelease, repairRelease } from './release-store.mjs';
+import { codeDir, exists, generation } from './paths.mts';
+import { trustedRelease as verifyRelease } from './release-trust.mts';
+import { copyRelease, repairRelease } from './release-store.mts';
 import { assertFree, isolatedRegistry } from './processes.mts';
-import { legacySource, snapshotData, validateSnapshot } from './data.mjs';
+import { legacySource, snapshotData, validateSnapshot } from './data.mts';
 import { manageBackups } from './backup-store.mts';
 import {
   dataLayout,
@@ -18,7 +18,7 @@ import {
 import * as schemaHooks from './data-migrations.mts';
 import { keepActiveDreameAccount, withoutDreameToken } from './dreame-data.mts';
 import { carrySafetyState, voicePackRequestOpen } from './safety-state.mts';
-import { event } from './events.mjs';
+import { event } from './events.mts';
 import { metadata, save, state } from './state.mts';
 import { rejected } from './operation-coordinator.mts';
 import type { ComponentState, VersionPointer } from './component-state.mts';

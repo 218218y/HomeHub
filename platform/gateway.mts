@@ -4,16 +4,16 @@ import type { ServerOptions } from 'node:https';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Account, LanApp } from './gateway-policy.mts';
-import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
+import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mts';
 import { gatewayBinding, gatewayPath } from './gateway-network.mts';
 import type { GatewayScope } from './gateway-network.mts';
 import { appPolicy, canonicalAppPage, refusalReason } from './gateway-policy.mts';
-import { portalPage, style, script } from './gateway-page.mjs';
-import { gatewayDashboardApi } from './web-ui-release.mjs';
-import { cloudFramePolicy } from './cloud-origin.mjs';
-import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
+import { portalPage, style, script } from './gateway-page.mts';
+import { gatewayDashboardApi } from './web-ui-release.mts';
+import { cloudFramePolicy } from './cloud-origin.mts';
+import { forwardHttp, forwardSocket } from './gateway-proxy.mts';
 import type { Activity } from './activity-log.mts';
-import { newRequestId, routeName, statusLevel } from './request-log.mjs';
+import { newRequestId, routeName, statusLevel } from './request-log.mts';
 
 interface Settings {
   /** The listener name; a configuration without one is the single legacy listener, "local". */

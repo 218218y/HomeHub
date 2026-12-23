@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { saveGatewayListener } from './gateway-config.mjs';
-import { publishTailnetCertificate } from '../platform/gateway-access.mjs';
+import { publishTailnetCertificate } from '../platform/gateway-access.mts';
 import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mjs';
 
 // Sets only the "remote" listener of gateways.json; the local listener is kept. No changes

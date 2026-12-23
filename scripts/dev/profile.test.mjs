@@ -4,7 +4,7 @@ import { link, mkdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { seal, sha256 } from '../../platform/integrity.mjs';
+import { seal, sha256 } from '../../platform/integrity.mts';
 import { testWorkspace } from '../../tests/workspace.mjs';
 import { root } from './config.mjs';
 import { stageLightingProfile } from './lighting-profile.mjs';

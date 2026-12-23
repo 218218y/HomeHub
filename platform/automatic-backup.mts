@@ -1,7 +1,7 @@
-import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
+import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mts';
 import { backupRoot, manageBackups } from './backup-store.mts';
 import type { Incidents } from './incidents.mts';
-import { data } from './paths.mjs';
+import { data } from './paths.mts';
 import type { ComponentId, Registry } from './runtime-contract.mts';
 
 const hour = 3_600_000;

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
 import { isRevision, previousReceipts, replicaScope, sendEdits } from './settings-replica.mts';
 

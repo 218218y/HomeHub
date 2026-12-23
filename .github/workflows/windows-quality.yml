@@ -341,7 +341,7 @@ jobs:
       - name: Platform regression and Windows source checks
         run: |
           ./scripts/Test.ps1 -Component platform -ReportPath "${{ runner.temp }}/homehub-platform.json"
-          node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-platform.json" platform
+          node ./platform/build-evidence.mts --test-report "${{ runner.temp }}/homehub-platform.json" platform
       - name: Hub syntax, types and frontend bundle
         run: ./scripts/Test.ps1 -Component hub
       - name: Compile the optional LibVLC archive laboratory
@@ -377,7 +377,7 @@ jobs:
           go version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log"
           ./scripts/Test.ps1 -Component camera -ReportPath "${{ runner.temp }}/homehub-camera.json" *>&1 |
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log" -Append
-          node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-camera.json" camera
+          node ./platform/build-evidence.mts --test-report "${{ runner.temp }}/homehub-camera.json" camera
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         id: mingw

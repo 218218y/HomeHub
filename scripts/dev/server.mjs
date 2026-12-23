@@ -5,7 +5,7 @@ import { createServer, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import { viteCache } from './control.mjs';
 import { components, root } from './config.mjs';
-import { handleShortcut } from '../../hub/shortcut-http.mjs';
+import { handleShortcut } from '../../hub/shortcut-http.mts';
 import { createFixtures } from './fixtures.mjs';
 import { eventTransport } from './events.mjs';
 import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mjs';

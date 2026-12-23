@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { codeDir, exists } from './paths.mjs';
+import { codeDir, exists } from './paths.mts';
 import { isBackupManifest } from './backup-contract.mts';
 import type { BackupManifest } from './backup-contract.mts';
 import type { BackupTools, Installed } from './backup-store.mts';
@@ -23,18 +23,18 @@ type RestoreRecovery = {
   readonly report: RecoveryReport;
 };
 import { backupRoot } from './backup-store.mts';
-import { verify } from './integrity.mjs';
-import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { copyRelease } from './release-store.mjs';
+import { verify } from './integrity.mts';
+import { trustedRelease as verifyRelease } from './release-trust.mts';
+import { copyRelease } from './release-store.mts';
 import { releaseDataSchema, requireDataSchema } from './data-schema.mts';
 import { restoreWithoutDreameAccount, withoutDreameToken } from './dreame-data.mts';
-import { beginRestore, commitRestore, finishRestore } from './restore-journal.mjs';
+import { beginRestore, commitRestore, finishRestore } from './restore-journal.mts';
 import { state } from './state.mts';
-import { event } from './events.mjs';
+import { event } from './events.mts';
 import { rejected } from './operation-coordinator.mts';
 import { dataMigrations } from './data-migrations.mts';
 import { migrationPlan } from './data-schema.mts';
-import { transferComponents, prepareTransferData, validateLocalCameraAuthorization } from './transfer-data.mjs';
+import { transferComponents, prepareTransferData, validateLocalCameraAuthorization } from './transfer-data.mts';
 
 export async function restoreBackup(
   registry: Registry,

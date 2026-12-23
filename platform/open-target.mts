@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { optional, write } from './paths.mjs';
+import { optional, write } from './paths.mts';
 import { rejected } from './operation-coordinator.mts';
 import { homeSettings } from './home-settings.mts';
 import type { GatewayConfiguration } from './gateway-listeners.mts';

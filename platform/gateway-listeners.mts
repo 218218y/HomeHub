@@ -1,8 +1,8 @@
 import type { Server } from 'node:https';
 import { join } from 'node:path';
-import { exists, optional } from './paths.mjs';
-import { gatewayHost } from './gateway-host.mjs';
-import type { HostTls } from './gateway-host.mjs';
+import { exists, optional } from './paths.mts';
+import { gatewayHost } from './gateway-host.mts';
+import type { HostTls } from './gateway-host.mts';
 import { gatewayFailure, gatewayPath, gatewaySettings, listenerIdPattern } from './gateway-network.mts';
 import type { GatewayNetworkSettings, GatewayPath } from './gateway-network.mts';
 

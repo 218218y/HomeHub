@@ -587,10 +587,13 @@ foreach ($scenario in $cases) {
       changed('shared/ui/bounded-json.js', all),
       changed('package-lock.json', all, '{}'),
       changed('tsconfig.base.json', all, '{}'),
-      changed('platform/gateway-page.mjs', ['platform']),
-      changed('platform/upstream-websocket.mjs', ['platform', 'hub'], 'export {};'),
-      changed('shared/node/managed-http.mjs', ['hub', 'camera'], 'export {};'),
-      changed('shared/node/request-log.mjs', ['platform', 'hub', 'camera'], 'export {};'),
+      changed('platform/gateway-page.mts', ['platform']),
+      changed('platform/upstream-websocket.mts', ['platform', 'hub'], 'export {};'),
+      changed('shared/node/managed-http.mts', ['hub', 'camera'], 'export {};'),
+      changed('shared/node/request-log.mts', ['platform', 'hub', 'camera'], 'export {};'),
+      changed('shared/node/atomic-json.mts', ['platform', 'hub', 'camera'], 'export {};'),
+      changed('platform/rpc.mts', ['platform', 'hub'], 'export {};'),
+      changed('hub/build-gateway.mts', ['platform', 'hub'], 'export {};'),
       ...[
         'react/HomeShortcuts.tsx',
         'react/home-shortcuts.css',
@@ -684,7 +687,7 @@ if ($Component -ne 'hub') { throw 'Unexpected component' }
 `,
     );
     await write(
-      'platform/build-evidence.mjs',
+      'platform/build-evidence.mts',
       `
 import { appendFileSync } from 'node:fs';
 if (process.argv[2] === '--source') {
@@ -696,7 +699,7 @@ if (process.argv[2] === '--source') {
 `,
     );
     await write(
-      'platform/seal-build.mjs',
+      'platform/seal-build.mts',
       `
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -709,9 +712,10 @@ writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
     );
     for (const file of [
       'hub/server.mjs',
-      'hub/shortcut-http.mjs',
+      'hub/server.mts',
+      'hub/shortcut-http.mts',
       'platform/rpc.mts',
-      'platform/upstream-websocket.mjs',
+      'platform/upstream-websocket.mts',
       ...['camera-inventory.js', 'camera-http.js', 'talk-capture.js'].map(name => 'apps/camera/public/' + name),
       ...[
         'native-shortcut-contract.mts',
@@ -732,8 +736,8 @@ writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
         'floating-notice.css',
         'bounded-json.js',
       ].map(name => 'shared/ui/' + name),
-      'shared/node/managed-http.mjs',
-      'shared/node/request-log.mjs',
+      'shared/node/managed-http.mts',
+      'shared/node/request-log.mts',
       'config/apps.json',
     ])
       await write(file);

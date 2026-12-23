@@ -6,8 +6,8 @@ import { createServer } from 'node:http';
 import { request } from 'node:https';
 import { join } from 'node:path';
 import test from 'node:test';
-import { gatewayAccess, gatewaySettings } from '../platform/gateway-access.mjs';
-import { loadFailureReason } from '../platform/gateway-host.mjs';
+import { gatewayAccess, gatewaySettings } from '../platform/gateway-access.mts';
+import { loadFailureReason } from '../platform/gateway-host.mts';
 import {
   gatewayConfiguration,
   gatewayListeners,

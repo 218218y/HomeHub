@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { testWorkspace } from '../../../tests/workspace.mjs';
 import { testCertificate } from '../../../tests/tls-fixture.mjs';
-import { gatewayAccess } from '../../../platform/gateway-access.mjs';
+import { gatewayAccess } from '../../../platform/gateway-access.mts';
 import { listenGateway } from '../../../platform/gateway.mts';
 
 const application = fileURLToPath(new URL('..', import.meta.url));

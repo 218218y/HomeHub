@@ -192,7 +192,7 @@ test(
     assert.deepEqual(await fs.readFile(asset), original);
     assert.deepEqual(JSON.parse(await fs.readFile(pointer, 'utf8')), before);
     await run(join(install, 'HomeHub.exe'), ['--check'], options);
-    const supervisor = join(runtime, 'supervisor.mjs');
+    const supervisor = join(runtime, 'supervisor.mts');
     const healthy = await fs.readFile(supervisor);
     await cli('shutdown');
     await cli('wait-exit');

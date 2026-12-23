@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
-import { sha256 } from '../integrity.mjs';
+import { sha256 } from '../integrity.mts';
 import { inventoryPreview } from './catalog.mts';
 import type { Adapter } from './catalog.mts';
 import { definitionChange } from './definition-contract.mts';

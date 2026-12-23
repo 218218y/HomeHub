@@ -14,8 +14,8 @@ import {
   validateTestReport,
   verifyComponentTestReport,
   qualityJobs,
-} from '../platform/build-evidence.mjs';
-import { seal } from '../platform/integrity.mjs';
+} from '../platform/build-evidence.mts';
+import { seal } from '../platform/integrity.mts';
 import { testWorkspace } from './workspace.mjs';
 
 function setupReport() {
@@ -301,7 +301,7 @@ test('a Python component manifest preserves a single test suite label', async t 
   await mkdir(bundle);
   await writeFile(join(bundle, 'fixture.txt'), 'test payload');
   await writeFile(evidence, JSON.stringify(await sourceEvidence()));
-  const seal = fileURLToPath(new URL('../platform/seal-build.mjs', import.meta.url));
+  const seal = fileURLToPath(new URL('../platform/seal-build.mts', import.meta.url));
   await promisify(execFile)(process.execPath, [seal, 'lighting', '0.2.1', 'a'.repeat(32), bundle, evidence]);
   const manifest = JSON.parse(await readFile(join(bundle, 'release.json'), 'utf8'));
   assert.deepEqual(manifest.verification.suites, ['Python regression and frozen application build']);
@@ -570,16 +570,16 @@ test(
       JSON.stringify({ apps: { hub: {}, camera: {} }, node: { version: '24.0.0', sha256 } }),
     );
     await writeFile(
-      join(folder, 'platform', 'build-evidence.mjs'),
+      join(folder, 'platform', 'build-evidence.mts'),
       [
-        `import { verifyComponentTestReport } from ${JSON.stringify(new URL('../platform/build-evidence.mjs', import.meta.url).href)};`,
+        `import { verifyComponentTestReport } from ${JSON.stringify(new URL('../platform/build-evidence.mts', import.meta.url).href)};`,
         `if (process.argv[2] === '--source') console.log(JSON.stringify({ commit: '${commit}', dirty: false, sourceSha256: '${sourceSha256}' }));`,
         "if (process.argv[2] === '--component-test-report') await verifyComponentTestReport(process.argv[3], process.argv[4]);",
       ].join('\n'),
     );
     await writeFile(
       join(folder, 'platform', 'verify-package.mjs'),
-      `import ${JSON.stringify(new URL('../platform/verify-package.mjs', import.meta.url).href)};`,
+      `import ${JSON.stringify(new URL('../platform/verify-package.mts', import.meta.url).href)};`,
     );
     await writeFile(join(folder, 'quality.json'), '{}');
     await writeFile(

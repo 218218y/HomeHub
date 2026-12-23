@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { ActivityLog, fileLimit, parseActivity, parseActivityLine } from '../platform/activity-log.mts';
-import { routeName } from '../shared/node/request-log.mjs';
+import { routeName } from '../shared/node/request-log.mts';
 
 const request = '0123456789abcdef0123456789abcdef';
 const entry = { level: 'info', action: 'POST /api/v1/commands', code: 'http202' };
@@ -163,7 +163,7 @@ test('reporting a failed write through the log itself does not loop', async () =
 });
 
 test('a Node application logs one line for an action, none for a read, and passes the ID on', async () => {
-  const module = new URL('../shared/node/request-log.mjs', import.meta.url);
+  const module = new URL('../shared/node/request-log.mts', import.meta.url);
   const script = `
     import { createServer } from 'node:http';
     import { observeRequest, traceHeaders } from ${JSON.stringify(module.href)};

@@ -14,7 +14,7 @@ import {
   dreameShortcutActions,
   readDreameIntent,
 } from '../hub/frontend/dreame-shortcut-contract.mts';
-import { cameraShortcutStreams, handleShortcut } from '../hub/shortcut-http.mjs';
+import { cameraShortcutStreams, handleShortcut } from '../hub/shortcut-http.mts';
 import {
   cameraStreamAllowed,
   decodeCameraShortcut,

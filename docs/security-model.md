@@ -15,7 +15,7 @@
 |---|---|---|---|
 | שירות מקומי ב־loopback | תהליכים ודפדפנים באותו מחשב | האזנה ל־127.0.0.1, בדיקת Host ו־Origin, cookie או כותרת לקוח לכל יישום, CSRF ב־Dreame | שירותי `apps/*`, ‏`hub/` |
 | שער LAN/Tailnet | כל מי שברשת | TLS, התחברות במפתח, cookie עם `Secure`, ‏`HttpOnly`, ‏`SameSite=Strict`, הרשאה לפי יישום ותפקיד, allowlist של נתיב ומתודה | `platform/gateway*.m?s`, ‏`platform/gateway-policy.mts` |
-| בין מאזיני השער (`local`, `remote`) | מי שמחזיק הפעלה של מאזין אחד | כל הפעלה קשורה למאזין שבו נוצרה, למקור, לכתובת, לרשת ולאתר המסגר שלו (`gateway-binding-v2`); עוגייה של מאזין אחד אינה הפעלה באחר. אתחול מאזין סוגר רק את הזרמים שלו. רשימת המכשירים המורשים אינה חלק מהקשירה: היא נבדקת בכל בקשה, והסרת מכשיר מסיימת מיד את הפעלותיו | `platform/gateway-network.mts`, ‏`platform/gateway-access.mjs`, ‏`platform/gateway-listeners.mts`; ‏`tests/gateway-listeners.test.mjs` |
+| בין מאזיני השער (`local`, `remote`) | מי שמחזיק הפעלה של מאזין אחד | כל הפעלה קשורה למאזין שבו נוצרה, למקור, לכתובת, לרשת ולאתר המסגר שלו (`gateway-binding-v2`); עוגייה של מאזין אחד אינה הפעלה באחר. אתחול מאזין סוגר רק את הזרמים שלו. רשימת המכשירים המורשים אינה חלק מהקשירה: היא נבדקת בכל בקשה, והסרת מכשיר מסיימת מיד את הפעלותיו | `platform/gateway-network.mts`, ‏`platform/gateway-access.mts`, ‏`platform/gateway-listeners.mts`; ‏`tests/gateway-listeners.test.mjs` |
 | חשבון צפייה | בן בית או מכשיר שקיבל צפייה בלבד | השער דוחה כל נתיב שליטה. הפקדים המושבתים בדפדפן הם תצוגה בלבד ואינם חלק מההגנה | `appPolicy` ב־`gateway-policy.mts`; ‏`tests/gateway.test.mjs` |
 | האתר בענן | כל האינטרנט, עבור קבצי הממשק | האתר מגיש קבצים סטטיים. נתוני הבית מגיעים מהשער בלבד, ו־`frame-ancestors` מוגבל למקור המוגדר. האתר רשאי לפנות (`connect-src`) ולמסגר (`frame-src`) רק את שני השערים שהוגדרו. בדיקת הזמינות `/homehub-probe` נשלחת בלי עוגיות, נענית רק ל־Origin של האתר, ממכשיר מורשה, ב־CORS ללא credentials, ומגלה רק את הנתיב (`local`/`remote`) | `cloud-web/`, ‏`platform/gateway.mts`, ‏[cloud-web.md](cloud-web.md) |
 | Supabase | ספק הענן ומי שמחזיק publishable key | טבלאות בסכימה `homehub_private` עם RLS וללא policies; גישה רק דרך פונקציות RPC מוגדרות. פעולות בעלים דורשות MFA. תוכן מסונכרן של Dreame מוצפן במפתח שנשמר במחשבים | `supabase/migrations/`, ‏`platform/cluster/` |
@@ -52,7 +52,7 @@
 
 - **גיבוי מקומי** (`Manage.cmd backup`): שחזור באותו מחשב ובאותו משתמש Windows.
 - **גיבוי נייד** (`Manage.cmd backup-portable`): מוסיף את חבילות הקוד, לשחזור מלא במחשב אחר.
-- **העברת נתונים**: הגדרות ומכשירים בלבד למחשב שכבר פועל. ההכנה נעשית ב־`prepareTransferData` שב־`platform/transfer-data.mjs`.
+- **העברת נתונים**: הגדרות ומכשירים בלבד למחשב שכבר פועל. ההכנה נעשית ב־`prepareTransferData` שב־`platform/transfer-data.mts`.
 
 | רכיב | נשמר בגיבוי מקומי | מה קורה בהעברת נתונים | פעולה במחשב היעד |
 |---|---|---|---|

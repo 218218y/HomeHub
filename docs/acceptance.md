@@ -40,7 +40,7 @@ if ($LASTEXITCODE) { throw 'Could not update main.' }
 $commit = git rev-parse HEAD
 $receipt = Join-Path $PWD ('artifacts/HomeHub-CI-' + $commit.Substring(0, 7) + '.json')
 $node = Join-Path $env:TEMP 'HomeHub-Node-24.22.3/node.exe'
-& $node .\platform\build-evidence.mjs --quality-report $receipt $commit
+& $node .\platform\build-evidence.mts --quality-report $receipt $commit
 if ($LASTEXITCODE) { throw 'CI evidence does not match this checkout.' }
 ```
 

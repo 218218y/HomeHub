@@ -48,12 +48,12 @@ test('safety state across Platform data transitions', async t => {
   process.env.HOMEHUB_INSTALL = join(workspace, 'install');
   await fs.mkdir(join(process.env.HOMEHUB_DATA, 'state'), { recursive: true });
   const { createLifecycle } = await import('../platform/lifecycle.mts');
-  const { generation } = await import('../platform/paths.mjs');
+  const { generation } = await import('../platform/paths.mts');
   const { runtimeRegistry } = await import('../platform/runtime-contract.mts');
-  const { snapshotData } = await import('../platform/data.mjs');
+  const { snapshotData } = await import('../platform/data.mts');
   const { dataLayout, prepareGeneration } = await import('../platform/data-schema.mts');
   const { withoutDreameToken, restoreWithoutDreameAccount } = await import('../platform/dreame-data.mts');
-  const { prepareTransferData } = await import('../platform/transfer-data.mjs');
+  const { prepareTransferData } = await import('../platform/transfer-data.mts');
 
   const registry = runtimeRegistry(apps, {});
   const calls = [];

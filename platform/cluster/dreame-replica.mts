@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import { protect } from '../dpapi.mts';
 import { dreameRunAccess } from './dreame-history-run.mts';
 import { boundedJson, isUuid, jsonObject } from './control-plane.mts';

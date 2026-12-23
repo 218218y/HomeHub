@@ -49,7 +49,7 @@
 
 | שפה | מודול |
 | --- | --- |
-| Node | `shared/node/request-log.mjs` |
+| Node | `shared/node/request-log.mts` |
 | Python | `local_home.request_log` |
 | Rust | `apps/dreame/services/dreame-engine/src/activity.rs` |
 

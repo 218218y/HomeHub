@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { stateDir, optional, read, write } from './paths.mjs';
+import { stateDir, optional, read, write } from './paths.mts';
 import { isComponentState } from './component-state.mts';
 import type { ComponentState, VersionPointer } from './component-state.mts';
 import { releaseDataSchema } from './data-schema.mts';

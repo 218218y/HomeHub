@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises';
-import { writeAtomicJson } from './atomic-json.mjs';
+import { writeAtomicJson } from './atomic-json.mts';
 import { catalogEntries, catalogRetention, recordingCatalog } from './recording-catalog.mts';
 
 type Index = NonNullable<ReturnType<ReturnType<typeof recordingCatalog>['get']>>;

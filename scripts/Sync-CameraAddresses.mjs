@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify, isDeepStrictEqual } from 'node:util';
 import { privateAddress } from '../shared/node/camera-persistence.mts';
-import { retryFileAccess } from '../shared/node/atomic-json.mjs';
+import { retryFileAccess } from '../shared/node/atomic-json.mts';
 
 const run = promisify(execFile);
 const id = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);

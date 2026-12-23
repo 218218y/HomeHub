@@ -1,4 +1,4 @@
-import { optional, write } from '../paths.mjs';
+import { optional, write } from '../paths.mts';
 import { isUuid, jsonObject } from './control-plane.mts';
 import { queued } from './dreame-run-protocol.mts';
 import type { Pending, Role } from './dreame-run-protocol.mts';

@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { seal } from '../platform/integrity.mjs';
+import { seal } from '../platform/integrity.mts';
 import { windowsChildHost } from '../scripts/dev/child-host.mjs';
 import { testWorkspace } from './workspace.mjs';
 
@@ -120,7 +120,7 @@ test(
     const host = await windowsChildHost();
 
     function start() {
-      const child = spawn(host, [process.execPath, join(runtime, 'supervisor.mjs')], {
+      const child = spawn(host, [process.execPath, join(runtime, 'supervisor.mts')], {
         ...options,
         stdio: ['pipe', 'ignore', 'pipe'],
       });

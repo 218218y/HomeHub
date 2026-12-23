@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { snapshotData } from './data.mjs';
-import { write } from './paths.mjs';
+import { snapshotData } from './data.mts';
+import { write } from './paths.mts';
 import type { ComponentId } from './runtime-contract.mts';
 
 // Records of what was already sent to a physical device, or of what a device may

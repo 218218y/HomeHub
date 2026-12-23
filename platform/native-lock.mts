@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
-import { runtime } from './paths.mjs';
+import { runtime } from './paths.mts';
 
 interface LockFailure {
   message: string;

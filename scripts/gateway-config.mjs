@@ -2,11 +2,11 @@ import { readFile, readdir, lstat, copyFile, constants } from 'node:fs/promises'
 import { basename, join } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { gatewayTls } from '../platform/gateway-access.mjs';
+import { gatewayTls } from '../platform/gateway-access.mts';
 import { gatewaySettings, listenerIdPattern, verifyGatewayInterface } from '../platform/gateway-network.mts';
 import { gatewayConfiguration, legacyListenerId, maxListeners } from '../platform/gateway-listeners.mts';
 import { runtimeRegistry } from '../platform/runtime-contract.mts';
-import { writeAtomicJson } from '../shared/node/atomic-json.mjs';
+import { writeAtomicJson } from '../shared/node/atomic-json.mts';
 
 // The one persistence path of the configuration tools. They write gateways.json and change
 // one named listener at a time; lan.json is never modified, so an older Platform keeps

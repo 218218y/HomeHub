@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { httpsOrigin } from './cloud-origin.mjs';
+import { httpsOrigin } from './cloud-origin.mts';
 import { projectOrigin } from './cluster/project-transport.mts';
 
 export interface HomeSettings {

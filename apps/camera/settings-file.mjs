@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises';
-import { writeAtomicJson } from './atomic-json.mjs';
+import { writeAtomicJson } from './atomic-json.mts';
 
 export { readJsonRecord as readSettings } from './camera-persistence.mts';
 

@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdtemp, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { sha256, verify } from '../../platform/integrity.mjs';
+import { sha256, verify } from '../../platform/integrity.mts';
 import { isBackupManifest } from '../../platform/backup-contract.mts';
 import { stateId } from '../../platform/component-state.mts';
 import { root } from './config.mjs';

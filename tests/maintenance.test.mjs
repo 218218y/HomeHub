@@ -6,14 +6,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mjs';
-import { exportBackup, importBackup } from '../platform/backup-export.mjs';
-import { seal } from '../platform/integrity.mjs';
+import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mts';
+import { exportBackup, importBackup } from '../platform/backup-export.mts';
+import { seal } from '../platform/integrity.mts';
 import { operations } from '../platform/operations.mts';
 import { isBackupManifest } from '../platform/backup-contract.mts';
 import { cameraEnginePin, runtimeRegistry } from '../platform/runtime-contract.mts';
 import { maintenanceRequest } from '../platform/supervisor-policy.mts';
-import { snapshotData, validateSnapshot } from '../platform/data.mjs';
+import { snapshotData, validateSnapshot } from '../platform/data.mts';
 import { dataMigrations, validatorFor } from '../platform/data-migrations.mts';
 import { validateCameraSnapshot } from '../platform/camera-persistence.mts';
 import { keepActiveDreameAccount, restoreWithoutDreameAccount, withoutDreameToken } from '../platform/dreame-data.mts';
@@ -27,7 +27,7 @@ import {
 } from '../platform/data-schema.mts';
 import { recoveryDecision } from '../platform/health-monitor.mts';
 import { metadata } from '../platform/state.mts';
-import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
+import { fault, faults, publicFault, recordFault } from '../platform/faults.mts';
 import { testWorkspace } from './workspace.mjs';
 import registry from '../config/apps.json' with { type: 'json' };
 
@@ -766,7 +766,7 @@ test(
 );
 
 test('device transfer pauses both scheduler schemas and removes historical command and authorization references', async t => {
-  const { prepareTransferData } = await import('../platform/transfer-data.mjs');
+  const { prepareTransferData } = await import('../platform/transfer-data.mts');
   const root = await testWorkspace(t, 'transfer-policy');
   async function database(id, schema, check) {
     const folder = join(root, id);
@@ -859,7 +859,7 @@ test(
   { skip: process.platform !== 'win32', timeout: 60000 },
   async t => {
     const { protect } = await import('../platform/dpapi.mts');
-    const { convertTransferCredentials } = await import('../platform/transfer-data.mjs');
+    const { convertTransferCredentials } = await import('../platform/transfer-data.mts');
     const folder = await testWorkspace(t, 'transfer-dpapi');
     const id = 'e'.repeat(32),
       camera = join(folder, 'camera');

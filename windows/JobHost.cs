@@ -47,7 +47,7 @@ internal static class JobHost
                     var directory = AppDomain.CurrentDomain.BaseDirectory;
                     Runtime.VerifyPlatformFiles(directory);
                     var node = Runtime.Hidden(Path.Combine(directory, "node.exe"), directory,
-                        "--no-warnings", Path.Combine(directory, "supervisor.mjs"));
+                        "--no-warnings", Path.Combine(directory, "supervisor.mts"));
                     node.EnvironmentVariables.Remove("HOMEHUB_REGISTRY");
                     node.EnvironmentVariables["HOMEHUB_WINDOWS_SID"] = sid;
                     using (var child = Process.Start(node))

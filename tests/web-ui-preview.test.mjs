@@ -13,7 +13,7 @@ import { testWorkspace } from './workspace.mjs';
 test('the compiled dashboard is an independently verifiable preview release', { timeout: 45000 }, async t => {
   const workspace = await testWorkspace(t, 'ui-preview');
   const bundle = join(workspace, 'bundle');
-  await promisify(execFile)(process.execPath, ['hub/build-gateway.mjs', bundle], { windowsHide: true });
+  await promisify(execFile)(process.execPath, ['hub/build-gateway.mts', bundle], { windowsHide: true });
   const release = join(workspace, 'published');
   await mkdir(release);
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -68,7 +68,7 @@ test(
     const workspace = await testWorkspace(t, 'ui-preview-cache');
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const bundle = join(workspace, 'compiled');
-    await promisify(execFile)(process.execPath, ['hub/build-gateway.mjs', bundle], { windowsHide: true });
+    await promisify(execFile)(process.execPath, ['hub/build-gateway.mts', bundle], { windowsHide: true });
     const factory = join(workspace, 'factory');
     await mkdir(factory);
     for (const name of [
