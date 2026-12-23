@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
+import { Incidents } from '../platform/incidents.mts';
 import { SupervisorTurn } from '../platform/supervisor-turn.mts';
 
 const ordinary = ['agent', 'schedules', 'backup', 'components'];
@@ -24,7 +25,8 @@ function fixture(changes = {}) {
     duringTrial: [step('trial-verification')],
     recovery: step('recovery'),
     ordinary: ordinary.map(name => step(name, { detached: name === 'backup' })),
-  }, (name, error) => failed.push([name, error.message]), name => recovered.push(name), () => state.now);
+  }, new Incidents((_id, action, error) => failed.push([action.replace('loop:', ''), error.message]),
+    (_id, action) => recovered.push(action.replace('loop:', '')), () => state.now));
   return { turn, state, calls, failed, recovered };
 }
 
@@ -124,4 +126,9 @@ test('the supervisor loop awaits nothing outside the contained turn', async () =
   const source = await readFile(new URL('../platform/supervisor.mjs', import.meta.url), 'utf8');
   const loop = source.slice(source.indexOf('while (true) {')).replaceAll('\r\n', '\n');
   assert.equal(loop, 'while (true) {\n  turnStarted = performance.now();\n  await turn.run();\n  await sleepUntilWoken(2500);\n}\n');
+});
+
+test('the supervisor ignores no failure without a stated reason', async () => {
+  const source = await readFile(new URL('../platform/supervisor.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /\.catch\(\(\) => \{\s*\}\)|catch(?: \(\w+\))? \{\s*\}/);
 });

@@ -30,6 +30,8 @@ export interface CleanupServices {
   componentLock(id: ComponentId, task: () => Promise<void>): Promise<boolean>;
   engineSelection: Selection;
   closing(): boolean;
+  /** A folder whose cleanup failed. A version that a program still uses is only pending. */
+  failed(error: unknown): void;
 }
 
 export interface CleanupResult { removed: number; pending: number }
@@ -125,7 +127,10 @@ export async function cleanInstallation(services: CleanupServices): Promise<Clea
   for (const folder of folders) {
     if (closing()) break;
     // An unreadable folder or state stops its own cleanup only.
-    const { removed, pending } = await cleanFolder(folder, closing).catch(() => ({ removed: 0, pending: 1 }));
+    const { removed, pending } = await cleanFolder(folder, closing).catch((error: unknown) => {
+      services.failed(error);
+      return { removed: 0, pending: 1 };
+    });
     total.removed += removed;
     total.pending += pending;
   }

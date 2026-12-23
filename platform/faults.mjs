@@ -16,7 +16,7 @@ const codes = new Map([
 ]);
 /** @type {(value: unknown) => boolean} */
 const knownTarget = value => value === 'all' || isComponentId(value);
-const categories = new Set(['rejected', 'operationFailed', ...codes.values()]);
+const categories = new Set(['rejected', 'operationFailed', 'timedOut', 'connectionFailed', 'serviceFailed', 'serviceRefused', ...codes.values()]);
 const fileOperations = new Set(['open', 'stat', 'lstat', 'scandir', 'mkdir', 'copyfile', 'rename', 'unlink', 'rmdir']);
 const horizon = 7 * 86400000;
 const limit = 200;
@@ -27,6 +27,25 @@ function field(value, key) {
   return value !== null && (typeof value === 'object' || typeof value === 'function') ? Reflect.get(value, key) : undefined;
 }
 
+/** What a request to a service or to the cloud ended with. @param {unknown} error */
+function requestFailure(error) {
+  if (field(error, 'name') === 'TimeoutError') return 'timedOut';
+  const status = field(error, 'status');
+  if (typeof status === 'number') return status >= 500 ? 'serviceFailed' : status === 401 || status === 403 ? 'accessDenied' : 'serviceRefused';
+  return error instanceof TypeError && error.message === 'fetch failed' ? 'connectionFailed' : undefined;
+}
+
+/** The code alone, for the event journal. @param {unknown} error @returns {string} */
+export function faultCode(error) {
+  const code = field(error, 'code');
+  const known = typeof code === 'string' ? codes.get(code) : undefined;
+  if (known) return known;
+  if (field(error, 'expose') !== true) return requestFailure(error) ?? 'operationFailed';
+  // A refusal can stand for a failure whose own message must not be shown.
+  const cause = field(error, 'cause');
+  return cause === undefined ? 'rejected' : faultCode(cause);
+}
+
 /**
  * @param {unknown} error
  * @param {unknown} action
@@ -34,11 +53,10 @@ function field(value, key) {
  */
 export function fault(error, action, component, id = crypto.randomUUID().replaceAll('-', '')) {
   const syscall = field(error, 'syscall');
-  const code = field(error, 'code');
   return { id, recordedAt: new Date().toISOString(), action: isCommand(action) ? action : 'unknown',
     component: knownTarget(component) ? component : null,
     ...(typeof syscall === 'string' && fileOperations.has(syscall) && { fileOperation: syscall }),
-    code: (typeof code === 'string' ? codes.get(code) : undefined) ?? (field(error, 'expose') === true ? 'rejected' : 'operationFailed') };
+    code: faultCode(error) };
 }
 
 /** @param {unknown} error @param {{ code: string, id: string }} record */

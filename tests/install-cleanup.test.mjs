@@ -26,6 +26,7 @@ async function folder(...path) {
 function services(install, changes = {}) {
   return {
     install, components: ['hub', 'camera'], closing: () => false,
+    failed: error => { throw error; },
     platformSelection: async () => null, platformLock: async task => { await task(); return true; },
     componentSelection: async () => null, componentLock: async (_id, task) => { await task(); return true; },
     engineSelection: async () => null, ...changes,
@@ -83,7 +84,7 @@ test('nothing is removed without a known selection, a reservation or a regular d
   };
   const selected = async component => component === 'hub' ? new Set([active]) : null;
   await unchanged({}, 'unknown selection');
-  assert.equal((await unchanged({ componentSelection: async () => { throw new Error('Invalid component state'); } }, 'unreadable state')).pending, 2);
+  assert.equal((await unchanged({ failed: () => {}, componentSelection: async () => { throw new Error('Invalid component state'); } }, 'unreadable state')).pending, 2);
   assert.equal((await unchanged({ componentSelection: selected, componentLock: async () => false }, 'busy component')).pending, 1);
   await unchanged({ componentSelection: selected, closing: () => true }, 'shutdown');
   let reads = 0;
@@ -100,7 +101,9 @@ test('nothing is removed without a known selection, a reservation or a regular d
 
   await folder(outside, old);
   await fs.symlink(outside, join(install, 'runtime'), 'junction');
-  await cleanInstallation(services(install, { platformSelection: async () => new Set([id()]) }));
+  const refusals = [];
+  await cleanInstallation(services(install, { platformSelection: async () => new Set([id()]), failed: error => refusals.push(error.message) }));
+  assert.deepEqual(refusals, ['Installed versions must be in a regular directory.']);
   await fs.access(join(outside, old, 'nested', 'module.mjs'));
   await fs.unlink(join(install, 'runtime'));
 });
@@ -203,4 +206,19 @@ test('a local backup of a removed version is restored to the active version', as
   const exact = await restore(await backup());
   assert.equal(exact.currentVersion, undefined);
   assert.equal(changes[1].candidate.buildId, saved, 'an installed version is still restored together with its data');
+});
+
+test('a folder whose cleanup failed is reported and does not stop the others', async t => {
+  const install = await testWorkspace(t, 'install-cleanup');
+  const old = id();
+  await folder(install, 'releases', 'camera', old);
+  const failures = [];
+  const unreadable = new Error('unreadable selection');
+  const result = await cleanInstallation(services(install, {
+    failed: error => failures.push(error),
+    componentSelection: async component => { if (component === 'hub') throw unreadable; return new Set([id()]); },
+  }));
+  assert.deepEqual(failures, [unreadable]);
+  assert.deepEqual(result, { removed: 1, pending: 1 });
+  assert.deepEqual(await names(join(install, 'releases', 'camera')), []);
 });

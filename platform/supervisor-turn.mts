@@ -1,3 +1,5 @@
+import type { Incidents } from './incidents.mts';
+
 export interface TurnStep {
   name: string;
   run: () => unknown;
@@ -15,25 +17,15 @@ export interface TurnPlan {
   ordinary: readonly TurnStep[];
 }
 
-// A step that keeps failing is reported once, and so is its return: the event journal
-// is short, and a turn every 2.5 seconds must not push the other events out of it.
-const quietPeriod = 60_000;
-
 export class SupervisorTurn {
   readonly #plan: TurnPlan;
-  readonly #failed: (step: string, error: unknown) => void;
-  readonly #recovered: (step: string) => void;
-  readonly #clock: () => number;
+  readonly #incidents: Pick<Incidents, 'watch'>;
   readonly #running = new Set<string>();
-  readonly #failedAt = new Map<string, number>();
   #recoveryDone = false;
 
-  constructor(plan: TurnPlan, failed: (step: string, error: unknown) => void, recovered: (step: string) => void,
-    clock: () => number = () => performance.now()) {
+  constructor(plan: TurnPlan, incidents: Pick<Incidents, 'watch'>) {
     this.#plan = plan;
-    this.#failed = failed;
-    this.#recovered = recovered;
-    this.#clock = clock;
+    this.#incidents = incidents;
   }
 
   get recoveryDone(): boolean { return this.#recoveryDone; }
@@ -68,19 +60,7 @@ export class SupervisorTurn {
   async #contain(name: string, run: () => unknown): Promise<boolean> {
     if (this.#running.has(name)) return false;
     this.#running.add(name);
-    try {
-      await run();
-      const failedAt = this.#failedAt.get(name);
-      if (failedAt !== undefined && this.#clock() - failedAt >= quietPeriod) {
-        this.#failedAt.delete(name);
-        this.#recovered(name);
-      }
-      return true;
-    } catch (error) {
-      const known = this.#failedAt.has(name);
-      this.#failedAt.set(name, this.#clock());
-      if (!known) this.#failed(name, error);
-      return false;
-    } finally { this.#running.delete(name); }
+    try { return await this.#incidents.watch('system', 'loop:' + name, run); }
+    finally { this.#running.delete(name); }
   }
 }
