@@ -61,6 +61,7 @@ test(
       mkdir(generationDir, { recursive: true }),
       mkdir(join(data, 'state'), { recursive: true }),
     ]);
+    await cp(join(root, 'config/home.json'), join(runtime, 'home.json'));
     await exec(
       shell,
       [

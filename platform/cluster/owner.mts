@@ -4,7 +4,6 @@ import {
   isPublicKey,
   isUuid,
   productionDreamePilotDevice,
-  productionDreamePilotOrigin,
   projectOrigin,
 } from './control-plane.mts';
 import {
@@ -26,6 +25,7 @@ import {
 import { initialImportReceipt, reviewedInitialImport } from './initial-import.mts';
 import { AuthRejected, NodeAuth } from './node-auth.mts';
 import { reviewedJson } from './reviewed-json.mts';
+import { homeSettings } from '../home-settings.mts';
 
 export async function setupOwnerMfa(args: string[], input: unknown) {
   const [action, address, key, email, accountId, factorId] = args;
@@ -158,7 +158,7 @@ export async function manageOwner(args: string[], input: unknown) {
     dreame || dreameWriter || cloudPilot || dreameHistory || dreameOrder
       ? dreameOrigin(address)
       : projectOrigin(address);
-  if (cloudPilot && origin !== productionDreamePilotOrigin)
+  if (cloudPilot && origin !== homeSettings.cloudProject)
     throw new Error('The cloud pilot requires HomeHub Production');
   const publishableKey = clientKey(key);
   const seed =

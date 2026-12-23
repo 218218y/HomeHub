@@ -93,7 +93,7 @@ foreach ($id in $components) {
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
                 $cluster = New-Item -ItemType Directory -Path "$bundle/cluster"
                 Copy-Item -Path "$root/platform/cluster/*.mts" -Exclude 'lab.mts','definition-preview.mts' -Destination $cluster.FullName
-                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/request-log.mjs" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/request-log.mjs","$root/config/home.json" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
                 # Check the mounted gateway against the flattened runtime layout before building the remaining packages.
                 & $bundledNode --input-type=module -e "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]));" (Join-Path $bundle 'gateway.mts')

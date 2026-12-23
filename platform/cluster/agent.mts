@@ -2,14 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { optional, write } from '../paths.mjs';
-import {
-  clientKey,
-  ControlPlane,
-  isUuid,
-  jsonObject,
-  productionDreamePilotOrigin,
-  projectOrigin,
-} from './control-plane.mts';
+import { clientKey, ControlPlane, isUuid, jsonObject, projectOrigin } from './control-plane.mts';
 import { protect, readNodeIdentity } from './identity.mts';
 import { AuthRejected, NodeAuth, refreshCredential } from './node-auth.mts';
 import { shadowSnapshot } from './shadow-snapshot.mts';
@@ -18,6 +11,7 @@ import type { DreameScope } from './dreame-sync.mts';
 import { localAuthorityHost } from './project-transport.mts';
 import { RealtimeBell, type Connect } from './realtime-bell.mts';
 import { isScope, parseHeads, SyncGate } from './sync-gate.mts';
+import { homeSettings } from '../home-settings.mts';
 
 type Config = { format: 1; origin: string; home: string; publishableKey: string; name: string };
 type StoredSession = { actor: string; refreshToken: string };
@@ -292,7 +286,7 @@ export class ShadowAgent {
     const node = this.#identity?.nodeId;
     if (
       !node ||
-      settings?.origin !== productionDreamePilotOrigin ||
+      settings?.origin !== homeSettings.cloudProject ||
       !session ||
       !this.#freshSnapshot() ||
       this.#closing ||
@@ -312,7 +306,7 @@ export class ShadowAgent {
       this.#paused ||
       !this.#replicaOnly ||
       !node ||
-      settings?.origin !== productionDreamePilotOrigin ||
+      settings?.origin !== homeSettings.cloudProject ||
       !session ||
       !['synced', 'offline'].includes(this.#state) ||
       this.#closing ||

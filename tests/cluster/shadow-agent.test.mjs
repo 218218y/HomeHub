@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { scopes } from '../../platform/cluster/sync-gate.mts';
 import { ShadowAgent, shadowConfiguration } from '../../platform/cluster/agent.mts';
-import { productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
+import { homeSettings } from '../../platform/home-settings.mts';
 import { shadowSnapshot } from '../../platform/cluster/shadow-snapshot.mts';
 import { previewWindow } from '../../platform/cluster/schedule-preview.mts';
 import { testWorkspace } from '../workspace.mjs';
@@ -251,7 +251,7 @@ test(
     let refreshStatus = 200;
     t.mock.method(globalThis, 'fetch', async (uri, request) => {
       const url = new URL(uri);
-      assert.equal(url.origin, productionDreamePilotOrigin);
+      assert.equal(url.origin, homeSettings.cloudProject);
       if (url.pathname === '/auth/v1/token') {
         if (url.searchParams.get('grant_type') === 'refresh_token' && refreshStatus !== 200)
           return Response.json({}, { status: refreshStatus });
@@ -266,7 +266,7 @@ test(
       );
     });
     await agent.configureReplica(
-      shadowConfiguration(productionDreamePilotOrigin, home, 'sb_publishable_fixture', 'Replica'),
+      shadowConfiguration(homeSettings.cloudProject, home, 'sb_publishable_fixture', 'Replica'),
     );
     await agent.pair('node@example.test', 'fixture password');
     assert.equal(agent.dreameHistoryContext(), null);
