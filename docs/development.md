@@ -44,11 +44,13 @@
 
 `npm run format` מעצב את כל קוד ה־JavaScript וה־TypeScript באמצעות Prettier, ו־`npm run lint` בודק אותו. שניהם נבדקים גם ב־GitHub (`javascript-lint`). הכללים נמצאים ב־`eslint.config.mjs`. החשובים שבהם: Promise שלא טופל, תלויות חסרות ב־React hooks ומשתנים שאינם בשימוש. חריגה נרשמת בשורה עצמה עם הסיבה, וחריגה שכבר אינה נחוצה נחשבת לשגיאה.
 
-קוד ה־Python נבדק באותה צורה באמצעות Ruff (`python-lint`). התקינו פעם אחת עם `python -m pip install -r .github/python-lint.txt`, והריצו מהשורש `ruff format .`, ‏`ruff check .` ו־`python scripts/check-python-types.py` (mypy על כל חבילה בנפרד, כולל גוף של פונקציות ללא הצהרת טיפוסים). בדיקת הטיפוסים צריכה גם את הספריות של היישומים: `python -m pip install -r apps/<app>/requirements.txt`. הכללים נמצאים ב־`pyproject.toml` הראשי. התחביר נשמר תואם ל־Python 3.12, כי סקריפטי הבנייה רצים גם על שרתי Linux של GitHub.
+קוד ה־Python נבדק באותה צורה באמצעות Ruff (`python-lint`). התקינו פעם אחת עם `python -m pip install -r .github/python-lint.txt`, והריצו מהשורש `ruff format .`, ‏`ruff check .` ו־`python scripts/check-python-types.py` (mypy על כל חבילה בנפרד, כולל גוף של פונקציות ללא הצהרת טיפוסים). בדיקת הטיפוסים צריכה גם את הספריות של היישומים, בגרסאות הנעולות בלבד: `python -m pip install --require-hashes -r apps/<app>/python-build.lock`. הכללים נמצאים ב־`pyproject.toml` הראשי. התחביר נשמר תואם ל־Python 3.12, כי סקריפטי הבנייה רצים גם על שרתי Linux של GitHub.
 
 קוד ה־PowerShell וה־C# נבדק באמצעות `scripts/Test-WindowsSources.ps1` ‏(`windows-lint`): ‏PSScriptAnalyzer לפי `.github/PSScriptAnalyzerSettings.psd1`, ומנתחי ‎.NET לפי `windows/Analyzers.csproj`. הקובץ הזה משמש לבדיקה בלבד; התוכניות עצמן נבנות ב־`windows/Build.ps1`.
 
 במנוע Dreame‏ (Rust) אסורים `unwrap`,‏ `expect` ו־`panic` מחוץ לבדיקות, כי קריסה עוצרת את המנוע כולו. נעילה נלקחת עם `.intact()` (ההסבר ב־`fault.rs`), וחריגה שנבדקה מסומנת ב־`#[expect(…, reason = "…")]`.
+
+פעם בשבוע GitHub מודד אילו שורות קוד הבדיקות מריצות (`coverage.yml`). המדידה אינה חוסמת שינוי, והטבלה מופיעה בסיכום הריצה. מדידה מקומית: `scripts/Measure-Coverage.ps1 -Suite <platform|camera|python|dreame-engine> -OutputDirectory <folder>` ואחריה `node scripts/coverage-summary.mjs <folder>`. קוד שרץ בדפדפן ונבדק עם Playwright אינו נמדד.
 
 1. מפעילים פעם אחת את DEV ומשאירים את חלון הטרמינל פתוח.
 2. עורכים את קובצי המקור הרגילים בתוך apps, hub או shared/ui — אין תיקיית העתק של קוד הייצור.

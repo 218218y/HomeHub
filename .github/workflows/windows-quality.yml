@@ -146,7 +146,7 @@ jobs:
           path: ${{ runner.temp }}/homehub-lint.log
 
   python-lint:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -158,12 +158,14 @@ jobs:
           cache: pip
           cache-dependency-path: |
             .github/python-lint.txt
-            apps/*/requirements.txt
+            apps/*/python-build.lock
       - name: Install the checks and the libraries whose types they read
         shell: bash
         run: |
-          grep -hv '^pywin32' apps/*/requirements.txt | sort -u > "$RUNNER_TEMP/runtime.txt"
-          python -m pip install --disable-pip-version-check --quiet -r .github/python-lint.txt -r "$RUNNER_TEMP/runtime.txt"
+          for lock in apps/*/python-build.lock; do
+            python -m pip install --disable-pip-version-check --quiet --require-hashes -r "$lock"
+          done
+          python -m pip install --disable-pip-version-check --quiet -r .github/python-lint.txt
       - name: Formatting
         shell: bash
         run: ruff format --check . 2>&1 | tee "$RUNNER_TEMP/homehub-lint.log"

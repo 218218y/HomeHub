@@ -3,6 +3,7 @@ param(
     [string]$Component = 'all',
     [string]$Distribution,
     [string]$ReportPath,
+    [string]$CoveragePath,
     [string]$HubOutputDirectory,
     [string]$NodeBinary = (Get-Command node.exe).Source,
     [string]$GatewayOutputDirectory,
@@ -27,7 +28,8 @@ if ($BuildOnly -and ($ReportPath -or !($HubOutputDirectory -or $GatewayOutputDir
 }
 $targets = if ($Component -eq 'all') { $known } else { @($Component.ToLowerInvariant()) }
 if ($ReportPath -and $Component -notin 'platform','camera','lifecycle') { throw 'Select one supported Node test suite for a report.' }
-$nodeReport = @(if ($ReportPath) { Get-HomeHubTestReporter $ReportPath })
+if ($CoveragePath -and ($ReportPath -or $Component -notin 'platform','camera')) { throw 'Coverage is measured for platform or camera, without a report.' }
+$nodeReport = @(if ($ReportPath) { Get-HomeHubTestReporter $ReportPath } elseif ($CoveragePath) { Get-HomeHubCoverageReporter $CoveragePath })
 foreach ($id in $targets) {
     $source = Join-Path $root "apps/$id"
     switch ($id) {
@@ -66,7 +68,7 @@ foreach ($id in $targets) {
                     "$root/tests/coordinators.test.mjs", "$root/tests/supervisor-rpc.test.mjs", "$root/tests/supervisor-dispatch.test.mjs", "$root/tests/supervisor-turn.test.mjs", "$root/tests/incidents.test.mjs", "$root/tests/activity-log.test.mjs", "$root/tests/directory-replacement.test.mjs",
                     "$root/tests/port-reader.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/install-cleanup.test.mjs", "$root/tests/build-evidence.test.mjs",
                     "$root/tests/open-target.test.mjs", "$root/tests/launcher.test.mjs",
-                    "$root/tests/registry.test.mjs", "$root/tests/cluster/agent.test.mjs", "$root/tests/cluster/catalog.test.mjs",
+                    "$root/tests/registry.test.mjs", "$root/tests/coverage-summary.test.mjs", "$root/tests/cluster/agent.test.mjs", "$root/tests/cluster/catalog.test.mjs",
                     "$root/tests/cluster/definitions.test.mjs", "$root/tests/cluster/shadow-agent.test.mjs", "$root/tests/cluster/owner.test.mjs",
                     "$root/tests/cluster/camera-presentation.test.mjs", "$root/tests/cluster/dreame-default-device.test.mjs",
                     "$root/tests/cluster/dreame-alias.test.mjs", "$root/tests/cluster/aircare-schedules.test.mjs",
