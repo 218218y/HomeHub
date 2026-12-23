@@ -12,6 +12,10 @@ switch ($Suite) {
         & "$PSScriptRoot/Test.ps1" -Component $Suite -CoveragePath (Join-Path $output "$Suite.lcov")
     }
     'python' {
+        # The tests of these applications open their pages.
+        foreach ($application in 'aircare', 'lighting', 'switcher') {
+            & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component $application -OutputDirectory (Join-Path $root "apps/$application/build/web")
+        }
         # The four applications and coverage.py share the active Python environment.
         $previous = $env:PYTHONPATH, $env:COVERAGE_FILE
         try {
