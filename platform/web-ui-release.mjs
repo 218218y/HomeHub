@@ -12,7 +12,13 @@ import { join } from 'node:path';
  */
 
 // Version 1 allows the compiled Gateway dashboard and its presentation assets.
-export const webUiAssets = Object.freeze(['gateway-base.css', 'gateway-home.js', 'gateway-icons.svg', 'gateway-presentation.css', 'gateway-style.css']);
+export const webUiAssets = Object.freeze([
+  'gateway-base.css',
+  'gateway-home.js',
+  'gateway-icons.svg',
+  'gateway-presentation.css',
+  'gateway-style.css',
+]);
 const assets = webUiAssets;
 export class WebUiReleaseError extends Error {
   expose = true;
@@ -31,8 +37,12 @@ export const sha256 = (/** @type {string | Uint8Array} */ bytes) => createHash('
  * @param {readonly K[]} keys
  * @returns {value is Record<K, unknown>}
  */
-const exactKeys = (value, keys) => typeof value === 'object' && value !== null && !Array.isArray(value) &&
-  Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const exactKeys = (value, keys) =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).length === keys.length &&
+  keys.every(key => Object.hasOwn(value, key));
 /** @param {unknown} value @returns {value is number} */
 const integer = value => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 /**
@@ -40,8 +50,12 @@ const integer = value => typeof value === 'number' && Number.isSafeInteger(value
  * @param {'private' | 'public'} kind
  */
 const keyOf = (key, kind) => {
-  const resolved = typeof key === 'object' && 'type' in key && key.type === kind ? key
-    : kind === 'private' ? createPrivateKey(/** @type {string | Buffer} */ (key)) : createPublicKey(key);
+  const resolved =
+    typeof key === 'object' && 'type' in key && key.type === kind
+      ? key
+      : kind === 'private'
+        ? createPrivateKey(/** @type {string | Buffer} */ (key))
+        : createPublicKey(key);
   if (resolved.asymmetricKeyType !== 'ed25519') throw new WebUiReleaseError('Web UI release requires an Ed25519 key');
   return resolved;
 };
@@ -74,11 +88,13 @@ async function expectFiles(folder, names) {
 export async function readBounded(folder, name, max) {
   const path = join(folder, name);
   const listed = await lstat(path);
-  if (!listed.isFile() || listed.nlink !== 1 || listed.size < 1 || listed.size > max) throw new WebUiReleaseError('Invalid Web UI release file size or type');
+  if (!listed.isFile() || listed.nlink !== 1 || listed.size < 1 || listed.size > max)
+    throw new WebUiReleaseError('Invalid Web UI release file size or type');
   const file = await open(path, 'r');
   try {
     const opened = await file.stat();
-    if (opened.dev !== listed.dev || opened.ino !== listed.ino || opened.size !== listed.size) throw new WebUiReleaseError('Web UI release file changed');
+    if (opened.dev !== listed.dev || opened.ino !== listed.ino || opened.size !== listed.size)
+      throw new WebUiReleaseError('Web UI release file changed');
     const content = Buffer.alloc(listed.size + 1);
     let length = 0;
     while (length < content.length) {
@@ -88,7 +104,9 @@ export async function readBounded(folder, name, max) {
     }
     if (length !== listed.size) throw new WebUiReleaseError('Web UI release file changed');
     return content.subarray(0, length);
-  } finally { await file.close(); }
+  } finally {
+    await file.close();
+  }
 }
 
 const maxAssetBytes = 2 * 1024 * 1024;
@@ -108,17 +126,32 @@ export async function readFactoryWebUi(folder) {
  * @returns {asserts manifest is WebUiManifest}
  */
 function validate(manifest, channel) {
-  if (!exactKeys(manifest, ['schema', 'channel', 'source', 'sequence', 'connectorApi', 'entries', 'files']) ||
-      manifest.schema !== 1 || manifest.channel !== channel || typeof manifest.source !== 'string' ||
-      !/^[a-f0-9]{40}$/.test(manifest.source) || !integer(manifest.sequence) ||
-      !exactKeys(manifest.connectorApi, ['min', 'max']) || !integer(manifest.connectorApi.min) ||
-      !integer(manifest.connectorApi.max) || manifest.connectorApi.min > manifest.connectorApi.max ||
-      !exactKeys(manifest.entries, ['dashboard']) || manifest.entries.dashboard !== 'gateway-home.js' ||
-      !exactKeys(manifest.files, assets)) throw new WebUiReleaseError('Invalid Web UI release manifest');
+  if (
+    !exactKeys(manifest, ['schema', 'channel', 'source', 'sequence', 'connectorApi', 'entries', 'files']) ||
+    manifest.schema !== 1 ||
+    manifest.channel !== channel ||
+    typeof manifest.source !== 'string' ||
+    !/^[a-f0-9]{40}$/.test(manifest.source) ||
+    !integer(manifest.sequence) ||
+    !exactKeys(manifest.connectorApi, ['min', 'max']) ||
+    !integer(manifest.connectorApi.min) ||
+    !integer(manifest.connectorApi.max) ||
+    manifest.connectorApi.min > manifest.connectorApi.max ||
+    !exactKeys(manifest.entries, ['dashboard']) ||
+    manifest.entries.dashboard !== 'gateway-home.js' ||
+    !exactKeys(manifest.files, assets)
+  )
+    throw new WebUiReleaseError('Invalid Web UI release manifest');
   for (const name of assets) {
     const file = manifest.files[name];
-    if (!exactKeys(file, ['size', 'sha256']) || !integer(file.size) || file.size > maxAssetBytes ||
-        typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)) throw new WebUiReleaseError('Invalid Web UI release asset record');
+    if (
+      !exactKeys(file, ['size', 'sha256']) ||
+      !integer(file.size) ||
+      file.size > maxAssetBytes ||
+      typeof file.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(file.sha256)
+    )
+      throw new WebUiReleaseError('Invalid Web UI release asset record');
   }
 }
 
@@ -133,9 +166,15 @@ export async function signWebUi(folder, { source, sequence, connectorApi, privat
   await expectFiles(folder, assets);
   const files = new Map();
   for (const name of assets) files.set(name, await readBounded(folder, name, maxAssetBytes));
-  const record = { schema: 1, channel, source, sequence, connectorApi,
+  const record = {
+    schema: 1,
+    channel,
+    source,
+    sequence,
+    connectorApi,
     entries: { dashboard: 'gateway-home.js' },
-    files: Object.fromEntries([...files].map(([name, bytes]) => [name, { size: bytes.length, sha256: sha256(bytes) }])) };
+    files: Object.fromEntries([...files].map(([name, bytes]) => [name, { size: bytes.length, sha256: sha256(bytes) }])),
+  };
   validate(record, channel);
   const manifest = Buffer.from(JSON.stringify(record) + '\n');
   files.set(manifestName, manifest);
@@ -153,12 +192,19 @@ export async function signWebUi(folder, { source, sequence, connectorApi, privat
 export function verifyWebUiManifest(manifest, signature, { trustedKey, connectorApi, minimumSequence, channel }) {
   if (!integer(connectorApi) || !integer(minimumSequence)) throw new WebUiReleaseError('Invalid Web UI release policy');
   const trusted = keyOf(trustedKey, 'public');
-  if (!Buffer.isBuffer(manifest) || manifest.length > 8192 || !Buffer.isBuffer(signature) || signature.length !== 64 ||
-      !verify(null, signedBytes(manifest, channel), trusted, signature)) throw new WebUiReleaseError('Invalid Web UI release signature');
+  if (
+    !Buffer.isBuffer(manifest) ||
+    manifest.length > 8192 ||
+    !Buffer.isBuffer(signature) ||
+    signature.length !== 64 ||
+    !verify(null, signedBytes(manifest, channel), trusted, signature)
+  )
+    throw new WebUiReleaseError('Invalid Web UI release signature');
   /** @type {unknown} */
   const release = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifest));
   validate(release, channel);
-  if (connectorApi < release.connectorApi.min || connectorApi > release.connectorApi.max) throw new WebUiReleaseError('Incompatible Web UI release');
+  if (connectorApi < release.connectorApi.min || connectorApi > release.connectorApi.max)
+    throw new WebUiReleaseError('Incompatible Web UI release');
   if (release.sequence < minimumSequence) throw new WebUiReleaseError('Web UI release is older than policy allows');
   return { release, id: sha256(manifest) };
 }
@@ -184,7 +230,8 @@ export async function verifyWebUi(source, policy) {
     const expected = release.files[name];
     if (!expected) throw new WebUiReleaseError('Invalid Web UI release asset record');
     const bytes = await read(name, expected.size);
-    if (bytes.length !== expected.size || sha256(bytes) !== expected.sha256) throw new WebUiReleaseError('Web UI release integrity check failed');
+    if (bytes.length !== expected.size || sha256(bytes) !== expected.sha256)
+      throw new WebUiReleaseError('Web UI release integrity check failed');
     files.set(name, bytes);
   }
   return { release, files, manifest, signature, id };

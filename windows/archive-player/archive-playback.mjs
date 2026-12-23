@@ -3,7 +3,13 @@ import { performance } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
 import { loopbackMedia } from './loopback-media.mjs';
-import { archiveEpochs, nextRecording, openRecordingSession, sourceAssessment, sourceRecoverySecond } from './recording-source.mjs';
+import {
+  archiveEpochs,
+  nextRecording,
+  openRecordingSession,
+  sourceAssessment,
+  sourceRecoverySecond,
+} from './recording-source.mjs';
 
 function workerExit(child) {
   return new Promise(resolve => {
@@ -17,8 +23,11 @@ async function stopWorker(child, closed, waitMs) {
   const deadline = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) forced = child.kill();
   }, waitMs);
-  try { return { exit: await closed, forced }; }
-  finally { clearTimeout(deadline); }
+  try {
+    return { exit: await closed, forced };
+  } finally {
+    clearTimeout(deadline);
+  }
 }
 
 const remuxMessages = new Map([
@@ -54,8 +63,13 @@ async function* nativeProbes(stdout) {
     for (const text of lines) {
       if (text.length > 16000) throw new Error('Oversized native player report');
       const probe = JSON.parse(text);
-      if (!Number.isSafeInteger(probe?.cycle) || !Number.isSafeInteger(probe.picturesDisplayed) ||
-          probe.picturesDisplayed < 0 || typeof probe.endedBy !== 'string') throw new Error('Invalid native player report');
+      if (
+        !Number.isSafeInteger(probe?.cycle) ||
+        !Number.isSafeInteger(probe.picturesDisplayed) ||
+        probe.picturesDisplayed < 0 ||
+        typeof probe.endedBy !== 'string'
+      )
+        throw new Error('Invalid native player report');
       yield probe;
     }
   }
@@ -63,8 +77,25 @@ async function* nativeProbes(stdout) {
 }
 
 function remuxArguments(container) {
-  const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-copyts', '-protocol_whitelist', 'pipe', '-f', 'mp4',
-    '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy'];
+  const args = [
+    '-nostdin',
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-copyts',
+    '-protocol_whitelist',
+    'pipe',
+    '-f',
+    'mp4',
+    '-i',
+    'pipe:0',
+    '-map',
+    '0:v:0',
+    '-map',
+    '0:a:0?',
+    '-c:v',
+    'copy',
+  ];
   if (container === 'ts') args.push('-c:a', 'aac', '-f', 'mpegts');
   else args.push('-c:a', 'copy', '-f', 'matroska', '-live', '1', '-cluster_time_limit', '500');
   args.push('-avoid_negative_ts', 'disabled', '-flush_packets', '1', 'pipe:1');
@@ -77,7 +108,8 @@ export function classifyGeneration(delivery, renderer, remuxExit, signalAborted)
   if (renderer?.endedBy === 'budget') return 'budget-exhausted';
   if (renderer?.endedBy === 'interrupted') return 'window-closed';
   if (renderer?.endedBy !== 'player-ended' || !renderer.picturesDisplayed) return 'player-failure';
-  if (!delivery || !['source-complete', 'source-scan-ended'].includes(delivery.source)) return delivery?.source ?? 'no-media';
+  if (!delivery || !['source-complete', 'source-scan-ended'].includes(delivery.source))
+    return delivery?.source ?? 'no-media';
   if (remuxExit !== 0 || !delivery.outputFinished) return 'remux-failure';
   return delivery.source === 'source-scan-ended' ? 'scan-window-ended' : 'source-and-player-ended';
 }
@@ -91,21 +123,45 @@ export function assessGeneration(delivery, renderer, status) {
   const technical = status === 'source-and-player-ended';
   if (!technical) reasons.push(status);
   if (audio === 'missing' || audio === 'degraded') reasons.push('source-audio-' + audio);
-  if (rendererEnded && displayCount > 0 && lostCount >= displayCount) reasons.push('renderer-reported-substantial-picture-loss');
-  if (audio === 'mux-timing-verified' && renderer?.audioBuffersPlayed === 0) reasons.push('renderer-reported-no-audio-played');
+  if (rendererEnded && displayCount > 0 && lostCount >= displayCount)
+    reasons.push('renderer-reported-substantial-picture-loss');
+  if (audio === 'mux-timing-verified' && renderer?.audioBuffersPlayed === 0)
+    reasons.push('renderer-reported-no-audio-played');
   return {
     version: 1,
     mux: delivery?.outputFinished && delivery.remuxExit === 0 ? 'drained' : 'unverified',
-    renderer: { state: rendererEnded ? 'ended' : renderer?.endedBy ?? 'unknown',
-      tail: 'unknown', displayCount, lostCount },
-    qualification: reasons.length ? { result: 'FAIL', reasons }
-      : { result: 'BLOCKED', reasons: [audio === 'unknown' ? 'source-audio-unverified' : 'renderer-frame-identity-and-av-sync-unverified'] },
+    renderer: {
+      state: rendererEnded ? 'ended' : (renderer?.endedBy ?? 'unknown'),
+      tail: 'unknown',
+      displayCount,
+      lostCount,
+    },
+    qualification: reasons.length
+      ? { result: 'FAIL', reasons }
+      : {
+          result: 'BLOCKED',
+          reasons: [audio === 'unknown' ? 'source-audio-unverified' : 'renderer-frame-identity-and-av-sync-unverified'],
+        },
   };
 }
 
 export async function playArchive(options) {
   const {
-    host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, scanToken, windows = 1, signal, includeRecovery = false, browserHandoff = false,
+    host,
+    ffmpeg,
+    port,
+    at,
+    channel,
+    camera,
+    container,
+    budget,
+    input,
+    longToken,
+    scanToken,
+    windows = 1,
+    signal,
+    includeRecovery = false,
+    browserHandoff = false,
   } = options;
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
@@ -116,22 +172,48 @@ export async function playArchive(options) {
   const started = performance.now();
   const progress = () => Math.round(performance.now() - started);
   const reports = [];
-  let playback, player, playerExit, probe, generation, nativeExit, forcedPlayer = false, failure;
+  let playback,
+    player,
+    playerExit,
+    probe,
+    generation,
+    nativeExit,
+    forcedPlayer = false,
+    failure;
 
   async function streamArchive(sink, downstream, current) {
     let archive, remux, closing;
     const delivery = {
-      source: 'open-failure', outputFinished: false, remuxInputBytes: 0, remuxOutputBytes: 0, consumerBytes: null,
-      remuxExit: null, forcedRemux: false, timings: { relayOpenedMs: progress() },
+      source: 'open-failure',
+      outputFinished: false,
+      remuxInputBytes: 0,
+      remuxOutputBytes: 0,
+      consumerBytes: null,
+      remuxExit: null,
+      forcedRemux: false,
+      timings: { relayOpenedMs: progress() },
     };
     current.delivery = delivery;
     sink.on('error', () => {});
     try {
-      playback ??= await openRecordingSession({ port, at, channel, camera, signal: active, longToken, scanToken, browserHandoff });
+      playback ??= await openRecordingSession({
+        port,
+        at,
+        channel,
+        camera,
+        signal: active,
+        longToken,
+        scanToken,
+        browserHandoff,
+      });
       archive = await playback.open(current.at, { continuing: current.number > 1, signal: downstream });
       delivery.timing = archive.timing;
       delivery.timings.cameraHeadersMs = progress();
-      remux = spawn(ffmpeg, remuxArguments(container), { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: childEnv });
+      remux = spawn(ffmpeg, remuxArguments(container), {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: childEnv,
+      });
       closing = workerExit(remux);
       delivery.remuxDiagnostics = remuxDiagnostics(remux.stderr);
       async function* source() {
@@ -158,8 +240,9 @@ export async function playArchive(options) {
         pipeline(Readable.from(source()), remux.stdin, { signal: processing }),
         pipeline(remux.stdout, received, sink, { signal: processing, end: false }),
       ];
-      try { await Promise.all(transfers); }
-      catch (error) {
+      try {
+        await Promise.all(transfers);
+      } catch (error) {
         // Abort the actual HTTP reader before waiting for the other pipeline.
         // Destroying a Readable.from(asyncIterator) alone cannot interrupt a
         // pending network read; the camera lease could otherwise stay busy.
@@ -178,10 +261,16 @@ export async function playArchive(options) {
       current.successorOffered = archive.window.next === archive.window.end;
     } catch {
       if (archive && delivery.source === 'open-failure') {
-        delivery.source = archive.outcome.terminal === 'producer-error' ? 'producer-error'
-          : archive.outcome.streamError ? 'truncated'
-          : active.aborted || downstream.aborted ? 'cancelled'
-          : playback?.leaseEnded === 'peer-closed' ? 'lease-lost' : 'transfer-failure';
+        delivery.source =
+          archive.outcome.terminal === 'producer-error'
+            ? 'producer-error'
+            : archive.outcome.streamError
+              ? 'truncated'
+              : active.aborted || downstream.aborted
+                ? 'cancelled'
+                : playback?.leaseEnded === 'peer-closed'
+                  ? 'lease-lost'
+                  : 'transfer-failure';
       }
       sink.destroy();
     } finally {
@@ -199,24 +288,55 @@ export async function playArchive(options) {
         delivery.epochs = archiveEpochs(outcome.receipt);
         const audio = outcome.receipt?.audioAccounting;
         if (audio) {
-          const fields = ['rate', 'inputSamples', 'writtenSamples', 'beforeOriginSamples', 'invalidClockSamples',
-            'overlapDroppedSamples', 'overlapTicks', 'quantizedShiftTicks', 'gapTicks', 'encodeFailureSamples'];
+          const fields = [
+            'rate',
+            'inputSamples',
+            'writtenSamples',
+            'beforeOriginSamples',
+            'invalidClockSamples',
+            'overlapDroppedSamples',
+            'overlapTicks',
+            'quantizedShiftTicks',
+            'gapTicks',
+            'encodeFailureSamples',
+          ];
           if (fields.every(key => Number.isSafeInteger(audio[key]) && audio[key] >= 0)) {
             delivery.audioAccounting = Object.fromEntries(fields.map(key => [key, audio[key]]));
           }
         }
         const boundary = outcome.receipt?.nativeStop;
-        delivery.sourceBoundary = boundary && ['parameter-change', 'codec-change', 'unattributed', 'clock-backstep',
-          'late-next-clip', 'next-clip-unproven',
-          'window-end', 'unconfirmed-epoch', 'co-timed-budget', 'video-silence', 'window-deadline', 'bridge-disconnected'].includes(boundary.category) &&
-          Number.isSafeInteger(boundary.previousMs) && Number.isSafeInteger(boundary.observedMs)
-          ? { category: boundary.category, previousMs: boundary.previousMs, observedMs: boundary.observedMs } : null;
+        delivery.sourceBoundary =
+          boundary &&
+          [
+            'parameter-change',
+            'codec-change',
+            'unattributed',
+            'clock-backstep',
+            'late-next-clip',
+            'next-clip-unproven',
+            'window-end',
+            'unconfirmed-epoch',
+            'co-timed-budget',
+            'video-silence',
+            'window-deadline',
+            'bridge-disconnected',
+          ].includes(boundary.category) &&
+          Number.isSafeInteger(boundary.previousMs) &&
+          Number.isSafeInteger(boundary.observedMs)
+            ? { category: boundary.category, previousMs: boundary.previousMs, observedMs: boundary.observedMs }
+            : null;
         const drops = outcome.receipt?.audioStageDrops;
-        if (drops && ['overflowPackets', 'overflowSamples', 'unconfirmedPackets', 'unconfirmedSamples']
-          .every(key => Number.isSafeInteger(drops[key]) && drops[key] >= 0)) {
+        if (
+          drops &&
+          ['overflowPackets', 'overflowSamples', 'unconfirmedPackets', 'unconfirmedSamples'].every(
+            key => Number.isSafeInteger(drops[key]) && drops[key] >= 0,
+          )
+        ) {
           delivery.sourceAudioStageDrops = {
-            overflowPackets: drops.overflowPackets, overflowSamples: drops.overflowSamples,
-            unconfirmedPackets: drops.unconfirmedPackets, unconfirmedSamples: drops.unconfirmedSamples,
+            overflowPackets: drops.overflowPackets,
+            overflowSamples: drops.overflowSamples,
+            unconfirmedPackets: drops.unconfirmedPackets,
+            unconfirmedSamples: drops.unconfirmedSamples,
           };
         }
       }
@@ -250,25 +370,37 @@ export async function playArchive(options) {
         active.throwIfAborted();
         if (input === 'http') {
           current.relay = await loopbackMedia({
-            type: container === 'mkv' ? 'video/x-matroska' : 'video/mp2t', signal: active,
-            write(sink, disconnect) { return current.transfer = streamArchive(sink, disconnect, current); },
+            type: container === 'mkv' ? 'video/x-matroska' : 'video/mp2t',
+            signal: active,
+            write(sink, disconnect) {
+              return (current.transfer = streamArchive(sink, disconnect, current));
+            },
           });
         }
         if (!player) {
-          const args = [input === 'http' ? '--loopback' : '--stdin-' + container, '--probe-ms', String(budget), '--directsound'];
+          const args = [
+            input === 'http' ? '--loopback' : '--stdin-' + container,
+            '--probe-ms',
+            String(budget),
+            '--directsound',
+          ];
           if (container === 'mkv') args.push('--avformat');
           if (current.relay) args.push('--watch-parent');
           if (windows > 1) args.push('--follow-loopback');
           if (input === 'buffered-pipe') args.push('--buffered-pipe');
-          player = spawn(host, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
-            env: current.relay ? { ...childEnv, HOMEHUB_ARCHIVE_PROBE_URL: current.relay.url } : childEnv });
+          player = spawn(host, args, {
+            windowsHide: true,
+            stdio: ['pipe', 'pipe', 'ignore'],
+            env: current.relay ? { ...childEnv, HOMEHUB_ARCHIVE_PROBE_URL: current.relay.url } : childEnv,
+          });
           player.stdin.on('error', () => {});
           playerExit = workerExit(player);
           probe = nativeProbes(player.stdout);
           if (!current.relay) current.transfer = streamArchive(player.stdin, generationSignal, current);
         } else {
-          await new Promise((resolve, reject) => player.stdin.write(current.relay.url + '\n',
-            error => error ? reject(error) : resolve()));
+          await new Promise((resolve, reject) =>
+            player.stdin.write(current.relay.url + '\n', error => (error ? reject(error) : resolve())),
+          );
         }
         const item = await Promise.race([probe.next(), stopped.promise]);
         renderer = item.value;
@@ -289,11 +421,22 @@ export async function playArchive(options) {
       const delivery = current.delivery;
       const status = classifyGeneration(delivery, renderer, delivery?.remuxExit, active.aborted);
       const evidence = assessGeneration(delivery, renderer, status);
-      const nextWindow = !current.successorOffered ? 'not-offered'
-        : current.next === null ? 'source-av-unverified' : 'rendered-tail-unverified';
-      reports.push({ generation: number, openedMs: current.openedMs, closedMs: progress(),
-        status, evidence, renderer: renderer ?? null, delivery: delivery ?? null,
-        nextWindowOffered: Boolean(current.successorOffered), nextWindow });
+      const nextWindow = !current.successorOffered
+        ? 'not-offered'
+        : current.next === null
+          ? 'source-av-unverified'
+          : 'rendered-tail-unverified';
+      reports.push({
+        generation: number,
+        openedMs: current.openedMs,
+        closedMs: progress(),
+        status,
+        evidence,
+        renderer: renderer ?? null,
+        delivery: delivery ?? null,
+        nextWindowOffered: Boolean(current.successorOffered),
+        nextWindow,
+      });
       if (status !== 'source-and-player-ended' || current.next === null || evidence.renderer.tail !== 'verified') break;
       nextAt = current.next;
     }
@@ -310,7 +453,14 @@ export async function playArchive(options) {
     }
     await playback?.close();
   }
-  return { container, input, reports, nativeExit: nativeExit ?? null, forcedPlayer,
-    cameraLeaseEnded: playback?.leaseEnded ?? null, failure: failure ?? null,
-    ...(includeRecovery && Number.isSafeInteger(generation?.recoveryAt) && { recoveryAt: generation.recoveryAt }) };
+  return {
+    container,
+    input,
+    reports,
+    nativeExit: nativeExit ?? null,
+    forcedPlayer,
+    cameraLeaseEnded: playback?.leaseEnded ?? null,
+    failure: failure ?? null,
+    ...(includeRecovery && Number.isSafeInteger(generation?.recoveryAt) && { recoveryAt: generation.recoveryAt }),
+  };
 }

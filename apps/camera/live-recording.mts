@@ -16,14 +16,22 @@ export function liveRecordingSource() {
   let invalid = false;
   return {
     generation: randomUUID(),
-    get init() { return invalid ? undefined : init; },
+    get init() {
+      return invalid ? undefined : init;
+    },
     receive(kind: string, bytes: Buffer) {
       if (invalid) return;
       if (kind === 'F') {
-        if (formatted || !videoType.test(bytes.toString('ascii'))) { invalid = true; return 'invalid'; }
+        if (formatted || !videoType.test(bytes.toString('ascii'))) {
+          invalid = true;
+          return 'invalid';
+        }
         formatted = true;
       } else if (kind === 'Q') {
-        if (!formatted || !init || !videoType.test(bytes.toString('ascii'))) { invalid = true; return 'invalid'; }
+        if (!formatted || !init || !videoType.test(bytes.toString('ascii'))) {
+          invalid = true;
+          return 'invalid';
+        }
         init = undefined;
         return 'reconfigure';
       } else if (kind === 'M' && !init) {
@@ -31,7 +39,10 @@ export function liveRecordingSource() {
           if (!formatted) throw new Error('missing format');
           init = recordingInit(bytes);
           return 'init';
-        } catch { invalid = true; return 'invalid'; }
+        } catch {
+          invalid = true;
+          return 'invalid';
+        }
       }
       return init && kind === 'M' ? 'fragment' : undefined;
     },
@@ -56,8 +67,15 @@ async function write(handle: FileHandle, parts: Buffer[]) {
   }
 }
 
-function recordingFile(directory: string, id: string, owner: Owner, init: Init, includeAudio: boolean,
-  limits: { maxBytes: number; queueBytes: number; stallMs: number }, released: () => void) {
+function recordingFile(
+  directory: string,
+  id: string,
+  owner: Owner,
+  init: Init,
+  includeAudio: boolean,
+  limits: { maxBytes: number; queueBytes: number; stallMs: number },
+  released: () => void,
+) {
   const name = `HomeHub-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID()}`;
   const partialName = name + '.partial.mp4';
   const finalName = name + '.mp4';
@@ -70,16 +88,24 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
   let state: State = 'arming';
   let reason: string | undefined;
   let filename: string | undefined;
-  let queued = 0, accepted = 0, written = 0, sequence = 0;
+  let queued = 0,
+    accepted = 0,
+    written = 0,
+    sequence = 0;
   let videoOrigin: bigint | undefined;
-  let videoEnd = 0n, audioEnd = 0n, acceptedAudioEnd = 0n;
-  let audioSeen = false, videoWritten = false;
+  let videoEnd = 0n,
+    audioEnd = 0n,
+    acceptedAudioEnd = 0n;
+  let audioSeen = false,
+    videoWritten = false;
   let sealingAudio = false;
   const initial = init.bytes(includeAudio);
   const videoScale = BigInt(init.video.timescale);
   const audioScale = BigInt(audio?.timescale ?? 1);
   let finish!: () => void;
-  const done = new Promise<void>(resolve => { finish = resolve; });
+  const done = new Promise<void>(resolve => {
+    finish = resolve;
+  });
   let wake: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout>;
 
@@ -89,9 +115,9 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
   }
 
   function audioTailMs() {
-    const audioOrigin = (videoOrigin ?? 0n) * audioScale / videoScale;
+    const audioOrigin = ((videoOrigin ?? 0n) * audioScale) / videoScale;
     const end = acceptedAudioEnd > audioOrigin ? acceptedAudioEnd : audioOrigin;
-    return (videoEnd * audioScale - end * videoScale) * 1000n / (videoScale * audioScale);
+    return ((videoEnd * audioScale - end * videoScale) * 1000n) / (videoScale * audioScale);
   }
 
   function closeAudio() {
@@ -124,8 +150,14 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
 
   function enqueue(parts: Buffer[], video: boolean) {
     const bytes = parts.reduce((size, part) => size + part.length, 0);
-    if (accepted + bytes > limits.maxBytes) { stop('recordingSizeLimit'); return false; }
-    if (queued + bytes > limits.queueBytes || queue.length > 4096) { stop('recordingBacklog'); return false; }
+    if (accepted + bytes > limits.maxBytes) {
+      stop('recordingSizeLimit');
+      return false;
+    }
+    if (queued + bytes > limits.queueBytes || queue.length > 4096) {
+      stop('recordingBacklog');
+      return false;
+    }
     accepted += bytes;
     queued += bytes;
     queue.push({ parts, bytes, video });
@@ -136,7 +168,7 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
   function flushAudio() {
     if (!audio || videoOrigin === undefined) return;
     const origin = (videoOrigin * audioScale + videoScale - 1n) / videoScale;
-    const end = videoEnd * audioScale / videoScale;
+    const end = (videoEnd * audioScale) / videoScale;
     while (waiting.length && (state === 'recording' || sealingAudio)) {
       const next = waiting[0]!;
       const { packet } = next;
@@ -172,7 +204,11 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
         audioEnd = packet.dts + packet.duration;
         if (sealingAudio && audioEnd * videoScale > videoEnd * audioScale) return closeAudio();
         waitingBytes += bytes.length;
-        if (waitingBytes > mib || waiting.length >= 256 || audioEnd * videoScale > (videoEnd + videoScale) * audioScale) {
+        if (
+          waitingBytes > mib ||
+          waiting.length >= 256 ||
+          audioEnd * videoScale > (videoEnd + videoScale) * audioScale
+        ) {
           return stop('recordingAudioClock');
         }
         waiting.push({ packet, bytes: bytes.length });
@@ -185,12 +221,15 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
         const lag = videoEnd * audioScale - (audioCursor > armingCursor ? audioCursor : armingCursor);
         if (lag > videoScale * audioScale * 2n) stop('recordingAudioClock');
       }
-    } catch { stop('recordingMediaInvalid'); }
+    } catch {
+      stop('recordingMediaInvalid');
+    }
   }
 
   async function checkSpace() {
     const space = await statfs(directory, { bigint: true });
-    if (space.bavail * space.bsize < reserve + BigInt(limits.queueBytes)) throw new DeviceError('recordingDiskFull', 507);
+    if (space.bavail * space.bsize < reserve + BigInt(limits.queueBytes))
+      throw new DeviceError('recordingDiskFull', 507);
   }
 
   async function save() {
@@ -199,7 +238,9 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
       while (queue.length || sealingAudio || state === 'arming' || state === 'recording') {
         const item = queue[0];
         if (!item) {
-          await new Promise<void>(resolve => { wake = resolve; });
+          await new Promise<void>(resolve => {
+            wake = resolve;
+          });
           wake = undefined;
           continue;
         }
@@ -207,7 +248,8 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
           await mkdir(directory, { recursive: true });
           await checkSpace();
           output = await open(partialPath, 'wx', 0o600);
-        } else if (Math.floor(written / (32 * mib)) !== Math.floor((written + item.bytes) / (32 * mib))) await checkSpace();
+        } else if (Math.floor(written / (32 * mib)) !== Math.floor((written + item.bytes) / (32 * mib)))
+          await checkSpace();
         await write(output, item.parts);
         queue.shift();
         queued -= item.bytes;
@@ -224,14 +266,18 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
       clearTimeout(timer);
       queue.length = 0;
       waiting.length = 0;
-      await output?.close().catch(() => { reason ??= 'recordingWriteFailed'; });
+      await output?.close().catch(() => {
+        reason ??= 'recordingWriteFailed';
+      });
       if (videoWritten && !reason) {
         // Publish without allowing a preexisting destination to be overwritten.
         try {
           await link(partialPath, readyPath);
           filename = finalName;
           await unlink(partialPath).catch(() => {});
-        } catch { reason = 'recordingPublishFailed'; }
+        } catch {
+          reason = 'recordingPublishFailed';
+        }
       }
       if (videoWritten) filename ??= partialName;
       else if (output) await unlink(partialPath).catch(() => {});
@@ -245,15 +291,22 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
   armTimeout();
   void save();
   return {
-    id, owner, done, stop, receive,
+    id,
+    owner,
+    done,
+    stop,
+    receive,
     status() {
-      const durationMs = videoOrigin === undefined ? 0 : Number((videoEnd - videoOrigin) * 1000n / videoScale);
+      const durationMs = videoOrigin === undefined ? 0 : Number(((videoEnd - videoOrigin) * 1000n) / videoScale);
       return { id, state, reason, audio: Boolean(audio), durationMs, filename };
     },
   };
 }
 
-export function liveRecordings(directory: string, { maxBytes = 10 * 1024 * mib, queueBytes = 16 * mib, stallMs = 12000 } = {}) {
+export function liveRecordings(
+  directory: string,
+  { maxBytes = 10 * 1024 * mib, queueBytes = 16 * mib, stallMs = 12000 } = {},
+) {
   const active = new Map<string, ReturnType<typeof recordingFile>>();
   const captured = new Set<string>();
   const byId = new Map<string, ReturnType<typeof recordingFile>>();
@@ -262,8 +315,13 @@ export function liveRecordings(directory: string, { maxBytes = 10 * 1024 * mib, 
 
   function get(id: string, owner: Owner) {
     const recording = byId.get(id);
-    if (!recording || recording.owner.camera !== owner.camera || recording.owner.tab !== owner.tab ||
-        recording.owner.view !== owner.view || recording.owner.generation !== owner.generation) {
+    if (
+      !recording ||
+      recording.owner.camera !== owner.camera ||
+      recording.owner.tab !== owner.tab ||
+      recording.owner.view !== owner.view ||
+      recording.owner.generation !== owner.generation
+    ) {
       throw new DeviceError('recordingNotFound', 404);
     }
     return recording;
@@ -272,7 +330,8 @@ export function liveRecordings(directory: string, { maxBytes = 10 * 1024 * mib, 
   return {
     start(id: string, owner: Owner, init: Init, audio: boolean, source = owner.camera) {
       if (byId.has(id)) return get(id, owner).status();
-      if (closed || active.size >= 2 || active.has(owner.generation) || captured.has(source)) throw new DeviceError('recordingBusy', 409);
+      if (closed || active.size >= 2 || active.has(owner.generation) || captured.has(source))
+        throw new DeviceError('recordingBusy', 409);
       const recording = recordingFile(directory, id, owner, init, audio, { maxBytes, queueBytes, stallMs }, () => {
         active.delete(owner.generation);
         captured.delete(source);
@@ -290,9 +349,15 @@ export function liveRecordings(directory: string, { maxBytes = 10 * 1024 * mib, 
       const recording = active.get(generation);
       if (recording) recording.receive(Buffer.from(bytes));
     },
-    end(generation: string, reason?: string) { active.get(generation)?.stop(reason); },
-    busy(generation: string) { return active.has(generation); },
-    status(id: string, owner: Owner) { return get(id, owner).status(); },
+    end(generation: string, reason?: string) {
+      active.get(generation)?.stop(reason);
+    },
+    busy(generation: string) {
+      return active.has(generation);
+    },
+    status(id: string, owner: Owner) {
+      return get(id, owner).status();
+    },
     stop(id: string, owner: Owner) {
       const recording = get(id, owner);
       recording.stop();
@@ -310,7 +375,9 @@ export function liveRecordings(directory: string, { maxBytes = 10 * 1024 * mib, 
       const grant = tickets.get(ticket);
       tickets.delete(ticket);
       if (!grant || grant.expires < Date.now()) throw new DeviceError('recordingNotFound', 404);
-      const file = await open(join(directory, grant.filename), 'r').catch(() => { throw new DeviceError('recordingNotFound', 404); });
+      const file = await open(join(directory, grant.filename), 'r').catch(() => {
+        throw new DeviceError('recordingNotFound', 404);
+      });
       return { file, filename: grant.filename };
     },
     async drain() {

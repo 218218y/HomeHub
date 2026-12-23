@@ -11,7 +11,9 @@ function localProducer(stream) {
   try {
     const source = new URL(stream.producers[0].url);
     return source.protocol === 'xiaomi:' && privateAddress(source.hostname) ? source.hostname : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 async function windowsNetwork() {
@@ -37,7 +39,9 @@ async function windowsNetwork() {
     @{routes=$routes;profiles=$profiles;managedRulePresent=$managedRulePresent} | ConvertTo-Json -Compress`;
   const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-    windowsHide: true, timeout: 6500, maxBuffer: 64 * 1024,
+    windowsHide: true,
+    timeout: 6500,
+    maxBuffer: 64 * 1024,
   });
   return JSON.parse(stdout);
 }
@@ -47,16 +51,22 @@ const ipv4Number = address => address.split('.').reduce((number, part) => number
 function routedProfile(host, network) {
   if (!Array.isArray(network?.routes) || !Array.isArray(network?.profiles)) return null;
   const destination = ipv4Number(host);
-  const matches = network.routes.flatMap(route => {
-    const [range, bits] = (route.DestinationPrefix ?? '').split('/');
-    if (!isIPv4(range) || !/^(?:[0-9]|[12][0-9]|3[0-2])$/.test(bits) || !Number.isFinite(route.Metric)) return [];
-    const prefixLength = Number(bits);
-    const size = 2 ** (32 - prefixLength);
-    return Math.floor(destination / size) === Math.floor(ipv4Number(range) / size) ? [{ route, prefixLength }] : [];
-  }).sort((a, b) => b.prefixLength - a.prefixLength || a.route.Metric - b.route.Metric);
+  const matches = network.routes
+    .flatMap(route => {
+      const [range, bits] = (route.DestinationPrefix ?? '').split('/');
+      if (!isIPv4(range) || !/^(?:[0-9]|[12][0-9]|3[0-2])$/.test(bits) || !Number.isFinite(route.Metric)) return [];
+      const prefixLength = Number(bits);
+      const size = 2 ** (32 - prefixLength);
+      return Math.floor(destination / size) === Math.floor(ipv4Number(range) / size) ? [{ route, prefixLength }] : [];
+    })
+    .sort((a, b) => b.prefixLength - a.prefixLength || a.route.Metric - b.route.Metric);
   const [best, next] = matches;
-  if (!best?.prefixLength || best.route.NextHop !== '0.0.0.0' ||
-      (next?.prefixLength === best.prefixLength && next.route.Metric === best.route.Metric)) return null;
+  if (
+    !best?.prefixLength ||
+    best.route.NextHop !== '0.0.0.0' ||
+    (next?.prefixLength === best.prefixLength && next.route.Metric === best.route.Metric)
+  )
+    return null;
   const profiles = network.profiles.filter(profile => profile.InterfaceIndex === best.route.InterfaceIndex);
   return profiles.length === 1 ? profiles[0].Category : null;
 }
@@ -70,7 +80,9 @@ export function liveNetworkCheck(probe = windowsNetwork, now = Date.now) {
     const at = now();
     if (!snapshot || at >= expires) {
       expires = at + 15000;
-      snapshot = Promise.resolve().then(probe).catch(() => null);
+      snapshot = Promise.resolve()
+        .then(probe)
+        .catch(() => null);
     }
     const network = await snapshot;
     const profile = routedProfile(host, network);

@@ -6,15 +6,21 @@
   const climate = app === 'climate';
   const dreame = app === 'dreame';
   const key = {
-    hub: 'camera-hub.theme', portal: 'homehub.portal-theme', camera: 'camera-hub.theme',
-    lighting: 'homehub.theme', switcher: 'switcher-theme', aircare: 'aircare-theme',
-    climate: 'climate.display-theme', dreame: 'dreame.theme',
+    hub: 'camera-hub.theme',
+    portal: 'homehub.portal-theme',
+    camera: 'camera-hub.theme',
+    lighting: 'homehub.theme',
+    switcher: 'switcher-theme',
+    aircare: 'aircare-theme',
+    climate: 'climate.display-theme',
+    dreame: 'dreame.theme',
   }[app];
   if (!key) return;
   // Every application opens light until the person chooses otherwise (globally on Home or per app).
   const fallback = 'light';
-  const normalize = value => value === 'light' || value === 'dark' || value === 'system' && (climate || app === 'portal') ? value : fallback;
-  const valid = value => value === 'light' || value === 'dark' || value === 'system' && (climate || app === 'portal');
+  const normalize = value =>
+    value === 'light' || value === 'dark' || (value === 'system' && (climate || app === 'portal')) ? value : fallback;
+  const valid = value => value === 'light' || value === 'dark' || (value === 'system' && (climate || app === 'portal'));
   const media = matchMedia('(prefers-color-scheme: dark)');
   const meta = document.querySelector('meta[name="theme-color"]');
   const port = location.port || (location.protocol === 'https:' ? '443' : '80');
@@ -23,12 +29,32 @@
   const overrideKey = key + '.override.v1';
   let legacyHandoff = app === 'camera' && /^#homehub-theme=(light|dark)$/.exec(location.hash);
   const listeners = new Set();
-  let preference = fallback, resolved, language = 'he', globalChoice, localChoice, volatileChoice, volatileGlobal;
-  let explicitChoice = false, volatileLanguage;
+  let preference = fallback,
+    resolved,
+    language = 'he',
+    globalChoice,
+    localChoice,
+    volatileChoice,
+    volatileGlobal;
+  let explicitChoice = false,
+    volatileLanguage;
   let cachedFallback;
 
-  function get(key) { try { return localStorage.getItem(key); } catch { return null; } }
-  function put(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } }
+  function get(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function put(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   function readGlobal() {
     // Cookies are shared by ports on the same host; localStorage is not. This is only
     // a non-sensitive presentation preference, scoped to the actual installation's
@@ -41,19 +67,24 @@
           return { mode: match[2], revision: match[3] };
         }
       }
-    } catch { /* Storage restrictions must not stop the UI. */ }
+    } catch {
+      /* Storage restrictions must not stop the UI. */
+    }
     return undefined;
   }
   function readLocal() {
     try {
       const choice = JSON.parse(get(overrideKey));
-      if (choice && valid(choice.mode) && (choice.revision === null || /^[a-f0-9]{32}$/.test(choice.revision))) return choice;
-    } catch { /* Ignore invalid historical preferences. */ }
+      if (choice && valid(choice.mode) && (choice.revision === null || /^[a-f0-9]{32}$/.test(choice.revision)))
+        return choice;
+    } catch {
+      /* Ignore invalid historical preferences. */
+    }
     return undefined;
   }
   function apply(value, nextLanguage = language) {
     const next = normalize(value);
-    const mode = next === 'system' ? media.matches ? 'dark' : 'light' : next;
+    const mode = next === 'system' ? (media.matches ? 'dark' : 'light') : next;
     const changed = preference !== next || resolved !== mode || language !== nextLanguage;
     preference = next;
     resolved = mode;
@@ -64,7 +95,9 @@
     }
     if (!changed && root.dataset.theme === mode) return;
     root.dataset.theme = mode;
-    const color = getComputedStyle(root).getPropertyValue('--prepaint-' + mode).trim();
+    const color = getComputedStyle(root)
+      .getPropertyValue('--prepaint-' + mode)
+      .trim();
     if (meta && color) meta.content = color;
     if (changed) listeners.forEach(listener => listener());
   }
@@ -73,21 +106,25 @@
     if (!hub && localChoice?.revision === revision) return localChoice.mode;
     if (globalChoice) return globalChoice.mode;
     const stored = get(key);
-    return valid(stored) ? stored : cachedFallback ?? (legacyHandoff ? legacyHandoff[1] : fallback);
+    return valid(stored) ? stored : (cachedFallback ?? (legacyHandoff ? legacyHandoff[1] : fallback));
   }
   function restore() {
     globalChoice = volatileGlobal ?? readGlobal();
     localChoice = volatileChoice ?? readLocal();
-    apply(effective(), dreame ? volatileLanguage ?? (get('dreame.lang') === 'en' ? 'en' : 'he') : language);
+    apply(effective(), dreame ? (volatileLanguage ?? (get('dreame.lang') === 'en' ? 'en' : 'he')) : language);
   }
   function broadcast(mode) {
     // A new revision invalidates every previous app override, even if an app
     // was closed at the time. No requests to hardware or app APIs are needed.
-    const revision = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+    const revision = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(
+      '',
+    );
     const ports = [...new Set([port, ...(root.dataset.themePorts || '').split(',').filter(p => /^\d{1,5}$/.test(p))])];
     try {
       document.cookie = `${cookieName}=${mode}.${revision}.${ports.join('-')}; Path=/; Max-Age=34560000; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
-    } catch { /* Keep the current page functional with cookies disabled. */ }
+    } catch {
+      /* Keep the current page functional with cookies disabled. */
+    }
     const saved = readGlobal();
     volatileGlobal = saved?.revision === revision ? undefined : { mode, revision };
     globalChoice = volatileGlobal ?? saved;
@@ -99,10 +136,21 @@
     legacyHandoff = null;
   }
   window.homeHubPresentation = {
-    get preference() { return preference; },
-    get resolvedTheme() { return resolved; },
-    get explicitChoice() { return explicitChoice || Boolean(globalChoice || localChoice); },
-    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    get preference() {
+      return preference;
+    },
+    get resolvedTheme() {
+      return resolved;
+    },
+    get explicitChoice() {
+      return explicitChoice || Boolean(globalChoice || localChoice);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     set(value) {
       if (dreame && (value === 'en' || value === 'he')) {
         volatileLanguage = put('dreame.lang', value) ? undefined : value;
@@ -112,7 +160,7 @@
       if (!valid(value)) return;
       explicitChoice = true;
       if (hub) {
-        broadcast(value === 'system' ? media.matches ? 'dark' : 'light' : value);
+        broadcast(value === 'system' ? (media.matches ? 'dark' : 'light') : value);
         put(key, value);
       } else {
         // Read the latest broadcast before recording an independent choice.
@@ -138,18 +186,28 @@
     },
     restore,
   };
-  media.addEventListener('change', () => { if (preference === 'system') apply(preference); });
+  media.addEventListener('change', () => {
+    if (preference === 'system') apply(preference);
+  });
   addEventListener('storage', event => {
     if (event.key === key || event.key === overrideKey || event.key === 'dreame.lang' || event.key === null) restore();
   });
-  addEventListener('pageshow', event => { if (event.persisted) restore(); });
+  addEventListener('pageshow', event => {
+    if (event.persisted) restore();
+  });
   addEventListener('focus', restore);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) restore(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) restore();
+  });
   // CookieStore is not supported by all installed browser versions. A lightweight
   // periodic check is the fallback and also covers cross-port notifications.
   window.cookieStore?.addEventListener('change', event => {
-    if ([...event.changed, ...event.deleted].some(cookie => cookie.name.startsWith(prefix)) &&
-        !volatileGlobal && readGlobal()?.revision !== globalChoice?.revision) restore();
+    if (
+      [...event.changed, ...event.deleted].some(cookie => cookie.name.startsWith(prefix)) &&
+      !volatileGlobal &&
+      readGlobal()?.revision !== globalChoice?.revision
+    )
+      restore();
   });
   setInterval(() => {
     if (!volatileGlobal && readGlobal()?.revision !== globalChoice?.revision) restore();

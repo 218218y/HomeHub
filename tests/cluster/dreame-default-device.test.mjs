@@ -10,8 +10,13 @@ import { syncDreameDefaultDevice } from '../../platform/cluster/dreame-default-d
 function cluster() {
   let row = null;
   return (actor, origin = 'https://project.supabase.co') => ({
-    origin, home: 'b9a6f1d2-58c4-4c39-9d43-0b8f6f2b6c11', calls: 0, loseReply: false,
-    async dreameDefaultDevice() { return row && { device: row.device, revision: row.revision }; },
+    origin,
+    home: 'b9a6f1d2-58c4-4c39-9d43-0b8f6f2b6c11',
+    calls: 0,
+    loseReply: false,
+    async dreameDefaultDevice() {
+      return row && { device: row.device, revision: row.revision };
+    },
     async changeDreameDefaultDevice(device, expected, mutation, previous) {
       this.calls++;
       let conflict;
@@ -20,7 +25,10 @@ function cluster() {
         row = { device, revision: (row?.revision ?? 0) + 1, actor, mutation };
         conflict = false;
       } else conflict = true;
-      if (this.loseReply) { this.loseReply = false; throw new Error('The reply was lost after the change committed'); }
+      if (this.loseReply) {
+        this.loseReply = false;
+        throw new Error('The reply was lost after the change committed');
+      }
       return { conflict, row: row && { device: row.device, revision: row.revision } };
     },
   });
@@ -33,10 +41,21 @@ const projection = dir => readJson(join(dir, 'default-device-cloud.json'));
 async function choose(dir, device) {
   const local = await readJson(join(dir, 'default-device.json'));
   const cloud = await projection(dir);
-  const pending = local && (local.editScope === null || local.editScope === cloud?.scope) && cloud?.processed?.editId !== local.editId;
+  const pending =
+    local &&
+    (local.editScope === null || local.editScope === cloud?.scope) &&
+    cloud?.processed?.editId !== local.editId;
   const editId = randomUUID();
-  await writeFile(join(dir, 'default-device.json'), JSON.stringify({ device, editId, editScope: cloud?.scope ?? null,
-    baseRevision: cloud?.value?.revision ?? 0, priorEdit: pending ? local.editId : null }));
+  await writeFile(
+    join(dir, 'default-device.json'),
+    JSON.stringify({
+      device,
+      editId,
+      editScope: cloud?.scope ?? null,
+      baseRevision: cloud?.value?.revision ?? 0,
+      priorEdit: pending ? local.editId : null,
+    }),
+  );
   return editId;
 }
 
@@ -53,7 +72,12 @@ test('the home default robot converges across computers with offline choices, co
   // A choice made before this computer joined the cluster is published once it can be.
   const offline = await choose(a, l20);
   await syncDreameDefaultDevice(a, first);
-  assert.deepEqual(await projection(a), { format: 1, scope, value: { device: l20, revision: 1 }, processed: { editId: offline, conflict: false } });
+  assert.deepEqual(await projection(a), {
+    format: 1,
+    scope,
+    value: { device: l20, revision: 1 },
+    processed: { editId: offline, conflict: false },
+  });
   await syncDreameDefaultDevice(b, second);
   assert.deepEqual(await projection(b), { format: 1, scope, value: { device: l20, revision: 1 }, processed: null });
 
@@ -68,7 +92,12 @@ test('the home default robot converges across computers with offline choices, co
   const stale = await choose(a, other);
   assert.equal((await readJson(join(a, 'default-device.json'))).baseRevision, 1);
   await syncDreameDefaultDevice(a, first);
-  assert.deepEqual(await projection(a), { format: 1, scope, value: { device: x40, revision: 2 }, processed: { editId: stale, conflict: true } });
+  assert.deepEqual(await projection(a), {
+    format: 1,
+    scope,
+    value: { device: x40, revision: 2 },
+    processed: { editId: stale, conflict: true },
+  });
 
   // A cleared default whose receipt was lost is replaced by the next choice from the same computer.
   await choose(a, null);
@@ -79,7 +108,12 @@ test('the home default robot converges across computers with offline choices, co
   assert.equal(local.baseRevision, 2);
   assert.ok(local.priorEdit);
   await syncDreameDefaultDevice(a, first);
-  assert.deepEqual(await projection(a), { format: 1, scope, value: { device: other, revision: 4 }, processed: { editId: next, conflict: false } });
+  assert.deepEqual(await projection(a), {
+    format: 1,
+    scope,
+    value: { device: other, revision: 4 },
+    processed: { editId: next, conflict: false },
+  });
   await syncDreameDefaultDevice(b, second);
   assert.deepEqual((await projection(b)).value, { device: other, revision: 4 });
 
@@ -88,8 +122,12 @@ test('the home default robot converges across computers with offline choices, co
   await choose(b, l20);
   await syncDreameDefaultDevice(b, moved);
   assert.equal(moved.calls, 0);
-  assert.deepEqual(await projection(b), { format: 1, scope: JSON.stringify([moved.origin, moved.home]),
-    value: { device: other, revision: 4 }, processed: null });
+  assert.deepEqual(await projection(b), {
+    format: 1,
+    scope: JSON.stringify([moved.origin, moved.home]),
+    value: { device: other, revision: 4 },
+    processed: null,
+  });
 
   // The engine ignores a choice it cannot read, and so does the replica; the projection still updates.
   await writeFile(join(b, 'default-device.json'), '{');

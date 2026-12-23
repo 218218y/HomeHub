@@ -3,7 +3,13 @@ import type { Level, Route } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const suctionIcons = { quiet: Moon, standard: Wind, strong: Fan, turbo: Gauge, max: Gauge };
-const suctionLabels: Record<Level, TextKey> = { quiet: 'quiet', standard: 'standard', strong: 'suctionTurbo', turbo: 'max', max: 'max' };
+const suctionLabels: Record<Level, TextKey> = {
+  quiet: 'quiet',
+  standard: 'standard',
+  strong: 'suctionTurbo',
+  turbo: 'max',
+  max: 'max',
+};
 
 const routePaths: Record<Route, string> = {
   quick: 'M4 6h17q3 0 3 3t-3 3H4 M4 23h20',
@@ -21,9 +27,13 @@ export function suctionLabel(level: Level, levels: readonly Level[]): TextKey {
 
 export function SuctionIcon({ value, size = 18 }: { value: Level; size?: number }) {
   const Icon = suctionIcons[value];
-  return <Icon size={size} aria-hidden="true"/>;
+  return <Icon size={size} aria-hidden="true" />;
 }
 
 export function RouteIcon({ value, size = 28 }: { value: Route; size?: number }) {
-  return <svg viewBox="0 0 28 24" width={size} height={size * 24 / 28} aria-hidden="true"><path d={routePaths[value]}/></svg>;
+  return (
+    <svg viewBox="0 0 28 24" width={size} height={(size * 24) / 28} aria-hidden="true">
+      <path d={routePaths[value]} />
+    </svg>
+  );
 }

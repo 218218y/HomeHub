@@ -17,7 +17,10 @@ export function managedShutdown(server, drain) {
   const timer = setInterval(async () => {
     if (checking) return;
     checking = true;
-    const requested = await access(path).then(() => true, () => false);
+    const requested = await access(path).then(
+      () => true,
+      () => false,
+    );
     checking = false;
     if (!requested) return;
     clearInterval(timer);

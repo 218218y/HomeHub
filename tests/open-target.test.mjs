@@ -9,36 +9,95 @@ import { testWorkspace } from './workspace.mjs';
 const local = 'http://127.0.0.1:38732/';
 const cloudOrigin = 'https://home.example.test';
 const site = cloudOrigin + '/';
-const thisPc = { enabled: true, scope: 'this-pc', address: '127.0.0.1', hostname: 'home-lan.example.test', port: 38739,
-  subnets: ['127.0.0.1/32'], tlsSource: 'acme', cloudOrigin };
-const remote = { enabled: true, scope: 'tailnet', address: '100.80.1.20', hostname: 'home-remote.example.test', port: 38739,
-  interfaceName: 'Tailscale', tlsSource: 'acme', subnets: ['100.80.1.21/32'], cloudOrigin };
-const homeLan = { enabled: true, address: '192.168.1.20', hostname: 'home-lan.example.test', port: 38739, subnets: ['192.168.1.0/24'], cloudOrigin };
+const thisPc = {
+  enabled: true,
+  scope: 'this-pc',
+  address: '127.0.0.1',
+  hostname: 'home-lan.example.test',
+  port: 38739,
+  subnets: ['127.0.0.1/32'],
+  tlsSource: 'acme',
+  cloudOrigin,
+};
+const remote = {
+  enabled: true,
+  scope: 'tailnet',
+  address: '100.80.1.20',
+  hostname: 'home-remote.example.test',
+  port: 38739,
+  interfaceName: 'Tailscale',
+  tlsSource: 'acme',
+  subnets: ['100.80.1.21/32'],
+  cloudOrigin,
+};
+const homeLan = {
+  enabled: true,
+  address: '192.168.1.20',
+  hostname: 'home-lan.example.test',
+  port: 38739,
+  subnets: ['192.168.1.0/24'],
+  cloudOrigin,
+};
 const gateways = listeners => gatewayConfiguration({ gateways: { format: 2, listeners } });
 const open = (pin, configuration) => chooseOpenTarget(pin, local, configuration);
-const expected = (pin, target, reason, check = false, configured = site) =>
-  ({ pin, target, url: target === 'site' ? site : local, local, site: configured, check, reason });
+const expected = (pin, target, reason, check = false, configured = site) => ({
+  pin,
+  target,
+  url: target === 'site' ? site : local,
+  local,
+  site: configured,
+  check,
+  reason,
+});
 
 test('the shortcut checks the site regardless of gateway configuration', () => {
-  for (const configuration of [gateways({ local: thisPc, remote }), gateways({ local: thisPc }),
-    gatewayConfiguration({ lan: thisPc }), gateways({ local: homeLan }), gateways({ remote })]) {
+  for (const configuration of [
+    gateways({ local: thisPc, remote }),
+    gateways({ local: thisPc }),
+    gatewayConfiguration({ lan: thisPc }),
+    gateways({ local: homeLan }),
+    gateways({ remote }),
+  ]) {
     assert.deepEqual(open('auto', configuration), expected('auto', 'site', 'sitePreferred', true));
   }
   // A new installation, disabled gateway or invalid configuration still uses the default site.
-  for (const configuration of [noGateway, gateways({ local: { ...thisPc, enabled: false } }), gateways({ local: { ...thisPc, port: 'x' } }),
-    gateways({ remote: { ...remote, hostname: 'hub.example-tailnet.ts.net', tlsSource: 'tailscale', cloudOrigin: undefined } })]) {
+  for (const configuration of [
+    noGateway,
+    gateways({ local: { ...thisPc, enabled: false } }),
+    gateways({ local: { ...thisPc, port: 'x' } }),
+    gateways({
+      remote: { ...remote, hostname: 'hub.example-tailnet.ts.net', tlsSource: 'tailscale', cloudOrigin: undefined },
+    }),
+  ]) {
     const defaultSite = defaultCloudOrigin + '/';
-    assert.deepEqual(open('auto', configuration), { pin: 'auto', target: 'site', url: defaultSite,
-      local, site: defaultSite, check: true, reason: 'sitePreferred' });
-    assert.deepEqual(open('site', configuration), { pin: 'site', target: 'site', url: defaultSite,
-      local, site: defaultSite, check: false, reason: 'pinnedSite' });
+    assert.deepEqual(open('auto', configuration), {
+      pin: 'auto',
+      target: 'site',
+      url: defaultSite,
+      local,
+      site: defaultSite,
+      check: true,
+      reason: 'sitePreferred',
+    });
+    assert.deepEqual(open('site', configuration), {
+      pin: 'site',
+      target: 'site',
+      url: defaultSite,
+      local,
+      site: defaultSite,
+      check: false,
+      reason: 'pinnedSite',
+    });
   }
 });
 
 test('a pin keeps this computer on the local address, or on the configured site without the checks', () => {
   const both = gateways({ local: thisPc, remote });
   assert.deepEqual(open('local', both), expected('local', 'local', 'pinnedLocal'));
-  assert.deepEqual(open('local', noGateway), expected('local', 'local', 'pinnedLocal', false, defaultCloudOrigin + '/'));
+  assert.deepEqual(
+    open('local', noGateway),
+    expected('local', 'local', 'pinnedLocal', false, defaultCloudOrigin + '/'),
+  );
   for (const configuration of [both, gateways({ local: homeLan }), gateways({ remote })]) {
     assert.deepEqual(open('site', configuration), expected('site', 'site', 'pinnedSite'));
   }
@@ -55,7 +114,10 @@ test('the pin is one word per computer; auto removes it and anything unreadable 
   assert.equal(await saveOpenPin(file, 'local'), 'local');
   assert.equal(await readOpenPin(file), 'local');
   for (const value of ['', 'Site', 'remote', 'auto ', '__proto__']) {
-    await assert.rejects(saveOpenPin(file, value), error => error.expose === true && error.message === 'Use open-target local, site or auto.');
+    await assert.rejects(
+      saveOpenPin(file, value),
+      error => error.expose === true && error.message === 'Use open-target local, site or auto.',
+    );
   }
   assert.equal(await readOpenPin(file), 'local');
   assert.equal(await saveOpenPin(file, 'auto'), 'auto');

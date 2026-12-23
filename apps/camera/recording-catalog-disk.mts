@@ -28,7 +28,9 @@ async function readSnapshotFile(location: URL) {
       length += bytesRead;
     }
     if (length === size) return JSON.parse(bytes.toString('utf8', 0, length));
-  } finally { await file.close(); }
+  } finally {
+    await file.close();
+  }
 }
 
 export function recordingCatalogDisk(location: URL, now = Date.now) {
@@ -37,22 +39,39 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
   let loaded: Promise<void> | undefined;
   let writes = Promise.resolve();
   let pending = false;
-  const usable = (time: number, partial: boolean) => Number.isSafeInteger(time) && time > 0 &&
-    time <= now() && now() - time < (partial ? partialRetention : catalogRetention);
+  const usable = (time: number, partial: boolean) =>
+    Number.isSafeInteger(time) &&
+    time > 0 &&
+    time <= now() &&
+    now() - time < (partial ? partialRetention : catalogRetention);
 
   function load() {
-    return loaded ??= readSnapshotFile(location).then(document => {
-      if (![1, 2].includes(document?.version) || !Array.isArray(document.snapshots) || document.snapshots.length > capacity) return;
-      for (const entry of document.snapshots) {
-        const partial = document.version === 2 ? entry?.partial : false;
-        if (typeof entry?.key !== 'string' || !keyPattern.test(entry.key) ||
-            typeof partial !== 'boolean' || !usable(entry.checkedAt, partial)) continue;
-        try {
-          const { clips } = catalogEntries({ clips: entry.clips, partial });
-          snapshots.set(entry.key, { key: entry.key, checkedAt: entry.checkedAt, clips, partial });
-        } catch { /* A malformed entry cannot be reused. */ }
-      }
-    }).catch(() => {});
+    return (loaded ??= readSnapshotFile(location)
+      .then(document => {
+        if (
+          ![1, 2].includes(document?.version) ||
+          !Array.isArray(document.snapshots) ||
+          document.snapshots.length > capacity
+        )
+          return;
+        for (const entry of document.snapshots) {
+          const partial = document.version === 2 ? entry?.partial : false;
+          if (
+            typeof entry?.key !== 'string' ||
+            !keyPattern.test(entry.key) ||
+            typeof partial !== 'boolean' ||
+            !usable(entry.checkedAt, partial)
+          )
+            continue;
+          try {
+            const { clips } = catalogEntries({ clips: entry.clips, partial });
+            snapshots.set(entry.key, { key: entry.key, checkedAt: entry.checkedAt, clips, partial });
+          } catch {
+            /* A malformed entry cannot be reused. */
+          }
+        }
+      })
+      .catch(() => {}));
   }
 
   return {
@@ -75,20 +94,25 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
         if (snapshots.size > capacity) snapshots.delete(snapshots.keys().next().value!);
         if (pending) return;
         pending = true;
-        writes = writes.then(async () => {
-          pending = false;
-          const ordered = [...snapshots.values()].filter(item => usable(item.checkedAt, item.partial)).reverse().slice(0, capacity);
-          let bytes = 128;
-          const bounded = [];
-          for (const item of ordered) {
-            bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
-            if (bytes > fileLimit) break;
-            bounded.push(item);
-          }
-          snapshots.clear();
-          for (const item of bounded.reverse()) snapshots.set(item.key, item);
-          await writeAtomicJson(location, { version: 2, snapshots: bounded });
-        }).catch(() => {});
+        writes = writes
+          .then(async () => {
+            pending = false;
+            const ordered = [...snapshots.values()]
+              .filter(item => usable(item.checkedAt, item.partial))
+              .reverse()
+              .slice(0, capacity);
+            let bytes = 128;
+            const bounded = [];
+            for (const item of ordered) {
+              bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+              if (bytes > fileLimit) break;
+              bounded.push(item);
+            }
+            snapshots.clear();
+            for (const item of bounded.reverse()) snapshots.set(item.key, item);
+            await writeAtomicJson(location, { version: 2, snapshots: bounded });
+          })
+          .catch(() => {});
       });
       return changed.then(() => writes);
     },

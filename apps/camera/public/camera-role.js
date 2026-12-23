@@ -29,11 +29,16 @@ export function watchControl(onLost, environment = {}) {
         stop();
         onLost();
       }
-    } catch { /* A read that fails says nothing about the account. */ }
-    finally { busy = false; }
+    } catch {
+      /* A read that fails says nothing about the account. */
+    } finally {
+      busy = false;
+    }
   }
 
-  const listener = () => { void check(); };
+  const listener = () => {
+    void check();
+  };
   const timer = setInterval(listener, environment.interval ?? 60_000);
   page.addEventListener('visibilitychange', listener);
   view.addEventListener('pageshow', listener);

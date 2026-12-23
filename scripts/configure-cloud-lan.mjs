@@ -5,12 +5,32 @@ import { currentListeners, saveGatewayListener } from './gateway-config.mjs';
 import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mjs';
 
 // Sets only the "local" listener of gateways.json; a "remote" (Tailscale) listener is kept.
-export async function configureCloudLan({ configPath, directory, address, subnet, thisPC = false, acme = false, interfaces = networkInterfaces() }) {
+export async function configureCloudLan({
+  configPath,
+  directory,
+  address,
+  subnet,
+  thisPC = false,
+  acme = false,
+  interfaces = networkInterfaces(),
+}) {
   const { cloudOrigin, gateways } = await readCloudConfig(configPath);
   if (!gateways.local) throw new Error('The cloud configuration has no "local" gateway');
   const gateway = new URL(gateways.local);
-  if (thisPC) { address = '127.0.0.1'; subnet = '127.0.0.1/32'; }
-  const value = { enabled: true, address, hostname: gateway.hostname, port: Number(gateway.port), subnets: [subnet], cloudOrigin, ...(thisPC && { scope: 'this-pc' }), ...(acme && { tlsSource: 'acme' }) };
+  if (thisPC) {
+    address = '127.0.0.1';
+    subnet = '127.0.0.1/32';
+  }
+  const value = {
+    enabled: true,
+    address,
+    hostname: gateway.hostname,
+    port: Number(gateway.port),
+    subnets: [subnet],
+    cloudOrigin,
+    ...(thisPC && { scope: 'this-pc' }),
+    ...(acme && { tlsSource: 'acme' }),
+  };
   return saveGatewayListener({ directory, id: 'local', value, interfaces });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -22,16 +42,30 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const directory = resolve(process.env.HOMEHUB_DATA || join(process.env.LOCALAPPDATA, 'HomeHub'));
     if (!acme && args.length === 1 && args[0] === '--describe') {
       // The cloud configuration, and where this computer's listeners answer (none on a client computer).
-      const found = await currentListeners(directory).catch(error => { if (error.code === 'ENOENT') return { listeners: {} }; throw error; });
-      const listeners = Object.fromEntries(Object.entries(found.listeners).map(([id, value]) => [id, { address: value.address, hostname: value.hostname, port: value.port, scope: value.scope ?? 'lan' }]));
-      console.log(JSON.stringify({ ...await readCloudConfig(configPath), listeners }));
+      const found = await currentListeners(directory).catch(error => {
+        if (error.code === 'ENOENT') return { listeners: {} };
+        throw error;
+      });
+      const listeners = Object.fromEntries(
+        Object.entries(found.listeners).map(([id, value]) => [
+          id,
+          { address: value.address, hostname: value.hostname, port: value.port, scope: value.scope ?? 'lan' },
+        ]),
+      );
+      console.log(JSON.stringify({ ...(await readCloudConfig(configPath)), listeners }));
       process.exit(0);
     }
     const thisPC = args.length === 1 && args[0] === '--this-pc';
     const [address, subnet] = args;
-    if (!thisPC && (!address || !subnet || args.length !== 2)) throw new Error('Usage: Configure-CloudLan.bat [--acme] --this-pc OR [--acme] <local IPv4> <private CIDR>');
+    if (!thisPC && (!address || !subnet || args.length !== 2))
+      throw new Error('Usage: Configure-CloudLan.bat [--acme] --this-pc OR [--acme] <local IPv4> <private CIDR>');
     const result = await configureCloudLan({ configPath, directory, address, subnet, thisPC, acme });
     console.log(JSON.stringify(result, null, 2));
-    console.log('Local listener saved in gateways.json; any remote listener is unchanged. Check Manage.cmd lan-status, DNS, certificate trust and firewall before use.');
-  } catch (error) { console.error('LAN configuration failed: ' + error.message); process.exitCode = 1; }
+    console.log(
+      'Local listener saved in gateways.json; any remote listener is unchanged. Check Manage.cmd lan-status, DNS, certificate trust and firewall before use.',
+    );
+  } catch (error) {
+    console.error('LAN configuration failed: ' + error.message);
+    process.exitCode = 1;
+  }
 }

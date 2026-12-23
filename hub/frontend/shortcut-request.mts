@@ -1,4 +1,11 @@
-import { clientHeader, commandPlan, cookieNames, readPath, type Action, type Target } from './native-shortcut-contract.mts';
+import {
+  clientHeader,
+  commandPlan,
+  cookieNames,
+  readPath,
+  type Action,
+  type Target,
+} from './native-shortcut-contract.mts';
 import { RequestError, policyError, provesRefusal } from '../../shared/ui/react/device-client.ts';
 import { readJson } from '../../shared/ui/bounded-json.js';
 
@@ -6,12 +13,18 @@ export async function request(target: Target, gateway: boolean, signal: AbortSig
   const local = `/api/v1/shortcuts/${target.app}/${target.id}`;
   const base = `/apps/${target.app}`;
   const plan = action ? commandPlan(target, action) : { path: readPath(target), method: 'GET', body: undefined };
-  const send = () => fetch(gateway ? base + plan.path : local, {
-    method: gateway ? plan.method : action ? 'POST' : 'GET',
-    headers: { [gateway ? clientHeader(target.app) : 'x-homehub-client']: gateway ? 'web' : 'shortcut', ...(action && { 'Content-Type': 'application/json' }) },
-    body: action ? JSON.stringify(gateway ? plan.body : action) : undefined,
-    cache: 'no-store', redirect: 'error', signal,
-  });
+  const send = () =>
+    fetch(gateway ? base + plan.path : local, {
+      method: gateway ? plan.method : action ? 'POST' : 'GET',
+      headers: {
+        [gateway ? clientHeader(target.app) : 'x-homehub-client']: gateway ? 'web' : 'shortcut',
+        ...(action && { 'Content-Type': 'application/json' }),
+      },
+      body: action ? JSON.stringify(gateway ? plan.body : action) : undefined,
+      cache: 'no-store',
+      redirect: 'error',
+      signal,
+    });
   let reply = await send();
   // Only reads may be retried. A service restart invalidates its scoped cookie.
   if (!action && gateway && reply.status === 401 && cookieNames[target.app]) {

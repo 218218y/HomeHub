@@ -16,18 +16,23 @@ export const newRequestId = () => crypto.randomUUID().replaceAll('-', '');
 /** Only fixed route words are kept: an identifier, a name or a ticket in the path is not. @param {string} path */
 export function routeName(path) {
   const words = (path.split(/[?#]/, 1)[0] ?? '').split('/').slice(1, 11);
-  return ('/' + words.map(word => /^(?:[a-z]{1,24}(?:-[a-z]{1,24}){0,3}|v\d)$/.test(word) || !word ? word : ':id').join('/')).slice(0, 100);
+  return (
+    '/' + words.map(word => (/^(?:[a-z]{1,24}(?:-[a-z]{1,24}){0,3}|v\d)$/.test(word) || !word ? word : ':id')).join('/')
+  ).slice(0, 100);
 }
 
 /** @param {number} status @returns {'info' | 'warn' | 'error'} */
-export const statusLevel = status => status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
+export const statusLevel = status => (status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info');
 
 let guarded = false;
 /** @param {Activity} activity */
 export function logActivity(activity) {
   if (process.env.HOMEHUB_LOG !== '1') return;
   // The log is never a reason to stop: without a reader the line is lost.
-  if (!guarded) { guarded = true; process.stdout.on('error', () => {}); }
+  if (!guarded) {
+    guarded = true;
+    process.stdout.on('error', () => {});
+  }
   process.stdout.write(linePrefix + JSON.stringify({ level: 'info', request: current.getStore(), ...activity }) + '\n');
 }
 
@@ -52,8 +57,15 @@ export function observeRequest(req, res, handle) {
   const request = typeof given === 'string' && identifier.test(given) ? given : newRequestId();
   const started = performance.now();
   res.setHeader('X-HomeHub-Request', request);
-  res.once('close', () => logActivity({ request, action: method + ' ' + routeName(req.url ?? ''),
-    ms: Math.round(performance.now() - started),
-    ...(res.writableFinished ? { level: statusLevel(res.statusCode), code: 'http' + res.statusCode } : { level: 'warn', code: 'aborted' }) }));
+  res.once('close', () =>
+    logActivity({
+      request,
+      action: method + ' ' + routeName(req.url ?? ''),
+      ms: Math.round(performance.now() - started),
+      ...(res.writableFinished
+        ? { level: statusLevel(res.statusCode), code: 'http' + res.statusCode }
+        : { level: 'warn', code: 'aborted' }),
+    }),
+  );
   return current.run(request, handle);
 }

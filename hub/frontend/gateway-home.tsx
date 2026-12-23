@@ -8,16 +8,29 @@ type GatewayApp = { id: string; status: string; available: boolean; url: string 
 const apps = createRoot(document.getElementById('apps')!);
 const shortcuts = createRoot(document.getElementById('home-shortcuts')!);
 let ports: ShortcutPorts = {};
-export function renderDashboard(rows: GatewayApp[] | null, role: 'view' | 'control' = 'view', iconAsset = '/assets/icons.svg') {
+export function renderDashboard(
+  rows: GatewayApp[] | null,
+  role: 'view' | 'control' = 'view',
+  iconAsset = '/assets/icons.svg',
+) {
   const port = Number(location.port);
-  if (!rows) { ports = {}; apps.render(null); shortcuts.render(null); return; }
+  if (!rows) {
+    ports = {};
+    apps.render(null);
+    shortcuts.render(null);
+    return;
+  }
   const nextPorts = gatewayShortcutPorts(rows, port);
   if (!sameShortcutPorts(ports, nextPorts)) ports = nextPorts;
-  const targets = new Map(rows.map(app => [app.id, {url: app.url, available: app.available}]));
-  apps.render(<IconAsset.Provider value={iconAsset}>
-    <HomeCardGrid gateway={targets} status={new Map(rows.map(app => [app.id, app.status]))} />
-  </IconAsset.Provider>);
-  shortcuts.render(<IconAsset.Provider value={iconAsset}>
-    <HomeDevices control={role === 'control'} ports={ports} statuses={rows.map(app => ({...app, port}))} />
-  </IconAsset.Provider>);
+  const targets = new Map(rows.map(app => [app.id, { url: app.url, available: app.available }]));
+  apps.render(
+    <IconAsset.Provider value={iconAsset}>
+      <HomeCardGrid gateway={targets} status={new Map(rows.map(app => [app.id, app.status]))} />
+    </IconAsset.Provider>,
+  );
+  shortcuts.render(
+    <IconAsset.Provider value={iconAsset}>
+      <HomeDevices control={role === 'control'} ports={ports} statuses={rows.map(app => ({ ...app, port }))} />
+    </IconAsset.Provider>,
+  );
 }

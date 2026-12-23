@@ -12,9 +12,18 @@ test('strict JSON cancels stalled and oversized bodies and rejects invalid media
   await assert.rejects(readJson(new Response(null), stop.signal, 5), /Missing/);
   await assert.rejects(readJson(new Response('{', { headers }), stop.signal, 5), SyntaxError);
   let cancellations = 0;
-  const stream = () => new Response(new ReadableStream({
-    start(c) { c.enqueue(new Uint8Array(8)); }, cancel() { cancellations++; },
-  }), { headers });
+  const stream = () =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(new Uint8Array(8));
+        },
+        cancel() {
+          cancellations++;
+        },
+      }),
+      { headers },
+    );
   await assert.rejects(readJson(stream(), stop.signal, 7), /size limit/);
   const stalled = readJson(stream(), stop.signal, 8);
   await Promise.resolve();
@@ -42,7 +51,9 @@ function answering(t, ...replies) {
     if (reply instanceof Error) throw reply;
     return new Response(reply.body, { status: reply.status, headers: reply.headers });
   };
-  t.after(() => { globalThis.fetch = original; });
+  t.after(() => {
+    globalThis.fetch = original;
+  });
   return requests;
 }
 const json = (status, value) => ({ status, body: JSON.stringify(value) });
@@ -50,7 +61,10 @@ const client = deviceClient('http://home.invalid/api', {});
 const write = () => client('/devices/a/command', jsonObject, 'POST', { power: 1 });
 async function failure(t, reply) {
   const requests = answering(t, reply);
-  const error = await write().then(() => assert.fail('expected a failure'), error => error);
+  const error = await write().then(
+    () => assert.fail('expected a failure'),
+    error => error,
+  );
   assert.deepEqual(requests, ['POST'], 'a write is sent once, whatever the answer');
   return error;
 }
@@ -67,9 +81,10 @@ for (const [name, reply] of [
   ['a field validation error', refused(422, { detail: [{ msg: 'Value error, bad' }] })],
   ['a rate limit', refused(429, { detail: 'יותר מדי בקשות' })],
   ['a marked refusal with no body', { status: 413, body: null, headers: { 'X-HomeHub-Dispatch': 'none' } }],
-]) test(`${name} proves the command was not sent`, async t => {
-  assert.equal(refusedRequest(await failure(t, reply)), true);
-});
+])
+  test(`${name} proves the command was not sent`, async t => {
+    assert.equal(refusedRequest(await failure(t, reply)), true);
+  });
 
 for (const [name, reply] of [
   ['a content filter page', { status: 403, body: '<html>blocked</html>' }],
@@ -87,11 +102,12 @@ for (const [name, reply] of [
   ['a gateway timeout', json(504, { error: 'Gateway Timeout' })],
   ['a service crash', { status: 500, body: 'Internal Server Error' }],
   ['a lost connection', new TypeError('fetch failed')],
-]) test(`${name} leaves the outcome unknown`, async t => {
-  assert.equal(refusedRequest(await failure(t, reply)), false);
-});
+])
+  test(`${name} leaves the outcome unknown`, async t => {
+    assert.equal(refusedRequest(await failure(t, reply)), false);
+  });
 
-test('only the refuser\'s own mark proves that a command was not sent', async t => {
+test("only the refuser's own mark proves that a command was not sent", async t => {
   const body = { detail: 'refused', error: 'Forbidden' };
   assert.equal(refusedRequest(await failure(t, json(409, body))), false);
   assert.equal(refusedRequest(await failure(t, refused(409, body))), true);
@@ -108,8 +124,12 @@ test('a reply is read only up to its limit', async () => {
   assert.equal(await boundedJson(new Response(null, { status: 204 }), 64), null);
   let cancelled = false;
   const endless = new ReadableStream({
-    pull(controller) { controller.enqueue(new Uint8Array(1024)); },
-    cancel() { cancelled = true; },
+    pull(controller) {
+      controller.enqueue(new Uint8Array(1024));
+    },
+    cancel() {
+      cancelled = true;
+    },
   });
   await assert.rejects(boundedJson(new Response(endless), 4096));
   assert.ok(cancelled, 'the rest of an oversized reply is not downloaded');
@@ -167,12 +187,13 @@ for (const [name, reply, expected] of [
   ['the home is unreachable', new TypeError('fetch failed'), 'control'],
   ['a filter answered instead', { status: 401, body: '<html>blocked</html>' }, 'control'],
   ['the gateway failed', json(502, { error: 'Bad Gateway' }), 'control'],
-]) test(`re-checking an open page when ${name} shows ${expected}`, async t => {
-  const page = await mountedPage(t);
-  answering(t, reply);
-  await page.recheckPageRole();
-  assert.equal(page.pageRole(), expected);
-});
+])
+  test(`re-checking an open page when ${name} shows ${expected}`, async t => {
+    const page = await mountedPage(t);
+    answering(t, reply);
+    await page.recheckPageRole();
+    assert.equal(page.pageRole(), expected);
+  });
 
 test('a withdrawn page does not regain controls without a fresh page', async t => {
   const page = await mountedPage(t);

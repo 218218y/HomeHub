@@ -15,16 +15,32 @@ export function parseShortcutPorts(raw: string): ShortcutPorts {
   return ports;
 }
 export function gatewayShortcutPorts(rows: readonly { id: string }[], port: number): ShortcutPorts {
-  return validPort(port) ? Object.fromEntries(rows.filter(row => shortcutApps.includes(row.id)).map(row => [row.id, port])) : {};
+  return validPort(port)
+    ? Object.fromEntries(rows.filter(row => shortcutApps.includes(row.id)).map(row => [row.id, port]))
+    : {};
 }
-export function shortcutAvailable(item: ShortcutEntry, status: ShortcutStatus | undefined, gateway: boolean, current: boolean): boolean {
-  return current && !!status && status.id === item.app && status.port === item.port &&
-    (status.status === 'ready' || status.status === 'degraded') && (!gateway || status.available === true);
+export function shortcutAvailable(
+  item: ShortcutEntry,
+  status: ShortcutStatus | undefined,
+  gateway: boolean,
+  current: boolean,
+): boolean {
+  return (
+    current &&
+    !!status &&
+    status.id === item.app &&
+    status.port === item.port &&
+    (status.status === 'ready' || status.status === 'degraded') &&
+    (!gateway || status.available === true)
+  );
 }
 export function scopedShortcuts(items: readonly ShortcutEntry[], ports: ShortcutPorts): ShortcutEntry[] {
   return items.filter(item => Object.hasOwn(ports, item.app) && ports[item.app] === item.port);
 }
 
 export function sameShortcutPorts(a: ShortcutPorts, b: ShortcutPorts): boolean {
-  return Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([id, port]) => Object.hasOwn(b, id) && b[id] === port);
+  return (
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.entries(a).every(([id, port]) => Object.hasOwn(b, id) && b[id] === port)
+  );
 }

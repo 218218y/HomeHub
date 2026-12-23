@@ -19,10 +19,17 @@ export function replacementSource(source, stream, desired, known = source.host, 
     const configured = new URL(source.engineSource);
     const channel = configured.searchParams.get('channel');
     const lens = source.model === 'mxiang.camera.c500os' && channel === '2' ? '1' : '0';
-    if (configured.protocol !== 'xiaomi:' || !configured.username || configured.username === '***' ||
-        configured.hostname !== source.host || configured.searchParams.get('did') !== source.did ||
-        configured.searchParams.get('model') !== source.model || lens !== source.lens ||
-        ![source.host, known, desired].includes(actual.hostname)) return null;
+    if (
+      configured.protocol !== 'xiaomi:' ||
+      !configured.username ||
+      configured.username === '***' ||
+      configured.hostname !== source.host ||
+      configured.searchParams.get('did') !== source.did ||
+      configured.searchParams.get('model') !== source.model ||
+      lens !== source.lens ||
+      ![source.host, known, desired].includes(actual.hostname)
+    )
+      return null;
     configured.hostname = actual.hostname;
     const previous = configured.href;
     if (!sourceMatches(actual, new URL(previous))) return null;
@@ -44,8 +51,11 @@ export class CameraAddressRollbackError extends Error {
 
 function producerMatches(stream, url) {
   if (stream?.producers?.length !== 1) return false;
-  try { return sourceMatches(new URL(stream.producers[0].url), new URL(url)); }
-  catch { return false; }
+  try {
+    return sourceMatches(new URL(stream.producers[0].url), new URL(url));
+  } catch {
+    return false;
+  }
 }
 
 export async function restoreCameraAddresses(entries, read, update) {
@@ -53,8 +63,12 @@ export async function restoreCameraAddresses(entries, read, update) {
   if (!current) return false;
   for (const entry of [...entries].reverse()) {
     const stream = current[entry.name];
-    if (!stream?.consumers?.length && !stream?.producers?.some(item => Object.keys(item).some(key => key !== 'url')) &&
-        producerMatches(stream, entry.url) && !producerMatches(stream, entry.previous)) {
+    if (
+      !stream?.consumers?.length &&
+      !stream?.producers?.some(item => Object.keys(item).some(key => key !== 'url')) &&
+      producerMatches(stream, entry.url) &&
+      !producerMatches(stream, entry.previous)
+    ) {
       // A transport failure can occur after the engine applies the mutation. The readback is authoritative.
       await update(entry.name, entry.previous).catch(() => {});
     }
@@ -63,12 +77,24 @@ export async function restoreCameraAddresses(entries, read, update) {
   return Boolean(after && entries.every(entry => producerMatches(after[entry.name], entry.previous)));
 }
 
-export async function applyCameraAddress(configured, streams, target, host, known, update, read, persist, journal, rebind = false) {
+export async function applyCameraAddress(
+  configured,
+  streams,
+  target,
+  host,
+  known,
+  update,
+  read,
+  persist,
+  journal,
+  rebind = false,
+) {
   const replacements = [];
   const channels = [];
   for (const [name, source] of configured) {
     if (source.did !== target.did || source.model !== target.model) continue;
-    if (source.host !== target.host || !source.singleSource) throw new Error('Cannot update all channels for this camera');
+    if (source.host !== target.host || !source.singleSource)
+      throw new Error('Cannot update all channels for this camera');
     const state = streams[name];
     const replacement = replacementSource(source, state, host, known, rebind);
     if (!replacement) throw new Error('Cannot update all channels for this camera');
@@ -84,11 +110,13 @@ export async function applyCameraAddress(configured, streams, target, host, know
     }
     if (attempted.length) {
       const actual = await read();
-      if (!attempted.every(entry => producerMatches(actual[entry.name], entry.url))) throw new Error('Camera address was not verified');
+      if (!attempted.every(entry => producerMatches(actual[entry.name], entry.url)))
+        throw new Error('Camera address was not verified');
     }
     await persist?.();
   } catch (error) {
-    if (attempted.length && !await restoreCameraAddresses(attempted, read, update)) throw new CameraAddressRollbackError(attempted, error);
+    if (attempted.length && !(await restoreCameraAddresses(attempted, read, update)))
+      throw new CameraAddressRollbackError(attempted, error);
     if (replacements.length) await journal?.finish();
     throw error;
   }
@@ -101,16 +129,22 @@ export function cameraAddresses(directory) {
   async function load() {
     try {
       return { values: addressOverrides(await readSettings(filename)) };
-    } catch (error) { return { issue: error instanceof SyntaxError ? 'addressSettingsInvalid' : 'addressSettingsUnreadable' }; }
+    } catch (error) {
+      return { issue: error instanceof SyntaxError ? 'addressSettingsInvalid' : 'addressSettingsUnreadable' };
+    }
   }
   const write = serialSettings();
   return {
-    async get(source) { return (await load()).values?.get(addressKey(source)); },
+    async get(source) {
+      return (await load()).values?.get(addressKey(source));
+    },
     async committed(source) {
       const { values, issue } = await load();
       return { host: values?.get(addressKey(source)), issue };
     },
-    async issue() { return (await load()).issue ?? null; },
+    async issue() {
+      return (await load()).issue ?? null;
+    },
     save(source, host) {
       return write(async () => {
         const { values, issue } = await load();

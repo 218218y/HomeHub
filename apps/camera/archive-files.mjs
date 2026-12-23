@@ -14,64 +14,111 @@ const probe = promisify(execFile);
 
 function validTrackTiming(track) {
   if (track === null) return true;
-  return track && ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'].every(field =>
-    Number.isSafeInteger(track[field]) && track[field] >= 0) &&
-    track.timescale > 0 && track.timescale <= 1000000 &&
-    track.samples > 0 && track.lastDuration > 0 && track.endTick > track.firstTick &&
-    track.endTick - track.firstTick >= track.lastDuration + track.largestGap;
+  return (
+    track &&
+    ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'].every(
+      field => Number.isSafeInteger(track[field]) && track[field] >= 0,
+    ) &&
+    track.timescale > 0 &&
+    track.timescale <= 1000000 &&
+    track.samples > 0 &&
+    track.lastDuration > 0 &&
+    track.endTick > track.firstTick &&
+    track.endTick - track.firstTick >= track.lastDuration + track.largestGap
+  );
 }
 
 function validSourceTiming(source) {
-  return source?.tailEstimated === true && typeof source.absolute === 'boolean' && ['videoGaps', 'lateVideo', 'audioDrops'].every(field =>
-    Number.isSafeInteger(source[field]) && source[field] >= 0);
+  return (
+    source?.tailEstimated === true &&
+    typeof source.absolute === 'boolean' &&
+    ['videoGaps', 'lateVideo', 'audioDrops'].every(field => Number.isSafeInteger(source[field]) && source[field] >= 0)
+  );
 }
 
 function validMediaTiming(timing) {
-  return timing?.version === 1 && validTrackTiming(timing.video) && validTrackTiming(timing.audio) &&
+  return (
+    timing?.version === 1 &&
+    validTrackTiming(timing.video) &&
+    validTrackTiming(timing.audio) &&
     (timing.source === undefined || validSourceTiming(timing.source)) &&
     ['compressedMs', 'segmentShiftMs'].every(field => Number.isSafeInteger(timing[field]) && timing[field] >= 0) &&
-    Number.isInteger(timing.indexedMs) && timing.indexedMs > 0 && timing.indexedMs <= 900000 &&
-    (timing.ackMs === null || Number.isInteger(timing.ackMs) && timing.ackMs > 0 && timing.ackMs <= 900000);
+    Number.isInteger(timing.indexedMs) &&
+    timing.indexedMs > 0 &&
+    timing.indexedMs <= 900000 &&
+    (timing.ackMs === null || (Number.isInteger(timing.ackMs) && timing.ackMs > 0 && timing.ackMs <= 900000))
+  );
 }
 
 export function archiveReport(bytes, extended = false) {
   try {
     if (bytes.length > (extended ? 4096 : 1024)) return null;
     const report = JSON.parse(bytes);
-    if (!['start', 'firstMs', 'lastMs', 'videoMs', 'maxGapMs'].every(key =>
-      Number.isSafeInteger(report[key]) && report[key] >= 0) ||
-      report.lastMs < report.firstMs || ![1, 4, 16].includes(report.speed) ||
+    if (
+      !['start', 'firstMs', 'lastMs', 'videoMs', 'maxGapMs'].every(
+        key => Number.isSafeInteger(report[key]) && report[key] >= 0,
+      ) ||
+      report.lastMs < report.firstMs ||
+      ![1, 4, 16].includes(report.speed) ||
       !['finished', 'continuation', 'clipIncomplete', 'cameraUnavailable'].includes(report.reason) ||
       typeof report.audioSeen !== 'boolean' ||
-      !(report.audioMs === null || Number.isSafeInteger(report.audioMs) && report.audioMs >= 0) ||
-      (report.timing !== undefined && !validMediaTiming(report.timing))) return null;
+      !(report.audioMs === null || (Number.isSafeInteger(report.audioMs) && report.audioMs >= 0)) ||
+      (report.timing !== undefined && !validMediaTiming(report.timing))
+    )
+      return null;
     return report;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 // The SD index has whole-second precision. Allow small boundary differences,
 // with a tighter allowance for short clips, and reject large interior gaps.
 export function coversClip({ start, duration }, report) {
   if (!report || report.start !== start || report.speed !== 1 || report.reason !== 'finished') return false;
-  if (report.timing?.compressedMs || report.timing?.segmentShiftMs ||
-      report.timing?.source?.videoGaps || report.timing?.source?.lateVideo || report.timing?.source?.audioDrops) return false;
+  if (
+    report.timing?.compressedMs ||
+    report.timing?.segmentShiftMs ||
+    report.timing?.source?.videoGaps ||
+    report.timing?.source?.lateVideo ||
+    report.timing?.source?.audioDrops
+  )
+    return false;
   const expected = duration * 1000;
   const margin = Math.min(1500, Math.max(250, expected * 0.1));
-  return report.firstMs + Math.max(0, expected - report.lastMs) <= margin &&
-    report.videoMs >= expected - margin && report.videoMs <= expected + margin &&
+  return (
+    report.firstMs + Math.max(0, expected - report.lastMs) <= margin &&
+    report.videoMs >= expected - margin &&
+    report.videoMs <= expected + margin &&
     report.maxGapMs <= 750 &&
-    (report.audioMs === null ? !report.audioSeen
-      : report.audioMs > 0 && Math.abs(report.audioMs - report.videoMs) <= margin);
+    (report.audioMs === null
+      ? !report.audioSeen
+      : report.audioMs > 0 && Math.abs(report.audioMs - report.videoMs) <= margin)
+  );
 }
 
 // Whole-file fallback bypasses the worker mux and has no frame receipt.
 // Ask an installed ffprobe to walk the packets of the local file.
 export async function probeArchiveFile(file, signal) {
   try {
-    const { stdout, stderr } = await probe(process.env.CAMERA_FFPROBE || 'ffprobe', [
-      '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-show_packets',
-      '-show_entries', 'stream=index,codec_type:packet=stream_index,pts_time,duration_time,size', '-of', 'json', file,
-    ], { signal, timeout: 12000, windowsHide: true, maxBuffer: 16 * MiB });
+    const { stdout, stderr } = await probe(
+      process.env.CAMERA_FFPROBE || 'ffprobe',
+      [
+        '-v',
+        'error',
+        '-protocol_whitelist',
+        'file',
+        '-f',
+        'mov',
+        '-show_packets',
+        '-show_entries',
+        'stream=index,codec_type:packet=stream_index,pts_time,duration_time,size',
+        '-of',
+        'json',
+        file,
+      ],
+      { signal, timeout: 12000, windowsHide: true, maxBuffer: 16 * MiB },
+    );
     if (stderr.trim()) return null;
     const { streams, packets } = JSON.parse(stdout);
     const video = streams.filter(track => track.codec_type === 'video');
@@ -79,29 +126,51 @@ export async function probeArchiveFile(file, signal) {
     if (video.length !== 1 || audio.length > 1) return null;
     const picture = packetCoverage(packets, video[0].index);
     const sound = audio.length ? packetCoverage(packets, audio[0].index) : null;
-    if (!picture || audio.length && (!sound || sound.maxGapMs > 750)) return null;
-    return { firstMs: Math.max(0, picture.firstMs), lastMs: picture.lastMs, videoMs: picture.durationMs,
-      maxGapMs: picture.maxGapMs, audioMs: sound?.durationMs ?? null };
-  } catch { return null; }
+    if (!picture || (audio.length && (!sound || sound.maxGapMs > 750))) return null;
+    return {
+      firstMs: Math.max(0, picture.firstMs),
+      lastMs: picture.lastMs,
+      videoMs: picture.durationMs,
+      maxGapMs: picture.maxGapMs,
+      audioMs: sound?.durationMs ?? null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function packetCoverage(packets, index) {
-  const ranges = packets.filter(packet => packet.stream_index === index).map(packet => {
-    const start = Number(packet.pts_time) * 1000;
-    const duration = Number(packet.duration_time) * 1000;
-    return [start, duration, Number(packet.size)];
-  });
-  if (!ranges.length || ranges.some(([start, duration, size]) =>
-    !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0 || !(size > 0))) return null;
+  const ranges = packets
+    .filter(packet => packet.stream_index === index)
+    .map(packet => {
+      const start = Number(packet.pts_time) * 1000;
+      const duration = Number(packet.duration_time) * 1000;
+      return [start, duration, Number(packet.size)];
+    });
+  if (
+    !ranges.length ||
+    ranges.some(
+      ([start, duration, size]) =>
+        !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0 || !(size > 0),
+    )
+  )
+    return null;
   ranges.sort(([a], [b]) => a - b);
   const first = ranges[0][0];
-  let end = first, covered = 0, largestGap = 0;
+  let end = first,
+    covered = 0,
+    largestGap = 0;
   for (const [start, duration] of ranges) {
     largestGap = Math.max(largestGap, start - end);
     covered += Math.max(0, start + duration - Math.max(start, end));
     end = Math.max(end, start + duration);
   }
-  return { firstMs: Math.round(first), lastMs: Math.round(end), durationMs: Math.round(covered), maxGapMs: Math.round(largestGap) };
+  return {
+    firstMs: Math.round(first),
+    lastMs: Math.round(end),
+    durationMs: Math.round(covered),
+    maxGapMs: Math.round(largestGap),
+  };
 }
 
 // Validate the top-level ISO BMFF box sizes as the bytes arrive. Payloads can
@@ -109,7 +178,10 @@ function packetCoverage(packets, index) {
 export function mp4Boxes() {
   let header = Buffer.alloc(0);
   let remaining = 0;
-  let media = false, metadata = false, brand = false, invalid = false;
+  let media = false,
+    metadata = false,
+    brand = false,
+    invalid = false;
   return {
     append(chunk) {
       while (chunk.length && !invalid) {
@@ -137,7 +209,9 @@ export function mp4Boxes() {
         header = Buffer.alloc(0);
       }
     },
-    get complete() { return !invalid && !header.length && !remaining && brand && metadata && media; },
+    get complete() {
+      return !invalid && !header.length && !remaining && brand && metadata && media;
+    },
   };
 }
 
@@ -166,7 +240,9 @@ export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
   }
 
   function retryRemoval(file, removal) {
-    removal.pending ??= attemptRemoval(file, removal).finally(() => { removal.pending = undefined; });
+    removal.pending ??= attemptRemoval(file, removal).finally(() => {
+      removal.pending = undefined;
+    });
     return removal.pending;
   }
 
@@ -198,8 +274,9 @@ export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
       const info = await stat(file).catch(() => null);
       if (!info?.isFile() || Date.now() - info.mtimeMs <= 3 * limits.ttl) continue;
       // Skip files belonging to any live process, including a paused reader.
-      try { process.kill(Number(owner[1]), 0); }
-      catch (error) {
+      try {
+        process.kill(Number(owner[1]), 0);
+      } catch (error) {
         if (error.code === 'ESRCH') {
           bytes += info.size;
           await remove(file, info.size);
@@ -208,7 +285,13 @@ export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
     }
   }
   let sweeping;
-  const sweepLater = () => { sweeping ??= sweep().catch(() => {}).finally(() => { sweeping = undefined; }); };
+  const sweepLater = () => {
+    sweeping ??= sweep()
+      .catch(() => {})
+      .finally(() => {
+        sweeping = undefined;
+      });
+  };
   sweepLater();
   const timer = setInterval(sweepLater, limits.ttl).unref();
 
@@ -230,28 +313,33 @@ export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
     }
     const file = path.join(directory, 'clip-' + process.pid + '-' + randomUUID() + '.mp4');
     const writer = createWriteStream(file, { flags: 'wx', mode: 0o600, highWaterMark: MiB });
-    const closed = finished(writer, { cleanup: true }).then(() => true, () => false);
+    const closed = finished(writer, { cleanup: true }).then(
+      () => true,
+      () => false,
+    );
     const boxes = mp4Boxes();
     let length = 0;
     let settlement;
     let failed = false;
-    writer.once('error', () => { failed = true; });
+    writer.once('error', () => {
+      failed = true;
+    });
     function stop() {
       failed = true;
       writer.destroy();
     }
-    const settle = (meta, verify) => settlement ??= finishCapture(meta, verify);
+    const settle = (meta, verify) => (settlement ??= finishCapture(meta, verify));
     async function finishCapture(meta, verify) {
       if (!meta || !boxes.complete || failed) stop();
       else writer.end();
       let retained = false;
       try {
-        if (!(await closed) || failed || verify && !(await verify(file)) || closing) return false;
+        if (!(await closed) || failed || (verify && !(await verify(file))) || closing) return false;
         if (files.has(key)) return true;
         while (bytes + length > limits.total || files.size + removals.size >= limits.files) {
           const expired = [...files.values()].find(entry => !entry.readers);
           if (!expired) return false;
-          if (!await drop(expired) || closing) return false;
+          if (!(await drop(expired)) || closing) return false;
         }
         if (files.has(key)) return true;
         const entry = { ...meta, key, file, bytes: length, readers: 0 };

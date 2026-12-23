@@ -7,7 +7,10 @@ import { en } from '../packages/i18n/en.ts';
 const translations = { he, en };
 
 test('settings groups have stable unique IDs and translated titles and descriptions', () => {
-  assert.deepEqual(robotSettingGroups.map(group => group.id), ['general', 'cleaning', 'carpet', 'edges', 'smart', 'washing', 'drying', 'quiet']);
+  assert.deepEqual(
+    robotSettingGroups.map(group => group.id),
+    ['general', 'cleaning', 'carpet', 'edges', 'smart', 'washing', 'drying', 'quiet'],
+  );
   for (const lang of ['he', 'en']) {
     const titles = robotSettingGroups.map(group => translations[lang][group.title]);
     assert.equal(new Set(titles).size, robotSettingGroups.length);

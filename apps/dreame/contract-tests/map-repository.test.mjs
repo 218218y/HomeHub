@@ -4,12 +4,25 @@ import { MapRepository, mapResource } from '../apps/web/src/map-repository.ts';
 import { driveTargetMap, selectMaps } from '../apps/web/src/mapSelection.ts';
 
 const req = (device = 'robot', id = '1', revision = 'v1') => ({ device, id, revision });
-const geometry = ({ device: deviceId, id, revision }, name = 'Floor') => ({ deviceId, id, revision, name, rotation: 0, bounds: [0, 0, 100, 100],
-  rooms: [], shapes: [], carpet: [], noGo: [], walls: [] });
+const geometry = ({ device: deviceId, id, revision }, name = 'Floor') => ({
+  deviceId,
+  id,
+  revision,
+  name,
+  rotation: 0,
+  bounds: [0, 0, 100, 100],
+  rooms: [],
+  shapes: [],
+  carpet: [],
+  noGo: [],
+  walls: [],
+});
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function harness() {
   const calls = [];
-  const store = new MapRepository((request, signal) => new Promise((resolve, reject) => calls.push({ request, signal, resolve, reject })));
+  const store = new MapRepository(
+    (request, signal) => new Promise((resolve, reject) => calls.push({ request, signal, resolve, reject })),
+  );
   const read = request => mapResource(store.getSnapshot(), request.device, request.id, request.revision);
   return { store, calls, read };
 }
@@ -38,7 +51,8 @@ test('last subscriber release cancels an outstanding read and old completion can
   const { store, calls, read } = harness();
   const request = req();
   const release = store.watch(request);
-  release(); release();
+  release();
+  release();
   assert.equal(calls[0].signal.aborted, true);
   const releaseNew = store.watch(request);
   calls[1].resolve(geometry(request, 'new'));
@@ -51,19 +65,24 @@ test('last subscriber release cancels an outstanding read and old completion can
 
 test('previous geometry is presentation only until exact requested revision is verified', async () => {
   const { store, calls, read } = harness();
-  const a = req(), b = req('robot', '1', 'v2');
+  const a = req(),
+    b = req('robot', '1', 'v2');
   const releaseA = store.watch(a);
-  calls[0].resolve(geometry(a)); await flush(); releaseA();
+  calls[0].resolve(geometry(a));
+  await flush();
+  releaseA();
   const releaseB = store.watch(b);
   const active = { id: b.id, revision: b.revision, name: 'Floor' };
   assert.equal(read(b).map.revision, 'v1');
   assert.equal(read(b).current, false);
   assert.equal(driveTargetMap(active, read(b)), undefined);
-  calls[1].resolve(geometry(a)); await flush();
+  calls[1].resolve(geometry(a));
+  await flush();
   assert.equal(read(b).error, true);
   assert.equal(driveTargetMap(active, read(b)), undefined);
   store.retry(b);
-  calls[2].resolve(geometry(b)); await flush();
+  calls[2].resolve(geometry(b));
+  await flush();
   assert.equal(read(b).error, false);
   assert.deepEqual(driveTargetMap(active, read(b)), { id: '1', revision: 'v2' });
   releaseB();
@@ -71,13 +90,18 @@ test('previous geometry is presentation only until exact requested revision is v
 
 test('newer revision stays authoritative when an older revision finishes later', async () => {
   const { store, calls, read } = harness();
-  const a = req(), b = req('robot', '1', 'v2');
-  const releaseA = store.watch(a), releaseB = store.watch(b);
-  calls[1].resolve(geometry(b)); await flush();
-  calls[0].resolve(geometry(a)); await flush();
+  const a = req(),
+    b = req('robot', '1', 'v2');
+  const releaseA = store.watch(a),
+    releaseB = store.watch(b);
+  calls[1].resolve(geometry(b));
+  await flush();
+  calls[0].resolve(geometry(a));
+  await flush();
   assert.equal(read(b).map.revision, 'v2');
   assert.equal(read(b).current, true);
-  releaseA(); releaseB();
+  releaseA();
+  releaseB();
 });
 
 test('clear invalidates all ownership even when the next session requests the identical map', async () => {
@@ -91,9 +115,11 @@ test('clear invalidates all ownership even when the next session requests the id
   const releaseNew = store.watch(request);
   release(); // old cleanup must not affect the replacement
   assert.equal(calls[1].signal.aborted, false);
-  calls[0].resolve(geometry(request, 'old session')); await flush();
+  calls[0].resolve(geometry(request, 'old session'));
+  await flush();
   assert.equal(read(request).map, undefined);
-  calls[1].resolve(geometry(request, 'new session')); await flush();
+  calls[1].resolve(geometry(request, 'new session'));
+  await flush();
   assert.equal(read(request).map.name, 'new session');
   releaseNew();
 });
@@ -102,13 +128,16 @@ test('cached geometry and failures never cross robot identities or map identitie
   const { store, calls, read } = harness();
   const request = req();
   const release = store.watch(request);
-  calls[0].resolve(geometry(request)); await flush(); release();
+  calls[0].resolve(geometry(request));
+  await flush();
+  release();
   assert.equal(read(req('other')).map, undefined);
   assert.equal(read(req('robot', '2')).map, undefined);
   const releaseOther = store.watch(req('other'));
   assert.deepEqual(calls[1].request, req('other'));
   // The floor ID and revision can be identical on two robots.
-  calls[1].resolve(geometry(request)); await flush();
+  calls[1].resolve(geometry(request));
+  await flush();
   assert.equal(read(req('other')).map, undefined);
   assert.equal(read(req('other')).current, false);
   assert.equal(read(req('other')).error, true);
@@ -123,7 +152,8 @@ test('bounded cache pins active geometry and removes old inactive entries', asyn
   await flush();
   for (let id = 2; id <= 20; id++) {
     const release = store.watch(req('robot', String(id)));
-    await flush(); release();
+    await flush();
+    release();
   }
   const state = store.getSnapshot();
   assert.equal(state.entries.size, 12);

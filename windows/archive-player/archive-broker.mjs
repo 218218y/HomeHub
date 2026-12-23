@@ -6,11 +6,17 @@ export const brokerPort = 40945;
 export const cameraOrigin = 'http://127.0.0.1:' + defaultCameraPort;
 
 export function companionEndpoints(camera, broker) {
-  if (camera === undefined && broker === undefined) return { origin: cameraOrigin, cameraPort: defaultCameraPort, brokerPort };
-  const valid = value => typeof value === 'string' && /^[1-9]\d{3,4}$/.test(value) &&
-    Number(value) >= 1024 && Number(value) <= 65535;
+  if (camera === undefined && broker === undefined)
+    return { origin: cameraOrigin, cameraPort: defaultCameraPort, brokerPort };
+  const valid = value =>
+    typeof value === 'string' && /^[1-9]\d{3,4}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65535;
   const reserved = [defaultCameraPort, brokerPort];
-  if (!valid(camera) || !valid(broker) || camera === broker || [camera, broker].some(value => reserved.includes(Number(value)))) {
+  if (
+    !valid(camera) ||
+    !valid(broker) ||
+    camera === broker ||
+    [camera, broker].some(value => reserved.includes(Number(value)))
+  ) {
     throw new Error('An isolated companion needs distinct --camera-port and --broker-port values outside the defaults');
   }
   return { origin: 'http://127.0.0.1:' + camera, cameraPort: Number(camera), brokerPort: Number(broker) };
@@ -52,8 +58,12 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       return respond(res, 204);
     }
     const pair = req.headers['x-homehub-archive-pair'];
-    if (typeof pair !== 'string' || !ticket.test(pair) ||
-        !timingSafeEqual(Buffer.from(pair, 'hex'), Buffer.from(secret, 'hex'))) return respond(res, 403);
+    if (
+      typeof pair !== 'string' ||
+      !ticket.test(pair) ||
+      !timingSafeEqual(Buffer.from(pair, 'hex'), Buffer.from(secret, 'hex'))
+    )
+      return respond(res, 403);
     if (req.method === 'GET') {
       const heartbeat = /^\/status\?id=([a-f0-9]{32})$/.exec(req.url);
       if (heartbeat) {
@@ -62,13 +72,22 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       } else if (req.url === '/status?handoff=1') {
         return respond(res, 200, { state: current?.state ?? 'ready', handoff: 1 });
       } else if (req.url !== '/status') return respond(res, 404);
-      return respond(res, 200, { state: current?.state ?? 'ready', pilot: true,
-        ...(heartbeat && Number.isSafeInteger(current?.recoveryAt) && { recoveryAt: current.recoveryAt }) });
+      return respond(res, 200, {
+        state: current?.state ?? 'ready',
+        pilot: true,
+        ...(heartbeat && Number.isSafeInteger(current?.recoveryAt) && { recoveryAt: current.recoveryAt }),
+      });
     }
     if (req.method !== 'POST' || !['/open', '/stop'].includes(req.url)) return respond(res, 404);
     const length = Number(req.headers['content-length']);
-    if (req.headers['content-type'] !== 'application/json' || !Number.isInteger(length) || length < 2 || length > 192 ||
-        req.headers['transfer-encoding']) return respond(res, 400);
+    if (
+      req.headers['content-type'] !== 'application/json' ||
+      !Number.isInteger(length) ||
+      length < 2 ||
+      length > 192 ||
+      req.headers['transfer-encoding']
+    )
+      return respond(res, 400);
     try {
       const chunks = [];
       let read = 0;
@@ -100,23 +119,40 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
         return respond(res, 200, { state: 'ready' });
       }
       const { camera, at, operation } = body ?? {};
-      if (Object.keys(body ?? {}).length !== (operation === undefined ? 2 : 3) ||
-          (operation !== undefined && (typeof operation !== 'string' || !operationId.test(operation))) ||
-          typeof camera !== 'string' || !cameraId.test(camera) ||
-          !Number.isSafeInteger(at) || at < 1577836800 || at * 1000 > now() - 15 * 60000) return respond(res, 400);
+      if (
+        Object.keys(body ?? {}).length !== (operation === undefined ? 2 : 3) ||
+        (operation !== undefined && (typeof operation !== 'string' || !operationId.test(operation))) ||
+        typeof camera !== 'string' ||
+        !cameraId.test(camera) ||
+        !Number.isSafeInteger(at) ||
+        at < 1577836800 ||
+        at * 1000 > now() - 15 * 60000
+      )
+        return respond(res, 400);
       const prior = operations.get(operation);
       if (prior) {
-        if (prior.cancelled || prior.camera !== camera || prior.at !== at || prior.session !== current ||
-            prior.session.stop.signal.aborted) return respond(res, 409);
+        if (
+          prior.cancelled ||
+          prior.camera !== camera ||
+          prior.at !== at ||
+          prior.session !== current ||
+          prior.session.stop.signal.aborted
+        )
+          return respond(res, 409);
         return respond(res, 202, { id: prior.session.id });
       }
       if (active(current)) return respond(res, 409);
-      const session = { id: randomBytes(16).toString('hex'), state: 'opening', touched: performance.now(), stop: new AbortController() };
+      const session = {
+        id: randomBytes(16).toString('hex'),
+        state: 'opening',
+        touched: performance.now(),
+        stop: new AbortController(),
+      };
       if (operation !== undefined && !remember(operation, { camera, at, session })) return respond(res, 503);
       current = session;
       session.done = (async () => {
         try {
-          if (!await allowedCamera(camera, session.stop.signal)) {
+          if (!(await allowedCamera(camera, session.stop.signal))) {
             session.state = session.stop.signal.aborted ? 'closed' : 'open-failed';
             return;
           }
@@ -131,8 +167,13 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
           if (session.state === 'ended' && last.nextWindowOffered && last.nextWindow !== 'not-offered') {
             session.state = 'continuation-unverified';
           }
-          if (session.state === 'error' && Number.isSafeInteger(result.recoveryAt) && result.recoveryAt > at &&
-              result.recoveryAt * 1000 < now() && ['producer-error', 'partial-coverage', 'unexpected-source-boundary'].includes(terminal)) {
+          if (
+            session.state === 'error' &&
+            Number.isSafeInteger(result.recoveryAt) &&
+            result.recoveryAt > at &&
+            result.recoveryAt * 1000 < now() &&
+            ['producer-error', 'partial-coverage', 'unexpected-source-boundary'].includes(terminal)
+          ) {
             session.recoveryAt = result.recoveryAt;
           }
         } catch {
@@ -143,30 +184,38 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
         }
       })();
       return respond(res, 202, { id: session.id });
-    } catch { return respond(res, 400); }
+    } catch {
+      return respond(res, 400);
+    }
   });
   // Chromium may run a hidden tab's chained timers only once a minute.
   const expiry = setInterval(() => {
-    if (current && ['opening', 'opened'].includes(current.state) && performance.now() - current.touched > 90000) current.stop.abort();
+    if (current && ['opening', 'opened'].includes(current.state) && performance.now() - current.touched > 90000)
+      current.stop.abort();
   }, 2500).unref();
   return {
     server,
     stop() {
-      return stopping ??= Promise.resolve().then(async () => {
+      return (stopping ??= Promise.resolve().then(async () => {
         clearInterval(expiry);
         current?.stop.abort();
-        const closed = new Promise((resolve, reject) => server.close(error =>
-          error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve()));
+        const closed = new Promise((resolve, reject) =>
+          server.close(error => (error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve())),
+        );
         server.closeAllConnections();
         await Promise.all([closed, current?.done]);
-      });
+      }));
     },
   };
 }
 
 function respond(res, status, result) {
   if (res.destroyed) return;
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff', Connection: 'close' });
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    Connection: 'close',
+  });
   res.end(result === undefined ? undefined : JSON.stringify(result));
 }

@@ -25,18 +25,37 @@ interface RecordingIndex {
 }
 
 export function catalogEntries(input: unknown) {
-  if (!input || typeof input !== 'object' || !('clips' in input) || !Array.isArray(input.clips) ||
-      input.clips.length > 100000 || !('partial' in input) || typeof input.partial !== 'boolean' ||
-      (input.partial && !input.clips.length)) {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    !('clips' in input) ||
+    !Array.isArray(input.clips) ||
+    input.clips.length > 100000 ||
+    !('partial' in input) ||
+    typeof input.partial !== 'boolean' ||
+    (input.partial && !input.clips.length)
+  ) {
     throw new DeviceError('archiveCatalogInvalid');
   }
   const clips: Clip[] = [];
   const starts = new Set<number>();
   for (const item of input.clips as unknown[]) {
-    if (!item || typeof item !== 'object' || !('start' in item) || typeof item.start !== 'number' ||
-        !Number.isSafeInteger(item.start) || item.start <= 0 || item.start > 0xffffffff || starts.has(item.start) ||
-        !('duration' in item) || typeof item.duration !== 'number' || !Number.isInteger(item.duration) ||
-        item.duration <= 0 || item.duration > 900 || ('event' in item && typeof item.event !== 'boolean')) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !('start' in item) ||
+      typeof item.start !== 'number' ||
+      !Number.isSafeInteger(item.start) ||
+      item.start <= 0 ||
+      item.start > 0xffffffff ||
+      starts.has(item.start) ||
+      !('duration' in item) ||
+      typeof item.duration !== 'number' ||
+      !Number.isInteger(item.duration) ||
+      item.duration <= 0 ||
+      item.duration > 900 ||
+      ('event' in item && typeof item.event !== 'boolean')
+    ) {
       throw new DeviceError('archiveCatalogInvalid');
     }
     starts.add(item.start);
@@ -45,8 +64,14 @@ export function catalogEntries(input: unknown) {
   return { clips, partial: input.partial };
 }
 
-export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
-  retryAfter = 15000, maxRetention = catalogRetention, capacity = 128, now = Date.now } = {}) {
+export function recordingCatalog({
+  lifetime = 15 * 60 * 1000,
+  maxAge = 60000,
+  retryAfter = 15000,
+  maxRetention = catalogRetention,
+  capacity = 128,
+  now = Date.now,
+} = {}) {
   const indexes = new Map<string, RecordingIndex>();
   function get(key: string) {
     const index = indexes.get(key);
@@ -75,9 +100,11 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
     return index;
   }
   return {
-    get, touch, stale,
+    get,
+    touch,
+    stale,
     needsRefresh(index: RecordingIndex | undefined) {
-      return !index || (index.stale || index.partial) && now() - index.attemptedAt >= retryAfter;
+      return !index || ((index.stale || index.partial) && now() - index.attemptedAt >= retryAfter);
     },
     replace(key: string, input: unknown, checkedAt?: number) {
       const { clips, partial } = catalogEntries(input);
@@ -102,9 +129,18 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
       const days = [...byDay.keys()].sort().reverse();
       const eventDays = days.filter(day => byDay.get(day)?.some(clip => clip.event));
       const time = now();
-      const index: RecordingIndex = { byDay, starts, days, eventDays, ordered,
-        accessedAt: time, verifiedAt: checkedAt ?? time, attemptedAt: checkedAt ?? time, partial,
-        stale: checkedAt !== undefined };
+      const index: RecordingIndex = {
+        byDay,
+        starts,
+        days,
+        eventDays,
+        ordered,
+        accessedAt: time,
+        verifiedAt: checkedAt ?? time,
+        attemptedAt: checkedAt ?? time,
+        partial,
+        stale: checkedAt !== undefined,
+      };
       indexes.set(key, index);
       touch(key, index);
       if (indexes.size > capacity) {
@@ -113,11 +149,17 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
       }
       return index;
     },
-    clear() { indexes.clear(); },
+    clear() {
+      indexes.clear();
+    },
   };
 }
 
-export function needsPlaybackCatalog(index: RecordingIndex | undefined, start: number, needsRefresh: (index: RecordingIndex | undefined) => boolean) {
+export function needsPlaybackCatalog(
+  index: RecordingIndex | undefined,
+  start: number,
+  needsRefresh: (index: RecordingIndex | undefined) => boolean,
+) {
   // Revalidate a miss using the existing cooldown. The exact requested start
   // must still exist after refresh; a nearby clip is never substituted.
   return !index?.starts.has(start) && needsRefresh(index);
@@ -126,21 +168,39 @@ export function needsPlaybackCatalog(index: RecordingIndex | undefined, start: n
 /** Finding a recording well before the newest one does not depend on what was
  * recorded in the last minutes. Reading the whole card again first added about
  * a second to every jump on the ruler. */
-export function needsLookupCatalog(index: RecordingIndex | undefined, at: number, needsRefresh: (index: RecordingIndex | undefined) => boolean, now = Date.now()) {
+export function needsLookupCatalog(
+  index: RecordingIndex | undefined,
+  at: number,
+  needsRefresh: (index: RecordingIndex | undefined) => boolean,
+  now = Date.now(),
+) {
   if (!needsRefresh(index)) return false;
   if (!index || now - index.verifiedAt >= 600000) return true;
   const newest = index.ordered.at(-1);
-  return !newest || newest.start - at < 900 || !index.ordered.some(clip => clip.start <= at && at < clip.start + clip.duration);
+  return (
+    !newest ||
+    newest.start - at < 900 ||
+    !index.ordered.some(clip => clip.start <= at && at < clip.start + clip.duration)
+  );
 }
 
 export function catalogDay(index: RecordingIndex, requestedDate: string | null, at?: number) {
   const { days, eventDays } = index;
-  const date = at === undefined ? requestedDate ?? days[0] ?? null : localDate(at);
-  const clips = date ? index.byDay.get(date) ?? [] : [];
+  const date = at === undefined ? (requestedDate ?? days[0] ?? null) : localDate(at);
+  const clips = date ? (index.byDay.get(date) ?? []) : [];
   const catalogStatus = index.stale ? 'stale' : index.partial ? 'partial' : 'complete';
-  const result = { timeZone, days, eventDays, date, clips, catalogStatus, checkedAt: new Date(index.verifiedAt).toISOString() };
+  const result = {
+    timeZone,
+    days,
+    eventDays,
+    date,
+    clips,
+    catalogStatus,
+    checkedAt: new Date(index.verifiedAt).toISOString(),
+  };
   if (at === undefined) return result;
-  return { ...result,
+  return {
+    ...result,
     match: clips.findLast(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
     next: index.ordered.find(clip => clip.start > at) ?? null,
     previous: index.ordered.findLast(clip => clip.start + clip.duration <= at) ?? null,
@@ -149,12 +209,18 @@ export function catalogDay(index: RecordingIndex, requestedDate: string | null, 
 
 export function cachedCatalog(index: RecordingIndex | undefined, query: URLSearchParams) {
   for (const key of query.keys()) {
-    if (query.getAll(key).length !== 1 || (key !== 'cacheOnly' && key !== 'date')) throw new DeviceError('invalidRequest', 400);
+    if (query.getAll(key).length !== 1 || (key !== 'cacheOnly' && key !== 'date'))
+      throw new DeviceError('invalidRequest', 400);
   }
   const date = query.get('date');
   const parsed = date && new Date(date + 'T00:00:00Z');
-  if (query.get('cacheOnly') !== '1' || (parsed && (!Number.isFinite(parsed.valueOf()) ||
-      parsed.toISOString().slice(0, 10) !== date)) || date === '') throw new DeviceError('invalidRequest', 400);
-  if (!index) return { timeZone, date: null, days: [], eventDays: [], clips: [], catalogStatus: 'miss', checkedAt: null };
+  if (
+    query.get('cacheOnly') !== '1' ||
+    (parsed && (!Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date)) ||
+    date === ''
+  )
+    throw new DeviceError('invalidRequest', 400);
+  if (!index)
+    return { timeZone, date: null, days: [], eventDays: [], clips: [], catalogStatus: 'miss', checkedAt: null };
   return { ...catalogDay(index, date), partial: index.partial };
 }

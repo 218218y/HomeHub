@@ -10,7 +10,9 @@ if (parent !== window && camera !== location.origin && /^http:\/\/127\.0\.0\.1:\
       try {
         const value = localStorage.getItem(key);
         if (value && value.length <= 65536) values[key] = value;
-      } catch { available = false; }
+      } catch {
+        available = false;
+      }
     }
     parent.postMessage({ type: 'homehub-camera-preferences', available, values }, camera);
   });

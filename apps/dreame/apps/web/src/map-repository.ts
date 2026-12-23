@@ -3,7 +3,13 @@ import type { MapData } from '../../../packages/api-contracts/index.ts';
 export type MapRequest = Readonly<{ device: string; id: string; revision: string }>;
 type LoadMap = (request: MapRequest, signal: AbortSignal) => Promise<MapData & { deviceId: string; revision: string }>;
 type Entry = MapRequest & { map: MapData };
-type Job = { request: MapRequest; users: number; failures: number; controller?: AbortController; timer?: ReturnType<typeof setTimeout> };
+type Job = {
+  request: MapRequest;
+  users: number;
+  failures: number;
+  controller?: AbortController;
+  timer?: ReturnType<typeof setTimeout>;
+};
 type State = { entries: ReadonlyMap<string, Entry>; errors: ReadonlySet<string>; generation: number };
 const keyOf = ({ device, id, revision }: MapRequest) => JSON.stringify([device, id, revision]);
 const cacheLimit = 12;
@@ -15,10 +21,17 @@ export class MapRepository {
   private readonly jobs = new Map<string, Job>();
   private readonly listeners = new Set<() => void>();
   private readonly load: LoadMap;
-  constructor(load: LoadMap) { this.load = load; }
+  constructor(load: LoadMap) {
+    this.load = load;
+  }
 
   getSnapshot = () => this.state;
-  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
 
   private publish(state: State) {
     this.state = state;
@@ -76,7 +89,8 @@ export class MapRepository {
   private setError(key: string, failed: boolean) {
     if (this.state.errors.has(key) === failed) return;
     const errors = new Set(this.state.errors);
-    if (failed) errors.add(key); else errors.delete(key);
+    if (failed) errors.add(key);
+    else errors.delete(key);
     this.publish({ ...this.state, errors });
   }
 
@@ -106,7 +120,8 @@ export class MapRepository {
       if (!owns()) return;
       signal.throwIfAborted();
       const { device, id, revision } = job.request;
-      if (map.deviceId !== device || map.id !== id || map.revision !== revision) throw new Error('map identity mismatch');
+      if (map.deviceId !== device || map.id !== id || map.revision !== revision)
+        throw new Error('map identity mismatch');
       const entries = new Map(this.state.entries);
       entries.delete(key);
       entries.set(key, { ...job.request, map });
@@ -119,10 +134,13 @@ export class MapRepository {
       this.setError(key, true);
       // A synchronous listener may release or retry this job during publication.
       if (!owns()) return;
-      job.timer = setTimeout(() => {
-        job.timer = undefined;
-        void this.attempt(key, job);
-      }, Math.min(30_000, 2000 * 2 ** Math.min(job.failures++, 4)));
+      job.timer = setTimeout(
+        () => {
+          job.timer = undefined;
+          void this.attempt(key, job);
+        },
+        Math.min(30_000, 2000 * 2 ** Math.min(job.failures++, 4)),
+      );
     } finally {
       if (job.controller === controller) job.controller = undefined;
     }

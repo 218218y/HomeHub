@@ -12,7 +12,9 @@ export async function readJson(response, signal, limit, legacy = false) {
     if (legacy) return null;
     throw new Error('Missing JSON reply');
   }
-  const cancel = () => { void reader.cancel().catch(() => {}); };
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
   try {
     signal.throwIfAborted();
     if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Invalid JSON limit');
@@ -20,18 +22,27 @@ export async function readJson(response, signal, limit, legacy = false) {
       throw new Error('Invalid JSON reply type');
     const decoder = new TextDecoder('utf-8', { fatal: true });
     signal.addEventListener('abort', cancel, { once: true });
-    let size = 0, text = '';
+    let size = 0,
+      text = '';
     for (;;) {
       const { value, done } = await reader.read();
       signal.throwIfAborted();
       if (done) break;
       size += value.byteLength;
       if (size > limit) throw new RangeError('JSON reply exceeds its size limit');
-      try { text += decoder.decode(value, { stream: true }); }
-      catch (error) { if (legacy) return null; throw error; }
+      try {
+        text += decoder.decode(value, { stream: true });
+      } catch (error) {
+        if (legacy) return null;
+        throw error;
+      }
     }
-    try { return JSON.parse(text + decoder.decode()); }
-    catch (error) { if (legacy) return null; throw error; }
+    try {
+      return JSON.parse(text + decoder.decode());
+    } catch (error) {
+      if (legacy) return null;
+      throw error;
+    }
   } finally {
     signal.removeEventListener('abort', cancel);
     cancel();

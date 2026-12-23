@@ -7,7 +7,13 @@ export function usesServerRenderedPages(id) {
 }
 
 export function sourcePresentationPlugins(id) {
-  return usesServerRenderedPages(id) ? [] : [presentationAssets({
-    brandIcon: id === 'switcher', versioned: id === 'dreame', relative: true,
-  })];
+  return usesServerRenderedPages(id)
+    ? []
+    : [
+        presentationAssets({
+          brandIcon: id === 'switcher',
+          versioned: id === 'dreame',
+          relative: true,
+        }),
+      ];
 }

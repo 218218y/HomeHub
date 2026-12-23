@@ -34,7 +34,10 @@ export interface CleanupServices {
   failed(error: unknown): void;
 }
 
-export interface CleanupResult { removed: number; pending: number }
+export interface CleanupResult {
+  removed: number;
+  pending: number;
+}
 
 function obsolete(kind: Folder['kind'], name: string, selected: ReadonlySet<string>): boolean {
   if (kind === 'engines') return digest.test(name) && !selected.has(name);
@@ -53,7 +56,9 @@ async function directories(root: string): Promise<string[]> {
   });
   if (!info) return [];
   if (!info.isDirectory()) throw new Error('Installed versions must be in a regular directory.');
-  return (await fs.readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name);
+  return (await fs.readdir(root, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name);
 }
 
 // Windows lets a directory be renamed while a program from it is running, but it
@@ -62,12 +67,17 @@ async function running(directory: string): Promise<boolean> {
   for (const entry of await fs.readdir(directory, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile() || !/\.exe$/i.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
-    try { await (await fs.open(path, 'r+')).close(); }
-    catch (error) {
+    try {
+      await (await fs.open(path, 'r+')).close();
+    } catch (error) {
       if (!['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) return true;
       // A read-only file reports the same refusal as a denied one.
-      try { await fs.chmod(path, 0o666); await (await fs.open(path, 'r+')).close(); }
-      catch { return true; }
+      try {
+        await fs.chmod(path, 0o666);
+        await (await fs.open(path, 'r+')).close();
+      } catch {
+        return true;
+      }
     }
   }
   return false;
@@ -81,13 +91,18 @@ async function cleanFolder({ root, kind, selected, reserve }: Folder, closing: (
     for (const name of names) {
       if (closing()) return;
       const current = await selected();
-      if (!current) { result.pending++; continue; }
+      if (!current) {
+        result.pending++;
+        continue;
+      }
       if (!obsolete(kind, name, current)) continue;
       const path = join(root, name);
       try {
         if (await running(path)) result.pending++;
         else await fs.rename(path, join(root, '.remove-' + crypto.randomUUID().replaceAll('-', '')));
-      } catch { result.pending++; }
+      } catch {
+        result.pending++;
+      }
     }
   }
 
@@ -96,15 +111,19 @@ async function cleanFolder({ root, kind, selected, reserve }: Folder, closing: (
   // Short reservations keep the component available while many versions are removed.
   for (let index = 0; index < names.length && !closing(); index += 8) {
     const batch = names.slice(index, index + 8);
-    if (!await reserve(() => retire(batch))) {
+    if (!(await reserve(() => retire(batch)))) {
       result.pending += names.length - index;
       break;
     }
   }
   for (const name of (await directories(root)).filter(entry => retired.test(entry))) {
     if (closing()) break;
-    try { await fs.rm(join(root, name), { recursive: true, maxRetries: 3, retryDelay: 100 }); result.removed++; }
-    catch { result.pending++; }
+    try {
+      await fs.rm(join(root, name), { recursive: true, maxRetries: 3, retryDelay: 100 });
+      result.removed++;
+    } catch {
+      result.pending++;
+    }
   }
   return result;
 }
@@ -117,11 +136,24 @@ async function cleanFolder({ root, kind, selected, reserve }: Folder, closing: (
 export async function cleanInstallation(services: CleanupServices): Promise<CleanupResult> {
   const { install, components, closing } = services;
   const folders: Folder[] = [
-    { root: join(install, 'runtime'), kind: 'versions', selected: services.platformSelection, reserve: services.platformLock },
-    ...components.map((id): Folder => ({ root: join(install, 'releases', id), kind: 'versions',
-      selected: () => services.componentSelection(id), reserve: task => services.componentLock(id, task) })),
-    { root: join(install, 'tools', 'go2rtc'), kind: 'engines', selected: services.engineSelection,
-      reserve: task => services.componentLock('camera', task) },
+    {
+      root: join(install, 'runtime'),
+      kind: 'versions',
+      selected: services.platformSelection,
+      reserve: services.platformLock,
+    },
+    ...components.map((id): Folder => ({
+      root: join(install, 'releases', id),
+      kind: 'versions',
+      selected: () => services.componentSelection(id),
+      reserve: task => services.componentLock(id, task),
+    })),
+    {
+      root: join(install, 'tools', 'go2rtc'),
+      kind: 'engines',
+      selected: services.engineSelection,
+      reserve: task => services.componentLock('camera', task),
+    },
   ];
   const total = { removed: 0, pending: 0 };
   for (const folder of folders) {

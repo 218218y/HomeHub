@@ -7,12 +7,23 @@
 // copy this computer already holds proven to be the latest one? Only current() may be used to tell
 // an application that its data is up to date.
 
-export const scopes = ['catalog', 'climate', 'lighting', 'camera', 'dreame-default', 'dreame-cleaning',
-  'dreame-alias', 'dreame-shortcuts', 'aircare', 'dreame-run'] as const;
-export type Scope = typeof scopes[number];
+export const scopes = [
+  'catalog',
+  'climate',
+  'lighting',
+  'camera',
+  'dreame-default',
+  'dreame-cleaning',
+  'dreame-alias',
+  'dreame-shortcuts',
+  'aircare',
+  'dreame-run',
+] as const;
+export type Scope = (typeof scopes)[number];
 export type Heads = Record<Scope, string>;
 
-export const isScope = (value: unknown): value is Scope => typeof value === 'string' && (scopes as readonly string[]).includes(value);
+export const isScope = (value: unknown): value is Scope =>
+  typeof value === 'string' && (scopes as readonly string[]).includes(value);
 
 export function parseHeads(value: unknown): Heads | null {
   if (!value || typeof value !== 'object') return null;
@@ -38,19 +49,36 @@ export class SyncGate {
   #outcome: ((scope: Scope, error?: unknown) => void) | null = null;
 
   // How often each scope is read while there are no trustworthy heads.
-  setPace(milliseconds: number) { this.#pace = milliseconds; }
+  setPace(milliseconds: number) {
+    this.#pace = milliseconds;
+  }
   // Heads older than this are not evidence that nothing changed.
-  setTrust(milliseconds: number) { this.#trust = milliseconds; }
-  onWake(wake: (() => void) | null) { this.#wake = wake; }
+  setTrust(milliseconds: number) {
+    this.#trust = milliseconds;
+  }
+  onWake(wake: (() => void) | null) {
+    this.#wake = wake;
+  }
   // Every read of a scope ends here, so this is the one place that reports a failed one.
-  onOutcome(outcome: ((scope: Scope, error?: unknown) => void) | null) { this.#outcome = outcome; }
+  onOutcome(outcome: ((scope: Scope, error?: unknown) => void) | null) {
+    this.#outcome = outcome;
+  }
 
-  get known() { return this.#heads !== null && performance.now() - this.#seen < this.#trust; }
-  get age() { return performance.now() - this.#seen; }
+  get known() {
+    return this.#heads !== null && performance.now() - this.#seen < this.#trust;
+  }
+  get age() {
+    return performance.now() - this.#seen;
+  }
 
   observe(heads: Heads) {
     const changed: Scope[] = [];
-    if (this.#heads) for (const scope of scopes) if (this.#heads[scope] !== heads[scope]) { changed.push(scope); this.#dirty.add(scope); }
+    if (this.#heads)
+      for (const scope of scopes)
+        if (this.#heads[scope] !== heads[scope]) {
+          changed.push(scope);
+          this.#dirty.add(scope);
+        }
     this.#heads = heads;
     this.#seen = performance.now();
     if (changed.length) this.#wake?.();
@@ -58,9 +86,15 @@ export class SyncGate {
   }
 
   // The cloud could not be asked: nothing is known to be unchanged any more.
-  forget() { this.#heads = null; this.#seen = -Infinity; }
+  forget() {
+    this.#heads = null;
+    this.#seen = -Infinity;
+  }
 
-  ring(scope: Scope) { this.touch(scope); this.#wake?.(); }
+  ring(scope: Scope) {
+    this.touch(scope);
+    this.#wake?.();
+  }
   // New evidence that a read is worthwhile ends any waiting after a failure.
   touch(scope: Scope) {
     this.#dirty.add(scope);
@@ -91,7 +125,10 @@ export class SyncGate {
   }
 
   // Marked when a read starts, so a change that lands while it runs stays dirty for the next one.
-  started(scope: Scope) { this.#dirty.delete(scope); this.#ran.set(scope, performance.now()); }
+  started(scope: Scope) {
+    this.#dirty.delete(scope);
+    this.#ran.set(scope, performance.now());
+  }
   succeeded(scope: Scope) {
     this.#failures.delete(scope);
     this.#outcome?.(scope);
@@ -99,7 +136,10 @@ export class SyncGate {
   failed(scope: Scope, error: unknown) {
     this.#dirty.add(scope);
     const count = (this.#failures.get(scope)?.count ?? 0) + 1;
-    this.#failures.set(scope, { count, until: performance.now() + Math.min(60_000, 2_500 * 2 ** Math.min(count - 1, 5)) });
+    this.#failures.set(scope, {
+      count,
+      until: performance.now() + Math.min(60_000, 2_500 * 2 ** Math.min(count - 1, 5)),
+    });
     this.#outcome?.(scope, error ?? new Error('Unknown cloud read failure'));
   }
 
@@ -111,6 +151,9 @@ export class SyncGate {
       this.succeeded(scope);
       if (result === false) this.touch(scope);
       return result;
-    } catch (error) { this.failed(scope, error); throw error; }
+    } catch (error) {
+      this.failed(scope, error);
+      throw error;
+    }
   }
 }

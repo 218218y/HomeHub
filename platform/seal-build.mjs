@@ -10,15 +10,23 @@ const suites = buildSuites(id);
 /** @type {{ go2rtc: { version: string }, apps: Record<string, { dataSchema?: number, gateway?: boolean }> }} */
 const registry = JSON.parse(await readFile(new URL('../config/apps.json', import.meta.url), 'utf8'));
 const dataSchema = registry.apps[id]?.dataSchema;
-if (id !== 'platform' && (dataSchema === undefined || !Number.isSafeInteger(dataSchema) || dataSchema < 1)) throw new Error('Missing component data schema');
+if (id !== 'platform' && (dataSchema === undefined || !Number.isSafeInteger(dataSchema) || dataSchema < 1))
+  throw new Error('Missing component data schema');
 const recorded = JSON.parse(await readFile(evidenceFile, 'utf8'));
 const current = await sourceEvidence();
 if (JSON.stringify(current) !== JSON.stringify(recorded)) {
   throw new Error('The build and verification must use the same source snapshot.');
 }
 /** @type {Record<string, unknown> & { status: string }} */
-const verification = { format: 1, runId: buildId, status: 'passed', suites, sourceSha256: current.sourceSha256,
-  node: process.version, ...(process.env.GITHUB_RUN_ID && { ciRun: process.env.GITHUB_RUN_ID }) };
+const verification = {
+  format: 1,
+  runId: buildId,
+  status: 'passed',
+  suites,
+  sourceSha256: current.sourceSha256,
+  node: process.version,
+  ...(process.env.GITHUB_RUN_ID && { ciRun: process.env.GITHUB_RUN_ID }),
+};
 if (validation === '--update-ci') {
   if (current.dirty) throw new Error('Update CI evidence requires an unmodified checkout.');
   verification.updateCi = await updateCiEvidence(join(target, 'update-ci.json'), current.commit);
@@ -26,9 +34,23 @@ if (validation === '--update-ci') {
   verification.report = await testEvidence(join(target, 'test-results.json'), id);
 }
 await seal(target, {
-  id, version, buildId, apiVersion: 1, builtAt: new Date().toISOString(), testsPassed: verification.status === 'passed',
-  commit: current.commit, dirty: current.dirty, verification,
-  ...(id === 'platform' && { platformActivation: 1, offlineComponentTrial: 1, encryptedBackups: 1, deviceTransfers: 1, clusterShadow: 1, clusterEnrollmentGuard: 1 }),
+  id,
+  version,
+  buildId,
+  apiVersion: 1,
+  builtAt: new Date().toISOString(),
+  testsPassed: verification.status === 'passed',
+  commit: current.commit,
+  dirty: current.dirty,
+  verification,
+  ...(id === 'platform' && {
+    platformActivation: 1,
+    offlineComponentTrial: 1,
+    encryptedBackups: 1,
+    deviceTransfers: 1,
+    clusterShadow: 1,
+    clusterEnrollmentGuard: 1,
+  }),
   ...(['climate', 'lighting'].includes(id) && { clusterObservation: 1, clusterSchedulePreview: 1 }),
   ...(id === 'lighting' && { clusterPowerPreflight: 1, clusterPowerWorker: 4 }),
   ...(id === 'camera' && { go2rtcVersion: registry.go2rtc.version }),

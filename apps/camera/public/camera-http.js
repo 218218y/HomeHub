@@ -61,9 +61,16 @@ export function decodeControlTicket(value) {
 
 /** @param {unknown} value */
 export function decodeLocateResult(value) {
-  if (!record(value) || typeof value.changed !== 'boolean' || typeof value.addressChanged !== 'boolean') throw invalidReply();
-  return { changed: value.changed, addressChanged: value.addressChanged,
-    retryInMs: value.status === 'deferred' && typeof value.retryInMs === 'number' && Number.isFinite(value.retryInMs) ? value.retryInMs : undefined };
+  if (!record(value) || typeof value.changed !== 'boolean' || typeof value.addressChanged !== 'boolean')
+    throw invalidReply();
+  return {
+    changed: value.changed,
+    addressChanged: value.addressChanged,
+    retryInMs:
+      value.status === 'deferred' && typeof value.retryInMs === 'number' && Number.isFinite(value.retryInMs)
+        ? value.retryInMs
+        : undefined,
+  };
 }
 
 /** @param {unknown} value */

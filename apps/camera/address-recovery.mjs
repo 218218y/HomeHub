@@ -7,28 +7,38 @@ export function addressRecovery(directory) {
   const write = serialSettings();
   let cached;
   function load() {
-    cached ??= readSettings(file).then(addressJournal).catch(error => { cached = null; throw error; });
+    cached ??= readSettings(file)
+      .then(addressJournal)
+      .catch(error => {
+        cached = null;
+        throw error;
+      });
     return cached;
   }
   function change(action) {
     return write(async () => {
-      const records = { ...await load() };
+      const records = { ...(await load()) };
       action(records);
       await writeSettings(file, records);
       cached = Promise.resolve(records);
     });
   }
-  const finish = key => change(records => { delete records[key]; });
+  const finish = key =>
+    change(records => {
+      delete records[key];
+    });
   return {
-    load, finish,
+    load,
+    finish,
     transaction(source, desired, previous) {
       const key = addressKey(source);
       return {
-        begin: channels => change(records => {
-          if (Object.hasOwn(records, key)) throw new Error('addressRecoveryPending');
-          records[key] = { desired, previous, channels };
-          addressJournal(records);
-        }),
+        begin: channels =>
+          change(records => {
+            if (Object.hasOwn(records, key)) throw new Error('addressRecoveryPending');
+            records[key] = { desired, previous, channels };
+            addressJournal(records);
+          }),
         finish: () => finish(key),
       };
     },
@@ -49,7 +59,9 @@ export async function reconcileAddress(entry, target, selected, configured, read
   }
   for (const [name, url] of replacements) await update(name, url).catch(() => {});
   const verified = await read();
-  return entry.channels.every(name => replacementSource(configured.get(name), verified[name], selected)?.changed === false);
+  return entry.channels.every(
+    name => replacementSource(configured.get(name), verified[name], selected)?.changed === false,
+  );
 }
 
 export function classifyAddressRecovery(records, configured) {

@@ -4,13 +4,27 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { addressKey, applyCameraAddress, CameraAddressRollbackError, cameraAddresses, replacementSource, restoreCameraAddresses } from '../camera-addresses.mjs';
+import {
+  addressKey,
+  applyCameraAddress,
+  CameraAddressRollbackError,
+  cameraAddresses,
+  replacementSource,
+  restoreCameraAddresses,
+} from '../camera-addresses.mjs';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from '../address-recovery.mjs';
 import { cameraPresentation, saveCameraPresentation } from '../camera-presentation.mjs';
 
-const configuredURL = 'xiaomi://test-account:sg@192.168.7.12?did=test-device&model=mxiang.camera.c500os&channel=2&subtype=sd';
-const source = { did: 'test-device', model: 'mxiang.camera.c500os', lens: '1', host: '192.168.7.12', singleSource: true,
-  engineSource: configuredURL };
+const configuredURL =
+  'xiaomi://test-account:sg@192.168.7.12?did=test-device&model=mxiang.camera.c500os&channel=2&subtype=sd';
+const source = {
+  did: 'test-device',
+  model: 'mxiang.camera.c500os',
+  lens: '1',
+  host: '192.168.7.12',
+  singleSource: true,
+  engineSource: configuredURL,
+};
 const moved = '192.168.7.19';
 const redact = url => url.replace(/:\/\/[^@]+@/, '://***@');
 
@@ -29,16 +43,24 @@ test('address recovery identifies removed and reconfigured channels and resumes 
 test('only changes the host of an idle, matching camera and lens', () => {
   const producers = [{ url: configuredURL }];
   assert.deepEqual(replacementSource(source, { producers, consumers: [] }, moved), {
-    changed: true, previous: configuredURL, url: configuredURL.replace(source.host, moved),
+    changed: true,
+    previous: configuredURL,
+    url: configuredURL.replace(source.host, moved),
   });
   assert.equal(replacementSource(source, { producers, consumers: [{}] }, moved), null);
   assert.equal(replacementSource(source, { producers: [...producers, ...producers] }, moved), null);
   assert.equal(replacementSource({ ...source, lens: '0' }, { producers }, moved), null);
   assert.equal(replacementSource(source, { producers }, '8.8.8.8'), null);
-  assert.equal(replacementSource(source, { producers: [{ url: configuredURL.replace('test-device', 'other') }] }, moved), null);
-  assert.deepEqual(replacementSource(source, { producers: [{ url: configuredURL.replace(source.host, moved) }] }, moved), {
-    changed: false,
-  });
+  assert.equal(
+    replacementSource(source, { producers: [{ url: configuredURL.replace('test-device', 'other') }] }, moved),
+    null,
+  );
+  assert.deepEqual(
+    replacementSource(source, { producers: [{ url: configuredURL.replace(source.host, moved) }] }, moved),
+    {
+      changed: false,
+    },
+  );
 });
 
 test('engine redaction is used for comparison only and an idle source can be rebound in place', () => {
@@ -46,15 +68,28 @@ test('engine redaction is used for comparison only and an idle source can be reb
   const result = replacementSource(source, stream, source.host, source.host, true);
   assert.deepEqual(result, { changed: true, previous: configuredURL, url: configuredURL });
   assert.equal(replacementSource({ ...source, engineSource: redact(configuredURL) }, stream, moved), null);
-  assert.equal(replacementSource(source, { producers: [{ url: redact(configuredURL).replace('subtype=sd', 'subtype=hd') }] }, moved), null);
-  assert.equal(replacementSource(source, { producers: [{ url: redact(configuredURL), format_name: 'xiaomi/miss' }] }, moved), null);
+  assert.equal(
+    replacementSource(
+      source,
+      { producers: [{ url: redact(configuredURL).replace('subtype=sd', 'subtype=hd') }] },
+      moved,
+    ),
+    null,
+  );
+  assert.equal(
+    replacementSource(source, { producers: [{ url: redact(configuredURL), format_name: 'xiaomi/miss' }] }, moved),
+    null,
+  );
 });
 
 test('persists a verified address, shares it between the lenses, and removes stale overrides', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'camera-address-test-'));
   const folder = pathToFileURL(dir + path.sep);
   const file = new URL('camera-addresses.json', folder);
-  t.after(async () => { await unlink(file); await rmdir(dir); });
+  t.after(async () => {
+    await unlink(file);
+    await rmdir(dir);
+  });
   const cached = cameraAddresses(folder);
   await cached.save(source, moved);
   assert.equal(await cameraAddresses(folder).get({ ...source, lens: '0' }), moved);
@@ -66,9 +101,16 @@ test('persists a verified address, shares it between the lenses, and removes sta
 
 test('both lenses are validated before a change and restored when a producer update fails', async () => {
   const main = configuredURL.replace('channel=2', 'channel=1');
-  const configured = new Map([['main', { ...source, lens: '0', engineSource: main }], ['secondary', source]]);
-  const urls = new Map([['main', main], ['secondary', configuredURL]]);
-  const snapshot = () => Object.fromEntries([...urls].map(([name, url]) => [name, { producers: [{ url: redact(url) }] }]));
+  const configured = new Map([
+    ['main', { ...source, lens: '0', engineSource: main }],
+    ['secondary', source],
+  ]);
+  const urls = new Map([
+    ['main', main],
+    ['secondary', configuredURL],
+  ]);
+  const snapshot = () =>
+    Object.fromEntries([...urls].map(([name, url]) => [name, { producers: [{ url: redact(url) }] }]));
   const read = async () => snapshot();
   let attempts = 0;
   let persisted = false;
@@ -76,13 +118,23 @@ test('both lenses are validated before a change and restored when a producer upd
     urls.set(name, url);
     if (++attempts === 2) throw Error('Connection interrupted after applying the second change');
   }
-  const persist = () => { persisted = true; };
-  await assert.rejects(applyCameraAddress(configured, { main: snapshot().main }, source, moved, undefined, update, read, persist));
+  const persist = () => {
+    persisted = true;
+  };
+  await assert.rejects(
+    applyCameraAddress(configured, { main: snapshot().main }, source, moved, undefined, update, read, persist),
+  );
   const mixed = new Map(configured).set('secondary', { ...source, singleSource: false });
   await assert.rejects(applyCameraAddress(mixed, snapshot(), source, moved, undefined, update, read, persist));
   assert.equal(attempts, 0);
   await assert.rejects(applyCameraAddress(configured, snapshot(), source, moved, undefined, update, read, persist));
-  assert.deepEqual([...urls], [['main', main], ['secondary', configuredURL]]);
+  assert.deepEqual(
+    [...urls],
+    [
+      ['main', main],
+      ['secondary', configuredURL],
+    ],
+  );
   assert.equal(persisted, false);
   assert.equal(await applyCameraAddress(configured, snapshot(), source, moved, undefined, update, read, persist), true);
   assert.equal(persisted, true);
@@ -93,7 +145,10 @@ test('a malformed address file is reported and preserved even after an earlier v
   const dir = await mkdtemp(path.join(tmpdir(), 'camera-address-test-'));
   const folder = pathToFileURL(dir + path.sep);
   const file = new URL('camera-addresses.json', folder);
-  t.after(async () => { await unlink(file); await rmdir(dir); });
+  t.after(async () => {
+    await unlink(file);
+    await rmdir(dir);
+  });
   const addresses = cameraAddresses(folder);
   assert.equal(await addresses.issue(), null);
   await addresses.save(source, moved);
@@ -118,13 +173,16 @@ test('a partial engine change stays pending until every producer is confirmed re
     actual = url;
   };
   let pending;
-  await assert.rejects(applyCameraAddress(configured, await read(), source, moved, undefined, update, read, () => {
-    throw new Error('storage unavailable');
-  }), error => {
-    assert.ok(error instanceof CameraAddressRollbackError);
-    pending = error.entries;
-    return true;
-  });
+  await assert.rejects(
+    applyCameraAddress(configured, await read(), source, moved, undefined, update, read, () => {
+      throw new Error('storage unavailable');
+    }),
+    error => {
+      assert.ok(error instanceof CameraAddressRollbackError);
+      pending = error.entries;
+      return true;
+    },
+  );
   assert.equal(await restoreCameraAddresses(pending, read, update), false);
   refuseRestore = false;
   assert.equal(await restoreCameraAddresses(pending, read, update), true);
@@ -136,17 +194,37 @@ test('restarted address recovery rolls back or completes based on durable settin
   const folder = pathToFileURL(dir + path.sep);
   const file = new URL('camera-address-recovery.json', folder);
   const settings = new URL('camera-addresses.json', folder);
-  t.after(async () => { await unlink(file).catch(() => {}); await unlink(settings).catch(() => {}); await rmdir(dir); });
+  t.after(async () => {
+    await unlink(file).catch(() => {});
+    await unlink(settings).catch(() => {});
+    await rmdir(dir);
+  });
   const configured = new Map([['secondary', source]]);
   const key = addressKey(source);
   let actual = configuredURL;
   let refusePrevious = true;
   const read = async () => ({ secondary: { producers: [{ url: actual }] } });
-  const update = async (_, url) => { if (!refusePrevious || url !== configuredURL) actual = url; };
+  const update = async (_, url) => {
+    if (!refusePrevious || url !== configuredURL) actual = url;
+  };
   const addresses = cameraAddresses(folder);
   const first = addressRecovery(folder);
-  await assert.rejects(applyCameraAddress(configured, await read(), source, moved, undefined, update, read,
-    () => { throw new Error('storage unavailable'); }, first.transaction(source, moved, source.host)), CameraAddressRollbackError);
+  await assert.rejects(
+    applyCameraAddress(
+      configured,
+      await read(),
+      source,
+      moved,
+      undefined,
+      update,
+      read,
+      () => {
+        throw new Error('storage unavailable');
+      },
+      first.transaction(source, moved, source.host),
+    ),
+    CameraAddressRollbackError,
+  );
   const onDisk = await readFile(file, 'utf8');
   assert.doesNotMatch(onDisk, /test-account|region|xiaomi|test-device/);
   const restarted = addressRecovery(folder);
@@ -160,7 +238,10 @@ test('restarted address recovery rolls back or completes based on durable settin
   await restarted.transaction(source, moved, source.host).begin(['secondary']);
   await addresses.save(source, moved);
   const afterCommit = (await addressRecovery(folder).load())[key];
-  assert.equal(await reconcileAddress(afterCommit, source, await addresses.get(source), configured, read, update), true);
+  assert.equal(
+    await reconcileAddress(afterCommit, source, await addresses.get(source), configured, read, update),
+    true,
+  );
   assert.equal(new URL(actual).hostname, moved);
 });
 
@@ -168,7 +249,10 @@ test('presentation edits preserve invalid neighboring records and unknown fields
   const dir = await mkdtemp(path.join(tmpdir(), 'camera-presentation-test-'));
   const folder = pathToFileURL(dir + path.sep);
   const file = new URL('camera-presentation.json', folder);
-  t.after(async () => { await unlink(file); await rmdir(dir); });
+  t.after(async () => {
+    await unlink(file);
+    await rmdir(dir);
+  });
   const unknown = 'c'.repeat(24);
   const healthy = 'd'.repeat(24);
   const original = { [unknown]: { alias: 5 }, [healthy]: { alias: 'prior', room: '', extra: 7 } };

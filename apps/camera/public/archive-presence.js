@@ -34,8 +34,9 @@ export function watchArchives(changed) {
   }
   channel.addEventListener('message', ({ data }) => {
     if (!data || typeof data.owner !== 'string') return;
-    const claimed = (Array.isArray(data.groups) ? data.groups.slice(0, 12) : [data.group])
-      .filter(group => typeof group === 'string' && /^[a-f0-9]{24}$/.test(group));
+    const claimed = (Array.isArray(data.groups) ? data.groups.slice(0, 12) : [data.group]).filter(
+      group => typeof group === 'string' && /^[a-f0-9]{24}$/.test(group),
+    );
     if (claimed.length) peers.set(data.owner, { groups: claimed, until: Date.now() + lifetime });
     else peers.delete(data.owner);
     update();

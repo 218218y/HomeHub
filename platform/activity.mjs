@@ -13,7 +13,14 @@ function unlessMissing(error) {
 }
 
 const storage = {
-  size: () => fs.stat(file).then(info => info.size, error => { unlessMissing(error); return 0; }),
+  size: () =>
+    fs.stat(file).then(
+      info => info.size,
+      error => {
+        unlessMissing(error);
+        return 0;
+      },
+    ),
   async append(/** @type {string} */ text) {
     await fs.mkdir(dirname(file), { recursive: true });
     await fs.appendFile(file, text);
@@ -23,8 +30,18 @@ const storage = {
     for (let index = kept - 1; index > 0; index--) await fs.rename(older(index), older(index + 1)).catch(unlessMissing);
     await fs.rename(file, older(1)).catch(unlessMissing);
   },
-  read: () => Promise.all([3, 2, 1].map(older).concat(file).map(path =>
-    fs.readFile(path, 'utf8').catch(error => { unlessMissing(error); return ''; }))),
+  read: () =>
+    Promise.all(
+      [3, 2, 1]
+        .map(older)
+        .concat(file)
+        .map(path =>
+          fs.readFile(path, 'utf8').catch(error => {
+            unlessMissing(error);
+            return '';
+          }),
+        ),
+    ),
 };
 
 /** @param {(error?: unknown) => void} [outcome] */
@@ -35,7 +52,8 @@ export async function readActivity(reference) {
   const entries = await openActivityLog().entries();
   if (reference === undefined) return entries.slice(-200);
   const wanted = reference.toLowerCase().replaceAll('-', '');
-  if (!/^[a-f0-9]{32}$/.test(wanted)) throw new Error('Use Manage.cmd trace ID, with the ID of a request, a run or a maintenance operation');
+  if (!/^[a-f0-9]{32}$/.test(wanted))
+    throw new Error('Use Manage.cmd trace ID, with the ID of a request, a run or a maintenance operation');
   const direct = entries.filter(entry => entry.request === wanted || entry.run === wanted);
   // A request can start a run, and the run is what the engine keeps reporting.
   const runs = new Set(direct.flatMap(entry => entry.run ?? []));

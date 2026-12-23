@@ -15,7 +15,9 @@ async function projection(location) {
 
 function displayed(id, local, cloud) {
   const remote = cloud.items?.[id];
-  const hasPendingEdit = local?.editId && (local.editScope === null || local.editScope === cloud.scope) &&
+  const hasPendingEdit =
+    local?.editId &&
+    (local.editScope === null || local.editScope === cloud.scope) &&
     cloud.processed?.[id]?.editId !== local.editId;
   return !hasPendingEdit && validLabels(remote) ? remote : local;
 }
@@ -24,13 +26,16 @@ export async function cameraPresentation(location = directory) {
   try {
     const entries = await readSettings(new URL('camera-presentation.json', location));
     let cloudFailed = false;
-    const cloud = await projection(location).catch(() => { cloudFailed = true; return {}; });
+    const cloud = await projection(location).catch(() => {
+      cloudFailed = true;
+      return {};
+    });
     const labels = new Map();
     let issue = cloudFailed ? 'presentationUnreadable' : null;
     for (const id of new Set([...Object.keys(entries), ...Object.keys(cloud.items ?? {})])) {
       const local = entries[id];
       const value = displayed(id, local, cloud);
-      if (!validId(id) || !validLabels(value) || local !== undefined && !validLabels(local)) {
+      if (!validId(id) || !validLabels(value) || (local !== undefined && !validLabels(local))) {
         issue = 'presentationInvalid';
         continue;
       }
@@ -40,7 +45,10 @@ export async function cameraPresentation(location = directory) {
     }
     return { labels, issue };
   } catch (error) {
-    return { labels: new Map(), issue: error instanceof SyntaxError ? 'presentationInvalid' : 'presentationUnreadable' };
+    return {
+      labels: new Map(),
+      issue: error instanceof SyntaxError ? 'presentationInvalid' : 'presentationUnreadable',
+    };
   }
 }
 
@@ -55,8 +63,12 @@ export async function presentationInput(req) {
   }
   try {
     const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (!validLabels(value) || Object.keys(value).some(key => !['alias', 'room', 'expected'].includes(key)) ||
-        value.expected !== undefined && (!validLabels(value.expected) || Object.keys(value.expected).length !== 2)) return null;
+    if (
+      !validLabels(value) ||
+      Object.keys(value).some(key => !['alias', 'room', 'expected'].includes(key)) ||
+      (value.expected !== undefined && (!validLabels(value.expected) || Object.keys(value.expected).length !== 2))
+    )
+      return null;
     return { alias: value.alias.trim(), room: value.room.trim(), expected: value.expected };
   } catch {
     return null;
@@ -77,10 +89,19 @@ export function saveCameraPresentation(id, value, location = directory) {
       throw Object.assign(new Error('Camera presentation changed'), { code: 'presentationConflict' });
     }
     if (current.alias === value.alias && current.room === value.room) return;
-    const pending = previous?.editId && (previous.editScope === null || previous.editScope === cloud.scope) &&
+    const pending =
+      previous?.editId &&
+      (previous.editScope === null || previous.editScope === cloud.scope) &&
       previous.editId !== cloud.processed?.[id]?.editId;
-    entries[id] = { ...previous, alias: value.alias, room: value.room, editId: randomUUID(),
-      editScope: cloud.scope ?? null, baseRevision: cloud.items?.[id]?.revision ?? 0, priorEdit: pending ? previous.editId : null };
+    entries[id] = {
+      ...previous,
+      alias: value.alias,
+      room: value.room,
+      editId: randomUUID(),
+      editScope: cloud.scope ?? null,
+      baseRevision: cloud.items?.[id]?.revision ?? 0,
+      priorEdit: pending ? previous.editId : null,
+    };
     await writeSettings(file, entries);
   });
 }

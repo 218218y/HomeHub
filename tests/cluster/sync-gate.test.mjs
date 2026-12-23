@@ -26,7 +26,9 @@ test('heads must name every scope as a short string', () => {
 function clock(t) {
   let now = 1_000_000;
   t.mock.method(performance, 'now', () => now);
-  return milliseconds => { now += milliseconds; };
+  return milliseconds => {
+    now += milliseconds;
+  };
 }
 
 test('without trusted heads every scope is polled at a steady pace and is never called current', t => {
@@ -57,7 +59,10 @@ test('a failing scope backs off up to a minute, and new evidence or a success en
   gate.setTrust(Infinity);
   gate.observe(heads());
   let attempts = 0;
-  const outage = async () => { attempts++; throw new Error('cloud unavailable'); };
+  const outage = async () => {
+    attempts++;
+    throw new Error('cloud unavailable');
+  };
   for (let second = 0; second < 600; second++) {
     if (gate.due('camera')) await assert.rejects(gate.read('camera', outage));
     assert.equal(gate.current('camera'), false);
@@ -98,12 +103,25 @@ test('every application freshness limit leaves room for at least two refreshes a
   };
   const turn = 2500;
   for (const [refresh, path, pattern] of [
-    [confirmEvery, 'shared/python/local_home/local_home/household_schedules.py', /projection\.get\("readAt", 0\)\) > (\d+)/],
+    [
+      confirmEvery,
+      'shared/python/local_home/local_home/household_schedules.py',
+      /projection\.get\("readAt", 0\)\) > (\d+)/,
+    ],
     [confirmEvery, 'apps/aircare/schedules.py', /cloud\.get\("readAt", 0\)\) < (\d+)/],
     [viewRepeat, 'apps/dreame/apps/web/src/App.tsx', /clock - snapshot\.coordinationUpdatedAt\) < ([\d_]+)/],
-    [viewRepeat, 'apps/dreame/services/dreame-engine/src/exclusion_run/release.rs', /timestamp\(\)\.abs_diff\(at\) < ([\d_]+)/],
-    [viewRepeat, 'apps/dreame/services/dreame-engine/src/exclusion_run/coordinated.rs', /timestamp\(\)\.abs_diff\(at\) < ([\d_]+)/],
-  ]) assert.ok(await limit(path, pattern) >= 2 * (refresh + turn), path);
+    [
+      viewRepeat,
+      'apps/dreame/services/dreame-engine/src/exclusion_run/release.rs',
+      /timestamp\(\)\.abs_diff\(at\) < ([\d_]+)/,
+    ],
+    [
+      viewRepeat,
+      'apps/dreame/services/dreame-engine/src/exclusion_run/coordinated.rs',
+      /timestamp\(\)\.abs_diff\(at\) < ([\d_]+)/,
+    ],
+  ])
+    assert.ok((await limit(path, pattern)) >= 2 * (refresh + turn), path);
 });
 
 test('a changed head, a ring and a local change each make only their own scope due', () => {
@@ -117,13 +135,19 @@ test('a changed head, a ring and a local change each make only their own scope d
 
   assert.deepEqual(gate.observe(heads({ camera: 'camera-2', aircare: 'aircare-2' })), ['camera', 'aircare']);
   assert.equal(wakes.length, 1);
-  assert.deepEqual(scopes.filter(scope => gate.due(scope)), ['camera', 'aircare']);
+  assert.deepEqual(
+    scopes.filter(scope => gate.due(scope)),
+    ['camera', 'aircare'],
+  );
   gate.started('camera');
   gate.started('aircare');
   assert.ok(scopes.every(scope => !gate.due(scope)));
 
   gate.ring('dreame-run');
-  assert.deepEqual(scopes.filter(scope => gate.due(scope)), ['dreame-run']);
+  assert.deepEqual(
+    scopes.filter(scope => gate.due(scope)),
+    ['dreame-run'],
+  );
   gate.started('dreame-run');
 
   gate.local('climate', 'a');
@@ -178,18 +202,45 @@ test('local fingerprints change with files and folder entries and not with reads
 test('an AirCare schedule makes its own minute due and no other', async t => {
   const root = await testWorkspace(t, 'aircare-minute');
   assert.equal(await aircareScheduleMinute(root), false, 'nothing cached yet');
-  const schedule = (minute, extra = {}) => ({ value: { device: 'abcdef12', model: 'zhimi.airp.mb5', name: 'Morning', minute,
-    days: 127, power: true, enabled: true, ...extra }, revision: 1, last: null });
+  const schedule = (minute, extra = {}) => ({
+    value: {
+      device: 'abcdef12',
+      model: 'zhimi.airp.mb5',
+      name: 'Morning',
+      minute,
+      days: 127,
+      power: true,
+      enabled: true,
+      ...extra,
+    },
+    revision: 1,
+    last: null,
+  });
   // 2026-12-22 06:30:20 in Jerusalem (UTC+2).
   const now = Date.UTC(2026, 11, 22, 4, 30, 20);
-  await fs.writeFile(join(root, 'aircare-schedule-cloud.json'), JSON.stringify({ items: {
-    [randomUUID()]: schedule(6 * 60 + 30), [randomUUID()]: schedule(7 * 60, { enabled: false }), [randomUUID()]: { value: null, revision: 2, last: null } } }));
+  await fs.writeFile(
+    join(root, 'aircare-schedule-cloud.json'),
+    JSON.stringify({
+      items: {
+        [randomUUID()]: schedule(6 * 60 + 30),
+        [randomUUID()]: schedule(7 * 60, { enabled: false }),
+        [randomUUID()]: { value: null, revision: 2, last: null },
+      },
+    }),
+  );
   assert.equal(await aircareScheduleMinute(root, now), true, 'the schedule minute');
   assert.equal(await aircareScheduleMinute(root, now - 60_000), false, 'the minute before');
   assert.equal(await aircareScheduleMinute(root, now - 60_000 + 58_000), true, 'a clock a few seconds behind');
   assert.equal(await aircareScheduleMinute(root, now + 60_000), false, 'the minute after');
-  await fs.writeFile(join(root, 'aircare-schedule-cloud.json'), JSON.stringify({ items: { [randomUUID()]: schedule(7 * 60, { enabled: false }) } }));
-  assert.equal(await aircareScheduleMinute(root, Date.UTC(2026, 11, 22, 5, 0, 5)), false, 'a disabled schedule never fires');
+  await fs.writeFile(
+    join(root, 'aircare-schedule-cloud.json'),
+    JSON.stringify({ items: { [randomUUID()]: schedule(7 * 60, { enabled: false }) } }),
+  );
+  assert.equal(
+    await aircareScheduleMinute(root, Date.UTC(2026, 11, 22, 5, 0, 5)),
+    false,
+    'a disabled schedule never fires',
+  );
   await fs.writeFile(join(root, 'aircare-schedule-cloud.json'), 'not json');
   assert.equal(await aircareScheduleMinute(root, now), false);
 });
@@ -200,10 +251,21 @@ test('a Dreame replica with an unchanged cloud head reuses its saved copy and st
   const key = randomBytes(32);
   let reads = 0;
   const cloud = {
-    async readDreameShortcuts() { reads++; return { cursor: 0, head: 0, items: [] }; },
-    async mutateDreameShortcut() { throw new Error('nothing to publish'); },
+    async readDreameShortcuts() {
+      reads++;
+      return { cursor: 0, head: 0, items: [] };
+    },
+    async mutateDreameShortcut() {
+      throw new Error('nothing to publish');
+    },
   };
-  const local = { generation: 'ab'.repeat(16), async read() { return []; }, async replace() {} };
+  const local = {
+    generation: 'ab'.repeat(16),
+    async read() {
+      return [];
+    },
+    async replace() {},
+  };
   await reconcileDreame(folder, scope, key, cloud, local, false);
   assert.equal(reads, 1);
   const current = await reconcileDreame(folder, scope, key, cloud, local, false, 'exclusions', true);
@@ -214,50 +276,88 @@ test('a Dreame replica with an unchanged cloud head reuses its saved copy and st
   assert.equal(reads, 2, 'without a saved copy the cloud is read anyway');
 });
 
-test('a computer reads the cloud again after publishing its own shortcut instead of undoing it from the saved copy', {
-  skip: process.platform !== 'win32',
-}, async t => {
-  const pass = clock(t);
-  const root = await testWorkspace(t, 'dreame-own-edit');
-  const home = randomUUID(), device = randomUUID();
-  const gate = new SyncGate();
-  gate.setTrust(Infinity);
-  gate.observe(heads());
-  const rows = [];
-  let cursor = 0, reads = 0;
-  const cloud = {
-    async readDreameShortcuts(scope) {
-      reads++;
-      // Pass presets live under a derived device and stay empty here.
-      return scope.device === device ? { cursor, head: cursor, items: structuredClone(rows) } : { cursor: 0, head: 0, items: [] };
-    },
-    async mutateDreameShortcut(_scope, { id, value }) {
-      rows.push({ id, revision: ++cursor, value });
-      return { status: 'applied', revision: cursor };
-    },
-  };
-  const plan = { format: 2, id: randomUUID(), name: 'Fixture', mode: 'mop', sweepPasses: 1,
-    settings: { suction: 'quiet', route: null, water: null, wetness: 16 }, baseSignature: randomUUID(), strategy: 'rooms',
-    calibration: { revision: 'fixture', roomIds: [1, 2], tableExclusion: [100, 100, 500, 500], marginMm: 100, mopPasses: 1 } };
-  let plans = [];
-  const local = collection => ({ generation: 'ab'.repeat(16), async read() { return collection === 'exclusions' ? plans : []; },
-    async replace(_expected, desired) { if (collection === 'exclusions') plans = desired; } });
-  const replica = new DreameReplica(root);
-  t.after(() => replica.close());
-  await replica.configure({ origin: 'production', home, device, floor: '42', localDevice: randomUUID(), publish: true },
-    randomBytes(32).toString('base64url'));
-  const turn = async () => { await replica.tick(() => cloud, (_device, _floor, collection) => local(collection), gate); pass(5001); };
-  await turn();
-  assert.equal(replica.status().state, 'synced');
-  plans = [plan];
-  // The bell never announces this edit: the computer must not depend on hearing itself.
-  for (let index = 0; index < 6; index++) {
+test(
+  'a computer reads the cloud again after publishing its own shortcut instead of undoing it from the saved copy',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async t => {
+    const pass = clock(t);
+    const root = await testWorkspace(t, 'dreame-own-edit');
+    const home = randomUUID(),
+      device = randomUUID();
+    const gate = new SyncGate();
+    gate.setTrust(Infinity);
+    gate.observe(heads());
+    const rows = [];
+    let cursor = 0,
+      reads = 0;
+    const cloud = {
+      async readDreameShortcuts(scope) {
+        reads++;
+        // Pass presets live under a derived device and stay empty here.
+        return scope.device === device
+          ? { cursor, head: cursor, items: structuredClone(rows) }
+          : { cursor: 0, head: 0, items: [] };
+      },
+      async mutateDreameShortcut(_scope, { id, value }) {
+        rows.push({ id, revision: ++cursor, value });
+        return { status: 'applied', revision: cursor };
+      },
+    };
+    const plan = {
+      format: 2,
+      id: randomUUID(),
+      name: 'Fixture',
+      mode: 'mop',
+      sweepPasses: 1,
+      settings: { suction: 'quiet', route: null, water: null, wetness: 16 },
+      baseSignature: randomUUID(),
+      strategy: 'rooms',
+      calibration: {
+        revision: 'fixture',
+        roomIds: [1, 2],
+        tableExclusion: [100, 100, 500, 500],
+        marginMm: 100,
+        mopPasses: 1,
+      },
+    };
+    let plans = [];
+    const local = collection => ({
+      generation: 'ab'.repeat(16),
+      async read() {
+        return collection === 'exclusions' ? plans : [];
+      },
+      async replace(_expected, desired) {
+        if (collection === 'exclusions') plans = desired;
+      },
+    });
+    const replica = new DreameReplica(root);
+    t.after(() => replica.close());
+    await replica.configure(
+      { origin: 'production', home, device, floor: '42', localDevice: randomUUID(), publish: true },
+      randomBytes(32).toString('base64url'),
+    );
+    const turn = async () => {
+      await replica.tick(
+        () => cloud,
+        (_device, _floor, collection) => local(collection),
+        gate,
+      );
+      pass(5001);
+    };
     await turn();
-    assert.deepEqual(plans, [plan], `the edit survives turn ${index + 1}`);
-  }
-  assert.equal(replica.status().state, 'synced');
-  assert.equal('published' in replica.status(), false);
-  const settled = reads;
-  for (let index = 0; index < 6; index++) await turn();
-  assert.equal(reads, settled, 'once confirmed, the saved copy is enough again');
-});
+    assert.equal(replica.status().state, 'synced');
+    plans = [plan];
+    // The bell never announces this edit: the computer must not depend on hearing itself.
+    for (let index = 0; index < 6; index++) {
+      await turn();
+      assert.deepEqual(plans, [plan], `the edit survives turn ${index + 1}`);
+    }
+    assert.equal(replica.status().state, 'synced');
+    assert.equal('published' in replica.status(), false);
+    const settled = reads;
+    for (let index = 0; index < 6; index++) await turn();
+    assert.equal(reads, settled, 'once confirmed, the saved copy is enough again');
+  },
+);

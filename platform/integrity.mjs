@@ -71,8 +71,12 @@ export async function seal(root, record, manifest = 'release.json') {
 
 /** @param {unknown} value */
 function validHashes(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
-    Object.values(value).every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash));
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.values(value).every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))
+  );
 }
 
 /**
@@ -97,7 +101,7 @@ export async function verify(root, manifest, check, verifyPublisher) {
   const list = await payloadFiles(root, manifest);
   if (list.length !== Object.keys(record.files).length) throw new Error('Manifest file count mismatch');
   for (const file of list) {
-    if (!Object.hasOwn(record.files, file) || await sha256(join(root, file)) !== record.files[file]) {
+    if (!Object.hasOwn(record.files, file) || (await sha256(join(root, file))) !== record.files[file]) {
       throw new Error('Package SHA256 verification failed');
     }
   }

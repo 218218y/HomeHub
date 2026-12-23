@@ -11,8 +11,9 @@ const sameRelease = (left, right) => JSON.stringify(left) === JSON.stringify(rig
 
 /** @param {string} id @param {string} source @param {string} failure */
 async function sourceRelease(id, source, failure) {
-  try { return await verifyRelease(source, id); }
-  catch (error) {
+  try {
+    return await verifyRelease(source, id);
+  } catch (error) {
     if (error instanceof Error && 'expose' in error && error.expose) throw error;
     throw rejected(failure);
   }
@@ -24,14 +25,16 @@ export async function copyRelease(id, source) {
   const destination = codeDir(id, record.buildId);
   const matches = async (/** @type {string} */ path) => sameRelease(await verifyRelease(path, id), record);
   await recoverDirectory(destination, matches);
-  if (!await exists(destination)) {
+  if (!(await exists(destination))) {
     const stage = destination + '.stage-' + crypto.randomUUID().replaceAll('-', '');
     await fs.mkdir(dirname(stage), { recursive: true });
     try {
       await fs.cp(source, stage, { recursive: true, errorOnExist: true, force: false });
-      if (!await matches(stage)) throw rejected('The package changed while being copied.');
+      if (!(await matches(stage))) throw rejected('The package changed while being copied.');
       await fs.rename(stage, destination);
-    } finally { await fs.rm(stage, { recursive: true, force: true }); }
+    } finally {
+      await fs.rm(stage, { recursive: true, force: true });
+    }
   }
   const installed = await verifyRelease(destination, id);
   if (!sameRelease(installed, record)) throw rejected('Build ID already belongs to a different package');
@@ -54,9 +57,11 @@ export async function repairRelease(id, buildId, source, stopComponent) {
   await fs.mkdir(dirname(destination), { recursive: true });
   try {
     await fs.cp(source, scratch, { recursive: true, errorOnExist: true, force: false });
-    if (!await matches(scratch)) throw rejected('Repair package changed during staging');
+    if (!(await matches(scratch))) throw rejected('Repair package changed during staging');
     await stopComponent();
     await replaceDirectory(destination, scratch);
     return { repaired: true, record };
-  } finally { await fs.rm(scratch, { recursive: true, force: true }); }
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true });
+  }
 }

@@ -38,8 +38,10 @@ export async function readTransaction(id: string): Promise<unknown> {
   return record === undefined ? null : record;
 }
 
-export const beginTransaction = (id: string, record: { from: VersionPointer | null; candidate: VersionPointer }): Promise<void> =>
-  write(transactionFile(id), record);
+export const beginTransaction = (
+  id: string,
+  record: { from: VersionPointer | null; candidate: VersionPointer },
+): Promise<void> => write(transactionFile(id), record);
 export const endTransaction = (id: string): Promise<void> => fs.rm(transactionFile(id), { force: true });
 
 export async function metadata(directory: string) {

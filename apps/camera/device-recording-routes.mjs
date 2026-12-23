@@ -20,7 +20,9 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
   }
 
   function archiveRecordingAllowed(target, id) {
-    return Boolean(recordings && target.direct && target.recordings && !target.missing && (archiveRecordingIds?.has(id) ?? true));
+    return Boolean(
+      recordings && target.direct && target.recordings && !target.missing && (archiveRecordingIds?.has(id) ?? true),
+    );
   }
 
   function engineRecordingAllowed(id) {
@@ -28,29 +30,41 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
   }
 
   async function handleRecording(req, res, url) {
-    const route = /^\/api\/live-recordings\/(?:download\/([a-f0-9-]{36})|([a-f0-9]{24})\/(start|stop|status|ticket|release))$/.exec(url.pathname);
+    const route =
+      /^\/api\/live-recordings\/(?:download\/([a-f0-9-]{36})|([a-f0-9]{24})\/(start|stop|status|ticket|release))$/.exec(
+        url.pathname,
+      );
     if (!route) return false;
     const [, ticket, camera, action] = route;
     try {
       if (!recordings) throw new DeviceError('unsupported', 404);
-      if (url.search || (req.headers.origin && req.headers.origin !== origin)) throw new DeviceError('invalidRequest', 400);
+      if (url.search || (req.headers.origin && req.headers.origin !== origin))
+        throw new DeviceError('invalidRequest', 400);
       if (ticket) {
         if (req.method !== 'GET') throw new DeviceError('invalidRequest', 405);
         const { file, filename } = await recordings.download(ticket);
         try {
           const { size } = await file.stat();
-          res.writeHead(200, { ...headers, 'Content-Type': 'video/mp4', 'Content-Length': size,
-            'Content-Disposition': 'attachment; filename="' + filename + '"' });
+          res.writeHead(200, {
+            ...headers,
+            'Content-Type': 'video/mp4',
+            'Content-Length': size,
+            'Content-Disposition': 'attachment; filename="' + filename + '"',
+          });
           await pipeline(file.createReadStream({ autoClose: false }), res);
-        } finally { await file.close(); }
+        } finally {
+          await file.close();
+        }
         return true;
       }
-      if (req.method !== 'POST' || req.headers.origin !== origin ||
-          req.headers['x-camera-action'] !== 'live-recording') throw new DeviceError('invalidRequest', 403);
-      const { id, tab, view, generation, audio, mediaMs } = await input(req) ?? {};
-      if (![id, tab, view, generation].every(value => typeof value === 'string' && viewId.test(value)) ||
-          (action === 'start' && typeof audio !== 'boolean') ||
-          (mediaMs !== undefined && (!Number.isSafeInteger(mediaMs) || mediaMs < 0 || mediaMs > 1020000))) {
+      if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-camera-action'] !== 'live-recording')
+        throw new DeviceError('invalidRequest', 403);
+      const { id, tab, view, generation, audio, mediaMs } = (await input(req)) ?? {};
+      if (
+        ![id, tab, view, generation].every(value => typeof value === 'string' && viewId.test(value)) ||
+        (action === 'start' && typeof audio !== 'boolean') ||
+        (mediaMs !== undefined && (!Number.isSafeInteger(mediaMs) || mediaMs < 0 || mediaMs > 1020000))
+      ) {
         throw new DeviceError('invalidRequest', 400);
       }
       const owner = { camera, tab, view, generation };
@@ -65,8 +79,17 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
         const name = [...sources.keys()].find(name => cameraId(name) === camera);
         const target = targetFor(sources.get(name));
         const live = archive ?? recordable.get(generation);
-        if (!target || !live?.source.init || live.signal?.aborted || live.interrupted || live.id !== camera || live.view !== view || live.tab !== tab ||
-            live.revision !== revision || res.destroyed) {
+        if (
+          !target ||
+          !live?.source.init ||
+          live.signal?.aborted ||
+          live.interrupted ||
+          live.id !== camera ||
+          live.view !== view ||
+          live.tab !== tab ||
+          live.revision !== revision ||
+          res.destroyed
+        ) {
           throw new DeviceError('recordingSourceChanged', 409);
         }
         if (!archive && archives.has(target.group)) throw new DeviceError('recordingSourceBusy', 409);
@@ -92,8 +115,13 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
       }
       send(res, 200, 'application/json', JSON.stringify(value));
     } catch (error) {
-      if (!res.headersSent && !res.destroyed) send(res, error instanceof DeviceError ? error.status : 503,
-        'application/json', JSON.stringify({ error: error instanceof DeviceError ? error.message : 'recordingUnavailable' }));
+      if (!res.headersSent && !res.destroyed)
+        send(
+          res,
+          error instanceof DeviceError ? error.status : 503,
+          'application/json',
+          JSON.stringify({ error: error instanceof DeviceError ? error.message : 'recordingUnavailable' }),
+        );
     }
     return true;
   }
@@ -106,17 +134,24 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
       recordable.delete(generation);
       recordings.end(generation, 'sourceClosed');
     }
-    return { source, close, receive(kind, bytes) {
-      const received = source.receive(kind, bytes);
-      if (received === 'init') return { generation, audio: Boolean(source.init.audio) };
-      if (received === 'fragment') recordings.receive(generation, bytes);
-      else if (received === 'invalid' || received === 'reconfigure') recordings.end(generation, 'recordingMediaInvalid');
-    } };
+    return {
+      source,
+      close,
+      receive(kind, bytes) {
+        const received = source.receive(kind, bytes);
+        if (received === 'init') return { generation, audio: Boolean(source.init.audio) };
+        if (received === 'fragment') recordings.receive(generation, bytes);
+        else if (received === 'invalid' || received === 'reconfigure')
+          recordings.end(generation, 'recordingMediaInvalid');
+      },
+    };
   }
 
   function attachArchiveCapture(res, id, view, tab, revision) {
-    const source = archiveRecordingSource(bytes => recordings.receive(source.generation, bytes),
-      reason => recordings.end(source.generation, reason));
+    const source = archiveRecordingSource(
+      bytes => recordings.receive(source.generation, bytes),
+      reason => recordings.end(source.generation, reason),
+    );
     let touched = performance.now();
     const timer = setInterval(() => {
       if (performance.now() - touched >= 45000) close('recordingArchiveInterrupted');
@@ -128,11 +163,28 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
       archiveCaptures.delete(source.generation);
       recordings.end(source.generation, reason);
     }
-    const capture = { id, view, tab, revision, source, close, activeId: undefined, get interrupted() { return Boolean(interrupted); },
-      touch() { touched = performance.now(); },
-      interrupt() { interrupted ??= setTimeout(() => close('recordingArchiveInterrupted'), 2500).unref(); } };
+    const capture = {
+      id,
+      view,
+      tab,
+      revision,
+      source,
+      close,
+      activeId: undefined,
+      get interrupted() {
+        return Boolean(interrupted);
+      },
+      touch() {
+        touched = performance.now();
+      },
+      interrupt() {
+        interrupted ??= setTimeout(() => close('recordingArchiveInterrupted'), 2500).unref();
+      },
+    };
     archiveCaptures.set(source.generation, capture);
-    res.once('close', () => { if (!res.writableFinished) capture.interrupt(); });
+    res.once('close', () => {
+      if (!res.writableFinished) capture.interrupt();
+    });
     return capture;
   }
 
@@ -147,14 +199,25 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
 
   // Changing the stream's codec description would corrupt an open MP4 recording.
   function recordingView(id, view, tab) {
-    return [...recordable.values()].some(entry => entry.id === id && entry.view === view && entry.tab === tab &&
-      recordings?.busy(entry.source.generation));
+    return [...recordable.values()].some(
+      entry => entry.id === id && entry.view === view && entry.tab === tab && recordings?.busy(entry.source.generation),
+    );
   }
 
   function closeCaptures(reason) {
     for (const capture of archiveCaptures.values()) capture.close(reason);
   }
 
-  return { handle: handleRecording, liveRecordingAllowed, archiveRecordingAllowed, engineRecordingAllowed,
-    attachRecordingSource, attachArchiveCapture, recordEngineStream, captureAvailable, recordingView, closeCaptures };
+  return {
+    handle: handleRecording,
+    liveRecordingAllowed,
+    archiveRecordingAllowed,
+    engineRecordingAllowed,
+    attachRecordingSource,
+    attachArchiveCapture,
+    recordEngineStream,
+    captureAvailable,
+    recordingView,
+    closeCaptures,
+  };
 }

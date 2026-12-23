@@ -3,8 +3,13 @@
  */
 const reservedDevice = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i;
 export function storageSegment(name: unknown): name is string {
-  return typeof name === 'string' && name.length > 0 && name.length <= 255 &&
-    !/[. ]$|[<>:"/\\|?*\x00-\x1f]/.test(name) && !reservedDevice.test(name);
+  return (
+    typeof name === 'string' &&
+    name.length > 0 &&
+    name.length <= 255 &&
+    !/[. ]$|[<>:"/\\|?*\x00-\x1f]/.test(name) &&
+    !reservedDevice.test(name)
+  );
 }
 export function storageParts(name: unknown): string[] {
   if (typeof name !== 'string') throw new Error('Invalid storage path');

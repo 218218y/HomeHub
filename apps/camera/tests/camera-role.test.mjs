@@ -7,11 +7,20 @@ function page(t, reply, visibilityState = 'visible') {
   const window = new EventTarget();
   const paths = [];
   let lost = 0;
-  const watcher = watchControl(() => { lost++; }, { document, window, fetch: async path => {
-    paths.push(path);
-    if (reply instanceof Error) throw reply;
-    return new Response(reply.body, { status: reply.status });
-  } });
+  const watcher = watchControl(
+    () => {
+      lost++;
+    },
+    {
+      document,
+      window,
+      fetch: async path => {
+        paths.push(path);
+        if (reply instanceof Error) throw reply;
+        return new Response(reply.body, { status: reply.status });
+      },
+    },
+  );
   t.after(watcher.stop);
   return { check: watcher.check, paths, lost: () => lost };
 }
@@ -24,12 +33,13 @@ for (const [name, reply, expected] of [
   ['the home is unreachable', new TypeError('fetch failed'), 0],
   ['a filter answered instead', { status: 401, body: '<html>blocked</html>' }, 0],
   ['the gateway failed', json(502, { error: 'Bad Gateway' }), 0],
-]) test(`an open camera page ${expected ? 'gives up' : 'keeps'} its controls when ${name}`, async t => {
-  const current = page(t, reply);
-  await current.check();
-  assert.equal(current.lost(), expected);
-  assert.deepEqual(current.paths, ['/api/v1/status']);
-});
+])
+  test(`an open camera page ${expected ? 'gives up' : 'keeps'} its controls when ${name}`, async t => {
+    const current = page(t, reply);
+    await current.check();
+    assert.equal(current.lost(), expected);
+    assert.deepEqual(current.paths, ['/api/v1/status']);
+  });
 
 test('a status answer past the size limit is abandoned unread and keeps the controls', async t => {
   const big = { status: 200, body: JSON.stringify({ role: 'view', padding: 'x'.repeat(128 * 1024) }) };

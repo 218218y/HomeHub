@@ -13,10 +13,12 @@ const { exerciseCameraSettings } = require('./camera-settings.cjs');
 const { exerciseVideoZoom } = require('./video-zoom.cjs');
 
 let origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38737);
-const executablePath = process.env.BROWSER_PATH || [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-].find(file => existsSync(file));
+const executablePath =
+  process.env.BROWSER_PATH ||
+  [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  ].find(file => existsSync(file));
 
 // Move the real pointer over a transient control before asking Playwright to
 // click it. An invisible control must not accept pointer input.
@@ -30,10 +32,14 @@ async function clickTransient(page, control) {
 }
 
 async function assertViewport(locator) {
-  assert.equal(await locator.evaluate(node => {
-    const { left, top, right, bottom } = node.getBoundingClientRect();
-    return [left, top, right - innerWidth, bottom - innerHeight].every(value => Math.abs(value) < 1);
-  }), true, 'the picture should fill the viewport');
+  assert.equal(
+    await locator.evaluate(node => {
+      const { left, top, right, bottom } = node.getBoundingClientRect();
+      return [left, top, right - innerWidth, bottom - innerHeight].every(value => Math.abs(value) < 1);
+    }),
+    true,
+    'the picture should fill the viewport',
+  );
 }
 
 async function startFixture() {
@@ -51,8 +57,15 @@ async function startFixture() {
   await new Promise(resolve => camera.close(resolve));
   origin = 'http://127.0.0.1:' + port;
   const child = spawn(process.execPath, [join(__dirname, '..', 'server.mjs')], {
-    env: { ...process.env, CAMERA_DATA_DIR: dir, CAMERA_HUB_PORT: String(port), HOMEHUB_PORT: String(port), CAMERA_GO2RTC_PORT: String(enginePort) },
-    stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true,
+    env: {
+      ...process.env,
+      CAMERA_DATA_DIR: dir,
+      CAMERA_HUB_PORT: String(port),
+      HOMEHUB_PORT: String(port),
+      CAMERA_GO2RTC_PORT: String(enginePort),
+    },
+    stdio: ['ignore', 'ignore', 'inherit'],
+    windowsHide: true,
   });
   const closed = once(child, 'exit');
   const stop = async () => {
@@ -67,7 +80,10 @@ async function startFixture() {
       await delay(100);
     }
     throw new Error('Isolated Camera Hub did not serve the built camera frontend.');
-  } catch (error) { await stop(); throw error; }
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 
 (async () => {
@@ -88,43 +104,86 @@ async function startFixture() {
     const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.route('**/api/cameras', route => route.fulfill({ json: {
-      inventoryAvailable: true, cameras: ids.map((id, i) => ({ id, name: 'מצלמה ' + (i + 1), features: { recordings: true, eventMetadata: i === 0 } })),
-    } }));
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: ids.map((id, i) => ({
+            id,
+            name: 'מצלמה ' + (i + 1),
+            features: { recordings: true, eventMetadata: i === 0 },
+          })),
+        },
+      }),
+    );
     await page.route('**/events?*', route => {
       eventRequests++;
       const query = new URL(route.request().url()).searchParams;
-      return route.fulfill({ json: { scope: 'lens', partial: false, events: [
-        { atMs: lookup * 1000, kind: 'person' }, { atMs: (lookup + 20) * 1000, kind: 'person' },
-        { atMs: (lookup + 90) * 1000, kind: 'person' }, { atMs: (lookup + 100) * 1000, kind: 'motion' },
-      ].filter(event => event.atMs >= Number(query.get('begin')) && event.atMs < Number(query.get('end'))) } });
+      return route.fulfill({
+        json: {
+          scope: 'lens',
+          partial: false,
+          events: [
+            { atMs: lookup * 1000, kind: 'person' },
+            { atMs: (lookup + 20) * 1000, kind: 'person' },
+            { atMs: (lookup + 90) * 1000, kind: 'person' },
+            { atMs: (lookup + 100) * 1000, kind: 'motion' },
+          ].filter(event => event.atMs >= Number(query.get('begin')) && event.atMs < Number(query.get('end'))),
+        },
+      });
     });
-    await page.route(url => url.pathname.endsWith('/archive') && !url.searchParams.has('at'), route => {
-      const date = new URL(route.request().url()).searchParams.get('date') ?? dates[0];
-      return route.fulfill({ json: { date, days: dates, clips: date === dates[0] ? [clip] : [], timeZone: 'Asia/Jerusalem' } });
-    });
+    await page.route(
+      url => url.pathname.endsWith('/archive') && !url.searchParams.has('at'),
+      route => {
+        const date = new URL(route.request().url()).searchParams.get('date') ?? dates[0];
+        return route.fulfill({
+          json: { date, days: dates, clips: date === dates[0] ? [clip] : [], timeZone: 'Asia/Jerusalem' },
+        });
+      },
+    );
     await page.route(/\/archive\?at=\d+/, route => {
       const url = new URL(route.request().url());
       queryTimes.push(Number(url.searchParams.get('at')));
       const first = url.pathname.includes(ids[0]);
-      const covered = first && Number(url.searchParams.get('at')) >= clip.start && Number(url.searchParams.get('at')) < clip.start + clip.duration;
-      const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(Number(url.searchParams.get('at')) * 1000));
-      return route.fulfill({ json: { date, timeZone: 'Asia/Jerusalem', match: covered ? clip : null, clips: first && date === dates[0] ? [clip] : [], days: dates, catalogStatus: 'partial',
-        next: Number(url.searchParams.get('at')) < clip.start ? clip : null } });
+      const covered =
+        first &&
+        Number(url.searchParams.get('at')) >= clip.start &&
+        Number(url.searchParams.get('at')) < clip.start + clip.duration;
+      const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(
+        new Date(Number(url.searchParams.get('at')) * 1000),
+      );
+      return route.fulfill({
+        json: {
+          date,
+          timeZone: 'Asia/Jerusalem',
+          match: covered ? clip : null,
+          clips: first && date === dates[0] ? [clip] : [],
+          days: dates,
+          catalogStatus: 'partial',
+          next: Number(url.searchParams.get('at')) < clip.start ? clip : null,
+        },
+      });
     });
     await page.route(/\/archive\/\d+/, async route => {
       if (route.request().method() === 'POST') {
         preparations++;
         const { searchParams } = new URL(route.request().url());
-        assert.deepEqual([...searchParams], [['download', '1'], ['duration', '60']]);
+        assert.deepEqual(
+          [...searchParams],
+          [
+            ['download', '1'],
+            ['duration', '60'],
+          ],
+        );
         assert.equal(route.request().headers()['x-camera-action'], 'download');
         if (preparations === 1) {
           await new Promise(resolve => setTimeout(resolve, 750));
           await route.abort().catch(() => {});
-        } else await route.fulfill({
-          contentType: 'application/x-ndjson',
-          body: '{"phase":"reading","bytes":8000}\n{"phase":"verifying"}\n{"error":"archiveUnverified"}\n',
-        });
+        } else
+          await route.fulfill({
+            contentType: 'application/x-ndjson',
+            body: '{"phase":"reading","bytes":8000}\n{"phase":"verifying"}\n{"error":"archiveUnverified"}\n',
+          });
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 800));
@@ -162,8 +221,14 @@ async function startFixture() {
     await eventPanel.locator('summary').click();
     await personMarkers.nth(1).waitFor();
     assert.equal(await personMarkers.count(), 2);
-    assert.equal(await personMarkers.first().evaluate(mark => getComputedStyle(mark).backgroundColor), 'rgb(100, 214, 250)');
-    assert.equal(await personMarkers.first().evaluate(mark => mark.offsetHeight === mark.parentElement.offsetHeight), true);
+    assert.equal(
+      await personMarkers.first().evaluate(mark => getComputedStyle(mark).backgroundColor),
+      'rgb(100, 214, 250)',
+    );
+    assert.equal(
+      await personMarkers.first().evaluate(mark => mark.offsetHeight === mark.parentElement.offsetHeight),
+      true,
+    );
     assert.equal(await previousPerson.isEnabled(), true); // A preceding catalog day is searchable.
     assert.equal(await nextPerson.isEnabled(), true);
     assert.equal(await page.locator('.review-video .archive-navigation-status').textContent(), '');
@@ -188,7 +253,10 @@ async function startFixture() {
     await page.getByRole('button', { name: 'ביטול הורדה' }).click();
     await page.getByText('הכנת ההורדה בוטלה.').waitFor();
     await page.getByRole('button', { name: 'הורדת קטע' }).click();
-    await page.locator('.archive-download-status').getByText(/לא ניתן לאמת/).waitFor();
+    await page
+      .locator('.archive-download-status')
+      .getByText(/לא ניתן לאמת/)
+      .waitFor();
     const originalVideo = await page.locator('.archive-screen video').elementHandle();
     await clickTransient(page, page.getByRole('button', { name: 'מסך מלא', exact: true }));
     const fullscreenRail = page.locator('.viewer-fullscreen .archive-day-rail');
@@ -206,13 +274,24 @@ async function startFixture() {
     await eventPanel.locator('.archive-event-content:popover-open').waitFor({ state: 'hidden' });
     assert.equal(await fullscreenRail.isVisible(), true);
     assert.equal(await nextPerson.isEnabled(), true);
-    assert.equal(await page.locator('.viewer-fullscreen .archive-overlay').evaluate(panel => {
-      const { left, right, bottom } = panel.getBoundingClientRect();
-      return left === 0 && right === innerWidth && bottom === innerHeight &&
-        panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1;
-    }), true);
+    assert.equal(
+      await page.locator('.viewer-fullscreen .archive-overlay').evaluate(panel => {
+        const { left, right, bottom } = panel.getBoundingClientRect();
+        return (
+          left === 0 &&
+          right === innerWidth &&
+          bottom === innerHeight &&
+          panel.scrollWidth <= panel.clientWidth + 1 &&
+          panel.scrollHeight <= panel.clientHeight + 1
+        );
+      }),
+      true,
+    );
     assert.equal(await page.locator('.archive-export').isVisible(), false);
-    assert.equal(await page.locator('.archive-screen video').evaluate((video, original) => video === original, originalVideo), true);
+    assert.equal(
+      await page.locator('.archive-screen video').evaluate((video, original) => video === original, originalVideo),
+      true,
+    );
     await clickTransient(page, page.getByRole('button', { name: 'צא ממסך מלא' }));
     await page.locator('.archive-export').waitFor();
     assert.deepEqual(queryTimes, [lookup]);
@@ -222,9 +301,12 @@ async function startFixture() {
     const iconUpdates = await playbackButton.evaluate(async button => {
       let changes = 0;
       const video = document.querySelector('.archive-screen video');
-      const observer = new MutationObserver(records => { changes += records.length; });
+      const observer = new MutationObserver(records => {
+        changes += records.length;
+      });
       observer.observe(button, { subtree: true, attributes: true, attributeFilter: ['href', 'aria-label'] });
-      for (const name of ['waiting', 'pause', 'timeupdate', 'canplay', 'timeupdate']) video.dispatchEvent(new Event(name));
+      for (const name of ['waiting', 'pause', 'timeupdate', 'canplay', 'timeupdate'])
+        video.dispatchEvent(new Event(name));
       await Promise.resolve();
       observer.disconnect();
       return changes;
@@ -236,7 +318,9 @@ async function startFixture() {
     assert.equal(await nextPerson.isDisabled(), true);
     await previousPerson.click();
     await page.locator('.day-rail-track input[aria-valuetext="10:12:22"]').waitFor();
-    await page.waitForFunction(() => document.querySelector('.archive-navigation-status').textContent !== 'בודק הקלטות בשעה שנבחרה…');
+    await page.waitForFunction(
+      () => document.querySelector('.archive-navigation-status').textContent !== 'בודק הקלטות בשעה שנבחרה…',
+    );
     assert.equal(eventRequests, 1);
     assert.deepEqual(queryTimes, [lookup, lookup + 12, lookup - 8]);
     await page.locator('#review-time').fill('10:12:30');
@@ -245,7 +329,10 @@ async function startFixture() {
     await page.locator('.review-camera-picker summary').click();
     await page.getByRole('checkbox', { name: 'מצלמה 1' }).uncheck();
     await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
-    await page.locator('.review-video .archive-navigation-status').getByText(/אין כיסוי מאומת/).waitFor();
+    await page
+      .locator('.review-video .archive-navigation-status')
+      .getByText(/אין כיסוי מאומת/)
+      .waitFor();
     await page.locator('.review-camera-picker summary').click();
     const selectionQueries = [lookup, lookup + 12, lookup - 8, lookup, lookup];
     assert.deepEqual(queryTimes, selectionQueries);
@@ -270,7 +357,13 @@ async function startFixture() {
     await assertViewport(screen);
     assert.equal(await rail.locator('.day-rail-track input').getAttribute('aria-valuetext'), '10:12:30');
     assert.equal(await screen.locator('video').evaluate((video, original) => video === original, archiveVideo), true);
-    assert.equal(await page.locator('.review-video').getByText(/רשימת הקלטות חלקית/).count(), 0);
+    assert.equal(
+      await page
+        .locator('.review-video')
+        .getByText(/רשימת הקלטות חלקית/)
+        .count(),
+      0,
+    );
     await clickTransient(page, page.getByRole('button', { name: 'צא ממסך מלא' }));
     await page.locator('.review-video:not(.viewer-fullscreen)').waitFor();
     assert.deepEqual(queryTimes, selectionQueries);
@@ -297,7 +390,10 @@ async function startFixture() {
     await page.locator('#review-time').fill('01:30:00');
     await page.locator('#review-occurrence').selectOption('1');
     await page.locator('#review-show').click();
-    await page.locator('.review-video .archive-navigation-status').getByText(/אין כיסוי מאומת/).waitFor();
+    await page
+      .locator('.review-video .archive-navigation-status')
+      .getByText(/אין כיסוי מאומת/)
+      .waitFor();
     assert.equal(queryTimes.at(-1), Date.parse('2026-10-25T01:30:00+02:00') / 1000);
     const beforeDrag = queryTimes.length;
     await track.hover();
@@ -312,7 +408,10 @@ async function startFixture() {
     assert.equal(await rail.locator('.day-rail-clock').textContent(), '01:30:00');
     await page.mouse.up();
     await page.waitForFunction(at => new URLSearchParams(location.search).get('at') === String(at), chosen);
-    await page.waitForFunction(() => document.querySelector('.review-video .archive-navigation-status').textContent !== 'בודק הקלטות בשעה שנבחרה…');
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.review-video .archive-navigation-status').textContent !== 'בודק הקלטות בשעה שנבחרה…',
+    );
     assert.equal(queryTimes.length, beforeDrag + 1);
     assert.equal(queryTimes.at(-1), chosen);
     assert.equal(await page.locator('.archive-time-preview').isVisible(), false);
@@ -333,7 +432,10 @@ async function startFixture() {
     await browser?.close();
     await stop();
   }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
 
 async function exercisePersonDays(browser) {
   const page = await browser.newPage();
@@ -341,29 +443,52 @@ async function exercisePersonDays(browser) {
   const days = ['2026-11-24', '2026-11-23', '2026-11-22', '2026-11-21'];
   const midnight = day => Date.parse(day + 'T00:00:00+02:00') / 1000;
   const clips = day => [{ start: midnight(day) + 3600, duration: 120 }];
-  const events = day => day === days[1] || day === days[2] ? [] : [20, 90].map(offset => ({
-    atMs: (clips(day)[0].start + offset) * 1000, kind: 'person',
-  }));
-  const localDay = seconds => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(seconds * 1000));
-  const eventReads = [], cacheReads = [], seeks = [];
+  const events = day =>
+    day === days[1] || day === days[2]
+      ? []
+      : [20, 90].map(offset => ({
+          atMs: (clips(day)[0].start + offset) * 1000,
+          kind: 'person',
+        }));
+  const localDay = seconds =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(seconds * 1000));
+  const eventReads = [],
+    cacheReads = [],
+    seeks = [];
   try {
-    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
-      cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true, eventMetadata: true } }] } }));
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true, eventMetadata: true } }],
+        },
+      }),
+    );
     await page.route('**/events?*', route => {
       const day = localDay(Number(new URL(route.request().url()).searchParams.get('begin')) / 1000);
       eventReads.push(day);
       return route.fulfill({ json: { scope: 'lens', partial: false, events: events(day) } });
     });
-    await page.route(url => url.pathname.endsWith('/archive'), route => {
-      const query = new URL(route.request().url()).searchParams;
-      const at = Number(query.get('at'));
-      const day = query.get('date') ?? (at ? localDay(at) : days[0]);
-      if (query.has('cacheOnly')) cacheReads.push(day);
-      if (at) seeks.push(at);
-      const entries = clips(day);
-      return route.fulfill({ json: { date: day, days, clips: entries, catalogStatus: 'complete',
-        match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null } });
-    });
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const query = new URL(route.request().url()).searchParams;
+        const at = Number(query.get('at'));
+        const day = query.get('date') ?? (at ? localDay(at) : days[0]);
+        if (query.has('cacheOnly')) cacheReads.push(day);
+        if (at) seeks.push(at);
+        const entries = clips(day);
+        return route.fulfill({
+          json: {
+            date: day,
+            days,
+            clips: entries,
+            catalogStatus: 'complete',
+            match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+          },
+        });
+      },
+    );
     await page.route(/\/archive\/\d+/, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
     await page.goto(origin + '/cameras/');
     await page.locator('#open-recordings').click();
@@ -389,7 +514,9 @@ async function exercisePersonDays(browser) {
     assert.equal(await day.inputValue(), days[0]);
     assert.ok(cacheReads.includes(days[2]) && cacheReads.includes(days[3]));
     assert.equal(eventReads.filter(value => value === days[3]).length, 1);
-  } finally { await page.close(); }
+  } finally {
+    await page.close();
+  }
 }
 
 // Drag into another day without releasing: its coverage and person markers have
@@ -399,29 +526,54 @@ async function exerciseNeighbourDays(browser) {
   const id = '1'.repeat(24);
   const days = ['2026-11-24', '2026-11-23', '2026-11-22', '2026-11-21'];
   const midnight = day => Date.parse(day + 'T00:00:00+02:00') / 1000;
-  const localDay = seconds => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(seconds * 1000));
+  const localDay = seconds =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(seconds * 1000));
   const seeks = [];
-  let reading = 0, mostReading = 0;
+  let reading = 0,
+    mostReading = 0;
   try {
-    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
-      cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true, eventMetadata: true } }] } }));
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true, eventMetadata: true } }],
+        },
+      }),
+    );
     await page.route('**/events?*', async route => {
       const day = localDay(Number(new URL(route.request().url()).searchParams.get('begin')) / 1000);
       mostReading = Math.max(mostReading, ++reading);
       await delay(60);
       reading--;
-      await route.fulfill({ json: { scope: 'lens', partial: false,
-        events: [{ atMs: (midnight(day) + 43200) * 1000, kind: 'person' }] } }).catch(() => {});
+      await route
+        .fulfill({
+          json: { scope: 'lens', partial: false, events: [{ atMs: (midnight(day) + 43200) * 1000, kind: 'person' }] },
+        })
+        .catch(() => {});
     });
-    await page.route(url => url.pathname.endsWith('/archive'), route => {
-      const query = new URL(route.request().url()).searchParams;
-      const at = Number(query.get('at'));
-      const day = query.get('date') ?? (at ? localDay(at) : days[0]);
-      if (at) seeks.push(at);
-      const entries = Array.from({ length: 60 }, (_, index) => ({ start: midnight(day) + 36000 + index * 600, duration: 600, event: index % 2 === 0 }));
-      return route.fulfill({ json: { date: day, days, clips: entries, catalogStatus: 'complete',
-        match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null } });
-    });
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const query = new URL(route.request().url()).searchParams;
+        const at = Number(query.get('at'));
+        const day = query.get('date') ?? (at ? localDay(at) : days[0]);
+        if (at) seeks.push(at);
+        const entries = Array.from({ length: 60 }, (_, index) => ({
+          start: midnight(day) + 36000 + index * 600,
+          duration: 600,
+          event: index % 2 === 0,
+        }));
+        return route.fulfill({
+          json: {
+            date: day,
+            days,
+            clips: entries,
+            catalogStatus: 'complete',
+            match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+          },
+        });
+      },
+    );
     await page.route(/\/archive\/\d+/, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
     await page.goto(origin + '/cameras/');
     await page.locator('#open-recordings').click();
@@ -437,15 +589,27 @@ async function exerciseNeighbourDays(browser) {
     await page.mouse.move(box.x + 10, y);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width - 10, y, { steps: 6 });
-    await page.waitForFunction(() => document.querySelector('.day-rail-person') && document.querySelector('.day-rail-event') &&
-      !document.querySelector('.day-rail-unloaded'), undefined, { timeout: 8000 });
-    assert.equal(await page.locator('.day-rail-dates').inputValue(), days[0], 'the selected day changes only on release');
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.day-rail-person') &&
+        document.querySelector('.day-rail-event') &&
+        !document.querySelector('.day-rail-unloaded'),
+      undefined,
+      { timeout: 8000 },
+    );
+    assert.equal(
+      await page.locator('.day-rail-dates').inputValue(),
+      days[0],
+      'the selected day changes only on release',
+    );
     assert.equal(seeks.length, before, 'drawing the other day must not open a recording');
     await page.mouse.up();
     await page.waitForFunction(value => document.querySelector('.day-rail-dates').value === value, days[1]);
     assert.equal(seeks.length, before + 1);
     assert.equal(mostReading, 1, 'markers are read one day at a time');
-  } finally { await page.close(); }
+  } finally {
+    await page.close();
+  }
 }
 
 const archiveLease = url => url.pathname.endsWith('/stream') && url.searchParams.get('mode') === 'archive';
@@ -456,13 +620,27 @@ async function exercisePointerDuringLoad(browser) {
   const page = await browser.newPage({ viewport: { width: 1240, height: 820 } });
   const ids = ['1', '2'].map(value => value.repeat(24));
   const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
-  const opened = Promise.withResolvers(), connected = Promise.withResolvers();
+  const opened = Promise.withResolvers(),
+    connected = Promise.withResolvers();
   const cancelled = [];
   let sessions = 0;
   try {
-    await page.addInitScript(() => localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ policy: 'keep', groupRooms: false })));
-    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true, cameras: ids.map((id, index) => ({
-      id, layoutId: id, name: 'מצלמה ' + (index + 1), features: { recordings: true, direct: true, group: id } })) } }));
+    await page.addInitScript(() =>
+      localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ policy: 'keep', groupRooms: false })),
+    );
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: ids.map((id, index) => ({
+            id,
+            layoutId: id,
+            name: 'מצלמה ' + (index + 1),
+            features: { recordings: true, direct: true, group: id },
+          })),
+        },
+      }),
+    );
     await page.routeWebSocket(archiveLease, async socket => {
       sessions++;
       socket.onClose(() => cancelled.push('closed'));
@@ -470,11 +648,23 @@ async function exercisePointerDuringLoad(browser) {
       await connected.promise;
       socket.send('{"type":"ready"}');
     });
-    await page.route(url => url.pathname.endsWith('/archive'), route => {
-      const cached = new URL(route.request().url()).searchParams.has('cacheOnly');
-      return route.fulfill({ json: cached ? { date: null, days: [], clips: [], catalogStatus: 'miss' }
-        : { date: '2026-11-24', days: ['2026-11-24'], clips: [{ start, duration: 60 }], catalogStatus: 'complete', match: null } });
-    });
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const cached = new URL(route.request().url()).searchParams.has('cacheOnly');
+        return route.fulfill({
+          json: cached
+            ? { date: null, days: [], clips: [], catalogStatus: 'miss' }
+            : {
+                date: '2026-11-24',
+                days: ['2026-11-24'],
+                clips: [{ start, duration: 60 }],
+                catalogStatus: 'complete',
+                match: null,
+              },
+        });
+      },
+    );
     await page.goto(origin + '/cameras/');
     const [tile, peer] = ids.map(id => page.locator('.camera-card[data-id="' + id + '"]'));
     await tile.locator('.archive-timeline-trigger').click();
@@ -491,7 +681,9 @@ async function exercisePointerDuringLoad(browser) {
     await tile.locator('.day-rail-track').waitFor();
     assert.equal(await tile.locator('.camera-archive-alert').isVisible(), false);
     assert.equal(sessions, 1);
-  } finally { await page.close(); }
+  } finally {
+    await page.close();
+  }
 }
 
 // A camera sends from the keyframe before the chosen second and only at its
@@ -513,32 +705,57 @@ async function exerciseNearestFrame(browser) {
         new DataView(packet.buffer).setUint32(1, media.length);
         packet.set(media, 5);
         // The camera is still recording into this answer: it never ends here.
-        const body = new ReadableStream({ start(stream) {
-          stream.enqueue(packet);
-          options.signal.addEventListener('abort', () => stream.error(options.signal.reason), { once: true });
-        } });
-        return Promise.resolve(new Response(body, { headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }));
+        const body = new ReadableStream({
+          start(stream) {
+            stream.enqueue(packet);
+            options.signal.addEventListener('abort', () => stream.error(options.signal.reason), { once: true });
+          },
+        });
+        return Promise.resolve(
+          new Response(body, { headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }),
+        );
       };
     }, file);
-    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
-      cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true } }] } }));
-    await page.route(url => url.pathname.endsWith('/archive'), route => {
-      const clips = [{ start, duration: 60 }];
-      return route.fulfill({ json: { date: '2026-11-24', days: ['2026-11-24'], clips, catalogStatus: 'complete', match: clips[0] } });
-    });
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: { inventoryAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true } }] },
+      }),
+    );
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const clips = [{ start, duration: 60 }];
+        return route.fulfill({
+          json: { date: '2026-11-24', days: ['2026-11-24'], clips, catalogStatus: 'complete', match: clips[0] },
+        });
+      },
+    );
     await page.goto(origin + '/cameras/recordings/?camera=' + id + '&at=' + (start + 4));
     const video = page.locator('.archive-screen video');
-    await page.waitForFunction(() => {
-      const player = document.querySelector('.archive-screen video');
-      return player && !player.hidden && player.currentTime > 0.1;
-    }, undefined, { timeout: 5000 });
-    assert.ok(await video.evaluate(player => player.currentTime) < 2, 'playback starts at the frames the camera sent');
+    await page.waitForFunction(
+      () => {
+        const player = document.querySelector('.archive-screen video');
+        return player && !player.hidden && player.currentTime > 0.1;
+      },
+      undefined,
+      { timeout: 5000 },
+    );
+    assert.ok(
+      (await video.evaluate(player => player.currentTime)) < 2,
+      'playback starts at the frames the camera sent',
+    );
     // Close to the end of what arrived, it slows slightly instead of running dry.
-    await page.waitForFunction(() => {
-      const { playbackRate } = document.querySelector('.archive-screen video');
-      return playbackRate < 1 && playbackRate >= 0.9;
-    }, undefined, { timeout: 5000 });
-  } finally { await page.close(); }
+    await page.waitForFunction(
+      () => {
+        const { playbackRate } = document.querySelector('.archive-screen video');
+        return playbackRate < 1 && playbackRate >= 0.9;
+      },
+      undefined,
+      { timeout: 5000 },
+    );
+  } finally {
+    await page.close();
+  }
 }
 
 async function exerciseMultipleCameras(browser) {
@@ -558,23 +775,48 @@ async function exerciseMultipleCameras(browser) {
     return Buffer.concat([header, body]);
   };
   try {
-    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
-      cameras: ids.map((id, index) => ({ id, name: `מצלמה ${index + 1}`, features: {
-        recordings: true, direct: index === 0, archiveRecording: index === 0, group: index === 3 ? ids[0] : id,
-      } })),
-    } }));
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: ids.map((id, index) => ({
+            id,
+            name: `מצלמה ${index + 1}`,
+            features: {
+              recordings: true,
+              direct: index === 0,
+              archiveRecording: index === 0,
+              group: index === 3 ? ids[0] : id,
+            },
+          })),
+        },
+      }),
+    );
     await page.routeWebSocket(archiveLease, socket => socket.send('{"type":"ready"}'));
-    await page.route(url => url.pathname.endsWith('/archive'), route => {
-      const url = new URL(route.request().url());
-      const id = url.pathname.split('/').at(-2);
-      const at = Number(url.searchParams.get('at'));
-      if (at) requests.push([id, at]);
-      const date = url.searchParams.get('date') ?? (at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000)) : '2026-11-24');
-      const entries = id === ids[2] || date !== '2026-11-24' ? [] : clips;
-      return route.fulfill({ json: { date, days: ['2026-11-24'], clips: entries,
-        catalogStatus: 'complete', match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
-      } });
-    });
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const url = new URL(route.request().url());
+        const id = url.pathname.split('/').at(-2);
+        const at = Number(url.searchParams.get('at'));
+        if (at) requests.push([id, at]);
+        const date =
+          url.searchParams.get('date') ??
+          (at
+            ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000))
+            : '2026-11-24');
+        const entries = id === ids[2] || date !== '2026-11-24' ? [] : clips;
+        return route.fulfill({
+          json: {
+            date,
+            days: ['2026-11-24'],
+            clips: entries,
+            catalogStatus: 'complete',
+            match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+          },
+        });
+      },
+    );
     await page.route(/\/archive\/\d+/, async route => {
       const request = route.request();
       const primary = request.url().includes(ids[0]);
@@ -584,9 +826,15 @@ async function exerciseMultipleCameras(browser) {
       }
       if (route.request().url().includes(ids[1])) await peerMedia.promise;
       const report = { start, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
-      return route.fulfill({ body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
-        headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"',
-          ...(primary && { 'X-Camera-Recording-Source': generation }) } }).catch(() => {});
+      return route
+        .fulfill({
+          body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
+          headers: {
+            'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"',
+            ...(primary && { 'X-Camera-Recording-Source': generation }),
+          },
+        })
+        .catch(() => {});
     });
     let archiveRequest;
     await page.route('**/api/live-recordings/**', route => {
@@ -596,15 +844,24 @@ async function exerciseMultipleCameras(browser) {
       const request = route.request().postDataJSON();
       if (action === 'start') archiveRequest = request;
       if (action === 'ticket') return route.fulfill({ json: { ticket: generation } });
-      return route.fulfill({ json: { id: request.id, audio: true,
-        ...(action === 'stop' ? { state: 'ready', filename: 'archive.mp4' } : { state: 'recording' }) } });
+      return route.fulfill({
+        json: {
+          id: request.id,
+          audio: true,
+          ...(action === 'stop' ? { state: 'ready', filename: 'archive.mp4' } : { state: 'recording' }),
+        },
+      });
     });
     await page.goto(origin + '/cameras/recordings/');
     await page.locator('.review-camera-picker summary').click();
     await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
     await page.getByRole('checkbox', { name: 'מצלמה 3' }).check();
     assert.equal(await page.getByRole('checkbox', { name: 'מצלמה 4' }).isDisabled(), true);
-    assert.deepEqual(await page.locator('.review-tile-heading h2').allTextContents(), ['מצלמה 1', 'מצלמה 2', 'מצלמה 3']);
+    assert.deepEqual(await page.locator('.review-tile-heading h2').allTextContents(), [
+      'מצלמה 1',
+      'מצלמה 2',
+      'מצלמה 3',
+    ]);
     assert.equal(requests.length, 0);
     await page.locator('#review-date').fill('2026-11-24');
     await page.locator('#review-time').fill('10:12:30');
@@ -617,7 +874,10 @@ async function exerciseMultipleCameras(browser) {
     await firstVideo.waitFor();
     await missing.getByText('אין הקלטה במצלמה הזו ברגע שנבחר.').waitFor();
     assert.equal(await firstVideo.evaluate(video => video.paused), true, 'the ready player waits for the other camera');
-    assert.deepEqual(requests.slice().sort(), ids.slice(0, 3).map(id => [id, start]));
+    assert.deepEqual(
+      requests.slice().sort(),
+      ids.slice(0, 3).map(id => [id, start]),
+    );
     for (const tile of [first, second, missing]) {
       const rail = tile.locator('.archive-day-rail');
       await rail.waitFor();
@@ -635,7 +895,13 @@ async function exerciseMultipleCameras(browser) {
     await secondVideo.waitFor();
     await page.waitForFunction(() => {
       const [a, b] = [...document.querySelectorAll('.review-video video')];
-      return !a.paused && !b.paused && a.currentTime > .15 && b.currentTime > .15 && Math.abs(a.currentTime - b.currentTime) < .3;
+      return (
+        !a.paused &&
+        !b.paused &&
+        a.currentTime > 0.15 &&
+        b.currentTime > 0.15 &&
+        Math.abs(a.currentTime - b.currentTime) < 0.3
+      );
     });
     await page.getByRole('button', { name: 'השהה הכול' }).click();
     assert.equal(await firstVideo.evaluate(video => video.paused), true);
@@ -644,8 +910,14 @@ async function exerciseMultipleCameras(browser) {
     assert.equal(await secondVideo.evaluate(video => video.muted), false);
     await first.locator('.archive-screen').hover({ position: { x: 60, y: 40 } });
     const archiveCapture = first.locator('.recording-capture');
-    await page.waitForFunction(control => getComputedStyle(control).opacity === '1', await archiveCapture.elementHandle());
-    await page.waitForFunction(control => getComputedStyle(control).opacity === '0' && getComputedStyle(control).pointerEvents === 'none', await archiveCapture.elementHandle());
+    await page.waitForFunction(
+      control => getComputedStyle(control).opacity === '1',
+      await archiveCapture.elementHandle(),
+    );
+    await page.waitForFunction(
+      control => getComputedStyle(control).opacity === '0' && getComputedStyle(control).pointerEvents === 'none',
+      await archiveCapture.elementHandle(),
+    );
     await clickTransient(page, first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }));
     const downloaded = page.waitForEvent('download');
     await clickTransient(page, first.getByRole('button', { name: 'עצור הקלטה' }));
@@ -689,17 +961,32 @@ async function exerciseReviewRefresh(browser) {
   const ids = ['1', '2'].map(id => id.repeat(24));
   const requests = [];
   try {
-    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
-      cameras: ids.map((id, index) => ({ id, name: `מצלמה ${index + 1}`, features: { recordings: true } })),
-    } }));
-    await page.route(url => url.pathname.endsWith('/archive'), route => {
-      const url = new URL(route.request().url());
-      const params = url.searchParams;
-      requests.push({ id: url.pathname.split('/').at(-2), refresh: params.get('refresh'), date: params.get('date'), at: params.get('at') });
-      return params.get('refresh') === '1'
-        ? route.fulfill({ json: { date: '2026-11-24', days: ['2026-11-24'], clips: [], catalogStatus: 'complete', match: null } })
-        : route.fulfill({ status: 503, json: { error: 'archiveCatalogInvalid' } });
-    });
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: ids.map((id, index) => ({ id, name: `מצלמה ${index + 1}`, features: { recordings: true } })),
+        },
+      }),
+    );
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const url = new URL(route.request().url());
+        const params = url.searchParams;
+        requests.push({
+          id: url.pathname.split('/').at(-2),
+          refresh: params.get('refresh'),
+          date: params.get('date'),
+          at: params.get('at'),
+        });
+        return params.get('refresh') === '1'
+          ? route.fulfill({
+              json: { date: '2026-11-24', days: ['2026-11-24'], clips: [], catalogStatus: 'complete', match: null },
+            })
+          : route.fulfill({ status: 503, json: { error: 'archiveCatalogInvalid' } });
+      },
+    );
     const initial = page.waitForResponse(response => response.url().includes('/archive') && response.status() === 503);
     await page.goto(origin + '/cameras/recordings/');
     await initial;
@@ -720,9 +1007,18 @@ async function exerciseReviewRefresh(browser) {
     const before = requests.length;
     await refresh.click();
     await refresh.waitFor();
-    assert.deepEqual(requests.slice(before).filter(r => r.refresh === '1').map(r => [r.id, r.at]).sort(), ids.map(id => [id, at]));
+    assert.deepEqual(
+      requests
+        .slice(before)
+        .filter(r => r.refresh === '1')
+        .map(r => [r.id, r.at])
+        .sort(),
+      ids.map(id => [id, at]),
+    );
     assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
-  } finally { await context.close(); }
+  } finally {
+    await context.close();
+  }
 }
 
 async function exerciseAutomaticCatalogue(browser) {
@@ -737,18 +1033,41 @@ async function exerciseAutomaticCatalogue(browser) {
     const refreshed = new Set();
     let deferIdle = true;
     await installMockLiveTransport(page);
-    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true, go2rtcAvailable: true,
-      cameras: [live, idle].map(id => ({ id, name: id === live ? 'שידור חי' : 'מצלמה פנויה',
-        features: { direct: true, recordings: true, group: id, addressStatus: 'ready', catalogLiveTrial: id === live, catalogWarmup: true } })),
-    } }));
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          go2rtcAvailable: true,
+          cameras: [live, idle].map(id => ({
+            id,
+            name: id === live ? 'שידור חי' : 'מצלמה פנויה',
+            features: {
+              direct: true,
+              recordings: true,
+              group: id,
+              addressStatus: 'ready',
+              catalogLiveTrial: id === live,
+              catalogWarmup: true,
+            },
+          })),
+        },
+      }),
+    );
     await page.route(/\/api\/devices\/([a-f0-9]{24})\/(archive|catalog-live|catalog-warmup)(?:\?|$)/, route => {
       const url = new URL(route.request().url());
       const [id, action] = url.pathname.split('/').slice(-2);
       if (action === 'archive') {
         assert.equal(url.searchParams.get('cacheOnly'), '1');
         const hit = refreshed.has(id);
-        return route.fulfill({ json: { date: hit ? date : null, days: hit ? [date] : [], eventDays: [],
-          clips: hit ? [{ start, duration: 60 }] : [], catalogStatus: hit ? 'complete' : 'miss' } });
+        return route.fulfill({
+          json: {
+            date: hit ? date : null,
+            days: hit ? [date] : [],
+            eventDays: [],
+            clips: hit ? [{ start, duration: 60 }] : [],
+            catalogStatus: hit ? 'complete' : 'miss',
+          },
+        });
       }
       checks.push({ id, action });
       if (id === idle && deferIdle) {
@@ -760,7 +1079,8 @@ async function exerciseAutomaticCatalogue(browser) {
     });
     await page.goto(origin + '/cameras/');
     const card = id => page.locator('.camera-card[data-id="' + id + '"]');
-    const liveCard = card(live), idleCard = card(idle);
+    const liveCard = card(live),
+      idleCard = card(idle);
     await idleCard.locator('.archive-timeline-trigger').waitFor();
     assert.deepEqual(checks, [], 'idle inventory and page load should not connect to the card');
     await liveCard.locator('[data-action=play]').click();
@@ -777,9 +1097,14 @@ async function exerciseAutomaticCatalogue(browser) {
     assert.equal((await warm).ok(), true);
     await idleCard.locator('select.day-rail-dates').waitFor();
     assert.equal(await idleCard.locator('select.day-rail-dates').inputValue(), '2026-11-26');
-    assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }, { id: idle, action: 'catalog-warmup' },
-      { id: idle, action: 'catalog-warmup' }]);
-  } finally { await context.close(); }
+    assert.deepEqual(checks, [
+      { id: live, action: 'catalog-live' },
+      { id: idle, action: 'catalog-warmup' },
+      { id: idle, action: 'catalog-warmup' },
+    ]);
+  } finally {
+    await context.close();
+  }
 }
 
 async function exerciseRecordingControl(browser, mount = '') {
@@ -792,23 +1117,49 @@ async function exerciseRecordingControl(browser, mount = '') {
     let role = 'control';
     if (mount) {
       const { mountedHtml } = await import('../../../platform/gateway-proxy.mjs');
-      await page.route(url => url.pathname.startsWith(mount + '/'), async route => {
-        const url = new URL(route.request().url());
-        url.pathname = url.pathname.slice(mount.length);
-        const response = await route.fetch({ url: url.href });
-        if (/^text\/html\b/.test(response.headers()['content-type'] || '')) {
-          const body = mountedHtml(await response.text(), 'camera', '').replace('</head>',
-            '<meta name="homehub-gateway-role" content="' + role + '"></head>');
-          return route.fulfill({ response, body });
-        }
-        return route.fulfill({ response });
-      });
+      await page.route(
+        url => url.pathname.startsWith(mount + '/'),
+        async route => {
+          const url = new URL(route.request().url());
+          url.pathname = url.pathname.slice(mount.length);
+          const response = await route.fetch({ url: url.href });
+          if (/^text\/html\b/.test(response.headers()['content-type'] || '')) {
+            const body = mountedHtml(await response.text(), 'camera', '').replace(
+              '</head>',
+              '<meta name="homehub-gateway-role" content="' + role + '"></head>',
+            );
+            return route.fulfill({ response, body });
+          }
+          return route.fulfill({ response });
+        },
+      );
     }
     await installMockLiveTransport(page, mount, { generation, audio: true });
-    await page.route('**/api/cameras', route => route.fulfill({ json: {
-      inventoryAvailable: true, go2rtcAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה',
-        features: { direct: true, liveRecording: true, liveQuality: true, originalHighProfile: true, talk: true, power: true, move: true, group: id }, go2rtcAvailable: true }],
-    } }));
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          go2rtcAvailable: true,
+          cameras: [
+            {
+              id,
+              name: 'מצלמת בדיקה',
+              features: {
+                direct: true,
+                liveRecording: true,
+                liveQuality: true,
+                originalHighProfile: true,
+                talk: true,
+                power: true,
+                move: true,
+                group: id,
+              },
+              go2rtcAvailable: true,
+            },
+          ],
+        },
+      }),
+    );
     const qualityCommands = [];
     await page.route('**/api/devices/' + id + '/quality', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/quality');
@@ -819,14 +1170,19 @@ async function exerciseRecordingControl(browser, mount = '') {
       qualityCommands.push(body.quality);
       return route.fulfill({ json: { sent: true } });
     });
-    let request, saved = false, tickets = 0;
+    let request,
+      saved = false,
+      tickets = 0;
     await page.route('**/api/live-recordings/**', route => {
       const path = new URL(route.request().url()).pathname;
       assert.ok(path.startsWith(mount + '/api/live-recordings/'));
       const action = path.split('/').at(-1);
       if (route.request().method() === 'GET' && action === generation) {
-        return route.fulfill({ contentType: 'video/mp4', body: 'fixture',
-          headers: { 'Content-Disposition': 'attachment; filename="fixture.mp4"' } });
+        return route.fulfill({
+          contentType: 'video/mp4',
+          body: 'fixture',
+          headers: { 'Content-Disposition': 'attachment; filename="fixture.mp4"' },
+        });
       }
       const data = route.request().postDataJSON();
       assert.equal(data.generation, generation);
@@ -834,9 +1190,19 @@ async function exerciseRecordingControl(browser, mount = '') {
       if (action === 'start') request = data;
       if (action === 'stop') saved = true;
       assert.deepEqual(data, request);
-      if (action === 'ticket') { tickets++; return route.fulfill({ json: { ticket: generation } }); }
-      return route.fulfill({ json: { id: data.id, audio: true, durationMs: 1000,
-        state: saved ? 'ready' : 'recording', ...(saved && { filename: 'fixture.mp4' }) } });
+      if (action === 'ticket') {
+        tickets++;
+        return route.fulfill({ json: { ticket: generation } });
+      }
+      return route.fulfill({
+        json: {
+          id: data.id,
+          audio: true,
+          durationMs: 1000,
+          state: saved ? 'ready' : 'recording',
+          ...(saved && { filename: 'fixture.mp4' }),
+        },
+      });
     });
     let powered = true;
     const powerCommands = [];
@@ -857,9 +1223,19 @@ async function exerciseRecordingControl(browser, mount = '') {
         }
         settingCommands.push(change);
       }
-      return route.fulfill({ json: { values: { humanTracking: tracking, motionTracking: false, indicatorLight: true, nightShot },
-        writable: ['humanTracking', 'indicatorLight', 'nightShot'],
-        options: { nightShot: [{ value: 0, label: 'off' }, { value: 1, label: 'on' }, { value: 2, label: 'automatic' }] } } });
+      return route.fulfill({
+        json: {
+          values: { humanTracking: tracking, motionTracking: false, indicatorLight: true, nightShot },
+          writable: ['humanTracking', 'indicatorLight', 'nightShot'],
+          options: {
+            nightShot: [
+              { value: 0, label: 'off' },
+              { value: 1, label: 'on' },
+              { value: 2, label: 'automatic' },
+            ],
+          },
+        },
+      });
     });
     await page.route('**/api/devices/' + id + '/power', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/power');
@@ -878,7 +1254,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     const full = tile.locator('[data-action=fullscreen]');
     const panel = tile.locator('.tile-actions');
     const openActions = async () => {
-      if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+      if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
       await panel.waitFor();
     };
     const record = tile.getByRole('button', { name: 'הקלט שידור חי' });
@@ -890,11 +1266,18 @@ async function exerciseRecordingControl(browser, mount = '') {
     await openActions();
     await record.waitFor();
     assert.equal(await record.isDisabled(), true);
-    const actions = await panel.locator('button:visible').evaluateAll(buttons => buttons.map(button => [button.dataset.action, button.getBoundingClientRect().left]));
-    assert.deepEqual(actions.map(([name]) => name), ['settings', 'size', 'record']);
+    const actions = await panel
+      .locator('button:visible')
+      .evaluateAll(buttons => buttons.map(button => [button.dataset.action, button.getBoundingClientRect().left]));
+    assert.deepEqual(
+      actions.map(([name]) => name),
+      ['settings', 'size', 'record'],
+    );
     assert.ok(actions[0][1] < actions[1][1] && actions[1][1] < actions[2][1]);
     await tile.locator('[data-action=play]').click();
-    await page.waitForFunction(() => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false');
+    await page.waitForFunction(
+      () => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false',
+    );
     assert.equal(await tile.locator('[data-action=talk]').isVisible(), true);
     assert.equal(await tile.locator('video').evaluate(video => video.muted), false);
     const screen = tile.locator('.tile-screen');
@@ -911,7 +1294,9 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.equal(await tile.locator('.tile-resolution').isVisible(), false);
     const streamCount = await page.evaluate(() => window.fixtureSessions.length);
     const originalVideo = await tile.locator('video').elementHandle();
-    const initialProfile = await page.evaluate(() => new URL(window.fixtureSessions.at(-1).path, location.href).searchParams.get('quality'));
+    const initialProfile = await page.evaluate(() =>
+      new URL(window.fixtureSessions.at(-1).path, location.href).searchParams.get('quality'),
+    );
     await clickTransient(page, quality);
     await menu.waitFor();
     assert.equal(await menu.locator('.tile-quality-resolution').textContent(), '160×90');
@@ -921,9 +1306,19 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.equal(await menu.isVisible(), true);
     await menu.locator('[value="low"]').click();
     assert.equal(await quality.textContent(), 'Low');
-    assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('camera-hub.live-quality.v1')).overrides.find(entry => entry[0] === id)?.[1], id), 'low');
+    assert.equal(
+      await page.evaluate(
+        id =>
+          JSON.parse(localStorage.getItem('camera-hub.live-quality.v1')).overrides.find(entry => entry[0] === id)?.[1],
+        id,
+      ),
+      'low',
+    );
     assert.equal(await page.evaluate(() => window.fixtureSessions.length), streamCount);
-    if (initialProfile === 'high') await page.waitForFunction(() => document.querySelector('.tile-quality-connection').textContent.includes('חסכונית'));
+    if (initialProfile === 'high')
+      await page.waitForFunction(() =>
+        document.querySelector('.tile-quality-connection').textContent.includes('חסכונית'),
+      );
     await menu.waitFor({ state: 'hidden' });
     const settings = page.locator('.view-settings');
     await settings.locator('summary').first().click();
@@ -934,9 +1329,15 @@ async function exerciseRecordingControl(browser, mount = '') {
     await globalQuality.locator('[value="high"]').click();
     assert.equal(await quality.textContent(), 'High');
     assert.equal(await globalQuality.locator('[value="high"]').getAttribute('aria-pressed'), 'true');
-    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.live-quality.v1'))), { default: 'high', overrides: [] });
-    await page.waitForFunction(() => document.querySelector('.tile-quality-connection').textContent.includes('איכות מקורית') &&
-      document.querySelector('.tile-quality-connection').textContent.includes('התבקשה'));
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.live-quality.v1'))), {
+      default: 'high',
+      overrides: [],
+    });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.tile-quality-connection').textContent.includes('איכות מקורית') &&
+        document.querySelector('.tile-quality-connection').textContent.includes('התבקשה'),
+    );
     assert.equal(qualityCommands.at(-1), 'high');
     assert.equal(await tile.locator('video').evaluate((video, original) => video === original, originalVideo), true);
     assert.equal(await page.evaluate(() => window.fixtureSessions.length), streamCount);
@@ -949,7 +1350,11 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.equal(await more.getAttribute('aria-expanded'), 'false');
     assert.equal(await more.evaluate(button => button === document.activeElement), true);
     assert.equal(await stop.isVisible(), false);
-    assert.equal(await tile.locator('.live-recording').isVisible(), true, 'recording status survives the hidden stop control');
+    assert.equal(
+      await tile.locator('.live-recording').isVisible(),
+      true,
+      'recording status survives the hidden stop control',
+    );
     const downloaded = page.waitForEvent('download');
     await openActions();
     await stop.click();
@@ -967,13 +1372,17 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.ok(switchSize && switchSize.width >= 40 && switchSize.width <= 46 && switchSize.height <= 28);
     assert.equal(await power.getAttribute('role'), 'switch');
     await trackingSwitch.click();
-    await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields input:enabled')?.checked === true);
+    await page.waitForFunction(
+      () => document.querySelector('#camera-device-settings-fields input:enabled')?.checked === true,
+    );
     assert.equal(settingCommands.length, 1);
     assert.equal(await deviceSettings.getByRole('switch', { name: /Home Surveillance/ }).count(), 0);
     assert.equal(await deviceSettings.getByRole('switch', { name: 'מעקב אחר תנועה' }).isDisabled(), true);
     assert.equal(await deviceSettings.getByRole('switch', { name: 'נורית חיווי' }).isChecked(), true);
     await deviceSettings.getByRole('combobox', { name: 'ראיית לילה' }).selectOption('1');
-    await page.waitForFunction(() => document.querySelector('#camera-device-settings-fields select:enabled')?.value === '1');
+    await page.waitForFunction(
+      () => document.querySelector('#camera-device-settings-fields select:enabled')?.value === '1',
+    );
     assert.equal(settingCommands.length, 2);
     await power.click();
     await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
@@ -994,13 +1403,20 @@ async function exerciseRecordingControl(browser, mount = '') {
       role = 'view';
       await page.reload();
       await tile.waitFor();
-      await page.waitForFunction(() => document.querySelector('[data-action=settings]').hidden &&
-        document.querySelector('[data-action=talk]').hidden && document.querySelector('[data-action=record]').hidden &&
-        document.querySelector('.tile-quality-choice').hidden && document.querySelector('.quality-setting').hidden);
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-action=settings]').hidden &&
+          document.querySelector('[data-action=talk]').hidden &&
+          document.querySelector('[data-action=record]').hidden &&
+          document.querySelector('.tile-quality-choice').hidden &&
+          document.querySelector('.quality-setting').hidden,
+      );
       assert.equal(await page.locator('.quality-setting').evaluate(node => node.hidden), true);
       assert.equal(await tile.locator('.ptz-controls').count(), 0);
     }
-  } finally { await context.close(); }
+  } finally {
+    await context.close();
+  }
 }
 
 async function exerciseContinuous(browser) {
@@ -1012,10 +1428,18 @@ async function exerciseContinuous(browser) {
     if (!directory) return;
     await mkdir(directory, { recursive: true });
     for (const theme of ['dark', 'light']) {
-      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-      await page.screenshot({ path: join(directory, name + '-' + theme + '.png'), animations: 'disabled', fullPage: name === 'recordings' });
+      await page.evaluate(value => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await page.screenshot({
+        path: join(directory, name + '-' + theme + '.png'),
+        animations: 'disabled',
+        fullPage: name === 'recordings',
+      });
     }
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
   }
   page.setDefaultTimeout(12000);
   const errors = [];
@@ -1038,8 +1462,11 @@ async function exerciseContinuous(browser) {
   let cacheLookups = 0;
   let physicalLookups = 0;
   const lookupInstants = [];
-  let cacheMissing = true, failRefresh = true, cacheStatus = 'complete';
-  let failMedia = false, shortTail = false;
+  let cacheMissing = true,
+    failRefresh = true,
+    cacheStatus = 'complete';
+  let failMedia = false,
+    shortTail = false;
   const dialogs = [];
   page.on('dialog', async dialog => {
     dialogs.push(dialog.type());
@@ -1047,17 +1474,31 @@ async function exerciseContinuous(browser) {
   });
   const cacheStarted = Promise.withResolvers();
   let releaseCatalog;
-  let allowed = false, exportGate, exportStarted;
+  let allowed = false,
+    exportGate,
+    exportStarted;
   let downloads = 0;
-  page.on('download', () => { downloads++; });
+  page.on('download', () => {
+    downloads++;
+  });
   let exports = 0;
-  const turned = new Promise(resolve => { releaseCatalog = resolve; });
+  const turned = new Promise(resolve => {
+    releaseCatalog = resolve;
+  });
   const items = [cameraId, peerId].map((id, index) => ({
-    id, layoutId: id, name: 'מצלמת בדיקה ' + index,
+    id,
+    layoutId: id,
+    name: 'מצלמת בדיקה ' + index,
     room: index ? 'חצר' : 'כניסה',
-    features: { recordings: index === 0, direct: index === 0, eventMetadata: index === 0, archiveRecording: index === 0,
-      group: index ? '2'.repeat(24) : group },
-    go2rtcAvailable: true, go2rtcConfigured: true,
+    features: {
+      recordings: index === 0,
+      direct: index === 0,
+      eventMetadata: index === 0,
+      archiveRecording: index === 0,
+      group: index ? '2'.repeat(24) : group,
+    },
+    go2rtcAvailable: true,
+    go2rtcConfigured: true,
   }));
   await page.addInitScript(() => {
     if (window !== top) return;
@@ -1076,63 +1517,107 @@ async function exerciseContinuous(browser) {
         this.dispatchEvent(new Event('close'));
       }
     }
-    window.WebSocket = new Proxy(window.WebSocket, { construct(Socket, args) {
-      return new URL(args[0]).searchParams.get('mode') === 'archive' ? new Lease() : new Socket(...args);
-    } });
-    if (window === top) localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep', groupRooms: false }));
+    window.WebSocket = new Proxy(window.WebSocket, {
+      construct(Socket, args) {
+        return new URL(args[0]).searchParams.get('mode') === 'archive' ? new Lease() : new Socket(...args);
+      },
+    });
+    if (window === top)
+      localStorage.setItem(
+        'camera-hub.layout.v1',
+        JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep', groupRooms: false }),
+      );
   });
-  await page.route('**/api/cameras', route => route.fulfill({ json: {
-    cameras: items, engineAvailable: true, inventoryAvailable: true, go2rtcAvailable: true,
-  } }));
-  await page.route('**/api/cameras/presentation', route => route.fulfill({ json: {
-    labels: Object.fromEntries(items.map(({ layoutId, room }) => [layoutId, { alias: '', room }])), issue: null,
-  } }));
+  await page.route('**/api/cameras', route =>
+    route.fulfill({
+      json: {
+        cameras: items,
+        engineAvailable: true,
+        inventoryAvailable: true,
+        go2rtcAvailable: true,
+      },
+    }),
+  );
+  await page.route('**/api/cameras/presentation', route =>
+    route.fulfill({
+      json: {
+        labels: Object.fromEntries(items.map(({ layoutId, room }) => [layoutId, { alias: '', room }])),
+        issue: null,
+      },
+    }),
+  );
   await page.route('**/events?*', route => {
     const query = new URL(route.request().url()).searchParams;
     const atMs = Math.max(begin * 1000, Number(query.get('begin')));
     const events = [{ atMs, kind: 'person' }];
     if (atMs === (begin + 2) * 1000) events.push({ atMs: (begin + 9) * 1000, kind: 'person' });
-    return route.fulfill({ json: { scope: 'lens', partial: false, events: events.filter(event => event.atMs >= Number(query.get('begin')) && event.atMs < Number(query.get('end'))) } });
+    return route.fulfill({
+      json: {
+        scope: 'lens',
+        partial: false,
+        events: events.filter(
+          event => event.atMs >= Number(query.get('begin')) && event.atMs < Number(query.get('end')),
+        ),
+      },
+    });
   });
   await installMockLiveTransport(page);
   const catalogScope = 'a'.repeat(64);
-  await page.route(url => url.pathname.endsWith('/archive'), async route => {
-    const { searchParams } = new URL(route.request().url());
-    if (searchParams.has('cacheOnly')) {
-      if (!searchParams.has('date')) {
-        cacheLookups++;
-        cacheStarted.resolve();
-        await turned;
-      }
-      if (cacheMissing) return route.fulfill({ json: { date: null, days: [], clips: [], catalogStatus: 'miss', catalogScope } });
-    } else {
-      physicalLookups++;
-      if (searchParams.has('refresh')) {
-        if (failRefresh) {
-          failRefresh = false;
-          return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
+  await page.route(
+    url => url.pathname.endsWith('/archive'),
+    async route => {
+      const { searchParams } = new URL(route.request().url());
+      if (searchParams.has('cacheOnly')) {
+        if (!searchParams.has('date')) {
+          cacheLookups++;
+          cacheStarted.resolve();
+          await turned;
         }
-        cacheMissing = false;
+        if (cacheMissing)
+          return route.fulfill({ json: { date: null, days: [], clips: [], catalogStatus: 'miss', catalogScope } });
+      } else {
+        physicalLookups++;
+        if (searchParams.has('refresh')) {
+          if (failRefresh) {
+            failRefresh = false;
+            return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
+          }
+          cacheMissing = false;
+        }
       }
-    }
-    const at = Number(searchParams.get('at'));
-    if (at) lookupInstants.push(at);
-    const day = searchParams.get('date') || (at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000)) : dates[1]);
-    const dayClips = day === dates[0] ? clips.slice(1) : day === dates[1] ? clips.slice(0, 1) : [];
-    return route.fulfill({ json: {
-      date: day, days: dates, clips: dayClips, checkedAt: new Date().toISOString(), catalogScope,
-      catalogStatus: searchParams.has('cacheOnly') ? cacheStatus : 'complete', timeZone: 'Asia/Jerusalem',
-      match: dayClips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
-      next: clips.find(clip => clip.start > at) ?? null,
-    } });
-  });
+      const at = Number(searchParams.get('at'));
+      if (at) lookupInstants.push(at);
+      const day =
+        searchParams.get('date') ||
+        (at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000)) : dates[1]);
+      const dayClips = day === dates[0] ? clips.slice(1) : day === dates[1] ? clips.slice(0, 1) : [];
+      return route.fulfill({
+        json: {
+          date: day,
+          days: dates,
+          clips: dayClips,
+          checkedAt: new Date().toISOString(),
+          catalogScope,
+          catalogStatus: searchParams.has('cacheOnly') ? cacheStatus : 'complete',
+          timeZone: 'Asia/Jerusalem',
+          match: dayClips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+          next: clips.find(clip => clip.start > at) ?? null,
+        },
+      });
+    },
+  );
   await page.route(/\/archive\/\d+/, async route => {
     const { pathname, searchParams } = new URL(route.request().url());
     const start = Number(pathname.split('/').pop());
     if (searchParams.has('download')) {
-      if (route.request().method() !== 'POST') return route.fulfill({ body: file, headers: {
-        'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="fixture.mp4"',
-      } });
+      if (route.request().method() !== 'POST')
+        return route.fulfill({
+          body: file,
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Disposition': 'attachment; filename="fixture.mp4"',
+          },
+        });
       exports++;
       assert.ok(clips.some(clip => clip.start === start));
       assert.equal(searchParams.get('duration'), '2');
@@ -1155,8 +1640,12 @@ async function exerciseContinuous(browser) {
     }
     if (!continuous && holdBoundedRead) await holdBoundedRead;
     const report = { start, speed: 1, firstMs: 0, lastMs: shortTail ? 1600 : 1960, maxGapMs: 40, reason: 'finished' };
-    return route.fulfill({ body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
-      headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }).catch(() => {});
+    return route
+      .fulfill({
+        body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
+        headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' },
+      })
+      .catch(() => {});
   });
 
   try {
@@ -1167,9 +1656,15 @@ async function exerciseContinuous(browser) {
       summary.click();
       const first = panel.getBoundingClientRect();
       const width = Math.min(320, innerWidth - 24);
-      return { actual: [first.left, first.top, first.width, getComputedStyle(panel).visibility],
-        expected: [Math.max(12, Math.min(anchor.left, innerWidth - width - 12)),
-          Math.min(anchor.bottom + 8, Math.max(12, innerHeight - 140)), width, 'visible'] };
+      return {
+        actual: [first.left, first.top, first.width, getComputedStyle(panel).visibility],
+        expected: [
+          Math.max(12, Math.min(anchor.left, innerWidth - width - 12)),
+          Math.min(anchor.bottom + 8, Math.max(12, innerHeight - 140)),
+          width,
+          'visible',
+        ],
+      };
     });
     assert.deepEqual(firstMenuOpen.actual, firstMenuOpen.expected, 'the first open is positioned in the click task');
     const shortcutPanel = page.locator('#home-shortcut-settings');
@@ -1197,7 +1692,8 @@ async function exerciseContinuous(browser) {
       const selections = [];
       const strip = archiveExport(root, { play: (clip, timestamp) => selections.push({ clip, timestamp }) });
       const slider = root.querySelector('.recording-progress input');
-      const a = { start: at, duration: 2 }, b = { start: at + 2, duration: 4 };
+      const a = { start: at, duration: 2 },
+        b = { start: at + 2, duration: 4 };
       strip.select(a, at, {});
       slider.value = '1';
       slider.dispatchEvent(new Event('input'));
@@ -1205,14 +1701,20 @@ async function exerciseContinuous(browser) {
       slider.dispatchEvent(new Event('change'));
       return selections;
     }, begin);
-    assert.deepEqual(scrub, [{ clip: clips[0], timestamp: begin + 1 }], 'scrubbing commits against the same clip after automatic rollover');
+    assert.deepEqual(
+      scrub,
+      [{ clip: clips[0], timestamp: begin + 1 }],
+      'scrubbing commits against the same clip after automatic rollover',
+    );
     const observer = await context.newPage();
     await observer.route('**/fixture-claim-observer', route => route.fulfill({ body: '<!doctype html>' }));
     await observer.goto(origin + '/fixture-claim-observer');
     await observer.evaluate(() => {
       const channel = new BroadcastChannel('camera-hub-archive');
       window.archiveClaims = [];
-      channel.onmessage = event => { if (event.data?.owner) window.archiveClaims.push(event.data.group ?? null); };
+      channel.onmessage = event => {
+        if (event.data?.owner) window.archiveClaims.push(event.data.group ?? null);
+      };
     });
     await page.bringToFront();
     await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
@@ -1231,38 +1733,67 @@ async function exerciseContinuous(browser) {
     assert.equal(await page.locator('.archive-export').isVisible(), false);
     assert.equal(await video.evaluate((node, prior) => node === prior, original), true);
     await screenshot('recordings-fullscreen');
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'light';
+    });
     const colors = await page.locator('.recording-speed').evaluate(select => {
       const { color, backgroundColor } = getComputedStyle(select);
-      const lightness = rgb => rgb.match(/\d+/g).slice(0, 3).map(Number).reduce((sum, value, i) => {
-        const s = value / 255;
-        return sum + [0.2126, 0.7152, 0.0722][i] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
-      }, 0);
+      const lightness = rgb =>
+        rgb
+          .match(/\d+/g)
+          .slice(0, 3)
+          .map(Number)
+          .reduce((sum, value, i) => {
+            const s = value / 255;
+            return sum + [0.2126, 0.7152, 0.0722][i] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+          }, 0);
       const channels = [lightness(color), lightness(backgroundColor)].sort((a, b) => b - a);
       return (channels[0] + 0.05) / (channels[1] + 0.05);
     });
     await review.locator('.archive-timeline-trigger').click();
     await page.locator('.archive-gap-next').waitFor();
-    assert.equal(await page.locator('#review-date').inputValue(), dates[0], 'automatic midnight continuation updates the unedited form');
+    assert.equal(
+      await page.locator('#review-date').inputValue(),
+      dates[0],
+      'automatic midnight continuation updates the unedited form',
+    );
     assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a terminal gap releases the review session');
-    await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
-    assert.deepEqual(media, clips.slice(0, 3).map(({ start }) => ({ start, continuous: true })));
+    await observer.waitForFunction(
+      group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null,
+      group,
+    );
+    assert.deepEqual(
+      media,
+      clips.slice(0, 3).map(({ start }) => ({ start, continuous: true })),
+    );
     assert.equal(await page.locator('select.day-rail-dates').inputValue(), '2026-11-26');
     await clickTransient(page, page.getByRole('button', { name: 'צא ממסך מלא' }));
 
     // A source-reported short tail stops in the media player without a second catalogue lookup.
     shortTail = true;
     await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
-    await page.locator('.archive-navigation-status').getByText(/קטע חלקי/).waitFor();
+    await page
+      .locator('.archive-navigation-status')
+      .getByText(/קטע חלקי/)
+      .waitFor();
     await video.waitFor();
-    assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a short-tail boundary releases the review session');
-    await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
+    assert.equal(
+      await page.evaluate(() => window.reviewSessions),
+      0,
+      'a short-tail boundary releases the review session',
+    );
+    await observer.waitForFunction(
+      group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null,
+      group,
+    );
     await observer.close();
     shortTail = false;
 
     await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
     let finishRead;
-    holdBoundedRead = new Promise(resolve => { finishRead = resolve; });
+    holdBoundedRead = new Promise(resolve => {
+      finishRead = resolve;
+    });
     await page.locator('.archive-clip-play').click();
     await page.getByRole('button', { name: 'הורדת קטע' }).click();
     await page.locator('.archive-export-confirm').waitFor();
@@ -1292,9 +1823,12 @@ async function exerciseContinuous(browser) {
     exportGate = Promise.withResolvers();
     exportStarted = Promise.withResolvers();
     await page.locator('.archive-export-prepare').click();
-    await Promise.race([exportStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
-      throw new Error('Physical export did not start.');
-    })]);
+    await Promise.race([
+      exportStarted.promise,
+      delay(8000, undefined, { ref: false }).then(() => {
+        throw new Error('Physical export did not start.');
+      }),
+    ]);
     const newAt = begin + 2;
     const nextMedia = page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/archive/' + newAt));
     const beforeBurst = lookupInstants.length;
@@ -1325,7 +1859,13 @@ async function exerciseContinuous(browser) {
     assert.equal(await tile.isVisible(), false);
     assert.equal(await peer.isVisible(), true);
     await rooms.getByRole('button', { name: 'הכל', exact: true }).click();
-    assert.equal(await page.locator('#start-all, #stop-all, #open-recordings').allTextContents().then(strs => strs.join('').trim()), '');
+    assert.equal(
+      await page
+        .locator('#start-all, #stop-all, #open-recordings')
+        .allTextContents()
+        .then(strs => strs.join('').trim()),
+      '',
+    );
     const clickControl = async name => {
       // Reveal the controls at the top of the picture, above the timeline.
       await tile.hover({ position: { x: 12, y: 8 } });
@@ -1343,22 +1883,40 @@ async function exerciseContinuous(browser) {
     const trigger = tile.locator('.archive-timeline-trigger');
     const compactHeight = (await tile.boundingBox()).height;
     await trigger.hover();
-    await Promise.race([cacheStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
-      throw new Error('Hovering the compact timeline did not request the cached catalogue.');
-    })]);
+    await Promise.race([
+      cacheStarted.promise,
+      delay(8000, undefined, { ref: false }).then(() => {
+        throw new Error('Hovering the compact timeline did not request the cached catalogue.');
+      }),
+    ]);
     await dock.waitFor();
     assert.equal((await tile.boundingBox()).height, compactHeight);
-    assert.equal(await dock.evaluate(panel => {
-      const bounds = panel.getBoundingClientRect();
-      const card = panel.closest('.camera-card');
-      const picture = card.querySelector('.tile-screen').getBoundingClientRect();
-      const handle = card.querySelector('.archive-timeline-trigger').getBoundingClientRect();
-      return bounds.left === picture.left && bounds.right === picture.right && bounds.top >= picture.top &&
-        (bounds.bottom === picture.bottom || bounds.bottom === handle.top);
-    }), true, 'the timeline overlays the compact picture without extending the tile');
+    assert.equal(
+      await dock.evaluate(panel => {
+        const bounds = panel.getBoundingClientRect();
+        const card = panel.closest('.camera-card');
+        const picture = card.querySelector('.tile-screen').getBoundingClientRect();
+        const handle = card.querySelector('.archive-timeline-trigger').getBoundingClientRect();
+        return (
+          bounds.left === picture.left &&
+          bounds.right === picture.right &&
+          bounds.top >= picture.top &&
+          (bounds.bottom === picture.bottom || bounds.bottom === handle.top)
+        );
+      }),
+      true,
+      'the timeline overlays the compact picture without extending the tile',
+    );
     releaseCatalog();
-    await tile.locator('.archive-navigation-status').filter({ hasText: 'רשימת ההקלטות עדיין אינה זמינה' }).waitFor({ state: 'attached' });
-    assert.equal(await dock.locator('.day-rail-track').isVisible(), false, 'a cache miss must not show a useless ruler');
+    await tile
+      .locator('.archive-navigation-status')
+      .filter({ hasText: 'רשימת ההקלטות עדיין אינה זמינה' })
+      .waitFor({ state: 'attached' });
+    assert.equal(
+      await dock.locator('.day-rail-track').isVisible(),
+      false,
+      'a cache miss must not show a useless ruler',
+    );
     assert.equal(await tile.locator('.camera-archive-load').isVisible(), true);
     assert.ok((await dock.boundingBox()).height <= 60, 'the unloaded dock must remain minimal');
     await page.mouse.move(0, 0);
@@ -1366,7 +1924,10 @@ async function exerciseContinuous(browser) {
     const beforeFullscreen = await liveVideo.evaluate(video => video.currentTime);
     await clickControl('fullscreen');
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, liveVideo), true);
-    await page.waitForFunction(({ video, at }) => video.currentTime > at + 0.05, { video: liveVideo, at: beforeFullscreen });
+    await page.waitForFunction(({ video, at }) => video.currentTime > at + 0.05, {
+      video: liveVideo,
+      at: beforeFullscreen,
+    });
     assert.equal(cacheLookups, 1);
     assert.equal(physicalLookups, before);
     await assertViewport(liveScreen);
@@ -1381,11 +1942,21 @@ async function exerciseContinuous(browser) {
     const soundBounds = await sound.boundingBox();
     const dockBounds = await dock.boundingBox();
     assert.ok(soundBounds.y + soundBounds.height <= dockBounds.y, 'sound stays above the overlay');
-    assert.equal(await dock.evaluate(panel => {
-      const bounds = panel.getBoundingClientRect();
-      return bounds.left === 0 && bounds.right === innerWidth && bounds.bottom === innerHeight && bounds.height <= 60 &&
-        panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1;
-    }), true, 'the unloaded dock is short and has no scrolling');
+    assert.equal(
+      await dock.evaluate(panel => {
+        const bounds = panel.getBoundingClientRect();
+        return (
+          bounds.left === 0 &&
+          bounds.right === innerWidth &&
+          bounds.bottom === innerHeight &&
+          bounds.height <= 60 &&
+          panel.scrollWidth <= panel.clientWidth + 1 &&
+          panel.scrollHeight <= panel.clientHeight + 1
+        );
+      }),
+      true,
+      'the unloaded dock is short and has no scrolling',
+    );
     await page.mouse.move(soundBounds.x + soundBounds.width / 2, soundBounds.y + soundBounds.height / 2);
     await dock.waitFor({ state: 'hidden' });
     await trigger.click();
@@ -1402,25 +1973,40 @@ async function exerciseContinuous(browser) {
     await tile.locator('.camera-archive-load').click();
     assert.deepEqual(dialogs, [], 'catalogue access must stay inside the fullscreen workspace');
     assert.ok(colors >= 4.5, 'the fullscreen speed control needs readable text in the light theme');
-    await tile.locator('.camera-archive-alert').filter({ hasText: /החיבור למצלמה הסתיים/ }).waitFor();
+    await tile
+      .locator('.camera-archive-alert')
+      .filter({ hasText: /החיבור למצלמה הסתיים/ })
+      .waitFor();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
-    const refreshed = page.waitForResponse(response => new URL(response.url()).searchParams.has('refresh') && response.ok());
+    const refreshed = page.waitForResponse(
+      response => new URL(response.url()).searchParams.has('refresh') && response.ok(),
+    );
     await tile.locator('.camera-archive-load').click();
     await refreshed;
     const track = tile.locator('.day-rail-track input');
     await track.waitFor();
-    assert.equal(await dock.evaluate(panel => {
-      const row = panel.querySelector('.camera-archive-actions');
-      const ruler = panel.querySelector('.day-rail-track');
-      const bounds = panel.getBoundingClientRect();
-      return bounds.height <= 100 && row.scrollWidth <= row.clientWidth + 1 &&
-        ruler.getBoundingClientRect().bottom <= bounds.bottom && getComputedStyle(panel).overflow === 'visible';
-    }), true, 'loaded fullscreen dock uses a compact, non-scrolling ruler and toolbar');
+    assert.equal(
+      await dock.evaluate(panel => {
+        const row = panel.querySelector('.camera-archive-actions');
+        const ruler = panel.querySelector('.day-rail-track');
+        const bounds = panel.getBoundingClientRect();
+        return (
+          bounds.height <= 100 &&
+          row.scrollWidth <= row.clientWidth + 1 &&
+          ruler.getBoundingClientRect().bottom <= bounds.bottom &&
+          getComputedStyle(panel).overflow === 'visible'
+        );
+      }),
+      true,
+      'loaded fullscreen dock uses a compact, non-scrolling ruler and toolbar',
+    );
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     assert.equal(await page.evaluate(original => document.fullscreenElement === original, originalFullscreen), true);
     const refreshControl = tile.locator('.camera-archive-load');
     assert.equal(await refreshControl.isVisible(), true, 'refresh remains available even with a complete catalogue');
-    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'light';
+    });
     await refreshControl.hover();
     await refreshControl.evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)));
     const refreshColors = await refreshControl.evaluate(button => {
@@ -1438,7 +2024,10 @@ async function exerciseContinuous(browser) {
         window.dispatchEvent(new Event('focus'));
       });
       await response;
-      await tile.locator('.camera-archive-catalog-info').filter({ hasText: /רשימה שמורה/ }).waitFor({ state: 'attached' });
+      await tile
+        .locator('.camera-archive-catalog-info')
+        .filter({ hasText: /רשימה שמורה/ })
+        .waitFor({ state: 'attached' });
     };
     cacheStatus = 'stale';
     await refreshCache();
@@ -1450,49 +2039,79 @@ async function exerciseContinuous(browser) {
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, recentLive), true);
     assert.equal(physicalLookups, readsBeforeFocus);
     failMedia = true;
-    await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
-    await tile.locator('.camera-archive-alert').filter({ hasText: /החיבור למצלמה הסתיים/ }).waitFor();
+    await track.evaluate((input, at) => {
+      input.value = at;
+      input.dispatchEvent(new Event('change'));
+    }, begin);
+    await tile
+      .locator('.camera-archive-alert')
+      .filter({ hasText: /החיבור למצלמה הסתיים/ })
+      .waitFor();
     await tile.locator('.camera-archive-mode').getByText('הקלטות', { exact: true }).waitFor();
     await page.waitForFunction(() => window.reviewSessions === 0);
     assert.equal(await tile.locator('.video-layer video').count(), 0);
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     await screenshot('camera-live-fullscreen');
-    await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
-    await tile.locator('.archive-screen video').waitFor().catch(async error => {
-      console.error(await tile.evaluate(card => {
-        const video = card.querySelector('.archive-screen video');
-        return {
-          phase: card.querySelector('.camera-archive-mode').textContent,
-          navigation: card.querySelector('.archive-navigation-status').textContent,
-          player: card.querySelector('.archive-player-status').textContent,
-          ready: video.readyState, error: video.error?.message, at: video.currentTime,
-          range: video.buffered.length && video.buffered.end(0),
-        };
-      }), media.slice(-5), errors);
-      throw error;
-    });
+    await track.evaluate((input, at) => {
+      input.value = at;
+      input.dispatchEvent(new Event('change'));
+    }, begin);
+    await tile
+      .locator('.archive-screen video')
+      .waitFor()
+      .catch(async error => {
+        console.error(
+          await tile.evaluate(card => {
+            const video = card.querySelector('.archive-screen video');
+            return {
+              phase: card.querySelector('.camera-archive-mode').textContent,
+              navigation: card.querySelector('.archive-navigation-status').textContent,
+              player: card.querySelector('.archive-player-status').textContent,
+              ready: video.readyState,
+              error: video.error?.message,
+              at: video.currentTime,
+              range: video.buffered.length && video.buffered.end(0),
+            };
+          }),
+          media.slice(-5),
+          errors,
+        );
+        throw error;
+      });
     assert.equal(await tile.locator('.camera-archive-mode').textContent(), 'הקלטות');
     assert.equal(await tile.locator('.archive-screen').evaluate(node => getComputedStyle(node).touchAction), 'none');
     const cardSpeed = tile.locator('.recording-speed');
-    assert.equal(await cardSpeed.evaluate(control => {
-      const audio = control.parentElement.querySelector('.recording-audio');
-      const capture = control.parentElement.querySelector('.recording-capture');
-      const speedBox = control.getBoundingClientRect();
-      const audioBox = audio.getBoundingClientRect();
-      const captureBox = capture.getBoundingClientRect();
-      return captureBox.height > 0 && captureBox.bottom <= speedBox.top && speedBox.bottom <= audioBox.top &&
-        captureBox.left === speedBox.left && speedBox.left === audioBox.left && speedBox.width === audioBox.width;
-    }), true);
+    assert.equal(
+      await cardSpeed.evaluate(control => {
+        const audio = control.parentElement.querySelector('.recording-audio');
+        const capture = control.parentElement.querySelector('.recording-capture');
+        const speedBox = control.getBoundingClientRect();
+        const audioBox = audio.getBoundingClientRect();
+        const captureBox = capture.getBoundingClientRect();
+        return (
+          captureBox.height > 0 &&
+          captureBox.bottom <= speedBox.top &&
+          speedBox.bottom <= audioBox.top &&
+          captureBox.left === speedBox.left &&
+          speedBox.left === audioBox.left &&
+          speedBox.width === audioBox.width
+        );
+      }),
+      true,
+    );
     await clickTransient(page, cardSpeed);
     const cardSpeedMenu = tile.locator('.recording-speed-menu');
     await cardSpeedMenu.waitFor();
-    assert.equal(await cardSpeedMenu.evaluate(menu => {
-      return [...menu.children].every(option => {
-        const { left, top, width, height } = option.getBoundingClientRect();
-        return document.elementFromPoint(left + width / 2, top + height / 2) === option;
-      });
-    }), true);
+    assert.equal(
+      await cardSpeedMenu.evaluate(menu => {
+        return [...menu.children].every(option => {
+          const { left, top, width, height } = option.getBoundingClientRect();
+          return document.elementFromPoint(left + width / 2, top + height / 2) === option;
+        });
+      }),
+      true,
+    );
     await screenshot('camera-archive-speed-menu');
     await page.keyboard.press('Escape');
     await cardSpeedMenu.waitFor({ state: 'hidden' });
@@ -1501,7 +2120,8 @@ async function exerciseContinuous(browser) {
     assert.equal(await tile.locator('.archive-export, .archive-download').count(), 0);
     assert.equal(await tile.evaluate(card => card.classList.contains('viewer-fullscreen')), true);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
-    if (await tile.locator('.archive-screen video').evaluate(video => video.muted)) await clickTransient(page, tile.locator('.recording-audio'));
+    if (await tile.locator('.archive-screen video').evaluate(video => video.muted))
+      await clickTransient(page, tile.locator('.recording-audio'));
     await tile.locator('.recording-volume').evaluate(input => {
       input.value = '43';
       input.dispatchEvent(new Event('input'));
@@ -1550,45 +2170,95 @@ async function exerciseContinuous(browser) {
     assert.ok((await tile.boundingBox()).width < 270);
     const actionStack = tile.locator('.tile-action-stack');
     const actionLeft = (await actionStack.boundingBox()).x;
-    await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
+    await track.evaluate((input, at) => {
+      input.value = at;
+      input.dispatchEvent(new Event('change'));
+    }, begin);
     await archivePicture.waitFor();
     await page.waitForFunction(video => !video.paused && video.currentTime > 0, await archivePicture.elementHandle());
-    assert.equal(await tile.locator('.archive-screen').evaluate(node => {
-      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120 });
-      node.dispatchEvent(event);
-      return !event.defaultPrevented && getComputedStyle(node).touchAction === 'auto' && !node.querySelector('video').style.transform;
-    }), true, 'compact archive must leave scroll and page gestures to the browser');
-    assert.equal(await dock.evaluate(overlay => {
-      const { top, bottom } = overlay.getBoundingClientRect();
-      const labels = [...overlay.querySelectorAll('.day-tick-label')].map(label => label.getBoundingClientRect());
-      return labels.length > 1 && labels.every((bounds, index) => bounds.top >= top && bounds.bottom <= bottom &&
-        (index === 0 || bounds.left > labels[index - 1].right));
-    }), true, 'hour labels should fit the compact scrollport without overlapping');
-    assert.equal(await dock.evaluate(overlay => {
-      const summary = overlay.querySelector('.archive-person-events summary').getBoundingClientRect();
-      const ruler = overlay.querySelector('.day-rail-ticks').getBoundingClientRect();
-      return summary.height > 0 && summary.bottom <= ruler.top && summary.width === summary.height &&
-        overlay.querySelector('.camera-archive-actions').scrollWidth <= overlay.querySelector('.camera-archive-actions').clientWidth + 1 &&
-        overlay.getBoundingClientRect().height <= 90;
-    }), true, 'the events icon shares the command row above the ruler without overflow');
+    assert.equal(
+      await tile.locator('.archive-screen').evaluate(node => {
+        const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120 });
+        node.dispatchEvent(event);
+        return (
+          !event.defaultPrevented &&
+          getComputedStyle(node).touchAction === 'auto' &&
+          !node.querySelector('video').style.transform
+        );
+      }),
+      true,
+      'compact archive must leave scroll and page gestures to the browser',
+    );
+    assert.equal(
+      await dock.evaluate(overlay => {
+        const { top, bottom } = overlay.getBoundingClientRect();
+        const labels = [...overlay.querySelectorAll('.day-tick-label')].map(label => label.getBoundingClientRect());
+        return (
+          labels.length > 1 &&
+          labels.every(
+            (bounds, index) =>
+              bounds.top >= top && bounds.bottom <= bottom && (index === 0 || bounds.left > labels[index - 1].right),
+          )
+        );
+      }),
+      true,
+      'hour labels should fit the compact scrollport without overlapping',
+    );
+    assert.equal(
+      await dock.evaluate(overlay => {
+        const summary = overlay.querySelector('.archive-person-events summary').getBoundingClientRect();
+        const ruler = overlay.querySelector('.day-rail-ticks').getBoundingClientRect();
+        return (
+          summary.height > 0 &&
+          summary.bottom <= ruler.top &&
+          summary.width === summary.height &&
+          overlay.querySelector('.camera-archive-actions').scrollWidth <=
+            overlay.querySelector('.camera-archive-actions').clientWidth + 1 &&
+          overlay.getBoundingClientRect().height <= 90
+        );
+      }),
+      true,
+      'the events icon shares the command row above the ruler without overflow',
+    );
     await screenshot('camera-archive-compact-timeline');
     await trigger.hover({ position: { x: 10, y: 4 } });
-    await page.waitForFunction(card => getComputedStyle(card.querySelector('.recording-controls')).opacity === '1', await tile.elementHandle());
-    assert.equal(await tile.evaluate(card => {
-      const timeline = card.querySelector('.archive-overlay').getBoundingClientRect();
-      const more = card.querySelector('.action-more');
-      const fullscreen = card.querySelector('.action-fullscreen');
-      const upper = [more, fullscreen].map(button => button.getBoundingClientRect());
-      const buttons = [...card.querySelectorAll('.recording-controls .icon-button:not([hidden])')];
-      return upper[0].width > 0 && upper[1].left >= upper[0].right && upper[0].top === upper[1].top &&
-        upper.every(({ left, top, width, height }, index) =>
-          [more, fullscreen][index].contains(document.elementFromPoint(left + width / 2, top + height / 2))) &&
-        buttons.length === 4 && buttons.every(button => {
-        const { left, right, top, height, width } = button.getBoundingClientRect();
-        return top >= upper[0].bottom && right <= timeline.left && button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-      });
-    }), true, 'the top action row and all four transport buttons should be clickable without overlapping');
-    assert.equal((await actionStack.boundingBox()).x, actionLeft, 'the recording should keep the action row at the live left inset');
+    await page.waitForFunction(
+      card => getComputedStyle(card.querySelector('.recording-controls')).opacity === '1',
+      await tile.elementHandle(),
+    );
+    assert.equal(
+      await tile.evaluate(card => {
+        const timeline = card.querySelector('.archive-overlay').getBoundingClientRect();
+        const more = card.querySelector('.action-more');
+        const fullscreen = card.querySelector('.action-fullscreen');
+        const upper = [more, fullscreen].map(button => button.getBoundingClientRect());
+        const buttons = [...card.querySelectorAll('.recording-controls .icon-button:not([hidden])')];
+        return (
+          upper[0].width > 0 &&
+          upper[1].left >= upper[0].right &&
+          upper[0].top === upper[1].top &&
+          upper.every(({ left, top, width, height }, index) =>
+            [more, fullscreen][index].contains(document.elementFromPoint(left + width / 2, top + height / 2)),
+          ) &&
+          buttons.length === 4 &&
+          buttons.every(button => {
+            const { left, right, top, height, width } = button.getBoundingClientRect();
+            return (
+              top >= upper[0].bottom &&
+              right <= timeline.left &&
+              button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+            );
+          })
+        );
+      }),
+      true,
+      'the top action row and all four transport buttons should be clickable without overlapping',
+    );
+    assert.equal(
+      (await actionStack.boundingBox()).x,
+      actionLeft,
+      'the recording should keep the action row at the live left inset',
+    );
     await clickTransient(page, cardSpeed);
     await cardSpeedMenu.waitFor();
     assert.deepEqual(await cardSpeedMenu.getByRole('button').allTextContents(), ['0.5×', '1×', '4×', '16×']);
@@ -1610,15 +2280,24 @@ async function exerciseContinuous(browser) {
     await columns.selectOption(savedColumns);
     await clickControl('fullscreen');
     await page.locator('.camera-card.viewer-fullscreen').waitFor();
-    assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, compactPlayback), true);
+    assert.equal(
+      await archivePicture.evaluate((video, prior) => video === prior && video.paused, compactPlayback),
+      true,
+    );
     assert.equal(await archivePicture.evaluate(video => video.currentTime), compactTime);
     assert.equal(media.length, compactRequests);
     await clickTransient(page, tile.locator('.recording-play'));
-    await page.waitForFunction(({ video, at }) => !video.paused && video.currentTime > at, { video: compactPlayback, at: compactTime });
+    await page.waitForFunction(({ video, at }) => !video.paused && video.currentTime > at, {
+      video: compactPlayback,
+      at: compactTime,
+    });
     await trigger.click();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
-    assert.deepEqual(await tile.locator('.video-layer video').evaluate(video => [video.muted, video.volume]), [false, 0.43]);
+    assert.deepEqual(await tile.locator('.video-layer video').evaluate(video => [video.muted, video.volume]), [
+      false,
+      0.43,
+    ]);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
     assert.equal(await page.locator('#camera-archive').evaluate(dialog => dialog.open), false);
 
@@ -1655,14 +2334,23 @@ async function exerciseContinuous(browser) {
     assert.equal(await ruler.locator('.day-tick-hour').count(), 24);
     assert.equal(await ruler.locator('.day-tick-half').count(), 24);
     assert.equal(await ruler.locator('.day-tick-quarter').count(), 48);
-    assert.equal(await ruler.evaluate(scale => {
-      const bounds = scale.getBoundingClientRect();
-      const summary = scale.closest('.camera-archive-dock').querySelector('.archive-person-events summary').getBoundingClientRect();
-      return summary.bottom <= bounds.top && [...scale.querySelectorAll('.day-tick-label')].every(caption => {
-        const { top, bottom } = caption.getBoundingClientRect();
-        return top >= bounds.top && bottom <= bounds.bottom;
-      });
-    }), true);
+    assert.equal(
+      await ruler.evaluate(scale => {
+        const bounds = scale.getBoundingClientRect();
+        const summary = scale
+          .closest('.camera-archive-dock')
+          .querySelector('.archive-person-events summary')
+          .getBoundingClientRect();
+        return (
+          summary.bottom <= bounds.top &&
+          [...scale.querySelectorAll('.day-tick-label')].every(caption => {
+            const { top, bottom } = caption.getBoundingClientRect();
+            return top >= bounds.top && bottom <= bounds.bottom;
+          })
+        );
+      }),
+      true,
+    );
     await earlier.click();
     await track.and(tile.locator('input[aria-valuetext="00:00:07"]')).waitFor();
     await earlier.click();
@@ -1689,7 +2377,10 @@ async function exerciseContinuous(browser) {
     await screenshot('camera-recordings');
     await clickTransient(page, dialog.locator('.archive-fullscreen'));
     assert.equal(await dialog.locator('.archive-export').isVisible(), false);
-    assert.equal(await dialog.locator('.archive-screen video').evaluate((node, prior) => node === prior, archiveVideo), true);
+    assert.equal(
+      await dialog.locator('.archive-screen video').evaluate((node, prior) => node === prior, archiveVideo),
+      true,
+    );
     await screenshot('camera-recordings-fullscreen');
     await clickTransient(page, dialog.locator('.archive-fullscreen'));
 
@@ -1707,9 +2398,12 @@ async function exerciseContinuous(browser) {
     exportStarted = Promise.withResolvers();
     exportGate = Promise.withResolvers();
     await dialog.locator('.archive-export-prepare').click();
-    await Promise.race([exportStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
-      throw new Error('Physical modal export did not start.');
-    })]);
+    await Promise.race([
+      exportStarted.promise,
+      delay(8000, undefined, { ref: false }).then(() => {
+        throw new Error('Physical modal export did not start.');
+      }),
+    ]);
     const originalClip = await dialog.locator('.archive-export-stamp').getAttribute('datetime');
     const other = dialog.locator('.archive-list button').first();
     await other.click();
@@ -1720,21 +2414,29 @@ async function exerciseContinuous(browser) {
     holdBoundedRead = exportGate = undefined;
     await dialog.locator('.archive-screen video').waitFor({ timeout: 3500 });
     assert.equal(await dialog.locator('.archive-export-stamp').getAttribute('datetime'), selectedClip);
-    assert.equal(await dialog.locator('.archive-list button[aria-pressed="true"]').getAttribute('data-start'), String(Date.parse(selectedClip) / 1000));
+    assert.equal(
+      await dialog.locator('.archive-list button[aria-pressed="true"]').getAttribute('data-start'),
+      String(Date.parse(selectedClip) / 1000),
+    );
     assert.equal(media.at(-1).start, Date.parse(originalClip) / 1000);
     assert.equal(media.at(-1).continuous, false);
     assert.equal(downloads, 1);
     await dialog.locator('.archive-close').click();
 
     const focusVideo = await tile.locator('.video-layer video').elementHandle();
-    await tile.evaluate(card => { card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked')); });
+    await tile.evaluate(card => {
+      card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked'));
+    });
     await clickControl('fullscreen');
     await page.locator('.camera-card.viewer-fullscreen-fallback').waitFor();
     await assertViewport(liveScreen);
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, focusVideo), true);
     await trigger.click();
     await track.waitFor();
-    await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
+    await track.evaluate((input, at) => {
+      input.value = at;
+      input.dispatchEvent(new Event('change'));
+    }, begin);
     await tile.locator('.archive-screen video').waitFor();
     await trigger.focus();
     await page.keyboard.press('Escape');

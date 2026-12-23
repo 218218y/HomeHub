@@ -13,12 +13,20 @@ export const dataMigrations = new Map<string, ReadonlyMap<number, DataTransform>
 ]);
 const dataValidators = new Map<string, ReadonlyMap<number, DataTransform>>([
   ['camera', new Map([[1, validateCameraSnapshot]])],
-  ['dreame', new Map([[2, async directory => {
-    const marker = await lstat(join(directory, dreameRevocation)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (marker && (!marker.isFile() || marker.size !== 0)) throw new Error('Invalid Dreame revocation marker');
-  }]])],
+  [
+    'dreame',
+    new Map([
+      [
+        2,
+        async directory => {
+          const marker = await lstat(join(directory, dreameRevocation)).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+          });
+          if (marker && (!marker.isFile() || marker.size !== 0)) throw new Error('Invalid Dreame revocation marker');
+        },
+      ],
+    ]),
+  ],
 ]);
 
 export function validatorFor(id: string, schema: number): DataTransform | undefined {

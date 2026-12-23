@@ -7,9 +7,24 @@ import { runTool } from './device-tool.mjs';
 import { addressKey } from './camera-addresses.mjs';
 import { recordingIndexKey } from './recording-catalog-service.mts';
 
-export function createCatalogRefresh({ allowlists, busy, controls, archives, sessions, catalogs, idleReads,
-  backgroundRecovery, recovery, recordings, addressProjecting, liveFor, engineUsesCamera, readEngineStreams,
-  prepareTarget, exclusive }) {
+export function createCatalogRefresh({
+  allowlists,
+  busy,
+  controls,
+  archives,
+  sessions,
+  catalogs,
+  idleReads,
+  backgroundRecovery,
+  recovery,
+  recordings,
+  addressProjecting,
+  liveFor,
+  engineUsesCamera,
+  readEngineStreams,
+  prepareTarget,
+  exclusive,
+}) {
   const { idleCatalogIds, liveCatalogIds } = allowlists;
   const serviceCatalogSubscriber = new AbortController().signal;
   let liveCatalogue;
@@ -22,14 +37,21 @@ export function createCatalogRefresh({ allowlists, busy, controls, archives, ses
     if (!catalogWarmupAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
     const key = recordingIndexKey(target, revision);
     const interval = 300000;
-    const occupied = () => busy.has(target.group) || controls.has(target.group) || archives.has(target.group) ||
-      addressProjecting(target.group) || liveFor(target.did, configured);
+    const occupied = () =>
+      busy.has(target.group) ||
+      controls.has(target.group) ||
+      archives.has(target.group) ||
+      addressProjecting(target.group) ||
+      liveFor(target.did, configured);
     const current = await catalogs.current(key);
     const skip = catalogs.proactive(key, current, interval);
     if (skip?.status === 'fresh') return skip;
     const retryAt = backgroundRecovery.retryAt(target);
-    if (retryAt) return { ...catalogs.attempt(key, current, 'deferred', Math.max(retryAt, Date.parse(skip?.nextAllowedAt) || 0)),
-      reason: 'connectionCooldown' };
+    if (retryAt)
+      return {
+        ...catalogs.attempt(key, current, 'deferred', Math.max(retryAt, Date.parse(skip?.nextAllowedAt) || 0)),
+        reason: 'connectionCooldown',
+      };
     if (skip) return skip;
     const defer = () => catalogs.attempt(key, catalogs.get(key) ?? current, 'deferred', Date.now() + 15000);
     if (occupied() || liveCatalogue) return defer();
@@ -41,55 +63,89 @@ export function createCatalogRefresh({ allowlists, busy, controls, archives, ses
       if (occupied() || (await cameraInventory({ cachedOnly: true })).revision !== revision) return;
       idleSignal.throwIfAborted();
       if (occupied()) return;
-      await exclusive(target, idleSignal, async () => {
-        const engine = await readEngineStreams({ signal: AbortSignal.any([idleSignal, AbortSignal.timeout(2300)]) });
-        idleSignal.throwIfAborted();
-        if (backgroundRecovery.retryAt(target) || !engine || engineUsesCamera(target.did, configured, engine) || liveFor(target.did, configured) ||
-            catalogs.state(key).refreshing) return;
-        result = await catalogs.refresh(key, serviceCatalogSubscriber, {
-          // Hold the warming lease until the native process has actually exited.
-          cancelWhenUnobserved: false,
-          async read(jobSignal) {
-            const readSignal = AbortSignal.any([idleSignal, jobSignal]);
-            try {
-              const result = JSON.parse(await runTool(target, 'catalog', {}, readSignal));
-              readSignal.throwIfAborted();
-              backgroundRecovery.authenticated(target);
-              if ((await cameraInventory({ cachedOnly: true })).revision !== revision) throw new DeviceError('sessionExpired', 410);
-              readSignal.throwIfAborted();
-              const value = catalogs.publish(key, result, readSignal);
-              return { value, partial: result.partial };
-            } catch (error) {
-              if (readSignal.aborted) throw new DeviceError('cameraCancelled', 499);
-              throw error;
-            }
-          },
-          fallback(error) { throw error ?? new DeviceError('archiveUnavailable'); },
-        });
-      }, undefined, true);
+      await exclusive(
+        target,
+        idleSignal,
+        async () => {
+          const engine = await readEngineStreams({ signal: AbortSignal.any([idleSignal, AbortSignal.timeout(2300)]) });
+          idleSignal.throwIfAborted();
+          if (
+            backgroundRecovery.retryAt(target) ||
+            !engine ||
+            engineUsesCamera(target.did, configured, engine) ||
+            liveFor(target.did, configured) ||
+            catalogs.state(key).refreshing
+          )
+            return;
+          result = await catalogs.refresh(key, serviceCatalogSubscriber, {
+            // Hold the warming lease until the native process has actually exited.
+            cancelWhenUnobserved: false,
+            async read(jobSignal) {
+              const readSignal = AbortSignal.any([idleSignal, jobSignal]);
+              try {
+                const result = JSON.parse(await runTool(target, 'catalog', {}, readSignal));
+                readSignal.throwIfAborted();
+                backgroundRecovery.authenticated(target);
+                if ((await cameraInventory({ cachedOnly: true })).revision !== revision)
+                  throw new DeviceError('sessionExpired', 410);
+                readSignal.throwIfAborted();
+                const value = catalogs.publish(key, result, readSignal);
+                return { value, partial: result.partial };
+              } catch (error) {
+                if (readSignal.aborted) throw new DeviceError('cameraCancelled', 499);
+                throw error;
+              }
+            },
+            fallback(error) {
+              throw error ?? new DeviceError('archiveUnavailable');
+            },
+          });
+        },
+        undefined,
+        true,
+      );
     });
     signal.throwIfAborted();
     return result ? catalogs.afterRefresh(key, result, interval) : defer();
   }
 
   function liveCatalogAllowed(target, id) {
-    return target.direct && target.recordings && !target.missing &&
-      (liveCatalogIds?.has(id) ?? (target.model === 'isa.camera.hlc7' && target.lens === '0'));
+    return (
+      target.direct &&
+      target.recordings &&
+      !target.missing &&
+      (liveCatalogIds?.has(id) ?? (target.model === 'isa.camera.hlc7' && target.lens === '0'))
+    );
   }
 
   async function refreshLiveCatalogue(target, id, revision, owner, tab, signal) {
     if (!liveCatalogAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
     const session = sessions.get(target.group);
-    if (!session || session.id !== id || session.owner !== owner || session.tab !== tab || session.revision !== revision) {
+    if (
+      !session ||
+      session.id !== id ||
+      session.owner !== owner ||
+      session.tab !== tab ||
+      session.revision !== revision
+    ) {
       throw new DeviceError('cameraInUse', 409);
     }
     if (!liveCatalogIds && session.liveTransport !== 'cs2+tcp') throw new DeviceError('unsupported', 409);
     function available() {
-      return session && sessions.get(target.group) === session && !session.closing && session.id === id &&
-        session.owner === owner && session.tab === tab && session.revision === revision &&
-        performance.now() - session.catalogueSource?.firstMediaAt >= 1500 && !liveCatalogue && !idleReads.active &&
+      return (
+        session &&
+        sessions.get(target.group) === session &&
+        !session.closing &&
+        session.id === id &&
+        session.owner === owner &&
+        session.tab === tab &&
+        session.revision === revision &&
+        performance.now() - session.catalogueSource?.firstMediaAt >= 1500 &&
+        !liveCatalogue &&
+        !idleReads.active &&
         (!session.talkTurn || session.talkTurn.state === 'stopped') &&
-        (!session.recordingSource || !recordings.busy(session.recordingSource.generation));
+        (!session.recordingSource || !recordings.busy(session.recordingSource.generation))
+      );
     }
     const key = recordingIndexKey(target, revision);
     const interval = 120000;
@@ -100,19 +156,33 @@ export function createCatalogRefresh({ allowlists, busy, controls, archives, ses
     if (!available() || archives.has(target.group)) return defer();
     const value = await catalogs.refresh(key, signal, {
       cancelWhenUnobserved: false,
-      read: (workerSignal, onPromote) => archives.run(target.group, workerSignal, async () => {
-        if (!available()) throw new DeviceError('cameraInUse', 409);
-        liveCatalogue = session;
-        try {
-          const result = await session.command('catalog', {}, workerSignal);
-          if ((await cameraInventory({ cachedOnly: true })).revision !== revision ||
-              sessions.get(target.group) !== session || session.closing) throw new DeviceError('sessionExpired', 410);
-          workerSignal.throwIfAborted();
-          const value = catalogs.publish(key, result, workerSignal);
-          return { value, partial: result.partial };
-        } finally { liveCatalogue = undefined; }
-      }, { catalogue: true, onPromote }),
-      fallback(error) { throw error ?? new DeviceError('archiveUnavailable'); },
+      read: (workerSignal, onPromote) =>
+        archives.run(
+          target.group,
+          workerSignal,
+          async () => {
+            if (!available()) throw new DeviceError('cameraInUse', 409);
+            liveCatalogue = session;
+            try {
+              const result = await session.command('catalog', {}, workerSignal);
+              if (
+                (await cameraInventory({ cachedOnly: true })).revision !== revision ||
+                sessions.get(target.group) !== session ||
+                session.closing
+              )
+                throw new DeviceError('sessionExpired', 410);
+              workerSignal.throwIfAborted();
+              const value = catalogs.publish(key, result, workerSignal);
+              return { value, partial: result.partial };
+            } finally {
+              liveCatalogue = undefined;
+            }
+          },
+          { catalogue: true, onPromote },
+        ),
+      fallback(error) {
+        throw error ?? new DeviceError('archiveUnavailable');
+      },
     });
     return catalogs.afterRefresh(key, value, interval);
   }

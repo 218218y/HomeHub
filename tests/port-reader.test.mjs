@@ -32,7 +32,10 @@ async function readerFixture(t, mode = 'normal', timeout = 5000) {
   const folder = await mkdtemp(join(tmpdir(), 'homehub-port-reader-'));
   const log = join(folder, 'requests');
   const reader = new PortReader(process.execPath, ['-e', helper, log, mode], timeout);
-  t.after(async () => { reader.close(); await rm(folder, { recursive: true, force: true }); });
+  t.after(async () => {
+    reader.close();
+    await rm(folder, { recursive: true, force: true });
+  });
   return { reader, log: async () => (await readFile(log, 'utf8')).trim().split('\n') };
 }
 

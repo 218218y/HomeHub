@@ -12,7 +12,8 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 /** The site's generated files for a configuration read by readCloudConfig. */
 export function cloudGeneratedFiles({ cloudOrigin, gateways, preferredOrder, localHome }) {
   const paths = gatewayPaths.filter(path => gateways[path]);
-  if (!Array.isArray(preferredOrder) || typeof localHome !== 'string') throw new Error('Cloud configuration is incomplete; read it with readCloudConfig');
+  if (!Array.isArray(preferredOrder) || typeof localHome !== 'string')
+    throw new Error('Cloud configuration is incomplete; read it with readCloudConfig');
   const order = [...new Set([...preferredOrder, ...paths])].filter(path => paths.includes(path));
   const origins = paths.map(path => gateways[path]);
   // Each gateway may be probed (connect-src), framed (frame-src) and delegated the
@@ -22,18 +23,24 @@ export function cloudGeneratedFiles({ cloudOrigin, gateways, preferredOrder, loc
   // The site's local assets are explicitly scoped. Network filters can append
   // their own default-src sources, so avoid a contradictory 'none' list.
   const csp = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src ${listed}; frame-src ${listed}; font-src 'none'; media-src 'none'; worker-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
-  const permissions = ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network'].map(delegated).join(', ');
+  const permissions = ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network']
+    .map(delegated)
+    .join(', ');
   const config = Object.fromEntries(paths.map(path => [path, gateways[path]]));
   return {
-    'site-config.js': `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gateways = Object.freeze(${JSON.stringify(config)});\n` +
+    'site-config.js':
+      `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gateways = Object.freeze(${JSON.stringify(config)});\n` +
       `export const preferredOrder = Object.freeze(${JSON.stringify(order)});\nexport const localHome = ${JSON.stringify(localHome)};\n`,
-    '_headers': `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: ${permissions}\n  Cache-Control: no-store\n`,
+    _headers: `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: ${permissions}\n  Cache-Control: no-store\n`,
   };
 }
 
 async function publicBytes(folder) {
   const entries = await readdir(folder, { withFileTypes: true });
-  if (entries.length !== publicFiles.length || entries.some(entry => !entry.isFile() || !publicFiles.includes(entry.name))) {
+  if (
+    entries.length !== publicFiles.length ||
+    entries.some(entry => !entry.isFile() || !publicFiles.includes(entry.name))
+  ) {
     throw new Error('Unexpected content in cloud build; nothing uploaded');
   }
   const files = new Map();
@@ -56,22 +63,38 @@ export async function verifyCloudArtifact(folder, origins) {
   }
   const html = text('index.html');
   const expectedRefs = ['/favicon.svg', '/homehub.webmanifest', '/site.css', '/site.js'];
-  const refs = [...html.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)]
-    .map(match => match[1] ?? match[2] ?? match[3]);
+  const refs = [...html.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)].map(
+    match => match[1] ?? match[2] ?? match[3],
+  );
   if (refs.some(ref => !expectedRefs.includes(ref)) || expectedRefs.some(ref => !refs.includes(ref))) {
     throw new Error('Cloud HTML references an unexpected or missing public path');
   }
-  if (!/\bfrom\s+['"]\.\/site-config\.js['"]/.test(text('site.js'))) throw new Error('Cloud module configuration import is missing');
+  if (!/\bfrom\s+['"]\.\/site-config\.js['"]/.test(text('site.js')))
+    throw new Error('Cloud module configuration import is missing');
   const manifest = JSON.parse(text('homehub.webmanifest'));
-  if (manifest.id !== '/' || manifest.start_url !== '/' || manifest.scope !== '/' || !Array.isArray(manifest.icons) || manifest.icons.length !== 2) {
+  if (
+    manifest.id !== '/' ||
+    manifest.start_url !== '/' ||
+    manifest.scope !== '/' ||
+    !Array.isArray(manifest.icons) ||
+    manifest.icons.length !== 2
+  ) {
     throw new Error('Invalid cloud install manifest');
   }
   for (const size of [192, 512]) {
     const name = `homehub-${size}.png`;
-    const icon = manifest.icons.filter(item => item?.src === '/' + name && item.sizes === `${size}x${size}` && item.type === 'image/png');
+    const icon = manifest.icons.filter(
+      item => item?.src === '/' + name && item.sizes === `${size}x${size}` && item.type === 'image/png',
+    );
     const png = files.get(name);
-    if (icon.length !== 1 || png.length < 33 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
-        png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== size || png.readUInt32BE(20) !== size) {
+    if (
+      icon.length !== 1 ||
+      png.length < 33 ||
+      png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
+      png.toString('ascii', 12, 16) !== 'IHDR' ||
+      png.readUInt32BE(16) !== size ||
+      png.readUInt32BE(20) !== size
+    ) {
       throw new Error('Invalid cloud icon: ' + name);
     }
   }
@@ -82,8 +105,11 @@ export async function verifyCloudArtifact(folder, origins) {
 // receipt remains private and is not added to the public upload directory.
 export async function snapshotPublicFiles(source, destination, receipt) {
   const files = await publicBytes(source);
-  if (!receipt || Object.keys(receipt).length !== publicFiles.length ||
-      [...files].some(([name, bytes]) => receipt[name] !== digest(bytes))) {
+  if (
+    !receipt ||
+    Object.keys(receipt).length !== publicFiles.length ||
+    [...files].some(([name, bytes]) => receipt[name] !== digest(bytes))
+  ) {
     throw new Error('Cloud build changed after verification; nothing uploaded');
   }
   await mkdir(destination);

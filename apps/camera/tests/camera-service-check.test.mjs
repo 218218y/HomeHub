@@ -11,11 +11,18 @@ const healthy = {
 test('the service summary names the engine, the recording tool and its connections', () => {
   assert.equal(describeCameraHealth(healthy), 'go2rtc 1.9.9 · מנוע ההקלטות זמין · 2 חיבורים ישירים · 1 תהליכי מצלמות');
   assert.match(describeCameraHealth({ ...healthy, go2rtc: { available: false } }), /^go2rtc אינו זמין · /);
-  assert.match(describeCameraHealth({ ...healthy, device: { ...healthy.device, issue: 'missingExecutable' } }), /מנוע ההקלטות חסר/);
+  assert.match(
+    describeCameraHealth({ ...healthy, device: { ...healthy.device, issue: 'missingExecutable' } }),
+    /מנוע ההקלטות חסר/,
+  );
 });
 
 test('a camera address used by a second device is named with that device', () => {
-  const conflicts = [{ host: '192.168.1.3', other: '7c:b8:e6:00:00:02' }, { host: '<b>', other: '7c:b8:e6:00:00:02' }, { host: '192.168.1.4' }];
+  const conflicts = [
+    { host: '192.168.1.3', other: '7c:b8:e6:00:00:02' },
+    { host: '<b>', other: '7c:b8:e6:00:00:02' },
+    { host: '192.168.1.4' },
+  ];
   const text = describeCameraHealth({ ...healthy, device: { ...healthy.device, addressConflicts: conflicts } });
   assert.match(text, /כתובת המצלמה 192\.168\.1\.3 משמשת גם מכשיר נוסף \(7c:b8:e6:00:00:02\)/);
   assert.equal(text.match(/משמשת גם/g).length, 1);
@@ -43,7 +50,14 @@ test('a service check reports its result once and releases the button', async t 
 
 test('a cancelled service check never publishes a late answer', async t => {
   let answer;
-  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { answer = resolve; }));
+  t.mock.method(
+    globalThis,
+    'fetch',
+    () =>
+      new Promise(resolve => {
+        answer = resolve;
+      }),
+  );
   const updates = [];
   const check = createServiceCheck({ mount: '', update: state => updates.push(state), active: () => true });
   const running = check.run();
@@ -63,7 +77,14 @@ test('an inactive page does not start a service check', async t => {
 });
 
 test('watch time and freeze time close once and add into the channel totals', () => {
-  const attempt = { watchMs: 100, playingSince: 1000, freezeMs: 20, freezeCount: 1, stalledSince: 1500, reason: 'playbackStalled' };
+  const attempt = {
+    watchMs: 100,
+    playingSince: 1000,
+    freezeMs: 20,
+    freezeCount: 1,
+    stalledSince: 1500,
+    reason: 'playbackStalled',
+  };
   finishWatching(attempt, 1400);
   finishWatching(attempt, 9000);
   finishFreeze(attempt, 1800);
@@ -73,5 +94,11 @@ test('watch time and freeze time close once and add into the channel totals', ()
   const totals = { watchMs: 0, freezeMs: 0, freezeCount: 0, peakPendingBytes: 7, failures: {} };
   addPlaybackTotals(totals, attempt);
   addPlaybackTotals(totals, null);
-  assert.deepEqual(totals, { watchMs: 500, freezeMs: 320, freezeCount: 1, peakPendingBytes: 7, failures: { playbackStalled: 1 } });
+  assert.deepEqual(totals, {
+    watchMs: 500,
+    freezeMs: 320,
+    freezeCount: 1,
+    peakPendingBytes: 7,
+    failures: { playbackStalled: 1 },
+  });
 });

@@ -20,8 +20,19 @@ export function bindCardReview(camera, host) {
   camera.layer.parentElement.append(surface, fragment.querySelector('.archive-time-preview'));
   camera.card.append(dock);
   dock.hidden = true;
-  const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
-  let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation;
+  const checkedAt = new Intl.DateTimeFormat('he-IL', {
+    timeZone: 'Asia/Jerusalem',
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+  let ownerGroup,
+    opened = false,
+    phase = 'live',
+    catalog,
+    selectedDay,
+    clockTimer,
+    cacheTimer,
+    cacheOperation;
   let today;
   const controller = archiveController(camera.card, {
     active: false,
@@ -39,11 +50,13 @@ export function bindCardReview(camera, host) {
       signal.throwIfAborted();
       if (!stopped.every(Boolean)) throw new Error('לא התקבל אישור לסיום הדיבור. נסו שוב.');
       host.cancelFocusRequest();
-      await Promise.all(siblings.map(item => {
-        item.cancelMove();
-        item.controlOpening?.abort();
-        return host.releaseControl(item);
-      }));
+      await Promise.all(
+        siblings.map(item => {
+          item.cancelMove();
+          item.controlOpening?.abort();
+          return host.releaseControl(item);
+        }),
+      );
       signal.throwIfAborted();
       if (camera.features?.group !== group) throw new Error('החיבור למצלמה השתנה. נסו שוב.');
       controller.sound = { enabled: camera.soundEnabled, volume: camera.archiveVolume ?? host.defaultVolume() };
@@ -90,8 +103,11 @@ export function bindCardReview(camera, host) {
     const stamp = catalog?.checkedAt && new Date(catalog.checkedAt);
     const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
     const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית' }[catalog?.catalogStatus];
-    const activity = working ? 'טוען רשימת הקלטות ברקע…' : catalog?.lastRefresh === 'partial' && label !== 'רשימה חלקית'
-      ? 'העדכון האחרון היה חלקי' : '';
+    const activity = working
+      ? 'טוען רשימת הקלטות ברקע…'
+      : catalog?.lastRefresh === 'partial' && label !== 'רשימה חלקית'
+        ? 'העדכון האחרון היה חלקי'
+        : '';
     catalogInfo.textContent = [activity, label, age].filter(Boolean).join(' · ');
   }
 
@@ -105,13 +121,14 @@ export function bindCardReview(camera, host) {
   async function cache(date, quiet = false) {
     clearTimeout(cacheTimer);
     if (!opened || phase !== 'live' || (quiet && document.hidden)) return;
-    const request = cacheOperation = controller.readCached({ date, quiet });
+    const request = (cacheOperation = controller.readCached({ date, quiet }));
     const result = await request;
     if (cacheOperation !== request) return;
     cacheOperation = undefined;
     if (opened && phase === 'live') {
       scheduleCache(result?.refreshing ? 3000 : result?.catalogStatus === 'complete' ? 60000 : 120000);
-      if (controller.presentation.timelineVisible && result?.catalogStatus === 'miss') host.scheduleCatalogueRefresh(350);
+      if (controller.presentation.timelineVisible && result?.catalogStatus === 'miss')
+        host.scheduleCatalogueRefresh(350);
     }
   }
 
@@ -156,10 +173,18 @@ export function bindCardReview(camera, host) {
 
   function updateLive() {
     updateClock();
-    const text = phase === 'archive' ? 'הקלטות'
-      : phase === 'catalog' ? 'טוען הקלטות מהכרטיס…'
-        : phase === 'opening' ? 'פותח הקלטה…'
-          : camera.live ? 'חי' : camera.wanted ? 'מתחבר לשידור חי…' : 'השידור מושהה';
+    const text =
+      phase === 'archive'
+        ? 'הקלטות'
+        : phase === 'catalog'
+          ? 'טוען הקלטות מהכרטיס…'
+          : phase === 'opening'
+            ? 'פותח הקלטה…'
+            : camera.live
+              ? 'חי'
+              : camera.wanted
+                ? 'מתחבר לשידור חי…'
+                : 'השידור מושהה';
     if (current.textContent !== text) current.textContent = text;
     current.title = text;
   }
@@ -167,7 +192,10 @@ export function bindCardReview(camera, host) {
   function loadRecordings() {
     if (!opened || phase !== 'live') return;
     clearTimeout(cacheTimer);
-    void controller.load({ refresh: true, date: catalog?.catalogStatus === 'miss' && !selectedDay ? undefined : catalog?.date ?? selectedDay });
+    void controller.load({
+      refresh: true,
+      date: catalog?.catalogStatus === 'miss' && !selectedDay ? undefined : (catalog?.date ?? selectedDay),
+    });
   }
   day.addEventListener('change', () => {
     selectedDay = day.value || undefined;
@@ -187,10 +215,22 @@ export function bindCardReview(camera, host) {
   }
 
   return {
-    camera, get claimed() { return ownerGroup !== undefined; }, get engaged() { return phase !== 'live'; }, updateLive, setFullscreen,
+    camera,
+    get claimed() {
+      return ownerGroup !== undefined;
+    },
+    get engaged() {
+      return phase !== 'live';
+    },
+    updateLive,
+    setFullscreen,
     setZoomMode: controller.setZoomMode,
-    setDefaultAudio(enabled) { controller.sound = { ...controller.sound, enabled }; },
-    get timelineVisible() { return controller.presentation.timelineVisible; },
+    setDefaultAudio(enabled) {
+      controller.sound = { ...controller.sound, enabled };
+    },
+    get timelineVisible() {
+      return controller.presentation.timelineVisible;
+    },
     revealTimeline: controller.presentation.revealTimeline,
     toggleTimeline: controller.presentation.toggleTimeline,
     backgroundChanged(readCache = false) {

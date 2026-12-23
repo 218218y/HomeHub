@@ -1,4 +1,5 @@
-type RecoveryStatus = 'clear' | 'recovering' | 'recoveryRequired' | 'journalUnavailable' | 'journalMissing' | 'cleanupPending';
+type RecoveryStatus =
+  'clear' | 'recovering' | 'recoveryRequired' | 'journalUnavailable' | 'journalMissing' | 'cleanupPending';
 
 export interface RecoveryReport {
   readonly status: RecoveryStatus;
@@ -28,11 +29,19 @@ export class RestoreCoordinator<Record extends RestoreRecord> {
     this.#actions = actions;
   }
 
-  get report(): RecoveryReport { return this.#report; }
-  get active(): boolean { return this.#attempt !== undefined; }
-  get resumeFailures(): readonly string[] { return this.#resumeFailures; }
+  get report(): RecoveryReport {
+    return this.#report;
+  }
+  get active(): boolean {
+    return this.#attempt !== undefined;
+  }
+  get resumeFailures(): readonly string[] {
+    return this.#resumeFailures;
+  }
 
-  holds(component: string): boolean { return this.#report.components.includes(component); }
+  holds(component: string): boolean {
+    return this.#report.components.includes(component);
+  }
 
   markFailed(components: readonly string[]): void {
     this.#report = { status: 'recoveryRequired', components: [...components] };
@@ -57,9 +66,13 @@ export class RestoreCoordinator<Record extends RestoreRecord> {
   async #recover(initial: boolean, restart: boolean): Promise<void> {
     const before = this.#report;
     let record: Record | null;
-    try { record = await this.#actions.load(); }
-    catch {
-      this.#report = { status: 'journalUnavailable', components: before.components.length ? before.components : this.#components };
+    try {
+      record = await this.#actions.load();
+    } catch {
+      this.#report = {
+        status: 'journalUnavailable',
+        components: before.components.length ? before.components : this.#components,
+      };
       return;
     }
     if (!record) {
@@ -70,17 +83,24 @@ export class RestoreCoordinator<Record extends RestoreRecord> {
     const components = record.entries.map(entry => entry.id);
     this.#report = { status: 'recovering', components };
     let outcome;
-    try { outcome = await this.#actions.recover(record); }
-    catch {
+    try {
+      outcome = await this.#actions.recover(record);
+    } catch {
       this.markFailed(components);
       return;
     }
-    if (outcome === 'cleanupPending') { this.markCleanupPending(components); return; }
+    if (outcome === 'cleanupPending') {
+      this.markCleanupPending(components);
+      return;
+    }
     this.#resumeFailures = [];
     if (outcome !== 'committed') {
       for (const component of components) {
-        try { await this.#actions.recovered(component, restart); }
-        catch { this.#resumeFailures.push(component); }
+        try {
+          await this.#actions.recovered(component, restart);
+        } catch {
+          this.#resumeFailures.push(component);
+        }
       }
     }
     this.#report = { status: 'clear', components: [] };

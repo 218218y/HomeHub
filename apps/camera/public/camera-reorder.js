@@ -11,11 +11,13 @@ function floatingPreview(card) {
   if (video?.videoWidth && video.videoHeight) {
     const frame = document.createElement('canvas');
     frame.width = Math.min(640, video.videoWidth);
-    frame.height = Math.round(frame.width * video.videoHeight / video.videoWidth);
+    frame.height = Math.round((frame.width * video.videoHeight) / video.videoWidth);
     try {
       frame.getContext('2d').drawImage(video, 0, 0, frame.width, frame.height);
       preview.append(frame);
-    } catch { /* A frame may disappear while the stream reconnects. */ }
+    } catch {
+      /* A frame may disappear while the stream reconnects. */
+    }
   }
   const name = document.createElement('span');
   name.dir = 'auto';
@@ -39,7 +41,8 @@ export function bindCameraReorder(grid, { enabled, ...callbacks }) {
     ...callbacks,
     cardSelector: '.camera-card',
     deferPreview: true,
-    enabled: (card, origin) => enabled() && origin.closest('.tile-screen') && !card.hasAttribute('data-catalog-pending'),
+    enabled: (card, origin) =>
+      enabled() && origin.closest('.tile-screen') && !card.hasAttribute('data-catalog-pending'),
     floatingPreview,
   });
 }

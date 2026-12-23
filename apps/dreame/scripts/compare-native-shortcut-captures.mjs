@@ -19,15 +19,23 @@ function indexRows(rows, label) {
 }
 
 function validate(capture) {
-  if (!object(capture) || capture.schemaVersion !== 1 || capture.targetName !== 'HH-RESEARCH' ||
-      !Number.isSafeInteger(capture.capturedAtUnixMs) || capture.capturedAtUnixMs <= 0 ||
-      ![capture.model, capture.firmware, capture.localDeviceId].every(v => typeof v === 'string' && v.length > 0)) {
+  if (
+    !object(capture) ||
+    capture.schemaVersion !== 1 ||
+    capture.targetName !== 'HH-RESEARCH' ||
+    !Number.isSafeInteger(capture.capturedAtUnixMs) ||
+    capture.capturedAtUnixMs <= 0 ||
+    ![capture.model, capture.firmware, capture.localDeviceId].every(v => typeof v === 'string' && v.length > 0)
+  ) {
     throw Error('Invalid capture metadata');
   }
   const catalogue = indexRows(capture.catalogue, 'catalogue');
   const bindings = indexRows(capture.bindings, 'bindings');
-  if (capture.targetId === null ? capture.detail !== null :
-      !validId(capture.targetId) || !catalogue.has(capture.targetId) || !Array.isArray(capture.detail)) {
+  if (
+    capture.targetId === null
+      ? capture.detail !== null
+      : !validId(capture.targetId) || !catalogue.has(capture.targetId) || !Array.isArray(capture.detail)
+  ) {
     throw Error('Invalid research target');
   }
   return { catalogue, bindings };
@@ -37,11 +45,16 @@ const escapePointer = key => String(key).replaceAll('~', '~0').replaceAll('/', '
 function changes(before, after, path, output) {
   if (isDeepStrictEqual(before, after)) return;
   if (Array.isArray(before) && Array.isArray(after)) {
-    for (let i = 0; i < Math.max(before.length, after.length); i++) changes(before[i], after[i], `${path}/${i}`, output);
+    for (let i = 0; i < Math.max(before.length, after.length); i++)
+      changes(before[i], after[i], `${path}/${i}`, output);
   } else if (object(before) && object(after)) {
     for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
-      changes(Object.hasOwn(before, key) ? before[key] : undefined,
-        Object.hasOwn(after, key) ? after[key] : undefined, `${path}/${escapePointer(key)}`, output);
+      changes(
+        Object.hasOwn(before, key) ? before[key] : undefined,
+        Object.hasOwn(after, key) ? after[key] : undefined,
+        `${path}/${escapePointer(key)}`,
+        output,
+      );
     }
   } else {
     // Do not print private names or raw unknown fields; paths locate the values
@@ -57,8 +70,13 @@ function compareRows(before, after, label, output) {
 }
 
 export function compareCaptures(before, after) {
-  const a = validate(before), b = validate(after);
-  if (before.model !== after.model || before.firmware !== after.firmware || before.localDeviceId !== after.localDeviceId) {
+  const a = validate(before),
+    b = validate(after);
+  if (
+    before.model !== after.model ||
+    before.firmware !== after.firmware ||
+    before.localDeviceId !== after.localDeviceId
+  ) {
     throw Error('Captures must come from the same selected device and firmware');
   }
   if (after.capturedAtUnixMs <= before.capturedAtUnixMs) throw Error('Captures must be in chronological order');
@@ -69,11 +87,17 @@ export function compareCaptures(before, after) {
   // newly inserted or removed shortcut as evidence of a reorder.
   const commonBefore = [...a.catalogue.keys()].filter(id => b.catalogue.has(id));
   const commonAfter = [...b.catalogue.keys()].filter(id => a.catalogue.has(id));
-  if (!isDeepStrictEqual(commonBefore, commonAfter)) output.push({path:'/catalogueOrder', change:'changed'});
+  if (!isDeepStrictEqual(commonBefore, commonAfter)) output.push({ path: '/catalogueOrder', change: 'changed' });
   // Array order within the task payload is material. Do not sort stages or rooms.
   changes(before.detail, after.detail, '/detail', output);
-  const targetChange = before.targetId === after.targetId ? 'same' : before.targetId === null ? 'createdOrNamed' :
-    after.targetId === null ? 'removedOrRenamed' : 'identityChanged';
+  const targetChange =
+    before.targetId === after.targetId
+      ? 'same'
+      : before.targetId === null
+        ? 'createdOrNamed'
+        : after.targetId === null
+          ? 'removedOrRenamed'
+          : 'identityChanged';
   return { targetChange, beforeTargetId: before.targetId, afterTargetId: after.targetId, changes: output };
 }
 
@@ -86,11 +110,18 @@ function load(path) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (process.argv.length !== 4) throw Error('Usage: node scripts/compare-native-shortcut-captures.mjs BEFORE.json AFTER.json');
+    if (process.argv.length !== 4)
+      throw Error('Usage: node scripts/compare-native-shortcut-captures.mjs BEFORE.json AFTER.json');
     console.log(JSON.stringify(compareCaptures(load(process.argv[2]), load(process.argv[3])), null, 2));
   } catch (error) {
     // JSON.parse errors can contain input values. Do not echo those.
-    console.error(error instanceof SyntaxError ? 'Invalid capture JSON' : error instanceof Error ? error.message : 'Comparison failed');
+    console.error(
+      error instanceof SyntaxError
+        ? 'Invalid capture JSON'
+        : error instanceof Error
+          ? error.message
+          : 'Comparison failed',
+    );
     process.exitCode = 1;
   }
 }

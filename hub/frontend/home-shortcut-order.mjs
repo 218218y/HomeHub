@@ -8,8 +8,14 @@ export const shortcutKey = item => `${item.app}:${item.port}:${item.id}`;
 function validKey(value) {
   if (typeof value !== 'string') return false;
   const match = /^([^:]+):(\d{4,5}):(.+)$/.exec(value);
-  return !!match && shortcutApps.includes(match[1]) && Number(match[2]) >= 1024 &&
-    Number(match[2]) <= 65535 && String(Number(match[2])) === match[2] && validShortcutId(match[3]);
+  return (
+    !!match &&
+    shortcutApps.includes(match[1]) &&
+    Number(match[2]) >= 1024 &&
+    Number(match[2]) <= 65535 &&
+    String(Number(match[2])) === match[2] &&
+    validShortcutId(match[3])
+  );
 }
 
 export function parseShortcutOrder(raw) {
@@ -18,7 +24,9 @@ export function parseShortcutOrder(raw) {
     const value = JSON.parse(raw);
     if (!Array.isArray(value) || value.length > maxEntries || !value.every(validKey)) return [];
     return [...new Set(value)];
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 
 // A saved order is a preference, never a source of device selection. Newly
@@ -51,7 +59,11 @@ export function moveShortcut(order, key, offset) {
 }
 
 export function readShortcutOrder(storage) {
-  try { return parseShortcutOrder(storage.getItem(orderStorageKey)); } catch { return undefined; }
+  try {
+    return parseShortcutOrder(storage.getItem(orderStorageKey));
+  } catch {
+    return undefined;
+  }
 }
 
 export function writeShortcutOrder(storage, order) {
@@ -60,7 +72,9 @@ export function writeShortcutOrder(storage, order) {
     const value = JSON.stringify(order);
     storage.setItem(orderStorageKey, value);
     return storage.getItem(orderStorageKey) === value;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 // Eight-pixel tracks, with at least twelve pixels of separation between cards.

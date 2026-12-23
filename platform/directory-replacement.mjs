@@ -8,13 +8,17 @@ import { runtime } from './paths.mjs';
 const exec = promisify(execFile);
 const ends = /** @type {const} */ (['.replace-new', '.replace-old']);
 /** @param {string} path */
-const attributes = path => fs.lstat(path).catch(error => {
-  if (error.code !== 'ENOENT') throw error;
-});
+const attributes = path =>
+  fs.lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
 
 /** @param {string} action @param {string} destination @param {string} parameter */
 function perform(action, destination, parameter) {
-  return exec(join(runtime, 'HomeHub-Job.exe'), [action, destination, parameter], { windowsHide: true, timeout: 30000 });
+  return exec(join(runtime, 'HomeHub-Job.exe'), [action, destination, parameter], {
+    windowsHide: true,
+    timeout: 30000,
+  });
 }
 
 /** @param {string} destination @param {string} prepared */
@@ -28,6 +32,6 @@ export async function recoverDirectory(destination, verify) {
   const [next, previous] = await Promise.all([attributes(destination + ends[0]), attributes(destination + ends[1])]);
   if (!next && !previous) return;
   const current = await attributes(destination);
-  const verified = !current && next && await verify(pending).catch(() => false);
+  const verified = !current && next && (await verify(pending).catch(() => false));
   await perform('--recover-directory', destination, verified ? 'verified' : 'previous');
 }

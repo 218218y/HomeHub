@@ -18,8 +18,11 @@ export class Incidents {
   readonly #clock: () => number;
   readonly #open = new Map<string, Incident>();
 
-  constructor(began: (id: string, action: string, error: unknown) => void, ended: (id: string, action: string) => void,
-    clock: () => number = () => performance.now()) {
+  constructor(
+    began: (id: string, action: string, error: unknown) => void,
+    ended: (id: string, action: string) => void,
+    clock: () => number = () => performance.now(),
+  ) {
     this.#began = began;
     this.#ended = ended;
     this.#clock = clock;
@@ -51,8 +54,9 @@ export class Incidents {
 
   /** Never rejects. The answer is whether the task succeeded. */
   async watch(id: string, action: string, task: () => unknown, patience = 0): Promise<boolean> {
-    try { await task(); }
-    catch (error) {
+    try {
+      await task();
+    } catch (error) {
       this.failed(id, action, error, patience);
       return false;
     }

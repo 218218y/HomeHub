@@ -11,8 +11,10 @@ export function presentationAssets({ brandIcon = false, versioned = false, relat
   const files = brandIcon ? { ...assets, 'favicon.svg': 'image/svg+xml' } : assets;
   // Stable asset paths are part of the gateway contract. Version the URL rather
   // than reusing a browser's previously immutable copy after an update.
-  const url = name => (relative ? './assets/' : '/assets/') + name + (versioned
-    ? '?v=' + createHash('sha256').update(source(name)).digest('hex').slice(0, 24) : '');
+  const url = name =>
+    (relative ? './assets/' : '/assets/') +
+    name +
+    (versioned ? '?v=' + createHash('sha256').update(source(name)).digest('hex').slice(0, 24) : '');
   return {
     name: 'homehub-presentation-assets',
     configureServer(server) {
@@ -30,10 +32,13 @@ export function presentationAssets({ brandIcon = false, versioned = false, relat
       order: 'post',
       handler(html) {
         const marker = '<!-- homehub-presentation -->';
-        if (html.split(marker).length !== 2) throw new Error('Expected exactly one HomeHub presentation bootstrap marker');
-        return html.replace(marker,
+        if (html.split(marker).length !== 2)
+          throw new Error('Expected exactly one HomeHub presentation bootstrap marker');
+        return html.replace(
+          marker,
           `<link rel="stylesheet" href="${url('presentation.css')}">\n` +
-          `<script src="${url('presentation.js')}" blocking="render"></script>`);
+            `<script src="${url('presentation.js')}" blocking="render"></script>`,
+        );
       },
     },
     generateBundle: {

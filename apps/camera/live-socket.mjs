@@ -11,8 +11,13 @@ function frame(opcode, payload) {
   const header = Buffer.alloc(length < 126 ? 2 : length <= 65535 ? 4 : 10);
   header[0] = 0x80 | opcode;
   if (length < 126) header[1] = length;
-  else if (length <= 65535) { header[1] = 126; header.writeUInt16BE(length, 2); }
-  else { header[1] = 127; header.writeBigUInt64BE(BigInt(length), 2); }
+  else if (length <= 65535) {
+    header[1] = 126;
+    header.writeUInt16BE(length, 2);
+  } else {
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(length), 2);
+  }
   return Buffer.concat([header, payload]);
 }
 
@@ -27,9 +32,15 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
   socket.once('end', () => socket.destroy());
   socket.on('error', () => socket.destroy());
   if (socket.destroyed) return;
-  const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  const accept = createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+    .digest('base64');
   socket.setTimeout(0);
-  socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' +
+      accept +
+      '\r\n\r\n',
+  );
 
   function send(opcode, payload) {
     if (closing || socket.destroyed || socket.writableLength + payload.length + 10 > mediaQueueLimit) {
@@ -51,12 +62,21 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
   }
   // A lease sends nothing else, so a device that vanished from the network would
   // keep its camera until TCP gives up. An open page always answers a ping.
-  const check = checkMs ? setInterval(() => {
-    if (closing) return;
-    if (!answered) { socket.destroy(); return; }
-    answered = false;
-    try { send(9, Buffer.alloc(0)); } catch { /* The socket was destroyed. */ }
-  }, checkMs).unref() : undefined;
+  const check = checkMs
+    ? setInterval(() => {
+        if (closing) return;
+        if (!answered) {
+          socket.destroy();
+          return;
+        }
+        answered = false;
+        try {
+          send(9, Buffer.alloc(0));
+        } catch {
+          /* The socket was destroyed. */
+        }
+      }, checkMs).unref()
+    : undefined;
   socket.once('close', () => clearInterval(check));
   function receive(chunk) {
     if (closing) return;
@@ -67,7 +87,8 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
       const opcode = pending[0] & 15;
       const length = pending[1] & 127;
       if (pending[0] !== (0x80 | opcode) || !(pending[1] & 128) || length > 125 || ![8, 9, 10].includes(opcode)) {
-        close(1002); return;
+        close(1002);
+        return;
       }
       if (pending.length < 6 + length) return;
       const mask = pending.subarray(2, 6);
@@ -80,31 +101,40 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
         return;
       }
       if (opcode === 9) {
-        try { send(10, payload); } catch { return; }
+        try {
+          send(10, payload);
+        } catch {
+          return;
+        }
       } else answered = true;
     }
   }
   socket.on('data', receive);
   if (head.length) receive(head);
   try {
-    if (!abort.signal.aborted) await stream(abort.signal, (kind, bytes) => {
-      if (kind === 'F') {
-        const type = bytes.toString('ascii');
-        if (format || !videoType.test(type)) throw new DeviceError('clipIncomplete');
-        format = true;
-        text('mse', type);
-      } else if (kind === 'ready') text('ready');
-      else if (kind === 'Q' && format) {
-        const type = bytes.toString('ascii');
-        if (!videoType.test(type)) throw new DeviceError('clipIncomplete');
-        text('mse-reconfigure', type);
-      } else if (kind === 'G' && format) text('recording-source', JSON.parse(bytes));
-      else if (kind === 'M' && format) send(2, bytes);
-    });
+    if (!abort.signal.aborted)
+      await stream(abort.signal, (kind, bytes) => {
+        if (kind === 'F') {
+          const type = bytes.toString('ascii');
+          if (format || !videoType.test(type)) throw new DeviceError('clipIncomplete');
+          format = true;
+          text('mse', type);
+        } else if (kind === 'ready') text('ready');
+        else if (kind === 'Q' && format) {
+          const type = bytes.toString('ascii');
+          if (!videoType.test(type)) throw new DeviceError('clipIncomplete');
+          text('mse-reconfigure', type);
+        } else if (kind === 'G' && format) text('recording-source', JSON.parse(bytes));
+        else if (kind === 'M' && format) send(2, bytes);
+      });
     close(1000);
   } catch (error) {
     if (!abort.signal.aborted && !closing && !socket.destroyed) {
-      try { text('error', error instanceof DeviceError ? error.message : 'cameraUnavailable'); } catch { /* Socket closed. */ }
+      try {
+        text('error', error instanceof DeviceError ? error.message : 'cameraUnavailable');
+      } catch {
+        /* Socket closed. */
+      }
       close(1011);
     }
   }

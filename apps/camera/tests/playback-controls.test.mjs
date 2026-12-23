@@ -14,7 +14,8 @@ function surface() {
 
 test('playback controls expire at the same interval even while the pointer is still over the picture', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const live = surface(), archive = surface();
+  const live = surface(),
+    archive = surface();
   const lifetime = new AbortController();
   bindPlaybackActivity(live, { signal: lifetime.signal });
   bindPlaybackActivity(archive, { className: 'archive-playback-active', signal: lifetime.signal });
@@ -44,11 +45,11 @@ test('playback controls expire at the same interval even while the pointer is st
 
 test('precision touchpad pinch increases gain without changing ordinary wheel zoom', () => {
   for (const delta of [-160, -20, -3, 0, 3, 20, 160]) {
-    assert.equal(wheelZoomFactor(delta), Math.exp(-delta * .003));
+    assert.equal(wheelZoomFactor(delta), Math.exp(-delta * 0.003));
     assert.ok(Math.abs(wheelZoomFactor(delta, 0, true) * wheelZoomFactor(-delta, 0, true) - 1) < 1e-12);
   }
   assert.equal(wheelZoomFactor(-1000), wheelZoomFactor(-160));
-  assert.equal(wheelZoomFactor(-3, 1), Math.exp(80 * .003));
+  assert.equal(wheelZoomFactor(-3, 1), Math.exp(80 * 0.003));
   assert.ok(wheelZoomFactor(-20, 0, true) > 1.2);
   assert.ok(wheelZoomFactor(-20, 0, true) > wheelZoomFactor(-20));
 });

@@ -8,7 +8,11 @@ function storage(entries = []) {
 }
 
 test('legacy camera preferences survive until an explicit bulk selection', () => {
-  const disk = storage([['camera-hub.quality.a', 'high'], ['camera-hub.quality.b', 'low'], ['camera-hub.quality.c', 'invalid']]);
+  const disk = storage([
+    ['camera-hub.quality.a', 'high'],
+    ['camera-hub.quality.b', 'low'],
+    ['camera-hub.quality.c', 'invalid'],
+  ]);
   let preferences = createLiveQualityPreference(disk);
   assert.equal(preferences.defaultValue, 'auto');
   assert.equal(preferences.valueFor('a'), 'high');
@@ -47,7 +51,8 @@ test('bulk changes override every camera, including offline cameras, and permit 
 
 test('storage synchronization, invalid data and storage failure are safe', () => {
   const disk = storage([[liveQualityKey, 'corrupt']]);
-  const a = createLiveQualityPreference(disk), b = createLiveQualityPreference(disk);
+  const a = createLiveQualityPreference(disk),
+    b = createLiveQualityPreference(disk);
   assert.equal(a.defaultValue, 'auto');
   assert.equal(a.setAll('constructor'), false);
   a.setAll('low');
@@ -57,7 +62,14 @@ test('storage synchronization, invalid data and storage failure are safe', () =>
   assert.equal(b.valueFor('new'), 'low');
   assert.equal(b.sync(null), true);
   assert.equal(b.valueFor('new'), 'auto');
-  const blocked = createLiveQualityPreference({ getItem() { throw Error(); }, setItem() { throw Error(); } });
+  const blocked = createLiveQualityPreference({
+    getItem() {
+      throw Error();
+    },
+    setItem() {
+      throw Error();
+    },
+  });
   assert.equal(blocked.setAll('high'), false);
   assert.equal(blocked.valueFor('new'), 'high');
   assert.equal(blocked.setCamera('a', 'low'), false);

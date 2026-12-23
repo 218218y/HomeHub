@@ -28,15 +28,18 @@ export function boundedCameraWork(activeLimit: number, waitingLimit: number) {
     }
     if (waiting.length >= waitingLimit) throw new DeviceError('cameraBusy', 429);
     await new Promise<void>((resolve, reject) => {
-      const entry: Waiter = { grant() {
-        signal.removeEventListener('abort', entry.cancel);
-        resolve();
-      }, cancel() {
-        const position = waiting.indexOf(entry);
-        if (position !== -1) waiting.splice(position, 1);
-        signal.removeEventListener('abort', entry.cancel);
-        reject(signal.reason);
-      } };
+      const entry: Waiter = {
+        grant() {
+          signal.removeEventListener('abort', entry.cancel);
+          resolve();
+        },
+        cancel() {
+          const position = waiting.indexOf(entry);
+          if (position !== -1) waiting.splice(position, 1);
+          signal.removeEventListener('abort', entry.cancel);
+          reject(signal.reason);
+        },
+      };
       waiting.push(entry);
       signal.addEventListener('abort', entry.cancel, { once: true });
     });
@@ -47,7 +50,17 @@ export function boundedCameraWork(activeLimit: number, waitingLimit: number) {
     try {
       signal.throwIfAborted();
       return await task();
-    } finally { release(); }
+    } finally {
+      release();
+    }
   }
-  return { run, get active() { return active; }, get waiting() { return waiting.length; } };
+  return {
+    run,
+    get active() {
+      return active;
+    },
+    get waiting() {
+      return waiting.length;
+    },
+  };
 }

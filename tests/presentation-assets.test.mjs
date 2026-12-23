@@ -14,7 +14,13 @@ test('Dreame bootstrap URLs bypass legacy immutable entries and match emitted co
   plugin.generateBundle.handler.call({ emitFile: asset => emitted.set(asset.fileName, asset.source) });
   assert.equal(emitted.size, 2);
   let middleware;
-  plugin.configureServer({ middlewares: { use: fn => { middleware = fn; } } });
+  plugin.configureServer({
+    middlewares: {
+      use: fn => {
+        middleware = fn;
+      },
+    },
+  });
   for (const [name, content] of emitted) {
     const hash = createHash('sha256').update(content).digest('hex').slice(0, 24);
     const url = `/${name}?v=${hash}`;
@@ -23,7 +29,16 @@ test('Dreame bootstrap URLs bypass legacy immutable entries and match emitted co
     assert.equal(content, readFileSync(new URL('../shared/ui/' + name.split('/').pop(), import.meta.url), 'utf8'));
     const headers = new Map();
     let response;
-    middleware({ url }, { setHeader: (key, value) => headers.set(key, value), end: body => { response = body; } }, () => assert.fail('asset was not served'));
+    middleware(
+      { url },
+      {
+        setHeader: (key, value) => headers.set(key, value),
+        end: body => {
+          response = body;
+        },
+      },
+      () => assert.fail('asset was not served'),
+    );
     assert.equal(response, content);
     assert.equal(headers.get('Cache-Control'), 'no-store');
   }
@@ -31,14 +46,12 @@ test('Dreame bootstrap URLs bypass legacy immutable entries and match emitted co
   assert.match(presentationAssets().transformIndexHtml.handler(html), /src="\/assets\/presentation\.js"/);
 });
 
-
 test('presentation build rejects a missing or duplicated bootstrap marker', () => {
   const transform = presentationAssets().transformIndexHtml.handler;
   assert.throws(() => transform('<html><head></head></html>'), /exactly one/);
   assert.throws(() => transform(html.replace('</head>', '<!-- homehub-presentation --></head>')), /exactly one/);
   assert.match(transform(html), /presentation\.js/);
 });
-
 
 test('DEV uses the presentation transform only for marker-based source templates', () => {
   for (const name of ['index', 'manage']) {
@@ -55,9 +68,11 @@ test('DEV uses the presentation transform only for marker-based source templates
   assert.match(shell, /src=\{prefix \+ 'assets\/presentation\.js'\}\s+blocking="render"/);
   assert.match(shell, /href=\{prefix \+ 'assets\/presentation\.css'\}/);
   for (const [id, file] of Object.entries({
-    aircare:'apps/aircare/web/index.html', lighting:'apps/lighting/web/index.html',
-    switcher:'apps/switcher/web/index.html', climate:'apps/climate/frontend/index.html',
-    dreame:'apps/dreame/apps/web/index.html',
+    aircare: 'apps/aircare/web/index.html',
+    lighting: 'apps/lighting/web/index.html',
+    switcher: 'apps/switcher/web/index.html',
+    climate: 'apps/climate/frontend/index.html',
+    dreame: 'apps/dreame/apps/web/index.html',
   })) {
     assert.equal(usesServerRenderedPages(id), false, id);
     const plugins = sourcePresentationPlugins(id);
@@ -65,7 +80,10 @@ test('DEV uses the presentation transform only for marker-based source templates
     const template = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
     const transformed = plugins[0].transformIndexHtml.handler(template);
     assert.doesNotMatch(transformed, /<!-- homehub-presentation -->/);
-    for (const [attribute, file] of [['src', 'presentation.js'], ['href', 'presentation.css']]) {
+    for (const [attribute, file] of [
+      ['src', 'presentation.js'],
+      ['href', 'presentation.css'],
+    ]) {
       assert.equal(transformed.split(`${attribute}="./assets/${file}`).length - 1, 1, id);
     }
     assert.throws(() => plugins[0].transformIndexHtml.handler('<html/>'), /exactly one/);

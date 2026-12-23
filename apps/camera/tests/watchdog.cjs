@@ -27,7 +27,9 @@ async function testPort() {
     // present so the launcher does not invoke a repository build from TEMP.
     await fs.mkdir(path.join(directory, '.web'));
     await fs.writeFile(path.join(directory, '.web', 'camera-shell.js'), '');
-    await fs.writeFile(path.join(directory, 'server.mjs'), `
+    await fs.writeFile(
+      path.join(directory, 'server.mjs'),
+      `
       import { createServer } from 'node:http';
       import { existsSync, writeFileSync } from 'node:fs';
       const started = existsSync('node-started');
@@ -41,15 +43,24 @@ async function testPort() {
       setInterval(() => {
         if (existsSync('test-done') || Date.now() >= deadline) process.exit(0);
       }, 150).unref();
-    `);
+    `,
+    );
     const engine = await fetch('http://127.0.0.1:38736/api', { signal: AbortSignal.timeout(4000) });
     assert.ok(engine.ok, 'The isolated watchdog test uses the running local go2rtc');
-    watcher = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher,
-      '-Watch', '-NoBrowser', '-CamerasOnly'], {
-      cwd: directory, env: { ...process.env, CAMERA_HUB_PORT: String(port) }, windowsHide: true, stdio: 'ignore',
-    });
+    watcher = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher, '-Watch', '-NoBrowser', '-CamerasOnly'],
+      {
+        cwd: directory,
+        env: { ...process.env, CAMERA_HUB_PORT: String(port) },
+        windowsHide: true,
+        stdio: 'ignore',
+      },
+    );
     let launchError;
-    watcher.on('error', error => { launchError = error; });
+    watcher.on('error', error => {
+      launchError = error;
+    });
     const deadline = performance.now() + 80000;
     let first;
     let recovered;
@@ -57,7 +68,8 @@ async function testPort() {
       if (launchError) throw launchError;
       assert.equal(watcher.exitCode, null, 'The isolated watcher must stay running');
       const status = await fetch('http://127.0.0.1:' + port + '/health/live', { signal: AbortSignal.timeout(800) })
-        .then(response => response.json()).catch(() => null);
+        .then(response => response.json())
+        .catch(() => null);
       if (status?.recovered) recovered = status.pid;
       else if (status) first = status.pid;
       if (!recovered) await delay(400);
@@ -77,4 +89,7 @@ async function testPort() {
     assert.ok(path.basename(resolved).startsWith('camera-watchdog-test-'));
     await fs.rm(resolved, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

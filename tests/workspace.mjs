@@ -9,8 +9,9 @@ export async function testWorkspace(test, prefix, beforeRemove) {
   const parent = await fs.realpath(root);
   const workspace = await fs.mkdtemp(join(parent, prefix + '-'));
   test.after(async () => {
-    try { await beforeRemove?.(); }
-    finally {
+    try {
+      await beforeRemove?.();
+    } finally {
       const actual = await fs.realpath(workspace);
       // eslint-disable-next-line no-unsafe-finally -- Never delete another folder, whatever failed before.
       if (actual !== workspace || dirname(actual) !== parent) throw new Error('Test workspace path changed');

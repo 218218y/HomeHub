@@ -2,8 +2,12 @@ import { execFile } from 'node:child_process';
 import { document } from './definition-contract.mts';
 
 type Adapter = 'climate' | 'lighting';
-type PlanInput = { catalog: { cursor: number }; definitions: { cursor: number; adapter: Adapter };
-  afterUtc: string; throughUtc: string };
+type PlanInput = {
+  catalog: { cursor: number };
+  definitions: { cursor: number; adapter: Adapter };
+  afterUtc: string;
+  throughUtc: string;
+};
 
 export function previewWindow(after?: string, through?: string) {
   const now = Date.now();
@@ -31,25 +35,57 @@ export async function schedulePreview(executable: string, input: PlanInput) {
   const payload = Buffer.from(JSON.stringify(input));
   if (payload.length > 393216) throw new Error('Shared configuration exceeds the installed planner input limit');
   const result = await new Promise<string>((resolve, reject) => {
-    const child = execFile(executable, ['--homehub-plan'], {
-      windowsHide: true, timeout: 12000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8',
-    }, (error, stdout) => {
-      if (error) reject(new Error('The installed component could not preview this configuration and time window'));
-      else resolve(stdout);
-    });
+    const child = execFile(
+      executable,
+      ['--homehub-plan'],
+      {
+        windowsHide: true,
+        timeout: 12000,
+        maxBuffer: 8 * 1024 * 1024,
+        encoding: 'utf8',
+      },
+      (error, stdout) => {
+        if (error) reject(new Error('The installed component could not preview this configuration and time window'));
+        else resolve(stdout);
+      },
+    );
     // The callback handles early process exit without exposing the planner input.
     child.stdin?.on('error', () => {});
     child.stdin?.end(payload);
   });
-  if (Buffer.byteLength(result) > 480000) throw new Error('The plan is too large to display. Select a shorter UTC window.');
+  if (Buffer.byteLength(result) > 480000)
+    throw new Error('The plan is too large to display. Select a shorter UTC window.');
   let plan;
   try {
-    plan = document(JSON.parse(result), ['adapter', 'catalogCursor', 'definitionCursor', 'conflicts', 'occurrences', 'operations']);
-  } catch { throw new Error('Invalid installed schedule plan'); }
-  if (plan.adapter !== input.definitions.adapter || plan.definitionCursor !== input.definitions.cursor ||
-      plan.catalogCursor !== input.catalog.cursor || !Array.isArray(plan.conflicts) ||
-      !Array.isArray(plan.occurrences) || !Array.isArray(plan.operations)) throw new Error('Invalid installed schedule plan');
-  return { adapter: plan.adapter, catalogCursor: plan.catalogCursor, definitionCursor: plan.definitionCursor,
-    conflicts: plan.conflicts, occurrences: plan.occurrences, operations: plan.operations,
-    afterUtc: input.afterUtc, throughUtc: input.throughUtc, writeReady: false };
+    plan = document(JSON.parse(result), [
+      'adapter',
+      'catalogCursor',
+      'definitionCursor',
+      'conflicts',
+      'occurrences',
+      'operations',
+    ]);
+  } catch {
+    throw new Error('Invalid installed schedule plan');
+  }
+  if (
+    plan.adapter !== input.definitions.adapter ||
+    plan.definitionCursor !== input.definitions.cursor ||
+    plan.catalogCursor !== input.catalog.cursor ||
+    !Array.isArray(plan.conflicts) ||
+    !Array.isArray(plan.occurrences) ||
+    !Array.isArray(plan.operations)
+  )
+    throw new Error('Invalid installed schedule plan');
+  return {
+    adapter: plan.adapter,
+    catalogCursor: plan.catalogCursor,
+    definitionCursor: plan.definitionCursor,
+    conflicts: plan.conflicts,
+    occurrences: plan.occurrences,
+    operations: plan.operations,
+    afterUtc: input.afterUtc,
+    throughUtc: input.throughUtc,
+    writeReady: false,
+  };
 }

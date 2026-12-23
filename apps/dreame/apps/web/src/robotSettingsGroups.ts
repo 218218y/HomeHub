@@ -13,11 +13,15 @@ export const robotSettingGroups = [
   { id: 'quiet', title: 'settingsGroupQuiet', hint: 'settingsGroupQuietHint' },
 ] as const satisfies readonly { id: string; title: TextKey; hint: TextKey }[];
 
-export type RobotSettingGroupId = typeof robotSettingGroups[number]['id'];
+export type RobotSettingGroupId = (typeof robotSettingGroups)[number]['id'];
 
 function normalize(value: string): string {
-  return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return value
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 }
 
 // Search is at group level, not row level, so prerequisites stay visible next

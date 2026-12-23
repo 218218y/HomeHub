@@ -14,7 +14,10 @@ class TalkCapture extends AudioWorkletProcessor {
 
   process(inputs) {
     const mono = inputs[0]?.[0];
-    if (!mono) { this.offset = 0; return true; }
+    if (!mono) {
+      this.offset = 0;
+      return true;
+    }
     for (let i = 0; i < mono.length; i++) {
       if (!this.offset) this.startFrame = currentFrame + i;
       this.block[this.offset++] = mono[i];

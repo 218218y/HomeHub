@@ -1,12 +1,28 @@
 import { readJson } from './bounded-json.js';
 /** @param {{talkPCMA?: boolean}} [features] */
-export const supportsLiveTalk = features => Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia &&
-  window.AudioContext && window.AudioWorkletNode && (features?.talkPCMA || window.AudioData && window.AudioEncoder));
+export const supportsLiveTalk = features =>
+  Boolean(
+    window.isSecureContext &&
+    navigator.mediaDevices?.getUserMedia &&
+    window.AudioContext &&
+    window.AudioWorkletNode &&
+    (features?.talkPCMA || (window.AudioData && window.AudioEncoder)),
+  );
 
-const format = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 32000,
-  opus: { format: 'opus', frameDuration: 20000, application: 'lowdelay' } };
-const widebandFormat = { codec: 'opus', sampleRate: 16000, numberOfChannels: 1, bitrate: 16000,
-  opus: { format: 'opus', frameDuration: 40000, application: 'voip', signal: 'voice' } };
+const format = {
+  codec: 'opus',
+  sampleRate: 48000,
+  numberOfChannels: 1,
+  bitrate: 32000,
+  opus: { format: 'opus', frameDuration: 20000, application: 'lowdelay' },
+};
+const widebandFormat = {
+  codec: 'opus',
+  sampleRate: 16000,
+  numberOfChannels: 1,
+  bitrate: 16000,
+  opus: { format: 'opus', frameDuration: 40000, application: 'voip', signal: 'voice' },
+};
 const captureOptions = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false };
 
 // Convert signed PCM16 to G.711 A-law, one byte per mono sample.
@@ -25,8 +41,14 @@ function encodeALaw(samples) {
 export function createTalkCoordinator() {
   let owner;
   return {
-    acquire(turn) { if (owner) return false; owner = turn; return true; },
-    release(turn) { if (owner === turn) owner = undefined; },
+    acquire(turn) {
+      if (owner) return false;
+      owner = turn;
+      return true;
+    },
+    release(turn) {
+      if (owner === turn) owner = undefined;
+    },
   };
 }
 
@@ -52,19 +74,39 @@ const notices = {
   busy: 'אין גישה למיקרופון. בדקו שהוא דלוק ושאין תוכנה אחרת שתופסת אותו',
 };
 const captureProblems = { NotFoundError: 'missing', NotReadableError: 'busy', AbortError: 'busy' };
-const captureFailure = error => error.name !== 'NotAllowedError' ? 'פתיחת השיחה נכשלה'
-  : /system/i.test(error.message) ? 'המחשב חוסם את המיקרופון. אפשרו גישה למיקרופון בהגדרות הפרטיות של Windows' : 'דרושה הרשאת מיקרופון';
-const peakOf = samples => { let peak = 0; for (const sample of samples) peak = Math.max(peak, Math.abs(sample)); return peak; };
+const captureFailure = error =>
+  error.name !== 'NotAllowedError'
+    ? 'פתיחת השיחה נכשלה'
+    : /system/i.test(error.message)
+      ? 'המחשב חוסם את המיקרופון. אפשרו גישה למיקרופון בהגדרות הפרטיות של Windows'
+      : 'דרושה הרשאת מיקרופון';
+const peakOf = samples => {
+  let peak = 0;
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  return peak;
+};
 // Opening the microphone again must never raise an unexpected permission prompt.
 const mayReopen = async () => {
-  try { return (await navigator.permissions.query({ name: 'microphone' })).state === 'granted'; } catch { return false; }
+  try {
+    return (await navigator.permissions.query({ name: 'microphone' })).state === 'granted';
+  } catch {
+    return false;
+  }
 };
 
 export function speechQueue(send, fail, now = () => performance.now(), frameMs = 20) {
   const batchMinimum = 80 / frameMs;
   const queueLimit = maximumQueuedMs / frameMs;
   const pending = [];
-  const stats = { submitted: 0, acknowledged: 0, browserDropped: 0, workerDropped: 0, peakQueueMs: 0, peakReplyMs: 0, lastReplyMs: 0 };
+  const stats = {
+    submitted: 0,
+    acknowledged: 0,
+    browserDropped: 0,
+    workerDropped: 0,
+    peakQueueMs: 0,
+    peakReplyMs: 0,
+    lastReplyMs: 0,
+  };
   let sending = false;
   let closed = false;
   let worker;
@@ -85,15 +127,20 @@ export function speechQueue(send, fail, now = () => performance.now(), frameMs =
     const packets = pending.splice(0).map(frame => frame.encoded);
     sending = true;
     stats.submitted += packets.length;
-    void send(packets).then(result => {
-      stats.acknowledged += packets.length;
-      stats.lastReplyMs = Math.max(0, Math.round(now() - at));
-      stats.peakReplyMs = Math.max(stats.peakReplyMs, stats.lastReplyMs);
-      if (Number.isInteger(result?.dropped) && result.dropped >= 0) stats.workerDropped += result.dropped;
-      worker = result?.metrics ?? worker;
-      sending = false;
-      flush();
-    }, () => { if (!closed) fail(); });
+    void send(packets).then(
+      result => {
+        stats.acknowledged += packets.length;
+        stats.lastReplyMs = Math.max(0, Math.round(now() - at));
+        stats.peakReplyMs = Math.max(stats.peakReplyMs, stats.lastReplyMs);
+        if (Number.isInteger(result?.dropped) && result.dropped >= 0) stats.workerDropped += result.dropped;
+        worker = result?.metrics ?? worker;
+        sending = false;
+        flush();
+      },
+      () => {
+        if (!closed) fail();
+      },
+    );
   }
 
   return {
@@ -104,7 +151,10 @@ export function speechQueue(send, fail, now = () => performance.now(), frameMs =
       prune(at);
       flush();
     },
-    close() { closed = true; pending.length = 0; },
+    close() {
+      closed = true;
+      pending.length = 0;
+    },
     stats: () => ({ ...stats, worker }),
   };
 }
@@ -115,15 +165,32 @@ export function playerAudioState(player) {
   if (!video) return undefined;
   try {
     const ranges = video.buffered;
-    return { muted: video.muted, volume: video.volume, paused: video.paused,
-      readyState: video.readyState, currentTime: video.currentTime,
+    return {
+      muted: video.muted,
+      volume: video.volume,
+      paused: video.paused,
+      readyState: video.readyState,
+      currentTime: video.currentTime,
       bufferedEnd: ranges?.length ? ranges.end(ranges.length - 1) : undefined,
-      mimeType: player.metrics?.mimeType };
-  } catch { return undefined; } // a disposed video must not interrupt speaker cleanup
+      mimeType: player.metrics?.mimeType,
+    };
+  } catch {
+    return undefined;
+  } // a disposed video must not interrupt speaker cleanup
 }
 
 /** @param {{request?: typeof fetch, worklet?: string, signal?: AbortSignal, prepare?: () => boolean}} [options] */
-export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true, coordinator = createTalkCoordinator(), lab = {}, mount = '', options = {}) {
+export function bindLiveTalk(
+  camera,
+  status,
+  listen,
+  reconnect,
+  allowed = () => true,
+  coordinator = createTalkCoordinator(),
+  lab = {},
+  mount = '',
+  options = {},
+) {
   const { request = fetch, worklet = mount + '/assets/talk-capture.js', signal, prepare = () => false } = options;
   const button = camera.buttons.talk;
   const address = mount + '/api/devices/' + camera.id + '/talk';
@@ -137,15 +204,22 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     status.hidden = !text;
   };
   const command = (turn, action, packets) => {
-    const signal = action === 'stop' ? AbortSignal.timeout(3200) : AbortSignal.any([turn.cancel.signal, AbortSignal.timeout(4500)]);
+    const signal =
+      action === 'stop' ? AbortSignal.timeout(3200) : AbortSignal.any([turn.cancel.signal, AbortSignal.timeout(4500)]);
     return request(address, {
       method: 'POST',
       keepalive: action === 'stop',
       signal,
       headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'talk' },
-      body: JSON.stringify({ view: turn.view, lease: turn.lease, generation: turn.generation, action, packets,
+      body: JSON.stringify({
+        view: turn.view,
+        lease: turn.lease,
+        generation: turn.generation,
+        action,
+        packets,
         ...(action === 'start' && turn.pcma && { codec: 'pcma' }),
-        ...(action === 'start' && turn.probe && { probe: true, frameMs: turn.probe }) }),
+        ...(action === 'start' && turn.probe && { probe: true, frameMs: turn.probe }),
+      }),
     }).then(async response => {
       if (response.ok) {
         const receipt = await readJson(response, signal, 64 * 1024).catch(() => undefined);
@@ -155,7 +229,9 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       }
       if (!response.ok && action === 'stop') {
         const error = await readJson(response, signal, 64 * 1024).catch(() => ({}));
-        throw Object.assign(new Error('speaker stop unconfirmed'), { reconnect: response.status === 410 || error.error === 'cameraUnavailable' });
+        throw Object.assign(new Error('speaker stop unconfirmed'), {
+          reconnect: response.status === 410 || error.error === 'cameraUnavailable',
+        });
       }
       await response.body?.cancel();
       if (!response.ok) throw new Error('speaker unavailable');
@@ -191,12 +267,19 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
         // a retry or keep the microphone reservation occupied.
         clearStop(turn.message);
         if (reply.probe && turn.probe) {
-          try { lab.received?.(reply.probe); } catch { message('השיחה נסגרה; דגימת המעבדה אינה זמינה'); }
+          try {
+            lab.received?.(reply.probe);
+          } catch {
+            message('השיחה נסגרה; דגימת המעבדה אינה זמינה');
+          }
         }
       }
     } catch (error) {
       if (stopping !== turn) return;
-      if (turn.detached) { clearStop(turn.message); return; }
+      if (turn.detached) {
+        clearStop(turn.message);
+        return;
+      }
       button.removeAttribute('aria-busy');
       turn.phase = error.reconnect || turn.attempts >= 2 ? 'reconnect' : 'retry';
       if (turn.phase === 'retry') showAction('נסה שוב לסגור את הדיבור', true);
@@ -205,16 +288,31 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     }
   }
 
-  const turnMetrics = turn => ({ ...(turn.speaker?.queue.stats() ?? turn.speech ?? {}), encoderDropped: turn.encoderDropped,
-    captureDropped: turn.captureDropped, peakCaptureMs: turn.peakCaptureMs, capture: turn.captureSettings,
+  const turnMetrics = turn => ({
+    ...(turn.speaker?.queue.stats() ?? turn.speech ?? {}),
+    encoderDropped: turn.encoderDropped,
+    captureDropped: turn.captureDropped,
+    peakCaptureMs: turn.peakCaptureMs,
+    capture: turn.captureSettings,
     microphone: { waiting: turn.waiting, pauses: turn.pauses, opened: turn.captures },
-    returnAudio: { ...turn.returnAudio, player: playerAudioState(turn.player) } });
+    returnAudio: { ...turn.returnAudio, player: playerAudioState(turn.player) },
+  });
 
   function releaseCapture(turn) {
     const { tracks, source } = turn;
     turn.tracks = turn.track = turn.source = undefined;
-    tracks?.forEach(track => { try { track.stop(); } catch { /* already gone */ } });
-    try { source?.disconnect(); } catch { /* already disposed */ }
+    tracks?.forEach(track => {
+      try {
+        track.stop();
+      } catch {
+        /* already gone */
+      }
+    });
+    try {
+      source?.disconnect();
+    } catch {
+      /* already disposed */
+    }
   }
 
   // Stop feeding one speaker connection. Its lease still has to be closed.
@@ -225,7 +323,11 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     clearTimeout(speaker.firstBatch);
     speaker.queue.close();
     turn.speech = speaker.queue.stats();
-    try { if (speaker.encoder && speaker.encoder.state !== 'closed') speaker.encoder.close(); } catch { /* already disposed */ }
+    try {
+      if (speaker.encoder && speaker.encoder.state !== 'closed') speaker.encoder.close();
+    } catch {
+      /* already disposed */
+    }
   }
 
   function stop(text = '', expected = current) {
@@ -236,13 +338,23 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     showAction('פתח דיבור דו־צדדי');
     // Stop the actual microphone before touching optional/disposed audio nodes.
     // No local teardown exception may prevent the speaker stop request.
-    const cleanup = fn => { try { fn(); } catch { /* resource already disposed */ } };
+    const cleanup = fn => {
+      try {
+        fn();
+      } catch {
+        /* resource already disposed */
+      }
+    };
     releaseCapture(expected);
     clearInterval(expected.checks);
     cleanup(() => navigator.mediaDevices.removeEventListener?.('devicechange', expected.devicesChanged));
-    cleanup(() => { if (expected.node) expected.node.port.onmessage = null; });
+    cleanup(() => {
+      if (expected.node) expected.node.port.onmessage = null;
+    });
     cleanup(() => expected.node?.disconnect());
-    cleanup(() => { void expected.context?.close().catch(() => {}); });
+    cleanup(() => {
+      void expected.context?.close().catch(() => {});
+    });
     const speaker = expected.speaker;
     if (speaker) silence(expected, speaker);
     lastMetrics = turnMetrics(expected);
@@ -255,7 +367,16 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       return;
     }
     const { lease, generation, view, probe } = speaker;
-    stopping = { lease, generation, view, player: expected.player, probe, reservation: expected.reservation, attempts: 0, message: text };
+    stopping = {
+      lease,
+      generation,
+      view,
+      player: expected.player,
+      probe,
+      reservation: expected.reservation,
+      attempts: 0,
+      message: text,
+    };
     stopping.confirmed = confirmStop(stopping);
   }
   // The conversation ends when the page is closed or the network is lost, not
@@ -267,8 +388,15 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   // Silence never ends or delays a call: people pause, and some microphones
   // deliver nothing at all between words. The status only says what is heard.
   function show(turn) {
-    const notice = turn.waiting ?? (!turn.speaker?.open ? undefined
-      : turn.track?.muted && turn.quietMs >= mutedMs ? 'muted' : turn.quietMs >= silentMs ? 'silent' : undefined);
+    const notice =
+      turn.waiting ??
+      (!turn.speaker?.open
+        ? undefined
+        : turn.track?.muted && turn.quietMs >= mutedMs
+          ? 'muted'
+          : turn.quietMs >= silentMs
+            ? 'silent'
+            : undefined);
     const text = notice ? notices[notice] : turn.speaker?.open ? 'השיחה פתוחה' : 'מתחבר לרמקול המצלמה…';
     if (turn.shown === text) return;
     turn.shown = text;
@@ -277,13 +405,26 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
 
   async function openSpeaker(turn) {
     const { format: encoderFormat, frameDuration, frameMs } = turn;
-    const speaker = turn.speaker = { view: turn.view, pcma: turn.pcma, probe: turn.probe,
-      lease: crypto.randomUUID(), generation: ++generation, cancel: new AbortController() };
+    const speaker = (turn.speaker = {
+      view: turn.view,
+      pcma: turn.pcma,
+      probe: turn.probe,
+      lease: crypto.randomUUID(),
+      generation: ++generation,
+      cancel: new AbortController(),
+    });
     turn.probe = undefined;
-    speaker.queue = speechQueue(packets => {
-      clearTimeout(speaker.firstBatch);
-      return command(speaker, 'frames', packets);
-    }, () => { if (!speaker.closing) failed(turn); }, undefined, frameMs);
+    speaker.queue = speechQueue(
+      packets => {
+        clearTimeout(speaker.firstBatch);
+        return command(speaker, 'frames', packets);
+      },
+      () => {
+        if (!speaker.closing) failed(turn);
+      },
+      undefined,
+      frameMs,
+    );
     show(turn);
     try {
       if (!turn.pcma) {
@@ -300,7 +441,9 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
             const age = Math.max(0, (turn.context.currentTime - (chunk.timestamp + chunk.duration) / 1000000) * 1000);
             speaker.queue.push(btoa(String.fromCharCode(...data)), age);
           },
-          error: () => { if (!speaker.closing) failed(turn); },
+          error: () => {
+            if (!speaker.closing) failed(turn);
+          },
         });
         speaker.encoder.configure(encoderFormat);
       }
@@ -323,8 +466,12 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     if (!speaker || speaker.closing) return;
     turn.pauses++;
     silence(turn, speaker);
-    try { await command(speaker, 'stop'); }
-    catch { failed(turn); return; } // the ordinary stop confirms the same lease again
+    try {
+      await command(speaker, 'stop');
+    } catch {
+      failed(turn);
+      return;
+    } // the ordinary stop confirms the same lease again
     if (current !== turn) return;
     turn.speaker = undefined;
     if (!turn.waiting) void openSpeaker(turn);
@@ -344,7 +491,8 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.renewed = false;
       show(turn);
     }
-    if (peak <= silentPeak) for (let i = 0; i < samples.length; i++) samples[i] = backgroundLevel * (2 * Math.random() - 1);
+    if (peak <= silentPeak)
+      for (let i = 0; i < samples.length; i++) samples[i] = backgroundLevel * (2 * Math.random() - 1);
   }
 
   function checkMicrophone(turn) {
@@ -369,8 +517,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   }
 
   async function reopenCapture(turn, expected = false) {
-    if (!expected && !await mayReopen() || current !== turn || turn.capturing) return;
-    try { await openCapture(turn); } catch (error) {
+    if ((!expected && !(await mayReopen())) || current !== turn || turn.capturing) return;
+    try {
+      await openCapture(turn);
+    } catch (error) {
       // A working call keeps the stream it already has.
       if (turn.waiting) stop(captureFailure(error), turn);
     }
@@ -383,21 +533,32 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     try {
       const capture = await navigator.mediaDevices.getUserMedia(captureOptions);
       tracks = capture.getTracks();
-      if (turn.cancel.signal.aborted) { tracks.forEach(track => track.stop()); return; }
+      if (turn.cancel.signal.aborted) {
+        tracks.forEach(track => track.stop());
+        return;
+      }
       const source = turn.context.createMediaStreamSource(capture);
       if (turn.node) source.connect(turn.node);
       releaseCapture(turn);
       Object.assign(turn, { tracks, source, waiting: undefined });
       turn.captures++;
-      const track = turn.track = tracks.find(item => item.kind === 'audio') ?? tracks[0];
+      const track = (turn.track = tracks.find(item => item.kind === 'audio') ?? tracks[0]);
       const settings = track.getSettings?.() ?? {};
-      turn.captureSettings = Object.fromEntries(['echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'sampleRate'].filter(key => typeof settings[key] === 'boolean' || typeof settings[key] === 'number').map(key => [key, settings[key]]));
-      track.addEventListener('ended', () => {
-        if (current !== turn || turn.track !== track) return;
-        releaseCapture(turn);
-        waitForMicrophone(turn, 'missing');
-        void reopenCapture(turn); // another microphone may already be the default
-      }, { once: true });
+      turn.captureSettings = Object.fromEntries(
+        ['echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'sampleRate']
+          .filter(key => typeof settings[key] === 'boolean' || typeof settings[key] === 'number')
+          .map(key => [key, settings[key]]),
+      );
+      track.addEventListener(
+        'ended',
+        () => {
+          if (current !== turn || turn.track !== track) return;
+          releaseCapture(turn);
+          waitForMicrophone(turn, 'missing');
+          void reopenCapture(turn); // another microphone may already be the default
+        },
+        { once: true },
+      );
       if (turn.node && !turn.speaker) void openSpeaker(turn);
     } catch (error) {
       if (turn.tracks !== tracks) tracks?.forEach(track => track.stop());
@@ -412,18 +573,37 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   }
 
   async function start() {
-    if (current || stopping || !allowed() || button.disabled || document.hidden || !supportsLiveTalk(camera.features)) return;
+    if (current || stopping || !allowed() || button.disabled || document.hidden || !supportsLiveTalk(camera.features))
+      return;
     const pcma = camera.features?.talkPCMA === true;
     const encoderFormat = camera.features?.talkWideband ? widebandFormat : format;
     const sampleRate = pcma ? 8000 : encoderFormat.sampleRate;
     const frameDuration = pcma ? 40000 : encoderFormat.opus.frameDuration;
     const frameMs = frameDuration / 1000;
-    const samplesPerFrame = sampleRate * frameMs / 1000;
-    const turn = { view: camera.owner, player: camera.player, pcma, format: encoderFormat, frameDuration, frameMs,
-      cancel: new AbortController(), nextSequence: 0, captureDropped: 0, peakCaptureMs: 0, encoderDropped: 0,
-      quietMs: 0, captureMs: 0, waitedMs: 0, pauses: 0, captures: 0 };
+    const samplesPerFrame = (sampleRate * frameMs) / 1000;
+    const turn = {
+      view: camera.owner,
+      player: camera.player,
+      pcma,
+      format: encoderFormat,
+      frameDuration,
+      frameMs,
+      cancel: new AbortController(),
+      nextSequence: 0,
+      captureDropped: 0,
+      peakCaptureMs: 0,
+      encoderDropped: 0,
+      quietMs: 0,
+      captureMs: 0,
+      waitedMs: 0,
+      pauses: 0,
+      captures: 0,
+    };
     turn.reservation = {};
-    if (!coordinator.acquire(turn.reservation)) { message('יש לסיים את השיחה הקודמת תחילה'); return; }
+    if (!coordinator.acquire(turn.reservation)) {
+      message('יש לסיים את השיחה הקודמת תחילה');
+      return;
+    }
     current = turn;
     window.addEventListener('pagehide', loseFocus);
     window.addEventListener('offline', loseFocus);
@@ -442,7 +622,8 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.context = new AudioContext({ sampleRate });
       const resume = turn.context.resume();
       void resume.catch(() => {});
-      if (!pcma && !(await AudioEncoder.isConfigSupported(encoderFormat)).supported) throw new Error('unsupported audio');
+      if (!pcma && !(await AudioEncoder.isConfigSupported(encoderFormat)).supported)
+        throw new Error('unsupported audio');
       if (turn.cancel.signal.aborted) return;
       await openCapture(turn);
       if (turn.cancel.signal.aborted) return;
@@ -453,7 +634,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       const probe = lab.consume?.();
       turn.probe = probe && (pcma || encoderFormat === widebandFormat ? frameMs : probe);
       turn.node = new AudioWorkletNode(turn.context, 'homehub-talk-capture', {
-        channelCount: 1, channelCountMode: 'explicit', numberOfInputs: 1, numberOfOutputs: 0,
+        channelCount: 1,
+        channelCountMode: 'explicit',
+        numberOfInputs: 1,
+        numberOfOutputs: 0,
         processorOptions: { samplesPerFrame },
       });
       turn.node.addEventListener('processorerror', () => failed(turn), { once: true });
@@ -471,22 +655,39 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
           hear(turn, samples);
           const { speaker } = turn;
           if (!speaker?.open) return;
-          if (age >= maximumQueuedMs) { turn.captureDropped++; return; }
+          if (age >= maximumQueuedMs) {
+            turn.captureDropped++;
+            return;
+          }
           if (pcma) {
             speaker.queue.push(btoa(String.fromCharCode(...encodeALaw(samples))), age);
             return;
           }
-          if (speaker.encoder.encodeQueueSize >= 4) { turn.encoderDropped++; return; }
-          const timestamp = Math.round(startFrame * 1000000 / sampleRate);
-          frame = new AudioData({ data: samples, format: 'f32', sampleRate, numberOfChannels: 1,
-            numberOfFrames: samplesPerFrame, timestamp });
+          if (speaker.encoder.encodeQueueSize >= 4) {
+            turn.encoderDropped++;
+            return;
+          }
+          const timestamp = Math.round((startFrame * 1000000) / sampleRate);
+          frame = new AudioData({
+            data: samples,
+            format: 'f32',
+            sampleRate,
+            numberOfChannels: 1,
+            numberOfFrames: samplesPerFrame,
+            timestamp,
+          });
           speaker.encoder.encode(frame);
-        } catch { failed(turn); }
-        finally { frame?.close(); }
+        } catch {
+          failed(turn);
+        } finally {
+          frame?.close();
+        }
       };
       turn.checks = setInterval(checkMicrophone, checkMs, turn);
       // A microphone that was plugged in or switched on appears as a new device.
-      turn.devicesChanged = () => { if (turn.waiting || turn.quietMs >= mutedMs) void reopenCapture(turn, Boolean(turn.waiting)); };
+      turn.devicesChanged = () => {
+        if (turn.waiting || turn.quietMs >= mutedMs) void reopenCapture(turn, Boolean(turn.waiting));
+      };
       navigator.mediaDevices.addEventListener?.('devicechange', turn.devicesChanged);
       turn.source?.connect(turn.node);
       if (turn.track) void openSpeaker(turn);
@@ -495,31 +696,47 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     }
   }
 
-  button.addEventListener('click', () => {
-    if (current) stop();
-    else if (stopping?.phase === 'retry') stopping.confirmed = confirmStop(stopping);
-    else if (stopping?.phase === 'reconnect') reconnect();
-    else if (!stopping && !button.disabled && allowed() && !prepare()) void start();
-  }, { signal });
-  button.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && event.repeat) event.preventDefault();
-  }, { signal });
-  return { stop, active: () => current !== undefined, async stopAndConfirm() {
-    stop();
-    await stopping?.confirmed;
-    return !stopping;
-  }, playerClosed(player) {
-    // The speaker belongs to the viewing connection and closes with it, even if
-    // the reply is lost: the worker stops a speaker that receives no frames.
-    // The person closed the picture, so there is nothing left to report or retry.
-    if (!stopping || !player || stopping.player !== player) return;
-    stopping.detached = true;
-    if (stopping.phase === 'closing') message(stopping.message);
-    else clearStop(stopping.message);
-  }, playing(player) {
-    // The server cannot open a new native player until the old worker releases its lease.
-    if (stopping && player && player !== stopping.player) clearStop(stopping.detached ? stopping.message : 'חיבור המצלמה חודש. אפשר לפתוח דיבור מחדש.');
-  }, metrics() {
-    return current ? turnMetrics(current) : lastMetrics;
-  } };
+  button.addEventListener(
+    'click',
+    () => {
+      if (current) stop();
+      else if (stopping?.phase === 'retry') stopping.confirmed = confirmStop(stopping);
+      else if (stopping?.phase === 'reconnect') reconnect();
+      else if (!stopping && !button.disabled && allowed() && !prepare()) void start();
+    },
+    { signal },
+  );
+  button.addEventListener(
+    'keydown',
+    event => {
+      if (event.key === 'Enter' && event.repeat) event.preventDefault();
+    },
+    { signal },
+  );
+  return {
+    stop,
+    active: () => current !== undefined,
+    async stopAndConfirm() {
+      stop();
+      await stopping?.confirmed;
+      return !stopping;
+    },
+    playerClosed(player) {
+      // The speaker belongs to the viewing connection and closes with it, even if
+      // the reply is lost: the worker stops a speaker that receives no frames.
+      // The person closed the picture, so there is nothing left to report or retry.
+      if (!stopping || !player || stopping.player !== player) return;
+      stopping.detached = true;
+      if (stopping.phase === 'closing') message(stopping.message);
+      else clearStop(stopping.message);
+    },
+    playing(player) {
+      // The server cannot open a new native player until the old worker releases its lease.
+      if (stopping && player && player !== stopping.player)
+        clearStop(stopping.detached ? stopping.message : 'חיבור המצלמה חודש. אפשר לפתוח דיבור מחדש.');
+    },
+    metrics() {
+      return current ? turnMetrics(current) : lastMetrics;
+    },
+  };
 }

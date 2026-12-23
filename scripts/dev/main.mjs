@@ -6,7 +6,15 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { describeComponents, descriptorPath, parseStartArgs, productionPorts, registryPath, root, workspaceKey } from './config.mjs';
+import {
+  describeComponents,
+  descriptorPath,
+  parseStartArgs,
+  productionPorts,
+  registryPath,
+  root,
+  workspaceKey,
+} from './config.mjs';
 import { ownedResources } from './resources.mjs';
 
 const args = process.argv.slice(2);
@@ -14,21 +22,25 @@ const command = args[0]?.toLowerCase();
 // Windows PowerShell 5.1 decodes native stdout using the active console code page.
 // Keep this machine-readable channel ASCII while preserving Unicode in JSON.
 function launcherJson(value) {
-  console.log(JSON.stringify(value).replace(/[^\x00-\x7f]/g, char =>
-    '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')));
+  console.log(
+    JSON.stringify(value).replace(/[^\x00-\x7f]/g, char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')),
+  );
 }
 
 if (command === 'python-home') {
   const [version, executable] = args.slice(1);
   if (!/^3\.14\.\d+$/.test(version ?? '') || !executable) throw new Error('Lighting Sandbox requires Python 3.14.');
   const { sandboxDirectory } = await import('./control.mjs');
-  const hash = createHash('sha256').update(JSON.stringify([version, executable, process.platform, process.arch]))
+  const hash = createHash('sha256')
+    .update(JSON.stringify([version, executable, process.platform, process.arch]))
     .update(await readFile(join(root, 'apps/lighting/requirements.txt')))
-    .update(await readFile(join(root, 'shared/python/local_home/pyproject.toml'))).digest('hex');
+    .update(await readFile(join(root, 'shared/python/local_home/pyproject.toml')))
+    .digest('hex');
   launcherJson({ directory: await sandboxDirectory('python-' + hash.slice(0, 24)) });
 } else if (command === 'profile') {
   const [mode, component, id] = args.slice(1);
-  if (component !== 'lighting' || args.length !== 4) throw new Error('Use Dev.cmd profile preview|import lighting BACKUP_ID.');
+  if (component !== 'lighting' || args.length !== 4)
+    throw new Error('Use Dev.cmd profile preview|import lighting BACKUP_ID.');
   const { stageLightingProfile } = await import('./lighting-profile.mjs');
   console.log(JSON.stringify(await stageLightingProfile(id, mode, process.env.HOMEHUB_DEV_PYTHON), null, 2));
 } else if (command === 'plan') {
@@ -40,17 +52,23 @@ if (command === 'python-home') {
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
   const { runControl } = await import('./control.mjs');
   const active = await runControl('status');
-  const owned = new Set(active?.components?.flatMap(component => [component.phase === 'ready' ? component.port : null,
-    component.backend?.phase === 'ready' ? component.backend.port : null]) ?? []);
+  const owned = new Set(
+    active?.components?.flatMap(component => [
+      component.phase === 'ready' ? component.port : null,
+      component.backend?.phase === 'ready' ? component.backend.port : null,
+    ]) ?? [],
+  );
   console.log('Node ' + process.version + ' · ' + root);
   for (const id of selected) {
     const ports = [map[id].port, ...(mode === 'sandbox' && map[id].backendPort ? [map[id].backendPort] : [])];
     for (const port of ports) {
-      const state = owned.has(port) ? 'active DEV' : await new Promise(resolve => {
-        const probe = createServer();
-        probe.once('error', error => resolve(error.code));
-        probe.listen(port, '127.0.0.1', () => probe.close(() => resolve('available')));
-      });
+      const state = owned.has(port)
+        ? 'active DEV'
+        : await new Promise(resolve => {
+            const probe = createServer();
+            probe.once('error', error => resolve(error.code));
+            probe.listen(port, '127.0.0.1', () => probe.close(() => resolve('available')));
+          });
       console.log(id.padEnd(9) + ' ' + port + ' ' + state);
       if (!['active DEV', 'available'].includes(state)) process.exitCode = 1;
     }
@@ -68,16 +86,19 @@ if (command === 'python-home') {
   if (!result) throw new Error('Start Lighting Sandbox before making a snapshot.');
   console.log(result.path);
 } else if (command === 'status' || command === 'stop') {
-  if (args.length > 1 && !(command === 'status' && args.length === 2 && args[1] === '--json')) throw new Error('Use status [--json] or stop.');
+  if (args.length > 1 && !(command === 'status' && args.length === 2 && args[1] === '--json'))
+    throw new Error('Use status [--json] or stop.');
   const { runControl } = await import('./control.mjs');
   const result = await runControl(command);
   if (command === 'status') {
     if (args.includes('--json')) console.log(JSON.stringify(result ?? { phase: 'stopped' }));
     else if (!result) console.log('No active DEV session for this workspace.');
-    else if (result.reason === 'controlUnavailable') console.log('DEV recovery required. Use Dev.cmd recover to check the recorded ports.');
+    else if (result.reason === 'controlUnavailable')
+      console.log('DEV recovery required. Use Dev.cmd recover to check the recorded ports.');
     else {
       console.log(`HomeHub DEV ${result.mode.toUpperCase()} ${result.phase} (PID ${result.pid})`);
-      for (const c of result.components) console.log(`${c.id.padEnd(9)} ${c.mode.padEnd(8)} ${(c.backend?.phase ?? c.phase).padEnd(10)} ${c.url}`);
+      for (const c of result.components)
+        console.log(`${c.id.padEnd(9)} ${c.mode.padEnd(8)} ${(c.backend?.phase ?? c.phase).padEnd(10)} ${c.url}`);
     }
   } else {
     if (!result) throw new Error('No active DEV session for this workspace.');
@@ -97,24 +118,50 @@ if (command === 'python-home') {
   const { openControl } = await import('./control.mjs');
   const resources = ownedResources();
   let sandbox;
-  let phase = 'starting', startup, shutdown;
+  let phase = 'starting',
+    startup,
+    shutdown;
   const started = new Date(Date.now() - process.uptime() * 1000).toISOString();
   const git = (...args) => {
-    try { return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
-    catch { return null; }
+    try {
+      return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+      return null;
+    }
   };
-  const revision = git('rev-parse', 'HEAD'), changes = git('status', '--porcelain');
+  const revision = git('rev-parse', 'HEAD'),
+    changes = git('status', '--porcelain');
   const listening = new Set();
   const status = () => {
     const backend = sandbox?.snapshot();
     const unavailable = phase === 'ready' && backend && backend.phase !== 'ready';
-    return { schema: 1, sessionId: control.id, workspace: root, workspaceKey, mode, phase: unavailable ? 'degraded' : phase,
-      pid: process.pid, started, executable: process.execPath, owner: userInfo().username, revision, dirty: changes === null ? null : Boolean(changes),
+    return {
+      schema: 1,
+      sessionId: control.id,
+      workspace: root,
+      workspaceKey,
+      mode,
+      phase: unavailable ? 'degraded' : phase,
+      pid: process.pid,
+      started,
+      executable: process.execPath,
+      owner: userInfo().username,
+      revision,
+      dirty: changes === null ? null : Boolean(changes),
       ...(phase === 'recovery-required' && { pending: resources.pending() }),
       components: selected.map(id => ({
-        id, port: map[id].port, url: map[id].origin + map[id].page, mode: id === 'lighting' && mode === 'sandbox' ? 'sandbox' : 'mock',
-        phase: phase === 'stopping' || phase === 'recovery-required' ? phase :
-          id === 'lighting' && unavailable ? backend.phase : listening.has(id) ? 'ready' : phase,
+        id,
+        port: map[id].port,
+        url: map[id].origin + map[id].page,
+        mode: id === 'lighting' && mode === 'sandbox' ? 'sandbox' : 'mock',
+        phase:
+          phase === 'stopping' || phase === 'recovery-required'
+            ? phase
+            : id === 'lighting' && unavailable
+              ? backend.phase
+              : listening.has(id)
+                ? 'ready'
+                : phase,
         ...(id === 'lighting' && backend ? { backend } : {}),
       })),
     };
@@ -128,16 +175,23 @@ if (command === 'python-home') {
         await resources.close();
         phase = 'stopped';
         return { sessionId: control.id, phase };
-      })().catch(error => {
-        phase = 'recovery-required';
-        throw error;
-      }).finally(() => { shutdown = undefined; });
+      })()
+        .catch(error => {
+          phase = 'recovery-required';
+          throw error;
+        })
+        .finally(() => {
+          shutdown = undefined;
+        });
     }
     return shutdown;
   }
   const control = await openControl({
     status,
-    ports: selected.flatMap(id => [map[id].port, ...(mode === 'sandbox' && map[id].backendPort ? [map[id].backendPort] : [])]),
+    ports: selected.flatMap(id => [
+      map[id].port,
+      ...(mode === 'sandbox' && map[id].backendPort ? [map[id].backendPort] : []),
+    ]),
     async stop() {
       const result = await stop();
       setImmediate(onStop);
@@ -149,16 +203,23 @@ if (command === 'python-home') {
     },
   });
   let finished;
-  const finish = () => finished ??= (async () => {
-    for (const path of inputs) unwatchFile(path, registryChanged);
-    await stop();
-    await control.close();
-  })().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-  }).finally(() => { finished = undefined; });
+  const finish = () =>
+    (finished ??= (async () => {
+      for (const path of inputs) unwatchFile(path, registryChanged);
+      await stop();
+      await control.close();
+    })()
+      .catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+      })
+      .finally(() => {
+        finished = undefined;
+      }));
   // Start shutdown after the authenticated stop has scheduled its response.
-  const onStop = () => { void finish(); };
+  const onStop = () => {
+    void finish();
+  };
   process.on('SIGINT', onStop);
   process.on('SIGTERM', onStop);
   const inputs = [registryPath, descriptorPath];
@@ -200,5 +261,9 @@ if (command === 'python-home') {
       child.unref();
     }
   })();
-  startup.catch(error => { console.error(error); process.exitCode = 1; onStop(); });
+  startup.catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+    onStop();
+  });
 }

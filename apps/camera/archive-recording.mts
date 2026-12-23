@@ -39,7 +39,9 @@ export function archiveRecordingSource(deliver: (bytes: Buffer) => void, end: (r
 
   return {
     generation: source.generation,
-    get init() { return unusable ? undefined : source.init; },
+    get init() {
+      return unusable ? undefined : source.init;
+    },
     receive(kind: string, bytes: Buffer) {
       if (unusable) return;
       const result = source.receive(kind, bytes);
@@ -51,7 +53,7 @@ export function archiveRecordingSource(deliver: (bytes: Buffer) => void, end: (r
         const track = fragment.id === video.id ? video : fragment.id === audio?.id ? audio : undefined;
         if (!track) return failure('recordingMediaInvalid');
         const isVideo = track === video;
-        const ms = fragment.dts * 1000n / BigInt(track.timescale);
+        const ms = (fragment.dts * 1000n) / BigInt(track.timescale);
         if (current !== undefined && ms <= current) {
           if (anchor !== undefined && ms > anchor) deliver(bytes);
           return;
@@ -64,10 +66,13 @@ export function archiveRecordingSource(deliver: (bytes: Buffer) => void, end: (r
         }
         size += bytes.length;
         held.push({ bytes: Buffer.from(bytes), video: isVideo, ms });
-      } catch { failure('recordingMediaInvalid'); }
+      } catch {
+        failure('recordingMediaInvalid');
+      }
     },
     canStart(mediaMs: number) {
-      if (!source.init || unusable || evictedVideo > BigInt(mediaMs)) throw new DeviceError('recordingArchiveBuffer', 409);
+      if (!source.init || unusable || evictedVideo > BigInt(mediaMs))
+        throw new DeviceError('recordingArchiveBuffer', 409);
     },
     start(mediaMs: number) {
       anchor = current = BigInt(mediaMs);

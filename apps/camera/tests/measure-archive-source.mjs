@@ -17,8 +17,13 @@ async function privateCapturePath(value) {
   const directory = path.resolve(value);
   const canonical = await realpath(directory);
   const relative = path.relative(root, canonical);
-  if (!(await lstat(directory)).isDirectory() || canonical.toLowerCase() !== directory.toLowerCase() ||
-    !relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (
+    !(await lstat(directory)).isDirectory() ||
+    canonical.toLowerCase() !== directory.toLowerCase() ||
+    !relative ||
+    relative.startsWith('..') ||
+    path.isAbsolute(relative)
+  ) {
     throw new Error('Use a private, non-reparse directory under LocalAppData');
   }
   const check = [
@@ -30,23 +35,38 @@ async function privateCapturePath(value) {
     '    @($rules | Where-Object { $_.AccessControlType -eq "Allow" -and $_.IdentityReference.Value -notin @($user,"S-1-5-18") }).Count) { exit 1 }',
   ].join('\n');
   try {
-    execFileSync(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ['-NoProfile', '-NonInteractive', '-Command', check], { windowsHide: true, stdio: 'ignore', timeout: 7000,
-        env: { ...process.env, HOMEHUB_ARCHIVE_PRIVATE_PATH: canonical } });
-  } catch { throw new Error('The capture directory must grant access only to the current user and SYSTEM'); }
+    execFileSync(
+      path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', check],
+      {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 7000,
+        env: { ...process.env, HOMEHUB_ARCHIVE_PRIVATE_PATH: canonical },
+      },
+    );
+  } catch {
+    throw new Error('The capture directory must grant access only to the current user and SYSTEM');
+  }
   return path.join(canonical, 'archive.capture');
 }
 
 const schema = {
-  runtime: { type: 'string' }, mode: { type: 'string', default: 'native' },
-  transport: { type: 'string', default: 'tcp' }, before: { type: 'string' }, at: { type: 'string' },
-  seconds: { type: 'string', default: '15' }, speed: { type: 'string', default: '1' },
+  runtime: { type: 'string' },
+  mode: { type: 'string', default: 'native' },
+  transport: { type: 'string', default: 'tcp' },
+  before: { type: 'string' },
+  at: { type: 'string' },
+  seconds: { type: 'string', default: '15' },
+  speed: { type: 'string', default: '1' },
   'finite-window': { type: 'boolean', default: false },
-  'open-end': { type: 'boolean', default: false }, stay: { type: 'boolean', default: false },
+  'open-end': { type: 'boolean', default: false },
+  stay: { type: 'boolean', default: false },
   'compare-mux': { type: 'boolean', default: false },
   'anchor-file': { type: 'string' },
   'private-capture-directory': { type: 'string' },
-  'health-port': { type: 'string', default: '38737' }, 'single-reader': { type: 'boolean' },
+  'health-port': { type: 'string', default: '38737' },
+  'single-reader': { type: 'boolean' },
 };
 
 async function main() {
@@ -57,17 +77,27 @@ async function main() {
   const healthPort = Number(values['health-port']);
   if (!Number.isInteger(healthPort) || healthPort < 1024 || healthPort > 65535) throw new Error('Invalid health port');
   const options = {
-    mode: values.mode, transport: values.transport, before: oldestBefore(values.before),
+    mode: values.mode,
+    transport: values.transport,
+    before: oldestBefore(values.before),
     at: values.at === undefined ? 0 : Date.parse(values.at) / 1000,
-    seconds: values.mode === 'rdt' ? 0 : Number(values.seconds), speed: Number(values.speed),
-    finiteWindow: values['finite-window'], openEnd: values['open-end'], stay: values.stay, compareMux: values['compare-mux'],
+    seconds: values.mode === 'rdt' ? 0 : Number(values.seconds),
+    speed: Number(values.speed),
+    finiteWindow: values['finite-window'],
+    openEnd: values['open-end'],
+    stay: values.stay,
+    compareMux: values['compare-mux'],
     localAnchor: values['anchor-file'] !== undefined,
   };
   if (values['private-capture-directory']) {
     options.capture = await privateCapturePath(values['private-capture-directory']);
   }
-  if (![options.at, options.before, options.seconds, options.speed].every(Number.isSafeInteger) ||
-    options.seconds < 0 || options.seconds > 660) throw new Error('Invalid sample limits');
+  if (
+    ![options.at, options.before, options.seconds, options.speed].every(Number.isSafeInteger) ||
+    options.seconds < 0 ||
+    options.seconds > 660
+  )
+    throw new Error('Invalid sample limits');
   const runtime = await verifyRuntime(path.resolve(values.runtime));
   process.env.CAMERA_ARCHIVE_LAB = '1';
   const mutex = createServer(socket => socket.destroy());
@@ -78,24 +108,47 @@ async function main() {
   try {
     await archiveIdle(healthPort);
     const inventory = await worker(runtime.binary, { operation: 'inventory' }, 10000);
-    const candidates = Object.values(inventory).filter(camera => camera.model === 'isa.camera.hlc7' &&
-      camera.lens === '0' && camera.recordings && camera.singleSource);
-    if (candidates.length !== 1) throw new Error('Expected exactly one HLC7 primary camera in the configured inventory');
+    const candidates = Object.values(inventory).filter(
+      camera => camera.model === 'isa.camera.hlc7' && camera.lens === '0' && camera.recordings && camera.singleSource,
+    );
+    if (candidates.length !== 1)
+      throw new Error('Expected exactly one HLC7 primary camera in the configured inventory');
     const { did, model, host, lens } = candidates[0];
     const workerBudget = Math.max(220000, (options.seconds + 75) * 1000);
-    const { localAnchor, ...report } = await worker(runtime.binary, {
-      operation: 'archiveLab', did, model, host, lens, archiveLab: options,
-    }, workerBudget);
+    const { localAnchor, ...report } = await worker(
+      runtime.binary,
+      {
+        operation: 'archiveLab',
+        did,
+        model,
+        host,
+        lens,
+        archiveLab: options,
+      },
+      workerBudget,
+    );
     if (values['anchor-file'] && Number.isSafeInteger(localAnchor)) {
-      await writeFile(values['anchor-file'], new Date(localAnchor * 1000).toISOString().replace('.000Z', 'Z') + '\n',
-        { flag: 'wx', mode: 0o600 });
+      await writeFile(values['anchor-file'], new Date(localAnchor * 1000).toISOString().replace('.000Z', 'Z') + '\n', {
+        flag: 'wx',
+        mode: 0o600,
+      });
     }
     let idle = false;
     try {
       await archiveIdle(healthPort);
       idle = true;
-    } catch { /* Report that the post-run idle observation failed. */ }
-    console.log(JSON.stringify({ ...report, model, lens: Number(lens), workerSha256: runtime.sha256, managedArchiveIdleAfter: idle }));
+    } catch {
+      /* Report that the post-run idle observation failed. */
+    }
+    console.log(
+      JSON.stringify({
+        ...report,
+        model,
+        lens: Number(lens),
+        workerSha256: runtime.sha256,
+        managedArchiveIdleAfter: idle,
+      }),
+    );
     if (!report.closed || !idle || !['sampled', 'wall-budget-complete'].includes(report.result)) process.exitCode = 2;
   } finally {
     mutex.close();

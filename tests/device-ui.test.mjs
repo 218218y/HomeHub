@@ -11,26 +11,38 @@ import test from 'node:test';
 import { mountedHtml } from '../platform/gateway-proxy.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
-import { assertRecoveredPlaybackControls, clickCameraControl, exerciseCameraPlayback } from './camera-playback-fixture.mjs';
+import {
+  assertRecoveredPlaybackControls,
+  clickCameraControl,
+  exerciseCameraPlayback,
+} from './camera-playback-fixture.mjs';
 
 const run = promisify(execFile);
 
 test('Camera talk retries a lost stop reply without taking the microphone again', { timeout: 40000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-  const [talk, capture] = await Promise.all(['live-talk.js', 'talk-capture.js'].map(name => readFile(join('apps/camera/public', name))));
+  const [talk, capture] = await Promise.all(
+    ['live-talk.js', 'talk-capture.js'].map(name => readFile(join('apps/camera/public', name))),
+  );
   const commands = [];
   const server = createServer(async (req, res) => {
-    if (req.url === '/bounded-json.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile('shared/ui/bounded-json.js'));
+    if (req.url === '/bounded-json.js')
+      return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile('shared/ui/bounded-json.js'));
     if (req.url === '/live-talk.js' || req.url === '/assets/talk-capture.js') {
-      return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(req.url === '/live-talk.js' ? talk : capture);
+      return res
+        .writeHead(200, { 'Content-Type': 'text/javascript' })
+        .end(req.url === '/live-talk.js' ? talk : capture);
     }
     if (req.method === 'POST') {
       const parts = [];
       for await (const part of req) parts.push(part);
       const value = JSON.parse(Buffer.concat(parts));
       commands.push(value);
-      if (value.action === 'stop' && commands.filter(item => item.action === 'stop').length === 1) return res.writeHead(504).end();
-      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ accepted: true, dropped: 0 }));
+      if (value.action === 'stop' && commands.filter(item => item.action === 'stop').length === 1)
+        return res.writeHead(504).end();
+      return res
+        .writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ accepted: true, dropped: 0 }));
     }
     return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`
       <button>דיבור</button><p role="status" hidden></p><script type="module">
@@ -87,25 +99,46 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
       </script>`);
   });
   const port = await listen(server);
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(7000);
   const browserErrors = [];
-  const remember = (kind, message) => { if (browserErrors.length < 20) browserErrors.push({ kind, message }); };
+  const remember = (kind, message) => {
+    if (browserErrors.length < 20) browserErrors.push({ kind, message });
+  };
   page.on('pageerror', error => remember('pageerror', error.message));
-  page.on('console', message => { if (['warning', 'error'].includes(message.type())) remember(message.type(), message.text()); });
-  page.on('requestfailed', request => remember('requestfailed', `${new URL(request.url()).pathname}: ${request.failure()?.errorText}`));
+  page.on('console', message => {
+    if (['warning', 'error'].includes(message.type())) remember(message.type(), message.text());
+  });
+  page.on('requestfailed', request =>
+    remember('requestfailed', `${new URL(request.url()).pathname}: ${request.failure()?.errorText}`),
+  );
   try {
     await page.goto('http://127.0.0.1:' + port);
     await Promise.all([
-      page.waitForResponse(response => response.url().endsWith('/talk') && response.request().method() === 'POST' &&
-        response.request().postDataJSON().action === 'frames' && response.ok()),
+      page.waitForResponse(
+        response =>
+          response.url().endsWith('/talk') &&
+          response.request().method() === 'POST' &&
+          response.request().postDataJSON().action === 'frames' &&
+          response.ok(),
+      ),
       page.getByRole('button', { name: 'דיבור', exact: true }).click(),
     ]);
     await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
-    assert.ok(commands.some(item => item.action === 'frames' && item.packets.length >= 4 && item.packets.every(packet => Buffer.from(packet, 'base64').length > 0)));
+    assert.ok(
+      commands.some(
+        item =>
+          item.action === 'frames' &&
+          item.packets.length >= 4 &&
+          item.packets.every(packet => Buffer.from(packet, 'base64').length > 0),
+      ),
+    );
     await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
     await page.getByRole('button', { name: 'נסה שוב לסגור את הדיבור' }).click();
     const open = page.getByRole('button', { name: 'פתח דיבור דו־צדדי' });
@@ -133,35 +166,118 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
     // Never log packet bytes or leases. Preserve the failed assertion and expose
     // which stage of the actual browser pipeline was reached before it failed.
     const diagnostics = await page.evaluate(() => window.talkFixtureDiagnostics?.()).catch(() => undefined);
-    t.diagnostic(JSON.stringify({ diagnostics, browserErrors,
-      commands: commands.map(item => ({ action: item.action, packetCount: item.packets?.length })) }));
+    t.diagnostic(
+      JSON.stringify({
+        diagnostics,
+        browserErrors,
+        commands: commands.map(item => ({ action: item.action, packetCount: item.packets?.length })),
+      }),
+    );
     throw error;
   }
 });
 
 const deviceId = 'a'.repeat(24);
-const profile = { id: '52a37cb9-138e-4694-8a8c-665871f7e4ff', name: 'ערב בסלון', icon: 'moon', favorite: true,
-  action: { main_power: true, main_brightness: 45, ambient_power: true, ambient_kelvin: 4100, transition_ms: 1000 } };
+const profile = {
+  id: '52a37cb9-138e-4694-8a8c-665871f7e4ff',
+  name: 'ערב בסלון',
+  icon: 'moon',
+  favorite: true,
+  action: { main_power: true, main_brightness: 45, ambient_power: true, ambient_kelvin: 4100, transition_ms: 1000 },
+};
 const pause = '2026-10-25T01:35:37+02:00';
-const lightingRule = { name: 'כיבוי קבוע', kind: 'weekly', action: null, profile: profile.id, time: '22:30:00',
-  end: null, at: null, days: [0, 2], enabled: true, paused_until: pause, next: 1801730400, skipping: false };
-const lightingRules = [{ ...lightingRule, id: 'weekly' },
-  { ...lightingRule, id: 'once', name: 'כיבוי חד פעמי', kind: 'once', time: null, at: '2027-02-04T20:00:00+02:00', days: [] },
-  { ...lightingRule, id: 'range', name: 'תאורת כניסה', kind: 'range', end: '23:30:00' }];
-const lamp = { name: 'מנורת בדיקה', online: true, pending: false, seen: 100, active_profile: null,
+const lightingRule = {
+  name: 'כיבוי קבוע',
+  kind: 'weekly',
+  action: null,
+  profile: profile.id,
+  time: '22:30:00',
+  end: null,
+  at: null,
+  days: [0, 2],
+  enabled: true,
+  paused_until: pause,
+  next: 1801730400,
+  skipping: false,
+};
+const lightingRules = [
+  { ...lightingRule, id: 'weekly' },
+  {
+    ...lightingRule,
+    id: 'once',
+    name: 'כיבוי חד פעמי',
+    kind: 'once',
+    time: null,
+    at: '2027-02-04T20:00:00+02:00',
+    days: [],
+  },
+  { ...lightingRule, id: 'range', name: 'תאורת כניסה', kind: 'range', end: '23:30:00' },
+];
+const lamp = {
+  name: 'מנורת בדיקה',
+  online: true,
+  pending: false,
+  seen: 100,
+  active_profile: null,
   device: { id: deviceId, model: 'lamp.test', ip: '192.168.1.2', firmware: '1', commands: ['cron_get'] },
   state: { main_power: true, ambient_power: true, main_brightness: 45, ambient_rgb: 0xefa045 },
-  profiles: [profile], schedules: lightingRules, history: [{ id: 'lighting-history', name: 'הדלקת ערב', time: 1796035000, status: 'verified' }],
-  health: { components: { scheduler: { state: 'running' } } } };
-const plug = { id: deviceId, name: 'מתג בדיקה', alias: '', room: 'מטבח', model: 'plug', favorite: 0, busy: false,
-  online: true, auth_required: false, state: 'off', watts: null, remaining: null, reading_age: 0, source: 'udp', tcp: null, power: true,
-  timer: true, schedules: true, auto_shutdown: true, auto_seconds: 1800,
-  schedule_summary: { active: 0, stale: false, next: null } };
-const activity = { id: 91, name: plug.name, device_id: plug.id, action: 'timer', result: 'unverified', at: 1796035000, finished: 1796035001 };
+  profiles: [profile],
+  schedules: lightingRules,
+  history: [{ id: 'lighting-history', name: 'הדלקת ערב', time: 1796035000, status: 'verified' }],
+  health: { components: { scheduler: { state: 'running' } } },
+};
+const plug = {
+  id: deviceId,
+  name: 'מתג בדיקה',
+  alias: '',
+  room: 'מטבח',
+  model: 'plug',
+  favorite: 0,
+  busy: false,
+  online: true,
+  auth_required: false,
+  state: 'off',
+  watts: null,
+  remaining: null,
+  reading_age: 0,
+  source: 'udp',
+  tcp: null,
+  power: true,
+  timer: true,
+  schedules: true,
+  auto_shutdown: true,
+  auto_seconds: 1800,
+  schedule_summary: { active: 0, stale: false, next: null },
+};
+const activity = {
+  id: 91,
+  name: plug.name,
+  device_id: plug.id,
+  action: 'timer',
+  result: 'unverified',
+  at: 1796035000,
+  finished: 1796035001,
+};
 const snapshot = { discovery: 'listening', storage_error: false, devices: [plug], alerts: [activity] };
 const revision = 'a'.repeat(24);
-const weeklySlot = { id: '0', start: '07:30', end: '08:00', days: [0], start_at: null, end_at: null, editable: true, enabled: true };
-const oneTimeSlot = { ...weeklySlot, id: '1', days: [], start_at: '2027-02-04T07:30:00+02:00', end_at: '2027-02-04T08:00:00+02:00', editable: false };
+const weeklySlot = {
+  id: '0',
+  start: '07:30',
+  end: '08:00',
+  days: [0],
+  start_at: null,
+  end_at: null,
+  editable: true,
+  enabled: true,
+};
+const oneTimeSlot = {
+  ...weeklySlot,
+  id: '1',
+  days: [],
+  start_at: '2027-02-04T07:30:00+02:00',
+  end_at: '2027-02-04T08:00:00+02:00',
+  editable: false,
+};
 
 async function listen(server) {
   server.listen(0, '127.0.0.1');
@@ -176,15 +292,23 @@ async function assertPrimaryContrast(page, button) {
     const style = await button.evaluate(element => {
       const css = getComputedStyle(element);
       const luminance = color => {
-        const channels = color.match(/\d+(?:\.\d+)?/g).slice(0, 3).map(value => {
-          const c = Number(value) / 255;
-          return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
-        });
-        return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+        const channels = color
+          .match(/\d+(?:\.\d+)?/g)
+          .slice(0, 3)
+          .map(value => {
+            const c = Number(value) / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+        return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
       };
-      const fg = luminance(css.color), bg = luminance(css.backgroundColor);
-      return { ratio: (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05),
-        background: css.backgroundColor, outline: css.outlineStyle, focusVisible: element.matches(':focus-visible') };
+      const fg = luminance(css.color),
+        bg = luminance(css.backgroundColor);
+      return {
+        ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
+        background: css.backgroundColor,
+        outline: css.outlineStyle,
+        focusVisible: element.matches(':focus-visible'),
+      };
     });
     assert.ok(style.ratio >= 4.5, `${state}: insufficient contrast ${style.ratio}`);
     return style;
@@ -203,8 +327,12 @@ async function assertPrimaryContrast(page, button) {
   await check('focus without hover');
   await button.hover();
   await page.mouse.down();
-  try { assert.notEqual((await check('active')).background, hover.background); }
-  finally { await page.mouse.move(0, 0); await page.mouse.up(); }
+  try {
+    assert.notEqual((await check('active')).background, hover.background);
+  } finally {
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+  }
 }
 
 async function exerciseLighting(page, actions) {
@@ -274,14 +402,21 @@ async function exerciseLighting(page, actions) {
     await page.locator('#notice').getByText('התזמון נשמר').waitFor();
     const { id, next: _next, skipping: _skipping, ...record } = item;
     assert.equal(actions.at(-1).path, '/api/lighting/schedules/' + id);
-    assert.deepEqual(actions.at(-1).body, { ...record, time: record.time?.slice(0, 5) ?? null, end: record.end?.slice(0, 5) ?? null });
+    assert.deepEqual(actions.at(-1).body, {
+      ...record,
+      time: record.time?.slice(0, 5) ?? null,
+      end: record.end?.slice(0, 5) ?? null,
+    });
   }
 
   await button('הגדרות').click();
   await page.getByText('טיימר בהתקן וברירת מחדל').click();
   let reads = 0;
-  await page.route('**/devices/*/timer', route => route.request().method() === 'GET'
-    ? route.fulfill({ json: { verified: true, timers: [{ delay: ++reads === 1 ? 17 : 12 }] } }) : route.continue());
+  await page.route('**/devices/*/timer', route =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ json: { verified: true, timers: [{ delay: ++reads === 1 ? 17 : 12 }] } })
+      : route.continue(),
+  );
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await page.getByText('כ־17 דקות לטיימר בהתקן').waitFor();
   await page.evaluate(() => {
@@ -297,7 +432,9 @@ async function exerciseLighting(page, actions) {
   await button('ייצוא גיבוי').click();
   assert.equal((await download).suggestedFilename(), 'lighting-backup.json');
   const saved = { version: 1, profiles: [profile], schedules: lightingRules };
-  await page.locator('input[type=file]').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
   await page.locator('#notice').getByText('הגיבוי שוחזר').waitFor();
   assert.deepEqual(actions.at(-1).body, saved);
 }
@@ -309,14 +446,16 @@ async function exerciseSwitcher(page, clients, actions) {
   await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
   await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
   let summaries = 0;
-  await page.route('**/api/summary', route => ++summaries === 1 ? route.fulfill({ status: 503 }) :
-    route.fulfill({ json: { result: 'ready' } }));
+  await page.route('**/api/summary', route =>
+    ++summaries === 1 ? route.fulfill({ status: 503 }) : route.fulfill({ json: { result: 'ready' } }),
+  );
   const missing = { ...snapshot, devices: [{ ...plug, schedule_summary: null }] };
   await page.evaluate(value => window.capturedStreams.at(-1).message({ data: JSON.stringify(value) }), missing);
   const warning = page.getByText(/רענון פרטי המכשירים נכשל/);
   await warning.waitFor();
   await page.evaluate(value => {
-    const wall = Date.now, elapsed = performance.now.bind(performance);
+    const wall = Date.now,
+      elapsed = performance.now.bind(performance);
     Date.now = () => wall() - 3600000;
     performance.now = () => elapsed() + 31000;
     window.capturedStreams.at(-1).message({ data: JSON.stringify(value) });
@@ -398,222 +537,308 @@ async function exerciseSwitcher(page, clients, actions) {
   assert.equal((await backup).suggestedFilename(), 'switcher-backup.json');
   const devices = [{ id: plug.id, alias: 'שם היסטורי', room: 'מטבח', favorite: true }];
   const saved = { version: 1, devices, display: { theme: 'dark', filter: 'all' } };
-  await page.locator('input[type=file]').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
   await button('שחזור העדפות').click();
   await page.getByRole('status').filter({ hasText: 'שוחזרו העדפות' }).waitFor();
   assert.deepEqual(actions.at(-1).body, { version: 1, devices });
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
 }
 
-test('Lighting and Switcher render on loopback and mounted HTTPS and recover freshness without replaying writes', { timeout: 120000 }, async t => {
-  assert.ok(process.env.PLAYWRIGHT_PATH, 'Set PLAYWRIGHT_PATH to the installed Playwright entry.');
-  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-  const workspace = await testWorkspace(t, 'device-ui');
-  const cert = await testCertificate(workspace);
-  const key = await readFile(join(workspace, 'lan-key.pem'));
-  const apps = ['lighting', 'switcher'];
-  for (const app of apps) await run(process.execPath, ['scripts/build-device-web.mjs', app, join(workspace, app)]);
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  t.after(() => browser.close());
-  for (const app of apps) await t.test(app, async () => {
-    let reachable = true;
-    const clients = new Set();
-    const actions = [];
-    const socketPath = '/api/events';
-    function handle(req, res) {
-      const url = new URL(req.url, 'http://127.0.0.1');
-      const path = url.pathname.replace(new RegExp('^/apps/' + app + '/'), '/');
-      const json = (body, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
-      if (app === 'switcher' && path === socketPath) {
-        if (!reachable) return json({}, 503);
-        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-        res.write('data: ' + JSON.stringify(snapshot) + '\n\n');
-        clients.add(res);
-        res.once('close', () => clients.delete(res));
-        return;
-      }
-      if (path.startsWith('/api/')) {
-        if (req.method !== 'GET') {
-          const chunks = [];
-          req.on('data', part => chunks.push(part));
-          req.on('end', () => {
-            const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
-            actions.push({ path, body, method: req.method });
-            const outcome = { state: 'verified', code: 'verified', retryable: false };
-            if (path.endsWith('/auto-shutdown')) return json({ result: 'verified', seconds: body.minutes * 60 });
-            if (path.endsWith('/timer')) return json({ timers: [], verified: true });
-            if (app === 'switcher' && path === '/api/backup') return json({ restored: 1 });
-            json(app === 'lighting' ? { status: 'verified', state: lamp.state, outcome } : { result: 'verified', outcome });
-          });
-          return;
-        }
-        if (path === '/api/lighting/overview') return reachable ? json(lamp) : json({}, 503);
-        if (path.endsWith('/schedules')) return json({ items: [weeklySlot, oneTimeSlot], revision, read_at: Date.now() / 1000 });
-        if (path.endsWith('/timer')) return json({ timers: [], verified: true });
-        if (path.endsWith('/auto-shutdown')) return json({ seconds: plug.auto_seconds });
-        if (path === '/api/history') return json([activity]);
-        if (path === '/api/diagnostics') return json({ version: 'fixture', aioswitcher: 'test', ready: true,
-          discovery_restarts: 2, storage_error: false, alerts: 1, devices: [plug] });
-        if (path.endsWith('/backup')) return json({ version: 1, devices: [plug], profiles: [profile], schedules: lightingRules });
-        return json({});
-      }
-      const asset = path === '/' ? 'index.html' : path.slice(1);
-      if (!/^(?:index\.html|assets\/[\w.-]+|lamp\.svg|lighting\.webmanifest)$/.test(asset)) return res.writeHead(404).end();
-      const type = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', webmanifest: 'application/manifest+json' }[asset.split('.').at(-1)];
-      // The gateway marks every page it mounts with the signed-in account's role.
-      const mark = asset === 'index.html' && url.pathname.startsWith('/apps/');
-      void readFile(join(workspace, app, asset)).then(bytes => res.writeHead(200, { 'Content-Type': type }).end(mark
-        ? bytes.toString('utf8').replace('</head>', '<meta name="homehub-gateway-role" content="control"></head>') : bytes),
-        () => res.writeHead(404).end());
-    }
-    const local = createServer(handle);
-    const secure = secureServer({ cert, key }, handle);
-    const localPort = await listen(local);
-    const securePort = await listen(secure);
-    const contexts = [];
-    try {
-      for (const https of [false, true]) {
-        const context = await browser.newContext({ ignoreHTTPSErrors: https, viewport: https ? { width: 390, height: 844 } : { width: 1280, height: 850 } });
-        contexts.push(context);
-        const page = await context.newPage();
-        const errors = [];
-        let wire;
-        page.on('pageerror', error => errors.push(error.message));
-        if (app === 'lighting') await page.routeWebSocket('**/api/events', socket => {
-          wire = socket;
-          if (reachable) socket.send(JSON.stringify(lamp));
-          else void socket.close();
-        });
-        if (app === 'switcher' && !https) await page.addInitScript(() => {
-          window.capturedStreams = [];
-          window.EventSource = class extends EventSource {
-            constructor(url) {
-              super(url);
-              this.callbacks = {};
-              window.capturedStreams.push(this.callbacks);
-            }
-            set onmessage(handler) { if (handler) this.callbacks.message = handler; super.onmessage = handler; }
-            set onerror(handler) { if (handler) this.callbacks.error = handler; super.onerror = handler; }
-          };
-        });
-        await page.goto(https ? `https://localhost:${securePort}/apps/${app}/` : `http://127.0.0.1:${localPort}/`);
-        const path = await page.locator('link[rel=icon]').getAttribute('href');
-        assert.equal(path, app === 'switcher' ? './assets/favicon.svg' : './lamp.svg');
-        const icon = await page.request.get(new URL(path, page.url()).href);
-        assert.equal(icon.status(), 200);
-        assert.match(icon.headers()['content-type'], /^image\/svg\+xml/);
-        assert.equal(await page.locator('script[blocking="render"]').getAttribute('src'), './assets/presentation.js');
-        const name = page.getByRole('heading', { name: app === 'lighting' ? lamp.name : plug.name });
-        await name.waitFor();
-        assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        const header = page.locator('.app-header');
-        const homeLink = header.getByRole('link', { name: 'דף הבית' });
-        // Every application opens light; the header offers the dark mode.
-        const themeButton = header.getByRole('button', { name: 'מצב כהה' });
-        assert.equal(await homeLink.getAttribute('href'), https ? '/' : '/home');
-        assert.equal(await homeLink.locator('svg').count(), 1);
-        assert.equal(await themeButton.locator('svg').count(), 1);
-        const homeBox = await homeLink.boundingBox();
-        const themeBox = await themeButton.boundingBox();
-        assert.ok(homeBox.x > themeBox.x && Math.abs(homeBox.y - themeBox.y) < 2, 'RTL header places home on the right and theme on the left');
-        if (app === 'lighting') {
-          await header.getByRole('heading', { name: 'תאורה', exact: true }).waitFor();
-          for (const label of ['שליטה', 'פרופילים', 'תזמונים', 'הגדרות'])
-            assert.equal(await header.getByRole('button', { name: label, exact: true }).locator('svg').count(), 1);
-          await header.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
-          assert.equal(await page.locator('#fixture').count(), 0);
-          await page.getByRole('button', { name: profile.name }).first().waitFor();
-          const initialActions = actions.length;
-          const power = page.getByRole('button', { name: 'הדלקת הכול', exact: true });
-          const profiles = header.getByRole('button', { name: 'פרופילים', exact: true });
-          const control = header.getByRole('button', { name: 'שליטה', exact: true });
-          for (const theme of ['light', 'dark']) {
-            if (theme === 'dark') await themeButton.click();
-            await assertPrimaryContrast(page, power);
-            await profiles.click();
-            const newProfile = page.getByRole('button', { name: 'פרופיל חדש', exact: true });
-            // Mounted HTTPS intentionally makes profile editing read-only.
-            if (!https) await assertPrimaryContrast(page, newProfile);
-            else assert.equal(await newProfile.isDisabled(), true);
-            await control.click();
+test(
+  'Lighting and Switcher render on loopback and mounted HTTPS and recover freshness without replaying writes',
+  { timeout: 120000 },
+  async t => {
+    assert.ok(process.env.PLAYWRIGHT_PATH, 'Set PLAYWRIGHT_PATH to the installed Playwright entry.');
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+    const workspace = await testWorkspace(t, 'device-ui');
+    const cert = await testCertificate(workspace);
+    const key = await readFile(join(workspace, 'lan-key.pem'));
+    const apps = ['lighting', 'switcher'];
+    for (const app of apps) await run(process.execPath, ['scripts/build-device-web.mjs', app, join(workspace, app)]);
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    for (const app of apps)
+      await t.test(app, async () => {
+        let reachable = true;
+        const clients = new Set();
+        const actions = [];
+        const socketPath = '/api/events';
+        function handle(req, res) {
+          const url = new URL(req.url, 'http://127.0.0.1');
+          const path = url.pathname.replace(new RegExp('^/apps/' + app + '/'), '/');
+          const json = (body, status = 200) =>
+            res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+          if (app === 'switcher' && path === socketPath) {
+            if (!reachable) return json({}, 503);
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            res.write('data: ' + JSON.stringify(snapshot) + '\n\n');
+            clients.add(res);
+            res.once('close', () => clients.delete(res));
+            return;
           }
-          await header.getByRole('button', { name: 'מצב בהיר' }).click();
-          assert.equal(actions.length, initialActions, 'style tests must not send device commands');
-        } else {
-          const search = header.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });
-          await search.fill('לא נמצא');
-          await name.waitFor({ state: 'hidden' });
-          await search.fill('');
-          await name.waitFor();
-          await header.getByRole('button', { name: 'לוח תזמוני מכשירים' }).waitFor();
-          await header.getByRole('button', { name: 'התראות (1)' }).waitFor();
-          const summary = page.locator('.device-summary');
-          const metrics = await summary.locator('.metrics').boundingBox();
-          const filters = await summary.getByRole('group', { name: 'סינון מכשירים' }).boundingBox();
-          if (!https) assert.ok(metrics.x > filters.x && Math.abs(metrics.y + metrics.height / 2 - filters.y - filters.height / 2) < 2);
-          assert.equal(await page.getByRole('heading', { name: 'המכשירים שלי' }).count(), 0);
-          await summary.getByRole('button', { name: 'מועדפים' }).click();
-          await name.waitFor({ state: 'hidden' });
-          await summary.getByRole('button', { name: 'הכול' }).click();
-          await name.waitFor();
+          if (path.startsWith('/api/')) {
+            if (req.method !== 'GET') {
+              const chunks = [];
+              req.on('data', part => chunks.push(part));
+              req.on('end', () => {
+                const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+                actions.push({ path, body, method: req.method });
+                const outcome = { state: 'verified', code: 'verified', retryable: false };
+                if (path.endsWith('/auto-shutdown')) return json({ result: 'verified', seconds: body.minutes * 60 });
+                if (path.endsWith('/timer')) return json({ timers: [], verified: true });
+                if (app === 'switcher' && path === '/api/backup') return json({ restored: 1 });
+                json(
+                  app === 'lighting'
+                    ? { status: 'verified', state: lamp.state, outcome }
+                    : { result: 'verified', outcome },
+                );
+              });
+              return;
+            }
+            if (path === '/api/lighting/overview') return reachable ? json(lamp) : json({}, 503);
+            if (path.endsWith('/schedules'))
+              return json({ items: [weeklySlot, oneTimeSlot], revision, read_at: Date.now() / 1000 });
+            if (path.endsWith('/timer')) return json({ timers: [], verified: true });
+            if (path.endsWith('/auto-shutdown')) return json({ seconds: plug.auto_seconds });
+            if (path === '/api/history') return json([activity]);
+            if (path === '/api/diagnostics')
+              return json({
+                version: 'fixture',
+                aioswitcher: 'test',
+                ready: true,
+                discovery_restarts: 2,
+                storage_error: false,
+                alerts: 1,
+                devices: [plug],
+              });
+            if (path.endsWith('/backup'))
+              return json({ version: 1, devices: [plug], profiles: [profile], schedules: lightingRules });
+            return json({});
+          }
+          const asset = path === '/' ? 'index.html' : path.slice(1);
+          if (!/^(?:index\.html|assets\/[\w.-]+|lamp\.svg|lighting\.webmanifest)$/.test(asset))
+            return res.writeHead(404).end();
+          const type = {
+            html: 'text/html',
+            js: 'text/javascript',
+            css: 'text/css',
+            svg: 'image/svg+xml',
+            webmanifest: 'application/manifest+json',
+          }[asset.split('.').at(-1)];
+          // The gateway marks every page it mounts with the signed-in account's role.
+          const mark = asset === 'index.html' && url.pathname.startsWith('/apps/');
+          void readFile(join(workspace, app, asset)).then(
+            bytes =>
+              res
+                .writeHead(200, { 'Content-Type': type })
+                .end(
+                  mark
+                    ? bytes
+                        .toString('utf8')
+                        .replace('</head>', '<meta name="homehub-gateway-role" content="control"></head>')
+                    : bytes,
+                ),
+            () => res.writeHead(404).end(),
+          );
         }
-        // Both directions of the header toggle; the rest of the test runs in the light default.
-        await themeButton.click();
-        assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
-        await header.getByRole('button', { name: 'מצב בהיר' }).click();
-        assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-        if (!https) {
-          const action = page.getByRole('button', { name: app === 'lighting' ? 'כיבוי הכול' : '⏻ הפעלה', exact: true });
-          await action.click();
-          await page.getByRole('status').filter({ hasText: 'אומת' }).first().waitFor();
-          reachable = false;
-          if (app === 'lighting') await wire.close();
-          else for (const client of clients) client.destroy();
-          await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
-          assert.equal(await action.isDisabled(), true);
-          reachable = true;
-          await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
-          assert.equal(actions.length, 1);
-          const expected = app === 'lighting' ? { main_power: false, ambient_power: false, transition_ms: 0 } : { on: true };
-          assert.deepEqual(actions[0].body, expected);
-          if (app === 'lighting') await exerciseLighting(page, actions);
-          else await exerciseSwitcher(page, clients, actions);
-        } else {
-          await page.getByRole('button', { name: 'תזמונים', exact: true }).click();
-          await page.getByText(app === 'lighting' ? 'דורש שרת HomeHub פעיל' : 'התזמונים נשמרים ומופעלים במכשיר.', { exact: false }).waitFor();
+        const local = createServer(handle);
+        const secure = secureServer({ cert, key }, handle);
+        const localPort = await listen(local);
+        const securePort = await listen(secure);
+        const contexts = [];
+        try {
+          for (const https of [false, true]) {
+            const context = await browser.newContext({
+              ignoreHTTPSErrors: https,
+              viewport: https ? { width: 390, height: 844 } : { width: 1280, height: 850 },
+            });
+            contexts.push(context);
+            const page = await context.newPage();
+            const errors = [];
+            let wire;
+            page.on('pageerror', error => errors.push(error.message));
+            if (app === 'lighting')
+              await page.routeWebSocket('**/api/events', socket => {
+                wire = socket;
+                if (reachable) socket.send(JSON.stringify(lamp));
+                else void socket.close();
+              });
+            if (app === 'switcher' && !https)
+              await page.addInitScript(() => {
+                window.capturedStreams = [];
+                window.EventSource = class extends EventSource {
+                  constructor(url) {
+                    super(url);
+                    this.callbacks = {};
+                    window.capturedStreams.push(this.callbacks);
+                  }
+                  set onmessage(handler) {
+                    if (handler) this.callbacks.message = handler;
+                    super.onmessage = handler;
+                  }
+                  set onerror(handler) {
+                    if (handler) this.callbacks.error = handler;
+                    super.onerror = handler;
+                  }
+                };
+              });
+            await page.goto(https ? `https://localhost:${securePort}/apps/${app}/` : `http://127.0.0.1:${localPort}/`);
+            const path = await page.locator('link[rel=icon]').getAttribute('href');
+            assert.equal(path, app === 'switcher' ? './assets/favicon.svg' : './lamp.svg');
+            const icon = await page.request.get(new URL(path, page.url()).href);
+            assert.equal(icon.status(), 200);
+            assert.match(icon.headers()['content-type'], /^image\/svg\+xml/);
+            assert.equal(
+              await page.locator('script[blocking="render"]').getAttribute('src'),
+              './assets/presentation.js',
+            );
+            const name = page.getByRole('heading', { name: app === 'lighting' ? lamp.name : plug.name });
+            await name.waitFor();
+            assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            const header = page.locator('.app-header');
+            const homeLink = header.getByRole('link', { name: 'דף הבית' });
+            // Every application opens light; the header offers the dark mode.
+            const themeButton = header.getByRole('button', { name: 'מצב כהה' });
+            assert.equal(await homeLink.getAttribute('href'), https ? '/' : '/home');
+            assert.equal(await homeLink.locator('svg').count(), 1);
+            assert.equal(await themeButton.locator('svg').count(), 1);
+            const homeBox = await homeLink.boundingBox();
+            const themeBox = await themeButton.boundingBox();
+            assert.ok(
+              homeBox.x > themeBox.x && Math.abs(homeBox.y - themeBox.y) < 2,
+              'RTL header places home on the right and theme on the left',
+            );
+            if (app === 'lighting') {
+              await header.getByRole('heading', { name: 'תאורה', exact: true }).waitFor();
+              for (const label of ['שליטה', 'פרופילים', 'תזמונים', 'הגדרות'])
+                assert.equal(await header.getByRole('button', { name: label, exact: true }).locator('svg').count(), 1);
+              await header.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
+              assert.equal(await page.locator('#fixture').count(), 0);
+              await page.getByRole('button', { name: profile.name }).first().waitFor();
+              const initialActions = actions.length;
+              const power = page.getByRole('button', { name: 'הדלקת הכול', exact: true });
+              const profiles = header.getByRole('button', { name: 'פרופילים', exact: true });
+              const control = header.getByRole('button', { name: 'שליטה', exact: true });
+              for (const theme of ['light', 'dark']) {
+                if (theme === 'dark') await themeButton.click();
+                await assertPrimaryContrast(page, power);
+                await profiles.click();
+                const newProfile = page.getByRole('button', { name: 'פרופיל חדש', exact: true });
+                // Mounted HTTPS intentionally makes profile editing read-only.
+                if (!https) await assertPrimaryContrast(page, newProfile);
+                else assert.equal(await newProfile.isDisabled(), true);
+                await control.click();
+              }
+              await header.getByRole('button', { name: 'מצב בהיר' }).click();
+              assert.equal(actions.length, initialActions, 'style tests must not send device commands');
+            } else {
+              const search = header.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });
+              await search.fill('לא נמצא');
+              await name.waitFor({ state: 'hidden' });
+              await search.fill('');
+              await name.waitFor();
+              await header.getByRole('button', { name: 'לוח תזמוני מכשירים' }).waitFor();
+              await header.getByRole('button', { name: 'התראות (1)' }).waitFor();
+              const summary = page.locator('.device-summary');
+              const metrics = await summary.locator('.metrics').boundingBox();
+              const filters = await summary.getByRole('group', { name: 'סינון מכשירים' }).boundingBox();
+              if (!https)
+                assert.ok(
+                  metrics.x > filters.x &&
+                    Math.abs(metrics.y + metrics.height / 2 - filters.y - filters.height / 2) < 2,
+                );
+              assert.equal(await page.getByRole('heading', { name: 'המכשירים שלי' }).count(), 0);
+              await summary.getByRole('button', { name: 'מועדפים' }).click();
+              await name.waitFor({ state: 'hidden' });
+              await summary.getByRole('button', { name: 'הכול' }).click();
+              await name.waitFor();
+            }
+            // Both directions of the header toggle; the rest of the test runs in the light default.
+            await themeButton.click();
+            assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+            await header.getByRole('button', { name: 'מצב בהיר' }).click();
+            assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+            if (!https) {
+              const action = page.getByRole('button', {
+                name: app === 'lighting' ? 'כיבוי הכול' : '⏻ הפעלה',
+                exact: true,
+              });
+              await action.click();
+              await page.getByRole('status').filter({ hasText: 'אומת' }).first().waitFor();
+              reachable = false;
+              if (app === 'lighting') await wire.close();
+              else for (const client of clients) client.destroy();
+              await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
+              assert.equal(await action.isDisabled(), true);
+              reachable = true;
+              await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
+              assert.equal(actions.length, 1);
+              const expected =
+                app === 'lighting' ? { main_power: false, ambient_power: false, transition_ms: 0 } : { on: true };
+              assert.deepEqual(actions[0].body, expected);
+              if (app === 'lighting') await exerciseLighting(page, actions);
+              else await exerciseSwitcher(page, clients, actions);
+            } else {
+              await page.getByRole('button', { name: 'תזמונים', exact: true }).click();
+              await page
+                .getByText(app === 'lighting' ? 'דורש שרת HomeHub פעיל' : 'התזמונים נשמרים ומופעלים במכשיר.', {
+                  exact: false,
+                })
+                .waitFor();
+            }
+            assert.deepEqual(errors, []);
+            await context.close();
+          }
+        } finally {
+          await Promise.all(contexts.map(context => context.close()));
+          for (const server of [local, secure]) {
+            server.closeAllConnections();
+            server.close();
+          }
         }
-        assert.deepEqual(errors, []);
-        await context.close();
-      }
-    } finally {
-      await Promise.all(contexts.map(context => context.close()));
-      for (const server of [local, secure]) { server.closeAllConnections(); server.close(); }
-    }
-  });
-});
+      });
+  },
+);
 
 // Real CSS and pointer handling, without requiring a camera or a live stream.
-test('mixed-size Camera tiles pack, reorder and resize without recreating their videos', { timeout: 20000 }, async t => {
-  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-  const [base, style, layoutSource, reorderSource, pointerSource] = await Promise.all([
-    'shared/ui/base.css', 'apps/camera/public/style.css', 'apps/camera/public/camera-layout.js',
-    'apps/camera/public/camera-reorder.js', 'shared/ui/pointer-reorder.js',
-  ].map(file => readFile(file, 'utf8')));
-  const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-  const layoutUrl = moduleUrl(layoutSource);
-  const reorderUrl = moduleUrl(reorderSource.replace("'./pointer-reorder.js'", JSON.stringify(moduleUrl(pointerSource))));
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.setContent(`<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>${base}\n${style}</style></head><body><main class="cameras-main"><section class="camera-grid" data-columns="auto">${Array.from('abcdef', id =>
-      `<article class="camera-card" data-id="${id}" data-size="${id === 'a' ? 'large' : 'regular'}"><div class="tile-screen">
-        <div class="video-layer"><video></video></div><h2 class="tile-name">${id}</h2></div></article>`).join('')}
+test(
+  'mixed-size Camera tiles pack, reorder and resize without recreating their videos',
+  { timeout: 20000 },
+  async t => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+    const [base, style, layoutSource, reorderSource, pointerSource] = await Promise.all(
+      [
+        'shared/ui/base.css',
+        'apps/camera/public/style.css',
+        'apps/camera/public/camera-layout.js',
+        'apps/camera/public/camera-reorder.js',
+        'shared/ui/pointer-reorder.js',
+      ].map(file => readFile(file, 'utf8')),
+    );
+    const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+    const layoutUrl = moduleUrl(layoutSource);
+    const reorderUrl = moduleUrl(
+      reorderSource.replace("'./pointer-reorder.js'", JSON.stringify(moduleUrl(pointerSource))),
+    );
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setContent(`<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>${base}\n${style}</style></head><body><main class="cameras-main"><section class="camera-grid" data-columns="auto">${Array.from(
+      'abcdef',
+      id =>
+        `<article class="camera-card" data-id="${id}" data-size="${id === 'a' ? 'large' : 'regular'}"><div class="tile-screen">
+        <div class="video-layer"><video></video></div><h2 class="tile-name">${id}</h2></div></article>`,
+    ).join('')}
     </section></main></body></html>`);
-  await page.addScriptTag({ type: 'module', content: `
+    await page.addScriptTag({
+      type: 'module',
+      content: `
     import { bindCameraLayout } from ${JSON.stringify(layoutUrl)};
     import { bindCameraReorder } from ${JSON.stringify(reorderUrl)};
     const grid = document.querySelector('.camera-grid');
@@ -633,569 +858,797 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
     bindCameraReorder(grid, { enabled: () => true,
       commit(ids) { order = ids; window.committed = ids; window.commitCount++; paint(ids); } });
     layout.update();
-  ` });
-  const tile = id => page.locator(`[data-id="${id}"]`);
-  const rect = id => tile(id).boundingBox();
-  const indicator = page.locator('.camera-reorder-indicator');
-  async function checkIndicator(id, covered = false) {
-    await indicator.waitFor({ state: 'visible' });
-    const target = await rect(id), marker = await indicator.boundingBox();
-    for (const key of ['x', 'y', 'width', 'height']) near(marker[key], target[key]);
-    assert.equal(await indicator.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
-    assert.ok(await indicator.evaluate(el => Number(getComputedStyle(el).zIndex) >
-      Number(getComputedStyle(document.querySelector('.camera-drag-preview')).zIndex)));
-    assert.equal(await indicator.textContent(), 'יעד העברה');
-    if (covered) {
-      // Test the painted frame itself, not just the target class: a full-size
-      // floating source used to obscure the target's negative-offset outline.
-      const x = Math.round(target.x + target.width * .35), y = Math.ceil(target.y + 1);
-      const preview = await page.locator('.camera-drag-preview').boundingBox();
-      assert.ok(x > preview.x && x < preview.x + preview.width && y > preview.y && y < preview.y + preview.height);
-      const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
-      const pixel = await page.evaluate(async src => {
-        const image = new Image(); image.src = src; await image.decode();
-        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
-        const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0, 1, 1);
-        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
-      }, 'data:image/png;base64,' + png.toString('base64'));
-      assert.deepEqual(pixel, [255, 220, 156, 255]);
+  `,
+    });
+    const tile = id => page.locator(`[data-id="${id}"]`);
+    const rect = id => tile(id).boundingBox();
+    const indicator = page.locator('.camera-reorder-indicator');
+    async function checkIndicator(id, covered = false) {
+      await indicator.waitFor({ state: 'visible' });
+      const target = await rect(id),
+        marker = await indicator.boundingBox();
+      for (const key of ['x', 'y', 'width', 'height']) near(marker[key], target[key]);
+      assert.equal(await indicator.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+      assert.ok(
+        await indicator.evaluate(
+          el =>
+            Number(getComputedStyle(el).zIndex) >
+            Number(getComputedStyle(document.querySelector('.camera-drag-preview')).zIndex),
+        ),
+      );
+      assert.equal(await indicator.textContent(), 'יעד העברה');
+      if (covered) {
+        // Test the painted frame itself, not just the target class: a full-size
+        // floating source used to obscure the target's negative-offset outline.
+        const x = Math.round(target.x + target.width * 0.35),
+          y = Math.ceil(target.y + 1);
+        const preview = await page.locator('.camera-drag-preview').boundingBox();
+        assert.ok(x > preview.x && x < preview.x + preview.width && y > preview.y && y < preview.y + preview.height);
+        const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+        const pixel = await page.evaluate(
+          async src => {
+            const image = new Image();
+            image.src = src;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(image, 0, 0, 1, 1);
+            return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+          },
+          'data:image/png;base64,' + png.toString('base64'),
+        );
+        assert.deepEqual(pixel, [255, 220, 156, 255]);
+      }
     }
-  }
-  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1, `${actual} should equal ${expected}`);
-  const columns = count => page.waitForFunction(count => {
-    const grid = document.querySelector('.camera-grid');
-    return grid.hasAttribute('data-packed') && getComputedStyle(grid).gridTemplateColumns.split(' ').length === count &&
-      Number(grid.querySelector('[data-id=a]').style.getPropertyValue('--camera-span')) === Math.min(2, count);
-  }, count);
-  await columns(3);
-  const originalVideo = await tile('a').locator('video').elementHandle();
-  const a = await rect('a'), b = await rect('b'), c = await rect('c');
-  near(a.y, b.y); near(b.x, c.x); near(c.y, b.y + b.height + 12);
-  near(a.height, b.height * 2 + 12); near(a.width, b.width * 2 + 12);
-  assert.ok(b.x < a.x, 'RTL places the regular cameras to the left');
-  await page.mouse.move(c.x + c.width * .35, c.y + c.height * .35);
-  await page.mouse.down();
-  await page.locator('.camera-drag-preview').waitFor();
-  await page.mouse.move(b.x + b.width * .35, b.y + b.height * .35);
-  await page.waitForFunction(() => document.querySelector('.reorder-target')?.dataset.id === 'b');
-  assert.equal(await tile('b').getAttribute('class'), 'camera-card reorder-target');
-  await checkIndicator('b', true);
-  assert.equal(await page.locator('.camera-card').nth(1).getAttribute('data-id'), 'b');
-  await page.mouse.up();
-  await page.waitForFunction(() => window.committed?.[1] === 'c');
-  near((await rect('c')).y, b.y); near((await rect('b')).y, c.y);
-  // Boundary jitter between a large tile and two small tiles must never repack
-  // the grid; an ambiguous drop cancels, and only a clear drop commits once.
-  const originalOrder = await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id));
-  const originalRects = await Promise.all(originalOrder.map(rect));
-  const left = await rect('c'), big = await rect('a');
-  async function startDrag(id) {
-    const bounds = await rect(id);
-    await page.mouse.move(bounds.x + bounds.width * .35, bounds.y + bounds.height * .35);
+    const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1, `${actual} should equal ${expected}`);
+    const columns = count =>
+      page.waitForFunction(count => {
+        const grid = document.querySelector('.camera-grid');
+        return (
+          grid.hasAttribute('data-packed') &&
+          getComputedStyle(grid).gridTemplateColumns.split(' ').length === count &&
+          Number(grid.querySelector('[data-id=a]').style.getPropertyValue('--camera-span')) === Math.min(2, count)
+        );
+      }, count);
+    await columns(3);
+    const originalVideo = await tile('a').locator('video').elementHandle();
+    const a = await rect('a'),
+      b = await rect('b'),
+      c = await rect('c');
+    near(a.y, b.y);
+    near(b.x, c.x);
+    near(c.y, b.y + b.height + 12);
+    near(a.height, b.height * 2 + 12);
+    near(a.width, b.width * 2 + 12);
+    assert.ok(b.x < a.x, 'RTL places the regular cameras to the left');
+    await page.mouse.move(c.x + c.width * 0.35, c.y + c.height * 0.35);
     await page.mouse.down();
     await page.locator('.camera-drag-preview').waitFor();
-  }
-  async function unchanged() {
-    assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), originalOrder);
-    assert.deepEqual(await Promise.all(originalOrder.map(rect)), originalRects);
-    assert.equal(await page.evaluate(() => window.commitCount), 1);
-  }
-  for (const id of ['a', 'c']) {
-    await startDrag(id);
-    for (const offset of [-2, 1, 4, 7, 10, 13, 10, 7, 4, 1]) {
-      await page.mouse.move(left.x + left.width + offset, left.y + left.height * .4);
-      await page.waitForTimeout(25);
-      await unchanged();
+    await page.mouse.move(b.x + b.width * 0.35, b.y + b.height * 0.35);
+    await page.waitForFunction(() => document.querySelector('.reorder-target')?.dataset.id === 'b');
+    assert.equal(await tile('b').getAttribute('class'), 'camera-card reorder-target');
+    await checkIndicator('b', true);
+    assert.equal(await page.locator('.camera-card').nth(1).getAttribute('data-id'), 'b');
+    await page.mouse.up();
+    await page.waitForFunction(() => window.committed?.[1] === 'c');
+    near((await rect('c')).y, b.y);
+    near((await rect('b')).y, c.y);
+    // Boundary jitter between a large tile and two small tiles must never repack
+    // the grid; an ambiguous drop cancels, and only a clear drop commits once.
+    const originalOrder = await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id));
+    const originalRects = await Promise.all(originalOrder.map(rect));
+    const left = await rect('c'),
+      big = await rect('a');
+    async function startDrag(id) {
+      const bounds = await rect(id);
+      await page.mouse.move(bounds.x + bounds.width * 0.35, bounds.y + bounds.height * 0.35);
+      await page.mouse.down();
+      await page.locator('.camera-drag-preview').waitFor();
     }
-    await page.mouse.move(left.x + left.width + 6, left.y + left.height * .4);
-    await page.mouse.up();
-    await unchanged();
-    assert.equal(await page.locator('.reorder-target, .camera-drag-preview, .camera-reorder-indicator').count(), 0);
-  }
-  await startDrag('c');
-  await page.mouse.move(big.x + big.width * .4, big.y + big.height * .4);
-  await page.locator('[data-id=a].reorder-target').waitFor();
-  await checkIndicator('a');
-  await unchanged();
-  await page.keyboard.press('Escape');
-  await page.mouse.up();
-  assert.equal(await indicator.count(), 0);
-  await unchanged();
-  // Grow a second tile; four smaller ones backfill the two enlarged tiles.
-  await tile('c').evaluate(card => { card.dataset.size = 'large'; window.layout.update(); });
-  const [aa, cc, bb, dd, ee, ff] = await Promise.all(['a', 'c', 'b', 'd', 'e', 'f'].map(rect));
-  near(bb.y, aa.y); near(dd.y + dd.height, aa.y + aa.height);
-  near(ee.y, cc.y); near(ff.y + ff.height, cc.y + cc.height);
-  near(cc.y, aa.y + aa.height + 12);
-  // Moving one enlarged tile above another changes their priority and geometry.
-  async function dragBefore(fromId, toId) {
-    const from = await rect(fromId), to = await rect(toId);
-    await page.mouse.move(from.x + from.width * .35, from.y + from.height * .35);
-    await page.mouse.down();
-    await page.locator('.camera-drag-preview').waitFor();
-    await page.mouse.move(to.x + to.width * .35, to.y + to.height * .35);
-    await page.waitForFunction(id => document.querySelector('.reorder-target')?.dataset.id === id, toId);
-    assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), toId);
-    await page.mouse.up();
-    await page.waitForFunction(id => window.committed?.[0] === id, fromId);
-  }
-  await dragBefore('c', 'a');
-  near((await rect('c')).y, aa.y);
-  await dragBefore('a', 'c');
-  near((await rect('a')).y, aa.y);
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await columns(4);
-  await page.waitForFunction(() => document.querySelector('[data-id=c]').style.getPropertyValue('--camera-row') === '1');
-  near((await rect('a')).y, (await rect('c')).y);
-  await page.setViewportSize({ width: 390, height: 840 });
-  await columns(1);
-  const mobile = await rect('a');
-  near((await rect('c')).width, mobile.width);
-  near((await rect('c')).y, mobile.y + mobile.height + 10);
-  assert.equal(await tile('a').getAttribute('data-size'), 'large');
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await columns(3);
-  // Room headings form barriers; an empty slot cannot pull in a different room.
-  await page.evaluate(() => {
-    const grid = document.querySelector('.camera-grid');
+    async function unchanged() {
+      assert.deepEqual(
+        await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)),
+        originalOrder,
+      );
+      assert.deepEqual(await Promise.all(originalOrder.map(rect)), originalRects);
+      assert.equal(await page.evaluate(() => window.commitCount), 1);
+    }
     for (const id of ['a', 'c']) {
-      const heading = document.createElement('h2'); heading.className = 'camera-room-heading'; heading.textContent = 'Room ' + id;
-      grid.insertBefore(heading, grid.querySelector(`[data-id=${id}]`));
+      await startDrag(id);
+      for (const offset of [-2, 1, 4, 7, 10, 13, 10, 7, 4, 1]) {
+        await page.mouse.move(left.x + left.width + offset, left.y + left.height * 0.4);
+        await page.waitForTimeout(25);
+        await unchanged();
+      }
+      await page.mouse.move(left.x + left.width + 6, left.y + left.height * 0.4);
+      await page.mouse.up();
+      await unchanged();
+      assert.equal(await page.locator('.reorder-target, .camera-drag-preview, .camera-reorder-indicator').count(), 0);
     }
-    window.layout.update();
-  });
-  const heading = await page.locator('.camera-room-heading').nth(1).boundingBox();
-  assert.ok(heading.y >= (await rect('a')).y + (await rect('a')).height);
-  assert.ok((await rect('b')).y > heading.y);
-  await page.evaluate(() => {
-    const grid = document.querySelector('.camera-grid'); grid.classList.add('is-focused');
-    for (const card of grid.querySelectorAll('.camera-card')) card.hidden = card.dataset.id !== 'a';
-  });
-  assert.equal(await tile('b').isVisible(), false);
-  assert.ok((await rect('a')).height < 900);
-  await page.evaluate(() => {
-    const grid = document.querySelector('.camera-grid'); grid.classList.remove('is-focused');
-    for (const card of grid.querySelectorAll('.camera-card')) card.hidden = false;
-  });
-  assert.equal(await tile('a').locator('video').evaluate((video, original) => video === original, originalVideo), true);
-  // The trailing-column tile must grow within its row, even when no video
-  // is playing. Repeating with live presentation must yield identical geometry.
-  const states = await page.evaluate(() => {
-    const grid = document.querySelector('.camera-grid');
-    grid.querySelectorAll('.camera-room-heading').forEach(heading => heading.remove());
-    const cards = [...grid.querySelectorAll('.camera-card')];
-    cards.forEach(card => { card.dataset.size = 'regular'; card.dataset.state = 'idle'; });
-    window.layout.update();
-    const target = cards[2];
-    const read = () => { const r = target.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
-    const before = read();
-    target.dataset.size = 'large'; window.layout.update(); const idle = read();
-    target.dataset.size = 'regular'; target.dataset.state = 'live'; window.layout.update();
-    const liveBefore = read();
-    target.dataset.size = 'large'; window.layout.update(); const live = read();
-    return { before, idle, liveBefore, live };
-  });
-  near(states.before[1], states.idle[1]);
-  assert.deepEqual(states.before, states.liveBefore);
-  assert.deepEqual(states.idle, states.live);
-  // Commit both mixed-size directions, with a stable grid until release.
-  await page.evaluate(() => {
-    const cards = [...document.querySelectorAll('.camera-card')];
-    cards.forEach(card => { card.dataset.size = card.dataset.id === 'a' ? 'large' : 'regular'; });
-    window.layout.update();
-  });
-  for (const [fromId, toId] of [['c', 'a'], ['a', 'c']]) {
-    const ids = await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id));
-    const count = await page.evaluate(() => window.commitCount);
-    const target = await rect(toId);
-    await startDrag(fromId);
-    await page.mouse.move(target.x + target.width * .4, target.y + target.height * .4);
-    await page.waitForFunction(id => document.querySelector('.reorder-target')?.dataset.id === id, toId);
-    await checkIndicator(toId, fromId === 'a');
-    assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), ids);
+    await startDrag('c');
+    await page.mouse.move(big.x + big.width * 0.4, big.y + big.height * 0.4);
+    await page.locator('[data-id=a].reorder-target').waitFor();
+    await checkIndicator('a');
+    await unchanged();
+    await page.keyboard.press('Escape');
     await page.mouse.up();
-    const expected = ids.filter(id => id !== fromId);
-    expected.splice(ids.indexOf(toId), 0, fromId);
-    assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), expected);
-    assert.equal(await page.evaluate(() => window.commitCount), count + 1);
     assert.equal(await indicator.count(), 0);
-  }
-  assert.deepEqual(errors, []);
-});
+    await unchanged();
+    // Grow a second tile; four smaller ones backfill the two enlarged tiles.
+    await tile('c').evaluate(card => {
+      card.dataset.size = 'large';
+      window.layout.update();
+    });
+    const [aa, cc, bb, dd, ee, ff] = await Promise.all(['a', 'c', 'b', 'd', 'e', 'f'].map(rect));
+    near(bb.y, aa.y);
+    near(dd.y + dd.height, aa.y + aa.height);
+    near(ee.y, cc.y);
+    near(ff.y + ff.height, cc.y + cc.height);
+    near(cc.y, aa.y + aa.height + 12);
+    // Moving one enlarged tile above another changes their priority and geometry.
+    async function dragBefore(fromId, toId) {
+      const from = await rect(fromId),
+        to = await rect(toId);
+      await page.mouse.move(from.x + from.width * 0.35, from.y + from.height * 0.35);
+      await page.mouse.down();
+      await page.locator('.camera-drag-preview').waitFor();
+      await page.mouse.move(to.x + to.width * 0.35, to.y + to.height * 0.35);
+      await page.waitForFunction(id => document.querySelector('.reorder-target')?.dataset.id === id, toId);
+      assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), toId);
+      await page.mouse.up();
+      await page.waitForFunction(id => window.committed?.[0] === id, fromId);
+    }
+    await dragBefore('c', 'a');
+    near((await rect('c')).y, aa.y);
+    await dragBefore('a', 'c');
+    near((await rect('a')).y, aa.y);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await columns(4);
+    await page.waitForFunction(
+      () => document.querySelector('[data-id=c]').style.getPropertyValue('--camera-row') === '1',
+    );
+    near((await rect('a')).y, (await rect('c')).y);
+    await page.setViewportSize({ width: 390, height: 840 });
+    await columns(1);
+    const mobile = await rect('a');
+    near((await rect('c')).width, mobile.width);
+    near((await rect('c')).y, mobile.y + mobile.height + 10);
+    assert.equal(await tile('a').getAttribute('data-size'), 'large');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await columns(3);
+    // Room headings form barriers; an empty slot cannot pull in a different room.
+    await page.evaluate(() => {
+      const grid = document.querySelector('.camera-grid');
+      for (const id of ['a', 'c']) {
+        const heading = document.createElement('h2');
+        heading.className = 'camera-room-heading';
+        heading.textContent = 'Room ' + id;
+        grid.insertBefore(heading, grid.querySelector(`[data-id=${id}]`));
+      }
+      window.layout.update();
+    });
+    const heading = await page.locator('.camera-room-heading').nth(1).boundingBox();
+    assert.ok(heading.y >= (await rect('a')).y + (await rect('a')).height);
+    assert.ok((await rect('b')).y > heading.y);
+    await page.evaluate(() => {
+      const grid = document.querySelector('.camera-grid');
+      grid.classList.add('is-focused');
+      for (const card of grid.querySelectorAll('.camera-card')) card.hidden = card.dataset.id !== 'a';
+    });
+    assert.equal(await tile('b').isVisible(), false);
+    assert.ok((await rect('a')).height < 900);
+    await page.evaluate(() => {
+      const grid = document.querySelector('.camera-grid');
+      grid.classList.remove('is-focused');
+      for (const card of grid.querySelectorAll('.camera-card')) card.hidden = false;
+    });
+    assert.equal(
+      await tile('a')
+        .locator('video')
+        .evaluate((video, original) => video === original, originalVideo),
+      true,
+    );
+    // The trailing-column tile must grow within its row, even when no video
+    // is playing. Repeating with live presentation must yield identical geometry.
+    const states = await page.evaluate(() => {
+      const grid = document.querySelector('.camera-grid');
+      grid.querySelectorAll('.camera-room-heading').forEach(heading => heading.remove());
+      const cards = [...grid.querySelectorAll('.camera-card')];
+      cards.forEach(card => {
+        card.dataset.size = 'regular';
+        card.dataset.state = 'idle';
+      });
+      window.layout.update();
+      const target = cards[2];
+      const read = () => {
+        const r = target.getBoundingClientRect();
+        return [r.x, r.y, r.width, r.height];
+      };
+      const before = read();
+      target.dataset.size = 'large';
+      window.layout.update();
+      const idle = read();
+      target.dataset.size = 'regular';
+      target.dataset.state = 'live';
+      window.layout.update();
+      const liveBefore = read();
+      target.dataset.size = 'large';
+      window.layout.update();
+      const live = read();
+      return { before, idle, liveBefore, live };
+    });
+    near(states.before[1], states.idle[1]);
+    assert.deepEqual(states.before, states.liveBefore);
+    assert.deepEqual(states.idle, states.live);
+    // Commit both mixed-size directions, with a stable grid until release.
+    await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('.camera-card')];
+      cards.forEach(card => {
+        card.dataset.size = card.dataset.id === 'a' ? 'large' : 'regular';
+      });
+      window.layout.update();
+    });
+    for (const [fromId, toId] of [
+      ['c', 'a'],
+      ['a', 'c'],
+    ]) {
+      const ids = await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id));
+      const count = await page.evaluate(() => window.commitCount);
+      const target = await rect(toId);
+      await startDrag(fromId);
+      await page.mouse.move(target.x + target.width * 0.4, target.y + target.height * 0.4);
+      await page.waitForFunction(id => document.querySelector('.reorder-target')?.dataset.id === id, toId);
+      await checkIndicator(toId, fromId === 'a');
+      assert.deepEqual(
+        await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)),
+        ids,
+      );
+      await page.mouse.up();
+      const expected = ids.filter(id => id !== fromId);
+      expected.splice(ids.indexOf(toId), 0, fromId);
+      assert.deepEqual(
+        await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)),
+        expected,
+      );
+      assert.equal(await page.evaluate(() => window.commitCount), count + 1);
+      assert.equal(await indicator.count(), 0);
+    }
+    assert.deepEqual(errors, []);
+  },
+);
 
-test('camera recovery waits for a delayed control commit without accepting missing or clipped controls', { timeout: 15000 }, async t => {
-  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  page.setDefaultTimeout(1500);
-  const render = (width = 32, extra = '') => page.setContent(`
+test(
+  'camera recovery waits for a delayed control commit without accepting missing or clipped controls',
+  { timeout: 15000 },
+  async t => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(1500);
+    const render = (width = 32, extra = '') =>
+      page.setContent(`
     <style>.camera-card{position:relative;width:300px;height:140px}button{width:${width}px;height:32px}${extra}</style>
     <article class="camera-card" data-state="live"><button data-action="sound" hidden>sound</button>
     <button data-action="more" aria-expanded="false" onclick="this.nextElementSibling.hidden = this.getAttribute('aria-expanded') === 'true'; this.setAttribute('aria-expanded', String(!this.nextElementSibling.hidden))">more</button>
     <span hidden><button data-action="size">size</button></span><button data-action="fullscreen">full</button></article>`);
-  const tile = page.locator('.camera-card');
-  const sound = tile.locator('[data-action="sound"]');
-  await render();
-  assert.equal(await sound.isVisible(), false);
-  await page.evaluate(() => setTimeout(() => { document.querySelector('[data-action="sound"]').hidden = false; }, 100));
-  await assertRecoveredPlaybackControls(tile);
-  await render();
-  await assert.rejects(assertRecoveredPlaybackControls(tile), /sound control did not become visible/);
-  await render(20);
-  await sound.evaluate(el => { el.hidden = false; });
-  await assert.rejects(assertRecoveredPlaybackControls(tile), /sound has a usable width/);
-  await render(32, 'button[data-action="fullscreen"]{position:absolute;left:295px}');
-  await sound.evaluate(el => { el.hidden = false; });
-  await assert.rejects(assertRecoveredPlaybackControls(tile), /fullscreen stays within the camera tile/);
-});
-
-test('the Camera React shell preserves the live workspace, recording navigation and theme', { timeout: 60000 }, async t => {
-  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-  const workspace = await testWorkspace(t, 'camera-ui');
-  await run(process.execPath, ['scripts/build-device-web.mjs', 'camera', workspace]);
-  const mount = '/apps/camera';
-  let source = 'configured';
-  const cameras = [{ id: deviceId, name: 'כניסה', alias: 'שער צפוני', room: 'חוץ' },
-    ...Array.from({ length: 10 }, (_, i) => ({ id: (i + 1).toString(16).padStart(24, '0'), name: 'מצלמה ' + (i + 2) }))]
-    .map((camera, index) => ({ ...camera, go2rtcAvailable: true, features: { id: camera.id,
-      recordings: true, direct: true, move: index !== 2, locate: true, power: index === 0,
-      group: [1, 2].includes(index) ? 'fixture-dual' : 'fixture-' + camera.id } }));
-  const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
-  const server = createServer((req, res) => {
-    const url = new URL(req.url, 'http://127.0.0.1');
-    const rawPath = url.pathname;
-    if (rawPath === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>HomeHub</h1>');
-    const path = rawPath.slice(mount.length);
-    if (path === '/api/cameras' && source === 'catalog-down') return res.writeHead(503).end();
-    if (path === '/api/cameras' || path === '/api/device-capabilities') {
-      const channels = source === 'configured' ? cameras : cameras.slice(1, 3).map((camera, index) => {
-        const configured = source !== 'account' && index === 0;
-        return { ...camera, go2rtcAvailable: configured && source !== 'service-down', go2rtcConfigured: configured,
-          features: { ...camera.features, sharedLive: true } };
-      });
-      const value = path === '/api/cameras' ? source === 'catalog-partial'
-        ? { cameras: [], inventoryAvailable: false, go2rtcAvailable: true, sources: { go2rtc: 'empty', xiaomi: 'unavailable' } }
-        : { cameras: channels.map(camera => ({ ...camera, membership: ['xiaomi'] })), inventoryAvailable: true,
-          go2rtcAvailable: source === 'configured' || source === 'partial' }
-        : { devices: cameras.map(({ features }) => features) };
-      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
-    }
-    if (path === '/assets/runtime.js') return res.writeHead(200, { 'Content-Type': types.js })
-      .end('export const mount = ' + JSON.stringify(mount) + '; export const home = location.origin;');
-    const name = path === '/cameras/' ? 'cameras.html' : path === '/cameras/recordings/' ? 'recordings.html' : path.split('/').at(-1);
-    if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
-    const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name) ? workspace :
-      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js', 'bounded-json.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
-    void readFile(join(dir, name), 'utf8').then(content => {
-      const extension = name.split('.').at(-1);
-      const body = extension === 'html' ? mountedHtml(content, 'camera', '') : content;
-      const role = extension === 'html' && url.searchParams.get('fixture-role') === 'control'
-        ? '<meta name="homehub-gateway-role" content="control">' : '';
-      res.writeHead(200, { 'Content-Type': types[extension] }).end(role ? body.replace('</head>', role + '</head>') : body);
-    }, () => res.writeHead(404).end());
-  });
-  const port = await listen(server);
-  t.after(() => { server.closeAllConnections(); server.close(); });
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  t.after(() => browser.close());
-  const cameraPage = 'http://127.0.0.1:' + port + mount + '/cameras/';
-  const powerPage = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-  try {
-    const powerWrites = [];
-    let on = true;
-    await powerPage.route(`**${mount}/api/devices/${deviceId}/power`, async route => {
-      const request = route.request();
-      if (request.method() === 'POST') {
-        assert.equal(request.headers()['x-camera-action'], 'power');
-        const body = request.postDataJSON();
-        assert.deepEqual(body, { expected: on, on: !on });
-        powerWrites.push(body.on);
-        on = body.on;
-      }
-      await route.fulfill({ json: { on } });
+    const tile = page.locator('.camera-card');
+    const sound = tile.locator('[data-action="sound"]');
+    await render();
+    assert.equal(await sound.isVisible(), false);
+    await page.evaluate(() =>
+      setTimeout(() => {
+        document.querySelector('[data-action="sound"]').hidden = false;
+      }, 100),
+    );
+    await assertRecoveredPlaybackControls(tile);
+    await render();
+    await assert.rejects(assertRecoveredPlaybackControls(tile), /sound control did not become visible/);
+    await render(20);
+    await sound.evaluate(el => {
+      el.hidden = false;
     });
-    await powerPage.route(`**${mount}/api/devices/${deviceId}/settings`, route => route.fulfill({ json: { values: {}, writable: [] } }));
-    await powerPage.goto(cameraPage + '?fixture-role=control');
-    const tile = powerPage.locator(`.camera-card[data-id="${deviceId}"]`);
-    const settingsDialog = powerPage.getByRole('dialog', { name: 'הגדרות מצלמה' });
-    const power = settingsDialog.getByRole('switch', { name: 'מצלמה פעילה', exact: true });
-    const confirm = powerPage.getByRole('dialog', { name: 'שינוי מצב המצלמה' });
-    await clickCameraControl(tile, 'settings');
-    await power.click();
-    await confirm.getByRole('button', { name: 'ביטול', exact: true }).click();
-    assert.deepEqual(powerWrites, []);
-    await power.click();
-    await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
-    await settingsDialog.getByRole('switch', { name: 'מצלמה פעילה', checked: false }).and(powerPage.locator(':enabled')).waitFor();
-    assert.equal(await tile.locator('[data-action=play]').isDisabled(), true);
-    await power.click();
-    await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
-    await settingsDialog.getByRole('switch', { name: 'מצלמה פעילה', checked: true }).and(powerPage.locator(':enabled')).waitFor();
-    await settingsDialog.getByRole('button', { name: 'סגירה', exact: true }).click();
-    await tile.locator('[data-action=play]:enabled').waitFor();
-    assert.deepEqual(powerWrites, [false, true]);
-  } finally { await powerPage.close(); }
-  const touchContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 840 } });
-  const touchPage = await touchContext.newPage();
-  const touch = await touchContext.newCDPSession(touchPage);
-  const shortcutAsset = touchPage.waitForResponse(response => new URL(response.url()).pathname === mount + '/assets/home-shortcuts.js');
-  await touchPage.goto('http://127.0.0.1:' + port + mount + '/cameras/');
-  assert.equal((await shortcutAsset).status(), 200, 'the Camera module graph must load the shared shortcuts asset');
-  assert.equal(await touchPage.locator('[autofocus]').count(), 0, 'the camera shell must not autofocus during iframe navigation');
-  // Hidden nested disclosures still participate in strict locator matching.
-  assert.equal(await touchPage.locator('.view-settings > summary').count(), 1);
-  assert.equal(await touchPage.locator('#home-shortcut-settings > summary').count(), 1);
-  assert.equal(await touchPage.locator('#home-shortcut-settings').evaluate(panel => panel.hidden), true);
-  const touchCards = touchPage.locator('.camera-card');
-  const firstTouchTile = touchCards.first();
-  await firstTouchTile.waitFor();
-  const touchId = await firstTouchTile.getAttribute('data-id');
-  assert.equal(await touchCards.locator('[data-action=settings]:visible').count(), 0);
-  assert.equal(await firstTouchTile.locator('[data-action=edit]').isDisabled(), true);
-  const firstBounds = await firstTouchTile.boundingBox();
-  const secondBounds = await touchCards.nth(1).boundingBox();
-  const touchAt = async (type, box) => touch.send('Input.dispatchTouchEvent', {
-    type, touchPoints: box ? [{ x: box.x + box.width * .35, y: box.y + box.height * .35 }] : [],
-  });
-  await touchAt('touchStart', firstBounds);
-  await touchPage.locator('.camera-drag-preview').waitFor({ timeout: 3000 });
-  await touchAt('touchMove', secondBounds);
-  await touchPage.locator('.camera-card.reorder-target').waitFor();
-  assert.equal(await firstTouchTile.getAttribute('data-id'), touchId);
-  await touchAt('touchEnd');
-  await touchPage.locator('.camera-drag-preview').waitFor({ state: 'detached' });
-  await touchPage.reload();
-  assert.equal(await touchCards.nth(1).getAttribute('data-id'), touchId);
-  await firstTouchTile.evaluate(card => { card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked')); });
-  await firstTouchTile.locator('.tile-screen').tap({ position: { x: 90, y: 80 } });
-  await firstTouchTile.locator('[data-action=fullscreen]').tap();
-  const touchFullscreen = touchPage.locator('.camera-card.viewer-fullscreen-fallback');
-  await touchFullscreen.waitFor();
-  const touchScreen = touchFullscreen.locator('.tile-screen');
-  assert.equal(await touchScreen.evaluate(screen => {
-    const rect = screen.getBoundingClientRect();
-    return rect.x === 0 && rect.y === 0 && rect.width === innerWidth && rect.height === innerHeight;
-  }), true);
-  const touchOverlay = touchFullscreen.locator('.archive-overlay');
-  assert.equal(await touchOverlay.isVisible(), false);
-  await touchFullscreen.locator('.archive-timeline-trigger').tap();
-  await touchOverlay.waitFor();
-  assert.equal(await touchOverlay.evaluate(panel => {
-    const { left, right, bottom } = panel.getBoundingClientRect();
-    return left === 0 && right === innerWidth && bottom === innerHeight;
-  }), true);
-  await touchScreen.tap({ position: { x: 90, y: 80 } });
-  await touchOverlay.waitFor({ state: 'hidden' });
-  await touchFullscreen.locator('[data-action=fullscreen]').tap();
-  await touchFullscreen.waitFor({ state: 'detached' });
-  await touchContext.close();
-  const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
-  page.setDefaultTimeout(8000);
-  await page.addInitScript(({ id, first }) => {
-    const key = 'camera-hub.layout.v1';
-    if (localStorage.getItem(key)) return;
-    localStorage.setItem(key, JSON.stringify({ columns: '2', order: [first, id], large: [],
-      engine: 'go2rtc', volume: 45, layouts: [{ name: 'תצוגה קודמת', columns: '3', order: [id, first], large: [id] }] }));
-  }, { id: deviceId, first: cameras[1].id });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto(cameraPage + '?fixture-role=control');
-  const assetUrl = async selector => page.locator(selector).evaluate(node => new URL(node.getAttribute('href'), document.baseURI).pathname);
-  assert.equal(await assetUrl('link[rel=icon]'), mount + '/favicon.svg');
-  // Light is the default of every application.
-  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-  await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
-  const cards = page.locator('#camera-grid > [data-id]');
-  await cards.nth(10).waitFor();
-  assert.equal(await cards.locator('[data-action=archive]').count(), 0);
-  assert.equal(await cards.locator('.archive-timeline-trigger:visible').count(), 11);
-  const gridGap = await page.locator('#camera-grid').evaluate(grid =>
-    grid.getBoundingClientRect().top - document.querySelector('.sitebar').getBoundingClientRect().bottom);
-  assert.ok(gridGap >= 20 && gridGap <= 28, 'the grid starts just below the toolbar');
-  assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
-  assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
-  const editNorthGate = cards.getByRole('button', { name: 'עריכת שם וחדר – שער צפוני' });
-  await editNorthGate.click();
-  await page.locator('#camera-edit[open]').waitFor();
-  await page.locator('#cancel-camera-edit').click();
-  assert.equal(await page.locator('.tile-header, .reorder-grip').count(), 0);
-  const engineAttempts = [];
-  const directAttempts = [];
-  await page.routeWebSocket(url => new URL(url).pathname === mount + '/stream', socket => {
-    const url = new URL(socket.url());
-    if (url.searchParams.get('engine') === 'xiaomi') {
-      directAttempts.push(url);
-      socket.send(JSON.stringify({ type: 'error', value: 'profileSignIn' }));
-    } else {
-      engineAttempts.push(url.searchParams.get('id'));
-      socket.onMessage(() => socket.send(JSON.stringify({ type: 'error', value: 'mse: streams: 401 Unauthorized' })));
-    }
-  });
-  const directRequests = [];
-  await page.route(url => url.pathname === `${mount}/api/devices/${deviceId}/control`, route =>
-    route.fulfill({ json: { ticket: 'b'.repeat(48) } }));
-  page.on('request', request => {
-    if (new URL(request.url()).pathname === `${mount}/api/devices/${deviceId}/session`) directRequests.push(request);
-  });
-  const motorTile = cards.filter({ hasText: 'שער צפוני' });
-  await motorTile.locator('[data-action=play]').click();
-  await motorTile.getByText('לא התקבל אישור מחשבון Xiaomi', { exact: false }).waitFor();
-  assert.deepEqual(engineAttempts, []);
-  assert.equal(directAttempts.length, 1);
-  assert.ok(directAttempts.every(url => url.searchParams.get('id') === deviceId && url.searchParams.get('view')));
-  assert.equal(directRequests.length, 0);
-  assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
-  await page.locator('.view-settings > summary').click();
-  assert.equal(await page.locator('#xiaomi-account-open').isVisible(), false);
-  assert.equal(await page.locator('#xiaomi-account').count(), 0);
-  await page.locator('#live-engine').selectOption('go2rtc');
-  await page.locator('.view-settings > summary').click();
-  await motorTile.scrollIntoViewIfNeeded();
-  await motorTile.getByText('go2rtc דורש אימות', { exact: false }).waitFor();
-  assert.deepEqual(engineAttempts, [deviceId]);
-  assert.equal(directAttempts.length, 1);
-  await page.locator('#stop-all').click();
-  await page.locator('#stop-all:disabled').waitFor();
-  await page.locator('.view-settings > summary').click();
-  assert.equal(await page.locator('#stream-policy').inputValue(), 'keep');
-  assert.equal(await page.locator('.view-options').evaluate(menu => menu.scrollWidth <= menu.clientWidth), true);
-  await page.locator('#saved-layouts').selectOption('תצוגה קודמת');
-  assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '3');
-  assert.equal(await page.locator('#live-volume').inputValue(), '45');
-  assert.equal(await cards.first().getAttribute('data-id'), deviceId);
-  assert.equal(await cards.first().getAttribute('data-size'), 'large');
-  await page.locator('.view-settings > summary').click();
-  await cards.first().locator('[data-action=size]').waitFor({ state: 'hidden' });
-  await page.setViewportSize({ width: 1280, height: 850 });
-  await page.waitForFunction(() => document.querySelector('.camera-card').style.getPropertyValue('--camera-span') === '2');
-  await clickCameraControl(cards.first(), 'size');
-  assert.equal(await cards.first().getAttribute('data-size'), 'regular');
-  assert.equal(await cards.first().evaluate(card => card.style.getPropertyValue('--camera-span')), '1');
-  await page.setViewportSize({ width: 390, height: 840 });
-  await clickCameraControl(cards.first(), 'focus');
-  await page.locator('#focus-bar').waitFor();
-  assert.equal(await cards.nth(1).isVisible(), false);
-  await page.locator('#leave-focus').click();
-  await cards.nth(1).waitFor();
-  assert.equal(await page.locator('#stop-all').isDisabled(), true);
-  await exerciseCameraPlayback(page, mount, deviceId, cameras[1].id, cameras.map(camera => camera.id),
-    new Set([cameras[1].id, cameras[2].id]));
-  await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
-  await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
-  assert.equal(await assetUrl('.sitebar a[href="../"]'), mount + '/cameras/');
-  const reviewEntry = await page.locator('script[type=module]').evaluate(node => new URL(node.src).pathname);
-  assert.equal(reviewEntry, mount + '/assets/recordings.js');
-  await page.locator('.review-camera-picker summary').click();
-  await page.locator('#review-camera input:checked').waitFor();
-  assert.equal(await page.locator('#review-camera input[type="checkbox"]').count(), 11);
-  await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
-  assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
-  await page.getByRole('link', { name: 'מצלמות', exact: true }).click();
-  await page.locator('#start-all:enabled').waitFor();
-  await page.locator('#start-all').click();
-  await page.waitForFunction(() => window.fixtureSessions?.filter(s => s.direct && !s.closed).length > 5);
-  await page.getByRole('link', { name: 'דף הבית' }).click();
-  await page.getByRole('heading', { name: 'HomeHub' }).waitFor();
-  source = 'account';
-  await page.goto('http://127.0.0.1:' + port + mount + '/cameras/');
-  await cards.nth(1).waitFor();
-  await page.locator('#start-all').click();
-  const lensState = async (card, state, engine = 'xiaomi') => page.waitForFunction(({ id, state, engine }) => {
-    const tile = document.querySelector(`.camera-card[data-id="${id}"]`);
-    return tile?.dataset.engine === engine && tile.dataset.state === state;
-  }, { id: await card.getAttribute('data-id'), state, engine });
-  const openSockets = () => page.evaluate(() => window.fixtureSessions.filter(session => !session.closed)
-    .map(({ direct, path }) => ({ direct, dual: new URL(path, location.href).searchParams.get('dual') === '1' })));
-  await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
-  assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
-  await page.locator('.view-settings > summary').click();
-  await page.locator('#live-dual-view').uncheck();
-  await page.locator('#resume-selection').check();
-  await page.locator('.view-settings > summary').click();
-  await lensState(cards.first(), 'live');
-  await cards.nth(1).getByText('בחרו בעדשה זו כדי לעבור אליה').waitFor();
-  await cards.nth(1).locator('[data-action=play]').click();
-  await lensState(cards.nth(1), 'live');
-  assert.equal(await cards.first().locator('video').count(), 0);
-  await cards.nth(1).locator('[data-action=play]').click();
-  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
-  assert.equal(await cards.first().locator('video').count(), 0);
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.layout.v1')).selected), []);
-  await page.locator('#start-all').click();
-  await lensState(cards.nth(1), 'live');
-  await page.reload();
-  await cards.nth(1).waitFor();
-  await page.locator('.view-settings > summary').click();
-  assert.equal(await page.locator('#live-dual-view').isChecked(), false);
-  await page.locator('#live-dual-view').check();
-  await page.locator('.view-settings > summary').click();
-  await page.locator('#start-all').click();
-  await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
-  assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
-  await page.locator('#stop-all').click();
-  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+    await assert.rejects(assertRecoveredPlaybackControls(tile), /sound has a usable width/);
+    await render(32, 'button[data-action="fullscreen"]{position:absolute;left:295px}');
+    await sound.evaluate(el => {
+      el.hidden = false;
+    });
+    await assert.rejects(assertRecoveredPlaybackControls(tile), /fullscreen stays within the camera tile/);
+  },
+);
 
-  source = 'partial';
-  await page.locator('#refresh').click();
-  await page.locator('.view-settings > summary').click();
-  await page.locator('#live-engine').selectOption('go2rtc');
-  await page.locator('.view-settings > summary').click();
-  await page.locator('#start-all').click();
-  await lensState(cards.first(), 'live', 'go2rtc');
-  await lensState(cards.nth(1), 'idle', 'go2rtc');
-  assert.deepEqual(await openSockets(), [{ direct: false, dual: false }]);
-  assert.equal(await cards.nth(1).locator('[data-action=play]').isDisabled(), true);
-  await cards.nth(1).getByRole('button', { name: 'עבור ל־Xiaomi' }).click();
-  await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
-  assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
-  await cards.nth(1).getByRole('button', { name: 'חזור ל־go2rtc' }).click();
-  await lensState(cards.first(), 'live', 'go2rtc');
-  assert.deepEqual(await openSockets(), [{ direct: false, dual: false }]);
-  source = 'service-down';
-  await page.locator('#refresh').click();
-  await cards.nth(1).getByRole('button', { name: 'עבור ל־Xiaomi' }).waitFor();
-  assert.equal(await cards.first().getAttribute('data-engine'), 'go2rtc');
-  const streaming = cards.first();
-  const video = await streaming.locator('video').elementHandle();
-  const opened = await page.evaluate(() => window.fixtureSessions.length);
-  assert.equal(await video.evaluate(node => node.muted), false);
-  const gridTop = await page.locator('#camera-grid').evaluate(grid => grid.offsetTop);
-  source = 'catalog-down';
-  await page.locator('#refresh').click();
-  const catalogWarning = page.locator('#catalog-status .operation-toast').filter({ hasText: 'רשימת המצלמות לא התעדכנה.' });
-  await catalogWarning.waitFor();
-  assert.equal(await page.locator('#camera-grid').evaluate(grid => grid.offsetTop), gridTop);
-  assert.equal(await streaming.getAttribute('data-catalog-pending'), '');
-  assert.equal(await video.evaluate(node => node.isConnected), true);
-  await clickCameraControl(streaming, 'sound');
-  assert.equal(await video.evaluate(node => node.muted), true);
-  await clickCameraControl(streaming, 'fullscreen');
-  await page.locator('.camera-card.viewer-fullscreen').waitFor();
-  await clickCameraControl(streaming, 'fullscreen');
-  await clickCameraControl(streaming, 'play');
-  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
-  const queued = cards.nth(1);
-  assert.equal(await queued.locator('video').count(), 0);
-  assert.equal(await page.locator('#stop-all').isEnabled(), true);
-  await queued.locator('[data-action=play]').click();
-  assert.equal(await page.locator('#stop-all').isDisabled(), true);
-  source = 'partial';
-  await page.locator('#refresh').click();
-  await page.locator('#refresh:enabled').waitFor();
-  await catalogWarning.getByRole('button', { name: 'אישור הודעה' }).click();
-  await catalogWarning.waitFor({ state: 'detached' });
-  assert.equal(await page.evaluate(() => window.fixtureSessions.length), opened);
-  assert.equal(await streaming.locator('video').count(), 0);
-  assert.equal(await page.locator('#stop-all').isDisabled(), true);
-  await page.locator('#start-all').click();
-  await lensState(streaming, 'live', 'go2rtc');
-  source = 'catalog-partial';
-  await page.locator('#refresh').click();
-  await streaming.locator('video').waitFor();
-  await page.locator('#camera-grid [data-catalog-pending]').first().waitFor();
-  assert.equal(await cards.count(), 2);
-  await page.locator('#stop-all').click();
-  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
-  assert.deepEqual(errors, []);
-});
+test(
+  'the Camera React shell preserves the live workspace, recording navigation and theme',
+  { timeout: 60000 },
+  async t => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+    const workspace = await testWorkspace(t, 'camera-ui');
+    await run(process.execPath, ['scripts/build-device-web.mjs', 'camera', workspace]);
+    const mount = '/apps/camera';
+    let source = 'configured';
+    const cameras = [
+      { id: deviceId, name: 'כניסה', alias: 'שער צפוני', room: 'חוץ' },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: (i + 1).toString(16).padStart(24, '0'),
+        name: 'מצלמה ' + (i + 2),
+      })),
+    ].map((camera, index) => ({
+      ...camera,
+      go2rtcAvailable: true,
+      features: {
+        id: camera.id,
+        recordings: true,
+        direct: true,
+        move: index !== 2,
+        locate: true,
+        power: index === 0,
+        group: [1, 2].includes(index) ? 'fixture-dual' : 'fixture-' + camera.id,
+      },
+    }));
+    const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
+    const server = createServer((req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      const rawPath = url.pathname;
+      if (rawPath === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>HomeHub</h1>');
+      const path = rawPath.slice(mount.length);
+      if (path === '/api/cameras' && source === 'catalog-down') return res.writeHead(503).end();
+      if (path === '/api/cameras' || path === '/api/device-capabilities') {
+        const channels =
+          source === 'configured'
+            ? cameras
+            : cameras.slice(1, 3).map((camera, index) => {
+                const configured = source !== 'account' && index === 0;
+                return {
+                  ...camera,
+                  go2rtcAvailable: configured && source !== 'service-down',
+                  go2rtcConfigured: configured,
+                  features: { ...camera.features, sharedLive: true },
+                };
+              });
+        const value =
+          path === '/api/cameras'
+            ? source === 'catalog-partial'
+              ? {
+                  cameras: [],
+                  inventoryAvailable: false,
+                  go2rtcAvailable: true,
+                  sources: { go2rtc: 'empty', xiaomi: 'unavailable' },
+                }
+              : {
+                  cameras: channels.map(camera => ({ ...camera, membership: ['xiaomi'] })),
+                  inventoryAvailable: true,
+                  go2rtcAvailable: source === 'configured' || source === 'partial',
+                }
+            : { devices: cameras.map(({ features }) => features) };
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+      }
+      if (path === '/assets/runtime.js')
+        return res
+          .writeHead(200, { 'Content-Type': types.js })
+          .end('export const mount = ' + JSON.stringify(mount) + '; export const home = location.origin;');
+      const name =
+        path === '/cameras/'
+          ? 'cameras.html'
+          : path === '/cameras/recordings/'
+            ? 'recordings.html'
+            : path.split('/').at(-1);
+      if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
+      const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name)
+        ? workspace
+        : [
+              'base.css',
+              'icons.svg',
+              'favicon.svg',
+              'presentation.css',
+              'presentation.js',
+              'pointer-reorder.js',
+              'floating-notice.css',
+              'home-shortcuts.js',
+              'bounded-json.js',
+            ].includes(name)
+          ? 'shared/ui'
+          : 'apps/camera/public';
+      void readFile(join(dir, name), 'utf8').then(
+        content => {
+          const extension = name.split('.').at(-1);
+          const body = extension === 'html' ? mountedHtml(content, 'camera', '') : content;
+          const role =
+            extension === 'html' && url.searchParams.get('fixture-role') === 'control'
+              ? '<meta name="homehub-gateway-role" content="control">'
+              : '';
+          res
+            .writeHead(200, { 'Content-Type': types[extension] })
+            .end(role ? body.replace('</head>', role + '</head>') : body);
+        },
+        () => res.writeHead(404).end(),
+      );
+    });
+    const port = await listen(server);
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    const cameraPage = 'http://127.0.0.1:' + port + mount + '/cameras/';
+    const powerPage = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    try {
+      const powerWrites = [];
+      let on = true;
+      await powerPage.route(`**${mount}/api/devices/${deviceId}/power`, async route => {
+        const request = route.request();
+        if (request.method() === 'POST') {
+          assert.equal(request.headers()['x-camera-action'], 'power');
+          const body = request.postDataJSON();
+          assert.deepEqual(body, { expected: on, on: !on });
+          powerWrites.push(body.on);
+          on = body.on;
+        }
+        await route.fulfill({ json: { on } });
+      });
+      await powerPage.route(`**${mount}/api/devices/${deviceId}/settings`, route =>
+        route.fulfill({ json: { values: {}, writable: [] } }),
+      );
+      await powerPage.goto(cameraPage + '?fixture-role=control');
+      const tile = powerPage.locator(`.camera-card[data-id="${deviceId}"]`);
+      const settingsDialog = powerPage.getByRole('dialog', { name: 'הגדרות מצלמה' });
+      const power = settingsDialog.getByRole('switch', { name: 'מצלמה פעילה', exact: true });
+      const confirm = powerPage.getByRole('dialog', { name: 'שינוי מצב המצלמה' });
+      await clickCameraControl(tile, 'settings');
+      await power.click();
+      await confirm.getByRole('button', { name: 'ביטול', exact: true }).click();
+      assert.deepEqual(powerWrites, []);
+      await power.click();
+      await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
+      await settingsDialog
+        .getByRole('switch', { name: 'מצלמה פעילה', checked: false })
+        .and(powerPage.locator(':enabled'))
+        .waitFor();
+      assert.equal(await tile.locator('[data-action=play]').isDisabled(), true);
+      await power.click();
+      await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
+      await settingsDialog
+        .getByRole('switch', { name: 'מצלמה פעילה', checked: true })
+        .and(powerPage.locator(':enabled'))
+        .waitFor();
+      await settingsDialog.getByRole('button', { name: 'סגירה', exact: true }).click();
+      await tile.locator('[data-action=play]:enabled').waitFor();
+      assert.deepEqual(powerWrites, [false, true]);
+    } finally {
+      await powerPage.close();
+    }
+    const touchContext = await browser.newContext({
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 390, height: 840 },
+    });
+    const touchPage = await touchContext.newPage();
+    const touch = await touchContext.newCDPSession(touchPage);
+    const shortcutAsset = touchPage.waitForResponse(
+      response => new URL(response.url()).pathname === mount + '/assets/home-shortcuts.js',
+    );
+    await touchPage.goto('http://127.0.0.1:' + port + mount + '/cameras/');
+    assert.equal((await shortcutAsset).status(), 200, 'the Camera module graph must load the shared shortcuts asset');
+    assert.equal(
+      await touchPage.locator('[autofocus]').count(),
+      0,
+      'the camera shell must not autofocus during iframe navigation',
+    );
+    // Hidden nested disclosures still participate in strict locator matching.
+    assert.equal(await touchPage.locator('.view-settings > summary').count(), 1);
+    assert.equal(await touchPage.locator('#home-shortcut-settings > summary').count(), 1);
+    assert.equal(await touchPage.locator('#home-shortcut-settings').evaluate(panel => panel.hidden), true);
+    const touchCards = touchPage.locator('.camera-card');
+    const firstTouchTile = touchCards.first();
+    await firstTouchTile.waitFor();
+    const touchId = await firstTouchTile.getAttribute('data-id');
+    assert.equal(await touchCards.locator('[data-action=settings]:visible').count(), 0);
+    assert.equal(await firstTouchTile.locator('[data-action=edit]').isDisabled(), true);
+    const firstBounds = await firstTouchTile.boundingBox();
+    const secondBounds = await touchCards.nth(1).boundingBox();
+    const touchAt = async (type, box) =>
+      touch.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: box ? [{ x: box.x + box.width * 0.35, y: box.y + box.height * 0.35 }] : [],
+      });
+    await touchAt('touchStart', firstBounds);
+    await touchPage.locator('.camera-drag-preview').waitFor({ timeout: 3000 });
+    await touchAt('touchMove', secondBounds);
+    await touchPage.locator('.camera-card.reorder-target').waitFor();
+    assert.equal(await firstTouchTile.getAttribute('data-id'), touchId);
+    await touchAt('touchEnd');
+    await touchPage.locator('.camera-drag-preview').waitFor({ state: 'detached' });
+    await touchPage.reload();
+    assert.equal(await touchCards.nth(1).getAttribute('data-id'), touchId);
+    await firstTouchTile.evaluate(card => {
+      card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked'));
+    });
+    await firstTouchTile.locator('.tile-screen').tap({ position: { x: 90, y: 80 } });
+    await firstTouchTile.locator('[data-action=fullscreen]').tap();
+    const touchFullscreen = touchPage.locator('.camera-card.viewer-fullscreen-fallback');
+    await touchFullscreen.waitFor();
+    const touchScreen = touchFullscreen.locator('.tile-screen');
+    assert.equal(
+      await touchScreen.evaluate(screen => {
+        const rect = screen.getBoundingClientRect();
+        return rect.x === 0 && rect.y === 0 && rect.width === innerWidth && rect.height === innerHeight;
+      }),
+      true,
+    );
+    const touchOverlay = touchFullscreen.locator('.archive-overlay');
+    assert.equal(await touchOverlay.isVisible(), false);
+    await touchFullscreen.locator('.archive-timeline-trigger').tap();
+    await touchOverlay.waitFor();
+    assert.equal(
+      await touchOverlay.evaluate(panel => {
+        const { left, right, bottom } = panel.getBoundingClientRect();
+        return left === 0 && right === innerWidth && bottom === innerHeight;
+      }),
+      true,
+    );
+    await touchScreen.tap({ position: { x: 90, y: 80 } });
+    await touchOverlay.waitFor({ state: 'hidden' });
+    await touchFullscreen.locator('[data-action=fullscreen]').tap();
+    await touchFullscreen.waitFor({ state: 'detached' });
+    await touchContext.close();
+    const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+    page.setDefaultTimeout(8000);
+    await page.addInitScript(
+      ({ id, first }) => {
+        const key = 'camera-hub.layout.v1';
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            columns: '2',
+            order: [first, id],
+            large: [],
+            engine: 'go2rtc',
+            volume: 45,
+            layouts: [{ name: 'תצוגה קודמת', columns: '3', order: [id, first], large: [id] }],
+          }),
+        );
+      },
+      { id: deviceId, first: cameras[1].id },
+    );
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(cameraPage + '?fixture-role=control');
+    const assetUrl = async selector =>
+      page.locator(selector).evaluate(node => new URL(node.getAttribute('href'), document.baseURI).pathname);
+    assert.equal(await assetUrl('link[rel=icon]'), mount + '/favicon.svg');
+    // Light is the default of every application.
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
+    const cards = page.locator('#camera-grid > [data-id]');
+    await cards.nth(10).waitFor();
+    assert.equal(await cards.locator('[data-action=archive]').count(), 0);
+    assert.equal(await cards.locator('.archive-timeline-trigger:visible').count(), 11);
+    const gridGap = await page
+      .locator('#camera-grid')
+      .evaluate(
+        grid => grid.getBoundingClientRect().top - document.querySelector('.sitebar').getBoundingClientRect().bottom,
+      );
+    assert.ok(gridGap >= 20 && gridGap <= 28, 'the grid starts just below the toolbar');
+    assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
+    assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
+    const editNorthGate = cards.getByRole('button', { name: 'עריכת שם וחדר – שער צפוני' });
+    await editNorthGate.click();
+    await page.locator('#camera-edit[open]').waitFor();
+    await page.locator('#cancel-camera-edit').click();
+    assert.equal(await page.locator('.tile-header, .reorder-grip').count(), 0);
+    const engineAttempts = [];
+    const directAttempts = [];
+    await page.routeWebSocket(
+      url => new URL(url).pathname === mount + '/stream',
+      socket => {
+        const url = new URL(socket.url());
+        if (url.searchParams.get('engine') === 'xiaomi') {
+          directAttempts.push(url);
+          socket.send(JSON.stringify({ type: 'error', value: 'profileSignIn' }));
+        } else {
+          engineAttempts.push(url.searchParams.get('id'));
+          socket.onMessage(() =>
+            socket.send(JSON.stringify({ type: 'error', value: 'mse: streams: 401 Unauthorized' })),
+          );
+        }
+      },
+    );
+    const directRequests = [];
+    await page.route(
+      url => url.pathname === `${mount}/api/devices/${deviceId}/control`,
+      route => route.fulfill({ json: { ticket: 'b'.repeat(48) } }),
+    );
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === `${mount}/api/devices/${deviceId}/session`) directRequests.push(request);
+    });
+    const motorTile = cards.filter({ hasText: 'שער צפוני' });
+    await motorTile.locator('[data-action=play]').click();
+    await motorTile.getByText('לא התקבל אישור מחשבון Xiaomi', { exact: false }).waitFor();
+    assert.deepEqual(engineAttempts, []);
+    assert.equal(directAttempts.length, 1);
+    assert.ok(directAttempts.every(url => url.searchParams.get('id') === deviceId && url.searchParams.get('view')));
+    assert.equal(directRequests.length, 0);
+    assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
+    await page.locator('.view-settings > summary').click();
+    assert.equal(await page.locator('#xiaomi-account-open').isVisible(), false);
+    assert.equal(await page.locator('#xiaomi-account').count(), 0);
+    await page.locator('#live-engine').selectOption('go2rtc');
+    await page.locator('.view-settings > summary').click();
+    await motorTile.scrollIntoViewIfNeeded();
+    await motorTile.getByText('go2rtc דורש אימות', { exact: false }).waitFor();
+    assert.deepEqual(engineAttempts, [deviceId]);
+    assert.equal(directAttempts.length, 1);
+    await page.locator('#stop-all').click();
+    await page.locator('#stop-all:disabled').waitFor();
+    await page.locator('.view-settings > summary').click();
+    assert.equal(await page.locator('#stream-policy').inputValue(), 'keep');
+    assert.equal(await page.locator('.view-options').evaluate(menu => menu.scrollWidth <= menu.clientWidth), true);
+    await page.locator('#saved-layouts').selectOption('תצוגה קודמת');
+    assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '3');
+    assert.equal(await page.locator('#live-volume').inputValue(), '45');
+    assert.equal(await cards.first().getAttribute('data-id'), deviceId);
+    assert.equal(await cards.first().getAttribute('data-size'), 'large');
+    await page.locator('.view-settings > summary').click();
+    await cards.first().locator('[data-action=size]').waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.waitForFunction(
+      () => document.querySelector('.camera-card').style.getPropertyValue('--camera-span') === '2',
+    );
+    await clickCameraControl(cards.first(), 'size');
+    assert.equal(await cards.first().getAttribute('data-size'), 'regular');
+    assert.equal(await cards.first().evaluate(card => card.style.getPropertyValue('--camera-span')), '1');
+    await page.setViewportSize({ width: 390, height: 840 });
+    await clickCameraControl(cards.first(), 'focus');
+    await page.locator('#focus-bar').waitFor();
+    assert.equal(await cards.nth(1).isVisible(), false);
+    await page.locator('#leave-focus').click();
+    await cards.nth(1).waitFor();
+    assert.equal(await page.locator('#stop-all').isDisabled(), true);
+    await exerciseCameraPlayback(
+      page,
+      mount,
+      deviceId,
+      cameras[1].id,
+      cameras.map(camera => camera.id),
+      new Set([cameras[1].id, cameras[2].id]),
+    );
+    await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
+    await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
+    assert.equal(await assetUrl('.sitebar a[href="../"]'), mount + '/cameras/');
+    const reviewEntry = await page.locator('script[type=module]').evaluate(node => new URL(node.src).pathname);
+    assert.equal(reviewEntry, mount + '/assets/recordings.js');
+    await page.locator('.review-camera-picker summary').click();
+    await page.locator('#review-camera input:checked').waitFor();
+    assert.equal(await page.locator('#review-camera input[type="checkbox"]').count(), 11);
+    await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
+    assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+    await page.getByRole('link', { name: 'מצלמות', exact: true }).click();
+    await page.locator('#start-all:enabled').waitFor();
+    await page.locator('#start-all').click();
+    await page.waitForFunction(() => window.fixtureSessions?.filter(s => s.direct && !s.closed).length > 5);
+    await page.getByRole('link', { name: 'דף הבית' }).click();
+    await page.getByRole('heading', { name: 'HomeHub' }).waitFor();
+    source = 'account';
+    await page.goto('http://127.0.0.1:' + port + mount + '/cameras/');
+    await cards.nth(1).waitFor();
+    await page.locator('#start-all').click();
+    const lensState = async (card, state, engine = 'xiaomi') =>
+      page.waitForFunction(
+        ({ id, state, engine }) => {
+          const tile = document.querySelector(`.camera-card[data-id="${id}"]`);
+          return tile?.dataset.engine === engine && tile.dataset.state === state;
+        },
+        { id: await card.getAttribute('data-id'), state, engine },
+      );
+    const openSockets = () =>
+      page.evaluate(() =>
+        window.fixtureSessions
+          .filter(session => !session.closed)
+          .map(({ direct, path }) => ({ direct, dual: new URL(path, location.href).searchParams.get('dual') === '1' })),
+      );
+    await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
+    assert.deepEqual(await openSockets(), [
+      { direct: true, dual: true },
+      { direct: true, dual: true },
+    ]);
+    await page.locator('.view-settings > summary').click();
+    await page.locator('#live-dual-view').uncheck();
+    await page.locator('#resume-selection').check();
+    await page.locator('.view-settings > summary').click();
+    await lensState(cards.first(), 'live');
+    await cards.nth(1).getByText('בחרו בעדשה זו כדי לעבור אליה').waitFor();
+    await cards.nth(1).locator('[data-action=play]').click();
+    await lensState(cards.nth(1), 'live');
+    assert.equal(await cards.first().locator('video').count(), 0);
+    await cards.nth(1).locator('[data-action=play]').click();
+    await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+    assert.equal(await cards.first().locator('video').count(), 0);
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.layout.v1')).selected), []);
+    await page.locator('#start-all').click();
+    await lensState(cards.nth(1), 'live');
+    await page.reload();
+    await cards.nth(1).waitFor();
+    await page.locator('.view-settings > summary').click();
+    assert.equal(await page.locator('#live-dual-view').isChecked(), false);
+    await page.locator('#live-dual-view').check();
+    await page.locator('.view-settings > summary').click();
+    await page.locator('#start-all').click();
+    await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
+    assert.deepEqual(await openSockets(), [
+      { direct: true, dual: true },
+      { direct: true, dual: true },
+    ]);
+    await page.locator('#stop-all').click();
+    await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+
+    source = 'partial';
+    await page.locator('#refresh').click();
+    await page.locator('.view-settings > summary').click();
+    await page.locator('#live-engine').selectOption('go2rtc');
+    await page.locator('.view-settings > summary').click();
+    await page.locator('#start-all').click();
+    await lensState(cards.first(), 'live', 'go2rtc');
+    await lensState(cards.nth(1), 'idle', 'go2rtc');
+    assert.deepEqual(await openSockets(), [{ direct: false, dual: false }]);
+    assert.equal(await cards.nth(1).locator('[data-action=play]').isDisabled(), true);
+    await cards.nth(1).getByRole('button', { name: 'עבור ל־Xiaomi' }).click();
+    await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
+    assert.deepEqual(await openSockets(), [
+      { direct: true, dual: true },
+      { direct: true, dual: true },
+    ]);
+    await cards.nth(1).getByRole('button', { name: 'חזור ל־go2rtc' }).click();
+    await lensState(cards.first(), 'live', 'go2rtc');
+    assert.deepEqual(await openSockets(), [{ direct: false, dual: false }]);
+    source = 'service-down';
+    await page.locator('#refresh').click();
+    await cards.nth(1).getByRole('button', { name: 'עבור ל־Xiaomi' }).waitFor();
+    assert.equal(await cards.first().getAttribute('data-engine'), 'go2rtc');
+    const streaming = cards.first();
+    const video = await streaming.locator('video').elementHandle();
+    const opened = await page.evaluate(() => window.fixtureSessions.length);
+    assert.equal(await video.evaluate(node => node.muted), false);
+    const gridTop = await page.locator('#camera-grid').evaluate(grid => grid.offsetTop);
+    source = 'catalog-down';
+    await page.locator('#refresh').click();
+    const catalogWarning = page
+      .locator('#catalog-status .operation-toast')
+      .filter({ hasText: 'רשימת המצלמות לא התעדכנה.' });
+    await catalogWarning.waitFor();
+    assert.equal(await page.locator('#camera-grid').evaluate(grid => grid.offsetTop), gridTop);
+    assert.equal(await streaming.getAttribute('data-catalog-pending'), '');
+    assert.equal(await video.evaluate(node => node.isConnected), true);
+    await clickCameraControl(streaming, 'sound');
+    assert.equal(await video.evaluate(node => node.muted), true);
+    await clickCameraControl(streaming, 'fullscreen');
+    await page.locator('.camera-card.viewer-fullscreen').waitFor();
+    await clickCameraControl(streaming, 'fullscreen');
+    await clickCameraControl(streaming, 'play');
+    await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+    const queued = cards.nth(1);
+    assert.equal(await queued.locator('video').count(), 0);
+    assert.equal(await page.locator('#stop-all').isEnabled(), true);
+    await queued.locator('[data-action=play]').click();
+    assert.equal(await page.locator('#stop-all').isDisabled(), true);
+    source = 'partial';
+    await page.locator('#refresh').click();
+    await page.locator('#refresh:enabled').waitFor();
+    await catalogWarning.getByRole('button', { name: 'אישור הודעה' }).click();
+    await catalogWarning.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => window.fixtureSessions.length), opened);
+    assert.equal(await streaming.locator('video').count(), 0);
+    assert.equal(await page.locator('#stop-all').isDisabled(), true);
+    await page.locator('#start-all').click();
+    await lensState(streaming, 'live', 'go2rtc');
+    source = 'catalog-partial';
+    await page.locator('#refresh').click();
+    await streaming.locator('video').waitFor();
+    await page.locator('#camera-grid [data-catalog-pending]').first().waitFor();
+    assert.equal(await cards.count(), 2);
+    await page.locator('#stop-all').click();
+    await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+    assert.deepEqual(errors, []);
+  },
+);

@@ -14,16 +14,25 @@ function socketLease(mount, id, owner, signal) {
     /** @type {() => void} */
     let finish = () => {};
     /** @type {Promise<void>} */
-    const ended = new Promise(done => { finish = done; });
+    const ended = new Promise(done => {
+      finish = done;
+    });
     /** @type {unknown} */
     let failure;
     // Closing waits for the other side, which may be what stopped answering.
-    const cancel = () => { socket.close(); reject(signal.reason); };
+    const cancel = () => {
+      socket.close();
+      reject(signal.reason);
+    };
     signal.addEventListener('abort', cancel, { once: true });
     socket.addEventListener('message', ({ data }) => {
       /** @type {unknown} */
       let message;
-      try { message = JSON.parse(String(data)); } catch { return; }
+      try {
+        message = JSON.parse(String(data));
+      } catch {
+        return;
+      }
       if (!message || typeof message !== 'object' || !('type' in message)) return;
       if (message.type === 'ready') resolve({ ended });
       else if (message.type === 'error' && 'value' in message) failure = message.value;
@@ -40,7 +49,8 @@ function socketLease(mount, id, owner, signal) {
  * @param {typeof fetch} fetcher @param {string} mount @param {string} id @param {string} owner @param {AbortSignal} signal
  * @returns {Promise<{ended: Promise<void>}>} */
 async function requestLease(fetcher, mount, id, owner, signal) {
-  const path = mount + '/api/devices/' + encodeURIComponent(id) + '/session?view=' + encodeURIComponent(owner) + '&mode=archive';
+  const path =
+    mount + '/api/devices/' + encodeURIComponent(id) + '/session?view=' + encodeURIComponent(owner) + '&mode=archive';
   const { body } = await checked(fetcher(path, { signal }));
   if (signal.aborted) {
     void body?.cancel().catch(() => {});
@@ -73,23 +83,32 @@ export function recordingConnection(mount, { fetcher, timeoutMs = 25000, owner =
       close();
       const controller = new AbortController();
       const { signal } = controller;
-      const timer = setTimeout(() => controller.abort(new DOMException('Archive connection timed out', 'TimeoutError')), timeoutMs);
-      const current = { id, controller, ready: Promise.resolve().then(async () => {
-        try {
-          signal.throwIfAborted();
-          const { ended } = await (fetcher ? requestLease(fetcher, mount, id, owner, signal) : socketLease(mount, id, owner, signal));
-          signal.throwIfAborted();
-          void ended.then(() => {
+      const timer = setTimeout(
+        () => controller.abort(new DOMException('Archive connection timed out', 'TimeoutError')),
+        timeoutMs,
+      );
+      const current = {
+        id,
+        controller,
+        ready: Promise.resolve().then(async () => {
+          try {
+            signal.throwIfAborted();
+            const { ended } = await (fetcher
+              ? requestLease(fetcher, mount, id, owner, signal)
+              : socketLease(mount, id, owner, signal));
+            signal.throwIfAborted();
+            void ended.then(() => {
+              if (connection === current) close();
+            });
+            return owner;
+          } catch (error) {
             if (connection === current) close();
-          });
-          return owner;
-        } catch (error) {
-          if (connection === current) close();
-          throw error;
-        } finally {
-          clearTimeout(timer);
-        }
-      }) };
+            throw error;
+          } finally {
+            clearTimeout(timer);
+          }
+        }),
+      };
       connection = current;
       return current.ready;
     },
@@ -122,7 +141,10 @@ export function waitForMedia(target, event, signal, action) {
       target.addEventListener(name, () => finish(false, new Error(cameraErrors.clipIncomplete)), options);
     }
     signal.addEventListener('abort', () => finish(false, signal.reason), options);
-    try { action?.(); }
-    catch (error) { finish(false, error); }
+    try {
+      action?.();
+    } catch (error) {
+      finish(false, error);
+    }
   }).then(() => signal.throwIfAborted());
 }

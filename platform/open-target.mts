@@ -10,7 +10,7 @@ import type { GatewayConfiguration } from './gateway-listeners.mts';
 export const defaultCloudOrigin = 'https://home.bargig-furniture.com';
 
 export const openPins = ['auto', 'local', 'site'] as const;
-export type OpenPin = typeof openPins[number];
+export type OpenPin = (typeof openPins)[number];
 export type OpenReason = 'sitePreferred' | 'pinnedLocal' | 'pinnedSite';
 export interface OpenTarget {
   readonly pin: OpenPin;
@@ -37,8 +37,15 @@ export function chooseOpenTarget(pin: OpenPin, local: string, gateways: GatewayC
   let origin: string | undefined;
   for (const entry of gateways.listeners.values()) origin ??= entry.settings?.cloudOrigin;
   const site = (origin ?? defaultCloudOrigin) + '/';
-  const report = (target: 'site' | 'local', reason: OpenReason, check = false): OpenTarget =>
-    ({ pin, target, url: target === 'site' ? site : local, local, site, check, reason });
+  const report = (target: 'site' | 'local', reason: OpenReason, check = false): OpenTarget => ({
+    pin,
+    target,
+    url: target === 'site' ? site : local,
+    local,
+    site,
+    check,
+    reason,
+  });
   if (pin === 'local') return report('local', 'pinnedLocal');
   if (pin === 'site') return report('site', 'pinnedSite');
   return report('site', 'sitePreferred', true);
@@ -48,9 +55,18 @@ export function chooseOpenTarget(pin: OpenPin, local: string, gateways: GatewayC
 export async function readOpenPin(file: string): Promise<OpenPin> {
   try {
     const value: unknown = await optional(file, null);
-    if (value === null || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || !('pin' in value)) return 'auto';
+    if (
+      value === null ||
+      typeof value !== 'object' ||
+      Array.isArray(value) ||
+      Object.keys(value).length !== 1 ||
+      !('pin' in value)
+    )
+      return 'auto';
     return isPin(value.pin) ? value.pin : 'auto';
-  } catch { return 'auto'; }
+  } catch {
+    return 'auto';
+  }
 }
 
 /** auto is the default, so choosing it removes the pin. */

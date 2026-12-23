@@ -6,9 +6,20 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
-import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, dreameSessionPath, dreameShortcutActions, readDreameIntent } from '../hub/frontend/dreame-shortcut-contract.mts';
+import {
+  decodeDreameShortcut,
+  decodeDreameShortcutReceipt,
+  dreameCommandBody,
+  dreameSessionPath,
+  dreameShortcutActions,
+  readDreameIntent,
+} from '../hub/frontend/dreame-shortcut-contract.mts';
 import { cameraShortcutStreams, handleShortcut } from '../hub/shortcut-http.mjs';
-import { cameraStreamAllowed, decodeCameraShortcut, projectCameraShortcut } from '../hub/frontend/camera-shortcut-contract.mts';
+import {
+  cameraStreamAllowed,
+  decodeCameraShortcut,
+  projectCameraShortcut,
+} from '../hub/frontend/camera-shortcut-contract.mts';
 import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
 import { request as requestShortcut } from '../hub/frontend/shortcut-request.mts';
 import { refusedRequest, pageRole } from '../shared/ui/react/device-client.ts';
@@ -21,7 +32,9 @@ const sw = { app: 'switcher', id: 'switch_1' };
 
 test('shortcut writes respect gateway policy, distinguish uncertain replies and never renew a session', async t => {
   const original = globalThis.fetch;
-  t.after(() => { globalThis.fetch = original; });
+  t.after(() => {
+    globalThis.fetch = original;
+  });
   async function write(reply, gateway = true) {
     let sends = 0;
     globalThis.fetch = async (path, options) => {
@@ -31,19 +44,28 @@ test('shortcut writes respect gateway policy, distinguish uncertain replies and 
       if (reply instanceof Error) throw reply;
       return reply;
     };
-    const error = await requestShortcut(air, gateway, AbortSignal.timeout(3000), { field: 'power', value: false })
-      .then(() => assert.fail('unexpected command success'), reason => reason);
+    const error = await requestShortcut(air, gateway, AbortSignal.timeout(3000), { field: 'power', value: false }).then(
+      () => assert.fail('unexpected command success'),
+      reason => reason,
+    );
     assert.equal(sends, 1);
     assert.notEqual(error.name, 'AssertionError');
     return error;
   }
-  for (const reply of [Response.json({}, { status: 401 }), Response.json({ error: 'foreign' }, { status: 403 }),
+  for (const reply of [
+    Response.json({}, { status: 401 }),
+    Response.json({ error: 'foreign' }, { status: 403 }),
     new Response('{', { status: 403, headers: { 'Content-Type': 'application/json' } }),
-    new Response('<html/>'), new DOMException('timed out', 'TimeoutError')]) {
+    new Response('<html/>'),
+    new DOMException('timed out', 'TimeoutError'),
+  ]) {
     assert.equal(refusedRequest(await write(reply)), false);
   }
   assert.equal(refusedRequest(await write(Response.json({ reason: 'viewOnly' }, { status: 403 }), false)), false);
-  assert.equal(refusedRequest(await write(new Response(null, { status: 409, headers: { 'X-HomeHub-Dispatch': 'none' } }), false)), true);
+  assert.equal(
+    refusedRequest(await write(new Response(null, { status: 409, headers: { 'X-HomeHub-Dispatch': 'none' } }), false)),
+    true,
+  );
   const home = await write(Response.json({ reason: 'homeOnly' }, { status: 403 }));
   assert.equal(refusedRequest(home), true);
   assert.match(home.message, /במחשב שבבית/);
@@ -55,30 +77,73 @@ test('shortcut writes respect gateway policy, distinguish uncertain replies and 
 });
 
 test('native shortcuts project exact enrolled identities and preserve control capabilities', () => {
-  const data = { name: 'Lamp', device: { id: lamp.id }, online: true, pending: false,
-    state: { main_power: true, main_brightness: 53, ambient_power: false, ambient_brightness: 21 } };
+  const data = {
+    name: 'Lamp',
+    device: { id: lamp.id },
+    online: true,
+    pending: false,
+    state: { main_power: true, main_brightness: 53, ambient_power: false, ambient_brightness: 21 },
+  };
   const card = decodeCard(lamp, data);
-  assert.deepEqual(card.ranges.map(x => [x.field, x.value]), [['main_brightness', 53]]);
-  assert.deepEqual(card.controls.map(x => [x.field, x.value]), [['main_power', false], ['ambient_power', true]]);
+  assert.deepEqual(
+    card.ranges.map(x => [x.field, x.value]),
+    [['main_brightness', 53]],
+  );
+  assert.deepEqual(
+    card.controls.map(x => [x.field, x.value]),
+    [
+      ['main_power', false],
+      ['ambient_power', true],
+    ],
+  );
   assert.equal(decodeCard({ ...lamp, id: 'different' }, data), null);
   assert.throws(() => decodeCard(lamp, { ...data, pending: 'false' }));
   assert.throws(() => decodeCard(lamp, { ...data, state: { main_power: 'true' } }));
-  const a = { id: air.id, name: 'Air', availability: 'online', values: { power: true, mode: 1, pm25: 12 }, controls: ['mode'] };
+  const a = {
+    id: air.id,
+    name: 'Air',
+    availability: 'online',
+    values: { power: true, mode: 1, pm25: 12 },
+    controls: ['mode'],
+  };
   const projected = decodeCard(air, { devices: [a] });
   assert.equal(projected.controls.length, 4);
   assert.equal(projected.controls.filter(x => x.selected).length, 1);
   assert.equal(decodeCard(air, { devices: [{ ...a, availability: 'stale' }] }).online, false);
   assert.throws(() => decodeCard(air, { devices: [a, a] }));
-  const s = { id: sw.id, name: 'Switch', alias: '', online: true, busy: false, auth_required: true, power: true, state: 'off' };
+  const s = {
+    id: sw.id,
+    name: 'Switch',
+    alias: '',
+    online: true,
+    busy: false,
+    auth_required: true,
+    power: true,
+    state: 'off',
+  };
   assert.equal(decodeCard(sw, { devices: [s] }).controls.length, 0);
   assert.equal(decodeCard(sw, { devices: [{ ...s, auth_required: false }] }).controls[0].value, true);
-  const c = { id: climate.id, name:'AC', online:true, capabilities:['power','temperature'], state:{power:1,temperature:24} };
-  assert.deepEqual(decodeCard(climate,{devices:[c]}).controls.map(x=>x.value), [0,23,25]);
-  assert.equal(decodeCard(climate,{devices:[{...c,state:{...c.state,fahrenheit:1}}]}).controls.length,1);
+  const c = {
+    id: climate.id,
+    name: 'AC',
+    online: true,
+    capabilities: ['power', 'temperature'],
+    state: { power: 1, temperature: 24 },
+  };
+  assert.deepEqual(
+    decodeCard(climate, { devices: [c] }).controls.map(x => x.value),
+    [0, 23, 25],
+  );
+  assert.equal(decodeCard(climate, { devices: [{ ...c, state: { ...c.state, fahrenheit: 1 } }] }).controls.length, 1);
 });
 
 test('native shortcut routes use existing gateway permissions and accept only explicit typed commands', () => {
-  const cases = [[lamp, { field: 'ambient_brightness', value: 47 }], [air, { field: 'mode', value: 3 }], [sw, { field: 'power', value: true }], [climate, {field:'temperature',value:24}]];
+  const cases = [
+    [lamp, { field: 'ambient_brightness', value: 47 }],
+    [air, { field: 'mode', value: 3 }],
+    [sw, { field: 'power', value: true }],
+    [climate, { field: 'temperature', value: 24 }],
+  ];
   for (const [target, action] of cases) {
     const account = { apps: [target.app], role: 'control' };
     const { path, method } = commandPlan(target, action);
@@ -87,7 +152,17 @@ test('native shortcut routes use existing gateway permissions and accept only ex
     assert.ok(appPolicy(`/apps/${target.app}${readPath(target).split('?')[0]}`, 'GET', { ...account, role: 'view' }));
     assert.equal(appPolicy(`/apps/${target.app}${path}`, method, { apps: [], role: 'control' }), null);
   }
-  for (const [target, action] of [[lamp, { field: 'main_power', value: 1 }], [lamp, { field: 'main_brightness', value: 0 }], [air, { field: 'mode', value: 4 }], [sw, { field: 'power', value: true, minutes: 10 }], [{...sw, id:'../x'}, {field:'power',value:true}]]) assert.throws(() => commandPlan(target, action));
+  for (const [target, action] of [
+    [lamp, { field: 'main_power', value: 1 }],
+    [lamp, { field: 'main_brightness', value: 0 }],
+    [air, { field: 'mode', value: 4 }],
+    [sw, { field: 'power', value: true, minutes: 10 }],
+    [
+      { ...sw, id: '../x' },
+      { field: 'power', value: true },
+    ],
+  ])
+    assert.throws(() => commandPlan(target, action));
   assert.equal(commandVerified({ outcome: { state: 'uncertain', code: 'lost', retryable: false } }), false);
   assert.equal(commandVerified({ status: 'verified' }), true);
   assert.throws(() => commandVerified({ outcome: { state: 'verified', code: 'ok', retryable: true } }));
@@ -97,15 +172,38 @@ async function listen(t, handler) {
   const server = createServer(handler);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
   return server.address().port;
 }
-const json = (res, code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
+const json = (res, code, value) =>
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
 
 test('Camera shortcut uses canonical inventory, capability and power observations', () => {
-  const id = 'a'.repeat(24), peer = 'b'.repeat(24), layoutId = 'device-' + 'c'.repeat(24), revision = 'd'.repeat(24);
-  const row = { id, layoutId, name: 'Entrance_camera', membership: ['go2rtc', 'xiaomi'], go2rtcAvailable: true,
-    features: { direct: true, group: 'paired', sharedLive: true, move: true, talk: true, liveRecording: true, recordings: true, liveQuality: true, power: true } };
+  const id = 'a'.repeat(24),
+    peer = 'b'.repeat(24),
+    layoutId = 'device-' + 'c'.repeat(24),
+    revision = 'd'.repeat(24);
+  const row = {
+    id,
+    layoutId,
+    name: 'Entrance_camera',
+    membership: ['go2rtc', 'xiaomi'],
+    go2rtcAvailable: true,
+    features: {
+      direct: true,
+      group: 'paired',
+      sharedLive: true,
+      move: true,
+      talk: true,
+      liveRecording: true,
+      recordings: true,
+      liveQuality: true,
+      power: true,
+    },
+  };
   const input = { cameras: [row], inventoryAvailable: true, go2rtcAvailable: true, revision };
   const ready = projectCameraShortcut(layoutId, input);
   assert.equal(ready.name, 'Entrance camera');
@@ -114,231 +212,342 @@ test('Camera shortcut uses canonical inventory, capability and power observation
   assert.equal(ready.talk && ready.liveRecording && ready.recordings && ready.powerControl, true);
   assert.deepEqual(decodeCameraShortcut(layoutId, { camera: JSON.parse(JSON.stringify(ready)) }), ready);
   assert.throws(() => projectCameraShortcut(layoutId, { ...input, cameras: [row, { ...row, id: peer }] }));
-  assert.throws(() => projectCameraShortcut(layoutId, { ...input, cameras: [row, { id: peer, name: 'Peer', features: { move: 'true' } }] }));
+  assert.throws(() =>
+    projectCameraShortcut(layoutId, {
+      ...input,
+      cameras: [row, { id: peer, name: 'Peer', features: { move: 'true' } }],
+    }),
+  );
   assert.throws(() => decodeCameraShortcut(layoutId, { camera: { ...ready, direct: false } }));
-  const pending = projectCameraShortcut(layoutId, { ...input, cameras: [row,
-    { id: peer, name: 'Other lens', features: { group: 'paired', powerPending: true } }] });
+  const pending = projectCameraShortcut(layoutId, {
+    ...input,
+    cameras: [row, { id: peer, name: 'Other lens', features: { group: 'paired', powerPending: true } }],
+  });
   assert.equal(pending.power, 'pending');
   assert.equal(cameraStreamAllowed(pending, { mode: 'go2rtc', tab: 'fixture' }), false);
-  const stale = projectCameraShortcut(layoutId, { ...input, inventoryAvailable: false, go2rtcAvailable: false,
-    sources: { go2rtc: 'unavailable', xiaomi: 'stale' } });
+  const stale = projectCameraShortcut(layoutId, {
+    ...input,
+    inventoryAvailable: false,
+    go2rtcAvailable: false,
+    sources: { go2rtc: 'unavailable', xiaomi: 'stale' },
+  });
   assert.equal(stale.freshness, 'stale');
   assert.equal(stale.move || stale.talk || stale.liveRecording, false);
-  const legacy = projectCameraShortcut(layoutId, { ...input, inventoryAvailable: false,
-    sources: { go2rtc: 'fresh', xiaomi: 'unavailable' } });
+  const legacy = projectCameraShortcut(layoutId, {
+    ...input,
+    inventoryAvailable: false,
+    sources: { go2rtc: 'fresh', xiaomi: 'unavailable' },
+  });
   assert.equal(legacy.power, 'allowed');
   assert.equal(cameraStreamAllowed(legacy, { mode: 'go2rtc', tab: 'fixture' }), true);
 });
 
-test('Camera shortcut resolves the selected layout and fences playback and movement by the current camera identity', { timeout: 10000 }, async t => {
-  const layout = 'device-' + '0'.repeat(24);
-  const selected = '1'.repeat(24), replacement = '2'.repeat(24);
-  const tab = 'ae80c8c3-1510-4e17-a75d-dad4da1998df';
-  const owner = 'a7b13aec-dc9c-4e39-a369-5bd683d2a6ac';
-  const query = 'tab=' + tab + '&mode=xiaomi&view=' + owner + '&camera=' + selected;
-  const commands = [], upgrades = [];
-  const closed = Promise.withResolvers();
-  let lens = selected, native = true, pending = false;
-  const upstream = createServer(async (req, res) => {
-    if (req.url === '/api/cameras?homeShortcut=' + layout) return json(res, 200, {
-      inventoryAvailable: native, go2rtcAvailable: true,
-      cameras: [{ id: lens, name: 'Camera fixture', layoutId: layout, go2rtcAvailable: true,
-        features: { direct: true, move: true, liveQuality: true, powerPending: pending } }],
+test(
+  'Camera shortcut resolves the selected layout and fences playback and movement by the current camera identity',
+  { timeout: 10000 },
+  async t => {
+    const layout = 'device-' + '0'.repeat(24);
+    const selected = '1'.repeat(24),
+      replacement = '2'.repeat(24);
+    const tab = 'ae80c8c3-1510-4e17-a75d-dad4da1998df';
+    const owner = 'a7b13aec-dc9c-4e39-a369-5bd683d2a6ac';
+    const query = 'tab=' + tab + '&mode=xiaomi&view=' + owner + '&camera=' + selected;
+    const commands = [],
+      upgrades = [];
+    const closed = Promise.withResolvers();
+    let lens = selected,
+      native = true,
+      pending = false;
+    const upstream = createServer(async (req, res) => {
+      if (req.url === '/api/cameras?homeShortcut=' + layout)
+        return json(res, 200, {
+          inventoryAvailable: native,
+          go2rtcAvailable: true,
+          cameras: [
+            {
+              id: lens,
+              name: 'Camera fixture',
+              layoutId: layout,
+              go2rtcAvailable: true,
+              features: { direct: true, move: true, liveQuality: true, powerPending: pending },
+            },
+          ],
+        });
+      assert.equal(req.method, 'POST');
+      assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream.address().port);
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      commands.push({ path: req.url, body: JSON.parse(Buffer.concat(chunks)), action: req.headers['x-camera-action'] });
+      return json(res, 200, { sent: true });
     });
-    assert.equal(req.method, 'POST');
-    assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream.address().port);
-    const chunks = []; for await (const chunk of req) chunks.push(chunk);
-    commands.push({ path: req.url, body: JSON.parse(Buffer.concat(chunks)), action: req.headers['x-camera-action'] });
-    return json(res, 200, { sent: true });
-  });
-  upstream.on('upgrade', (req, socket) => {
-    socket.once('close', closed.resolve);
-    socket.once('end', () => socket.destroy());
-    assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream.address().port);
-    upgrades.push(req.url);
-    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
-  });
-  upstream.listen(0, '127.0.0.1');
-  await once(upstream, 'listening');
-  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
-  const ports = { camera: upstream.address().port };
-  const hub = createServer((req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, ports, json));
-  hub.listen(0, '127.0.0.1');
-  await once(hub, 'listening');
-  t.after(() => { hub.closeAllConnections(); hub.close(); });
-  const port = hub.address().port, origin = 'http://127.0.0.1:' + port;
-  hub.on('upgrade', cameraShortcutStreams(origin, ports.camera));
-  const path = '/api/v1/shortcuts/camera/' + layout;
-  const endpoint = origin + path;
-  const headers = { 'X-HomeHub-Client': 'shortcut' };
-  const dispatch = data => fetch(endpoint, { method: 'POST', headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: selected, owner, ...data }) });
-  const move = () => dispatch({ kind: 'step', direction: 'up' });
-  const quality = () => dispatch({ kind: 'quality', tab, quality: 'high' });
-  async function upgrade(search = query, source = origin) {
-    const socket = connect(port, '127.0.0.1');
-    try {
-      socket.write(`GET ${path}/stream?${search} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${source}\r\n` +
-        'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
-      let response = '';
-      for await (const chunk of socket) {
-        response += chunk.toString();
-        if (response.includes('\r\n\r\n')) break;
-      }
-      return Number(/^HTTP\/1\.1 (\d{3})/.exec(response)?.[1]);
-    } finally { socket.destroy(); }
-  }
-  assert.equal((await fetch(endpoint, { headers }).then(res => res.json())).camera.id, selected);
-  assert.equal(await upgrade(query, 'http://foreign.invalid'), 403);
-  assert.equal(await upgrade(query + '&control=bad'), 400);
-  assert.equal(await upgrade(query + '&tab=' + tab), 400);
-  assert.equal((await dispatch({ kind: 'power', on: false })).status, 400);
-  pending = true;
-  assert.equal((await fetch(endpoint, { headers }).then(res => res.json())).camera.power, 'pending');
-  assert.equal(await upgrade(), 409);
-  assert.equal((await move()).status, 409);
-  pending = false;
-  native = false;
-  assert.equal(await upgrade(), 409);
-  assert.equal((await move()).status, 409);
-  native = true;
-  lens = replacement;
-  assert.equal(await upgrade(), 409);
-  assert.equal((await move()).status, 409);
-  assert.deepEqual(upgrades, []);
-  assert.equal((await quality()).status, 409);
-  assert.deepEqual(commands, []);
-  lens = selected;
-  assert.equal(await upgrade(), 101);
-  await closed.promise;
-  assert.deepEqual(upgrades, [`/stream?tab=${tab}&id=${selected}&engine=xiaomi&view=${owner}`]);
-  assert.deepEqual(await (await move()).json(), { sent: true });
-  assert.deepEqual(await (await quality()).json(), { sent: true });
-  assert.deepEqual(commands, [
-    { path: `/api/devices/${selected}/step?view=${owner}`, body: { direction: 'up' }, action: 'step' },
-    { path: `/api/devices/${selected}/quality`, body: { view: owner, tab, quality: 'high' }, action: 'quality' },
-  ]);
-});
-
-test('Camera shortcut relays scoped power, talk, recording tickets and archive streaming', { timeout: 15000 }, async t => {
-  const id = 'a'.repeat(24), layout = 'device-' + 'b'.repeat(24);
-  const view = randomUUID(), tab = randomUUID(), lease = randomUUID(), generation = randomUUID(), ticket = randomUUID();
-  const group = 'fixture-group', verifiedAt = new Date().toISOString();
-  const calls = [];
-  let on = true, powerReplyLost = false, boundId = id, stale = false, talkPCMA = false;
-  const port = await listen(t, async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    if (url.pathname === '/api/cameras') return json(res, 200, {
-      inventoryAvailable: !stale, go2rtcAvailable: false,
-      cameras: [{ id: boundId, name: 'Fixture', layoutId: layout, features: { group, direct: true, power: true, talk: true, talkPCMA, recordings: true, liveRecording: true } }],
+    upstream.on('upgrade', (req, socket) => {
+      socket.once('close', closed.resolve);
+      socket.once('end', () => socket.destroy());
+      assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream.address().port);
+      upgrades.push(req.url);
+      const accept = createHash('sha1')
+        .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+        .digest('base64');
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' +
+          accept +
+          '\r\n\r\n',
+      );
     });
-    const parts = [];
-    for await (const part of req) parts.push(part);
-    const body = parts.length ? JSON.parse(Buffer.concat(parts)) : null;
-    calls.push({ path: url.pathname, body, action: req.headers['x-camera-action'] });
-    if (url.pathname.endsWith('/power')) {
-      if (req.method === 'POST') {
-        assert.equal(body.expected, on);
-        on = body.on;
-        if (powerReplyLost) return res.destroy();
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    t.after(() => {
+      upstream.closeAllConnections();
+      upstream.close();
+    });
+    const ports = { camera: upstream.address().port };
+    const hub = createServer((req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, ports, json));
+    hub.listen(0, '127.0.0.1');
+    await once(hub, 'listening');
+    t.after(() => {
+      hub.closeAllConnections();
+      hub.close();
+    });
+    const port = hub.address().port,
+      origin = 'http://127.0.0.1:' + port;
+    hub.on('upgrade', cameraShortcutStreams(origin, ports.camera));
+    const path = '/api/v1/shortcuts/camera/' + layout;
+    const endpoint = origin + path;
+    const headers = { 'X-HomeHub-Client': 'shortcut' };
+    const dispatch = data =>
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: selected, owner, ...data }),
+      });
+    const move = () => dispatch({ kind: 'step', direction: 'up' });
+    const quality = () => dispatch({ kind: 'quality', tab, quality: 'high' });
+    async function upgrade(search = query, source = origin) {
+      const socket = connect(port, '127.0.0.1');
+      try {
+        socket.write(
+          `GET ${path}/stream?${search} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${source}\r\n` +
+            'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
+        );
+        let response = '';
+        for await (const chunk of socket) {
+          response += chunk.toString();
+          if (response.includes('\r\n\r\n')) break;
+        }
+        return Number(/^HTTP\/1\.1 (\d{3})/.exec(response)?.[1]);
+      } finally {
+        socket.destroy();
       }
-      return json(res, 200, { on, verifiedAt });
     }
-    if (url.pathname.endsWith('/talk')) return json(res, 200, { accepted: true });
-    if (url.pathname.endsWith('/ticket')) return json(res, 200, { ticket });
-    if (url.pathname.endsWith('/download/' + ticket)) {
-      return res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': 3, 'Content-Disposition': 'attachment; filename="fixture.mp4"' }).end('mp4');
-    }
-    if (url.pathname.includes('/live-recordings/')) return json(res, 200, { id: body.id, state: 'recording' });
-    if (url.pathname.endsWith('/session')) {
-      assert.deepEqual([...url.searchParams], [['view', view], ['mode', 'archive']]);
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
-      res.flushHeaders();
-      return;
-    }
-    if (url.pathname.endsWith('/archive')) {
-      assert.equal(url.searchParams.get('camera'), null);
-      return json(res, 200, { date: url.searchParams.get('date'), days: [], clips: [] });
-    }
-    assert.equal(url.pathname, '/api/devices/' + id + '/archive/1760000000');
-    return res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': 'video/mp4', 'X-Camera-Start-Offset': '4' }).end('window');
-  });
-  let origin;
-  const relay = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, { camera: port }, json));
-  origin = 'http://127.0.0.1:' + relay;
-  const endpoint = origin + '/api/v1/shortcuts/camera/' + layout;
-  const header = { 'X-HomeHub-Client': 'shortcut' };
-  const post = (path, value, source = origin) => fetch(endpoint + path, {
-    method: 'POST', headers: { ...header, Origin: source, 'Content-Type': 'application/json' }, body: JSON.stringify(value),
-  });
-  const power = { id, group, kind: 'read' };
-  const change = { ...power, kind: 'change', on: false, expected: true };
-  assert.equal((await post('/power', power, 'https://other.invalid')).status, 403);
-  assert.equal((await post('/power', { ...change, group: 'other' })).status, 409);
-  stale = true;
-  assert.equal((await post('/power', change)).status, 409);
-  stale = false;
-  assert.deepEqual(await (await post('/power', power)).json(), { on: true, verifiedAt });
-  powerReplyLost = true;
-  assert.equal((await post('/power', change)).status, 503);
-  assert.deepEqual(await (await post('/power', power)).json(), { on: false, verifiedAt });
-  assert.equal(calls.filter(call => call.action === 'power').length, 1);
-  on = true;
-  const talk = { id, action: 'start', view, lease, generation: 1 };
-  assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 410);
-  assert.equal((await post('/talk', { ...talk, probe: true })).status, 400);
-  assert.equal((await post('/talk', talk)).status, 200);
-  assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 200);
-  boundId = 'c'.repeat(24);
-  assert.equal((await post('/talk', { ...talk, action: 'stop' })).status, 200);
-  assert.equal((await post('/talk', { ...talk, action: 'stop' })).status, 200);
-  assert.equal(calls.filter(call => call.body?.action === 'stop').length, 1);
-  assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 410);
+    assert.equal((await fetch(endpoint, { headers }).then(res => res.json())).camera.id, selected);
+    assert.equal(await upgrade(query, 'http://foreign.invalid'), 403);
+    assert.equal(await upgrade(query + '&control=bad'), 400);
+    assert.equal(await upgrade(query + '&tab=' + tab), 400);
+    assert.equal((await dispatch({ kind: 'power', on: false })).status, 400);
+    pending = true;
+    assert.equal((await fetch(endpoint, { headers }).then(res => res.json())).camera.power, 'pending');
+    assert.equal(await upgrade(), 409);
+    assert.equal((await move()).status, 409);
+    pending = false;
+    native = false;
+    assert.equal(await upgrade(), 409);
+    assert.equal((await move()).status, 409);
+    native = true;
+    lens = replacement;
+    assert.equal(await upgrade(), 409);
+    assert.equal((await move()).status, 409);
+    assert.deepEqual(upgrades, []);
+    assert.equal((await quality()).status, 409);
+    assert.deepEqual(commands, []);
+    lens = selected;
+    assert.equal(await upgrade(), 101);
+    await closed.promise;
+    assert.deepEqual(upgrades, [`/stream?tab=${tab}&id=${selected}&engine=xiaomi&view=${owner}`]);
+    assert.deepEqual(await (await move()).json(), { sent: true });
+    assert.deepEqual(await (await quality()).json(), { sent: true });
+    assert.deepEqual(commands, [
+      { path: `/api/devices/${selected}/step?view=${owner}`, body: { direction: 'up' }, action: 'step' },
+      { path: `/api/devices/${selected}/quality`, body: { view: owner, tab, quality: 'high' }, action: 'quality' },
+    ]);
+  },
+);
 
-  boundId = id;
-  talkPCMA = true;
-  const state = await fetch(endpoint, { headers: header }).then(response => response.json());
-  assert.equal(state.camera.talkPCMA, true);
-  // A stop whose start never arrived is still confirmed, and fences that start.
-  const overtaken = { ...talk, lease: randomUUID(), generation: 9 };
-  assert.equal((await post('/talk', { ...overtaken, action: 'stop' })).status, 200);
-  assert.equal((await post('/talk', { ...overtaken, codec: 'pcma' })).status, 429);
-  const nextTalk = { ...talk, lease: randomUUID(), generation: 2 };
-  assert.equal((await post('/talk', { ...nextTalk, codec: 'pcma' })).status, 200);
-  assert.equal(calls.at(-1).body.codec, 'pcma');
-  assert.equal((await post('/talk', { ...nextTalk, action: 'stop' })).status, 200);
+test(
+  'Camera shortcut relays scoped power, talk, recording tickets and archive streaming',
+  { timeout: 15000 },
+  async t => {
+    const id = 'a'.repeat(24),
+      layout = 'device-' + 'b'.repeat(24);
+    const view = randomUUID(),
+      tab = randomUUID(),
+      lease = randomUUID(),
+      generation = randomUUID(),
+      ticket = randomUUID();
+    const group = 'fixture-group',
+      verifiedAt = new Date().toISOString();
+    const calls = [];
+    let on = true,
+      powerReplyLost = false,
+      boundId = id,
+      stale = false,
+      talkPCMA = false;
+    const port = await listen(t, async (req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      if (url.pathname === '/api/cameras')
+        return json(res, 200, {
+          inventoryAvailable: !stale,
+          go2rtcAvailable: false,
+          cameras: [
+            {
+              id: boundId,
+              name: 'Fixture',
+              layoutId: layout,
+              features: {
+                group,
+                direct: true,
+                power: true,
+                talk: true,
+                talkPCMA,
+                recordings: true,
+                liveRecording: true,
+              },
+            },
+          ],
+        });
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const body = parts.length ? JSON.parse(Buffer.concat(parts)) : null;
+      calls.push({ path: url.pathname, body, action: req.headers['x-camera-action'] });
+      if (url.pathname.endsWith('/power')) {
+        if (req.method === 'POST') {
+          assert.equal(body.expected, on);
+          on = body.on;
+          if (powerReplyLost) return res.destroy();
+        }
+        return json(res, 200, { on, verifiedAt });
+      }
+      if (url.pathname.endsWith('/talk')) return json(res, 200, { accepted: true });
+      if (url.pathname.endsWith('/ticket')) return json(res, 200, { ticket });
+      if (url.pathname.endsWith('/download/' + ticket)) {
+        return res
+          .writeHead(200, {
+            'Content-Type': 'video/mp4',
+            'Content-Length': 3,
+            'Content-Disposition': 'attachment; filename="fixture.mp4"',
+          })
+          .end('mp4');
+      }
+      if (url.pathname.includes('/live-recordings/')) return json(res, 200, { id: body.id, state: 'recording' });
+      if (url.pathname.endsWith('/session')) {
+        assert.deepEqual(
+          [...url.searchParams],
+          [
+            ['view', view],
+            ['mode', 'archive'],
+          ],
+        );
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.flushHeaders();
+        return;
+      }
+      if (url.pathname.endsWith('/archive')) {
+        assert.equal(url.searchParams.get('camera'), null);
+        return json(res, 200, { date: url.searchParams.get('date'), days: [], clips: [] });
+      }
+      assert.equal(url.pathname, '/api/devices/' + id + '/archive/1760000000');
+      return res
+        .writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'X-Camera-Video-Type': 'video/mp4',
+          'X-Camera-Start-Offset': '4',
+        })
+        .end('window');
+    });
+    let origin;
+    const relay = await listen(t, (req, res) =>
+      handleShortcut(req, res, new URL(req.url, origin), origin, { camera: port }, json),
+    );
+    origin = 'http://127.0.0.1:' + relay;
+    const endpoint = origin + '/api/v1/shortcuts/camera/' + layout;
+    const header = { 'X-HomeHub-Client': 'shortcut' };
+    const post = (path, value, source = origin) =>
+      fetch(endpoint + path, {
+        method: 'POST',
+        headers: { ...header, Origin: source, 'Content-Type': 'application/json' },
+        body: JSON.stringify(value),
+      });
+    const power = { id, group, kind: 'read' };
+    const change = { ...power, kind: 'change', on: false, expected: true };
+    assert.equal((await post('/power', power, 'https://other.invalid')).status, 403);
+    assert.equal((await post('/power', { ...change, group: 'other' })).status, 409);
+    stale = true;
+    assert.equal((await post('/power', change)).status, 409);
+    stale = false;
+    assert.deepEqual(await (await post('/power', power)).json(), { on: true, verifiedAt });
+    powerReplyLost = true;
+    assert.equal((await post('/power', change)).status, 503);
+    assert.deepEqual(await (await post('/power', power)).json(), { on: false, verifiedAt });
+    assert.equal(calls.filter(call => call.action === 'power').length, 1);
+    on = true;
+    const talk = { id, action: 'start', view, lease, generation: 1 };
+    assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 410);
+    assert.equal((await post('/talk', { ...talk, probe: true })).status, 400);
+    assert.equal((await post('/talk', talk)).status, 200);
+    assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 200);
+    boundId = 'c'.repeat(24);
+    assert.equal((await post('/talk', { ...talk, action: 'stop' })).status, 200);
+    assert.equal((await post('/talk', { ...talk, action: 'stop' })).status, 200);
+    assert.equal(calls.filter(call => call.body?.action === 'stop').length, 1);
+    assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 410);
 
-  const record = { camera: id, id: randomUUID(), view, tab, generation, audio: true, action: 'start' };
-  boundId = 'c'.repeat(24);
-  assert.equal((await post('/recording', record)).status, 409);
-  boundId = id;
-  assert.equal((await post('/recording', record)).status, 200);
-  assert.equal((await post('/recording', { ...record, action: 'ticket', view: randomUUID() })).status, 410);
-  assert.equal((await post('/recording', { ...record, action: 'ticket' })).status, 200);
-  const download = endpoint + '/recording/download/' + ticket;
-  assert.equal((await fetch(download, { headers: { Origin: 'https://other.invalid' } })).status, 403);
-  assert.equal(await (await fetch(download)).text(), 'mp4');
-  assert.equal((await fetch(download)).status, 404);
+    boundId = id;
+    talkPCMA = true;
+    const state = await fetch(endpoint, { headers: header }).then(response => response.json());
+    assert.equal(state.camera.talkPCMA, true);
+    // A stop whose start never arrived is still confirmed, and fences that start.
+    const overtaken = { ...talk, lease: randomUUID(), generation: 9 };
+    assert.equal((await post('/talk', { ...overtaken, action: 'stop' })).status, 200);
+    assert.equal((await post('/talk', { ...overtaken, codec: 'pcma' })).status, 429);
+    const nextTalk = { ...talk, lease: randomUUID(), generation: 2 };
+    assert.equal((await post('/talk', { ...nextTalk, codec: 'pcma' })).status, 200);
+    assert.equal(calls.at(-1).body.codec, 'pcma');
+    assert.equal((await post('/talk', { ...nextTalk, action: 'stop' })).status, 200);
 
-  const archive = endpoint + '/archive/';
-  const params = '?camera=' + id + '&view=' + view;
-  assert.equal((await fetch(archive + 'session' + params)).status, 403);
-  const abort = new AbortController();
-  const ready = await fetch(archive + 'session' + params, { headers: header, signal: abort.signal });
-  assert.equal(ready.status, 200);
-  abort.abort();
-  assert.equal((await fetch(archive + 'catalog' + params + '&date=2026-11-24&refresh=1', { headers: header })).status, 200);
-  const stream = archive + '1760000000' + params + '&stream=1&receipt=1&offset=4';
-  assert.equal((await fetch(stream + '&download=1', { headers: header })).status, 400);
-  const file = await fetch(stream, { headers: header });
-  assert.equal(file.headers.get('x-camera-start-offset'), '4');
-  assert.equal(await file.text(), 'window');
-  const readonly = { apps: ['camera'], role: 'view' };
-  for (const action of ['power', 'talk']) assert.equal(appPolicy('/apps/camera/api/devices/' + id + '/' + action, 'POST', readonly), null);
-  assert.equal(appPolicy('/apps/camera/api/live-recordings/' + id + '/start', 'POST', readonly), null);
-  assert.ok(appPolicy('/apps/camera/api/devices/' + id + '/archive/1760000000', 'GET', readonly));
-});
+    const record = { camera: id, id: randomUUID(), view, tab, generation, audio: true, action: 'start' };
+    boundId = 'c'.repeat(24);
+    assert.equal((await post('/recording', record)).status, 409);
+    boundId = id;
+    assert.equal((await post('/recording', record)).status, 200);
+    assert.equal((await post('/recording', { ...record, action: 'ticket', view: randomUUID() })).status, 410);
+    assert.equal((await post('/recording', { ...record, action: 'ticket' })).status, 200);
+    const download = endpoint + '/recording/download/' + ticket;
+    assert.equal((await fetch(download, { headers: { Origin: 'https://other.invalid' } })).status, 403);
+    assert.equal(await (await fetch(download)).text(), 'mp4');
+    assert.equal((await fetch(download)).status, 404);
+
+    const archive = endpoint + '/archive/';
+    const params = '?camera=' + id + '&view=' + view;
+    assert.equal((await fetch(archive + 'session' + params)).status, 403);
+    const abort = new AbortController();
+    const ready = await fetch(archive + 'session' + params, { headers: header, signal: abort.signal });
+    assert.equal(ready.status, 200);
+    abort.abort();
+    assert.equal(
+      (await fetch(archive + 'catalog' + params + '&date=2026-11-24&refresh=1', { headers: header })).status,
+      200,
+    );
+    const stream = archive + '1760000000' + params + '&stream=1&receipt=1&offset=4';
+    assert.equal((await fetch(stream + '&download=1', { headers: header })).status, 400);
+    const file = await fetch(stream, { headers: header });
+    assert.equal(file.headers.get('x-camera-start-offset'), '4');
+    assert.equal(await file.text(), 'window');
+    const readonly = { apps: ['camera'], role: 'view' };
+    for (const action of ['power', 'talk'])
+      assert.equal(appPolicy('/apps/camera/api/devices/' + id + '/' + action, 'POST', readonly), null);
+    assert.equal(appPolicy('/apps/camera/api/live-recordings/' + id + '/start', 'POST', readonly), null);
+    assert.ok(appPolicy('/apps/camera/api/devices/' + id + '/archive/1760000000', 'GET', readonly));
+  },
+);
 
 const dreameId = dreameShortcutFixtureId;
 const otherDreame = '00000000-0000-4000-8000-000000000002';
@@ -367,11 +576,17 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
   assert.throws(() => readDreameIntent({ ...startDreame, deviceId: otherDreame }));
   assert.throws(() => decodeDreameShortcutReceipt(commandId, { id: otherDreame, status: 'verified' }));
   const sharedRun = { id: otherDreame, state: 'review', controlPaused: true, durableControl: true };
-  const coordinated = decodeDreameShortcut(dreameId, { ...dreameSession,
-    snapshot: { ...dreameSession.snapshot, coordinationArmed: true, sharedRun } });
+  const coordinated = decodeDreameShortcut(dreameId, {
+    ...dreameSession,
+    snapshot: { ...dreameSession.snapshot, coordinationArmed: true, sharedRun },
+  });
   assert.deepEqual(dreameShortcutActions(coordinated), ['resume', 'stop']);
   assert.deepEqual(dreameShortcutActions({ ...coordinated, sharedRun: undefined, phase: 'docked' }), ['start']);
-  for (const [kind, expected] of [['pause', 'coordinatedPause'], ['resume', 'coordinatedResume'], ['stop', 'coordinatedStop']]) {
+  for (const [kind, expected] of [
+    ['pause', 'coordinatedPause'],
+    ['resume', 'coordinatedResume'],
+    ['stop', 'coordinatedStop'],
+  ]) {
     const intent = readDreameIntent({ ...startDreame, kind, run: otherDreame });
     assert.deepEqual(dreameCommandBody(dreameId, intent).command, { kind: expected, run: otherDreame });
   }
@@ -416,19 +631,27 @@ test('Dreame local shortcut scopes credentials and looks up a lost response with
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     assert.deepEqual(JSON.parse(Buffer.concat(chunks)), {
-      id: commandId, deviceId: dreameId, issuedAt: startDreame.issuedAt, command: { kind: 'start' },
+      id: commandId,
+      deviceId: dreameId,
+      issuedAt: startDreame.issuedAt,
+      command: { kind: 'start' },
     });
     phase = 'cleaning';
     req.socket.destroy();
   });
-  const hub = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, { dreame: upstream }, json));
+  const hub = await listen(t, (req, res) =>
+    handleShortcut(req, res, new URL(req.url, origin), origin, { dreame: upstream }, json),
+  );
   const origin = 'http://127.0.0.1:' + hub;
   const base = origin + '/api/v1/shortcuts/dreame/';
   const endpoint = base + dreameId;
   const headers = { 'X-HomeHub-Client': 'shortcut', 'X-Dreame-CSRF': 'untrusted', Cookie: 'dreame_local=untrusted' };
-  const post = (url, intent) => fetch(url, {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(intent),
-  });
+  const post = (url, intent) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify(intent),
+    });
   const read = await fetch(endpoint, { headers });
   assert.equal(read.status, 200);
   assert.equal(read.headers.getSetCookie().length, 0);
@@ -447,7 +670,10 @@ test('Dreame local shortcut scopes credentials and looks up a lost response with
 });
 
 test('local shortcut relay scopes cookies and commands, refuses redirects and never retries a write', async t => {
-  let token = 'first', writes = 0, mode = 'normal', calls = 0;
+  let token = 'first',
+    writes = 0,
+    mode = 'normal',
+    calls = 0;
   const upstream = await listen(t, async (req, res) => {
     calls++;
     assert.equal(req.headers['authorization'], undefined);
@@ -461,48 +687,66 @@ test('local shortcut relay scopes cookies and commands, refuses redirects and ne
     if (req.method === 'GET') {
       assert.equal(req.url, '/api/devices?viewing=01234567');
       if (mode === 'redirect') return res.writeHead(302, { Location: '/private' }).end();
-      if (mode === 'oversize') return res.writeHead(200, {'Content-Type':'application/json'}).end(' '.repeat(1024*1024+1));
-      return json(res, 200, { devices: [{ id: air.id, name:'Air', availability:'online', values:{power:true}, controls:['power'] }] });
+      if (mode === 'oversize')
+        return res.writeHead(200, { 'Content-Type': 'application/json' }).end(' '.repeat(1024 * 1024 + 1));
+      return json(res, 200, {
+        devices: [{ id: air.id, name: 'Air', availability: 'online', values: { power: true }, controls: ['power'] }],
+      });
     }
     writes++;
     assert.equal(req.method, 'POST');
     assert.equal(req.url, '/api/devices/01234567/command');
     assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream);
-    const chunks = []; for await (const c of req) chunks.push(c);
-    assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { field:'power', value:false });
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { field: 'power', value: false });
     if (mode === 'refused') return res.writeHead(409, { 'X-HomeHub-Dispatch': 'none' }).end();
     if (mode === 'lost') return req.socket.destroy();
-    return json(res, 200, { outcome:{state:'verified',code:'ok',retryable:false} });
+    return json(res, 200, { outcome: { state: 'verified', code: 'ok', retryable: false } });
   });
-  const hub = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, { aircare: upstream }, json));
+  const hub = await listen(t, (req, res) =>
+    handleShortcut(req, res, new URL(req.url, origin), origin, { aircare: upstream }, json),
+  );
   const origin = 'http://127.0.0.1:' + hub;
   const endpoint = origin + '/api/v1/shortcuts/aircare/01234567';
-  const headers = {'X-HomeHub-Client':'shortcut'};
-  const read = () => fetch(endpoint, {headers:{...headers, authorization:'ignored', cookie:'unrelated=secret'}});
-  const write = (action, extra = {}) => fetch(endpoint, {method:'POST', headers:{...headers, Origin:origin, 'Content-Type':'application/json', ...extra}, body:JSON.stringify(action)});
-  const initial = await read(); assert.equal(initial.status, 200); assert.equal(initial.headers.get('Set-Cookie'), null);
+  const headers = { 'X-HomeHub-Client': 'shortcut' };
+  const read = () => fetch(endpoint, { headers: { ...headers, authorization: 'ignored', cookie: 'unrelated=secret' } });
+  const write = (action, extra = {}) =>
+    fetch(endpoint, {
+      method: 'POST',
+      headers: { ...headers, Origin: origin, 'Content-Type': 'application/json', ...extra },
+      body: JSON.stringify(action),
+    });
+  const initial = await read();
+  assert.equal(initial.status, 200);
+  assert.equal(initial.headers.get('Set-Cookie'), null);
   assert.equal(decodeCard(air, await initial.json()).controls.length, 1);
-  token = 'replacement'; assert.equal((await read()).status, 200);
+  token = 'replacement';
+  assert.equal((await read()).status, 200);
   const before = calls;
-  assert.equal((await write({field:'power',value:false}, {Origin:'https://example.invalid'})).status, 403);
-  assert.equal((await write({field:'power',value:false}, {'Sec-Fetch-Site':'cross-site'})).status, 403);
-  const invalid = await write({field:'token',value:1});
+  assert.equal((await write({ field: 'power', value: false }, { Origin: 'https://example.invalid' })).status, 403);
+  assert.equal((await write({ field: 'power', value: false }, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  const invalid = await write({ field: 'token', value: 1 });
   assert.equal(invalid.status, 400);
   assert.equal(invalid.headers.get('X-HomeHub-Dispatch'), 'none');
   assert.equal((await fetch(endpoint)).status, 403);
-  assert.equal((await fetch(endpoint+'?path=/admin',{headers})).status, 404);
+  assert.equal((await fetch(endpoint + '?path=/admin', { headers })).status, 404);
   assert.equal(calls, before);
-  assert.equal((await write({field:'power',value:false})).status, 200);
+  assert.equal((await write({ field: 'power', value: false })).status, 200);
   mode = 'lost';
-  const lost = await write({field:'power',value:false});
-  assert.equal(lost.status, 503); assert.equal(writes, 2);
+  const lost = await write({ field: 'power', value: false });
+  assert.equal(lost.status, 503);
+  assert.equal(writes, 2);
   assert.equal(lost.headers.get('X-HomeHub-Dispatch'), null);
   mode = 'refused';
-  const refused = await write({field:'power',value:false});
-  assert.equal(refused.status, 409); assert.equal(writes, 3);
+  const refused = await write({ field: 'power', value: false });
+  assert.equal(refused.status, 409);
+  assert.equal(writes, 3);
   assert.equal(refused.headers.get('X-HomeHub-Dispatch'), 'none');
-  mode = 'redirect'; assert.equal((await read()).status, 503);
-  mode = 'oversize'; assert.equal((await read()).status, 503);
+  mode = 'redirect';
+  assert.equal((await read()).status, 503);
+  mode = 'oversize';
+  assert.equal((await read()).status, 503);
 });
 
 test('native shortcut contracts accept actual DEV fixture replies and mutate through the existing APIs', () => {
@@ -510,11 +754,11 @@ test('native shortcut contracts accept actual DEV fixture replies and mutate thr
     const fixture = createFixtures(target.app);
     const result = fixture.handle('GET', new URL(readPath(target), 'http://127.0.0.1'));
     const id = target.app === 'lighting' ? result.body.device.id : result.body.devices[0].id;
-    const selected = {...target, id};
+    const selected = { ...target, id };
     const card = decodeCard(selected, result.body);
     assert.ok(card.online && card.controls.length);
     const action = card.controls[0];
-    const plan = commandPlan(selected, {field:action.field,value:action.value});
+    const plan = commandPlan(selected, { field: action.field, value: action.value });
     const updated = fixture.handle(plan.method, new URL(plan.path, 'http://127.0.0.1'), plan.body);
     assert.equal(updated.status, 200);
     assert.equal(commandVerified(updated.body), true);
@@ -525,23 +769,29 @@ test('native shortcut contracts accept actual DEV fixture replies and mutate thr
 // through the actual Hub relay rather than replacing the browser's API replies.
 test('mixed dashboard DEV devices read and toggle through the local shortcut relay', async t => {
   const targets = [
-    { app: 'aircare', id: '386af412' }, { app: 'climate', id: 'demo-climate' },
-    { app: 'switcher', id: '000000000000000000000001' }, { app: 'lighting', id: 'demo-lamp' },
+    { app: 'aircare', id: '386af412' },
+    { app: 'climate', id: 'demo-climate' },
+    { app: 'switcher', id: '000000000000000000000001' },
+    { app: 'lighting', id: 'demo-lamp' },
   ];
-  const ports = {}, upstreamWrites = [];
+  const ports = {},
+    upstreamWrites = [];
   for (const target of targets) {
     const fixture = createFixtures(target.app);
     ports[target.app] = await listen(t, async (req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
       if (url.pathname === '/') return res.end('DEV page');
-      const chunks = []; for await (const chunk of req) chunks.push(chunk);
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : undefined;
       if (req.method !== 'GET') upstreamWrites.push({ app: target.app, method: req.method, path: req.url, body });
       const result = fixture.handle(req.method, url, body);
       return json(res, result.status, result.body);
     });
   }
-  const hub = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, ports, json, { mock: true }));
+  const hub = await listen(t, (req, res) =>
+    handleShortcut(req, res, new URL(req.url, origin), origin, ports, json, { mock: true }),
+  );
   const origin = 'http://127.0.0.1:' + hub;
   const headers = { 'X-HomeHub-Client': 'shortcut' };
   for (const target of targets) {
@@ -561,10 +811,16 @@ test('mixed dashboard DEV devices read and toggle through the local shortcut rel
       const payload = { field: control.field, value: control.value };
       const plan = commandPlan(target, payload);
       const before = upstreamWrites.length;
-      const result = await fetch(url, { method: 'POST', headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const result = await fetch(url, {
+        method: 'POST',
+        headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
       assert.equal(result.status, 200, target.app);
       assert.equal(commandVerified(await result.json()), true);
-      assert.deepEqual(upstreamWrites.slice(before), [{ app: target.app, method: plan.method, path: plan.path, body: plan.body }]);
+      assert.deepEqual(upstreamWrites.slice(before), [
+        { app: target.app, method: plan.method, path: plan.path, body: plan.body },
+      ]);
     };
     await send(action);
     const changed = (await readCard()).controls.find(control => control.field === field);

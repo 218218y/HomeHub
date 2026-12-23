@@ -25,7 +25,10 @@ const dpapi = (operation, bytes) => protect(operation, bytes, 2 * 1024 * 1024);
 
 /** @param {string} path @param {number} limit */
 async function credentialFile(path, limit) {
-  const stat = await fs.lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
+  const stat = await fs.lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
   if (!stat) return null;
   if (!stat.isFile() || stat.size < 1 || stat.size > limit) throw new Error('Invalid Camera credential file');
   const bytes = await fs.readFile(path);
@@ -42,10 +45,19 @@ function validateVault(clear) {
   const record = item => item !== null && typeof item === 'object' && !Array.isArray(item);
   /** @param {unknown} item */
   const nonempty = item => typeof item === 'string' && item.length > 0;
-  if (!record(value) || value.version !== 1 || !Array.isArray(value.accounts) || !value.accounts.length || value.accounts.length > 16) throw new Error('Invalid Camera vault');
-  const accounts = new Set(), channels = new Set();
+  if (
+    !record(value) ||
+    value.version !== 1 ||
+    !Array.isArray(value.accounts) ||
+    !value.accounts.length ||
+    value.accounts.length > 16
+  )
+    throw new Error('Invalid Camera vault');
+  const accounts = new Set(),
+    channels = new Set();
   for (const account of value.accounts) {
-    if (!record(account) || ![account.user, account.region, account.token].every(nonempty)) throw new Error('Invalid Camera account');
+    if (!record(account) || ![account.user, account.region, account.token].every(nonempty))
+      throw new Error('Invalid Camera account');
     const identity = JSON.stringify([account.user, account.region]);
     if (accounts.has(identity)) throw new Error('Duplicate Camera account');
     accounts.add(identity);
@@ -53,8 +65,16 @@ function validateVault(clear) {
     const inventory = account.channels ?? {};
     if (!record(inventory) || Object.keys(inventory).length > 1024) throw new Error('Invalid Camera inventory');
     for (const [name, channel] of Object.entries(inventory)) {
-      if (!name || channels.has(name) || !record(channel) || ![channel.did, channel.model].every(nonempty) ||
-          !['0', '1'].includes(channel.lens) || typeof channel.host !== 'string' || !isIP(channel.host)) throw new Error('Invalid Camera channel');
+      if (
+        !name ||
+        channels.has(name) ||
+        !record(channel) ||
+        ![channel.did, channel.model].every(nonempty) ||
+        !['0', '1'].includes(channel.lens) ||
+        typeof channel.host !== 'string' ||
+        !isIP(channel.host)
+      )
+        throw new Error('Invalid Camera channel');
       channels.add(name);
     }
   }
@@ -62,9 +82,14 @@ function validateVault(clear) {
 
 /** @param {Buffer} passphrase @param {Buffer} header */
 async function key(passphrase, header) {
-  if (!Buffer.isBuffer(passphrase) || passphrase.length < 16 || passphrase.length > 1024) throw new Error('Invalid transfer passphrase');
-  return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32,
-    { N: 2 ** 17, r: 8, p: 1, maxmem: 160 * 1024 ** 2 });
+  if (!Buffer.isBuffer(passphrase) || passphrase.length < 16 || passphrase.length > 1024)
+    throw new Error('Invalid transfer passphrase');
+  return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32, {
+    N: 2 ** 17,
+    r: 8,
+    p: 1,
+    maxmem: 160 * 1024 ** 2,
+  });
 }
 
 // Bind the inner credential envelope to this specific authenticated backup and purpose.
@@ -79,11 +104,14 @@ async function wrap(clear, passphrase, id) {
     const cipher = createCipheriv('aes-256-gcm', secret, header.subarray(-12));
     cipher.setAAD(aad(header, id));
     return Buffer.concat([header, cipher.update(clear), cipher.final(), cipher.getAuthTag()]);
-  } finally { secret.fill(0); }
+  } finally {
+    secret.fill(0);
+  }
 }
 /** @param {Buffer} envelope @param {Buffer} passphrase @param {string} id */
 async function unwrap(envelope, passphrase, id) {
-  if (envelope.length <= headerSize + 16 || !magic.equals(envelope.subarray(0, magic.length))) throw new Error('Invalid Camera transfer envelope');
+  if (envelope.length <= headerSize + 16 || !magic.equals(envelope.subarray(0, magic.length)))
+    throw new Error('Invalid Camera transfer envelope');
   const header = envelope.subarray(0, headerSize);
   const secret = await key(passphrase, header);
   let partial, final;
@@ -94,7 +122,11 @@ async function unwrap(envelope, passphrase, id) {
     partial = decipher.update(envelope.subarray(headerSize, -16));
     final = decipher.final(); // Never publish bytes before authentication completes.
     return Buffer.concat([partial, final]);
-  } finally { partial?.fill(0); final?.fill(0); secret.fill(0); }
+  } finally {
+    partial?.fill(0);
+    final?.fill(0);
+    secret.fill(0);
+  }
 }
 
 // Only called on an unpublished, verified copy. The clear vault never goes to disk.
@@ -106,8 +138,10 @@ async function unwrap(envelope, passphrase, id) {
  * @param {CredentialTransform} [transform]
  */
 export async function convertTransferCredentials(root, manifest, to, passphrase, transform = dpapi) {
-  if (manifest.format !== 3 || !['local', 'portable'].includes(to) || manifest.credentialState === to) throw new Error('Invalid transfer state');
-  if (manifest.apps.some(app => !transferComponents.includes(app.id))) throw new Error('Unsupported transfer component');
+  if (manifest.format !== 3 || !['local', 'portable'].includes(to) || manifest.credentialState === to)
+    throw new Error('Invalid transfer state');
+  if (manifest.apps.some(app => !transferComponents.includes(app.id)))
+    throw new Error('Unsupported transfer component');
   if (manifest.apps.some(app => app.id === 'camera')) {
     const folder = join(root, 'camera');
     const exporting = to === 'portable';
@@ -122,12 +156,19 @@ export async function convertTransferCredentials(root, manifest, to, passphrase,
         if (!clear.length || clear.length > maximum - 4096) throw new Error('Invalid Camera vault size');
         validateVault(clear);
         output = exporting ? await wrap(clear, passphrase, manifest.id) : await transform('Protect', clear);
-        if (!output.length || output.length > maximum + (exporting ? 128 : 0)) throw new Error('Invalid protected Camera vault');
+        if (!output.length || output.length > maximum + (exporting ? 128 : 0))
+          throw new Error('Invalid protected Camera vault');
         await fs.writeFile(outputPath, output, { flag: 'wx', mode: 0o600 });
         await fs.rm(inputPath);
       } catch {
-        throw new Error('Camera authorization could not be transferred. Check the originating Windows account and the transfer password.');
-      } finally { input.fill(0); clear?.fill(0); output?.fill(0); }
+        throw new Error(
+          'Camera authorization could not be transferred. Check the originating Windows account and the transfer password.',
+        );
+      } finally {
+        input.fill(0);
+        clear?.fill(0);
+        output?.fill(0);
+      }
     }
   }
   const { files, ...metadata } = manifest;
@@ -146,19 +187,29 @@ export async function validateLocalCameraAuthorization(directory) {
     if (!clear.length || clear.length > maximum - 4096) throw new Error('Invalid Camera vault size');
     validateVault(clear);
   } catch {
-    throw Object.assign(new Error('Camera authorization cannot be opened by this Windows account. Import the encrypted transfer under the account that runs HomeHub.'), { expose: true });
-  } finally { input.fill(0); clear?.fill(0); }
+    throw Object.assign(
+      new Error(
+        'Camera authorization cannot be opened by this Windows account. Import the encrypted transfer under the account that runs HomeHub.',
+      ),
+      { expose: true },
+    );
+  } finally {
+    input.fill(0);
+    clear?.fill(0);
+  }
 }
 
 /** @param {string} id @param {string} directory */
 export async function prepareTransferData(id, directory) {
   if (id === 'camera') {
     const journal = join(directory, 'camera-address-recovery.json');
-    if (Object.keys(await readJsonRecord(journal)).length) throw Object.assign(new Error('Complete Camera address recovery before transferring devices.'), { expose: true });
+    if (Object.keys(await readJsonRecord(journal)).length)
+      throw Object.assign(new Error('Complete Camera address recovery before transferring devices.'), { expose: true });
     return;
   }
   if (id === 'dreame') {
-    for (const name of ['command-receipts', 'voice-attempts', 'session.dpapi', 'session.dpapi.revoked']) await fs.rm(join(directory, name), { recursive: true, force: true });
+    for (const name of ['command-receipts', 'voice-attempts', 'session.dpapi', 'session.dpapi.revoked'])
+      await fs.rm(join(directory, name), { recursive: true, force: true });
     return;
   }
   if (!['climate', 'lighting', 'switcher', 'aircare'].includes(id)) throw new Error('Unsupported transfer component');
@@ -168,12 +219,26 @@ export async function prepareTransferData(id, directory) {
     try {
       if (id === 'climate' || id === 'lighting') {
         const lighting = id === 'lighting';
-        const rows = db.prepare(lighting ? "SELECT id,data AS body FROM records WHERE kind='schedules'" : 'SELECT id,body FROM schedules').all();
-        const update = db.prepare(lighting ? "UPDATE records SET data=? WHERE kind='schedules' AND id=?" : 'UPDATE schedules SET body=? WHERE id=?');
+        const rows = db
+          .prepare(
+            lighting ? "SELECT id,data AS body FROM records WHERE kind='schedules'" : 'SELECT id,body FROM schedules',
+          )
+          .all();
+        const update = db.prepare(
+          lighting
+            ? "UPDATE records SET data=? WHERE kind='schedules' AND id=?"
+            : 'UPDATE schedules SET body=? WHERE id=?',
+        );
         for (const row of rows) {
           if (typeof row.body !== 'string' || row.id === undefined) throw new Error('Invalid schedule definition');
           const item = JSON.parse(row.body);
-          if (!item || typeof item !== 'object' || typeof item.enabled !== 'boolean' || (lighting && (!item.form || typeof item.form.enabled !== 'boolean'))) throw new Error('Invalid schedule definition');
+          if (
+            !item ||
+            typeof item !== 'object' ||
+            typeof item.enabled !== 'boolean' ||
+            (lighting && (!item.form || typeof item.form.enabled !== 'boolean'))
+          )
+            throw new Error('Invalid schedule definition');
           item.enabled = false;
           if (lighting) item.form.enabled = false;
           item.cursor = Date.now() / 1000;
@@ -181,7 +246,11 @@ export async function prepareTransferData(id, directory) {
           item.skip = null;
           update.run(JSON.stringify(item), row.id);
         }
-        db.exec(lighting ? "DELETE FROM records WHERE kind='history' OR (kind='settings' AND id='last_state')" : 'DELETE FROM history');
+        db.exec(
+          lighting
+            ? "DELETE FROM records WHERE kind='history' OR (kind='settings' AND id='last_state')"
+            : 'DELETE FROM history',
+        );
       } else if (id === 'switcher') db.exec('DELETE FROM events');
       else {
         // AirCare credentials are external to the versioned database. Never reuse
@@ -196,6 +265,11 @@ export async function prepareTransferData(id, directory) {
         db.exec('DELETE FROM samples');
       }
       db.exec('COMMIT');
-    } catch (error) { db.exec('ROLLBACK'); throw error; }
-  } finally { db.close(); }
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
 }

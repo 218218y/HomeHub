@@ -10,8 +10,14 @@ export async function localFingerprint(directory: string, names: readonly string
   const parts: string[] = [];
   for (const name of names) {
     const stat = await fs.stat(join(directory, name)).catch(() => null);
-    if (!stat) { parts.push(`${name}:-`); continue; }
-    if (!stat.isDirectory()) { parts.push(`${name}:${stat.mtimeMs}:${stat.size}`); continue; }
+    if (!stat) {
+      parts.push(`${name}:-`);
+      continue;
+    }
+    if (!stat.isDirectory()) {
+      parts.push(`${name}:${stat.mtimeMs}:${stat.size}`);
+      continue;
+    }
     const entries = (await fs.readdir(join(directory, name)).catch(() => [] as string[])).sort().slice(0, 256);
     for (const entry of entries) {
       const inner = await fs.stat(join(directory, name, entry)).catch(() => null);

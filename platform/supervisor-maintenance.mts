@@ -14,8 +14,16 @@ type Lifecycle = ReturnType<typeof createLifecycle>;
 type RunMaintenance = <T>(targets: string[], action: string, task: () => Promise<T>) => Promise<T>;
 type Recovery = Parameters<typeof restoreBackup>[4];
 
-export function backupCommands({ registry, runMaintenance, lifecycle, recovery }: {
-  registry: Registry; runMaintenance: RunMaintenance; lifecycle: Lifecycle; recovery: Recovery;
+export function backupCommands({
+  registry,
+  runMaintenance,
+  lifecycle,
+  recovery,
+}: {
+  registry: Registry;
+  runMaintenance: RunMaintenance;
+  lifecycle: Lifecycle;
+  recovery: Recovery;
 }): CommandHandlers<'backup'> {
   const ids = Object.keys(registry.apps);
   function targets(id: string) {
@@ -25,12 +33,17 @@ export function backupCommands({ registry, runMaintenance, lifecycle, recovery }
   }
   function backup(id: string, portable: boolean) {
     const selected = targets(id);
-    return runMaintenance(selected, 'backup', () => manageBackups(backups => backups.create(registry, selected, portable)));
+    return runMaintenance(selected, 'backup', () =>
+      manageBackups(backups => backups.create(registry, selected, portable)),
+    );
   }
   function restore(id: string, backupId: string, portable = false, disaster = false, transfer = false) {
     if (!stateId(backupId)) throw rejected('Invalid backup ID');
-    return runMaintenance(targets(id), 'restore', () => manageBackups(backups =>
-      restoreBackup(registry, backups, { id, backupId, portable, disaster, transfer }, lifecycle, recovery)));
+    return runMaintenance(targets(id), 'restore', () =>
+      manageBackups(backups =>
+        restoreBackup(registry, backups, { id, backupId, portable, disaster, transfer }, lifecycle, recovery),
+      ),
+    );
   }
   return {
     backups: () => listBackups(),
@@ -43,9 +56,12 @@ export function backupCommands({ registry, runMaintenance, lifecycle, recovery }
     'backup-portable': args => backup(argument(args, 0), true),
     'transfer-create': args => {
       const id = argument(args, 0);
-      if (id !== 'all' && !transferComponents.includes(id)) throw rejected('Use transfer-create all or a supported device component.');
+      if (id !== 'all' && !transferComponents.includes(id))
+        throw rejected('Use transfer-create all or a supported device component.');
       const selected = id === 'all' ? ids.filter(name => transferComponents.includes(name)) : [id];
-      return runMaintenance(selected, 'backup', () => manageBackups(backups => backups.create(registry, selected, false, false, true)));
+      return runMaintenance(selected, 'backup', () =>
+        manageBackups(backups => backups.create(registry, selected, false, false, true)),
+      );
     },
     'transfer-apply': args => {
       const id = argument(args, 0);
@@ -65,7 +81,11 @@ export function backupCommands({ registry, runMaintenance, lifecycle, recovery }
   };
 }
 
-export function lifecycleCommands(registry: Registry, lifecycle: Lifecycle, shutdown: () => Promise<unknown>): CommandHandlers<'lifecycle'> {
+export function lifecycleCommands(
+  registry: Registry,
+  lifecycle: Lifecycle,
+  shutdown: () => Promise<unknown>,
+): CommandHandlers<'lifecycle'> {
   function component(args: string[]) {
     const id = argument(args, 0);
     if (!Object.hasOwn(registry.apps, id)) throw rejected('Unknown component');

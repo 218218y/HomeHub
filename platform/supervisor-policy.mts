@@ -3,9 +3,10 @@ import { rejected } from './operation-coordinator.mts';
 import { isComponentId } from './runtime-contract.mts';
 import type { Access } from './rpc.mts';
 
-const webUiHelp = 'Use web-ui status, configure SOURCE PUBLIC_KEY MIN_SEQUENCE [MINUTES], refresh, import DIRECTORY, rollback, factory, or disable';
+const webUiHelp =
+  'Use web-ui status, configure SOURCE PUBLIC_KEY MIN_SEQUENCE [MINUTES], refresh, import DIRECTORY, rollback, factory, or disable';
 const actions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'] as const;
-type Action = typeof actions[number];
+type Action = (typeof actions)[number];
 type Group = 'query' | 'cluster' | 'gateway' | 'maintenance' | 'lifecycle' | 'backup' | 'dev';
 type Policy = {
   group: Group;
@@ -62,13 +63,18 @@ export const commandPolicies = {
   'backup-portable': { group: 'backup', arity: [1] },
   'transfer-create': { group: 'backup', arity: [1] },
   'transfer-apply': {
-    group: 'backup', arity: [3], shadow: 'deny',
-    argumentHelp: 'Use transfer-apply COMPONENT BACKUP_ID replace. This replaces the selected device data and leaves the component stopped.',
+    group: 'backup',
+    arity: [3],
+    shadow: 'deny',
+    argumentHelp:
+      'Use transfer-apply COMPONENT BACKUP_ID replace. This replaces the selected device data and leaves the component stopped.',
   },
   restore: { group: 'backup', arity: [2], web: 'action', shadow: 'deny' },
   'restore-portable': { group: 'backup', arity: [2], shadow: 'deny' },
   'restore-disaster': {
-    group: 'backup', arity: [3, 4], shadow: 'deny',
+    group: 'backup',
+    arity: [3, 4],
+    shadow: 'deny',
     argumentHelp: 'Use restore-disaster COMPONENT BACKUP_ID preserve-original [portable].',
   },
   install: { group: 'lifecycle', arity: [2], shadow: 'hub' },
@@ -82,7 +88,9 @@ export const commandPolicies = {
 } as const satisfies Record<string, Policy>;
 export type Command = keyof typeof commandPolicies;
 export type CommandGroup = Group;
-export type GroupCommand<G extends Group> = { [C in Command]: typeof commandPolicies[C]['group'] extends G ? C : never }[Command];
+export type GroupCommand<G extends Group> = {
+  [C in Command]: (typeof commandPolicies)[C]['group'] extends G ? C : never;
+}[Command];
 export function isCommand(command: unknown): command is Command {
   return typeof command === 'string' && Object.hasOwn(commandPolicies, command);
 }
@@ -90,8 +98,10 @@ function webAction(value: unknown): value is Action {
   return actions.some(action => action === value);
 }
 function webAllowed(action: unknown, target: unknown): action is Action {
-  return webAction(action) && (target === 'all' ? action === 'backup' :
-    isComponentId(target) && (target !== 'hub' || action === 'backup'));
+  return (
+    webAction(action) &&
+    (target === 'all' ? action === 'backup' : isComponentId(target) && (target !== 'hub' || action === 'backup'))
+  );
 }
 export function allowedWebCommand(command: string, target: string | undefined) {
   if (!isCommand(command)) return false;
@@ -102,8 +112,13 @@ export function maintenanceRequest(args: string[], keyed: boolean) {
   const [action, target, backupId] = args;
   const size = action === 'restore' ? 3 : 2;
   const requestId = keyed ? args[size] : undefined;
-  if (!webAllowed(action, target) || (action === 'restore' && !stateId(backupId)) ||
-      args.length !== size + Number(keyed) || (keyed && !stateId(requestId))) throw rejected('Invalid maintenance operation');
+  if (
+    !webAllowed(action, target) ||
+    (action === 'restore' && !stateId(backupId)) ||
+    args.length !== size + Number(keyed) ||
+    (keyed && !stateId(requestId))
+  )
+    throw rejected('Invalid maintenance operation');
   return { action, args: args.slice(1, size), requestId };
 }
 
@@ -117,15 +132,22 @@ export function requireCommand(command: string, args: string[], mode: Access): C
   if (policy.web === 'action' && mode === 'web') maintenanceRequest([command, ...args], false);
   if (command === 'lan-account') {
     const [action] = args;
-    if (!((action === 'list' && args.length === 1) || (action === 'revoke' && args.length === 2) ||
-      (action === 'grant' && args.length === 3) || (action === 'set' && args.length === 4))) {
+    if (!(
+      (action === 'list' && args.length === 1) ||
+      (action === 'revoke' && args.length === 2) ||
+      (action === 'grant' && args.length === 3) ||
+      (action === 'set' && args.length === 4)
+    )) {
       throw rejected('Use lan-account list, set NAME ROLE APPS, grant NAME APP, or revoke NAME');
     }
   }
   if (command === 'web-ui') {
     const [action, , , floor, interval] = args;
     const simple = args.length === 1 && ['status', 'refresh', 'rollback', 'factory', 'disable'].includes(action ?? '');
-    const configure = action === 'configure' && args.length >= 4 && /^[1-9]\d{0,15}$/.test(floor ?? '') &&
+    const configure =
+      action === 'configure' &&
+      args.length >= 4 &&
+      /^[1-9]\d{0,15}$/.test(floor ?? '') &&
       /^(?:0|[1-9]\d{0,3})$/.test(interval ?? '0');
     if (!simple && !(action === 'import' && args.length === 2) && !configure) throw rejected(webUiHelp);
   }

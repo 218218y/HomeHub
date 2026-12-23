@@ -8,14 +8,31 @@ import { isBackupManifest } from './backup-contract.mts';
 /** @param {unknown} value */
 export function backupPolicy(value) {
   if (value === null) return null;
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(key => !['enabled', 'intervalHours', 'keep', 'minimumFreeMiB'].includes(key)) ||
-      !('enabled' in value) || typeof value.enabled !== 'boolean') throw new Error('Invalid automatic backup policy');
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    Object.keys(value).some(key => !['enabled', 'intervalHours', 'keep', 'minimumFreeMiB'].includes(key)) ||
+    !('enabled' in value) ||
+    typeof value.enabled !== 'boolean'
+  )
+    throw new Error('Invalid automatic backup policy');
   if (!value.enabled) return null;
   const { intervalHours, keep, minimumFreeMiB } = /** @type {Record<string, unknown>} */ (value);
-  if (typeof intervalHours !== 'number' || !Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 720 ||
-      typeof keep !== 'number' || !Number.isInteger(keep) || keep < 2 || keep > 30 ||
-      typeof minimumFreeMiB !== 'number' || !Number.isInteger(minimumFreeMiB) || minimumFreeMiB < 128 || minimumFreeMiB > 102400) {
+  if (
+    typeof intervalHours !== 'number' ||
+    !Number.isInteger(intervalHours) ||
+    intervalHours < 1 ||
+    intervalHours > 720 ||
+    typeof keep !== 'number' ||
+    !Number.isInteger(keep) ||
+    keep < 2 ||
+    keep > 30 ||
+    typeof minimumFreeMiB !== 'number' ||
+    !Number.isInteger(minimumFreeMiB) ||
+    minimumFreeMiB < 128 ||
+    minimumFreeMiB > 102400
+  ) {
     throw new Error('Invalid automatic backup interval, retention or free space');
   }
   return { intervalHours, keep, minimumFreeMiB };
@@ -41,7 +58,7 @@ export async function automaticBackups(root) {
 /** @param {string} path */
 export async function freeMiB(path) {
   const stats = await fs.statfs(path, { bigint: true });
-  return Number(stats.bavail * stats.bsize / (1024n * 1024n));
+  return Number((stats.bavail * stats.bsize) / (1024n * 1024n));
 }
 
 /** @param {string} root @param {number} keep @param {(id: string) => boolean} inUse */
@@ -57,10 +74,16 @@ export async function pruneAutomatic(root, keep, inUse) {
   for (const { id } of records) {
     const target = join(root, id);
     if (!(await fs.lstat(target)).isDirectory() || dirname(await fs.realpath(target)) !== base) continue;
-    const verified = await verify(target, 'backup.json', manifest =>
-      isBackupManifest(manifest, id) && manifest.format === 1 && manifest.automatic === true).catch(() => null);
+    const verified = await verify(
+      target,
+      'backup.json',
+      manifest => isBackupManifest(manifest, id) && manifest.format === 1 && manifest.automatic === true,
+    ).catch(() => null);
     if (!verified) continue;
-    if (retained < keep) { retained++; continue; }
+    if (retained < keep) {
+      retained++;
+      continue;
+    }
     if (inUse(id)) continue;
     await fs.rm(target, { recursive: true });
     removed.push(id);

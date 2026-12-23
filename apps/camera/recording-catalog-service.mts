@@ -17,9 +17,11 @@ type Status = 'fresh' | 'refreshed' | 'deferred';
 
 // Keep the existing persisted key stable across upgrades; never use IP or name.
 export function recordingIndexKey(target: CatalogIdentity, revision: string) {
-  return createHash('sha256').update(JSON.stringify([
-    revision, target.did, target.model, target.lens, target.xiaomiAccount, target.xiaomiRecord,
-  ])).digest('hex');
+  return createHash('sha256')
+    .update(
+      JSON.stringify([revision, target.did, target.model, target.lens, target.xiaomiAccount, target.xiaomiRecord]),
+    )
+    .digest('hex');
 }
 
 // Own memory, persisted fallback, refresh bookkeeping and publication together.
@@ -37,7 +39,8 @@ export function createRecordingCatalogService(location: URL, now = Date.now) {
     const saved = await disk.get(key);
     // A native result may have been published during the disk read.
     const latest = indexes.get(key);
-    if (latest && (!saved || !latest.partial || (saved.partial && latest.verifiedAt >= saved.verifiedAt))) return latest;
+    if (latest && (!saved || !latest.partial || (saved.partial && latest.verifiedAt >= saved.verifiedAt)))
+      return latest;
     return saved;
   }
 
@@ -51,8 +54,10 @@ export function createRecordingCatalogService(location: URL, now = Date.now) {
 
   function attempt(key: string, index: Index | undefined, status: Status, nextAt: number) {
     return {
-      status, checkedAt: index ? new Date(index.verifiedAt).toISOString() : null,
-      nextAllowedAt: new Date(nextAt).toISOString(), retryInMs: Math.max(0, nextAt - now()),
+      status,
+      checkedAt: index ? new Date(index.verifiedAt).toISOString() : null,
+      nextAllowedAt: new Date(nextAt).toISOString(),
+      retryInMs: Math.max(0, nextAt - now()),
       lastRefresh: refreshes.state(key).lastRefresh,
     };
   }
@@ -63,7 +68,13 @@ export function createRecordingCatalogService(location: URL, now = Date.now) {
     const retry = Date.parse(state.retryAt ?? '');
     if (retry > time) return attempt(key, index, 'deferred', retry);
     const expires = (index?.verifiedAt ?? 0) + interval;
-    if (index && !index.partial && (!index.stale || state.lastRefresh === 'complete') && state.lastRefresh !== 'failed' && expires > time) {
+    if (
+      index &&
+      !index.partial &&
+      (!index.stale || state.lastRefresh === 'complete') &&
+      state.lastRefresh !== 'failed' &&
+      expires > time
+    ) {
       return attempt(key, index, 'fresh', expires);
     }
   }
@@ -74,8 +85,12 @@ export function createRecordingCatalogService(location: URL, now = Date.now) {
     // A partial refresh can retain a previously complete index. Do not claim
     // that its verification time advanced, or delay retry by the full interval.
     if (index.stale || state.lastRefresh === 'partial' || state.lastRefresh === 'failed') {
-      return attempt(key, index, index.stale || state.lastRefresh === 'failed' ? 'deferred' : 'refreshed',
-        Math.max(now() + 1000, Number.isFinite(retry) ? retry : now() + 15000));
+      return attempt(
+        key,
+        index,
+        index.stale || state.lastRefresh === 'failed' ? 'deferred' : 'refreshed',
+        Math.max(now() + 1000, Number.isFinite(retry) ? retry : now() + 15000),
+      );
     }
     return attempt(key, index, 'refreshed', now() + interval);
   }
@@ -92,6 +107,18 @@ export function createRecordingCatalogService(location: URL, now = Date.now) {
     return closing;
   }
 
-  return { get: indexes.get, touch: indexes.touch, stale: indexes.stale, needsRefresh: indexes.needsRefresh,
-    current, publish, refresh: refreshes.refresh, state: refreshes.state, attempt, proactive, afterRefresh, close };
+  return {
+    get: indexes.get,
+    touch: indexes.touch,
+    stale: indexes.stale,
+    needsRefresh: indexes.needsRefresh,
+    current,
+    publish,
+    refresh: refreshes.refresh,
+    state: refreshes.state,
+    attempt,
+    proactive,
+    afterRefresh,
+    close,
+  };
 }

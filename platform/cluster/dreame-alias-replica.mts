@@ -16,17 +16,34 @@ function alias(value: unknown, id: number): Alias | null {
   if (value === null) return null;
   const input = jsonObject(value);
   const { name, alias: label, marks = [] } = input;
-  if (input.id !== id || typeof name !== 'string' || !name || [...name].length > 200 ||
-      typeof label !== 'string' || [...label].length > 40 || label.trim() !== label || /[\x00-\x1f\x7f]/u.test(label) ||
-      !Array.isArray(marks) || marks.length > 4 || (!label && !marks.length) ||
-      !marks.every(mark => mark && modes.has(mark.mode) && [1, 2, 3].includes(mark.passes)) ||
-      new Set(marks.map(mark => mark.mode)).size !== marks.length) throw new Error('Invalid Dreame alias');
-  return { id, name, alias: label, ...(marks.length ? { marks: marks.map(mark => ({mode: mark.mode, passes: mark.passes})) } : {}) };
+  if (
+    input.id !== id ||
+    typeof name !== 'string' ||
+    !name ||
+    [...name].length > 200 ||
+    typeof label !== 'string' ||
+    [...label].length > 40 ||
+    label.trim() !== label ||
+    /[\x00-\x1f\x7f]/u.test(label) ||
+    !Array.isArray(marks) ||
+    marks.length > 4 ||
+    (!label && !marks.length) ||
+    !marks.every(mark => mark && modes.has(mark.mode) && [1, 2, 3].includes(mark.passes)) ||
+    new Set(marks.map(mark => mark.mode)).size !== marks.length
+  )
+    throw new Error('Invalid Dreame alias');
+  return {
+    id,
+    name,
+    alias: label,
+    ...(marks.length ? { marks: marks.map(mark => ({ mode: mark.mode, passes: mark.passes })) } : {}),
+  };
 }
 
 function row(value: unknown, id: number): Row {
   const entry = jsonObject(value);
-  if (typeof entry.revision !== 'number' || !Number.isSafeInteger(entry.revision) || entry.revision <= 0) throw new Error('Invalid alias revision');
+  if (typeof entry.revision !== 'number' || !Number.isSafeInteger(entry.revision) || entry.revision <= 0)
+    throw new Error('Invalid alias revision');
   return { value: alias(entry.value, id), revision: entry.revision };
 }
 
@@ -35,7 +52,10 @@ async function devices(directory: string, suffix: string) {
     if (error.code === 'ENOENT') return [];
     throw error;
   });
-  return names.filter(name => name.endsWith(suffix)).map(name => name.slice(0, -suffix.length)).filter(isUuid);
+  return names
+    .filter(name => name.endsWith(suffix))
+    .map(name => name.slice(0, -suffix.length))
+    .filter(isUuid);
 }
 
 export async function syncDreameAliases(directory: string, api: Api) {
@@ -43,8 +63,12 @@ export async function syncDreameAliases(directory: string, api: Api) {
   const syncDirectory = join(directory, 'shortcut-alias-sync');
   const scope = JSON.stringify([api.origin, api.home]);
   const cloud = jsonObject(await api.dreameAliases());
-  const localDevices = new Set([...await devices(legacyDirectory, '.json'),
-    ...await devices(syncDirectory, '.edits.json'), ...await devices(syncDirectory, '.cloud.json'), ...Object.keys(cloud)]);
+  const localDevices = new Set([
+    ...(await devices(legacyDirectory, '.json')),
+    ...(await devices(syncDirectory, '.edits.json')),
+    ...(await devices(syncDirectory, '.cloud.json')),
+    ...Object.keys(cloud),
+  ]);
   let writes = 0;
   let complete = true;
   const deadline = performance.now() + 8000;
@@ -68,7 +92,10 @@ export async function syncDreameAliases(directory: string, api: Api) {
       const id = Number(jsonObject(value).id);
       if (!idValid(id)) throw new Error('Invalid legacy alias ID');
       if (items[id] || Object.hasOwn(edits, id)) continue;
-      if (writes >= 8 || performance.now() >= deadline) { complete = false; continue; }
+      if (writes >= 8 || performance.now() >= deadline) {
+        complete = false;
+        continue;
+      }
       writes++;
       const result = jsonObject(await api.changeDreameAlias(device, id, alias(value, id), 0, randomUUID(), null));
       if (result.row !== null) items[id] = row(result.row, id);
@@ -76,15 +103,30 @@ export async function syncDreameAliases(directory: string, api: Api) {
     for (const [key, input] of Object.entries(edits)) {
       const id = Number(key);
       const edit = jsonObject(input);
-      if (!idValid(id) || String(id) !== key || !isUuid(edit.editId) || typeof edit.baseRevision !== 'number' ||
-          !Number.isSafeInteger(edit.baseRevision) || edit.baseRevision < 0 ||
-          (edit.priorEdit !== null && !isUuid(edit.priorEdit))) throw new Error('Invalid Dreame alias edit');
+      if (
+        !idValid(id) ||
+        String(id) !== key ||
+        !isUuid(edit.editId) ||
+        typeof edit.baseRevision !== 'number' ||
+        !Number.isSafeInteger(edit.baseRevision) ||
+        edit.baseRevision < 0 ||
+        (edit.priorEdit !== null && !isUuid(edit.priorEdit))
+      )
+        throw new Error('Invalid Dreame alias edit');
       const receipt = acknowledged[key] as Receipt | undefined;
-      if (receipt?.editId === edit.editId && typeof receipt.conflict === 'boolean') { processed[key] = receipt; continue; }
+      if (receipt?.editId === edit.editId && typeof receipt.conflict === 'boolean') {
+        processed[key] = receipt;
+        continue;
+      }
       if (edit.editScope !== null && edit.editScope !== scope) continue;
-      if (writes >= 8 || performance.now() >= deadline) { complete = false; continue; }
+      if (writes >= 8 || performance.now() >= deadline) {
+        complete = false;
+        continue;
+      }
       writes++;
-      const result = jsonObject(await api.changeDreameAlias(device, id, alias(edit.value, id), edit.baseRevision, edit.editId, edit.priorEdit));
+      const result = jsonObject(
+        await api.changeDreameAlias(device, id, alias(edit.value, id), edit.baseRevision, edit.editId, edit.priorEdit),
+      );
       if (typeof result.conflict !== 'boolean') throw new Error('Invalid Dreame alias mutation result');
       if (result.row !== null) items[key] = row(result.row, id);
       processed[key] = { editId: edit.editId, conflict: result.conflict };

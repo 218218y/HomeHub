@@ -27,8 +27,9 @@ export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
           await Promise.resolve();
           signal.throwIfAborted();
           resolve(await task());
-        } catch (error) { reject(error); }
-        finally {
+        } catch (error) {
+          reject(error);
+        } finally {
           queue.shift();
           size--;
           if (queue.length) void queue[0].start();
@@ -63,5 +64,12 @@ export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
     }
   }
 
-  return { get size() { return size; }, has: group => groups.has(group), run, close };
+  return {
+    get size() {
+      return size;
+    },
+    has: group => groups.has(group),
+    run,
+    close,
+  };
 }

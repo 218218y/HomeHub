@@ -26,7 +26,9 @@ const pending = new Map();
 function serialize(directory, operation) {
   const next = (pending.get(directory) ?? Promise.resolve()).catch(() => {}).then(operation);
   pending.set(directory, next);
-  const release = () => { if (pending.get(directory) === next) pending.delete(directory); };
+  const release = () => {
+    if (pending.get(directory) === next) pending.delete(directory);
+  };
   void next.then(release, release);
   return next;
 }
@@ -44,8 +46,12 @@ async function directory(path, create = false) {
  */
 async function persisted(path, bytes) {
   const file = await open(path, 'wx', 0o600);
-  try { await file.writeFile(bytes); await file.sync(); }
-  finally { await file.close(); }
+  try {
+    await file.writeFile(bytes);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
 }
 
 /**
@@ -92,12 +98,21 @@ export async function openWebUiCache(root, policy) {
   async function readSelection() {
     const row = await optionalJson('selection.json', 1024);
     if (row === undefined) return null;
-    if (!row || Object.keys(row).some(key => !['active', 'previous', 'highest', 'retained'].includes(key)) ||
-        (row.active !== null && !validId(row.active)) ||
-        (row.previous !== null && (!validId(row.previous) || row.previous === row.active)) ||
-        (row.active === null && row.previous !== null) || !Number.isSafeInteger(row.highest) || row.highest < 1 ||
-        (row.retained !== undefined && (!Array.isArray(row.retained) || row.retained.length > retainedLimit ||
-          row.retained.some((/** @type {unknown} */ id) => !validId(id)) || row.active === null || new Set(ids(row)).size !== ids(row).length))) {
+    if (
+      !row ||
+      Object.keys(row).some(key => !['active', 'previous', 'highest', 'retained'].includes(key)) ||
+      (row.active !== null && !validId(row.active)) ||
+      (row.previous !== null && (!validId(row.previous) || row.previous === row.active)) ||
+      (row.active === null && row.previous !== null) ||
+      !Number.isSafeInteger(row.highest) ||
+      row.highest < 1 ||
+      (row.retained !== undefined &&
+        (!Array.isArray(row.retained) ||
+          row.retained.length > retainedLimit ||
+          row.retained.some((/** @type {unknown} */ id) => !validId(id)) ||
+          row.active === null ||
+          new Set(ids(row)).size !== ids(row).length))
+    ) {
       throw new WebUiReleaseError('Invalid Web UI cache pointer');
     }
     return row;
@@ -110,7 +125,8 @@ export async function openWebUiCache(root, policy) {
     if (!row) {
       // An absent pointer is initial state only if there is no committed
       // history and no installed release left from an interrupted transaction.
-      if (highest || (await readdir(releases)).some(validId)) throw new WebUiReleaseError('Missing Web UI cache pointer');
+      if (highest || (await readdir(releases)).some(validId))
+        throw new WebUiReleaseError('Missing Web UI cache pointer');
       return empty;
     }
     if (highest && row.highest !== highest) throw new WebUiReleaseError('Web UI cache pointer disagrees with history');
@@ -121,7 +137,7 @@ export async function openWebUiCache(root, policy) {
   // Invalid state stays unavailable; do not silently create a new trust floor.
   await serialize(workspace, async () => {
     const row = await state().catch(() => null);
-    if (row?.highest && !await history()) await writeAtomicJson(historyPath, { highest: row.highest });
+    if (row?.highest && !(await history())) await writeAtomicJson(historyPath, { highest: row.highest });
   });
 
   /**
@@ -135,11 +151,14 @@ export async function openWebUiCache(root, policy) {
     if (!task) {
       task = verifyWebUi(join(releases, id), verification);
       inFlight.set(id, task);
-      const release = () => { if (inFlight.get(id) === task) inFlight.delete(id); };
+      const release = () => {
+        if (inFlight.get(id) === task) inFlight.delete(id);
+      };
       void task.then(release, release);
     }
     const snapshot = await task;
-    if (snapshot.id !== id || snapshot.release.sequence > highest) throw new WebUiReleaseError('Invalid Web UI cache slot');
+    if (snapshot.id !== id || snapshot.release.sequence > highest)
+      throw new WebUiReleaseError('Invalid Web UI cache slot');
     return snapshot;
   }
 
@@ -150,7 +169,7 @@ export async function openWebUiCache(root, policy) {
       if (error.code !== 'ENOENT') throw error;
       return null;
     });
-    if (exists && await verifySlot(snapshot.id, snapshot.release.sequence).catch(() => null)) return;
+    if (exists && (await verifySlot(snapshot.id, snapshot.release.sequence).catch(() => null))) return;
     const temporary = await mkdtemp(join(releases, '.stage-'));
     /** @type {string | undefined} */
     let quarantine;
@@ -159,7 +178,7 @@ export async function openWebUiCache(root, policy) {
       await persisted(join(temporary, manifestName), snapshot.manifest);
       await persisted(join(temporary, signatureName), snapshot.signature);
       if (exists) {
-        const holding = quarantine = await mkdtemp(join(releases, '.stage-'));
+        const holding = (quarantine = await mkdtemp(join(releases, '.stage-')));
         await retryFileAccess(() => rename(target, join(holding, 'invalid')));
       }
       await retryFileAccess(() => rename(temporary, target));
@@ -192,7 +211,11 @@ export async function openWebUiCache(root, policy) {
     const keep = new Set(ids(selection));
     const entries = await readdir(releases, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (entry.isDirectory() && (validId(entry.name) || /^\.stage-[A-Za-z0-9]{6}$/.test(entry.name)) && !keep.has(entry.name)) {
+      if (
+        entry.isDirectory() &&
+        (validId(entry.name) || /^\.stage-[A-Za-z0-9]{6}$/.test(entry.name)) &&
+        !keep.has(entry.name)
+      ) {
         await rm(join(releases, entry.name), { recursive: true, force: true }).catch(() => {});
       }
     }
@@ -202,8 +225,12 @@ export async function openWebUiCache(root, policy) {
     /** @param {string} [id] */
     async snapshot(id) {
       const current = await serialize(workspace, state).catch(() => empty);
-      const result = id === undefined ? await snapshot(current) : validId(id) && ids(current).includes(id)
-        ? await verifySlot(id, current.highest).catch(() => null) : null;
+      const result =
+        id === undefined
+          ? await snapshot(current)
+          : validId(id) && ids(current).includes(id)
+            ? await verifySlot(id, current.highest).catch(() => null)
+            : null;
       if (!result) return null;
       // Fence a read crossing a concurrent rollback/factory/activation.
       const latest = await serialize(workspace, state).catch(() => empty);
@@ -214,8 +241,13 @@ export async function openWebUiCache(root, policy) {
       const current = await state();
       const active = await snapshot(current);
       const previous = current.previous ? await verifySlot(current.previous, current.highest).catch(() => null) : null;
-      return { current: active?.release ?? null, previous: previous?.id !== active?.id ? previous?.release ?? null : null,
-        highest: current.highest, configuredRelease: current.active, serving: active?.id ?? null };
+      return {
+        current: active?.release ?? null,
+        previous: previous?.id !== active?.id ? (previous?.release ?? null) : null,
+        highest: current.highest,
+        configuredRelease: current.active,
+        serving: active?.id ?? null,
+      };
     },
     /** @param {string | Map<string, Buffer>} source */
     activate(source, { recover = false } = {}) {
@@ -232,13 +264,24 @@ export async function openWebUiCache(root, policy) {
           await stage(next);
           return next.id;
         }
-        if (next.release.sequence <= current.highest) throw new WebUiReleaseError('Web UI update would replay an earlier release');
+        if (next.release.sequence <= current.highest)
+          throw new WebUiReleaseError('Web UI update would replay an earlier release');
         const lastKnownGood = await snapshot(current);
         await stage(next);
-        const retained = [...new Set(ids(current))].filter(id => id !== next.id && id !== lastKnownGood?.id &&
-          (id !== current.active || lastKnownGood?.id === current.active)).slice(0, retainedLimit);
-        await commit({ active: next.id, previous: lastKnownGood?.id ?? null, highest: next.release.sequence,
-          ...(retained.length ? { retained } : {}) });
+        const retained = [...new Set(ids(current))]
+          .filter(
+            id =>
+              id !== next.id &&
+              id !== lastKnownGood?.id &&
+              (id !== current.active || lastKnownGood?.id === current.active),
+          )
+          .slice(0, retainedLimit);
+        await commit({
+          active: next.id,
+          previous: lastKnownGood?.id ?? null,
+          highest: next.release.sequence,
+          ...(retained.length ? { retained } : {}),
+        });
         return next.id;
       });
     },

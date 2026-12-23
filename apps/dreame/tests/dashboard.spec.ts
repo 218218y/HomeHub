@@ -6,9 +6,13 @@ import { demoMaps } from '../apps/web/src/demo';
 
 test('map transforms round-trip through each rotation, resize, zoom and pan', () => {
   const bounds: Bounds = [-6500, -10104, 3094, 8412];
-  const a: Point = [-2350, -3981], b: Point = [1428, 2110];
+  const a: Point = [-2350, -3981],
+    b: Point = [1428, 2110];
   for (const angle of [0, 90, 180, 270]) {
-    for (const size of [[921, 504], [380, 325]] as Point[]) {
+    for (const size of [
+      [921, 504],
+      [380, 325],
+    ] as Point[]) {
       const tx = mapTransform(bounds, angle, size, 1.67, [53, -27]);
       const [pa, pb] = [a, b].map(p => tx.screenToWorld(tx.worldToScreen(p)));
       [pa, pb].flat().forEach((v, index) => expect(v).toBeCloseTo([a, b].flat()[index], 7));
@@ -20,11 +24,17 @@ test('map transforms round-trip through each rotation, resize, zoom and pan', ()
 test('compact drive fit increases the map scale without clipping or changing world coordinates', () => {
   const bounds: Bounds = [-6500, -10104, 3094, 8412];
   for (const angle of [0, 90, 180, 270]) {
-    for (const size of [[1366, 650], [340, 480]] as Point[]) {
+    for (const size of [
+      [1366, 650],
+      [340, 480],
+    ] as Point[]) {
       const normal = mapTransform(bounds, angle, size, 1, [0, 0]);
       const drive = mapTransform(bounds, angle, size, 1, [0, 0], true);
       expect(drive.scale).toBeGreaterThan(normal.scale);
-      for (const point of [[bounds[0], bounds[1]], [bounds[2], bounds[3]]] as Point[]) {
+      for (const point of [
+        [bounds[0], bounds[1]],
+        [bounds[2], bounds[3]],
+      ] as Point[]) {
         const screen = drive.worldToScreen(point);
         expect(screen[0]).toBeGreaterThanOrEqual(0);
         expect(screen[0]).toBeLessThanOrEqual(size[0]);
@@ -78,7 +88,10 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   const water = page.getByRole('group', { name: 'כמות מים' }).getByRole('button', { name: 'בינונית' });
   await expect(water).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'יסודית ואיטית', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'יסודית ואיטית', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'יסודית ואיטית', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(water).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'התחל ניקיון' }).click();
   await page.getByRole('button', { name: 'מנקה כעת · השהה ניקיון', exact: true }).click();
@@ -142,9 +155,9 @@ test('area can be drawn on rotated map and the display resets independently', as
   await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
   await page.getByRole('button', { name: 'התקרבות' }).click();
   const box = (await page.locator('.map-canvas').boundingBox())!;
-  await page.mouse.move(box.x + box.width * .41, box.y + box.height * .40);
+  await page.mouse.move(box.x + box.width * 0.41, box.y + box.height * 0.4);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * .62, box.y + box.height * .61, { steps: 6 });
+  await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.61, { steps: 6 });
   await page.mouse.up();
   await expect(page.locator('.zone-draft')).toBeVisible();
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
@@ -163,15 +176,15 @@ test('zone selection keeps earlier rectangles, removes any one and clears on flo
   const zones = page.locator('.selected-zone');
   async function draw(x: number, y: number) {
     const box = (await canvas.boundingBox())!;
-    await page.mouse.move(box.x + box.width*x, box.y + box.height*y);
+    await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width*(x+.12), box.y + box.height*(y+.12), { steps: 5 });
+    await page.mouse.move(box.x + box.width * (x + 0.12), box.y + box.height * (y + 0.12), { steps: 5 });
     await page.mouse.up();
   }
-  await draw(.35,.35);
+  await draw(0.35, 0.35);
   await expect(zones).toHaveCount(1);
   const first = await zones.first().getAttribute('x');
-  await draw(.55,.35);
+  await draw(0.55, 0.35);
   await expect(zones).toHaveCount(2);
   await expect(zones.first()).toHaveAttribute('x', first!);
   const second = await zones.nth(1).getAttribute('x');
@@ -179,12 +192,12 @@ test('zone selection keeps earlier rectangles, removes any one and clears on flo
   await expect(zones).toHaveCount(1);
   await expect(zones.first()).toHaveAttribute('x', second!);
   await expect(page.locator('.zone-number')).toHaveText('1');
-  await draw(.37,.55);
+  await draw(0.37, 0.55);
   await expect(zones).toHaveCount(2);
   await page.getByRole('button', { name: 'ניקוי בחירה', exact: true }).click();
   await expect(zones).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
-  await draw(.35,.35);
+  await draw(0.35, 0.35);
   await expect(zones).toHaveCount(1);
   await page.locator('.floor-picker select').selectOption('upper');
   await expect(zones).toHaveCount(0);
@@ -196,41 +209,50 @@ test('selected cleaning areas can be moved, resized and deleted on the map', asy
   const canvas = page.locator('.map-canvas');
   const box = (await canvas.boundingBox())!;
   async function draw(x: number, y: number) {
-    await page.mouse.move(box.x + box.width*x, box.y + box.height*y);
+    await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width*(x+.13), box.y + box.height*(y+.15), {steps:5});
+    await page.mouse.move(box.x + box.width * (x + 0.13), box.y + box.height * (y + 0.15), { steps: 5 });
     await page.mouse.up();
   }
-  await draw(.34,.34); await draw(.58,.34);
+  await draw(0.34, 0.34);
+  await draw(0.58, 0.34);
   const zones = canvas.locator('.selected-zone');
   await expect(zones).toHaveCount(2);
   await expect(canvas.locator('[data-area-delete]')).toHaveCount(2);
   const first = canvas.locator('[data-area-body="zone-0"]');
-  const secondBefore = await zones.nth(1).evaluate(node => ['x','y','width','height'].map(key => node.getAttribute(key)));
+  const secondBefore = await zones
+    .nth(1)
+    .evaluate(node => ['x', 'y', 'width', 'height'].map(key => node.getAttribute(key)));
   const start = (await first.boundingBox())!;
-  await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
-  await page.mouse.down(); await page.mouse.move(start.x+start.width/2+12,start.y+start.height/2+12,{steps:5}); await page.mouse.up();
-  await expect(first).toHaveAttribute('aria-pressed','true');
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width / 2 + 12, start.y + start.height / 2 + 12, { steps: 5 });
+  await page.mouse.up();
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
   const moved = (await first.boundingBox())!;
-  expect(moved.x).toBeGreaterThan(start.x); expect(moved.y).toBeGreaterThan(start.y);
-  expect(moved.width).toBeCloseTo(start.width,1); expect(moved.height).toBeCloseTo(start.height,1);
+  expect(moved.x).toBeGreaterThan(start.x);
+  expect(moved.y).toBeGreaterThan(start.y);
+  expect(moved.width).toBeCloseTo(start.width, 1);
+  expect(moved.height).toBeCloseTo(start.height, 1);
   await expect(canvas.locator('[data-resize-edge]')).toHaveCount(4);
-  await page.getByRole('button', {name:'סיבוב ימינה'}).click();
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
   await expect(page.locator('.orientation b')).toHaveText('90°');
   // The overlay polygon is already in SVG screen coordinates. Unlike a
   // Playwright viewport bounding box, getBBox is independent of page scroll
   // when focus moves from the toolbar to the keyboard-accessible SVG control.
-  const screenRect = () => first.locator('polygon').evaluate(node => {
-    const {x, y, width, height} = (node as SVGPolygonElement).getBBox();
-    return {x, y, width, height};
-  });
-  const worldRect = () => zones.first().evaluate(node =>
-    ['x','y','width','height'].map(key => Number(node.getAttribute(key))));
+  const screenRect = () =>
+    first.locator('polygon').evaluate(node => {
+      const { x, y, width, height } = (node as SVGPolygonElement).getBBox();
+      return { x, y, width, height };
+    });
+  const worldRect = () =>
+    zones.first().evaluate(node => ['x', 'y', 'width', 'height'].map(key => Number(node.getAttribute(key))));
   // Geometry from pointer drawing may have fractional world coordinates.
   // Keep the assertion precise without depending on floating-point subtraction.
   const expectWorldRect = async (expected: number[]) => {
-    await expect.poll(async () => Math.max(...(await worldRect()).map((value, i) =>
-      Math.abs(value - expected[i])))).toBeLessThan(1e-6);
+    await expect
+      .poll(async () => Math.max(...(await worldRect()).map((value, i) => Math.abs(value - expected[i]))))
+      .toBeLessThan(1e-6);
   };
   const grid = demoMaps.main.gridSize!;
   await first.focus();
@@ -239,35 +261,41 @@ test('selected cleaning areas can be moved, resized and deleted on the map', asy
   const [x, y, width, height] = await worldRect();
   await page.keyboard.press('ArrowLeft');
   // At 90 degrees screen-left is negative world Y; exactly one grid step.
-  await expectWorldRect([x, y-grid, width, height]);
+  await expectWorldRect([x, y - grid, width, height]);
   const afterKey = await screenRect();
   expect(afterKey.x).toBeLessThan(beforeKey.x);
-  expect(afterKey.y).toBeCloseTo(beforeKey.y,1);
-  expect(afterKey.width).toBeCloseTo(beforeKey.width,1);
-  expect(afterKey.height).toBeCloseTo(beforeKey.height,1);
-  const handle = canvas.getByRole('button', {name:'שינוי הקצה הימני',exact:true});
+  expect(afterKey.y).toBeCloseTo(beforeKey.y, 1);
+  expect(afterKey.width).toBeCloseTo(beforeKey.width, 1);
+  expect(afterKey.height).toBeCloseTo(beforeKey.height, 1);
+  const handle = canvas.getByRole('button', { name: 'שינוי הקצה הימני', exact: true });
   await handle.focus();
   await expect(handle).toBeFocused();
   await page.keyboard.press('ArrowRight');
   // Resizing rounds the moved edge to the nearest whole world unit.
   const rightEdge = Math.round(y + height);
-  await expectWorldRect([x, y-grid, width, rightEdge-(y-grid)]);
+  await expectWorldRect([x, y - grid, width, rightEdge - (y - grid)]);
   const expanded = await screenRect();
   expect(expanded.width).toBeGreaterThan(afterKey.width);
-  expect(expanded.x).toBeCloseTo(afterKey.x,1);
-  expect(expanded.y).toBeCloseTo(afterKey.y,1);
-  expect(expanded.height).toBeCloseTo(afterKey.height,1);
+  expect(expanded.x).toBeCloseTo(afterKey.x, 1);
+  expect(expanded.y).toBeCloseTo(afterKey.y, 1);
+  expect(expanded.height).toBeCloseTo(afterKey.height, 1);
   const handleBox = (await handle.boundingBox())!;
-  await page.mouse.move(handleBox.x+handleBox.width/2,handleBox.y+handleBox.height/2);
-  await page.mouse.down(); await page.mouse.move(handleBox.x+handleBox.width/2-8,handleBox.y+handleBox.height/2,{steps:4}); await page.mouse.up();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2 - 8, handleBox.y + handleBox.height / 2, { steps: 4 });
+  await page.mouse.up();
   expect((await screenRect()).width).toBeLessThan(expanded.width);
-  expect(await zones.nth(1).evaluate(node => ['x','y','width','height'].map(key => node.getAttribute(key)))).toEqual(secondBefore);
+  expect(await zones.nth(1).evaluate(node => ['x', 'y', 'width', 'height'].map(key => node.getAttribute(key)))).toEqual(
+    secondBefore,
+  );
   await canvas.locator('[data-area-delete="zone-0"]').click();
   await expect(zones).toHaveCount(1);
-  expect(await zones.first().evaluate(node => ['x','y','width','height'].map(key => node.getAttribute(key)))).toEqual(secondBefore);
+  expect(
+    await zones.first().evaluate(node => ['x', 'y', 'width', 'height'].map(key => node.getAttribute(key))),
+  ).toEqual(secondBefore);
   await canvas.locator('[data-area-body="zone-0"]').press('Delete');
   await expect(zones).toHaveCount(0);
-  await expect(page.getByRole('button', {name:'התחל ניקיון'})).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
 });
 
 test('mobile layout fits and English switches both direction and labels', async ({ page }) => {
@@ -316,14 +344,20 @@ test('dashboard can pause, resume and cancel station work and replace drying aft
   await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול' }).click();
   await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
   await controls.getByRole('button', { name: 'ייבוש מגבים', exact: true }).click();
-  await expect(controls.getByRole('button', { name: 'עצירת ייבוש', exact: true })).toHaveAttribute('data-active-action', 'true');
+  await expect(controls.getByRole('button', { name: 'עצירת ייבוש', exact: true })).toHaveAttribute(
+    'data-active-action',
+    'true',
+  );
   await expect(status).toHaveText('המגבים מתייבשים');
   await controls.getByRole('button', { name: 'התחל ניקיון חדש', exact: true }).click();
   await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
   await expect(status).toHaveText('מנקה כעת');
   await controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
   await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
-  await expect(controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
 });
 
@@ -363,7 +397,9 @@ test('Dreame reconnects to one event stream and discards observations from the c
         });
       }
 
-      close() { document.documentElement.dataset.fixtureClosedStream = String(this.index); }
+      close() {
+        document.documentElement.dataset.fixtureClosedStream = String(this.index);
+      }
     } as unknown as typeof EventSource;
   });
   const device = { id: 'robot', name: 'Reconnect fixture', model: 'test-model', firmware: '1.0' };
@@ -373,8 +409,8 @@ test('Dreame reconnects to one event stream and discards observations from the c
     reads++;
     return route.fulfill({ json: { csrf: 'test', devices: [device], snapshot } });
   });
-  const streamEvent = (index: number, data?: string) => page.evaluate(detail =>
-    window.dispatchEvent(new CustomEvent('fixture-dreame-event', { detail })), { index, data });
+  const streamEvent = (index: number, data?: string) =>
+    page.evaluate(detail => window.dispatchEvent(new CustomEvent('fixture-dreame-event', { detail })), { index, data });
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('data-fixture-streams', '1');
   const initialReads = reads; // React may abort an initial request when probing effect cleanup in DEV.
@@ -394,92 +430,165 @@ test('Dreame reconnects to one event stream and discards observations from the c
   await expect(start).toBeEnabled();
 });
 
-for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed room schedule and opens an uploaded obstacle photo' + (mount ? ' through the gateway mount' : ''), async ({ page }) => {
-  const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
-  await page.addInitScript(() => {
-    localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
-  });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked',
-      device, activeMap: '7', maps: [{ id: '7', name: 'Ground floor', revision: 'floor-v1' }], wetness: 20, mode: 'mop' },
-  } }));
-  let mapReads = 0;
-  await page.route('**/api/v1/maps/7?*', route => {
-    const url = new URL(route.request().url());
-    expect(url.pathname).toBe(mount + '/api/v1/maps/7');
-    expect(url.searchParams.get('deviceId')).toBe(device.id);
-    expect(url.searchParams.get('revision')).toBe('floor-v1');
-    mapReads++;
-    return route.fulfill({ json: {
-      deviceId: device.id, id: '7', name: 'Ground floor', revision: 'floor-v1', rotation: 0, bounds: [0,0,200,200], shapes: [], carpet: [], walls: [], noGo: [],
-      rooms: [{ id: 2, name: 'המטבח', center: [50,50] }],
-    } });
-  });
-  let created = false;
-  await page.route('**/api/v1/schedules', route => route.fulfill({ json: {
-    supported: true, revision: created ? 'list-v2' : 'list-v1',
-    items: created ? [{ id: 1, time: '15:20', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2] }] : [],
-  } }));
-  await page.route('**/api/v1/commands', route => {
-    const body = route.request().postDataJSON();
-    expect(body).toMatchObject({
-      deviceId: device.id, command: { kind: 'schedule', revision: 'list-v1', change: {
-        kind: 'add', draft: { floor: '7', mapRevision: 'floor-v1', rooms: [2], time: '15:20', mode: 1, wetness: 20 },
-      } },
-    });
-    created = true;
-    return route.fulfill({ json: { id: body.id, status: 'verified' } });
-  });
-  // An unmarked mounted page asks the gateway which role the account has.
-  if (mount) await page.route(url => url.pathname === '/api/v1/status', route => route.fulfill({ json: { role: 'control' } }));
-  await page.route('**/api/v1/obstacles', route => route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }));
-  await page.route('**/api/v1/obstacles/server-selected-id/photo', route => {
-    expect(new URL(route.request().url()).pathname).toBe(mount + '/api/v1/obstacles/server-selected-id/photo');
-    return route.fulfill({
-    contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQI12NgYGBgAAAABQABXvMqOgAAAABJRU5ErkJggg==', 'base64'),
-    });
-  });
-  await page.goto(mount + '/');
-  await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
-  await page.getByRole('button', { name: 'תזמון', exact: true }).click();
-  await page.getByRole('button', { name: 'תזמן ניקיון' }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('שעת התחלה').fill('15:20');
-  await dialog.getByRole('button', { name: 'המטבח' }).click();
-  await dialog.getByRole('button', { name: 'שמירה' }).click();
-  await expect(page.locator('.schedule-list')).toContainText('15:20');
-  expect(mapReads).toBe(1);
-  await page.getByRole('button', { name: 'תמונות', exact: true }).click();
-  await page.getByRole('button', { name: 'תמונת מכשול 1' }).click();
-  const photo = page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' });
-  await expect(photo).toBeVisible();
-  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-});
+for (const mount of ['', '/apps/dreame'])
+  test(
+    'creates an explicitly confirmed room schedule and opens an uploaded obstacle photo' +
+      (mount ? ' through the gateway mount' : ''),
+    async ({ page }) => {
+      const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+      await page.addInitScript(() => {
+        localStorage.setItem('dreame.mode', 'live');
+        window.EventSource = class {
+          close() {}
+        } as unknown as typeof EventSource;
+      });
+      await page.route('**/api/v1/session', route =>
+        route.fulfill({
+          json: {
+            csrf: 'test',
+            devices: [device],
+            snapshot: {
+              ...emptySnapshot,
+              connection: 'online',
+              phase: 'docked',
+              device,
+              activeMap: '7',
+              maps: [{ id: '7', name: 'Ground floor', revision: 'floor-v1' }],
+              wetness: 20,
+              mode: 'mop',
+            },
+          },
+        }),
+      );
+      let mapReads = 0;
+      await page.route('**/api/v1/maps/7?*', route => {
+        const url = new URL(route.request().url());
+        expect(url.pathname).toBe(mount + '/api/v1/maps/7');
+        expect(url.searchParams.get('deviceId')).toBe(device.id);
+        expect(url.searchParams.get('revision')).toBe('floor-v1');
+        mapReads++;
+        return route.fulfill({
+          json: {
+            deviceId: device.id,
+            id: '7',
+            name: 'Ground floor',
+            revision: 'floor-v1',
+            rotation: 0,
+            bounds: [0, 0, 200, 200],
+            shapes: [],
+            carpet: [],
+            walls: [],
+            noGo: [],
+            rooms: [{ id: 2, name: 'המטבח', center: [50, 50] }],
+          },
+        });
+      });
+      let created = false;
+      await page.route('**/api/v1/schedules', route =>
+        route.fulfill({
+          json: {
+            supported: true,
+            revision: created ? 'list-v2' : 'list-v1',
+            items: created
+              ? [{ id: 1, time: '15:20', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2] }]
+              : [],
+          },
+        }),
+      );
+      await page.route('**/api/v1/commands', route => {
+        const body = route.request().postDataJSON();
+        expect(body).toMatchObject({
+          deviceId: device.id,
+          command: {
+            kind: 'schedule',
+            revision: 'list-v1',
+            change: {
+              kind: 'add',
+              draft: { floor: '7', mapRevision: 'floor-v1', rooms: [2], time: '15:20', mode: 1, wetness: 20 },
+            },
+          },
+        });
+        created = true;
+        return route.fulfill({ json: { id: body.id, status: 'verified' } });
+      });
+      // An unmarked mounted page asks the gateway which role the account has.
+      if (mount)
+        await page.route(
+          url => url.pathname === '/api/v1/status',
+          route => route.fulfill({ json: { role: 'control' } }),
+        );
+      await page.route('**/api/v1/obstacles', route =>
+        route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }),
+      );
+      await page.route('**/api/v1/obstacles/server-selected-id/photo', route => {
+        expect(new URL(route.request().url()).pathname).toBe(mount + '/api/v1/obstacles/server-selected-id/photo');
+        return route.fulfill({
+          contentType: 'image/png',
+          body: Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQI12NgYGBgAAAABQABXvMqOgAAAABJRU5ErkJggg==',
+            'base64',
+          ),
+        });
+      });
+      await page.goto(mount + '/');
+      await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
+      await page.getByRole('button', { name: 'תזמון', exact: true }).click();
+      await page.getByRole('button', { name: 'תזמן ניקיון' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('שעת התחלה').fill('15:20');
+      await dialog.getByRole('button', { name: 'המטבח' }).click();
+      await dialog.getByRole('button', { name: 'שמירה' }).click();
+      await expect(page.locator('.schedule-list')).toContainText('15:20');
+      expect(mapReads).toBe(1);
+      await page.getByRole('button', { name: 'תמונות', exact: true }).click();
+      await page.getByRole('button', { name: 'תמונת מכשול 1' }).click();
+      const photo = page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' });
+      await expect(photo).toBeVisible();
+      await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    },
+  );
 
 for (const [name, reply] of [
   ['the gateway cannot be asked', { status: 503, json: {} }],
   ['the gateway reports a view-only account', { json: { role: 'view' } }],
   ['the gateway reply names no known role', { json: { role: 'owner' } }],
-] as const) test('a mounted page stays read-only when ' + name, async ({ page }) => {
-  const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
-  const writes: string[] = [];
-  page.on('request', request => { if (!['GET', 'HEAD'].includes(request.method())) writes.push(request.url()); });
-  await page.addInitScript(() => {
-    localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+] as const)
+  test('a mounted page stays read-only when ' + name, async ({ page }) => {
+    const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (!['GET', 'HEAD'].includes(request.method())) writes.push(request.url());
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem('dreame.mode', 'live');
+      window.EventSource = class {
+        close() {}
+      } as unknown as typeof EventSource;
+    });
+    await page.route(
+      url => url.pathname === '/api/v1/status',
+      route => route.fulfill(reply),
+    );
+    await page.route('**/api/v1/session', route =>
+      route.fulfill({
+        json: {
+          csrf: 'test',
+          devices: [device],
+          snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device },
+        },
+      }),
+    );
+    await page.goto('/apps/dreame/');
+    await expect(page.locator('.map-warning[data-note="true"]')).toBeVisible();
+    expect(writes).toEqual([]);
   });
-  await page.route(url => url.pathname === '/api/v1/status', route => route.fulfill(reply));
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device },
-  } }));
-  await page.goto('/apps/dreame/');
-  await expect(page.locator('.map-warning[data-note="true"]')).toBeVisible();
-  expect(writes).toEqual([]);
-});
 
 test('desktop dashboard panels share their top and bottom edges', async ({ page }) => {
-  for (const viewport of [{ width: 1024, height: 768 }, { width: 1366, height: 768 }, { width: 1440, height: 930 }]) {
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1366, height: 768 },
+    { width: 1440, height: 930 },
+  ]) {
     await page.setViewportSize(viewport);
     await page.goto('/');
     await page.evaluate(() => document.fonts.ready);
@@ -501,14 +610,30 @@ test('live faults show short explanations and offer help, with a fallback for un
   const device = { id: 'fault-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test-only', devices: [device], snapshot: {
-      ...emptySnapshot, device, connection: 'online', phase: 'error', warning: 12,
-      faults: [{ code: 12, meaning: 12 }, { code: 114, meaning: 114 }, { code: 999, meaning: 999 }],
-    },
-  } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test-only',
+        devices: [device],
+        snapshot: {
+          ...emptySnapshot,
+          device,
+          connection: 'online',
+          phase: 'error',
+          warning: 12,
+          faults: [
+            { code: 12, meaning: 12 },
+            { code: 114, meaning: 114 },
+            { code: 999, meaning: 999 },
+          ],
+        },
+      },
+    }),
+  );
   await page.goto('/');
   await expect(page.locator('.fault-banner').filter({ hasText: 'קוד תקלה' })).toHaveCount(0);
   await expect(page.locator('.fault-banner[data-note]')).toContainText('השטיפה הסתיימה');
@@ -520,25 +645,43 @@ test('live faults show short explanations and offer help, with a fallback for un
   await expect(page.getByRole('dialog')).toContainText('הקוד לא מזוהה');
 });
 
-test('mop water controls skip null wetness and normal receipts dismiss while a rejection stays visible', async ({ page }) => {
+test('mop water controls skip null wetness and normal receipts dismiss while a rejection stays visible', async ({
+  page,
+}) => {
   const device = { id: 'water-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
   let wetness: number | null = null;
   let reject = false;
   await page.clock.install();
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test-only', devices: [device], snapshot: {
-      ...emptySnapshot, device, connection: 'online', phase: 'docked',
-      wetness, water: wetness == null ? 'medium' : null, waterLevels: ['low', 'medium', 'high'],
-    },
-  } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test-only',
+        devices: [device],
+        snapshot: {
+          ...emptySnapshot,
+          device,
+          connection: 'online',
+          phase: 'docked',
+          wetness,
+          water: wetness == null ? 'medium' : null,
+          waterLevels: ['low', 'medium', 'high'],
+        },
+      },
+    }),
+  );
   await page.route('**/api/v1/commands', async route => {
-    expect(route.request().postDataJSON().command).toEqual(wetness == null ?
-      { kind: 'water', value: 'high' } : { kind: 'wetness', value: 22 });
-    await route.fulfill(reject ? { status: 422 } : { json: { id: route.request().postDataJSON().id, status: 'accepted' } });
+    expect(route.request().postDataJSON().command).toEqual(
+      wetness == null ? { kind: 'water', value: 'high' } : { kind: 'wetness', value: 22 },
+    );
+    await route.fulfill(
+      reject ? { status: 422 } : { json: { id: route.request().postDataJSON().id, status: 'accepted' } },
+    );
   });
   // A command the engine refused before it sent anything has no record there.
   await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 404 }));
@@ -566,25 +709,44 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
 });
 
 // A refusal says that the service did not accept a write, not that nothing reached the robot.
-async function refusedWetness(page: import('@playwright/test').Page, refusal: { status: number; headers?: Record<string, string> },
-  record?: { status: number; json?: unknown }) {
+async function refusedWetness(
+  page: import('@playwright/test').Page,
+  refusal: { status: number; headers?: Record<string, string> },
+  record?: { status: number; json?: unknown },
+) {
   const device = { id: 'water-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
   const lookups: string[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test-only', devices: [device], snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked',
-      wetness: 32, waterLevels: ['low', 'medium', 'high'] },
-  } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test-only',
+        devices: [device],
+        snapshot: {
+          ...emptySnapshot,
+          device,
+          connection: 'online',
+          phase: 'docked',
+          wetness: 32,
+          waterLevels: ['low', 'medium', 'high'],
+        },
+      },
+    }),
+  );
   await page.route('**/api/v1/commands', route => route.fulfill({ ...refusal, json: { reason: 'mapHoldConflict' } }));
   await page.route('**/api/v1/commands/*', route => {
     const url = route.request().url();
     lookups.push(url);
     // The record is of the command that was asked about.
     const id = new URL(url).pathname.split('/').pop();
-    return route.fulfill(record ? { ...record, json: record.json && { ...(record.json as object), id } } : { status: 404 });
+    return route.fulfill(
+      record ? { ...record, json: record.json && { ...(record.json as object), id } } : { status: 404 },
+    );
   });
   await page.goto('/');
   await page.getByRole('slider', { name: 'רטיבות מגבים' }).fill('22');
@@ -592,19 +754,25 @@ async function refusedWetness(page: import('@playwright/test').Page, refusal: { 
   return { lookups, notice: page.locator('.dreame-notices .operation-toast') };
 }
 
-test('a refusal the service marked as sent-to-nothing is shown at once, without asking for a receipt', async ({ page }) => {
+test('a refusal the service marked as sent-to-nothing is shown at once, without asking for a receipt', async ({
+  page,
+}) => {
   const { lookups, notice } = await refusedWetness(page, { status: 409, headers: { 'X-HomeHub-Dispatch': 'none' } });
   await expect(notice).toContainText('לא ניתן לבצע את הפעולה תחת האזור הזמני');
   expect(lookups).toEqual([]);
 });
 
-test('an unmarked refusal is checked against the record of the command before it is called a rejection', async ({ page }) => {
+test('an unmarked refusal is checked against the record of the command before it is called a rejection', async ({
+  page,
+}) => {
   const { lookups, notice } = await refusedWetness(page, { status: 422 }, { status: 404 });
   await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
   expect(lookups).toHaveLength(1);
 });
 
-test('an unmarked refusal for a command the engine did send is shown by its record, not as a rejection', async ({ page }) => {
+test('an unmarked refusal for a command the engine did send is shown by its record, not as a rejection', async ({
+  page,
+}) => {
   const { notice } = await refusedWetness(page, { status: 422 }, { status: 200, json: { status: 'accepted' } });
   await expect(notice).toContainText('השואב אישר קבלת פקודה');
   await expect(notice).not.toContainText('נדחה');
@@ -631,13 +799,22 @@ test('account settings switch robots and command payloads target the newly selec
         window.addEventListener('mock-snapshot', this.forward);
         document.documentElement.dataset.mockEventSource = 'ready';
       }
-      close() { window.removeEventListener('mock-snapshot', this.forward); }
+      close() {
+        window.removeEventListener('mock-snapshot', this.forward);
+      }
     } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test-only', devices: restoring ? [] : [first, second],
-    snapshot: restoring ? { ...emptySnapshot, connection: 'connecting' } : { ...online, device: selected, coordinationArmed: selected.id === first.id },
-  } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test-only',
+        devices: restoring ? [] : [first, second],
+        snapshot: restoring
+          ? { ...emptySnapshot, connection: 'connecting' }
+          : { ...online, device: selected, coordinationArmed: selected.id === first.id },
+      },
+    }),
+  );
   await page.route('**/api/v1/device', async route => {
     expect(route.request().postDataJSON()).toEqual({ id: second.id });
     selected = second;
@@ -653,9 +830,15 @@ test('account settings switch robots and command payloads target the newly selec
   const picker = page.getByLabel('מעבר בין השואבים');
   await expect(page.locator('html')).toHaveAttribute('data-mock-event-source', 'ready');
   restoring = false;
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-snapshot', {
-    data: JSON.stringify(snapshot),
-  })), { ...online, device: first, devices: [first, second], coordinationArmed: true });
+  await page.evaluate(
+    snapshot =>
+      window.dispatchEvent(
+        new MessageEvent('mock-snapshot', {
+          data: JSON.stringify(snapshot),
+        }),
+      ),
+    { ...online, device: first, devices: [first, second], coordinationArmed: true },
+  );
   await expect(picker).toHaveValue(first.id);
   await picker.selectOption(second.id);
   await expect(picker).toHaveValue(second.id);
@@ -669,14 +852,21 @@ test('account settings switch robots and command payloads target the newly selec
   expect((await sent).postDataJSON()).toMatchObject({ deviceId: second.id });
 });
 
-test('two tabs pin their own robots and a lost reply is looked up on the original runtime', async ({ page, context }) => {
+test('two tabs pin their own robots and a lost reply is looked up on the original runtime', async ({
+  page,
+  context,
+}) => {
   const first = { id: '08d21cda-85cc-40f2-970e-28d6e0addaf8', name: 'First robot', model: 'L20', firmware: '1' };
   const second = { id: '85b21352-d356-44da-9cdb-1ec202553a83', name: 'Second robot', model: 'X40', firmware: '1' };
   const devices = [first, second];
   const firstGeneration = 'cd021805-b2cd-4776-95e2-43c00abef5fa';
   const secondGeneration = 'f78d263b-5854-431e-8c55-802060d7224a';
   const live = (device: typeof first) => ({
-    ...emptySnapshot, connection: 'online', phase: 'docked', device, devices,
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    devices,
     runtimeGeneration: device.id === first.id ? firstGeneration : secondGeneration,
   });
   let preferred = first;
@@ -693,15 +883,26 @@ test('two tabs pin their own robots and a lost reply is looked up on the origina
     window.EventSource = class {
       onmessage?: (event: MessageEvent) => void;
       constructor(url: string) {
-        connections.push({ url, deliver: data => this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(data) })) });
-        document.documentElement.dataset.fixtureDeviceStream = new URL(url, location.href).searchParams.get('runtimeDevice') ?? '';
+        connections.push({
+          url,
+          deliver: data => this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(data) })),
+        });
+        document.documentElement.dataset.fixtureDeviceStream =
+          new URL(url, location.href).searchParams.get('runtimeDevice') ?? '';
       }
       close() {}
     } as unknown as typeof EventSource;
   });
-  await context.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'fixture', devices, deviceRouting: true, snapshot: live(preferred),
-  } }));
+  await context.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'fixture',
+        devices,
+        deviceRouting: true,
+        snapshot: live(preferred),
+      },
+    }),
+  );
   await context.route('**/api/v1/device', route => {
     const { id, viewOnly } = route.request().postDataJSON();
     const target = devices.find(robot => robot.id === id)!;
@@ -739,9 +940,13 @@ test('two tabs pin their own robots and a lost reply is looked up on the origina
   await expect(picker).toBeEnabled();
   await picker.selectOption(second.id);
   await expect(picker).toHaveValue(second.id);
-  await page.evaluate(snapshot => {
-    for (const index of [0, 1]) window.dispatchEvent(new CustomEvent('mock-robot-event', { detail: { index, snapshot } }));
-  }, { ...live(first), phase: 'cleaning' });
+  await page.evaluate(
+    snapshot => {
+      for (const index of [0, 1])
+        window.dispatchEvent(new CustomEvent('mock-robot-event', { detail: { index, snapshot } }));
+    },
+    { ...live(first), phase: 'cleaning' },
+  );
   await other.getByRole('button', { name: 'הגדרות', exact: true }).click();
   await expect(other.getByLabel('מעבר בין השואבים')).toHaveValue(first.id);
   await expect(picker).toHaveValue(second.id);
@@ -755,7 +960,10 @@ test('two tabs pin their own robots and a lost reply is looked up on the origina
   await start.click();
 });
 
-test('a new tab opens the robot last chosen in this browser, then the home default, skipping robots that are gone', async ({ page, context }) => {
+test('a new tab opens the robot last chosen in this browser, then the home default, skipping robots that are gone', async ({
+  page,
+  context,
+}) => {
   const robot = (id: string, name: string, model: string) => ({ id, name, model, firmware: '1' });
   const first = robot('3f1c9a52-7d0b-4c8e-9a61-2f4e8b7d5c10', 'First robot', 'L20');
   const second = robot('6a2d8e14-93c5-4f7a-b0d2-8c1e5f9a3b27', 'Second robot', 'X40');
@@ -763,7 +971,12 @@ test('a new tab opens the robot last chosen in this browser, then the home defau
   const gone = '0c5d2f87-4e1a-4b9c-a3d6-7f8e2b1c9d05';
   const devices = [first, second, third];
   const live = (device: typeof first) => ({
-    ...emptySnapshot, connection: 'online', phase: 'docked', device, devices, runtimeGeneration: device.id.replace(/^./, 'e'),
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    devices,
+    runtimeGeneration: device.id.replace(/^./, 'e'),
   });
   let defaultDevice = { id: second.id, conflict: false };
   let refuseDefault = false;
@@ -773,15 +986,24 @@ test('a new tab opens the robot last chosen in this browser, then the home defau
     localStorage.setItem('dreame.mode', 'live');
     window.EventSource = class {
       constructor(url: string) {
-        document.documentElement.dataset.fixtureDeviceStream = new URL(url, location.href).searchParams.get('runtimeDevice') ?? '';
+        document.documentElement.dataset.fixtureDeviceStream =
+          new URL(url, location.href).searchParams.get('runtimeDevice') ?? '';
       }
       close() {}
     } as unknown as typeof EventSource;
   });
   // The engine on this computer shows the first robot.
-  await context.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'fixture', devices, deviceRouting: true, snapshot: live(first), defaultDevice,
-  } }));
+  await context.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'fixture',
+        devices,
+        deviceRouting: true,
+        snapshot: live(first),
+        defaultDevice,
+      },
+    }),
+  );
   await context.route('**/api/v1/device', route => {
     const selection = route.request().postDataJSON();
     selections.push(selection);
@@ -845,11 +1067,17 @@ test('a new tab opens the robot last chosen in this browser, then the home defau
 
   // A view-only account follows the engine's robot and cannot change the default.
   const viewer = await context.newPage();
-  await viewer.route(url => url.pathname === '/', async route => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace('</head>', '<meta name="homehub-gateway-role" content="view"></head>');
-    await route.fulfill({ response, body });
-  });
+  await viewer.route(
+    url => url.pathname === '/',
+    async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        '</head>',
+        '<meta name="homehub-gateway-role" content="view"></head>',
+      );
+      await route.fulfill({ response, body });
+    },
+  );
   const writes = selections.length;
   await viewer.goto('/');
   await expect(stream(viewer)).toHaveAttribute('data-fixture-device-stream', first.id);
@@ -861,14 +1089,18 @@ test('a new tab opens the robot last chosen in this browser, then the home defau
 test('Asia Pacific sends SG and a sign-in completed in another tab opens the device picker', async ({ page }) => {
   let authenticated = false;
   const device = { id: 'test-robot', name: 'Test robot', model: 'test.vacuum', firmware: '1.0' };
-  await page.route('**/api/v1/session', route => route.fulfill({
-    json: {
-      csrf: 'test-only',
-      snapshot: { ...emptySnapshot, connection: authenticated ? 'selectDevice' : 'signedOut' },
-      devices: authenticated ? [device] : [],
-    },
-  }));
-  await page.route('**/api/v1/events', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: ':ready\n\n' }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test-only',
+        snapshot: { ...emptySnapshot, connection: authenticated ? 'selectDevice' : 'signedOut' },
+        devices: authenticated ? [device] : [],
+      },
+    }),
+  );
+  await page.route('**/api/v1/events', route =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: ':ready\n\n' }),
+  );
   await page.route('**/api/v1/login', async route => {
     expect(route.request().postDataJSON().region).toBe('sg');
     authenticated = true;
@@ -903,9 +1135,9 @@ test('map edits preview, confirm and update names and restrictions in the demo',
   await page.getByRole('button', { name: 'אזור ללא שטיפה', exact: true }).click();
   await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
   const box = (await page.locator('.map-canvas').boundingBox())!;
-  await page.mouse.move(box.x + box.width * .40, box.y + box.height * .40);
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.4);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * .58, box.y + box.height * .58, { steps: 5 });
+  await page.mouse.move(box.x + box.width * 0.58, box.y + box.height * 0.58, { steps: 5 });
   await page.mouse.up();
   await expect(page.locator('.zone-edit-draft')).toBeVisible();
   await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
@@ -933,11 +1165,15 @@ test('Hebrew settings search and compact groups fit small screens in both themes
   await expect(panel.getByRole('switch', { name: 'שטיפת מגבים במהלך ניקיון' })).toBeVisible();
   await search.press('Escape');
   await panel.getByRole('button', { name: 'פתיחת הכל', exact: true }).click();
-  for (const viewport of [{ width: 1024, height: 600 }, { width: 390, height: 844 }, { width: 320, height: 700 }]) {
+  for (const viewport of [
+    { width: 1024, height: 600 },
+    { width: 390, height: 844 },
+    { width: 320, height: 700 },
+  ]) {
     await page.setViewportSize(viewport);
     for (const theme of ['light', 'dark']) {
       const root = page.locator('html');
-      if (await root.getAttribute('data-theme') !== theme) await page.locator('.dreame-theme-toggle:visible').click();
+      if ((await root.getAttribute('data-theme')) !== theme) await page.locator('.dreame-theme-toggle:visible').click();
       await expect(root).toHaveAttribute('data-theme', theme);
       await expect(root).toHaveAttribute('dir', 'rtl');
       await expect.poll(() => panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -1000,9 +1236,9 @@ test('zoom and pan survive reopening and reset restores the fitted view', async 
   const original = await groups.getAttribute('transform');
   await page.getByRole('button', { name: 'התקרבות' }).click();
   const box = (await svg.boundingBox())!;
-  await page.mouse.move(box.x + box.width * .52, box.y + box.height * .53);
+  await page.mouse.move(box.x + box.width * 0.52, box.y + box.height * 0.53);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * .64, box.y + box.height * .60, { steps: 5 });
+  await page.mouse.move(box.x + box.width * 0.64, box.y + box.height * 0.6, { steps: 5 });
   await page.mouse.up();
   const custom = await groups.getAttribute('transform');
   const stored = await page.evaluate(() => localStorage.getItem('dreame.mapView.demo.main'));
@@ -1011,21 +1247,32 @@ test('zoom and pan survive reopening and reset restores the fitted view', async 
   expect(JSON.parse(stored!).offset[0]).toBeGreaterThan(0);
   await page.reload();
   await page.evaluate(() => document.fonts.ready);
-  await expect.poll(async () => {
-    const attributes = (await groups.getAttribute('transform'))!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
-    const expected = custom!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
-    return Math.max(...attributes.map((value, index) => Math.abs(value - expected[index])));
-  }).toBeLessThan(1.5);
+  await expect
+    .poll(async () => {
+      const attributes = (await groups.getAttribute('transform'))!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+      const expected = custom!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+      return Math.max(...attributes.map((value, index) => Math.abs(value - expected[index])));
+    })
+    .toBeLessThan(1.5);
   expect(await page.evaluate(() => localStorage.getItem('dreame.mapView.demo.main'))).toBe(stored);
   await page.getByRole('button', { name: 'איפוס תצוגה' }).click();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.demo.main')!)))
-    .toEqual({ zoom: 1, rotation: 0, offset: [0, 0] });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.demo.main')!))).toEqual({
+    zoom: 1,
+    rotation: 0,
+    offset: [0, 0],
+  });
 });
 
 test('a live map keeps the last revision visible during failed loads and retries safely', async ({ page }) => {
   const device = { id: 'map-robot', name: 'Test robot', model: 'test-map', firmware: '1' };
-  const snapshot = (revision: string) => ({ ...emptySnapshot, device, connection: 'online', phase: 'docked', activeMap: '1',
-    maps: [{ id: '1', name: 'Floor', revision }] });
+  const snapshot = (revision: string) => ({
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    phase: 'docked',
+    activeMap: '1',
+    maps: [{ id: '1', name: 'Floor', revision }],
+  });
   let allowRevision = 'a';
   let working = true;
   await page.addInitScript(() => {
@@ -1033,20 +1280,33 @@ test('a live map keeps the last revision visible during failed loads and retries
     window.EventSource = class {
       onmessage?: (event: MessageEvent) => void;
       forward = (event: Event) => this.onmessage?.(event as MessageEvent);
-      constructor() { window.addEventListener('mock-map', this.forward); }
-      close() { window.removeEventListener('mock-map', this.forward); }
+      constructor() {
+        window.addEventListener('mock-map', this.forward);
+      }
+      close() {
+        window.removeEventListener('mock-map', this.forward);
+      }
     } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: snapshot('a') } }));
-  await page.route('**/api/v1/maps/1?*', route => working
-    ? route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: allowRevision } })
-    : route.fulfill({ status: 503 }));
-  await page.route('**/api/v1/devices/map-robot/maps/1/view', route => route.fulfill({ json: { zoom: 1.3, rotation: 90, offset: [0, 0] } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: snapshot('a') } }),
+  );
+  await page.route('**/api/v1/maps/1?*', route =>
+    working
+      ? route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: allowRevision } })
+      : route.fulfill({ status: 503 }),
+  );
+  await page.route('**/api/v1/devices/map-robot/maps/1/view', route =>
+    route.fulfill({ json: { zoom: 1.3, rotation: 90, offset: [0, 0] } }),
+  );
   await page.goto('/');
   await expect(page.locator('.map-canvas')).toBeVisible();
   await expect(page.locator('.orientation')).toContainText(`${(demoMaps.main.rotation + 90) % 360}°`);
   working = false;
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-map', { data: JSON.stringify(value) })), snapshot('b'));
+  await page.evaluate(
+    value => window.dispatchEvent(new MessageEvent('mock-map', { data: JSON.stringify(value) })),
+    snapshot('b'),
+  );
   await expect(page.locator('.map-canvas')).toBeVisible();
   await expect(page.getByText('מפה שמורה · ייתכן שאינה מעודכנת')).toBeVisible();
   await expect(page.getByRole('button', { name: 'עריכת מפה' })).toHaveCount(0);
@@ -1078,49 +1338,85 @@ test('map has independent resets, fullscreen and two-finger zoom', async ({ page
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
   const cdp = await page.context().newCDPSession(page);
   const box = (await svg.boundingBox())!;
-  const y = box.y + box.height * .50;
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
-    { x: box.x + box.width * .4, y, id: 1 }, { x: box.x + box.width * .6, y, id: 2 },
-  ] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [
-    { x: box.x + box.width * .33, y, id: 1 }, { x: box.x + box.width * .67, y, id: 2 },
-  ] });
+  const y = box.y + box.height * 0.5;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [
+      { x: box.x + box.width * 0.4, y, id: 1 },
+      { x: box.x + box.width * 0.6, y, id: 2 },
+    ],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [
+      { x: box.x + box.width * 0.33, y, id: 1 },
+      { x: box.x + box.width * 0.67, y, id: 2 },
+    ],
+  });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect.poll(readZoom).toBeGreaterThan(1.3);
 });
 
 test('live room profiles and topology edits preserve device and map identity', async ({ page }) => {
   const device = { id: 'profile-robot', name: 'Robot', model: 'fixture', firmware: '1' };
-  const floor = { ...demoMaps.main, id: '1', revision: 'floor-revision', gridSize: 10,
-    rooms: demoMaps.main.rooms.map((room, index) => ({ ...room,
+  const floor = {
+    ...demoMaps.main,
+    id: '1',
+    revision: 'floor-revision',
+    gridSize: 10,
+    rooms: demoMaps.main.rooms.map((room, index) => ({
+      ...room,
       neighbours: index === 0 ? [demoMaps.main.rooms[1].id] : index === 1 ? [demoMaps.main.rooms[0].id] : [],
-    })) };
+    })),
+  };
   const [a, b] = floor.rooms;
   let profileReads = 0;
   const commands: Record<string, unknown>[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'fixture', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-      activeMap: floor.id, maps: [{ id: floor.id, revision: floor.revision, name: floor.name }], cleanGenius: { level: 'off', mode: 'both' },
-    },
-  } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'fixture',
+        devices: [device],
+        snapshot: {
+          ...emptySnapshot,
+          connection: 'online',
+          phase: 'docked',
+          device,
+          activeMap: floor.id,
+          maps: [{ id: floor.id, revision: floor.revision, name: floor.name }],
+          cleanGenius: { level: 'off', mode: 'both' },
+        },
+      },
+    }),
+  );
   await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
   await page.route('**/api/v1/maps/1/profiles?*', route => {
     expect(new URL(route.request().url()).searchParams.get('deviceId')).toBe(device.id);
     profileReads++;
-    return route.fulfill({ json: { profileRevision: 'settings-1', waterMin: 1, waterMax: 32,
-      profiles: [{ roomId: a.id, suction: 1, water: 18, passes: 1, route: 1, routes: [1, 4] }],
-    } });
+    return route.fulfill({
+      json: {
+        profileRevision: 'settings-1',
+        waterMin: 1,
+        waterMax: 32,
+        profiles: [{ roomId: a.id, suction: 1, water: 18, passes: 1, route: 1, routes: [1, 4] }],
+      },
+    });
   });
   await page.route('**/api/v1/commands', route => {
     commands.push(route.request().postDataJSON());
     return route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } });
   });
   await page.goto('/');
-  await page.getByRole('group', { name: 'CleanGenius', exact: true }).getByRole('button', { name: 'ניקיון שגרתי' }).click();
+  await page
+    .getByRole('group', { name: 'CleanGenius', exact: true })
+    .getByRole('button', { name: 'ניקיון שגרתי' })
+    .click();
   await expect.poll(() => commands[0]?.command).toEqual({ kind: 'cleanGenius', value: 'routine' });
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
   const originalViewport = page.viewportSize()!;
@@ -1143,8 +1439,20 @@ test('live room profiles and topology edits preserve device and map identity', a
   await profiles.getByLabel('יסודיות מסלול השטיפה').selectOption('4');
   await profiles.getByRole('button', { name: 'שמירת שינוי' }).click();
   await expect.poll(() => profileReads).toBe(2);
-  expect(commands[1]).toMatchObject({ deviceId: device.id, command: { kind: 'editMap', mapId: floor.id, revision: floor.revision,
-    edit: { kind: 'roomProfile', roomId: a.id, profileRevision: 'settings-1', values: { suction: 1, water: 23, passes: 3, route: 4 } } } });
+  expect(commands[1]).toMatchObject({
+    deviceId: device.id,
+    command: {
+      kind: 'editMap',
+      mapId: floor.id,
+      revision: floor.revision,
+      edit: {
+        kind: 'roomProfile',
+        roomId: a.id,
+        profileRevision: 'settings-1',
+        values: { suction: 1, water: 23, passes: 3, route: 4 },
+      },
+    },
+  });
   await profiles.getByRole('button', { name: 'סגירה' }).click();
   await page.getByRole('button', { name: 'עריכת מפה' }).click();
   await page.getByRole('button', { name: 'איחוד חדרים' }).click();
@@ -1159,26 +1467,42 @@ test('live room profiles and topology edits preserve device and map identity', a
   await page.getByRole('button', { name: 'חלוקת חדר' }).click();
   await page.getByLabel('בחרו חדר', { exact: true }).selectOption(String(a.id));
   const box = (await page.locator('.map-canvas').boundingBox())!;
-  await page.mouse.move(box.x + box.width * .43, box.y + box.height * .35);
+  await page.mouse.move(box.x + box.width * 0.43, box.y + box.height * 0.35);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * .43, box.y + box.height * .62, { steps: 5 });
+  await page.mouse.move(box.x + box.width * 0.43, box.y + box.height * 0.62, { steps: 5 });
   await page.mouse.up();
   await expect(page.locator('.wall-draft')).toHaveCount(1);
   await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
-  await expect.poll(() => commands[3]?.command.edit).toMatchObject({ kind: 'splitRoom', roomId: a.id,
-    points: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)] });
+  await expect
+    .poll(() => commands[3]?.command.edit)
+    .toMatchObject({
+      kind: 'splitRoom',
+      roomId: a.id,
+      points: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)],
+    });
 });
 
 for (const waterControl of ['numeric', 'preset'] as const) {
-  test(`CleanGenius hides manual controls (${waterControl}) and regular mode restores targeted cleaning`, async ({ page }) => {
+  test(`CleanGenius hides manual controls (${waterControl}) and regular mode restores targeted cleaning`, async ({
+    page,
+  }) => {
     const device = { id: 'genius-robot', name: 'Robot', model: 'fixture', firmware: '1' };
     const floor = { ...demoMaps.main, id: '1', revision: 'a' };
-    let snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-      activeMap: floor.id, maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
-      mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], cleanGenius: { level: 'off', mode: 'both' },
-      suction: 'standard', suctionLevels: ['quiet', 'standard', 'strong', 'turbo'],
-      route: 'standard', routes: ['standard', 'quick'],
+    let snapshot: Snapshot = {
+      ...emptySnapshot,
+      connection: 'online',
+      phase: 'docked',
+      device,
+      activeMap: floor.id,
+      maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
+      mode: 'both',
+      modes: ['sweep', 'mop', 'both', 'sweepThenMop'],
+      cleanGenius: { level: 'off', mode: 'both' },
+      suction: 'standard',
+      suctionLevels: ['quiet', 'standard', 'strong', 'turbo'],
+      route: 'standard',
+      routes: ['standard', 'quick'],
       wetness: waterControl === 'numeric' ? 20 : null,
       water: waterControl === 'preset' ? 'medium' : null,
       waterLevels: waterControl === 'preset' ? ['low', 'medium', 'high'] : undefined,
@@ -1189,21 +1513,32 @@ for (const waterControl of ['numeric', 'preset'] as const) {
       window.EventSource = class {
         onmessage?: (event: MessageEvent) => void;
         forward = (event: Event) => this.onmessage?.(event as MessageEvent);
-        constructor() { window.addEventListener('mock-genius', this.forward); }
-        close() { window.removeEventListener('mock-genius', this.forward); }
+        constructor() {
+          window.addEventListener('mock-genius', this.forward);
+        }
+        close() {
+          window.removeEventListener('mock-genius', this.forward);
+        }
       } as unknown as typeof EventSource;
     });
-    await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+    await page.route('**/api/v1/session', route =>
+      route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }),
+    );
     await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
     await page.route('**/api/v1/commands', async route => {
       const change = route.request().postDataJSON().command as Command;
-      if (change.kind !== 'mode' && change.kind !== 'cleanGenius') throw new Error(`Unexpected command: ${change.kind}`);
+      if (change.kind !== 'mode' && change.kind !== 'cleanGenius')
+        throw new Error(`Unexpected command: ${change.kind}`);
       sent.push(change);
-      snapshot = change.kind === 'mode'
-        ? { ...snapshot, mode: change.value, cleanGenius: { ...snapshot.cleanGenius, level: 'off' } }
-        : { ...snapshot, cleanGenius: { ...snapshot.cleanGenius, level: change.value } };
+      snapshot =
+        change.kind === 'mode'
+          ? { ...snapshot, mode: change.value, cleanGenius: { ...snapshot.cleanGenius, level: 'off' } }
+          : { ...snapshot, cleanGenius: { ...snapshot.cleanGenius, level: change.value } };
       await route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } });
-      await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-genius', { data: JSON.stringify(value) })), snapshot);
+      await page.evaluate(
+        value => window.dispatchEvent(new MessageEvent('mock-genius', { data: JSON.stringify(value) })),
+        snapshot,
+      );
     });
     await page.goto('/');
     const group = page.getByRole('group', { name: 'CleanGenius', exact: true });
@@ -1215,10 +1550,17 @@ for (const waterControl of ['numeric', 'preset'] as const) {
     const rooms = page.getByRole('button', { name: 'חדרים', exact: true });
     const zone = page.getByRole('button', { name: 'אזור', exact: true });
     const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
-    const scopeHint = page.getByRole('status').and(page.getByText(
-      'CleanGenius מיועד לכל הבית. בחרו מצב ניקיון רגיל לניקוי חדרים או אזור.', { exact: true }));
-    const manualHint = page.getByRole('status').and(page.getByText(
-      'במצב CleanGenius הגדרות השאיבה, רטיבות המגבים ומסלול השטיפה מנוהלות במצב החכם. לשליטה ידנית בחרו מצב ניקיון רגיל.', { exact: true }));
+    const scopeHint = page
+      .getByRole('status')
+      .and(page.getByText('CleanGenius מיועד לכל הבית. בחרו מצב ניקיון רגיל לניקוי חדרים או אזור.', { exact: true }));
+    const manualHint = page
+      .getByRole('status')
+      .and(
+        page.getByText(
+          'במצב CleanGenius הגדרות השאיבה, רטיבות המגבים ומסלול השטיפה מנוהלות במצב החכם. לשליטה ידנית בחרו מצב ניקיון רגיל.',
+          { exact: true },
+        ),
+      );
     const wetness = page.getByRole('slider', { name: 'רטיבות מגבים', exact: true });
     const levels = page.locator('.cleaning-levels');
     const suction = page.getByRole('group', { name: 'עוצמת שאיבה', exact: true });
@@ -1230,7 +1572,10 @@ for (const waterControl of ['numeric', 'preset'] as const) {
       await expect(suction.getByRole('button', { name: 'רגילה', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(routeGroup.getByRole('heading', { name: 'יסודיות מסלול השטיפה' })).toBeVisible();
       await expect(routeGroup.getByRole('button', { name: 'מהירה', exact: true })).toBeEnabled();
-      await expect(routeGroup.getByRole('button', { name: 'רגילה', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(routeGroup.getByRole('button', { name: 'רגילה', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
       if (waterControl === 'numeric') {
         await expect(wetness).toBeEnabled();
         await expect(wetness).toHaveValue('20');
@@ -1338,29 +1683,46 @@ test('maintenance resets only the confirmed counter and history shows each job p
   await expect(path).not.toHaveAttribute('d', first!);
 });
 
-
 test('a local exclusion shortcut can pause and resume the same cleaning stage', async ({ page }) => {
   const device = { id: 'shortcut-executor', name: 'Robot', model: 'fixture', firmware: '1' };
-  let snapshot: Snapshot = { ...emptySnapshot, connection: 'online', device, phase: 'cleaning',
-    cleaningJob: true, cleaningScope: 'rooms', workActive: true, canCancel: true,
-    exclusionBusy: true, exclusionCanPause: true };
+  let snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    device,
+    phase: 'cleaning',
+    cleaningJob: true,
+    cleaningScope: 'rooms',
+    workActive: true,
+    canCancel: true,
+    exclusionBusy: true,
+    exclusionCanPause: true,
+  };
   const sent: string[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     window.EventSource = class {
       onmessage?: (event: MessageEvent) => void;
       forward = (event: Event) => this.onmessage?.(event as MessageEvent);
-      constructor() { window.addEventListener('shortcut-stage', this.forward); }
-      close() { window.removeEventListener('shortcut-stage', this.forward); }
+      constructor() {
+        window.addEventListener('shortcut-stage', this.forward);
+      }
+      close() {
+        window.removeEventListener('shortcut-stage', this.forward);
+      }
     } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }),
+  );
   await page.route('**/api/v1/commands', async route => {
     const body = route.request().postDataJSON();
     sent.push(body.command.kind);
     snapshot = { ...snapshot, phase: body.command.kind === 'pause' ? 'paused' : 'cleaning' };
     await route.fulfill({ json: { id: body.id, status: 'verified' } });
-    await page.evaluate(value => window.dispatchEvent(new MessageEvent('shortcut-stage', { data: JSON.stringify(value) })), snapshot);
+    await page.evaluate(
+      value => window.dispatchEvent(new MessageEvent('shortcut-stage', { data: JSON.stringify(value) })),
+      snapshot,
+    );
   });
   await page.goto('/');
   const mainAction = page.locator('.action-group > .primary-button');
@@ -1370,20 +1732,36 @@ test('a local exclusion shortcut can pause and resume the same cleaning stage', 
   await mainAction.click();
   await expect.poll(() => [...sent]).toEqual(['pause', 'resume']);
   snapshot = { ...snapshot, exclusionCanPause: false };
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('shortcut-stage', { data: JSON.stringify(value) })), snapshot);
+  await page.evaluate(
+    value => window.dispatchEvent(new MessageEvent('shortcut-stage', { data: JSON.stringify(value) })),
+    snapshot,
+  );
   await expect(mainAction).toBeDisabled();
 });
 
 test('external cleaning jobs report scope, targets and settings without submitting a new plan', async ({ page }) => {
   const device = { id: 'external-robot', name: 'Robot', model: 'fixture', firmware: '1' };
   const floor = { ...demoMaps.main, id: '1', revision: 'a' };
-  let snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'cleaning', device,
-    cleaningJob: true, cleaningScope: 'rooms', workActive: true, canCancel: true,
-    activeMap: floor.id, maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
+  let snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'cleaning',
+    device,
+    cleaningJob: true,
+    cleaningScope: 'rooms',
+    workActive: true,
+    canCancel: true,
+    activeMap: floor.id,
+    maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
     live: { id: floor.id, activeRooms: [1, 2] },
     freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() },
-    mode: 'both', modes: ['sweep', 'mop', 'both'], suction: 'strong', suctionLevels: ['quiet', 'standard', 'strong'],
-    route: 'quick', routes: ['standard', 'quick'], wetness: 23,
+    mode: 'both',
+    modes: ['sweep', 'mop', 'both'],
+    suction: 'strong',
+    suctionLevels: ['quiet', 'standard', 'strong'],
+    route: 'quick',
+    routes: ['standard', 'quick'],
+    wetness: 23,
   };
   const sent: { id: string; command: Command; interrupt?: boolean }[] = [];
   let stopStatus: 'stopUnconfirmed' | 'verified' = 'stopUnconfirmed';
@@ -1392,11 +1770,17 @@ test('external cleaning jobs report scope, targets and settings without submitti
     window.EventSource = class {
       onmessage?: (event: MessageEvent) => void;
       forward = (event: Event) => this.onmessage?.(event as MessageEvent);
-      constructor() { window.addEventListener('mock-job', this.forward); }
-      close() { window.removeEventListener('mock-job', this.forward); }
+      constructor() {
+        window.addEventListener('mock-job', this.forward);
+      }
+      close() {
+        window.removeEventListener('mock-job', this.forward);
+      }
     } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }),
+  );
   await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
   await page.route('**/api/v1/commands', route => {
     const body = route.request().postDataJSON();
@@ -1405,7 +1789,10 @@ test('external cleaning jobs report scope, targets and settings without submitti
   });
   const publish = async (update: Partial<Snapshot>) => {
     snapshot = { ...snapshot, ...update };
-    await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-job', { data: JSON.stringify(value) })), snapshot);
+    await page.evaluate(
+      value => window.dispatchEvent(new MessageEvent('mock-job', { data: JSON.stringify(value) })),
+      snapshot,
+    );
   };
   await page.goto('/');
   const all = page.getByRole('button', { name: 'כל הבית', exact: true });
@@ -1438,7 +1825,19 @@ test('external cleaning jobs report scope, targets and settings without submitti
   await expect(page.locator('[data-room-state="active"]')).toHaveCount(2);
   await expect(page.locator('.passes-button')).toHaveCount(0);
   await expect(wetness).toHaveValue('23');
-  await publish({ phase: 'paused', cleaningScope: 'zone', wetness: 12, live: { id: floor.id, activeRooms: [], activeZones: [[110, 72, 200, 200], [300, 100, 400, 200]] } });
+  await publish({
+    phase: 'paused',
+    cleaningScope: 'zone',
+    wetness: 12,
+    live: {
+      id: floor.id,
+      activeRooms: [],
+      activeZones: [
+        [110, 72, 200, 200],
+        [300, 100, 400, 200],
+      ],
+    },
+  });
   await expect(zone).toHaveAttribute('aria-pressed', 'true');
   await expect(wetness).toHaveValue('12');
   await expect(page.locator('.active-zone')).toHaveCount(2);
@@ -1459,8 +1858,20 @@ test('external cleaning jobs report scope, targets and settings without submitti
   expect(sent).toEqual([]);
 
   // A changed live job invalidates the dialog, not the active observation.
-  const cleaning = { phase: 'cleaning', cleaningJob: true, workActive: true, canCancel: true, cleaningScope: 'rooms' } as const;
-  const idle = { phase: 'docked', cleaningJob: false, workActive: false, canCancel: false, cleaningScope: null } as const;
+  const cleaning = {
+    phase: 'cleaning',
+    cleaningJob: true,
+    workActive: true,
+    canCancel: true,
+    cleaningScope: 'rooms',
+  } as const;
+  const idle = {
+    phase: 'docked',
+    cleaningJob: false,
+    workActive: false,
+    canCancel: false,
+    cleaningScope: null,
+  } as const;
   await publish(cleaning);
   await zone.click();
   await publish({ cleaningScope: 'all' });
@@ -1569,18 +1980,30 @@ test('separate pass counts cycle like the passes button and start only a support
 test('separate passes need no saved plan and say when coordination is not active on this PC', async ({ page }) => {
   const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
   const floor = { ...demoMaps.main, id: '5', revision: 'plain-map' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'sweepThenMop',
-    modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    mode: 'sweepThenMop',
+    modes: ['sweep', 'mop', 'both', 'sweepThenMop'],
+    activeMap: floor.id,
     maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
-    live: { id: floor.id, activeRooms: [] }, deviceSettings: { customizedCleaning: false },
-    freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() } };
+    live: { id: floor.id, activeRooms: [] },
+    deviceSettings: { customizedCleaning: false },
+    freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() },
+  };
   const requests: string[] = [];
   page.on('request', request => requests.push(new URL(request.url()).pathname));
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }),
+  );
   await page.route('**/api/v1/maps/5?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
   await page.route('**/api/v1/commands', route => route.fulfill({ status: 500 }));
   await page.goto('/');
@@ -1588,7 +2011,8 @@ test('separate passes need no saved plan and say when coordination is not active
   const counts = page.locator('.independent-passes');
   await counts.getByRole('button', { name: 'סבבי שטיפה · ×2', exact: true }).click();
   await expect(counts.getByRole('status')).toHaveText(
-    'מספר סבבים שונה לשאיבה ולשטיפה מופעל דרך התיאום המקומי, והתיאום אינו פעיל במחשב הזה.');
+    'מספר סבבים שונה לשאיבה ולשטיפה מופעל דרך התיאום המקומי, והתיאום אינו פעיל במחשב הזה.',
+  );
   await expect(page.getByRole('region', { name: 'תוכניות שמורות' })).toHaveCount(0);
   await expect(page.getByText('תוכנית חדשה')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeDisabled();
@@ -1598,19 +2022,34 @@ test('separate passes need no saved plan and say when coordination is not active
 test('the dashboard submits whole-home and zone cleaning to the coordinated ledger', async ({ page }) => {
   const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
   const floor = { ...demoMaps.main, id: '5', revision: 'coordinated-map' };
-  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, mode: 'sweepThenMop',
-    modes: ['sweep', 'mop', 'both', 'sweepThenMop'], activeMap: floor.id,
-    maps: [{ id: floor.id, name: floor.name, revision: floor.revision }], live: { id: floor.id, activeRooms: [] },
-    workActive: false, coordinationArmed: true, coordinatedPlansAvailable: true, coordinatedPlansReady: true,
+  const snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    mode: 'sweepThenMop',
+    modes: ['sweep', 'mop', 'both', 'sweepThenMop'],
+    activeMap: floor.id,
+    maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
+    live: { id: floor.id, activeRooms: [] },
+    workActive: false,
+    coordinationArmed: true,
+    coordinatedPlansAvailable: true,
+    coordinatedPlansReady: true,
     coordinationUpdatedAt: Date.now(),
     deviceSettings: { customizedCleaning: false },
-    freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() } };
+    freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() },
+  };
   const sent: { id: string; command: Record<string, unknown> }[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }),
+  );
   await page.route('**/api/v1/maps/5?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
   await page.route('**/api/v1/commands', route => {
     const command = route.request().postDataJSON();
@@ -1620,38 +2059,53 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
   await page.goto('/');
   await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
   await page.getByRole('button', { name: 'סבבי שטיפה · ×2', exact: true }).click();
-  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText('הניקוי יתואם בין המחשבים המאושרים.');
+  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText(
+    'הניקוי יתואם בין המחשבים המאושרים.',
+  );
   const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
   await start.click();
   await expect(page.getByText('התוכנית נשמרה ביומן הריצות וממתינה לביצוע.')).toBeVisible();
-  expect(sent[0].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
-    plan: { id: sent[0].id, format: 3, mode: 'sweepThenMop', target: { scope: 'all' }, sweepPasses: 1, mopPasses: 3 } });
+  expect(sent[0].command).toMatchObject({
+    kind: 'coordinatedClean',
+    floor: '5',
+    plan: { id: sent[0].id, format: 3, mode: 'sweepThenMop', target: { scope: 'all' }, sweepPasses: 1, mopPasses: 3 },
+  });
   await page.getByRole('button', { name: 'אזור', exact: true }).click();
   const canvas = (await page.locator('.map-canvas').boundingBox())!;
-  await page.mouse.move(canvas.x + canvas.width * .35, canvas.y + canvas.height * .35);
+  await page.mouse.move(canvas.x + canvas.width * 0.35, canvas.y + canvas.height * 0.35);
   await page.mouse.down();
-  await page.mouse.move(canvas.x + canvas.width * .47, canvas.y + canvas.height * .47, { steps: 5 });
+  await page.mouse.move(canvas.x + canvas.width * 0.47, canvas.y + canvas.height * 0.47, { steps: 5 });
   await page.mouse.up();
   await expect(page.locator('.selected-zone')).toHaveCount(1);
   await start.click();
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
-    plan: { id: sent[1].id, target: { scope: 'zone', zones: [expect.arrayContaining([expect.any(Number)])] } } });
+  expect(sent[1].command).toMatchObject({
+    kind: 'coordinatedClean',
+    floor: '5',
+    plan: { id: sent[1].id, target: { scope: 'zone', zones: [expect.arrayContaining([expect.any(Number)])] } },
+  });
   // A fresh page: coordination status ages while the zone is drawn.
   snapshot.coordinationUpdatedAt = Date.now();
   await page.reload();
   await page.getByRole('button', { name: 'סבבי שאיבה ושטיפה בנפרד', exact: true }).click();
   await page.getByRole('button', { name: 'סבבי שטיפה · ×2', exact: true }).click();
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
-  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText('בחרו את החדרים במפה לפי סדר הניקוי הרצוי.');
+  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText(
+    'בחרו את החדרים במפה לפי סדר הניקוי הרצוי.',
+  );
   await expect(start).toBeDisabled();
   await page.getByRole('button', { name: 'Living room', exact: true }).click();
   await page.getByRole('button', { name: 'Dining room', exact: true }).click();
-  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText('הניקוי יתואם בין המחשבים המאושרים.');
+  await expect(page.locator('.independent-passes').getByRole('status')).toHaveText(
+    'הניקוי יתואם בין המחשבים המאושרים.',
+  );
   await start.click();
   await expect.poll(() => sent.length).toBe(3);
-  expect(sent[2].command).toMatchObject({ kind: 'coordinatedClean', floor: '5',
-    plan: { id: sent[2].id, sweepPasses: 1, mopPasses: 3, target: { scope: 'rooms', rooms: [1, 3] } } });
+  expect(sent[2].command).toMatchObject({
+    kind: 'coordinatedClean',
+    floor: '5',
+    plan: { id: sent[2].id, sweepPasses: 1, mopPasses: 3, target: { scope: 'rooms', rooms: [1, 3] } },
+  });
   expect(sent.every(item => item.command.kind === 'coordinatedClean')).toBe(true);
   snapshot.deviceSettings = { customizedCleaning: true };
   await page.reload();
@@ -1689,16 +2143,38 @@ test('a controller can request pause during review and another session sees the 
   const device = { id: '63fbe666-fc9f-45a2-beb5-03f2687ca6be', name: 'Fixture', model: 'fixture', firmware: '1' };
   const run = 'd06e1749-fb23-49e5-ac77-2cb748bf0d75';
   const sharedRun: NonNullable<typeof emptySnapshot.sharedRun> = {
-    id: run, state: 'review', stage: 0, total: 2, controlPaused: false, durableControl: true, stationPending: true,
+    id: run,
+    state: 'review',
+    stage: 0,
+    total: 2,
+    controlPaused: false,
+    durableControl: true,
+    stationPending: true,
   };
   const sent: unknown[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: {
-    ...emptySnapshot, connection: 'online', phase: 'docked', device, coordinationArmed: true, coordinationUpdatedAt: Date.now(), sharedRun,
-  } } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'fixture',
+        devices: [device],
+        snapshot: {
+          ...emptySnapshot,
+          connection: 'online',
+          phase: 'docked',
+          device,
+          coordinationArmed: true,
+          coordinationUpdatedAt: Date.now(),
+          sharedRun,
+        },
+      },
+    }),
+  );
   await page.route('**/api/v1/commands', route => {
     const { id, command } = route.request().postDataJSON();
     sent.push(command);
@@ -1714,7 +2190,12 @@ test('a controller can request pause during review and another session sees the 
   await page.reload();
   await expect(page.getByText('השהיה התבקשה. ממתינים לאימות בשואב או לגבול שבין השלבים.')).toBeVisible();
   await page.getByRole('button', { name: 'המשך ניקיון', exact: true }).first().click();
-  await expect.poll(() => sent).toEqual([{ kind: 'coordinatedPause', run }, { kind: 'coordinatedResume', run }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { kind: 'coordinatedPause', run },
+      { kind: 'coordinatedResume', run },
+    ]);
   await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).first().click();
   await expect(page.getByText('בקשת העצירה נשמרה ביומן. ממתינים לאימות שהשואב הפסיק לנקות.')).toBeVisible();
   expect(sent[2]).toEqual({ kind: 'coordinatedStop', run });
@@ -1729,13 +2210,24 @@ test('a refusal from the HomeHub gateway says why the action is unavailable', as
   const device = { id: 'refused-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test-only', devices: [device], snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked' },
-  } }));
-  await page.route('**/api/v1/commands', route => route.request().method() === 'POST' ?
-    route.fulfill({ status: 403, json: { error: 'Forbidden', reason: 'viewOnly' } }) : route.fulfill({ json: [] }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test-only',
+        devices: [device],
+        snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked' },
+      },
+    }),
+  );
+  await page.route('**/api/v1/commands', route =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 403, json: { error: 'Forbidden', reason: 'viewOnly' } })
+      : route.fulfill({ json: [] }),
+  );
   await page.goto('/');
   await page.getByRole('button', { name: 'התחל ניקיון' }).click();
   await expect(page.locator('.dreame-notices .operation-toast')).toContainText('החשבון מוגדר לצפייה בלבד.');
@@ -1746,18 +2238,34 @@ test('a view-only account sees the robot with its controls disabled and sends no
   const writes: string[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
   });
-  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.url()); });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test-only', devices: [device], snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked' },
-  } }));
+  page.on('request', request => {
+    if (request.method() !== 'GET') writes.push(request.url());
+  });
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test-only',
+        devices: [device],
+        snapshot: { ...emptySnapshot, device, connection: 'online', phase: 'docked' },
+      },
+    }),
+  );
   // The gateway adds this mark to every mounted page.
-  await page.route(url => url.pathname === '/', async route => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace('</head>', '<meta name="homehub-gateway-role" content="view"></head>');
-    await route.fulfill({ response, body });
-  });
+  await page.route(
+    url => url.pathname === '/',
+    async route => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        '</head>',
+        '<meta name="homehub-gateway-role" content="view"></head>',
+      );
+      await route.fulfill({ response, body });
+    },
+  );
   await page.goto('/');
   await expect(page.getByText('החשבון מוגדר לצפייה בלבד.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
@@ -1767,13 +2275,19 @@ test('a view-only account sees the robot with its controls disabled and sends no
 test('only the visible robot map requests faster position updates', async ({ page }) => {
   const device = { id: 'de091805-b2cd-4776-95e2-43c00abef5fa', name: 'Robot', model: 'fixture', firmware: '1' };
   const floor = { ...demoMaps.main, id: '1', revision: 'a' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'cleaning', device,
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'cleaning',
+    device,
     runtimeGeneration: 'cd021805-b2cd-4776-95e2-43c00abef5fa',
-    activeMap: floor.id, maps: [{ id: floor.id, name: floor.name, revision: floor.revision }] };
+    activeMap: floor.id,
+    maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
+  };
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     let visible = true;
-    Object.defineProperty(document, 'visibilityState', { get: () => visible ? 'visible' : 'hidden' });
+    Object.defineProperty(document, 'visibilityState', { get: () => (visible ? 'visible' : 'hidden') });
     window.addEventListener('fixture-visibility', () => {
       visible = !visible;
       document.dispatchEvent(new Event('visibilitychange'));
@@ -1785,7 +2299,9 @@ test('only the visible robot map requests faster position updates', async ({ pag
       close() {}
     } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }),
+  );
   await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
   const root = page.locator('html');
   await page.goto('/');

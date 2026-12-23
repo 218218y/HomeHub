@@ -15,20 +15,29 @@ function localAppData() {
 }
 export const install = resolve(process.env.HOMEHUB_INSTALL || join(localAppData(), 'Programs', 'HomeHub'));
 export const data = resolve(process.env.HOMEHUB_DATA || join(localAppData(), 'HomeHub'));
-export const pipe = '\\\\.\\pipe\\HomeHub-' + createHash('sha256').update(install.toLowerCase()).digest('hex').slice(0, 32);
+export const pipe =
+  '\\\\.\\pipe\\HomeHub-' + createHash('sha256').update(install.toLowerCase()).digest('hex').slice(0, 32);
 export const stateDir = join(data, 'state');
 /** Parsed JSON from disk. Callers validate its shape. @type {(path: string) => Promise<any>} */
 export const read = async path => JSON.parse((await fs.readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
 /** @param {string} path @param {unknown} fallback @returns {Promise<any>} */
 export async function optional(path, fallback) {
-  try { return await read(path); }
-  catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return fallback; throw error; }
+  try {
+    return await read(path);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return fallback;
+    throw error;
+  }
 }
 /** @type {(path: string) => Promise<boolean>} */
-export const exists = async path => fs.access(path).then(() => true, error => {
-  if (error.code === 'ENOENT') return false;
-  throw error;
-});
+export const exists = async path =>
+  fs.access(path).then(
+    () => true,
+    error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    },
+  );
 /** @type {(path: string, value: unknown) => Promise<void>} */
 export const write = (path, value) => writeAtomicJson(path, value, 2, '\n');
 export async function registry() {
@@ -47,5 +56,5 @@ export async function ffprobePath() {
   const pinned = join(runtime, 'ffprobe.exe');
   if (await exists(pinned)) return pinned;
   const bundled = join(install, 'tools', 'ffmpeg', 'bin', 'ffprobe.exe');
-  return await exists(bundled) ? bundled : 'ffprobe.exe';
+  return (await exists(bundled)) ? bundled : 'ffprobe.exe';
 }

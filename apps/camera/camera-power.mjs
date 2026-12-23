@@ -2,8 +2,14 @@ import { cameraPowerKey } from './camera-power-state.mjs';
 import { DeviceError } from './device-protocol.mts';
 
 // These families stopped delivering media while off and recovered after ON.
-const qualifiedPowerModels = new Set(['isa.camera.hlc7', 'chuangmi.camera.046c04', 'chuangmi.camera.061a03',
-  'mxiang.camera.c301', 'mxiang.camera.moc006', 'mxiang.camera.c500os']);
+const qualifiedPowerModels = new Set([
+  'isa.camera.hlc7',
+  'chuangmi.camera.046c04',
+  'chuangmi.camera.061a03',
+  'mxiang.camera.c301',
+  'mxiang.camera.moc006',
+  'mxiang.camera.c500os',
+]);
 export const canSwitchPower = target => target?.power && !target.missing && qualifiedPowerModels.has(target.model);
 const liveQualityModels = new Set([...qualifiedPowerModels, 'isa.camera.hlc9a']);
 export const hasLiveQuality = target => liveQualityModels.has(target.model) && !target.missing;
@@ -49,8 +55,11 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
     if (reads.size >= 2) throw new DeviceError('cameraBusy', 429);
     const operation = getPower(target, signal).then(state => rememberPower(key, state));
     reads.set(target.group, operation);
-    try { return await operation; }
-    finally { reads.delete(target.group); }
+    try {
+      return await operation;
+    } finally {
+      reads.delete(target.group);
+    }
   }
 
   async function changePower(target, request, signal, prepareChange) {
@@ -62,7 +71,9 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
       await reads.get(target.group)?.catch(() => {});
       await prepareChange(target, request, signal);
       signal.throwIfAborted();
-      await journal.set(key, 'verify').catch(() => { throw new DeviceError('powerUnverified', 503); });
+      await journal.set(key, 'verify').catch(() => {
+        throw new DeviceError('powerUnverified', 503);
+      });
       observations.delete(key);
       try {
         // Once the journal has committed, complete observation even if the requesting tab closes.
@@ -75,7 +86,9 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
         if (observed?.on === request.on) return observed;
         throw error;
       }
-    } finally { writes.delete(target.group); }
+    } finally {
+      writes.delete(target.group);
+    }
   }
 
   function observeBlocked(targets) {
@@ -86,8 +99,10 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
       if (journal.get(key) && !writes.has(target.group) && !reads.has(target.group)) blocked.set(key, target);
     }
     const availableReads = Math.max(0, 2 - reads.size);
-    const due = [...blocked].filter(([key]) => (retryAt.get(key) ?? -Infinity) <= now())
-      .sort(([left], [right]) => (retryAt.get(left) ?? 0) - (retryAt.get(right) ?? 0)).slice(0, availableReads);
+    const due = [...blocked]
+      .filter(([key]) => (retryAt.get(key) ?? -Infinity) <= now())
+      .sort(([left], [right]) => (retryAt.get(left) ?? 0) - (retryAt.get(right) ?? 0))
+      .slice(0, availableReads);
     for (const [key, target] of due) {
       retryAt.set(key, now() + 30000);
       if (retryAt.size > 128) retryAt.delete(retryAt.keys().next().value);

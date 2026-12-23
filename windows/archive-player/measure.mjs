@@ -14,14 +14,25 @@ async function sha256(file) {
   return hash.digest('hex');
 }
 
-const { values } = parseArgs({ options: {
-  host: { type: 'string' }, media: { type: 'string' }, output: { type: 'string' },
-  'probe-ms': { type: 'string', default: '12000' }, cycles: { type: 'string', default: '1' },
-  'stream-bytes-per-second': { type: 'string' }, 'feed-delay-ms': { type: 'string', default: '0' },
-  transport: { type: 'string' }, demux: { type: 'string' },
-  'min-media-ms': { type: 'string', default: '0' }, 'min-pictures': { type: 'string', default: '0' },
-  software: { type: 'boolean' }, mute: { type: 'boolean' }, stress: { type: 'boolean' }, directsound: { type: 'boolean' },
-} });
+const { values } = parseArgs({
+  options: {
+    host: { type: 'string' },
+    media: { type: 'string' },
+    output: { type: 'string' },
+    'probe-ms': { type: 'string', default: '12000' },
+    cycles: { type: 'string', default: '1' },
+    'stream-bytes-per-second': { type: 'string' },
+    'feed-delay-ms': { type: 'string', default: '0' },
+    transport: { type: 'string' },
+    demux: { type: 'string' },
+    'min-media-ms': { type: 'string', default: '0' },
+    'min-pictures': { type: 'string', default: '0' },
+    software: { type: 'boolean' },
+    mute: { type: 'boolean' },
+    stress: { type: 'boolean' },
+    directsound: { type: 'boolean' },
+  },
+});
 
 function number(value, min, max) {
   const parsed = Number(value);
@@ -36,8 +47,15 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
   const isPipe = transport === 'pipe' || transport === 'buffered-pipe';
   const isHttp = transport === 'http' || transport === 'http-fixed';
   const feeder = new AbortController();
-  const delivery = { submittedBytes: 0, flushedBytes: 0, sourceEof: false, writableFinished: false,
-    feedError: null, backpressureWrites: 0, deliveryMs: null };
+  const delivery = {
+    submittedBytes: 0,
+    flushedBytes: 0,
+    sourceEof: false,
+    writableFinished: false,
+    feedError: null,
+    backpressureWrites: 0,
+    deliveryMs: null,
+  };
   let feeding;
   async function feed(sink, signal) {
     const started = performance.now();
@@ -50,12 +68,12 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
       const stream = createReadStream(media, { highWaterMark: 16_384, signal });
       const pacingStart = performance.now();
       for await (const chunk of stream) {
-        const delay = pacingStart + delivery.submittedBytes * 1000 / streamRate - performance.now();
+        const delay = pacingStart + (delivery.submittedBytes * 1000) / streamRate - performance.now();
         if (delay > 0) await wait(delay, null, { signal });
         if (sink.destroyed) throw Object.assign(new Error('Sink closed'), { code: 'sink-closed' });
         delivery.submittedBytes += chunk.length;
         await new Promise((resolve, reject) => {
-          const accepted = sink.write(chunk, error => error ? reject(error) : resolve());
+          const accepted = sink.write(chunk, error => (error ? reject(error) : resolve()));
           if (!accepted) delivery.backpressureWrites++;
         });
         delivery.flushedBytes += chunk.length;
@@ -65,27 +83,41 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
       await finishedSink;
       delivery.writableFinished = true;
     } catch (error) {
-      delivery.feedError = ['EPIPE', 'ECONNRESET', 'sink-closed', 'ABORT_ERR', 'ERR_STREAM_PREMATURE_CLOSE'].includes(error.code)
-        ? error.code : 'delivery-failed';
+      delivery.feedError = ['EPIPE', 'ECONNRESET', 'sink-closed', 'ABORT_ERR', 'ERR_STREAM_PREMATURE_CLOSE'].includes(
+        error.code,
+      )
+        ? error.code
+        : 'delivery-failed';
     } finally {
       if (!sink.writableEnded) sink.end();
       delivery.deliveryMs = Math.round(performance.now() - started);
     }
   }
-  const endpoint = isHttp ? await loopbackMedia({
-    type: extension === 'mkv' ? 'video/x-matroska' : extension === 'ts' ? 'video/mp2t' : 'video/mp4',
-    length: transport === 'http-fixed' ? mediaBytes : undefined,
-    signal: feeder.signal,
-    write(sink, signal) { return feeding = feed(sink, signal); },
-  }) : null;
+  const endpoint = isHttp
+    ? await loopbackMedia({
+        type: extension === 'mkv' ? 'video/x-matroska' : extension === 'ts' ? 'video/mp2t' : 'video/mp4',
+        length: transport === 'http-fixed' ? mediaBytes : undefined,
+        signal: feeder.signal,
+        write(sink, signal) {
+          return (feeding = feed(sink, signal));
+        },
+      })
+    : null;
   const input = isPipe ? '--stdin-' + extension : isHttp ? '--loopback' : media;
   const child = spawn(host, [input, ...args], {
-    windowsHide: true, stdio: [isPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    stdio: [isPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     env: endpoint ? { ...process.env, HOMEHUB_ARCHIVE_PROBE_URL: endpoint.url } : process.env,
   });
   if (isPipe) feeding = feed(child.stdin, feeder.signal);
-  let stdout = '', diagnosticTail = '', timedOut = false, overflow = false, cancelled = false;
-  let decoderD3D11vaObserved = false, decoderDxva2Observed = false, demuxFragmentDiscontinuityObserved = false;
+  let stdout = '',
+    diagnosticTail = '',
+    timedOut = false,
+    overflow = false,
+    cancelled = false;
+  let decoderD3D11vaObserved = false,
+    decoderDxva2Observed = false,
+    demuxFragmentDiscontinuityObserved = false;
   const timer = setTimeout(() => {
     timedOut = true;
     child.kill();
@@ -113,14 +145,29 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
   try {
     const exitCode = await new Promise((resolve, reject) => {
       child.once('error', reject);
-      child.once('exit', () => { feeder.abort(); endpoint?.close(); });
+      child.once('exit', () => {
+        feeder.abort();
+        endpoint?.close();
+      });
       child.once('close', resolve);
     });
     await feeding;
-    const reports = stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const reports = stdout
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line));
     return {
-      exitCode, timedOut, overflow, cancelled, reports, ...delivery, httpClaimed: endpoint?.claimed() ?? null,
-      decoderD3D11vaObserved, decoderDxva2Observed, demuxFragmentDiscontinuityObserved,
+      exitCode,
+      timedOut,
+      overflow,
+      cancelled,
+      reports,
+      ...delivery,
+      httpClaimed: endpoint?.claimed() ?? null,
+      decoderD3D11vaObserved,
+      decoderDxva2Observed,
+      demuxFragmentDiscontinuityObserved,
     };
   } finally {
     clearTimeout(timer);
@@ -139,7 +186,8 @@ try {
   const probeMs = number(values['probe-ms'], 100, 14_400_000);
   const cycles = number(values.cycles, 1, 200);
   const transport = values.transport ?? (values['stream-bytes-per-second'] ? 'pipe' : 'file');
-  if (!['file', 'callback-file', 'pipe', 'buffered-pipe', 'http', 'http-fixed'].includes(transport)) throw new Error('Invalid transport');
+  if (!['file', 'callback-file', 'pipe', 'buffered-pipe', 'http', 'http-fixed'].includes(transport))
+    throw new Error('Invalid transport');
   if (values.demux && !['avformat', 'mkv'].includes(values.demux)) throw new Error('Invalid demuxer');
   const streaming = !['file', 'callback-file'].includes(transport);
   const streamRate = number(values['stream-bytes-per-second'] ?? '100000000', 1024, 100_000_000);
@@ -149,9 +197,17 @@ try {
   if (cycles > 1 && cycles * probeMs > 900_000) throw new Error('Repeated probes must be bounded');
   const [host, media] = await Promise.all([realpath(values.host), realpath(values.media)]);
   const mediaBytes = (await stat(media)).size;
-  if (streaming && (!['.mp4', '.mkv', '.ts'].includes(path.extname(media).toLowerCase()) || cycles !== 1 || values.stress ||
-      mediaBytes <= 0 || mediaBytes > 320 * 1024 * 1024)) throw new Error('The stream probe needs one bounded media file');
-  if (transport === 'buffered-pipe' && mediaBytes > 64 * 1024 * 1024) throw new Error('The buffer is limited to 64 MiB');
+  if (
+    streaming &&
+    (!['.mp4', '.mkv', '.ts'].includes(path.extname(media).toLowerCase()) ||
+      cycles !== 1 ||
+      values.stress ||
+      mediaBytes <= 0 ||
+      mediaBytes > 320 * 1024 * 1024)
+  )
+    throw new Error('The stream probe needs one bounded media file');
+  if (transport === 'buffered-pipe' && mediaBytes > 64 * 1024 * 1024)
+    throw new Error('The buffer is limited to 64 MiB');
   if (!streaming && feedDelay) throw new Error('Feed delay requires stream mode');
   const [hostSha256, mediaSha256] = await Promise.all([sha256(host), sha256(media)]);
   const args = ['--probe-ms', String(probeMs), '--cycles', String(cycles)];
@@ -159,25 +215,63 @@ try {
   if (values.demux) args.push(values.demux === 'mkv' ? '--mkv-demux' : '--avformat');
   if (transport === 'callback-file') args.push('--callback-file');
   if (transport === 'buffered-pipe') args.push('--buffered-pipe');
-  const result = await measure(host, media, args, cycles * (probeMs + 3000) + 15_000, { transport, streamRate, feedDelay, mediaBytes });
-  const inputUnchanged = mediaSha256 === await sha256(media);
+  const result = await measure(host, media, args, cycles * (probeMs + 3000) + 15_000, {
+    transport,
+    streamRate,
+    feedDelay,
+    mediaBytes,
+  });
+  const inputUnchanged = mediaSha256 === (await sha256(media));
   const expectPlayback = !values.stress && feedDelay < probeMs;
   const termination = result.reports.at(-1)?.endedBy;
-  const deliveryOk = !streaming || (result.sourceEof && result.writableFinished && result.flushedBytes === mediaBytes && !result.feedError);
+  const deliveryOk =
+    !streaming ||
+    (result.sourceEof && result.writableFinished && result.flushedBytes === mediaBytes && !result.feedError);
   const bytesConsumed = isPipeEvidence(transport, result, mediaBytes);
   await mkdir(path.dirname(path.resolve(values.output)), { recursive: true });
-  await writeFile(values.output, JSON.stringify({
-    hostSha256, mediaSha256, mediaBytes, inputUnchanged, transport, demux: values.demux ?? null, deliveryOk, bytesConsumed,
-    engine: 'LibVLC 3.0.24', hwnd: true, software: !!values.software, audioDisabled: !!values.mute,
-    audioOutput: values.directsound ? 'directsound' : 'mmdevice',
-    probeMs, requestedCycles: cycles, stress: !!values.stress, streamRate: streaming ? streamRate : null, feedDelay,
-    minMediaMs, minPictures, ...result,
-  }, null, 2) + '\n', { flag: 'wx' });
-  if (result.exitCode !== 0 || result.reports.length !== cycles || !inputUnchanged ||
-      (values.software && (result.decoderD3D11vaObserved || result.decoderDxva2Observed)) ||
-      (expectPlayback && (result.reports.some(report => report.picturesDisplayed < Math.max(1, minPictures) ||
-        report.engineClockAtLastPicturePollMs < minMediaMs) ||
-        (streaming && termination === 'player-ended' && (!deliveryOk || bytesConsumed === false))))) {
+  await writeFile(
+    values.output,
+    JSON.stringify(
+      {
+        hostSha256,
+        mediaSha256,
+        mediaBytes,
+        inputUnchanged,
+        transport,
+        demux: values.demux ?? null,
+        deliveryOk,
+        bytesConsumed,
+        engine: 'LibVLC 3.0.24',
+        hwnd: true,
+        software: !!values.software,
+        audioDisabled: !!values.mute,
+        audioOutput: values.directsound ? 'directsound' : 'mmdevice',
+        probeMs,
+        requestedCycles: cycles,
+        stress: !!values.stress,
+        streamRate: streaming ? streamRate : null,
+        feedDelay,
+        minMediaMs,
+        minPictures,
+        ...result,
+      },
+      null,
+      2,
+    ) + '\n',
+    { flag: 'wx' },
+  );
+  if (
+    result.exitCode !== 0 ||
+    result.reports.length !== cycles ||
+    !inputUnchanged ||
+    (values.software && (result.decoderD3D11vaObserved || result.decoderDxva2Observed)) ||
+    (expectPlayback &&
+      (result.reports.some(
+        report =>
+          report.picturesDisplayed < Math.max(1, minPictures) || report.engineClockAtLastPicturePollMs < minMediaMs,
+      ) ||
+        (streaming && termination === 'player-ended' && (!deliveryOk || bytesConsumed === false))))
+  ) {
     process.exitCode = 1;
   }
 } catch {

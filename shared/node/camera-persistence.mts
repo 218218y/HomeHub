@@ -22,7 +22,7 @@ export async function readJsonRecord(file: string | URL): Promise<JsonRecord> {
 export function privateAddress(value: unknown): value is string {
   if (typeof value !== 'string' || !isIPv4(value)) return false;
   const [a, b] = value.split('.').map(Number);
-  return a === 10 || a === 172 && b !== undefined && b >= 16 && b <= 31 || a === 192 && b === 168;
+  return a === 10 || (a === 172 && b !== undefined && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 const cameraKey = /^[a-f0-9]{64}$/;
@@ -35,7 +35,9 @@ export interface CameraSource {
 }
 
 export function addressKey(source: Pick<CameraSource, 'did' | 'model' | 'host'>): string {
-  return createHash('sha256').update(JSON.stringify([source.did, source.model, source.host])).digest('hex');
+  return createHash('sha256')
+    .update(JSON.stringify([source.did, source.model, source.host]))
+    .digest('hex');
 }
 
 export function addressOverrides(records: JsonRecord): Map<string, string> {
@@ -54,11 +56,19 @@ interface RecoveryEntry {
 }
 
 function validRecovery(entry: unknown): entry is RecoveryEntry {
-  return isRecord(entry) && privateAddress(entry.desired) &&
-    typeof entry.previous === 'string' && /^[\w.:[\]%-]{1,253}$/u.test(entry.previous) &&
-    Array.isArray(entry.channels) && entry.channels.length > 0 && entry.channels.length <= 128 &&
+  return (
+    isRecord(entry) &&
+    privateAddress(entry.desired) &&
+    typeof entry.previous === 'string' &&
+    /^[\w.:[\]%-]{1,253}$/u.test(entry.previous) &&
+    Array.isArray(entry.channels) &&
+    entry.channels.length > 0 &&
+    entry.channels.length <= 128 &&
     new Set(entry.channels).size === entry.channels.length &&
-    entry.channels.every(name => typeof name === 'string' && name.length > 0 && name.length <= 256 && !/[\x00-\x1f]/u.test(name));
+    entry.channels.every(
+      name => typeof name === 'string' && name.length > 0 && name.length <= 256 && !/[\x00-\x1f]/u.test(name),
+    )
+  );
 }
 
 export function addressJournal(records: JsonRecord): Record<string, RecoveryEntry> {
@@ -68,7 +78,10 @@ export function addressJournal(records: JsonRecord): Record<string, RecoveryEntr
   return records as Record<string, RecoveryEntry>;
 }
 
-export async function validateCameraSnapshot(directory: string, configured: ReadonlyMap<string, CameraSource>): Promise<void> {
+export async function validateCameraSnapshot(
+  directory: string,
+  configured: ReadonlyMap<string, CameraSource>,
+): Promise<void> {
   const [overrides, pending] = await Promise.all([
     readJsonRecord(join(directory, 'camera-addresses.json')).then(addressOverrides),
     readJsonRecord(join(directory, 'camera-address-recovery.json')).then(addressJournal),
@@ -81,13 +94,19 @@ export async function validateCameraSnapshot(directory: string, configured: Read
     }
     const source = configured.get(entry.channels[0]!);
     // Keep orphaned records intact. They may become recoverable when the original channels return.
-    if (!source || !entry.channels.every(name => {
-      const item = configured.get(name);
-      return item && addressKey(item) === key;
-    })) continue;
+    if (
+      !source ||
+      !entry.channels.every(name => {
+        const item = configured.get(name);
+        return item && addressKey(item) === key;
+      })
+    )
+      continue;
     const effective = selected ?? source.host;
-    if ((effective !== entry.previous && effective !== entry.desired) ||
-      entry.channels.some(name => !configured.get(name)?.singleSource)) {
+    if (
+      (effective !== entry.previous && effective !== entry.desired) ||
+      entry.channels.some(name => !configured.get(name)?.singleSource)
+    ) {
       throw new SyntaxError('Camera channel configuration cannot reconcile its recovery journal');
     }
   }

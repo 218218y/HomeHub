@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test';
 
 // Everything the control dashboard does not need on opening. A static import of
 // any of these would silently put it back into the first download.
-const deferred = /\/(CleaningHistory|Schedules|ObstaclePhotos|RobotSettings|VoiceSettings|CameraDiagnostics|HardwareValidation|NativeShortcutEditor)\.tsx|\/i18n\/en\.ts/;
+const deferred =
+  /\/(CleaningHistory|Schedules|ObstaclePhotos|RobotSettings|VoiceSettings|CameraDiagnostics|HardwareValidation|NativeShortcutEditor)\.tsx|\/i18n\/en\.ts/;
 
 test('the dashboard opens without the other screens or the unused language', async ({ page }) => {
   const requested: string[] = [];

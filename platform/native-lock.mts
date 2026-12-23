@@ -3,13 +3,22 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { runtime } from './paths.mjs';
 
-interface LockFailure { message: string; code: string }
+interface LockFailure {
+  message: string;
+  code: string;
+}
 
 // The native helper owns the Windows mutex and releases it when its input closes,
 // including when this process ends unexpectedly.
-export async function withNativeLock<T>(option: '--backup-lock' | '--platform-lock',
-  failures: { busy: LockFailure; unavailable: LockFailure }, run: () => Promise<T>): Promise<T> {
-  const lock = spawn(join(runtime, 'HomeHub-Job.exe'), [option], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+export async function withNativeLock<T>(
+  option: '--backup-lock' | '--platform-lock',
+  failures: { busy: LockFailure; unavailable: LockFailure },
+  run: () => Promise<T>,
+): Promise<T> {
+  const lock = spawn(join(runtime, 'HomeHub-Job.exe'), [option], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
   lock.stdin.on('error', () => {});
   const closed = once(lock, 'close');
   try {

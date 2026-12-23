@@ -1,7 +1,8 @@
 // @ts-check
 import { rememberedDays } from './gateway-access.mjs';
 
-const page = '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
+const page =
+  '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>מרכז הבית</title>' +
   '<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#111417"><link rel="icon" href="/homehub-192.png" type="image/png" sizes="192x192"><link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any"><link rel="manifest" href="/homehub.webmanifest">' +
   '<link rel="stylesheet" href="/assets/presentation.css"><script src="/portal-presentation.js" blocking="render"></script>' +
@@ -9,7 +10,9 @@ const page = '<!doctype html><html lang="he" dir="rtl" data-presentation="portal
   '<body class="home-page"><main class="home-main"><header class="home-heading"><h1>מרכז הבית</h1><div class="home-tools"><button id="theme" type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא">◐</button><button id="logout" class="button" hidden>יציאה</button></div></header>' +
   '<p id="gateway-route" hidden></p><p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
-  '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במחשב זה ל־' + rememberedDays + ' ימים</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
+  '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במחשב זה ל־' +
+  rememberedDays +
+  ' ימים</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
 
 /** @type {Record<string, string>} */
 const scopes = { lan: 'lan', 'this-pc': 'this-pc', tailnet: 'tailnet' };
@@ -27,12 +30,17 @@ export function portalPage(cloudOrigin, releaseId, scope) {
     }
     body = body.replace('</head>', '<meta name="homehub-dashboard" content="' + base + '"></head>');
   }
-  if (cloudOrigin) body = body.replace('</head>', '<meta name="homehub-cloud-origin" content="' + cloudOrigin + '"></head>');
-  body = body.replace('</head>', '<meta name="homehub-gateway-scope" content="' + (scopes[scope ?? 'lan'] ?? 'lan') + '"></head>');
+  if (cloudOrigin)
+    body = body.replace('</head>', '<meta name="homehub-cloud-origin" content="' + cloudOrigin + '"></head>');
+  body = body.replace(
+    '</head>',
+    '<meta name="homehub-gateway-scope" content="' + (scopes[scope ?? 'lan'] ?? 'lan') + '"></head>',
+  );
   return body;
 }
 
-export const style = '#login{width:min(100%,24rem);display:grid;gap:.65rem;padding:1.2rem;background:var(--surface);border:1px solid var(--edge);border-radius:16px;margin-inline:auto}' +
+export const style =
+  '#login{width:min(100%,24rem);display:grid;gap:.65rem;padding:1.2rem;background:var(--surface);border:1px solid var(--edge);border-radius:16px;margin-inline:auto}' +
   '#login input{font:inherit;color:var(--text);background:var(--raised);padding:.7rem;border:1px solid var(--edge);border-radius:.6rem;min-width:0}' +
   '#login .remember-device{display:flex;align-items:center;gap:.5rem;font-size:.9rem}#login .remember-device input{width:1rem;height:1rem;padding:0}' +
   '#gateway-route{margin:0;text-align:center;font-size:.85rem;color:var(--muted)}#notice{margin:0;min-block-size:0;text-align:center}#notice:empty{display:none}.app-card[aria-disabled=true]{opacity:.65;cursor:default}' +

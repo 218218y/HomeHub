@@ -12,7 +12,15 @@ test('qualified talk is bound to the native view, accepts bounded packets and ch
   const lease = crypto.randomUUID();
   const action = (fields = {}) => ({ action: 'frames', view, lease, generation: 1, packets: ['+AE='], ...fields });
   const calls = [];
-  const session = { id, owner: view, talk: true, command(name, input) { calls.push([name, input]); return { accepted: true }; } };
+  const session = {
+    id,
+    owner: view,
+    talk: true,
+    command(name, input) {
+      calls.push([name, input]);
+      return { accepted: true };
+    },
+  };
   const signal = new AbortController().signal;
   assert.equal(supportsTalk({ ...target, talk: undefined }), false);
   assert.equal(supportsTalk({ ...target, direct: false }), false);
@@ -24,25 +32,43 @@ test('qualified talk is bound to the native view, accepts bounded packets and ch
   await assert.rejects(talkCommand(session, id, action(), signal), { status: 410 });
   await talkCommand(session, id, action({ action: 'start', packets: undefined }), signal);
   assert.deepEqual(await talkCommand(session, id, action(), signal), { accepted: true });
-  assert.deepEqual(calls, [['talkStart', { talkLease: lease }], ['talkFrames', { talkLease: lease, talkFrames: ['+AE='] }]]);
+  assert.deepEqual(calls, [
+    ['talkStart', { talkLease: lease }],
+    ['talkFrames', { talkLease: lease, talkFrames: ['+AE='] }],
+  ]);
   session.closing = true;
   await assert.rejects(talkCommand(session, id, action(), signal), { status: 410 });
 });
 
 test('closing the picture confirms the speaker only after its worker has left the camera', async () => {
-  const id = 'e'.repeat(24), view = crypto.randomUUID(), lease = crypto.randomUUID();
+  const id = 'e'.repeat(24),
+    view = crypto.randomUUID(),
+    lease = crypto.randomUUID();
   const signal = new AbortController().signal;
   const stop = { action: 'stop', view, lease, generation: 1 };
   const ended = { accepted: true, ended: true };
   for (const order of ['picture first', 'stop first']) {
     const closed = Promise.withResolvers();
     let leave;
-    const session = { id, owner: view, talk: true, closing: false, closed: closed.promise,
-      command: name => name === 'talkStop' ? new Promise((_, reject) => { leave = reject; }) : { accepted: true } };
+    const session = {
+      id,
+      owner: view,
+      talk: true,
+      closing: false,
+      closed: closed.promise,
+      command: name =>
+        name === 'talkStop'
+          ? new Promise((_, reject) => {
+              leave = reject;
+            })
+          : { accepted: true },
+    };
     await talkCommand(session, id, { ...stop, action: 'start' }, signal);
     if (order === 'picture first') session.closing = true;
     let reply;
-    const stopping = talkCommand(session, id, stop, signal).then(value => { reply = value; });
+    const stopping = talkCommand(session, id, stop, signal).then(value => {
+      reply = value;
+    });
     session.closing = true;
     leave?.(new Error('worker left'));
     await new Promise(resolve => setImmediate(resolve));
@@ -59,10 +85,18 @@ test('closing the picture confirms the speaker only after its worker has left th
 });
 
 test('a real viewing session that is closed during a call waits for its worker and confirms', async () => {
-  const id = 'd'.repeat(24), view = crypto.randomUUID(), lease = crypto.randomUUID();
-  const viewing = new AbortController(), exited = Promise.withResolvers();
-  const worker = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(),
-    exitCode: null, signalCode: null, kill: assert.fail });
+  const id = 'd'.repeat(24),
+    view = crypto.randomUUID(),
+    lease = crypto.randomUUID();
+  const viewing = new AbortController(),
+    exited = Promise.withResolvers();
+  const worker = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    exitCode: null,
+    signalCode: null,
+    kill: assert.fail,
+  });
   const send = (kind, command, text) => {
     const header = Buffer.alloc(9);
     header.write(kind);
@@ -80,15 +114,20 @@ test('a real viewing session that is closed during a call waits for its worker a
     }
   });
   let left = false;
-  worker.stdin.on('end', () => setTimeout(() => {
-    left = true;
-    worker.exitCode = 0;
-    worker.stdout.end();
-    worker.emit('close');
-    exited.resolve(null);
-  }, 40));
-  const session = Object.assign(bindDeviceSession({ worker, done: exited.promise }, { signal: viewing.signal }),
-    { id, owner: view, talk: true });
+  worker.stdin.on('end', () =>
+    setTimeout(() => {
+      left = true;
+      worker.exitCode = 0;
+      worker.stdout.end();
+      worker.emit('close');
+      exited.resolve(null);
+    }, 40),
+  );
+  const session = Object.assign(bindDeviceSession({ worker, done: exited.promise }, { signal: viewing.signal }), {
+    id,
+    owner: view,
+    talk: true,
+  });
   send('F', 0, '');
   await session.ready;
   const signal = new AbortController().signal;
@@ -110,9 +149,17 @@ test('a stop that arrives before start fences that turn without closing a later 
   const next = crypto.randomUUID();
   const signal = new AbortController().signal;
   const commands = [];
-  const session = { id, owner, talk: true, command(name) { commands.push(name); return { accepted: true }; } };
-  const send = (action, generation = 1, key = lease) => talkCommand(session, id,
-    { action, generation, lease: key, view: owner }, signal);
+  const session = {
+    id,
+    owner,
+    talk: true,
+    command(name) {
+      commands.push(name);
+      return { accepted: true };
+    },
+  };
+  const send = (action, generation = 1, key = lease) =>
+    talkCommand(session, id, { action, generation, lease: key, view: owner }, signal);
   await send('stop');
   await assert.rejects(send('start'), { status: 410 });
   await send('start', 2, next);
@@ -123,12 +170,20 @@ test('a stop that arrives before start fences that turn without closing a later 
 });
 
 test('PCMA requires a matching client and validates the 40 ms packet size before forwarding', async () => {
-  const id = 'a'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const id = 'a'.repeat(24),
+    owner = crypto.randomUUID(),
+    lease = crypto.randomUUID();
   const calls = [];
-  const session = { id, owner, talk: true, talkPCMA: true, command(name, body) {
-    calls.push([name, body]);
-    return { accepted: true };
-  } };
+  const session = {
+    id,
+    owner,
+    talk: true,
+    talkPCMA: true,
+    command(name, body) {
+      calls.push([name, body]);
+      return { accepted: true };
+    },
+  };
   const send = (action, extra) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra });
   const packet = Buffer.alloc(320, 0xd5).toString('base64');
   await assert.rejects(send('start'), { status: 400 });
@@ -153,22 +208,26 @@ test('an unconfirmed stop blocks a new speaker turn until the same stop succeeds
   const next = crypto.randomUUID();
   const signal = new AbortController().signal;
   let stopFailed = false;
-  const session = { id, owner, talk: true, async command(name) {
-    if (name === 'talkStop' && !stopFailed) {
-      stopFailed = true;
-      throw new Error('stop write failed');
-    }
-    return { accepted: true };
-  } };
-  const send = (action, generation = 1, key = lease) => talkCommand(session, id,
-    { action, generation, lease: key, view: owner }, signal);
+  const session = {
+    id,
+    owner,
+    talk: true,
+    async command(name) {
+      if (name === 'talkStop' && !stopFailed) {
+        stopFailed = true;
+        throw new Error('stop write failed');
+      }
+      return { accepted: true };
+    },
+  };
+  const send = (action, generation = 1, key = lease) =>
+    talkCommand(session, id, { action, generation, lease: key, view: owner }, signal);
   await send('start');
   await assert.rejects(send('stop'), /stop write failed/);
   await assert.rejects(send('start', 2, next), { status: 409 });
   await send('stop');
   await send('start', 2, next);
 });
-
 
 test('a second camera in the same tab cannot race an opening or unconfirmed speaker', () => {
   const session = { tab: 'tab-a' };
@@ -182,15 +241,23 @@ test('a second camera in the same tab cannot race an opening or unconfirmed spea
 });
 
 test('packetization trial requires explicit lab opt-in; cached stop excludes captured speech', async () => {
-  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const id = 'e'.repeat(24),
+    owner = crypto.randomUUID(),
+    lease = crypto.randomUUID();
   const calls = [];
   const capture = { version: 1, rx: [{ data: 'private' }] };
-  const session = { id, owner, talk: true, async command(name, fields) {
-    calls.push([name, fields]);
-    return name === 'talkStop' ? { accepted: true, probe: capture } : { accepted: true };
-  }};
+  const session = {
+    id,
+    owner,
+    talk: true,
+    async command(name, fields) {
+      calls.push([name, fields]);
+      return name === 'talkStop' ? { accepted: true, probe: capture } : { accepted: true };
+    },
+  };
   const signal = new AbortController().signal;
-  const send = (action, extra = {}) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
+  const send = (action, extra = {}) =>
+    talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
   await assert.rejects(send('start', { frameMs: 40 }), { status: 400 });
   await assert.rejects(send('start', { probe: true, frameMs: 60 }), { status: 400 });
   await send('start', { probe: true, frameMs: 40 });
@@ -201,16 +268,27 @@ test('packetization trial requires explicit lab opt-in; cached stop excludes cap
 });
 
 test('overlapping stop requests cannot receive the same private diagnostic capture', async () => {
-  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const id = 'e'.repeat(24),
+    owner = crypto.randomUUID(),
+    lease = crypto.randomUUID();
   const signal = new AbortController().signal;
   const capture = { version: 1, rx: [{ data: 'private' }] };
   const pending = Promise.withResolvers();
   let stops = 0;
-  const session = { id, owner, talk: true, command(name) {
-    if (name === 'talkStop') { stops++; return pending.promise; }
-    return { accepted: true };
-  }};
-  const send = (action, extra = {}) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
+  const session = {
+    id,
+    owner,
+    talk: true,
+    command(name) {
+      if (name === 'talkStop') {
+        stops++;
+        return pending.promise;
+      }
+      return { accepted: true };
+    },
+  };
+  const send = (action, extra = {}) =>
+    talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
   await send('start', { probe: true });
   const first = send('stop');
   const concurrent = send('stop');
@@ -222,10 +300,19 @@ test('overlapping stop requests cannot receive the same private diagnostic captu
 });
 
 test('a missing worker receipt never opens or releases the server-side talk turn', async () => {
-  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const id = 'e'.repeat(24),
+    owner = crypto.randomUUID(),
+    lease = crypto.randomUUID();
   const signal = new AbortController().signal;
   let valid = false;
-  const session = { id, owner, talk: true, command() { return valid ? { accepted: true } : {}; } };
+  const session = {
+    id,
+    owner,
+    talk: true,
+    command() {
+      return valid ? { accepted: true } : {};
+    },
+  };
   const send = action => talkCommand(session, id, { action, view: owner, lease, generation: 1 }, signal);
   await assert.rejects(send('start'), { status: 502 });
   assert.equal(session.talkTurn.state, 'unconfirmed');
@@ -237,10 +324,20 @@ test('a missing worker receipt never opens or releases the server-side talk turn
 });
 
 test('a normal conversation never publishes an unsolicited probe, even if returned by the worker', async () => {
-  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const id = 'e'.repeat(24),
+    owner = crypto.randomUUID(),
+    lease = crypto.randomUUID();
   const signal = new AbortController().signal;
-  const session = { id, owner, talk: true, command() { return { accepted: true, probe: { rx: [{ data: 'private' }] } }; } };
-  const send = (action, extra = {}) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
+  const session = {
+    id,
+    owner,
+    talk: true,
+    command() {
+      return { accepted: true, probe: { rx: [{ data: 'private' }] } };
+    },
+  };
+  const send = (action, extra = {}) =>
+    talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
   assert.deepEqual(await send('start'), { accepted: true });
   assert.deepEqual(await send('frames', { packets: ['+AE='] }), { accepted: true });
   assert.deepEqual(await send('stop'), { accepted: true });

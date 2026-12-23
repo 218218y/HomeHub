@@ -13,15 +13,20 @@ export const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rt
 const manifestPath = new URL('./local/camera-device.json', import.meta.url);
 const buildLockPath = new URL('./local/camera-device.build.lock', import.meta.url);
 const buildPin = await readFile(new URL('./build/bridge-source.json', import.meta.url), 'utf8')
-  .then(JSON.parse).catch(() => null);
+  .then(JSON.parse)
+  .catch(() => null);
 let manifestStamp;
 let manifestCheck;
 
 const unavailableBuild = { build: null, verified: false, stamp: null };
 async function buildStamp() {
-  const [binary, manifest] = await Promise.all([executable, manifestPath].map(path => stat(path, { bigint: true }).catch(() => null)));
+  const [binary, manifest] = await Promise.all(
+    [executable, manifestPath].map(path => stat(path, { bigint: true }).catch(() => null)),
+  );
   if (!binary?.isFile() || !manifest?.isFile() || manifest.size > 8192n) return null;
-  return [binary, manifest].map(file => [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':')).join(':');
+  return [binary, manifest]
+    .map(file => [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':'))
+    .join(':');
 }
 
 export async function verifyBuild() {
@@ -31,17 +36,34 @@ export async function verifyBuild() {
     manifestStamp = stamp;
     manifestCheck = (async () => {
       const data = JSON.parse((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''));
-      if (!/^[a-f0-9]{64}$/.test(data.sha256) || !/^[a-f0-9]{40}$/.test(data.bridgeRevision) ||
-          !/^go1\.\d+(?:\.\d+)? windows\/(?:amd64|arm64|386)$/.test(data.go)) return unavailableBuild;
-      const build = { sha256: data.sha256, go: data.go, bridgeRevision: data.bridgeRevision,
-        go2rtcLibrary: data.go2rtcLibrary, bridgeBackportRevision: data.bridgeBackportRevision,
-        baseVersion: buildPin?.baseVersion, backportVersion: buildPin?.backportVersion };
+      if (
+        !/^[a-f0-9]{64}$/.test(data.sha256) ||
+        !/^[a-f0-9]{40}$/.test(data.bridgeRevision) ||
+        !/^go1\.\d+(?:\.\d+)? windows\/(?:amd64|arm64|386)$/.test(data.go)
+      )
+        return unavailableBuild;
+      const build = {
+        sha256: data.sha256,
+        go: data.go,
+        bridgeRevision: data.bridgeRevision,
+        go2rtcLibrary: data.go2rtcLibrary,
+        bridgeBackportRevision: data.bridgeBackportRevision,
+        baseVersion: buildPin?.baseVersion,
+        backportVersion: buildPin?.backportVersion,
+      };
       const hash = createHash('sha256');
       for await (const part of createReadStream(executable)) hash.update(part);
-      if (await buildStamp() !== stamp) return unavailableBuild;
-      return { build, stamp, verified: hash.digest('hex') === data.sha256 && data.bridgeRevision === buildPin?.revision &&
-        data.bridgeSourceSha256 === buildPin?.internalSha256 && data.go2rtcLibrary === buildPin?.go2rtc &&
-        data.bridgeBackportRevision === buildPin?.backportRevision };
+      if ((await buildStamp()) !== stamp) return unavailableBuild;
+      return {
+        build,
+        stamp,
+        verified:
+          hash.digest('hex') === data.sha256 &&
+          data.bridgeRevision === buildPin?.revision &&
+          data.bridgeSourceSha256 === buildPin?.internalSha256 &&
+          data.go2rtcLibrary === buildPin?.go2rtc &&
+          data.bridgeBackportRevision === buildPin?.backportRevision,
+      };
     })().catch(() => unavailableBuild);
   }
   return manifestCheck;
@@ -49,10 +71,24 @@ export async function verifyBuild() {
 
 const workers = new Set();
 
-const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000, sharedLive: 15000,
-  cameraPower: 20000, cameraSettings: 25000, cameraEvents: 14000, cameraEventImage: 14000,
-  xiaomiStatus: 4000, xiaomiDiscovery: 30000, xiaomiImport: 30000, xiaomiRefresh: 30000, xiaomiEnrollment: 120000,
-  xiaomiLogout: 5000 };
+const operationTimeouts = {
+  inventory: 4000,
+  locate: 15000,
+  step: 10000,
+  catalog: 53000,
+  session: 15000,
+  sharedLive: 15000,
+  cameraPower: 20000,
+  cameraSettings: 25000,
+  cameraEvents: 14000,
+  cameraEventImage: 14000,
+  xiaomiStatus: 4000,
+  xiaomiDiscovery: 30000,
+  xiaomiImport: 30000,
+  xiaomiRefresh: 30000,
+  xiaomiEnrollment: 120000,
+  xiaomiLogout: 5000,
+};
 
 export async function startTool(target, operation, extra, abort) {
   const timeoutMs = operationTimeouts[operation];
@@ -68,14 +104,21 @@ export async function startTool(target, operation, extra, abort) {
       return null;
     });
     const build = await verifyBuild();
-    if (!build.verified || await buildStamp() !== build.stamp) throw new DeviceError('unverifiedBuild', 503);
+    if (!build.verified || (await buildStamp()) !== build.stamp) throw new DeviceError('unverifiedBuild', 503);
     abort.throwIfAborted();
-    signal = operation === 'session' || operation === 'sharedLive' ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
+    signal =
+      operation === 'session' || operation === 'sharedLive'
+        ? abort
+        : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
     const { CAMERA_ARCHIVE_LONG_NATIVE_TOKEN: _nativeToken, ...workerEnvironment } = process.env;
     worker = spawn(executable, [], {
-      env: { ...workerEnvironment, CAMERA_GO2RTC_CONFIG: config,
-        CAMERA_DATA_DIR: process.env.CAMERA_DATA_DIR || fileURLToPath(new URL('./local/', import.meta.url)) },
-      windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      env: {
+        ...workerEnvironment,
+        CAMERA_GO2RTC_CONFIG: config,
+        CAMERA_DATA_DIR: process.env.CAMERA_DATA_DIR || fileURLToPath(new URL('./local/', import.meta.url)),
+      },
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
   } finally {
     // The native process has loaded its image before spawn returns. Keep a
@@ -95,7 +138,9 @@ export async function startTool(target, operation, extra, abort) {
   const done = new Promise(resolve => {
     let problem = '';
     let error;
-    worker.on('error', err => { error = err; });
+    worker.on('error', err => {
+      error = err;
+    });
     worker.stdin.on('error', () => {});
     const readConflicts = conflictLines();
     worker.stderr.on('data', bytes => {
@@ -116,13 +161,19 @@ export async function startTool(target, operation, extra, abort) {
           // Only known error codes leave the worker.
         }
       }
-      if (signal.aborted) return resolve(signal.reason?.name === 'TimeoutError'
-        ? failure ?? new DeviceError('timedOut', 504) : new DeviceError('cameraCancelled', 499));
-      resolve(code === 0 ? null : failure ?? new DeviceError('cameraUnavailable'));
+      if (signal.aborted)
+        return resolve(
+          signal.reason?.name === 'TimeoutError'
+            ? (failure ?? new DeviceError('timedOut', 504))
+            : new DeviceError('cameraCancelled', 499),
+        );
+      resolve(code === 0 ? null : (failure ?? new DeviceError('cameraUnavailable')));
     });
   });
   const { did, model, host, lens, connect, xiaomiRecord } = target;
-  const command = JSON.stringify({ ...extra, operation, did, model, host, lens, connect, xiaomiRecord, managed: true, timeoutMs }) + '\n';
+  const command =
+    JSON.stringify({ ...extra, operation, did, model, host, lens, connect, xiaomiRecord, managed: true, timeoutMs }) +
+    '\n';
   worker.stdin.write(command);
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop();
@@ -152,9 +203,13 @@ export async function runTool(target, operation, extra, abort) {
 export const activeWorkers = () => workers.size;
 
 export function stopWorkers(account) {
-  return Promise.all([...workers].filter(worker => !account || worker.xiaomiAccount === account).map(worker => {
-    const closed = once(worker, 'close');
-    worker.stopCameraTool();
-    return closed;
-  }));
+  return Promise.all(
+    [...workers]
+      .filter(worker => !account || worker.xiaomiAccount === account)
+      .map(worker => {
+        const closed = once(worker, 'close');
+        worker.stopCameraTool();
+        return closed;
+      }),
+  );
 }

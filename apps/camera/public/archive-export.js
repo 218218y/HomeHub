@@ -21,7 +21,8 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   const progress = element('.recording-progress input');
   const time = element('.archive-export-stamp');
   let selected, request, pending, pinned, gesture, discardChange;
-  let revision = 0, gestureFrame;
+  let revision = 0,
+    gestureFrame;
 
   function label(value) {
     span.textContent = value;
@@ -32,7 +33,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     if (!selected) return;
     const offset = Math.min(Math.max(value, 0), selected.clip.duration);
     progress.value = String(offset);
-    progress.style.setProperty('--played', 100 * offset / selected.clip.duration + '%');
+    progress.style.setProperty('--played', (100 * offset) / selected.clip.duration + '%');
     progress.setAttribute('aria-valuetext', elapsed(offset) + ' מתוך ' + elapsed(selected.clip.duration));
     element('.recording-elapsed').textContent = elapsed(offset);
   }
@@ -56,7 +57,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     if (lifetime.signal.aborted) return;
     const controller = new AbortController();
     const cachedOnly = !allowRead && reading();
-    const transfer = request = { controller, cachedOnly, revision };
+    const transfer = (request = { controller, cachedOnly, revision });
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout((snapshot.clip.duration + 390) * 1000)]);
     const url = new URL(snapshot.path, location.href);
     url.searchParams.set('download', '1');
@@ -72,17 +73,21 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
         signal.throwIfAborted();
         if (owner) url.searchParams.set('view', owner);
       }
-      const response = await checked(fetch(url, { method: 'POST', headers: { 'X-Camera-Action': 'download' }, signal }));
+      const response = await checked(
+        fetch(url, { method: 'POST', headers: { 'X-Camera-Action': 'download' }, signal }),
+      );
       await readExportReceipt(response.body, signal, update => {
         if (request !== transfer || signal.aborted) return;
         if (update.phase === 'waiting') status.textContent = 'ממתין לגישה לכרטיס הזיכרון…';
-        if (update.phase === 'reading') status.textContent = 'קורא מהכרטיס · ' + mb.format(update.bytes / 1048576) + ' MiB';
+        if (update.phase === 'reading')
+          status.textContent = 'קורא מהכרטיס · ' + mb.format(update.bytes / 1048576) + ' MiB';
         if (update.phase === 'verifying') status.textContent = 'מאמת את הקובץ…';
       });
     }
     try {
-      try { await run(false); }
-      catch (error) {
+      try {
+        await run(false);
+      } catch (error) {
         if (error.code !== 'sessionExpired' || cachedOnly || signal.aborted) throw error;
         await run(true);
       }
@@ -102,8 +107,12 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
           confirm.hidden = false;
           status.textContent = '';
         } else status.textContent = 'הקטע הקודם אינו זמין במטמון.';
-      } else status.textContent = controller.signal.aborted ? 'הכנת ההורדה בוטלה.'
-        : error.name === 'TimeoutError' ? cameraErrors.timedOut : error.message;
+      } else
+        status.textContent = controller.signal.aborted
+          ? 'הכנת ההורדה בוטלה.'
+          : error.name === 'TimeoutError'
+            ? cameraErrors.timedOut
+            : error.message;
     } finally {
       if (request === transfer) {
         request = undefined;
@@ -145,7 +154,10 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   listen(progress, 'pointerdown', beginGesture);
   listen(progress, 'keydown', event => {
     if (event.key === 'Escape') cancelGesture();
-    else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) beginGesture();
+    else if (
+      ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)
+    )
+      beginGesture();
   });
   listen(progress, 'input', () => {
     if (discardChange) return;
@@ -185,8 +197,15 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   }
   return {
     select,
-    dispose() { if (!lifetime.signal.aborted) { lifetime.abort(); reset(); } },
-    get clip() { return selected?.clip; },
+    dispose() {
+      if (!lifetime.signal.aborted) {
+        lifetime.abort();
+        reset();
+      }
+    },
+    get clip() {
+      return selected?.clip;
+    },
     navigate() {
       revision++;
       pinned = false;

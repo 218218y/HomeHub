@@ -8,24 +8,43 @@ function decode(raw) {
   try {
     const data = JSON.parse(raw);
     if (!data || (data.default !== null && !validLiveQuality(data.default)) || !Array.isArray(data.overrides)) return;
-    return { default: data.default, overrides: new Map(data.overrides.filter(entry =>
-      Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && validLiveQuality(entry[1]))) };
-  } catch { /* Invalid storage is treated as absent. */ }
+    return {
+      default: data.default,
+      overrides: new Map(
+        data.overrides.filter(
+          entry =>
+            Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && validLiveQuality(entry[1]),
+        ),
+      ),
+    };
+  } catch {
+    /* Invalid storage is treated as absent. */
+  }
 }
 const empty = () => ({ default: null, overrides: new Map() });
 
 export function createLiveQualityPreference(storage) {
-  const read = key => { try { return storage?.getItem(key); } catch { return undefined; } };
+  const read = key => {
+    try {
+      return storage?.getItem(key);
+    } catch {
+      return undefined;
+    }
+  };
   let state = decode(read(liveQualityKey)) ?? empty();
   function save() {
     try {
       if (!storage) return false;
       storage.setItem(liveQualityKey, JSON.stringify({ default: state.default, overrides: [...state.overrides] }));
       return true;
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
   return {
-    get defaultValue() { return state.default ?? 'auto'; },
+    get defaultValue() {
+      return state.default ?? 'auto';
+    },
     valueFor(id) {
       if (state.overrides.has(id)) return state.overrides.get(id);
       if (state.default !== null) return state.default;

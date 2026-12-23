@@ -1,6 +1,15 @@
-const escapeAttribute = value => value.replace(/[&"'<>]/g, character => ({
-  '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;',
-})[character]);
+const escapeAttribute = value =>
+  value.replace(
+    /[&"'<>]/g,
+    character =>
+      ({
+        '&': '&amp;',
+        '"': '&quot;',
+        "'": '&#39;',
+        '<': '&lt;',
+        '>': '&gt;',
+      })[character],
+  );
 
 export function catalogShell(html, catalog, labels, shortcut) {
   const cameras = [];

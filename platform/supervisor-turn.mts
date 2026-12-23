@@ -28,7 +28,9 @@ export class SupervisorTurn {
     this.#incidents = incidents;
   }
 
-  get recoveryDone(): boolean { return this.#recoveryDone; }
+  get recoveryDone(): boolean {
+    return this.#recoveryDone;
+  }
 
   /** At startup a failure here is fatal, so it is not contained like the steps of a turn. */
   async recover(): Promise<void> {
@@ -43,9 +45,14 @@ export class SupervisorTurn {
     await this.#all(always);
     let inTrial = true;
     // An unknown trial state permits neither branch.
-    if (!await this.#contain('platform-trial', async () => { inTrial = await trial(); })) return;
+    if (
+      !(await this.#contain('platform-trial', async () => {
+        inTrial = await trial();
+      }))
+    )
+      return;
     if (inTrial) return this.#all(duringTrial);
-    if (!this.#recoveryDone && !await this.#contain(recovery.name, () => this.recover())) return;
+    if (!this.#recoveryDone && !(await this.#contain(recovery.name, () => this.recover()))) return;
     await this.#all(ordinary);
   }
 
@@ -60,7 +67,10 @@ export class SupervisorTurn {
   async #contain(name: string, run: () => unknown): Promise<boolean> {
     if (this.#running.has(name)) return false;
     this.#running.add(name);
-    try { return await this.#incidents.watch('system', 'loop:' + name, run); }
-    finally { this.#running.delete(name); }
+    try {
+      return await this.#incidents.watch('system', 'loop:' + name, run);
+    } finally {
+      this.#running.delete(name);
+    }
   }
 }

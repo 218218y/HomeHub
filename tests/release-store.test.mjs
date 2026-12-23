@@ -77,7 +77,22 @@ test('sealed storage rejects linked roots and reserved metadata directories', as
 test('portable storage paths preserve Unicode and reject Windows aliases and illegal segments', async () => {
   const { storageParts, uniqueStorageName } = await import('../platform/storage-paths.mts');
   assert.deepEqual(storageParts('נתוני הבית/מצלמה 1.json'), ['נתוני הבית', 'מצלמה 1.json']);
-  for (const path of ['../outside', 'a/./b', '/absolute', 'a//b', 'a\\b', 'file:stream', 'a/CON.txt', 'nul', 'COM¹.log', 'LPT9', 'CONIN$', 'trailing.', 'trailing ', 'x'.repeat(256)]) {
+  for (const path of [
+    '../outside',
+    'a/./b',
+    '/absolute',
+    'a//b',
+    'a\\b',
+    'file:stream',
+    'a/CON.txt',
+    'nul',
+    'COM¹.log',
+    'LPT9',
+    'CONIN$',
+    'trailing.',
+    'trailing ',
+    'x'.repeat(256),
+  ]) {
     assert.throws(() => storageParts(path), /Invalid storage path/, path);
   }
   const names = new Set();

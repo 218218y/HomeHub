@@ -11,16 +11,26 @@ export function shortcutLevels(entry: SavedLivingKitchen, override?: ShortcutLev
   const stages = shortcutStages(entry);
   // A moisture override replaces the saved representation, not just one
   // field of it. Water and wetness must never be sent together.
-  const moisture = override?.wetness !== undefined ? { wetness: override.wetness }
-    : override?.water !== undefined ? { water: override.water }
-    : entry.settings?.wetness !== undefined ? { wetness: entry.settings.wetness }
-    : entry.settings?.water !== undefined ? { water: entry.settings.water } : {};
+  const moisture =
+    override?.wetness !== undefined
+      ? { wetness: override.wetness }
+      : override?.water !== undefined
+        ? { water: override.water }
+        : entry.settings?.wetness !== undefined
+          ? { wetness: entry.settings.wetness }
+          : entry.settings?.water !== undefined
+            ? { water: entry.settings.water }
+            : {};
   return {
     ...(stages.mop ? moisture : {}),
-    ...(entry.sweepPasses !== undefined && stages.mop ? { sweepPasses: override?.sweepPasses ?? entry.sweepPasses } : {}),
-    ...(stages.sweep && (override?.sweepRoute ?? entry.settings?.sweepRoute) !== undefined ? { sweepRoute: override?.sweepRoute ?? entry.settings?.sweepRoute } : {}),
-    suction: stages.sweep ? override?.suction ?? entry.settings?.suction : undefined,
-    route: stages.mop ? override?.route ?? entry.settings?.route ?? 'slow' : undefined,
+    ...(entry.sweepPasses !== undefined && stages.mop
+      ? { sweepPasses: override?.sweepPasses ?? entry.sweepPasses }
+      : {}),
+    ...(stages.sweep && (override?.sweepRoute ?? entry.settings?.sweepRoute) !== undefined
+      ? { sweepRoute: override?.sweepRoute ?? entry.settings?.sweepRoute }
+      : {}),
+    suction: stages.sweep ? (override?.suction ?? entry.settings?.suction) : undefined,
+    route: stages.mop ? (override?.route ?? entry.settings?.route ?? 'slow') : undefined,
   };
 }
 
@@ -30,18 +40,23 @@ export function shortcutStartLevels(entry: SavedLivingKitchen, override?: Shortc
   const defaults = shortcutLevels(entry);
   const selected = shortcutLevels(entry, override);
   return {
-    ...(selected.sweepRoute !== undefined && selected.sweepRoute !== defaults.sweepRoute && { sweepRoute: selected.sweepRoute }),
+    ...(selected.sweepRoute !== undefined &&
+      selected.sweepRoute !== defaults.sweepRoute && { sweepRoute: selected.sweepRoute }),
     ...(selected.suction !== defaults.suction && { suction: selected.suction }),
     ...(selected.route !== defaults.route && { route: selected.route }),
     ...(selected.water !== undefined && selected.water !== defaults.water && { water: selected.water }),
     ...(selected.wetness !== undefined && selected.wetness !== defaults.wetness && { wetness: selected.wetness }),
-    ...(selected.sweepPasses !== undefined && selected.sweepPasses !== defaults.sweepPasses && { sweepPasses: selected.sweepPasses }),
+    ...(selected.sweepPasses !== undefined &&
+      selected.sweepPasses !== defaults.sweepPasses && { sweepPasses: selected.sweepPasses }),
   };
 }
 
 // Both lists have passed the same decoder, which normalizes field order and
 // absent values. A changed definition must not inherit a previous draft.
-export function changedShortcutIds(before: readonly SavedLivingKitchen[], after: readonly SavedLivingKitchen[]): Set<string> {
+export function changedShortcutIds(
+  before: readonly SavedLivingKitchen[],
+  after: readonly SavedLivingKitchen[],
+): Set<string> {
   const next = new Map(after.map(entry => [entry.id, JSON.stringify(entry)]));
   return new Set(before.filter(entry => next.get(entry.id) !== JSON.stringify(entry)).map(entry => entry.id));
 }

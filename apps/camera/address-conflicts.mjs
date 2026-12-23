@@ -33,7 +33,11 @@ export function conflictLines(conflicts = addressConflicts) {
     rest = lines.pop().slice(-512);
     for (const line of lines) {
       if (!line.startsWith('{"addressConflict"')) continue;
-      try { conflicts.note(JSON.parse(line).addressConflict); } catch { /* Not a report. */ }
+      try {
+        conflicts.note(JSON.parse(line).addressConflict);
+      } catch {
+        /* Not a report. */
+      }
     }
   };
 }

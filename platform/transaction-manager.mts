@@ -19,20 +19,33 @@ interface TransitionStorage {
 }
 
 function isTransition(value: unknown): value is TransitionRecord {
-  return typeof value === 'object' && value !== null &&
-    'from' in value && (value.from === null || isVersionPointer(value.from)) &&
-    'candidate' in value && isVersionPointer(value.candidate) && 'at' in value &&
-    typeof value.at === 'string' && Number.isFinite(Date.parse(value.at));
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'from' in value &&
+    (value.from === null || isVersionPointer(value.from)) &&
+    'candidate' in value &&
+    isVersionPointer(value.candidate) &&
+    'at' in value &&
+    typeof value.at === 'string' &&
+    Number.isFinite(Date.parse(value.at))
+  );
 }
 
 export class TransactionManager {
   readonly #storage: TransitionStorage;
   readonly #issues = new Map<string, RecoveryState>();
 
-  constructor(storage: TransitionStorage) { this.#storage = storage; }
+  constructor(storage: TransitionStorage) {
+    this.#storage = storage;
+  }
 
-  get report() { return [...this.#issues].map(([id, status]) => ({ id, status })); }
-  issue(id: string): RecoveryState | undefined { return this.#issues.get(id); }
+  get report() {
+    return [...this.#issues].map(([id, status]) => ({ id, status }));
+  }
+  issue(id: string): RecoveryState | undefined {
+    return this.#issues.get(id);
+  }
   blocksRuntime(id: string): boolean {
     const issue = this.issue(id);
     return issue === 'journalUnavailable' || issue === 'pointerMismatch';
@@ -40,13 +53,18 @@ export class TransactionManager {
 
   async begin(id: string, from: VersionPointer | null, candidate: VersionPointer): Promise<void> {
     const issue = await this.check(id);
-    if (issue) throw Object.assign(new Error('Version transaction recovery is required for this component.'), { expose: true });
+    if (issue)
+      throw Object.assign(new Error('Version transaction recovery is required for this component.'), { expose: true });
     await this.#storage.write(id, { from, candidate, at: new Date().toISOString() });
   }
 
   async finish(id: string): Promise<boolean> {
-    try { await this.#storage.remove(id); }
-    catch { this.#issues.set(id, 'cleanupPending'); return false; }
+    try {
+      await this.#storage.remove(id);
+    } catch {
+      this.#issues.set(id, 'cleanupPending');
+      return false;
+    }
     this.#issues.delete(id);
     return true;
   }
@@ -74,7 +92,7 @@ export class TransactionManager {
       this.#issues.set(id, 'journalUnavailable');
       return 'journalUnavailable';
     }
-    if (!await this.finish(id)) return 'cleanupPending';
+    if (!(await this.finish(id))) return 'cleanupPending';
     await this.#storage.report(id, outcome).catch(() => {});
   }
 }

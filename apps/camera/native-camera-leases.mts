@@ -22,18 +22,30 @@ export function nativeCameraLeases() {
     signal.throwIfAborted();
     if (active.has(group)) throw new DeviceError('cameraInUse', 409);
     let resolve!: () => void;
-    const released = new Promise<void>(done => { resolve = done; });
-    const lease: NativeLease = { signal, released, ...(session && { session }), release() {
-      if (active.get(group) !== lease) return;
-      active.delete(group);
-      resolve();
-    } };
+    const released = new Promise<void>(done => {
+      resolve = done;
+    });
+    const lease: NativeLease = {
+      signal,
+      released,
+      ...(session && { session }),
+      release() {
+        if (active.get(group) !== lease) return;
+        active.delete(group);
+        resolve();
+      },
+    };
     active.set(group, lease);
     return lease;
   }
 
-  async function acquire(group: string, signal: AbortSignal, session: NativeSessionOwner | undefined,
-    closing: () => boolean, beforeReserve: () => void) {
+  async function acquire(
+    group: string,
+    signal: AbortSignal,
+    session: NativeSessionOwner | undefined,
+    closing: () => boolean,
+    beforeReserve: () => void,
+  ) {
     const started = performance.now();
     const deadline = started + nativeReleaseMs;
     let other: NativeLease | undefined;
@@ -59,28 +71,55 @@ export function nativeCameraLeases() {
     beforeReserve();
     return reserve(group, signal, session);
   }
-  return { reserve, acquire, get: (group: string) => active.get(group), has: (group: string) => active.has(group),
-    get size() { return active.size; } };
+  return {
+    reserve,
+    acquire,
+    get: (group: string) => active.get(group),
+    has: (group: string) => active.has(group),
+    get size() {
+      return active.size;
+    },
+  };
 }
 
 function waitRelease(released: Promise<void>, duration: number, signal: AbortSignal): Promise<boolean> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const finish = (result: boolean) => { cleanup(); resolve(result); };
-    const cancel = () => { cleanup(); reject(signal.reason); };
+    const finish = (result: boolean) => {
+      cleanup();
+      resolve(result);
+    };
+    const cancel = () => {
+      cleanup();
+      reject(signal.reason);
+    };
     const timer = setTimeout(() => finish(false), duration).unref();
-    const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); };
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    };
     signal.addEventListener('abort', cancel, { once: true });
-    void released.then(() => finish(!signal.aborted), error => { cleanup(); reject(error); });
+    void released.then(
+      () => finish(!signal.aborted),
+      error => {
+        cleanup();
+        reject(error);
+      },
+    );
   });
 }
 
-export async function waitForNativeRelease(active: Pick<NativeLease, 'released'> | undefined, sameLiveTab: boolean, signal: AbortSignal) {
+export async function waitForNativeRelease(
+  active: Pick<NativeLease, 'released'> | undefined,
+  sameLiveTab: boolean,
+  signal: AbortSignal,
+) {
   signal.throwIfAborted();
   if (!active) return true;
   if (!sameLiveTab) return false;
-  try { return await waitRelease(active.released, nativeReleaseMs, signal); }
-  catch (error) {
+  try {
+    return await waitRelease(active.released, nativeReleaseMs, signal);
+  } catch (error) {
     if (signal.aborted) return false;
     throw error;
   }

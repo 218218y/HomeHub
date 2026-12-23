@@ -34,7 +34,8 @@ test('after a restore without history every camera needs its own fresh observati
   t.after(() => rm(directory, { recursive: true, force: true }));
   const root = pathToFileURL(directory + '/');
   await writeFile(new URL('camera-power-unverified.json', root), JSON.stringify({ observed: [] }));
-  const first = 'a'.repeat(64), second = 'b'.repeat(64);
+  const first = 'a'.repeat(64),
+    second = 'b'.repeat(64);
   const journal = cameraPowerState(root);
   await journal.load();
   assert.equal(journal.get(first), 'verify');
@@ -51,9 +52,12 @@ test('after a restore without history every camera needs its own fresh observati
 });
 
 test('the unknown-history entry accepts no other meaning', async t => {
-  for (const [name, content] of [['camera-power-unverified.json', { observed: 'all' }],
-    ['camera-power-unverified.json', { observed: ['not-a-key'] }], ['camera-power-unverified.json', { verified: [] }],
-    ['camera-power-state.json', { ['a'.repeat(64)]: 'maybe' }]]) {
+  for (const [name, content] of [
+    ['camera-power-unverified.json', { observed: 'all' }],
+    ['camera-power-unverified.json', { observed: ['not-a-key'] }],
+    ['camera-power-unverified.json', { verified: [] }],
+    ['camera-power-state.json', { ['a'.repeat(64)]: 'maybe' }],
+  ]) {
     const directory = await mkdtemp(join(tmpdir(), 'homehub-power-invalid-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const root = pathToFileURL(directory + '/');
@@ -69,13 +73,25 @@ test('a wall clock set back neither keeps an old power reading nor postpones the
   const directory = await mkdtemp(join(tmpdir(), 'homehub-power-clock-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const journal = cameraPowerState(pathToFileURL(directory + '/'));
-  let elapsed = 0, reads = 0, on = true;
-  const power = createCameraPower({ journal, now: () => elapsed, runTool: async () => {
-    reads++;
-    return JSON.stringify({ on });
-  } });
+  let elapsed = 0,
+    reads = 0,
+    on = true;
+  const power = createCameraPower({
+    journal,
+    now: () => elapsed,
+    runTool: async () => {
+      reads++;
+      return JSON.stringify({ on });
+    },
+  });
   await power.load();
-  const target = { did: 'clock-camera', group: 'clock', xiaomiAccount: 'fixture', model: 'isa.camera.hlc7', power: true };
+  const target = {
+    did: 'clock-camera',
+    group: 'clock',
+    xiaomiAccount: 'fixture',
+    model: 'isa.camera.hlc7',
+    power: true,
+  };
   const signal = new AbortController().signal;
   assert.equal((await power.readPower(target, signal)).on, true);
   const wall = Date.now();
@@ -93,11 +109,22 @@ test('a wall clock set back neither keeps an old power reading nor postpones the
   elapsed = 40_000;
   on = true;
   power.observeBlocked([target]);
-  for (let attempt = 0; attempt < 40 && journal.get(cameraPowerKey(target)); attempt++) await new Promise(resolve => setTimeout(resolve, 25));
-  assert.equal(journal.get(cameraPowerKey(target)), undefined, 'the due check ran although the wall clock is an hour behind');
+  for (let attempt = 0; attempt < 40 && journal.get(cameraPowerKey(target)); attempt++)
+    await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(
+    journal.get(cameraPowerKey(target)),
+    undefined,
+    'the due check ran although the wall clock is an hour behind',
+  );
 });
 
-const camera = { did: 'fixture-camera', group: 'physical', xiaomiAccount: 'fixture-account', model: 'isa.camera.hlc7', power: true };
+const camera = {
+  did: 'fixture-camera',
+  group: 'physical',
+  xiaomiAccount: 'fixture-account',
+  model: 'isa.camera.hlc7',
+  power: true,
+};
 const lens = { ...camera, lens: '1' };
 
 async function powerHarness(t, runTool) {
@@ -112,7 +139,9 @@ async function powerHarness(t, runTool) {
 
 test('power-off admission holds both lenses and a denied or cancelled change never reaches the worker', async t => {
   let calls = 0;
-  const { power, journal } = await powerHarness(t, async () => { calls++; });
+  const { power, journal } = await powerHarness(t, async () => {
+    calls++;
+  });
   const entered = Promise.withResolvers();
   const gate = Promise.withResolvers();
   const signal = new AbortController().signal;
@@ -130,9 +159,12 @@ test('power-off admission holds both lenses and a denied or cancelled change nev
   await rejected;
   power.assertPowered(lens);
   const cancelled = new AbortController();
-  await assert.rejects(power.changePower(camera, off, cancelled.signal, async () => {
-    cancelled.abort();
-  }), { name: 'AbortError' });
+  await assert.rejects(
+    power.changePower(camera, off, cancelled.signal, async () => {
+      cancelled.abort();
+    }),
+    { name: 'AbortError' },
+  );
   assert.equal(journal.get(cameraPowerKey(camera)), undefined);
   assert.equal(calls, 0);
 });
@@ -157,7 +189,12 @@ test('power writes persist uncertainty before send and resolve a lost reply by r
     return JSON.stringify({ on: false });
   });
   const change = power.changePower(camera, off, request.signal, async () => {});
-  const signal = await Promise.race([sent.promise, change.then(() => { throw new Error('expected a write'); })]);
+  const signal = await Promise.race([
+    sent.promise,
+    change.then(() => {
+      throw new Error('expected a write');
+    }),
+  ]);
   request.abort();
   assert.equal(signal.aborted, false);
   lost.reject(new Error('lost reply'));

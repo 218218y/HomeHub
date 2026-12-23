@@ -11,13 +11,18 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 let pending;
 
 export function windowsChildHost() {
-  return pending ??= prepare().catch(error => { pending = undefined; throw error; });
+  return (pending ??= prepare().catch(error => {
+    pending = undefined;
+    throw error;
+  }));
 }
 
 async function prepare() {
   const compiler = join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
   const sources = ['windows/WindowsProcess.cs', 'scripts/dev/ChildHost.cs'].map(path => join(root, path));
-  const revision = digest(JSON.stringify(await Promise.all([compiler, ...sources].map(async path => digest(await readFile(path))))));
+  const revision = digest(
+    JSON.stringify(await Promise.all([compiler, ...sources].map(async path => digest(await readFile(path))))),
+  );
   const directory = await sandboxDirectory('child-host-' + revision.slice(0, 24));
   const executable = join(directory, 'HomeHub-DevChild.exe');
   const receipt = join(directory, 'sha256');
@@ -33,8 +38,20 @@ async function prepare() {
   }
   const temporary = join(directory, randomUUID());
   try {
-    await exec(compiler, ['/nologo', '/warnaserror', '/optimize+', '/target:exe', '/platform:x64', '/codepage:65001',
-      '/out:' + temporary + '.exe', ...sources], { windowsHide: true, timeout: 20000 });
+    await exec(
+      compiler,
+      [
+        '/nologo',
+        '/warnaserror',
+        '/optimize+',
+        '/target:exe',
+        '/platform:x64',
+        '/codepage:65001',
+        '/out:' + temporary + '.exe',
+        ...sources,
+      ],
+      { windowsHide: true, timeout: 20000 },
+    );
     await writeFile(temporary + '.sha256', digest(await readFile(temporary + '.exe')) + '\n', { flag: 'wx' });
     await rename(temporary + '.exe', executable);
     await rename(temporary + '.sha256', receipt);

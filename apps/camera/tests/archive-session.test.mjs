@@ -9,10 +9,24 @@ import { bindDeviceSession } from '../device-session.mjs';
 test('direct playback accepts framed seek and speed and rejects unsupported parameter combinations', () => {
   for (const view of ['', '&view=11111111-1111-1111-1111-111111111111']) {
     const query = new URLSearchParams('offset=4500&speed=16&stream=1&continuous=1&receipt=1' + view);
-    assert.deepEqual(playbackOptions(query, 10), { offset: 4500, speed: 16, framed: true, continuous: true, receipt: true });
+    assert.deepEqual(playbackOptions(query, 10), {
+      offset: 4500,
+      speed: 16,
+      framed: true,
+      continuous: true,
+      receipt: true,
+    });
   }
-  for (const query of ['offset=10000', 'speed=4', 'speed=2&stream=1', 'offset=1&offset=2',
-    'continuous=1', 'stream=0', 'receipt=1', 'unknown=1']) {
+  for (const query of [
+    'offset=10000',
+    'speed=4',
+    'speed=2&stream=1',
+    'offset=1&offset=2',
+    'continuous=1',
+    'stream=0',
+    'receipt=1',
+    'unknown=1',
+  ]) {
     assert.throws(() => playbackOptions(new URLSearchParams(query), 10), { status: 400 });
   }
 });
@@ -24,8 +38,10 @@ test('a queued archive command refuses a replacement session even when the owner
   const expected = { id: 'lens', owner: 'owner', closing: false };
   let current = expected;
   const first = queue.run('camera', signal, () => gate.promise);
-  const result = assert.rejects(queue.run('camera', signal,
-    () => requireArchiveSession(current, expected, 'lens', 'owner')), { message: 'sessionExpired', status: 410 });
+  const result = assert.rejects(
+    queue.run('camera', signal, () => requireArchiveSession(current, expected, 'lens', 'owner')),
+    { message: 'sessionExpired', status: 410 },
+  );
   current = { ...expected };
   gate.resolve();
   await first;
@@ -34,7 +50,10 @@ test('a queued archive command refuses a replacement session even when the owner
 
 function fakeWorker() {
   const worker = Object.assign(new EventEmitter(), {
-    stdin: new PassThrough(), stdout: new PassThrough(), exitCode: null, signalCode: null,
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    exitCode: null,
+    signalCode: null,
   });
   const { promise: done, resolve } = Promise.withResolvers();
   const commands = new EventEmitter();
@@ -61,8 +80,11 @@ test('a missing catalogue acknowledgement fences SD without closing the live pip
   const fixture = fakeWorker();
   const lifetime = new AbortController();
   const received = [];
-  const session = bindDeviceSession(fixture, { signal: lifetime.signal, catalogTimeout: 20,
-    onLive: (kind, bytes) => received.push([kind, bytes.toString()]) });
+  const session = bindDeviceSession(fixture, {
+    signal: lifetime.signal,
+    catalogTimeout: 20,
+    onLive: (kind, bytes) => received.push([kind, bytes.toString()]),
+  });
   const keepAlive = setTimeout(() => {}, 1000);
   try {
     fixture.packet('F', 0, 'video/mp4');
@@ -76,7 +98,10 @@ test('a missing catalogue acknowledgement fences SD without closing the live pip
     await assert.rejects(session.command('catalog', {}, lifetime.signal), { message: 'sessionExpired' });
     await assert.rejects(session.command('play', {}, lifetime.signal), { message: 'sessionExpired' });
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(received, [['F', 'video/mp4'], ['M', 'live video']]);
+    assert.deepEqual(received, [
+      ['F', 'video/mp4'],
+      ['M', 'live video'],
+    ]);
     assert.equal(session.closing, false);
   } finally {
     clearTimeout(keepAlive);
@@ -86,7 +111,10 @@ test('a missing catalogue acknowledgement fences SD without closing the live pip
 });
 
 test('a connected direct session awaiting first media is distinguished from an opening timeout', async () => {
-  for (const [connected, message] of [[false, 'timedOut'], [true, 'initialFrameTimeout']]) {
+  for (const [connected, message] of [
+    [false, 'timedOut'],
+    [true, 'initialFrameTimeout'],
+  ]) {
     const fixture = fakeWorker();
     // Keep the test alive for the unref'ed production deadline.
     const keepAlive = setTimeout(() => {}, 1000);
@@ -96,7 +124,9 @@ test('a connected direct session awaiting first media is distinguished from an o
       await assert.rejects(session.ready, { message, status: 504 });
       await session.closed;
       assert.equal(fixture.worker.exitCode, 0);
-    } finally { clearTimeout(keepAlive); }
+    } finally {
+      clearTimeout(keepAlive);
+    }
   }
 });
 
@@ -121,8 +151,14 @@ test('one-shot playback holds the command until the device acknowledges cancella
   await session.ready;
   const issued = once(fixture.commands, 'command');
   const value = Promise.withResolvers();
-  const playing = session.command('play', { start: 1794434100, duration: 60, offset: 4000, speed: 4 },
-    client.signal, (kind, frame, pipeSignal) => { value.resolve({ kind, frame: frame.toString(), pipeSignal }); });
+  const playing = session.command(
+    'play',
+    { start: 1794434100, duration: 60, offset: 4000, speed: 4 },
+    client.signal,
+    (kind, frame, pipeSignal) => {
+      value.resolve({ kind, frame: frame.toString(), pipeSignal });
+    },
+  );
   const [{ id, operation, offset, speed }] = await issued;
   assert.deepEqual({ operation, offset, speed }, { operation: 'play', offset: 4000, speed: 4 });
   fixture.packet('F', id, 'video/mp4');
@@ -130,7 +166,9 @@ test('one-shot playback holds the command until the device acknowledges cancella
   assert.deepEqual({ kind, frame }, { kind: 'F', frame: 'video/mp4' });
   const cancelled = once(fixture.commands, 'command');
   let rejected = false;
-  playing.catch(() => { rejected = true; });
+  playing.catch(() => {
+    rejected = true;
+  });
   client.abort();
   assert.deepEqual((await cancelled)[0], { operation: 'cancel', id });
   assert.equal(pipeSignal.aborted, true);
@@ -157,7 +195,9 @@ test('playback cancels if the command signal aborts during a synchronous pipe wr
   try {
     await assert.rejects(session.command('play', { start: 1794434100, duration: 60 }, client.signal), { status: 504 });
     assert.deepEqual(seen, ['play', 'cancel']);
-  } finally { await session.stop(); }
+  } finally {
+    await session.stop();
+  }
 });
 
 test('a malformed worker continuation rejects instead of completing the archive response', async () => {
@@ -175,15 +215,22 @@ test('a malformed worker continuation rejects instead of completing the archive 
       if (payload && expected === undefined) await assert.rejects(play, { message: 'clipIncomplete' });
       else assert.equal(await play, expected);
     }
-  } finally { await session.stop(); }
+  } finally {
+    await session.stop();
+  }
 });
 
-
 test('direct live read failure is retained after the worker exits normally or is cancelled', async () => {
-  for (const [payload, expected] of [['liveReadTimeout', 'liveReadTimeout'], ['untrusted private proof', 'cameraUnavailable']]) {
+  for (const [payload, expected] of [
+    ['liveReadTimeout', 'liveReadTimeout'],
+    ['untrusted private proof', 'cameraUnavailable'],
+  ]) {
     const fixture = fakeWorker();
     const received = [];
-    const session = bindDeviceSession(fixture, { signal: new AbortController().signal, onLive: kind => received.push(kind) });
+    const session = bindDeviceSession(fixture, {
+      signal: new AbortController().signal,
+      onLive: kind => received.push(kind),
+    });
     fixture.packet('F', 0, 'video/mp4');
     await session.ready;
     fixture.packet('E', 0, payload);

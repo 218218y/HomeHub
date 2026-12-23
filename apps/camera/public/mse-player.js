@@ -1,6 +1,12 @@
 const codecs = [
-  'avc1.640029', 'avc1.64002A', 'avc1.640033', 'hvc1.1.6.L153.B0',
-  'mp4a.40.2', 'mp4a.40.5', 'flac', 'opus',
+  'avc1.640029',
+  'avc1.64002A',
+  'avc1.640033',
+  'hvc1.1.6.L153.B0',
+  'mp4a.40.2',
+  'mp4a.40.5',
+  'flac',
+  'opus',
 ];
 const maxPendingBytes = 8 * 1024 * 1024;
 const maxAppendBatch = 256 * 1024;
@@ -8,20 +14,44 @@ const bufferSeconds = 8;
 const liveMargin = 0.65;
 const maxLatency = 3;
 const seekInterval = 5000;
-const deviceFailures = new Set(['unsupported', 'cameraBusy', 'sessionExpired', 'cameraUnavailable', 'profileUnavailable',
-  'profileSignIn', 'timedOut', 'clipIncomplete', 'addressRecoveryPending', 'addressSettingsInvalid', 'addressSettingsUnreadable',
-  'cameraInUse', 'archiveInUse', 'transport', 'addressConflict', 'deviceAuthentication', 'deviceAuthResponse', 'initialFrameTimeout', 'unverifiedBuild', 'engineUnavailable',
-  'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']);
+const deviceFailures = new Set([
+  'unsupported',
+  'cameraBusy',
+  'sessionExpired',
+  'cameraUnavailable',
+  'profileUnavailable',
+  'profileSignIn',
+  'timedOut',
+  'clipIncomplete',
+  'addressRecoveryPending',
+  'addressSettingsInvalid',
+  'addressSettingsUnreadable',
+  'cameraInUse',
+  'archiveInUse',
+  'transport',
+  'addressConflict',
+  'deviceAuthentication',
+  'deviceAuthResponse',
+  'initialFrameTimeout',
+  'unverifiedBuild',
+  'engineUnavailable',
+  'livePeerClosed',
+  'liveReadTimeout',
+  'liveReadEOF',
+  'liveReadFailed',
+]);
 
 export function mseFailureReason(message, direct = false) {
   if (typeof message !== 'string') return undefined;
   if (direct) return deviceFailures.has(message) ? message : undefined;
   if (/^mse:\s*streams:.*\b401 Unauthorized\b/i.test(message)) return 'engineAuthorization';
   // go2rtc 1.10 also reports an incomplete Xiaomi login by the missing credential.
-  if (/^mse:\s*streams:\s*xiaomi:\s*missing (?:userId or passToken|serviceToken|ssecurity)\s*$/i.test(message)) return 'engineAuthorization';
+  if (/^mse:\s*streams:\s*xiaomi:\s*missing (?:userId or passToken|serviceToken|ssecurity)\s*$/i.test(message))
+    return 'engineAuthorization';
   if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
   if (/\b(?:dial|read|write) tcp\b.*(?:timeout|deadline|unreachable|refused|reset)/i.test(message)) return 'transport';
-  if (/^mse:\s*streams:\s*(?:miss:\s*)?(?:i\/o timeout|timeout|context deadline exceeded)\s*$/i.test(message)) return 'transport';
+  if (/^mse:\s*streams:\s*(?:miss:\s*)?(?:i\/o timeout|timeout|context deadline exceeded)\s*$/i.test(message))
+    return 'transport';
   if (/codec|format/i.test(message)) return 'format';
 }
 
@@ -71,7 +101,9 @@ export function observeLiveFrames(video, visible, presented, stalled) {
     }
   }, 1000);
   return {
-    verify() { live = false; },
+    verify() {
+      live = false;
+    },
     stop() {
       stopped = true;
       clearInterval(watchdog);
@@ -108,7 +140,9 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   let latestMediaAt;
   const metrics = { connectionMs: null, firstMediaMs: null, mimeType: null, peakPendingBytes: 0 };
   const margin = direct ? 0.24 : liveMargin;
-  const webkit = /AppleWebKit/.test(window.navigator?.userAgent ?? '') && !/(Chrome|Chromium|Edg|OPR)/.test(window.navigator?.userAgent ?? '');
+  const webkit =
+    /AppleWebKit/.test(window.navigator?.userAgent ?? '') &&
+    !/(Chrome|Chromium|Edg|OPR)/.test(window.navigator?.userAgent ?? '');
 
   function ondisconnect() {
     if (closed) return;
@@ -151,7 +185,11 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   function batch() {
     let count = 1;
     let bytes = pending[0].byteLength;
-    while (count < pending.length && pending[count] instanceof Uint8Array && bytes + pending[count].byteLength <= maxAppendBatch) {
+    while (
+      count < pending.length &&
+      pending[count] instanceof Uint8Array &&
+      bytes + pending[count].byteLength <= maxAppendBatch
+    ) {
       bytes += pending[count++].byteLength;
     }
     if (count === 1) return { data: pending[0], count, bytes };
@@ -196,7 +234,8 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
         // gently from drift. Keep the bridge's low-latency policy unchanged.
         if (!direct) media.setLiveSeekableRange?.(ranges.start(0), end);
         if (onscreen && !video.seeking && (desiredAlignment || performance.now() - lastSeek >= seekInterval)) {
-          const seek = !inRange || gap > (direct ? maxLatency : webkit ? 5 : 8) || (desiredAlignment && gap > maxLatency);
+          const seek =
+            !inRange || gap > (direct ? maxLatency : webkit ? 5 : 8) || (desiredAlignment && gap > maxLatency);
           if (seek && end - start >= margin) {
             video.currentTime = Math.max(start, end - margin);
             video.playbackRate = 1;
@@ -275,47 +314,66 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (closed || socket) return;
     socket = new WebSocket(address);
     socket.binaryType = 'arraybuffer';
-    socket.addEventListener('open', () => {
-      metrics.connectionMs = Math.round(performance.now() - startedAt);
-      if (!direct) negotiate();
-    }, options);
+    socket.addEventListener(
+      'open',
+      () => {
+        metrics.connectionMs = Math.round(performance.now() - startedAt);
+        if (!direct) negotiate();
+      },
+      options,
+    );
     socket.addEventListener('close', () => fail('connectionClosed'), options);
-    socket.addEventListener('message', event => {
-      if (typeof event.data === 'string') {
-        try {
-          const message = JSON.parse(event.data);
-        if (message.type === 'error') return fail(mseFailureReason(message.value, direct) ?? 'engineError');
-          if (message.type === 'recording-source') {
-            const { generation, audio } = message.value ?? {};
-            if (/^[a-f0-9-]{36}$/.test(generation ?? '') && typeof audio === 'boolean') recordingSource = { generation, audio };
-            return;
+    socket.addEventListener(
+      'message',
+      event => {
+        if (typeof event.data === 'string') {
+          try {
+            const message = JSON.parse(event.data);
+            if (message.type === 'error') return fail(mseFailureReason(message.value, direct) ?? 'engineError');
+            if (message.type === 'recording-source') {
+              const { generation, audio } = message.value ?? {};
+              if (/^[a-f0-9-]{36}$/.test(generation ?? '') && typeof audio === 'boolean')
+                recordingSource = { generation, audio };
+              return;
+            }
+            if (message.type === 'mse-reconfigure' && direct) {
+              if (
+                !sourceBuffer ||
+                typeof message.value !== 'string' ||
+                !/^video\/mp4(?:; codecs="[\w., -]+")?$/i.test(message.value) ||
+                pending.length > 4096
+              )
+                return fail('format');
+              pending.push(message.value);
+              // The next binary message carries the new initialization segment.
+              return;
+            }
+            if (message.type !== 'mse' || sourceBuffer) return;
+            addBuffer(message.value);
+          } catch (error) {
+            fail(error.name === 'NotSupportedError' ? 'format' : undefined);
           }
-          if (message.type === 'mse-reconfigure' && direct) {
-            if (!sourceBuffer || typeof message.value !== 'string' || !/^video\/mp4(?:; codecs="[\w., -]+")?$/i.test(message.value) || pending.length > 4096) return fail('format');
-            pending.push(message.value);
-            // The next binary message carries the new initialization segment.
-            return;
-          }
-          if (message.type !== 'mse' || sourceBuffer) return;
-          addBuffer(message.value);
-        } catch (error) {
-          fail(error.name === 'NotSupportedError' ? 'format' : undefined);
+          return;
         }
-        return;
-      }
-      append(event.data);
-    }, options);
+        append(event.data);
+      },
+      options,
+    );
   }
 
   if (!direct) connect();
-  media.addEventListener('sourceopen', () => {
-    if (objectUrl) {
-      URL.revokeObjectURL(objectUrl);
-      objectUrl = undefined;
-    }
-    if (direct) connect();
-    else negotiate();
-  }, options);
+  media.addEventListener(
+    'sourceopen',
+    () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = undefined;
+      }
+      if (direct) connect();
+      else negotiate();
+    },
+    options,
+  );
   media.addEventListener('sourceclose', () => fail('mediaBuffer'), options);
 
   if (Source === window.ManagedMediaSource) {
@@ -331,8 +389,12 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   return {
     video,
     metrics,
-    get recordingSource() { return recordingSource; },
-    mediaAfter(time) { return latestMediaAt > time; },
+    get recordingSource() {
+      return recordingSource;
+    },
+    mediaAfter(time) {
+      return latestMediaAt > time;
+    },
     ondisconnect,
     resume() {
       if (closed) return;

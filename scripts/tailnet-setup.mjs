@@ -29,8 +29,8 @@ export const firewallRuleName = 'HomeHub-Tailnet';
 const day = 86400000;
 const ipv4Pattern = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
-const text = value => typeof value === 'string' ? value : '';
-const list = value => Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
+const text = value => (typeof value === 'string' ? value : '');
+const list = value => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
 const noDot = name => text(name).replace(/\.$/, '').toLowerCase();
 const firstIpv4 = ips => list(ips).find(ip => ipv4Pattern.test(ip));
 
@@ -40,23 +40,41 @@ export function readTailscaleStatus(json) {
     throw new Error('Unexpected output from "tailscale status --json"');
   }
   const self = json.Self && typeof json.Self === 'object' ? json.Self : {};
-  const peers = Object.values(json.Peer && typeof json.Peer === 'object' ? json.Peer : {}).filter(peer => peer && typeof peer === 'object').map(peer => ({
-    host: text(peer.HostName), name: noDot(peer.DNSName), os: text(peer.OS), address: firstIpv4(peer.TailscaleIPs), online: peer.Online === true, active: peer.Active === true,
-    // Relay is also the peer's home relay region, so it proves a relayed path only while traffic is flowing.
-    direct: text(peer.CurAddr) !== '', relay: text(peer.Relay),
-  }));
-  const expiry = typeof self.KeyExpiry === 'string' && Number.isFinite(Date.parse(self.KeyExpiry)) ? self.KeyExpiry : null;
+  const peers = Object.values(json.Peer && typeof json.Peer === 'object' ? json.Peer : {})
+    .filter(peer => peer && typeof peer === 'object')
+    .map(peer => ({
+      host: text(peer.HostName),
+      name: noDot(peer.DNSName),
+      os: text(peer.OS),
+      address: firstIpv4(peer.TailscaleIPs),
+      online: peer.Online === true,
+      active: peer.Active === true,
+      // Relay is also the peer's home relay region, so it proves a relayed path only while traffic is flowing.
+      direct: text(peer.CurAddr) !== '',
+      relay: text(peer.Relay),
+    }));
+  const expiry =
+    typeof self.KeyExpiry === 'string' && Number.isFinite(Date.parse(self.KeyExpiry)) ? self.KeyExpiry : null;
   return {
-    state: json.BackendState, magicDns: json.CurrentTailnet?.MagicDNSEnabled === true || text(json.MagicDNSSuffix) !== '',
+    state: json.BackendState,
+    magicDns: json.CurrentTailnet?.MagicDNSEnabled === true || text(json.MagicDNSSuffix) !== '',
     certDomains: list(json.CertDomains).map(noDot),
-    self: { host: text(self.HostName), name: noDot(self.DNSName), address: firstIpv4(self.TailscaleIPs), online: self.Online === true, keyExpiry: expiry },
+    self: {
+      host: text(self.HostName),
+      name: noDot(self.DNSName),
+      address: firstIpv4(self.TailscaleIPs),
+      online: self.Online === true,
+      keyExpiry: expiry,
+    },
     peers,
   };
 }
 
 /** The Windows adapter name Node reports for the Tailscale address; the gateway requires this exact name. */
 export function interfaceFor(address, interfaces = networkInterfaces()) {
-  const names = Object.keys(interfaces).filter(name => interfaces[name]?.some(info => info.family === 'IPv4' && !info.internal && info.address === address));
+  const names = Object.keys(interfaces).filter(name =>
+    interfaces[name]?.some(info => info.family === 'IPv4' && !info.internal && info.address === address),
+  );
   return names.length === 1 ? names[0] : null;
 }
 
@@ -65,8 +83,20 @@ export function resolvePeers(status, requested) {
   if (!requested.length) throw new Error('Name at least one client device (use "peers" to list them)');
   const found = requested.map(item => {
     const wanted = item.trim().toLowerCase();
-    const matches = status.peers.filter(peer => peer.address && (peer.address === wanted || peer.host.toLowerCase() === wanted || peer.name === wanted || peer.name.split('.')[0] === wanted));
-    if (matches.length !== 1) throw new Error(matches.length ? 'More than one device matches "' + item + '"; use its Tailscale address' : 'No device named "' + item + '" in this tailnet');
+    const matches = status.peers.filter(
+      peer =>
+        peer.address &&
+        (peer.address === wanted ||
+          peer.host.toLowerCase() === wanted ||
+          peer.name === wanted ||
+          peer.name.split('.')[0] === wanted),
+    );
+    if (matches.length !== 1)
+      throw new Error(
+        matches.length
+          ? 'More than one device matches "' + item + '"; use its Tailscale address'
+          : 'No device named "' + item + '" in this tailnet',
+      );
     return matches[0].address;
   });
   return [...new Set(found)];
@@ -85,92 +115,260 @@ export function remoteGateway(cloud) {
  * @param {{ status: ReturnType<typeof readTailscaleStatus>, requested: string[], port?: number | undefined, interfaces?: NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>,
  *   existing?: string[], tls?: 'acme' | 'tailscale', remote?: ReturnType<typeof remoteGateway> }} options
  */
-export function planTailnet({ status, requested, port, interfaces = networkInterfaces(), existing = [], tls = 'acme', remote }) {
+export function planTailnet({
+  status,
+  requested,
+  port,
+  interfaces = networkInterfaces(),
+  existing = [],
+  tls = 'acme',
+  remote,
+}) {
   const { self } = status;
-  if (status.state !== 'Running') throw new Error('Tailscale is not running on this computer (state: ' + status.state + ')');
+  if (status.state !== 'Running')
+    throw new Error('Tailscale is not running on this computer (state: ' + status.state + ')');
   if (!self.address) throw new Error('This computer has no Tailscale IPv4 address');
   let hostname, cloudOrigin;
   if (tls === 'acme') {
-    if (!remote) throw new Error('The cloud configuration has no "remote" gateway. Add gateways.remote to config/cloud-web.local.json (see docs/cloud-web.md), or use --tls tailscale.');
-    if (port !== undefined && port !== remote.port) throw new Error('The port is fixed by gateways.remote (' + remote.port + ') so the site and the listener agree');
+    if (!remote)
+      throw new Error(
+        'The cloud configuration has no "remote" gateway. Add gateways.remote to config/cloud-web.local.json (see docs/cloud-web.md), or use --tls tailscale.',
+      );
+    if (port !== undefined && port !== remote.port)
+      throw new Error('The port is fixed by gateways.remote (' + remote.port + ') so the site and the listener agree');
     ({ hostname, port, cloudOrigin } = remote);
   } else {
-    if (!self.name || !isTailnetHostname(self.name)) throw new Error('This computer has no valid MagicDNS name; enable MagicDNS in the Tailscale admin console');
-    if (!status.certDomains.includes(self.name)) throw new Error('HTTPS certificates are not enabled for this computer; enable HTTPS in the DNS page of the Tailscale admin console');
+    if (!self.name || !isTailnetHostname(self.name))
+      throw new Error('This computer has no valid MagicDNS name; enable MagicDNS in the Tailscale admin console');
+    if (!status.certDomains.includes(self.name))
+      throw new Error(
+        'HTTPS certificates are not enabled for this computer; enable HTTPS in the DNS page of the Tailscale admin console',
+      );
     hostname = self.name;
     port ??= defaultPort;
   }
   const interfaceName = interfaceFor(self.address, interfaces);
-  if (!interfaceName) throw new Error('Windows has no single adapter with the Tailscale address ' + self.address + '; is Tailscale connected?');
+  if (!interfaceName)
+    throw new Error(
+      'Windows has no single adapter with the Tailscale address ' + self.address + '; is Tailscale connected?',
+    );
   const peers = [...new Set([...existing, ...resolvePeers(status, requested)])];
   if (peers.includes(self.address)) throw new Error('This computer cannot be its own client');
-  return { address: self.address, hostname, port, interfaceName, peers, tlsSource: tls, ...(cloudOrigin !== undefined && { cloudOrigin }) };
+  return {
+    address: self.address,
+    hostname,
+    port,
+    interfaceName,
+    peers,
+    tlsSource: tls,
+    ...(cloudOrigin !== undefined && { cloudOrigin }),
+  };
 }
 
 /**
  * Read-only findings. level: ok | info | warn | fail. `fail` means remote access cannot work yet.
  * `gateway` is the remote listener, `local` the local one; `dns`, `reachable` and `certificateExpiresAt` are measured by the caller.
  */
-export function tailnetFindings({ status, interfaces = networkInterfaces(), gateway = null, local = null, firewall = 'unknown', certificateExpiresAt = null,
-  remote = undefined, dns = null, reachable = {}, now = Date.now() }) {
+export function tailnetFindings({
+  status,
+  interfaces = networkInterfaces(),
+  gateway = null,
+  local = null,
+  firewall = 'unknown',
+  certificateExpiresAt = null,
+  remote = undefined,
+  dns = null,
+  reachable = {},
+  now = Date.now(),
+}) {
   const out = [];
   const add = (level, code, message) => out.push({ level, code, message });
   const { self } = status;
   const acme = gateway ? gateway.tlsSource === 'acme' : remote !== undefined;
-  if (status.state !== 'Running') add('fail', 'not-running', 'Tailscale is not running here (state: ' + status.state + '). Sign in to Tailscale on this computer.');
+  if (status.state !== 'Running')
+    add(
+      'fail',
+      'not-running',
+      'Tailscale is not running here (state: ' + status.state + '). Sign in to Tailscale on this computer.',
+    );
   else add('ok', 'running', 'Tailscale is running');
   if (!self.address) add('fail', 'no-address', 'No Tailscale IPv4 address on this computer');
-  else if (!interfaceFor(self.address, interfaces)) add('fail', 'no-interface', 'Windows has no single adapter with ' + self.address);
+  else if (!interfaceFor(self.address, interfaces))
+    add('fail', 'no-interface', 'Windows has no single adapter with ' + self.address);
   else add('ok', 'interface', 'Adapter "' + interfaceFor(self.address, interfaces) + '" carries ' + self.address);
   if (!acme) {
-    if (!self.name || !isTailnetHostname(self.name)) add('fail', 'no-dns-name', 'No MagicDNS name; enable MagicDNS in the admin console');
-    else if (!status.certDomains.includes(self.name)) add('fail', 'no-https', 'HTTPS certificates are not enabled for ' + self.name + ' (admin console, DNS page)');
+    if (!self.name || !isTailnetHostname(self.name))
+      add('fail', 'no-dns-name', 'No MagicDNS name; enable MagicDNS in the admin console');
+    else if (!status.certDomains.includes(self.name))
+      add('fail', 'no-https', 'HTTPS certificates are not enabled for ' + self.name + ' (admin console, DNS page)');
     else add('ok', 'https', 'HTTPS certificates are available for ' + self.name);
   }
   const certificateName = gateway?.hostname ?? (acme ? remote?.hostname : self.name);
-  if (certificateName) add('info', 'public-name', 'The certificate name is published in public Certificate Transparency logs; "' + certificateName + '" must not reveal private information.');
+  if (certificateName)
+    add(
+      'info',
+      'public-name',
+      'The certificate name is published in public Certificate Transparency logs; "' +
+        certificateName +
+        '" must not reveal private information.',
+    );
   if (self.keyExpiry) {
     const days = Math.floor((Date.parse(self.keyExpiry) - now) / day);
-    add(days < 0 ? 'fail' : 'warn', 'key-expiry', days < 0 ? 'This computer\'s Tailscale key has expired; remote access is down until it signs in again.'
-      : 'This computer\'s Tailscale key expires in ' + days + ' days. For an always-on home server disable key expiry for it in the admin console (Machines), or the connection stops silently.');
-  } else if (self.address) add('ok', 'key-expiry', 'This computer\'s key has no expiry date');
+    add(
+      days < 0 ? 'fail' : 'warn',
+      'key-expiry',
+      days < 0
+        ? "This computer's Tailscale key has expired; remote access is down until it signs in again."
+        : "This computer's Tailscale key expires in " +
+            days +
+            ' days. For an always-on home server disable key expiry for it in the admin console (Machines), or the connection stops silently.',
+    );
+  } else if (self.address) add('ok', 'key-expiry', "This computer's key has no expiry date");
   if (!gateway) add('info', 'not-configured', 'The remote listener is not configured yet. Run "prepare".');
   else {
     const expectedName = acme ? remote?.hostname : self.name;
     if (gateway.address !== self.address || (expectedName !== undefined && gateway.hostname !== expectedName)) {
-      add('fail', 'gateway-mismatch', 'The remote listener names ' + gateway.hostname + ' / ' + gateway.address + ', but ' + (acme ? 'the site expects ' + (expectedName ?? '?') + ' and ' : '') +
-        'Tailscale reports ' + self.address + '. Run "prepare --yes" again' + (acme ? ' and update the DNS record' : '') + '.');
+      add(
+        'fail',
+        'gateway-mismatch',
+        'The remote listener names ' +
+          gateway.hostname +
+          ' / ' +
+          gateway.address +
+          ', but ' +
+          (acme ? 'the site expects ' + (expectedName ?? '?') + ' and ' : '') +
+          'Tailscale reports ' +
+          self.address +
+          '. Run "prepare --yes" again' +
+          (acme ? ' and update the DNS record' : '') +
+          '.',
+      );
     } else add('ok', 'gateway', 'The remote listener is set for ' + gateway.origin);
     for (const range of gateway.subnets) {
       const address = range.replace('/32', '');
       const peer = status.peers.find(item => item.address === address);
-      if (!peer) add('warn', 'peer-missing', 'Allowed client ' + address + ' is not in this tailnet any more (a reinstalled device gets a new address); replace it with "prepare --yes --add".');
-      else if (!peer.online) add('info', 'peer-offline', 'Allowed client "' + (peer.host || address) + '" is offline now');
-      else if (!peer.direct && !peer.active) add('info', 'peer-idle', 'Client "' + (peer.host || address) + '" is online but idle; open HomeHub on it and run "check" again to see whether the path is direct.');
-      else if (!peer.direct && peer.relay) add('warn', 'peer-relay', 'Client "' + (peer.host || address) + '" connects through a relay (' + peer.relay + '); video may be slow. Check "tailscale status" after a minute.');
+      if (!peer)
+        add(
+          'warn',
+          'peer-missing',
+          'Allowed client ' +
+            address +
+            ' is not in this tailnet any more (a reinstalled device gets a new address); replace it with "prepare --yes --add".',
+        );
+      else if (!peer.online)
+        add('info', 'peer-offline', 'Allowed client "' + (peer.host || address) + '" is offline now');
+      else if (!peer.direct && !peer.active)
+        add(
+          'info',
+          'peer-idle',
+          'Client "' +
+            (peer.host || address) +
+            '" is online but idle; open HomeHub on it and run "check" again to see whether the path is direct.',
+        );
+      else if (!peer.direct && peer.relay)
+        add(
+          'warn',
+          'peer-relay',
+          'Client "' +
+            (peer.host || address) +
+            '" connects through a relay (' +
+            peer.relay +
+            '); video may be slow. Check "tailscale status" after a minute.',
+        );
       else add('ok', 'peer', 'Client "' + (peer.host || address) + '" is online' + (peer.direct ? ' (direct)' : ''));
     }
   }
   if (acme && remote && dns) {
     const exact = addresses => Array.isArray(addresses) && addresses.length === 1 && addresses[0] === self.address;
     if (exact(dns.system)) add('ok', 'dns-remote', remote.hostname + ' resolves to ' + self.address);
-    else if (exact(dns.public)) add('fail', 'dns-remote', remote.hostname + ' resolves correctly through 1.1.1.1 but not on this computer (' + (dns.system?.join(', ') || 'no answer') +
-      '). A router or filter may block private answers; set a global nameserver with "Override local DNS" in the Tailscale DNS page.');
-    else add('fail', 'dns-remote', remote.hostname + ' does not resolve to ' + (self.address ?? 'the Tailscale address') + ' (system: ' + (dns.system?.join(', ') || 'no answer') +
-      ', 1.1.1.1: ' + (dns.public?.join(', ') || 'no answer') + '). Create an A record (DNS only, not proxied) in Cloudflare.');
+    else if (exact(dns.public))
+      add(
+        'fail',
+        'dns-remote',
+        remote.hostname +
+          ' resolves correctly through 1.1.1.1 but not on this computer (' +
+          (dns.system?.join(', ') || 'no answer') +
+          '). A router or filter may block private answers; set a global nameserver with "Override local DNS" in the Tailscale DNS page.',
+      );
+    else
+      add(
+        'fail',
+        'dns-remote',
+        remote.hostname +
+          ' does not resolve to ' +
+          (self.address ?? 'the Tailscale address') +
+          ' (system: ' +
+          (dns.system?.join(', ') || 'no answer') +
+          ', 1.1.1.1: ' +
+          (dns.public?.join(', ') || 'no answer') +
+          '). Create an A record (DNS only, not proxied) in Cloudflare.',
+      );
   }
   if (certificateExpiresAt) {
     const days = Math.floor((Date.parse(certificateExpiresAt) - now) / day);
-    const renew = acme ? 'check the "HomeHub-ACME renew" task of win-acme' : 'run "renew --yes" and schedule it with "install-renewal --yes"';
-    add(days < 0 ? 'fail' : days < 21 ? 'warn' : 'ok', acme ? 'acme-remote' : 'certificate', days < 0 ? 'The certificate of the remote listener has expired; ' + renew + '.' :
-      'The certificate of the remote listener is valid for ' + days + ' more days' + (days < 21 ? '; ' + renew : ''));
-  } else if (gateway) add('fail', acme ? 'acme-remote' : 'certificate', acme ? 'No usable certificate for ' + gateway.hostname + '; run Prepare-CloudCertificate.bat -Gateway remote.' : 'No usable published certificate; run "prepare --tls tailscale --yes".');
-  if (!local) add('info', 'local-listener', 'No local listener here: the site cannot prefer a local connection on this computer (Setup-CloudLocal.bat sets one).');
-  else if (reachable.local === false) add('warn', 'local-listener', 'The local listener ' + local.origin + ' does not answer; is HomeHub running? Check Manage.cmd lan-status.');
+    const renew = acme
+      ? 'check the "HomeHub-ACME renew" task of win-acme'
+      : 'run "renew --yes" and schedule it with "install-renewal --yes"';
+    add(
+      days < 0 ? 'fail' : days < 21 ? 'warn' : 'ok',
+      acme ? 'acme-remote' : 'certificate',
+      days < 0
+        ? 'The certificate of the remote listener has expired; ' + renew + '.'
+        : 'The certificate of the remote listener is valid for ' +
+            days +
+            ' more days' +
+            (days < 21 ? '; ' + renew : ''),
+    );
+  } else if (gateway)
+    add(
+      'fail',
+      acme ? 'acme-remote' : 'certificate',
+      acme
+        ? 'No usable certificate for ' + gateway.hostname + '; run Prepare-CloudCertificate.bat -Gateway remote.'
+        : 'No usable published certificate; run "prepare --tls tailscale --yes".',
+    );
+  if (!local)
+    add(
+      'info',
+      'local-listener',
+      'No local listener here: the site cannot prefer a local connection on this computer (Setup-CloudLocal.bat sets one).',
+    );
+  else if (reachable.local === false)
+    add(
+      'warn',
+      'local-listener',
+      'The local listener ' + local.origin + ' does not answer; is HomeHub running? Check Manage.cmd lan-status.',
+    );
   else if (reachable.local === true) add('ok', 'local-listener', 'The local listener answers at ' + local.origin);
-  if (gateway && reachable.remote === false) add('fail', 'remote-listener', 'The remote listener does not answer with a valid certificate on ' + gateway.address + ':' + gateway.port + '; check Manage.cmd lan-status.');
-  else if (gateway && reachable.remote === true) add('ok', 'remote-listener', 'The remote listener answers on ' + gateway.address + ':' + gateway.port + ' with a valid certificate for ' + gateway.hostname);
-  if (firewall === 'missing') add('warn', 'firewall', 'No "' + firewallRuleName + '" Windows Firewall rule; without one the Tailscale adapter may block the gateway port. Run "prepare --yes --firewall" as administrator.');
+  if (gateway && reachable.remote === false)
+    add(
+      'fail',
+      'remote-listener',
+      'The remote listener does not answer with a valid certificate on ' +
+        gateway.address +
+        ':' +
+        gateway.port +
+        '; check Manage.cmd lan-status.',
+    );
+  else if (gateway && reachable.remote === true)
+    add(
+      'ok',
+      'remote-listener',
+      'The remote listener answers on ' +
+        gateway.address +
+        ':' +
+        gateway.port +
+        ' with a valid certificate for ' +
+        gateway.hostname,
+    );
+  if (firewall === 'missing')
+    add(
+      'warn',
+      'firewall',
+      'No "' +
+        firewallRuleName +
+        '" Windows Firewall rule; without one the Tailscale adapter may block the gateway port. Run "prepare --yes --firewall" as administrator.',
+    );
   else if (firewall === 'present') add('ok', 'firewall', 'Windows Firewall rule "' + firewallRuleName + '" exists');
   return out;
 }
@@ -178,17 +376,23 @@ export function tailnetFindings({ status, interfaces = networkInterfaces(), gate
 /** The exact PowerShell the firewall step runs: only the Tailscale adapter, this address, this port and the named clients. */
 export function firewallScript({ address, port, interfaceName, peers }) {
   const quote = value => "'" + String(value).replaceAll("'", "''") + "'";
-  if (!ipv4Pattern.test(address) || !Number.isInteger(port) || !peers.every(peer => ipv4Pattern.test(peer))) throw new Error('Unsafe firewall values');
-  return `Get-NetFirewallRule -Name ${quote(firewallRuleName)} -ErrorAction SilentlyContinue | Remove-NetFirewallRule; ` +
+  if (!ipv4Pattern.test(address) || !Number.isInteger(port) || !peers.every(peer => ipv4Pattern.test(peer)))
+    throw new Error('Unsafe firewall values');
+  return (
+    `Get-NetFirewallRule -Name ${quote(firewallRuleName)} -ErrorAction SilentlyContinue | Remove-NetFirewallRule; ` +
     `New-NetFirewallRule -Name ${quote(firewallRuleName)} -DisplayName 'HomeHub over Tailscale' -Direction Inbound -Action Allow -Profile Any -Protocol TCP ` +
-    `-InterfaceAlias ${quote(interfaceName)} -LocalAddress ${quote(address)} -LocalPort ${port} -RemoteAddress ${peers.map(quote).join(',')} -EdgeTraversalPolicy Block | Out-Null`;
+    `-InterfaceAlias ${quote(interfaceName)} -LocalAddress ${quote(address)} -LocalPort ${port} -RemoteAddress ${peers.map(quote).join(',')} -EdgeTraversalPolicy Block | Out-Null`
+  );
 }
 
 /** A full TLS handshake with certificate and name verification, no HTTP request: does the listener answer here? */
 export function answersTls({ host, port, servername, timeout = 5000 }) {
   return new Promise(resolve => {
     const socket = connect({ host, port, servername, rejectUnauthorized: true, timeout });
-    const done = ok => { socket.destroy(); resolve(ok); };
+    const done = ok => {
+      socket.destroy();
+      resolve(ok);
+    };
     socket.once('secureConnect', () => done(socket.authorized));
     socket.once('error', () => done(false));
     socket.once('timeout', () => done(false));
@@ -198,15 +402,28 @@ export function answersTls({ host, port, servername, timeout = 5000 }) {
 // ---- command line (side effects live below this line) ----
 
 async function tailscale(...args) {
-  const candidates = [process.env.TAILSCALE_CLI, 'tailscale', join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')].filter(Boolean);
+  const candidates = [
+    process.env.TAILSCALE_CLI,
+    'tailscale',
+    join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe'),
+  ].filter(Boolean);
   let last;
   for (const command of candidates) {
-    try { return (await run(command, args, { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 60000 })).stdout; }
-    catch (error) { last = error; if (error.code !== 'ENOENT') break; }
+    try {
+      return (await run(command, args, { windowsHide: true, maxBuffer: 8 * 1024 * 1024, timeout: 60000 })).stdout;
+    } catch (error) {
+      last = error;
+      if (error.code !== 'ENOENT') break;
+    }
   }
-  throw new Error(last?.code === 'ENOENT' ? 'Tailscale command line not found. Install Tailscale on this computer (set TAILSCALE_CLI to its tailscale.exe path if needed).' : 'tailscale ' + args[0] + ' failed: ' + (last?.stderr || last?.message || '').trim().split('\n')[0]);
+  throw new Error(
+    last?.code === 'ENOENT'
+      ? 'Tailscale command line not found. Install Tailscale on this computer (set TAILSCALE_CLI to its tailscale.exe path if needed).'
+      : 'tailscale ' + args[0] + ' failed: ' + (last?.stderr || last?.message || '').trim().split('\n')[0],
+  );
 }
-const powershell = command => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 60000 });
+const powershell = command =>
+  run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 60000 });
 const liveStatus = async () => readTailscaleStatus(JSON.parse(await tailscale('status', '--json')));
 async function listener(directory, id) {
   const value = (await currentListeners(directory)).listeners[id];
@@ -216,24 +433,39 @@ async function cloudRemote() {
   return remoteGateway(await readCloudConfig(await defaultCloudConfig()).catch(() => null));
 }
 async function resolved(hostname) {
-  const system = await lookup(hostname, { all: true, family: 4 }).then(rows => rows.map(row => row.address), () => null);
+  const system = await lookup(hostname, { all: true, family: 4 }).then(
+    rows => rows.map(row => row.address),
+    () => null,
+  );
   const resolver = new Resolver({ timeout: 4000, tries: 1 });
   resolver.setServers(['1.1.1.1']);
   return { system, public: await resolver.resolve4(hostname).catch(() => null) };
 }
 async function firewallState() {
   if (process.platform !== 'win32') return 'unknown';
-  try { return (await powershell(`if (Get-NetFirewallRule -Name '${firewallRuleName}' -ErrorAction SilentlyContinue) { 'present' } else { 'missing' }`)).stdout.trim() === 'present' ? 'present' : 'missing'; }
-  catch { return 'unknown'; }
+  try {
+    return (
+      await powershell(
+        `if (Get-NetFirewallRule -Name '${firewallRuleName}' -ErrorAction SilentlyContinue) { 'present' } else { 'missing' }`,
+      )
+    ).stdout.trim() === 'present'
+      ? 'present'
+      : 'missing';
+  } catch {
+    return 'unknown';
+  }
 }
 async function issueAndPublish(directory, hostname) {
   const folder = join(directory, 'tailnet-issuance-' + randomUUID());
   await mkdir(folder, { mode: 0o700 });
   try {
-    const cert = join(folder, 'certificate.pem'), key = join(folder, 'private-key.pem');
+    const cert = join(folder, 'certificate.pem'),
+      key = join(folder, 'private-key.pem');
     await tailscale('cert', '--cert-file=' + cert, '--key-file=' + key, hostname);
     return await publishTailnetCertificate(directory, hostname, cert, key);
-  } finally { await rm(folder, { recursive: true, force: true }); }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 function parse(argv) {
   const options = { yes: false, firewall: false, add: false, force: false, port: undefined, tls: 'acme', peers: [] };
@@ -251,56 +483,131 @@ function parse(argv) {
   }
   return { command, options };
 }
-const usage = 'Usage: Setup-Tailnet.bat check | peers | prepare --peer <device name or address> [--peer ...] [--tls acme|tailscale] [--port N] [--add] [--firewall] [--yes]' +
+const usage =
+  'Usage: Setup-Tailnet.bat check | peers | prepare --peer <device name or address> [--peer ...] [--tls acme|tailscale] [--port N] [--add] [--firewall] [--yes]' +
   ' | migrate [--yes] | renew [--force] --yes | install-renewal --yes';
 
-export async function main(argv, directory = resolve(process.env.HOMEHUB_DATA || join(process.env.LOCALAPPDATA, 'HomeHub')), log = console.log) {
+export async function main(
+  argv,
+  directory = resolve(process.env.HOMEHUB_DATA || join(process.env.LOCALAPPDATA, 'HomeHub')),
+  log = console.log,
+) {
   const { command, options } = parse(argv);
   if (command === 'check') {
     const status = await liveStatus();
     const remote = await cloudRemote();
     const gateway = await listener(directory, 'remote').catch(() => null);
     const local = await listener(directory, 'local').catch(() => null);
-    const certificateExpiresAt = gateway ? (await gatewayTls(directory, gateway.hostname, gateway.tlsSource).catch(() => null))?.expiresAt ?? null : null;
+    const certificateExpiresAt = gateway
+      ? ((await gatewayTls(directory, gateway.hostname, gateway.tlsSource).catch(() => null))?.expiresAt ?? null)
+      : null;
     const acme = gateway ? gateway.tlsSource === 'acme' : remote !== undefined;
     const reachable = {
       ...(local && { local: await answersTls({ host: local.address, port: local.port, servername: local.hostname }) }),
-      ...(gateway && { remote: await answersTls({ host: gateway.address, port: gateway.port, servername: gateway.hostname }) }),
+      ...(gateway && {
+        remote: await answersTls({ host: gateway.address, port: gateway.port, servername: gateway.hostname }),
+      }),
     };
-    const findings = tailnetFindings({ status, gateway, local, firewall: await firewallState(), certificateExpiresAt, remote: acme ? remote : undefined,
-      dns: acme && remote ? await resolved(remote.hostname) : null, reachable });
+    const findings = tailnetFindings({
+      status,
+      gateway,
+      local,
+      firewall: await firewallState(),
+      certificateExpiresAt,
+      remote: acme ? remote : undefined,
+      dns: acme && remote ? await resolved(remote.hostname) : null,
+      reachable,
+    });
     for (const item of findings) log('[' + item.level.toUpperCase().padEnd(4) + '] ' + item.message);
-    if (gateway) log('\n' + (gateway.cloudOrigin ? 'Open on every allowed device (Tailscale connected): ' + gateway.cloudOrigin + '/  (direct: ' + gateway.origin + '/)'
-      : 'Open on every allowed device (Tailscale connected): ' + gateway.origin + '/'));
+    if (gateway)
+      log(
+        '\n' +
+          (gateway.cloudOrigin
+            ? 'Open on every allowed device (Tailscale connected): ' +
+              gateway.cloudOrigin +
+              '/  (direct: ' +
+              gateway.origin +
+              '/)'
+            : 'Open on every allowed device (Tailscale connected): ' + gateway.origin + '/'),
+      );
     return findings.some(item => item.level === 'fail') ? 1 : 0;
   }
   if (command === 'peers') {
     const status = await liveStatus();
-    for (const peer of status.peers) log((peer.address || '-').padEnd(16) + (peer.online ? 'online ' : 'offline') + '  ' + (peer.os || '?').padEnd(10) + (peer.host || peer.name));
+    for (const peer of status.peers)
+      log(
+        (peer.address || '-').padEnd(16) +
+          (peer.online ? 'online ' : 'offline') +
+          '  ' +
+          (peer.os || '?').padEnd(10) +
+          (peer.host || peer.name),
+      );
     return 0;
   }
   if (command === 'prepare') {
     const status = await liveStatus();
     const current = options.add ? await listener(directory, 'remote') : null;
     const existing = current?.subnets.map(range => range.replace('/32', '')) ?? [];
-    const plan = planTailnet({ status, requested: options.peers, port: options.port, existing, tls: options.tls,
-      remote: options.tls === 'acme' ? await cloudRemote() : undefined });
-    log('Plan: remote listener https://' + plan.hostname + ':' + plan.port + ' on ' + plan.address + ' (adapter "' + plan.interfaceName + '"), certificate: ' + plan.tlsSource +
-      '\nAllowed clients: ' + plan.peers.join(', ') + '\nThe local listener is not changed.');
+    const plan = planTailnet({
+      status,
+      requested: options.peers,
+      port: options.port,
+      existing,
+      tls: options.tls,
+      remote: options.tls === 'acme' ? await cloudRemote() : undefined,
+    });
+    log(
+      'Plan: remote listener https://' +
+        plan.hostname +
+        ':' +
+        plan.port +
+        ' on ' +
+        plan.address +
+        ' (adapter "' +
+        plan.interfaceName +
+        '"), certificate: ' +
+        plan.tlsSource +
+        '\nAllowed clients: ' +
+        plan.peers.join(', ') +
+        '\nThe local listener is not changed.',
+    );
     if (plan.tlsSource === 'acme') {
       const certificate = await gatewayTls(directory, plan.hostname, 'acme').catch(() => null);
-      if (!certificate) throw new Error('No valid certificate for ' + plan.hostname + ' yet. Run Prepare-CloudCertificate.bat -Gateway remote as administrator, then repeat.');
+      if (!certificate)
+        throw new Error(
+          'No valid certificate for ' +
+            plan.hostname +
+            ' yet. Run Prepare-CloudCertificate.bat -Gateway remote as administrator, then repeat.',
+        );
       log('Certificate (win-acme) valid until ' + certificate.expiresAt);
     }
-    log('Steps: ' + (plan.tlsSource === 'tailscale' ? 'issue and publish the Tailscale certificate, ' : '') + 'save the remote listener in gateways.json (a backup of the current file is kept)' +
-      (options.firewall ? ', create the Windows Firewall rule "' + firewallRuleName + '"' : '') + '.');
-    if (!options.yes) { log('Nothing changed. Repeat with --yes to apply.'); return 0; }
-    if (plan.tlsSource === 'tailscale') log('Certificate published, valid until ' + (await issueAndPublish(directory, plan.hostname)).expiresAt);
+    log(
+      'Steps: ' +
+        (plan.tlsSource === 'tailscale' ? 'issue and publish the Tailscale certificate, ' : '') +
+        'save the remote listener in gateways.json (a backup of the current file is kept)' +
+        (options.firewall ? ', create the Windows Firewall rule "' + firewallRuleName + '"' : '') +
+        '.',
+    );
+    if (!options.yes) {
+      log('Nothing changed. Repeat with --yes to apply.');
+      return 0;
+    }
+    if (plan.tlsSource === 'tailscale')
+      log('Certificate published, valid until ' + (await issueAndPublish(directory, plan.hostname)).expiresAt);
     const saved = await configureTailnet({ directory, ...plan });
-    log('Remote listener saved: ' + saved.origin + (saved.backup ? ' (previous file kept in ' + saved.backup + ')' : '') +
-      (saved.tookOver?.length ? '; taken over from lan.json: ' + saved.tookOver.join(', ') : ''));
-    if (options.firewall) { await powershell(firewallScript(plan)); log('Firewall rule created.'); }
-    else log('No firewall change made. Run again with --firewall as administrator, or create the scoped rule yourself (see docs/tailnet.md).');
+    log(
+      'Remote listener saved: ' +
+        saved.origin +
+        (saved.backup ? ' (previous file kept in ' + saved.backup + ')' : '') +
+        (saved.tookOver?.length ? '; taken over from lan.json: ' + saved.tookOver.join(', ') : ''),
+    );
+    if (options.firewall) {
+      await powershell(firewallScript(plan));
+      log('Firewall rule created.');
+    } else
+      log(
+        'No firewall change made. Run again with --firewall as administrator, or create the scoped rule yourself (see docs/tailnet.md).',
+      );
     log('Next: wait about 30 seconds and run "check".');
     return 0;
   }
@@ -308,8 +615,24 @@ export async function main(argv, directory = resolve(process.env.HOMEHUB_DATA ||
     const plan = await planGatewayMigration({ directory, remote: await cloudRemote() });
     log('Proposed gateways.json (lan.json and its backups stay as they are):');
     for (const note of plan.notes) log('  - ' + note);
-    for (const [id, value] of Object.entries(plan.listeners)) log('  ' + id + ': https://' + value.hostname + ':' + value.port + ' on ' + value.address + ' (' + (value.scope ?? 'lan') + ')');
-    if (!options.yes) { log('Nothing changed. Repeat with --yes to write gateways.json.'); return 0; }
+    for (const [id, value] of Object.entries(plan.listeners))
+      log(
+        '  ' +
+          id +
+          ': https://' +
+          value.hostname +
+          ':' +
+          value.port +
+          ' on ' +
+          value.address +
+          ' (' +
+          (value.scope ?? 'lan') +
+          ')',
+      );
+    if (!options.yes) {
+      log('Nothing changed. Repeat with --yes to write gateways.json.');
+      return 0;
+    }
     const written = await applyGatewayMigration({ directory, listeners: plan.listeners });
     log('Saved ' + written.path + '. Wait about 30 seconds, then run Manage.cmd lan-status and "check".');
     return 0;
@@ -317,27 +640,74 @@ export async function main(argv, directory = resolve(process.env.HOMEHUB_DATA ||
   if (command === 'renew') {
     const gateway = await listener(directory, 'remote');
     if (!gateway) throw new Error('No remote listener is configured');
-    if (gateway.tlsSource !== 'tailscale') { log('The remote listener uses ' + gateway.hostname + ' with its win-acme certificate; win-acme renews it as SYSTEM. Nothing to do here.'); return 0; }
+    if (gateway.tlsSource !== 'tailscale') {
+      log(
+        'The remote listener uses ' +
+          gateway.hostname +
+          ' with its win-acme certificate; win-acme renews it as SYSTEM. Nothing to do here.',
+      );
+      return 0;
+    }
     const current = await gatewayTls(directory, gateway.hostname, 'tailscale').catch(() => null);
-    if (current && !options.force && Date.parse(current.expiresAt) - Date.now() > 30 * day) { log('Certificate is valid until ' + current.expiresAt + '; no renewal needed.'); return 0; }
-    if (!options.yes) { log('Certificate renewal is due. Repeat with --yes to issue and publish it.'); return 0; }
+    if (current && !options.force && Date.parse(current.expiresAt) - Date.now() > 30 * day) {
+      log('Certificate is valid until ' + current.expiresAt + '; no renewal needed.');
+      return 0;
+    }
+    if (!options.yes) {
+      log('Certificate renewal is due. Repeat with --yes to issue and publish it.');
+      return 0;
+    }
     const published = await issueAndPublish(directory, gateway.hostname);
     log('Certificate renewed, valid until ' + published.expiresAt);
     return 0;
   }
   if (command === 'install-renewal') {
     const gateway = await listener(directory, 'remote').catch(() => null);
-    if (gateway?.tlsSource === 'acme') { log('The remote listener uses a win-acme certificate, renewed by its SYSTEM task. No HomeHub task is needed.'); return 0; }
-    if (!options.yes) { log('This creates the scheduled task "HomeHub Tailnet certificate" for the current Windows user (daily, only renews within 30 days of expiry). Repeat with --yes.'); return 0; }
+    if (gateway?.tlsSource === 'acme') {
+      log('The remote listener uses a win-acme certificate, renewed by its SYSTEM task. No HomeHub task is needed.');
+      return 0;
+    }
+    if (!options.yes) {
+      log(
+        'This creates the scheduled task "HomeHub Tailnet certificate" for the current Windows user (daily, only renews within 30 days of expiry). Repeat with --yes.',
+      );
+      return 0;
+    }
     const script = fileURLToPath(import.meta.url);
-    await run('schtasks.exe', ['/Create', '/TN', 'HomeHub Tailnet certificate', '/SC', 'DAILY', '/ST', '04:15', '/RL', 'LIMITED', '/F',
-      '/TR', '"' + process.execPath + '" "' + script + '" renew --yes'], { windowsHide: true });
-    log('Scheduled task created. It runs only while this Windows user is signed in; check it with "check" after the first renewal window.');
+    await run(
+      'schtasks.exe',
+      [
+        '/Create',
+        '/TN',
+        'HomeHub Tailnet certificate',
+        '/SC',
+        'DAILY',
+        '/ST',
+        '04:15',
+        '/RL',
+        'LIMITED',
+        '/F',
+        '/TR',
+        '"' + process.execPath + '" "' + script + '" renew --yes',
+      ],
+      { windowsHide: true },
+    );
+    log(
+      'Scheduled task created. It runs only while this Windows user is signed in; check it with "check" after the first renewal window.',
+    );
     return 0;
   }
   throw new Error(usage);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main(process.argv.slice(2)).then(code => { process.exitCode = code; }, error => { console.error('Tailnet setup failed: ' + error.message); process.exitCode = 1; });
+  main(process.argv.slice(2)).then(
+    code => {
+      process.exitCode = code;
+    },
+    error => {
+      console.error('Tailnet setup failed: ' + error.message);
+      process.exitCode = 1;
+    },
+  );
 }

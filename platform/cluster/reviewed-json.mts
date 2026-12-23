@@ -12,6 +12,7 @@ export async function reviewedJson(path: string, digest: string, label: string, 
     chunks.push(chunk);
   }
   const file = Buffer.concat(chunks);
-  if (createHash('sha256').update(file).digest('hex') !== digest.toLowerCase()) throw new Error(label + ' file changed after review');
+  if (createHash('sha256').update(file).digest('hex') !== digest.toLowerCase())
+    throw new Error(label + ' file changed after review');
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file));
 }

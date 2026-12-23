@@ -23,50 +23,96 @@ test('Manual command warnings resolve independently of other devices', () => {
 
 const web = fileURLToPath(new URL('../dist/web/', import.meta.url));
 
-test('Mounted climate schedule creation is available to a controller and hidden for a viewer', { timeout: 30000 }, async t => {
-  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  t.after(() => browser.close());
-  const device = {id:'000000000001',name:'מזגן בדיקה',area:'בית',favorite:false,online:true,ip:'192.168.1.2',version:1,
-    firmware:'fixture',last_seen:1700000000,capabilities:['power','mode','temperature','fan','vertical','horizontal','sleep','quiet'],state:{power:0,mode:1,temperature:23}};
-  const overview = {devices:[device],schedules:[],groups:[],history:[],discovery:null,health:null,
-    display:{theme:'light',layout:'cards',size:'normal',sort:'manual',order:[],network:null}};
-  const writes=[];
-  for (const role of ['control','view']) {
-    const page=await browser.newPage();
-    try {
-      await page.route('http://climate.test/apps/climate/**', async route=>{
-        const path=new URL(route.request().url()).pathname.replace('/apps/climate','');
-        if(path==='/api/overview')return route.fulfill({json:overview});
-        if(path==='/api/schedules'&&route.request().method()==='POST'){writes.push(route.request().postDataJSON());return route.fulfill({json:{ok:true}});}
-        if(path.startsWith('/api/'))return route.fulfill({json:{}});
-        if(path==='/')return route.fulfill({contentType:'text/html',body:(await readFile(join(web,'index.html'),'utf8')).replace('</head>',`<meta name="homehub-gateway-role" content="${role}"></head>`)});
-        return route.fulfill({path:join(web,path)});
-      });
-      await page.routeWebSocket('**/api/events',socket=>socket.send(JSON.stringify(overview)));
-      await page.goto('http://climate.test/apps/climate/#schedules');
-      await page.getByText('מרכז התזמונים').waitFor();
-      const create=page.getByRole('button',{name:'תזמון חדש'});
-      if(role==='view'){assert.equal(await create.count(),0);continue;}
-      await create.click();
-      await page.getByLabel('שם התזמון').fill('בדיקה');
-      await page.getByRole('checkbox',{name:device.name}).check();
-      await page.getByRole('combobox',{name:'מצב עבודה',exact:true}).selectOption('4');
-      await page.getByLabel('טמפרטורה',{exact:true}).fill('26');
-      await page.getByRole('combobox',{name:'מהירות מפוח',exact:true}).selectOption('3');
-      await page.getByRole('combobox',{name:'תריס אנכי',exact:true}).selectOption('9');
-      await page.getByRole('combobox',{name:'תריס אופקי',exact:true}).selectOption('4');
-      await page.getByText('הגדרות נוספות',{exact:true}).click();
-      await page.getByRole('combobox',{name:'מצב שקט',exact:true}).selectOption('2');
-      await page.getByRole('combobox',{name:'מצב שינה',exact:true}).selectOption('1');
-      await page.getByRole('button',{name:'שמירת תזמון'}).click();
-      await page.getByText('התזמון נשמר').waitFor();
-    } finally {await page.close();}
-  }
-  assert.equal(writes.length,1);
-  assert.deepEqual(writes[0].devices,[device.id]);
-  assert.deepEqual(writes[0].action,{power:1,mode:4,temperature:26,fan:3,vertical:9,horizontal:4,quiet:2,sleep:1});
-});
+test(
+  'Mounted climate schedule creation is available to a controller and hidden for a viewer',
+  { timeout: 30000 },
+  async t => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    const device = {
+      id: '000000000001',
+      name: 'מזגן בדיקה',
+      area: 'בית',
+      favorite: false,
+      online: true,
+      ip: '192.168.1.2',
+      version: 1,
+      firmware: 'fixture',
+      last_seen: 1700000000,
+      capabilities: ['power', 'mode', 'temperature', 'fan', 'vertical', 'horizontal', 'sleep', 'quiet'],
+      state: { power: 0, mode: 1, temperature: 23 },
+    };
+    const overview = {
+      devices: [device],
+      schedules: [],
+      groups: [],
+      history: [],
+      discovery: null,
+      health: null,
+      display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+    };
+    const writes = [];
+    for (const role of ['control', 'view']) {
+      const page = await browser.newPage();
+      try {
+        await page.route('http://climate.test/apps/climate/**', async route => {
+          const path = new URL(route.request().url()).pathname.replace('/apps/climate', '');
+          if (path === '/api/overview') return route.fulfill({ json: overview });
+          if (path === '/api/schedules' && route.request().method() === 'POST') {
+            writes.push(route.request().postDataJSON());
+            return route.fulfill({ json: { ok: true } });
+          }
+          if (path.startsWith('/api/')) return route.fulfill({ json: {} });
+          if (path === '/')
+            return route.fulfill({
+              contentType: 'text/html',
+              body: (await readFile(join(web, 'index.html'), 'utf8')).replace(
+                '</head>',
+                `<meta name="homehub-gateway-role" content="${role}"></head>`,
+              ),
+            });
+          return route.fulfill({ path: join(web, path) });
+        });
+        await page.routeWebSocket('**/api/events', socket => socket.send(JSON.stringify(overview)));
+        await page.goto('http://climate.test/apps/climate/#schedules');
+        await page.getByText('מרכז התזמונים').waitFor();
+        const create = page.getByRole('button', { name: 'תזמון חדש' });
+        if (role === 'view') {
+          assert.equal(await create.count(), 0);
+          continue;
+        }
+        await create.click();
+        await page.getByLabel('שם התזמון').fill('בדיקה');
+        await page.getByRole('checkbox', { name: device.name }).check();
+        await page.getByRole('combobox', { name: 'מצב עבודה', exact: true }).selectOption('4');
+        await page.getByLabel('טמפרטורה', { exact: true }).fill('26');
+        await page.getByRole('combobox', { name: 'מהירות מפוח', exact: true }).selectOption('3');
+        await page.getByRole('combobox', { name: 'תריס אנכי', exact: true }).selectOption('9');
+        await page.getByRole('combobox', { name: 'תריס אופקי', exact: true }).selectOption('4');
+        await page.getByText('הגדרות נוספות', { exact: true }).click();
+        await page.getByRole('combobox', { name: 'מצב שקט', exact: true }).selectOption('2');
+        await page.getByRole('combobox', { name: 'מצב שינה', exact: true }).selectOption('1');
+        await page.getByRole('button', { name: 'שמירת תזמון' }).click();
+        await page.getByText('התזמון נשמר').waitFor();
+      } finally {
+        await page.close();
+      }
+    }
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].devices, [device.id]);
+    assert.deepEqual(writes[0].action, {
+      power: 1,
+      mode: 4,
+      temperature: 26,
+      fan: 3,
+      vertical: 9,
+      horizontal: 4,
+      quiet: 2,
+      sleep: 1,
+    });
+  },
+);
 
 test('Climate cards show live operating states and step the reported setpoint', { timeout: 60_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
@@ -80,22 +126,87 @@ test('Climate cards show live operating states and step the reported setpoint', 
   page.on('pageerror', error => errors.push(error.message));
 
   const device = (index, name, state, options = {}) => ({
-    id: String(index).padStart(12, '0'), name, area: 'קומה ראשונה', favorite: false, online: true,
-    ip: `192.168.1.${index}`, version: 1, firmware: 'fixture', last_seen: 1700000000,
-    capabilities: ['power', 'mode', 'temperature'], state, ...options,
+    id: String(index).padStart(12, '0'),
+    name,
+    area: 'קומה ראשונה',
+    favorite: false,
+    online: true,
+    ip: `192.168.1.${index}`,
+    version: 1,
+    firmware: 'fixture',
+    last_seen: 1700000000,
+    capabilities: ['power', 'mode', 'temperature'],
+    state,
+    ...options,
   });
-  const cool = device(1, 'סלון', { power: 1, mode: 1, temperature: 23, room: 25, outdoor: 19, fan: 1,
-    vertical: 4, horizontal: 4, quiet: 0, turbo: 0, sleep: 0, display: 1, health: 1, energy: 0, xfan: 0, air: 0,
-    ifeel: 0, lock: 0, timer_off: 1, timer_off_minutes: 30, fault: 'E1' }, { favorite: true,
-    capabilities: ['power', 'mode', 'temperature', 'fan', 'vertical', 'horizontal', 'quiet', 'turbo', 'sleep', 'display', 'health', 'energy', 'xfan', 'air', 'ifeel', 'lock'] });
+  const cool = device(
+    1,
+    'סלון',
+    {
+      power: 1,
+      mode: 1,
+      temperature: 23,
+      room: 25,
+      outdoor: 19,
+      fan: 1,
+      vertical: 4,
+      horizontal: 4,
+      quiet: 0,
+      turbo: 0,
+      sleep: 0,
+      display: 1,
+      health: 1,
+      energy: 0,
+      xfan: 0,
+      air: 0,
+      ifeel: 0,
+      lock: 0,
+      timer_off: 1,
+      timer_off_minutes: 30,
+      fault: 'E1',
+    },
+    {
+      favorite: true,
+      capabilities: [
+        'power',
+        'mode',
+        'temperature',
+        'fan',
+        'vertical',
+        'horizontal',
+        'quiet',
+        'turbo',
+        'sleep',
+        'display',
+        'health',
+        'energy',
+        'xfan',
+        'air',
+        'ifeel',
+        'lock',
+      ],
+    },
+  );
   const heat = device(2, 'חדר שינה', { power: 1, mode: 4, temperature: 30 });
   const off = device(3, 'מטבח', { power: 0, mode: 4, temperature: 16 }, { favorite: true });
   const offline = device(4, 'משרד', { power: 1, mode: 1, temperature: 23 }, { online: false });
-  const fan = device(5, 'מסדרון', { power: 1, mode: 3, temperature: 72, fahrenheit: true }, { capabilities: ['power', 'mode'] });
+  const fan = device(
+    5,
+    'מסדרון',
+    { power: 1, mode: 3, temperature: 72, fahrenheit: true },
+    { capabilities: ['power', 'mode'] },
+  );
   const unknown = device(6, 'כניסה', {});
   const display = { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null };
-  const overview = { devices: [cool, heat, off, offline, fan, unknown], display, schedules: [], groups: [],
-    discovery: null, health: null, history: [] };
+  const overview = {
+    devices: [cool, heat, off, offline, fan, unknown],
+    display,
+    schedules: [],
+    groups: [],
+    discovery: null,
+    health: null,
+    history: [],
+  };
   // Hold both initial data paths to expose the loading-to-inventory transition.
   const initialInventory = Promise.withResolvers();
   t.after(() => initialInventory.resolve());
@@ -111,16 +222,23 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const finishCommand = Promise.withResolvers();
   const powerReceived = Promise.withResolvers();
   const finishPower = Promise.withResolvers();
-  t.after(() => { finishCommand.resolve(); finishPower.resolve(); });
+  t.after(() => {
+    finishCommand.resolve();
+    finishPower.resolve();
+  });
   await page.route('http://climate.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/overview') { await initialInventory.promise; return route.fulfill({ json: overview }); }
+    if (path === '/api/overview') {
+      await initialInventory.promise;
+      return route.fulfill({ json: overview });
+    }
     if (path === '/api/display' && route.request().method() === 'PUT') {
       displayWrites.push(route.request().postDataJSON());
       Object.assign(display, displayWrites.at(-1));
       return route.fulfill({ json: display });
     }
-    if (path === '/api/diagnostics') return route.fulfill({ json: { version: 'fixture', timezone: 'Asia/Jerusalem', online: 5, networks: [] } });
+    if (path === '/api/diagnostics')
+      return route.fulfill({ json: { version: 'fixture', timezone: 'Asia/Jerusalem', online: 5, networks: [] } });
     if (path === `/api/devices/${cool.id}/state`) {
       assert.equal(route.request().method(), 'PATCH');
       writes.push(route.request().postDataJSON());
@@ -159,7 +277,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const themeButton = page.getByRole('button', { name: 'החלפת ערכת נושא', exact: true });
   const expectTheme = theme => page.locator(`html[data-theme=${theme}]`).waitFor();
   const chooseTheme = async theme => {
-    if (await page.locator('html').getAttribute('data-theme') !== theme) await themeButton.click();
+    if ((await page.locator('html').getAttribute('data-theme')) !== theme) await themeButton.click();
     await expectTheme(theme);
   };
   // Presentation is available during loading and independent of the backend.
@@ -183,8 +301,12 @@ test('Climate cards show live operating states and step the reported setpoint', 
   home.on('pageerror', error => errors.push(error.message));
   await home.route('http://climate.test:38732/**', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/assets/presentation.js') return route.fulfill({ path: join(web, path), contentType: 'text/javascript' });
-    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html data-presentation="hub" data-theme-ports="80"><head><script src="/assets/presentation.js"></script></head><body></body></html>' });
+    if (path === '/assets/presentation.js')
+      return route.fulfill({ path: join(web, path), contentType: 'text/javascript' });
+    return route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html data-presentation="hub" data-theme-ports="80"><head><script src="/assets/presentation.js"></script></head><body></body></html>',
+    });
   });
   await home.goto('http://climate.test:38732/');
   const broadcastTheme = async theme => {
@@ -220,16 +342,33 @@ test('Climate cards show live operating states and step the reported setpoint', 
   display.size = 'normal';
   events.send(JSON.stringify(overview));
   await page.locator('.device-grid[data-size=normal]').waitFor();
-  const card = name => page.getByRole('article').filter({ has: page.getByRole('button', { name: new RegExp(`^${name}`) }) });
+  const card = name =>
+    page.getByRole('article').filter({ has: page.getByRole('button', { name: new RegExp(`^${name}`) }) });
   const up = name => card(name).getByRole('button', { name: 'העלאת טמפרטורה' });
   const down = name => card(name).getByRole('button', { name: 'הורדת טמפרטורה' });
-  const states = [[cool, 'פועל · קירור'], [heat, 'פועל · חימום'], [off, 'כבוי'], [offline, 'לא זמין'], [fan, 'פועל · אוורור'], [unknown, 'מצב לא ידוע']];
-  for (const [device, label] of states) await card(device.name).locator('.device-status').getByText(label, { exact: true }).waitFor();
+  const states = [
+    [cool, 'פועל · קירור'],
+    [heat, 'פועל · חימום'],
+    [off, 'כבוי'],
+    [offline, 'לא זמין'],
+    [fan, 'פועל · אוורור'],
+    [unknown, 'מצב לא ידוע'],
+  ];
+  for (const [device, label] of states)
+    await card(device.name).locator('.device-status').getByText(label, { exact: true }).waitFor();
   for (const theme of ['light', 'dark']) {
     await chooseTheme(theme);
-    const colors = await Promise.all([cool, heat, off].map(device => card(device.name).locator('.device-hero').evaluate(element => getComputedStyle(element).backgroundColor)));
+    const colors = await Promise.all(
+      [cool, heat, off].map(device =>
+        card(device.name)
+          .locator('.device-hero')
+          .evaluate(element => getComputedStyle(element).backgroundColor),
+      ),
+    );
     assert.equal(new Set(colors).size, 3);
-    const frames = await Promise.all([cool, heat, off].map(device => card(device.name).evaluate(element => getComputedStyle(element).backgroundColor)));
+    const frames = await Promise.all(
+      [cool, heat, off].map(device => card(device.name).evaluate(element => getComputedStyle(element).backgroundColor)),
+    );
     assert.equal(new Set(frames).size, 1, 'Operating colours belong to the hero, not the entire card');
   }
   const toolbar = page.locator('.device-section .device-toolbar');
@@ -241,17 +380,26 @@ test('Climate cards show live operating states and step the reported setpoint', 
   assert.equal(await page.getByText('שליטה באקלים בכל החדרים', { exact: true }).count(), 0);
   const assertCompactToolbar = async () => {
     const [bar, filters, counts, tools, header, grid] = await Promise.all([
-      toolbar.boundingBox(), toolbar.locator('.device-filters').boundingBox(), summary.boundingBox(),
-      toolbar.locator('.device-view-tools').boundingBox(), page.locator('.topbar').boundingBox(),
+      toolbar.boundingBox(),
+      toolbar.locator('.device-filters').boundingBox(),
+      summary.boundingBox(),
+      toolbar.locator('.device-view-tools').boundingBox(),
+      page.locator('.topbar').boundingBox(),
       page.locator('.device-grid').boundingBox(),
     ]);
     const centerY = box => box.y + box.height / 2;
-    assert.ok(Math.abs(centerY(filters) - centerY(counts)) <= 2 && Math.abs(centerY(counts) - centerY(tools)) <= 2,
-      'Desktop filters, global counts and view controls share one row');
-    assert.ok(tools.x + tools.width <= counts.x + 1 && counts.x + counts.width <= filters.x + 1,
-      'Global counts sit between the filters and the view controls in RTL order');
-    assert.ok(bar.height <= 65 && bar.y - (header.y + header.height) <= 10 && grid.y - (bar.y + bar.height) <= 10,
-      'No extra dashboard height or large gaps before the cards');
+    assert.ok(
+      Math.abs(centerY(filters) - centerY(counts)) <= 2 && Math.abs(centerY(counts) - centerY(tools)) <= 2,
+      'Desktop filters, global counts and view controls share one row',
+    );
+    assert.ok(
+      tools.x + tools.width <= counts.x + 1 && counts.x + counts.width <= filters.x + 1,
+      'Global counts sit between the filters and the view controls in RTL order',
+    );
+    assert.ok(
+      bar.height <= 65 && bar.y - (header.y + header.height) <= 10 && grid.y - (bar.y + bar.height) <= 10,
+      'No extra dashboard height or large gaps before the cards',
+    );
   };
   await assertCompactToolbar();
   await toolbar.getByRole('button', { name: 'פועלים', exact: true }).click();
@@ -274,12 +422,25 @@ test('Climate cards show live operating states and step the reported setpoint', 
       for (const width of [320, 540, 800, 1200]) {
         await page.setViewportSize({ width, height: 800 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        assert.equal(await page.locator('.device-card').evaluateAll(cards => cards.every(element => element.scrollWidth <= element.clientWidth + 1)), true);
-        assert.equal(await toolbar.evaluate(element => element.scrollWidth <= element.clientWidth + 1 &&
-          [...element.querySelectorAll('button, input, .climate-summary > span')].every(child => {
-            const outer = element.getBoundingClientRect(), inner = child.getBoundingClientRect();
-            return inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
-          })), true, 'All toolbar controls and counters remain inside the available width');
+        assert.equal(
+          await page
+            .locator('.device-card')
+            .evaluateAll(cards => cards.every(element => element.scrollWidth <= element.clientWidth + 1)),
+          true,
+        );
+        assert.equal(
+          await toolbar.evaluate(
+            element =>
+              element.scrollWidth <= element.clientWidth + 1 &&
+              [...element.querySelectorAll('button, input, .climate-summary > span')].every(child => {
+                const outer = element.getBoundingClientRect(),
+                  inner = child.getBoundingClientRect();
+                return inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
+              }),
+          ),
+          true,
+          'All toolbar controls and counters remain inside the available width',
+        );
         if (width === 1200) await assertCompactToolbar();
         const step = await up(cool.name).boundingBox();
         assert.ok(step.width >= 44 && step.height >= 44);
@@ -397,7 +558,8 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await page.getByRole('button', { name: 'מועדפים', exact: true, pressed: true }).waitFor();
   await expectTheme('dark'); // The local override survives reload even though home and server are light.
   assert.equal(await page.locator('.device-card').count(), 2);
-  const order = () => page.locator('.device-grid > .device-card').evaluateAll(cards => cards.map(item => item.dataset.id));
+  const order = () =>
+    page.locator('.device-grid > .device-card').evaluateAll(cards => cards.map(item => item.dataset.id));
   const from = await card(cool.name).locator('.device-status').boundingBox();
   const to = await card(off.name).locator('.device-status').boundingBox();
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -416,94 +578,133 @@ test('Climate cards show live operating states and step the reported setpoint', 
   assert.deepEqual(errors, []);
 });
 
-test('Climate stops offering scenes when its socket goes silent and resumes on the next snapshot', { timeout: 60_000 }, async t => {
-  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
-  await page.clock.install();
+test(
+  'Climate stops offering scenes when its socket goes silent and resumes on the next snapshot',
+  { timeout: 60_000 },
+  async t => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.clock.install();
 
-  const overview = { devices: [], schedules: [], discovery: null, health: null, history: [],
-    display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
-    groups: [{ id: 'evening', name: 'ערב', actions: { '000000000001': { power: 1 } }, revision: 'shown' }] };
-  const writes = [];
-  let online = true;
-  await page.route('http://climate.test/**', async route => {
-    const url = new URL(route.request().url());
-    if (route.request().method() !== 'GET') { writes.push(url.pathname); return route.fulfill({ json: [] }); }
-    if (url.pathname === '/api/overview') return route.fulfill({ json: overview });
-    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
-    return route.fulfill({ path: join(web, url.pathname === '/' ? 'index.html' : url.pathname) });
-  });
-  const sockets = [];
-  await page.routeWebSocket('ws://climate.test/api/events', socket => {
-    sockets.push(socket);
-    if (online) socket.send(JSON.stringify(overview));
-  });
-  await page.goto('http://climate.test/#groups');
-  const run = page.getByRole('button', { name: 'הפעלת תרחיש' });
-  await run.and(page.locator(':enabled')).waitFor();
-
-  // Snapshots at the service's own cadence keep the page connected.
-  for (let beat = 0; beat < 3; beat++) {
-    await page.clock.fastForward(20_000);
-    sockets.at(-1).send(JSON.stringify(overview));
+    const overview = {
+      devices: [],
+      schedules: [],
+      discovery: null,
+      health: null,
+      history: [],
+      display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+      groups: [{ id: 'evening', name: 'ערב', actions: { '000000000001': { power: 1 } }, revision: 'shown' }],
+    };
+    const writes = [];
+    let online = true;
+    await page.route('http://climate.test/**', async route => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== 'GET') {
+        writes.push(url.pathname);
+        return route.fulfill({ json: [] });
+      }
+      if (url.pathname === '/api/overview') return route.fulfill({ json: overview });
+      if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
+      return route.fulfill({ path: join(web, url.pathname === '/' ? 'index.html' : url.pathname) });
+    });
+    const sockets = [];
+    await page.routeWebSocket('ws://climate.test/api/events', socket => {
+      sockets.push(socket);
+      if (online) socket.send(JSON.stringify(overview));
+    });
+    await page.goto('http://climate.test/#groups');
+    const run = page.getByRole('button', { name: 'הפעלת תרחיש' });
     await run.and(page.locator(':enabled')).waitFor();
-  }
-  assert.equal(sockets.length, 1);
 
-  // The socket stays open and says nothing.
-  online = false;
-  await page.clock.fastForward(46_000);
-  await run.and(page.locator(':disabled')).waitFor();
-  await page.getByText('החיבור נותק · מוצגים הנתונים האחרונים').waitFor();
+    // Snapshots at the service's own cadence keep the page connected.
+    for (let beat = 0; beat < 3; beat++) {
+      await page.clock.fastForward(20_000);
+      sockets.at(-1).send(JSON.stringify(overview));
+      await run.and(page.locator(':enabled')).waitFor();
+    }
+    assert.equal(sockets.length, 1);
 
-  online = true;
-  for (let attempt = 0; attempt < 10 && !await run.isEnabled(); attempt++) await page.clock.fastForward(12_000);
-  await run.and(page.locator(':enabled')).waitFor();
-  assert.ok(sockets.length > 1, 'recovery uses a new socket');
-  assert.deepEqual(writes, [], 'losing and regaining the connection sends nothing');
-});
+    // The socket stays open and says nothing.
+    online = false;
+    await page.clock.fastForward(46_000);
+    await run.and(page.locator(':disabled')).waitFor();
+    await page.getByText('החיבור נותק · מוצגים הנתונים האחרונים').waitFor();
 
-test('Climate sends nothing from a confirmation that was left open while the connection dropped', { timeout: 60_000 }, async t => {
-  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
-  await page.clock.install();
+    online = true;
+    for (let attempt = 0; attempt < 10 && !(await run.isEnabled()); attempt++) await page.clock.fastForward(12_000);
+    await run.and(page.locator(':enabled')).waitFor();
+    assert.ok(sockets.length > 1, 'recovery uses a new socket');
+    assert.deepEqual(writes, [], 'losing and regaining the connection sends nothing');
+  },
+);
 
-  const overview = { devices: [{ id: '000000000001', name: 'סלון', area: '', favorite: false, online: true,
-    ip: '192.168.1.1', version: 1, firmware: 'fixture', last_seen: 1700000000, capabilities: ['power'], state: { power: 1 } }],
-    schedules: [], groups: [], discovery: null, health: null, history: [],
-    display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null } };
-  const writes = [];
-  let online = true;
-  await page.route('http://climate.test/**', async route => {
-    const url = new URL(route.request().url());
-    if (route.request().method() !== 'GET') { writes.push(url.pathname); return route.fulfill({ json: [] }); }
-    if (url.pathname === '/api/overview') return online ? route.fulfill({ json: overview }) : route.abort();
-    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
-    return route.fulfill({ path: join(web, url.pathname === '/' ? 'index.html' : url.pathname) });
-  });
-  await page.routeWebSocket('ws://climate.test/api/events', socket => {
-    if (online) socket.send(JSON.stringify(overview));
-  });
-  await page.goto('http://climate.test/');
-  const off = page.getByRole('button', { name: 'כיבוי הכול' });
-  await off.and(page.locator(':enabled')).waitFor();
-  await off.click();
-  const dialog = page.getByRole('dialog', { name: 'לכבות את כל המזגנים הרשומים?' });
-  await dialog.waitFor();
+test(
+  'Climate sends nothing from a confirmation that was left open while the connection dropped',
+  { timeout: 60_000 },
+  async t => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.clock.install();
 
-  online = false;
-  await page.clock.fastForward(46_000);
-  await off.and(page.locator(':disabled')).waitFor({ state: 'attached' });
-  await dialog.locator('button.primary').filter({ hasText: 'אישור' }).click();
-  await page.getByText('אין כרגע חיבור לשירות, ולכן הפעולה לא נשלחה.').waitFor();
-  assert.deepEqual(writes, []);
-});
+    const overview = {
+      devices: [
+        {
+          id: '000000000001',
+          name: 'סלון',
+          area: '',
+          favorite: false,
+          online: true,
+          ip: '192.168.1.1',
+          version: 1,
+          firmware: 'fixture',
+          last_seen: 1700000000,
+          capabilities: ['power'],
+          state: { power: 1 },
+        },
+      ],
+      schedules: [],
+      groups: [],
+      discovery: null,
+      health: null,
+      history: [],
+      display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+    };
+    const writes = [];
+    let online = true;
+    await page.route('http://climate.test/**', async route => {
+      const url = new URL(route.request().url());
+      if (route.request().method() !== 'GET') {
+        writes.push(url.pathname);
+        return route.fulfill({ json: [] });
+      }
+      if (url.pathname === '/api/overview') return online ? route.fulfill({ json: overview }) : route.abort();
+      if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
+      return route.fulfill({ path: join(web, url.pathname === '/' ? 'index.html' : url.pathname) });
+    });
+    await page.routeWebSocket('ws://climate.test/api/events', socket => {
+      if (online) socket.send(JSON.stringify(overview));
+    });
+    await page.goto('http://climate.test/');
+    const off = page.getByRole('button', { name: 'כיבוי הכול' });
+    await off.and(page.locator(':enabled')).waitFor();
+    await off.click();
+    const dialog = page.getByRole('dialog', { name: 'לכבות את כל המזגנים הרשומים?' });
+    await dialog.waitFor();
+
+    online = false;
+    await page.clock.fastForward(46_000);
+    await off.and(page.locator(':disabled')).waitFor({ state: 'attached' });
+    await dialog.locator('button.primary').filter({ hasText: 'אישור' }).click();
+    await page.getByText('אין כרגע חיבור לשירות, ולכן הפעולה לא נשלחה.').waitFor();
+    assert.deepEqual(writes, []);
+  },
+);
 
 test('Climate never offers to resend a command whose result is unknown', { timeout: 60_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
@@ -516,14 +717,34 @@ test('Climate never offers to resend a command whose result is unknown', { timeo
 
   const id = index => String(index).padStart(12, '0');
   const names = ['סלון', 'מטבח', 'משרד'];
-  const devices = names.map((name, index) => ({ id: id(index + 1), name, area: '', favorite: false, online: true,
-    ip: `192.168.1.${index + 1}`, version: 1, firmware: 'fixture', last_seen: 1700000000,
-    capabilities: ['power'], state: { power: 0 } }));
+  const devices = names.map((name, index) => ({
+    id: id(index + 1),
+    name,
+    area: '',
+    favorite: false,
+    online: true,
+    ip: `192.168.1.${index + 1}`,
+    version: 1,
+    firmware: 'fixture',
+    last_seen: 1700000000,
+    capabilities: ['power'],
+    state: { power: 0 },
+  }));
   const actions = Object.fromEntries(devices.map(device => [device.id, { power: 1 }]));
-  const overview = { devices, schedules: [], discovery: null, health: null, history: [],
+  const overview = {
+    devices,
+    schedules: [],
+    discovery: null,
+    health: null,
+    history: [],
     display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
-    groups: [{ id: 'evening', name: 'ערב', actions, revision: 'shown' }] };
-  const row = (index, status, state, retryable) => ({ device: id(index), status, outcome: { state, code: status, retryable } });
+    groups: [{ id: 'evening', name: 'ערב', actions, revision: 'shown' }],
+  };
+  const row = (index, status, state, retryable) => ({
+    device: id(index),
+    status,
+    outcome: { state, code: status, retryable },
+  });
   const sent = [];
   const replies = [];
   await page.route('http://climate.test/**', async route => {

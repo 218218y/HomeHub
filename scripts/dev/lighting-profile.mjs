@@ -37,16 +37,25 @@ async function regularFile(path, maximum) {
 
 export async function stageLightingProfile(id, mode, python, { dataRoot, installRoot, profileRoot } = {}) {
   if (process.platform !== 'win32') throw new Error('Lighting profile preparation requires Windows.');
-  if (!stateId(id) || !['import', 'preview'].includes(mode)) throw new Error('Use Dev.cmd profile preview|import lighting BACKUP_ID.');
+  if (!stateId(id) || !['import', 'preview'].includes(mode))
+    throw new Error('Use Dev.cmd profile preview|import lighting BACKUP_ID.');
   if (!python) throw new Error('Use Dev.cmd to prepare the Lighting profile tools.');
-  const data = await regularDirectory(resolve(dataRoot ?? process.env.HOMEHUB_DATA ?? join(process.env.LOCALAPPDATA, 'HomeHub')));
-  const install = resolve(installRoot ?? process.env.HOMEHUB_INSTALL ?? join(process.env.LOCALAPPDATA, 'Programs/HomeHub'));
-  const destinationRoot = await regularDirectory(profileRoot ?? await sandboxDirectory('lighting-prepared-profiles'));
+  const data = await regularDirectory(
+    resolve(dataRoot ?? process.env.HOMEHUB_DATA ?? join(process.env.LOCALAPPDATA, 'HomeHub')),
+  );
+  const install = resolve(
+    installRoot ?? process.env.HOMEHUB_INSTALL ?? join(process.env.LOCALAPPDATA, 'Programs/HomeHub'),
+  );
+  const destinationRoot = await regularDirectory(profileRoot ?? (await sandboxDirectory('lighting-prepared-profiles')));
   const canonicalInstall = await realpath(install).catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return install;
   });
-  if (overlaps(data, destinationRoot) || overlaps(canonicalInstall, destinationRoot) || overlaps(root, destinationRoot) && !profileRoot) {
+  if (
+    overlaps(data, destinationRoot) ||
+    overlaps(canonicalInstall, destinationRoot) ||
+    (overlaps(root, destinationRoot) && !profileRoot)
+  ) {
     throw new Error('DEV profile storage must be separate from the installation and its data.');
   }
   const backup = await regularDirectory(join(data, 'backups', id));
@@ -56,18 +65,28 @@ export async function stageLightingProfile(id, mode, python, { dataRoot, install
   await regularFile(manifestPath, 1024 * 1024);
   await regularFile(source, 64 * 1024 * 1024);
   for (const suffix of ['-wal', '-shm', '-journal']) {
-    const extra = await lstat(source + suffix).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    const extra = await lstat(source + suffix).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
     if (extra) throw new Error('The backup must contain a standalone Lighting database.');
   }
   const manifest = await verify(backup, 'backup.json', record => isBackupManifest(record, id));
   const component = manifest.apps.find(app => app.id === 'lighting');
-  if (!component || (component.dataSchema ?? 1) !== 1) throw new Error('The backup does not contain a supported Lighting data schema.');
+  if (!component || (component.dataSchema ?? 1) !== 1)
+    throw new Error('The backup does not contain a supported Lighting data schema.');
 
   const path = join(destinationRoot, id);
-  if (mode === 'import' && await lstat(path).then(() => true, error => {
-    if (error.code !== 'ENOENT') throw error;
-    return false;
-  })) throw new Error('This Lighting backup already has a prepared DEV profile.');
+  if (
+    mode === 'import' &&
+    (await lstat(path).then(
+      () => true,
+      error => {
+        if (error.code !== 'ENOENT') throw error;
+        return false;
+      },
+    ))
+  )
+    throw new Error('This Lighting backup already has a prepared DEV profile.');
 
   const stage = await mkdtemp(join(destinationRoot, '.lighting-'));
   const privateCopy = join(stage, 'source.sqlite3');
@@ -77,18 +96,47 @@ export async function stageLightingProfile(id, mode, python, { dataRoot, install
   try {
     await regularDirectory(stage);
     const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-    await exec(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File',
-      join(root, 'scripts/dev/Protect-Profile.ps1'), stage], { windowsHide: true, timeout: 8000 });
+    await exec(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'RemoteSigned',
+        '-File',
+        join(root, 'scripts/dev/Protect-Profile.ps1'),
+        stage,
+      ],
+      { windowsHide: true, timeout: 8000 },
+    );
     await copyFile(source, privateCopy, constants.COPYFILE_EXCL);
     const sourceSha256 = await sha256(privateCopy);
-    if (sourceSha256 !== manifest.files['lighting/' + databaseName]) throw new Error('The Lighting backup changed during preparation.');
+    if (sourceSha256 !== manifest.files['lighting/' + databaseName])
+      throw new Error('The Lighting backup changed during preparation.');
 
-    const output = await exec(python, ['-I', '-B', join(root, 'scripts/dev/lighting_profile.py'),
-      privateCopy, ...(mode === 'import' ? [candidate] : [])], { windowsHide: true, timeout: 12000, maxBuffer: 4096 });
+    const output = await exec(
+      python,
+      [
+        '-I',
+        '-B',
+        join(root, 'scripts/dev/lighting_profile.py'),
+        privateCopy,
+        ...(mode === 'import' ? [candidate] : []),
+      ],
+      { windowsHide: true, timeout: 12000, maxBuffer: 4096 },
+    );
     const summary = JSON.parse(output.stdout);
     if (mode === 'preview') return { backup: id, ...summary };
-    const record = { schema: 1, component: 'lighting', purpose: 'live-preparation', backup: id,
-      sourceSha256, sha256: await sha256(candidate), schedulesEnabled: false, ...summary };
+    const record = {
+      schema: 1,
+      component: 'lighting',
+      purpose: 'live-preparation',
+      backup: id,
+      sourceSha256,
+      sha256: await sha256(candidate),
+      schedulesEnabled: false,
+      ...summary,
+    };
     await writeFile(receipt, JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
     await unlink(privateCopy);
     await rename(stage, path);
@@ -96,8 +144,17 @@ export async function stageLightingProfile(id, mode, python, { dataRoot, install
     return { path, ...record };
   } finally {
     if (!published) {
-      for (const file of [privateCopy, candidate, candidate + '-wal', candidate + '-shm', candidate + '-journal', receipt]) {
-        await unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      for (const file of [
+        privateCopy,
+        candidate,
+        candidate + '-wal',
+        candidate + '-shm',
+        candidate + '-journal',
+        receipt,
+      ]) {
+        await unlink(file).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
       }
       await rmdir(stage);
     }

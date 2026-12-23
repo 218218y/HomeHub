@@ -6,12 +6,18 @@ test('a 180 ms reply preserves captured speech and bounds the in-flight work', a
   let at = 0;
   let reply;
   const sent = [];
-  const queue = speechQueue(batch => {
-    assert.equal(reply, undefined);
-    assert.ok(batch.length <= 12);
-    sent.push(...batch);
-    return new Promise(resolve => { reply = { at: at + 180, resolve }; });
-  }, assert.fail, () => at);
+  const queue = speechQueue(
+    batch => {
+      assert.equal(reply, undefined);
+      assert.ok(batch.length <= 12);
+      sent.push(...batch);
+      return new Promise(resolve => {
+        reply = { at: at + 180, resolve };
+      });
+    },
+    assert.fail,
+    () => at,
+  );
   async function advance(to) {
     while (reply && reply.at <= to) {
       const current = reply;
@@ -28,7 +34,10 @@ test('a 180 ms reply preserves captured speech and bounds the in-flight work', a
   }
   await advance(2600);
   assert.ok(sent.length >= 97);
-  assert.deepEqual(sent, Array.from({ length: sent.length }, (_, i) => i));
+  assert.deepEqual(
+    sent,
+    Array.from({ length: sent.length }, (_, i) => i),
+  );
   assert.equal(queue.stats().browserDropped, 0);
   assert.equal(queue.stats().acknowledged, sent.length);
   assert.ok(queue.stats().peakQueueMs < 240);
@@ -38,10 +47,14 @@ test('slow transport drops bounded stale backlog, and closing never replays it',
   let at = 0;
   const replies = [];
   const sent = [];
-  const queue = speechQueue(batch => {
-    sent.push(batch);
-    return new Promise(resolve => replies.push(resolve));
-  }, assert.fail, () => at);
+  const queue = speechQueue(
+    batch => {
+      sent.push(batch);
+      return new Promise(resolve => replies.push(resolve));
+    },
+    assert.fail,
+    () => at,
+  );
   for (let index = 0; index < 28; index++) {
     at = index * 20;
     queue.push(index);
@@ -49,7 +62,10 @@ test('slow transport drops bounded stale backlog, and closing never replays it',
   assert.equal(sent.length, 1);
   replies[0]({ dropped: 0 });
   await Promise.resolve();
-  assert.deepEqual(sent[1], Array.from({ length: 12 }, (_, i) => i + 16));
+  assert.deepEqual(
+    sent[1],
+    Array.from({ length: 12 }, (_, i) => i + 16),
+  );
   assert.equal(queue.stats().browserDropped, 12);
   queue.close();
   replies[1]({ dropped: 2 });
@@ -68,44 +84,107 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
   const credits = [];
   buffer.postMessage = value => credits.push(value);
   const audio = { time: 0, encoded: [], closed: 0 };
-  const status = { toggleAttribute(name, on) { this.warning = on; } };
+  const status = {
+    toggleAttribute(name, on) {
+      this.warning = on;
+    },
+  };
   const requests = [];
   const paths = [];
   const modules = [];
   const listening = [];
   const microphone = { requests: 0, stopped: 0, quiet: Boolean(options.quiet), error: options.captureError };
-  const track = Object.assign(new EventTarget(), { kind: 'audio', muted: options.quiet === 'muted', stop: () => microphone.stopped++ });
+  const track = Object.assign(new EventTarget(), {
+    kind: 'audio',
+    muted: options.quiet === 'muted',
+    stop: () => microphone.stopped++,
+  });
   // Every opened stream delivers one audible block unless the test keeps it quiet.
   const speak = (level = 0.1) => {
     buffer.onmessage({ data: { samples: new Float32Array(1).fill(level), sequence: 0, startFrame: 0 } });
     credits.pop();
   };
   const globals = {
-    window: Object.assign(new EventTarget(), { isSecureContext: true, AudioContext: {}, AudioWorkletNode: {}, AudioData: {}, AudioEncoder: {} }),
+    window: Object.assign(new EventTarget(), {
+      isSecureContext: true,
+      AudioContext: {},
+      AudioWorkletNode: {},
+      AudioData: {},
+      AudioEncoder: {},
+    }),
     document: Object.assign(new EventTarget(), { hidden: false, hasFocus: () => options.focused !== false }),
-    navigator: { permissions: { query: async () => ({ state: options.permission ?? 'granted' }) }, mediaDevices: Object.assign(new EventTarget(), { getUserMedia() {
-      microphone.requests++;
-      if (microphone.error) return Promise.reject(microphone.error);
-      return capture ? capture.then(() => ({ getTracks: () => [track] })) : Promise.resolve({ getTracks: () => [track] });
-    } }) },
+    navigator: {
+      permissions: { query: async () => ({ state: options.permission ?? 'granted' }) },
+      mediaDevices: Object.assign(new EventTarget(), {
+        getUserMedia() {
+          microphone.requests++;
+          if (microphone.error) return Promise.reject(microphone.error);
+          return capture
+            ? capture.then(() => ({ getTracks: () => [track] }))
+            : Promise.resolve({ getTracks: () => [track] });
+        },
+      }),
+    },
     AudioContext: class {
-      constructor({ sampleRate }) { this.sampleRate = sampleRate; }
-      get currentTime() { return audio.time; }
-      audioWorklet = { addModule: async path => { modules.push(path); } };
+      constructor({ sampleRate }) {
+        this.sampleRate = sampleRate;
+      }
+      get currentTime() {
+        return audio.time;
+      }
+      audioWorklet = {
+        addModule: async path => {
+          modules.push(path);
+        },
+      };
       async resume() {}
       async close() {}
-      createMediaStreamSource() { return { connect() { if (!microphone.quiet) speak(); }, disconnect() {} }; }
+      createMediaStreamSource() {
+        return {
+          connect() {
+            if (!microphone.quiet) speak();
+          },
+          disconnect() {},
+        };
+      }
     },
-    AudioWorkletNode: class extends EventTarget { port = buffer; disconnect() { if (options.disconnectError) throw new Error('disposed'); } constructor() { super(); audio.node = this; } },
-    AudioData: class { constructor(input) { Object.assign(this, input); } close() { audio.closed++; } },
+    AudioWorkletNode: class extends EventTarget {
+      port = buffer;
+      disconnect() {
+        if (options.disconnectError) throw new Error('disposed');
+      }
+      constructor() {
+        super();
+        audio.node = this;
+      }
+    },
+    AudioData: class {
+      constructor(input) {
+        Object.assign(this, input);
+      }
+      close() {
+        audio.closed++;
+      }
+    },
     AudioEncoder: class {
       state = 'configured';
       encodeQueueSize = 0;
-      constructor(callbacks) { audio.encoder = this; this.callbacks = callbacks; }
-      encode(frame) { audio.encoded.push(frame.timestamp); }
-      static async isConfigSupported() { return { supported: true }; }
-      configure(config) { audio.config = config; }
-      close() { this.state = 'closed'; }
+      constructor(callbacks) {
+        audio.encoder = this;
+        this.callbacks = callbacks;
+      }
+      encode(frame) {
+        audio.encoded.push(frame.timestamp);
+      }
+      static async isConfigSupported() {
+        return { supported: true };
+      }
+      configure(config) {
+        audio.config = config;
+      }
+      close() {
+        this.state = 'closed';
+      }
     },
     fetch: async (url, input) => {
       paths.push(url);
@@ -117,24 +196,59 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
   for (const [name, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { configurable: true, value });
-    t.after(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
+    t.after(() => (original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]));
   }
-  const camera = { id: 'a'.repeat(24), owner: crypto.randomUUID(), buttons: { talk: button }, player: {}, features: options.features };
+  const camera = {
+    id: 'a'.repeat(24),
+    owner: crypto.randomUUID(),
+    buttons: { talk: button },
+    player: {},
+    features: options.features,
+  };
   const reconnects = [];
-  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player), () => true,
-    options.coordinator, options.lab, options.mount, { prepare: options.prepare });
-  return { call, button, attributes, requests, listening, microphone, camera, reconnects, status, buffer, credits, audio, paths, modules, track, speak };
+  const call = bindLiveTalk(
+    camera,
+    status,
+    value => listening.push(value),
+    () => reconnects.push(camera.player),
+    () => true,
+    options.coordinator,
+    options.lab,
+    options.mount,
+    { prepare: options.prepare },
+  );
+  return {
+    call,
+    button,
+    attributes,
+    requests,
+    listening,
+    microphone,
+    camera,
+    reconnects,
+    status,
+    buffer,
+    credits,
+    audio,
+    paths,
+    modules,
+    track,
+    speak,
+  };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('the dual trial captures and submits two 40 ms wideband blocks per batch', async t => {
   let needsFocus = true;
-  const f = fixture(t, null, undefined, { features: { talkWideband: true }, prepare() {
-    const switching = needsFocus;
-    needsFocus = false;
-    return switching;
-  } });
+  const f = fixture(t, null, undefined, {
+    features: { talkWideband: true },
+    prepare() {
+      const switching = needsFocus;
+      needsFocus = false;
+      return switching;
+    },
+  });
   f.button.dispatchEvent(new Event('click'));
   await settle();
   assert.equal(f.microphone.requests, 0);
@@ -146,7 +260,12 @@ test('the dual trial captures and submits two 40 ms wideband blocks per batch', 
   assert.equal(f.audio.config.opus.frameDuration, 40000);
   for (let i = 0; i < 2; i++) {
     f.buffer.onmessage({ data: { samples: new Float32Array(640), sequence: i, startFrame: i * 640 } });
-    f.audio.encoder.callbacks.output({ byteLength: 2, timestamp: i * 40000, duration: 40000, copyTo: bytes => bytes.set([0x50, 1]) });
+    f.audio.encoder.callbacks.output({
+      byteLength: 2,
+      timestamp: i * 40000,
+      duration: 40000,
+      copyTo: bytes => bytes.set([0x50, 1]),
+    });
   }
   await settle();
   assert.deepEqual(f.audio.encoded, [0, 40000]);
@@ -179,17 +298,26 @@ test('HLC7 captures and sends 40 ms G.711 A-law without WebCodecs', async t => {
   assert.deepEqual(f.credits, [{ ack: 0 }, { ack: 1 }]);
   f.button.dispatchEvent(new Event('click'));
   await settle();
-  assert.deepEqual(f.requests.map(request => request.action), ['start', 'frames', 'stop']);
+  assert.deepEqual(
+    f.requests.map(request => request.action),
+    ['start', 'frames', 'stop'],
+  );
   assert.equal(f.microphone.stopped, 1);
 });
 
 test('lost stop reply retries the same lease before a second capture', async t => {
   let lost = true;
   const f = fixture(t, null, ({ action }) => {
-    if (action === 'stop' && lost) { lost = false; throw new Error('lost reply'); }
+    if (action === 'stop' && lost) {
+      lost = false;
+      throw new Error('lost reply');
+    }
     return Response.json({ accepted: true });
   });
-  const click = async () => { f.button.dispatchEvent(new Event('click')); await settle(); };
+  const click = async () => {
+    f.button.dispatchEvent(new Event('click'));
+    await settle();
+  };
   await click();
   await click();
   assert.equal(f.attributes.get('aria-label'), 'נסה שוב לסגור את הדיבור');
@@ -203,9 +331,15 @@ test('lost stop reply retries the same lease before a second capture', async t =
 });
 
 test('an unavailable speaker requires a fresh live player before another capture', async t => {
-  const f = fixture(t, null, ({ action }) => action === 'stop'
-    ? Response.json({ error: 'cameraUnavailable' }, { status: 502 }) : Response.json({ accepted: true }));
-  const click = async () => { f.button.dispatchEvent(new Event('click')); await settle(); };
+  const f = fixture(t, null, ({ action }) =>
+    action === 'stop'
+      ? Response.json({ error: 'cameraUnavailable' }, { status: 502 })
+      : Response.json({ accepted: true }),
+  );
+  const click = async () => {
+    f.button.dispatchEvent(new Event('click'));
+    await settle();
+  };
   await click();
   await click();
   await click();
@@ -222,12 +356,17 @@ test('an unavailable speaker requires a fresh live player before another capture
 });
 
 test('one click opens both audio directions, release leaves them open, and the next click closes them', async t => {
-  const { button, attributes, requests, listening, microphone, paths, modules } = fixture(t, null, undefined, { mount: '/apps/camera' });
+  const { button, attributes, requests, listening, microphone, paths, modules } = fixture(t, null, undefined, {
+    mount: '/apps/camera',
+  });
   button.dispatchEvent(new Event('click'));
   await settle();
   assert.deepEqual(paths, ['/apps/camera/api/devices/' + 'a'.repeat(24) + '/talk']);
   assert.deepEqual(modules, ['/apps/camera/assets/talk-capture.js']);
-  assert.deepEqual(requests.map(request => request.action), ['start']);
+  assert.deepEqual(
+    requests.map(request => request.action),
+    ['start'],
+  );
   assert.deepEqual(listening, [true]);
   assert.equal(attributes.get('aria-pressed'), 'true');
   assert.equal(microphone.requests, 1);
@@ -240,7 +379,10 @@ test('one click opens both audio directions, release leaves them open, and the n
 
   button.dispatchEvent(new Event('click'));
   await settle();
-  assert.deepEqual(requests.map(request => request.action), ['start', 'stop']);
+  assert.deepEqual(
+    requests.map(request => request.action),
+    ['start', 'stop'],
+  );
   assert.deepEqual(listening, [true, false]);
   assert.equal(requests[0].generation, requests[1].generation);
   assert.equal(requests[0].lease, requests[1].lease);
@@ -250,7 +392,12 @@ test('one click opens both audio directions, release leaves them open, and the n
 
 test('a second click while permission is pending closes a late microphone without opening the speaker', async t => {
   let grant;
-  const { button, requests, listening, microphone } = fixture(t, new Promise(resolve => { grant = resolve; }));
+  const { button, requests, listening, microphone } = fixture(
+    t,
+    new Promise(resolve => {
+      grant = resolve;
+    }),
+  );
   button.dispatchEvent(new Event('click'));
   await settle();
   assert.equal(microphone.requests, 1);
@@ -268,11 +415,13 @@ test('leaving the document stops the microphone and requests speaker closure', a
   await settle();
   window.dispatchEvent(new Event('pagehide'));
   await settle();
-  assert.deepEqual(requests.map(request => request.action), ['start', 'stop']);
+  assert.deepEqual(
+    requests.map(request => request.action),
+    ['start', 'stop'],
+  );
   assert.deepEqual(listening, [true, false]);
   assert.equal(microphone.stopped, 1);
 });
-
 
 test('switching to another window or tab does not close an open conversation', async t => {
   const { button, requests, listening, microphone, call } = fixture(t);
@@ -283,7 +432,10 @@ test('switching to another window or tab does not close an open conversation', a
   document.hidden = true;
   document.dispatchEvent(new Event('visibilitychange'));
   await settle();
-  assert.deepEqual(requests.map(request => request.action), ['start']);
+  assert.deepEqual(
+    requests.map(request => request.action),
+    ['start'],
+  );
   assert.deepEqual(listening, [true]);
   assert.equal(microphone.stopped, 0);
   assert.equal(call.active(), true);
@@ -295,7 +447,10 @@ test('switching to another window or tab does not close an open conversation', a
   // Closing the page or losing the network still ends it.
   window.dispatchEvent(new Event('offline'));
   await settle();
-  assert.deepEqual(requests.map(request => request.action), ['start', 'stop']);
+  assert.deepEqual(
+    requests.map(request => request.action),
+    ['start', 'stop'],
+  );
   assert.equal(microphone.stopped, 1);
   assert.equal(call.active(), false);
 });
@@ -304,7 +459,10 @@ test('a conversation opened after a permission prompt stays open although the pa
   const { button, requests, listening, microphone } = fixture(t, undefined, undefined, { focused: false });
   button.dispatchEvent(new Event('click'));
   await settle();
-  assert.deepEqual(requests.map(request => request.action), ['start']);
+  assert.deepEqual(
+    requests.map(request => request.action),
+    ['start'],
+  );
   assert.deepEqual(listening, [true]);
   assert.equal(microphone.stopped, 0);
   button.dispatchEvent(new Event('click'));
@@ -315,7 +473,14 @@ test('a conversation opened after a permission prompt stays open although the pa
 test('a tab reserves the microphone before permission and releases on cancellation', async t => {
   const coordinator = createTalkCoordinator();
   let grant;
-  const f = fixture(t, new Promise(resolve => { grant = resolve; }), undefined, { coordinator });
+  const f = fixture(
+    t,
+    new Promise(resolve => {
+      grant = resolve;
+    }),
+    undefined,
+    { coordinator },
+  );
   const other = {};
   f.button.dispatchEvent(new Event('click'));
   assert.equal(coordinator.acquire(other), false);
@@ -331,9 +496,16 @@ test('a tab reserves the microphone before permission and releases on cancellati
 
 test('failed stop keeps ownership until transport is detached, without stranding other tiles', async t => {
   const coordinator = createTalkCoordinator();
-  const f = fixture(t, null, ({ action }) => action === 'stop' ? Promise.reject(new Error('lost')) : Response.json({ accepted: true }), { coordinator });
-  f.button.dispatchEvent(new Event('click')); await settle();
-  f.button.dispatchEvent(new Event('click')); await settle();
+  const f = fixture(
+    t,
+    null,
+    ({ action }) => (action === 'stop' ? Promise.reject(new Error('lost')) : Response.json({ accepted: true })),
+    { coordinator },
+  );
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   assert.equal(coordinator.acquire({}), false);
   f.call.playerClosed(f.camera.player);
   assert.equal(coordinator.acquire({}), true);
@@ -345,11 +517,16 @@ test('closing the picture during a call ends it without a warning, whatever the 
   for (const reply of [
     () => Response.json({ accepted: true, ended: true }),
     () => Response.json({ error: 'sessionExpired' }, { status: 410 }),
-    () => { throw new Error('offline'); },
+    () => {
+      throw new Error('offline');
+    },
   ]) {
     const coordinator = createTalkCoordinator();
-    const f = fixture(t, null, ({ action }) => action === 'stop' ? reply() : Response.json({ accepted: true }), { coordinator });
-    f.button.dispatchEvent(new Event('click')); await settle();
+    const f = fixture(t, null, ({ action }) => (action === 'stop' ? reply() : Response.json({ accepted: true })), {
+      coordinator,
+    });
+    f.button.dispatchEvent(new Event('click'));
+    await settle();
     f.call.stop();
     f.call.playerClosed(f.camera.player);
     assert.equal(f.status.hidden, true); // nothing flashes over the closed picture
@@ -364,10 +541,19 @@ test('closing the picture during a call ends it without a warning, whatever the 
 test('lab opt-in goes only on start and audio capture never enters ordinary metrics', async t => {
   const probe = { version: 1, rx: [{ data: 'private' }], tx: [] };
   const captures = [];
-  const f = fixture(t, null, ({ action }) => action === 'stop' ? Response.json({ accepted: true, probe, metrics: { written: 2 } }) : Response.json({ accepted: true }),
-    { lab: { consume: () => 40, received: value => captures.push(value) } });
-  f.button.dispatchEvent(new Event('click')); await settle();
-  f.button.dispatchEvent(new Event('click')); await settle();
+  const f = fixture(
+    t,
+    null,
+    ({ action }) =>
+      action === 'stop'
+        ? Response.json({ accepted: true, probe, metrics: { written: 2 } })
+        : Response.json({ accepted: true }),
+    { lab: { consume: () => 40, received: value => captures.push(value) } },
+  );
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   assert.equal(f.requests[0].probe, true);
   assert.equal(f.requests[0].frameMs, 40);
   assert.equal(f.requests[1].probe, undefined);
@@ -377,56 +563,105 @@ test('lab opt-in goes only on start and audio capture never enters ordinary metr
 });
 
 test('disposed media cannot prevent stop cleanup', () => {
-  assert.equal(playerAudioState({ video: { get buffered() { throw new Error('disposed'); } } }), undefined);
+  assert.equal(
+    playerAudioState({
+      video: {
+        get buffered() {
+          throw new Error('disposed');
+        },
+      },
+    }),
+    undefined,
+  );
 });
 
 test('the visible open status agrees with the browser contract', async t => {
   const f = fixture(t);
-  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   assert.equal(f.status.textContent, 'השיחה פתוחה');
   assert.equal(f.status.hidden, false);
-  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   assert.equal(f.status.hidden, true);
 });
 
 test('HTTP success without an accepted receipt cannot open or release a speaker', async t => {
   let stops = 0;
   const coordinator = createTalkCoordinator();
-  const f = fixture(t, null, ({ action }) => action === 'start' || ++stops === 1
-    ? Response.json({}) : Response.json({ accepted: true }), { coordinator });
-  f.button.dispatchEvent(new Event('click')); await settle();
-  assert.deepEqual(f.requests.map(item => item.action), ['start', 'stop']);
+  const f = fixture(
+    t,
+    null,
+    ({ action }) => (action === 'start' || ++stops === 1 ? Response.json({}) : Response.json({ accepted: true })),
+    { coordinator },
+  );
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  assert.deepEqual(
+    f.requests.map(item => item.action),
+    ['start', 'stop'],
+  );
   assert.equal(f.microphone.stopped, 1);
   assert.equal(f.attributes.get('aria-label'), 'נסה שוב לסגור את הדיבור');
   assert.equal(coordinator.acquire({}), false);
-  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   assert.deepEqual(f.requests[1], f.requests[2]);
   assert.equal(coordinator.acquire({}), true);
 });
 
 test('a disposed capture node cannot prevent microphone or speaker cleanup', async t => {
   const f = fixture(t, null, undefined, { disconnectError: true });
-  f.button.dispatchEvent(new Event('click')); await settle();
-  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   assert.equal(f.microphone.stopped, 1);
-  assert.deepEqual(f.requests.map(item => item.action), ['start', 'stop']);
+  assert.deepEqual(
+    f.requests.map(item => item.action),
+    ['start', 'stop'],
+  );
   assert.equal(f.attributes.get('aria-label'), 'פתח דיבור דו־צדדי');
 });
 
 test('an export failure does not cause a second stop or retain ownership', async t => {
   const coordinator = createTalkCoordinator();
-  const f = fixture(t, null, ({ action }) => Response.json({ accepted: true, ...(action === 'stop' && { probe: {} }) }),
-    { coordinator, lab: { consume: () => 20, received() { throw new Error('UI unavailable'); } } });
-  f.button.dispatchEvent(new Event('click')); await settle();
-  f.button.dispatchEvent(new Event('click')); await settle();
+  const f = fixture(
+    t,
+    null,
+    ({ action }) => Response.json({ accepted: true, ...(action === 'stop' && { probe: {} }) }),
+    {
+      coordinator,
+      lab: {
+        consume: () => 20,
+        received() {
+          throw new Error('UI unavailable');
+        },
+      },
+    },
+  );
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   assert.equal(f.attributes.get('aria-label'), 'פתח דיבור דו־צדדי');
   assert.equal(coordinator.acquire({}), true);
-  assert.deepEqual(f.requests.map(item => item.action), ['start', 'stop']);
+  assert.deepEqual(
+    f.requests.map(item => item.action),
+    ['start', 'stop'],
+  );
 });
 
 test('speech that aged upstream is discarded instead of being marked fresh by the HTTP queue', async () => {
   const sent = [];
-  const queue = speechQueue(async batch => { sent.push(batch); return { accepted: true }; }, assert.fail, () => 1000);
+  const queue = speechQueue(
+    async batch => {
+      sent.push(batch);
+      return { accepted: true };
+    },
+    assert.fail,
+    () => 1000,
+  );
   queue.push('old', 241);
   for (let i = 0; i < 4; i++) queue.push(i, 20);
   await settle();
@@ -437,9 +672,11 @@ test('speech that aged upstream is discarded instead of being marked fresh by th
 
 test('capture delivers credits, preserves timestamps and discards stale or backlogged microphone blocks', async t => {
   const f = fixture(t);
-  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   f.audio.time = 1;
-  const block = (sequence, startFrame) => f.buffer.onmessage({ data: { sequence, startFrame, samples: new Float32Array(960) } });
+  const block = (sequence, startFrame) =>
+    f.buffer.onmessage({ data: { sequence, startFrame, samples: new Float32Array(960) } });
   block(0, 0); // microphone samples from almost a second ago
   block(3, 46080); // two missing worklet blocks, then a fresh one
   assert.deepEqual(f.credits, [{ ack: 0 }, { ack: 3 }]);
@@ -451,24 +688,35 @@ test('capture delivers credits, preserves timestamps and discards stale or backl
   block(4, 47040);
   assert.equal(f.call.metrics().encoderDropped, 1);
   assert.deepEqual(f.audio.encoded, [960000]);
-  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
 });
 
 test('a fatal AudioWorklet processor error closes the microphone and requests speaker stop immediately', async t => {
   const f = fixture(t);
-  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
   f.audio.node.dispatchEvent(new Event('processorerror'));
   await settle();
-  assert.deepEqual(f.requests.map(item => item.action), ['start', 'stop']);
+  assert.deepEqual(
+    f.requests.map(item => item.action),
+    ['start', 'stop'],
+  );
   assert.equal(f.microphone.stopped, 1);
   assert.equal(f.attributes.get('aria-label'), 'פתח דיבור דו־צדדי');
 });
 
 const actions = f => f.requests.map(item => item.action);
-const click = async f => { f.button.dispatchEvent(new Event('click')); await settle(); };
+const click = async f => {
+  f.button.dispatchEvent(new Event('click'));
+  await settle();
+};
 // Time passes in the steps of the microphone check.
 async function pass(t, ms) {
-  for (let at = 0; at < ms; at += 250) { t.mock.timers.tick(250); await settle(); }
+  for (let at = 0; at < ms; at += 250) {
+    t.mock.timers.tick(250);
+    await settle();
+  }
 }
 
 const frame = (f, sequence, level = 0) => {
@@ -602,8 +850,13 @@ test('a missing microphone is found when it is connected', async t => {
 
 test('a microphone that returns while the speaker is closing waits for that receipt', async t => {
   let release;
-  const f = fixture(t, null, ({ action }) => action === 'stop' && !release
-    ? new Promise(resolve => { release = () => resolve(Response.json({ accepted: true })); }) : Response.json({ accepted: true }));
+  const f = fixture(t, null, ({ action }) =>
+    action === 'stop' && !release
+      ? new Promise(resolve => {
+          release = () => resolve(Response.json({ accepted: true }));
+        })
+      : Response.json({ accepted: true }),
+  );
   await click(f);
   f.track.dispatchEvent(new Event('ended'));
   await settle();
@@ -618,10 +871,18 @@ test('a microphone that returns while the speaker is closing waits for that rece
 test('ending the call while its speaker is closing confirms the same lease', async t => {
   const coordinator = createTalkCoordinator();
   let first = true;
-  const f = fixture(t, null, ({ action }) => {
-    if (action === 'stop' && first) { first = false; return new Promise(() => {}); }
-    return Response.json({ accepted: true });
-  }, { coordinator });
+  const f = fixture(
+    t,
+    null,
+    ({ action }) => {
+      if (action === 'stop' && first) {
+        first = false;
+        return new Promise(() => {});
+      }
+      return Response.json({ accepted: true });
+    },
+    { coordinator },
+  );
   await click(f);
   f.track.dispatchEvent(new Event('ended'));
   await settle();
@@ -632,7 +893,10 @@ test('ending the call while its speaker is closing confirms the same lease', asy
 });
 
 test('blocked microphones are explained and end the attempt', async t => {
-  for (const [text, expected] of [['Permission denied by system', /הגדרות הפרטיות של Windows/], ['Permission denied', /^דרושה הרשאת מיקרופון$/]]) {
+  for (const [text, expected] of [
+    ['Permission denied by system', /הגדרות הפרטיות של Windows/],
+    ['Permission denied', /^דרושה הרשאת מיקרופון$/],
+  ]) {
     const f = fixture(t, null, undefined, { captureError: new DOMException(text, 'NotAllowedError') });
     await click(f);
     assert.match(f.status.textContent, expected);
@@ -644,8 +908,10 @@ test('blocked microphones are explained and end the attempt', async t => {
 test('a call without any microphone does not wait forever', async t => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const coordinator = createTalkCoordinator();
-  const f = fixture(t, null, undefined, { coordinator,
-    captureError: new DOMException('Requested device not found', 'NotFoundError') });
+  const f = fixture(t, null, undefined, {
+    coordinator,
+    captureError: new DOMException('Requested device not found', 'NotFoundError'),
+  });
   await click(f);
   await pass(t, 121000);
   assert.equal(f.call.active(), false);

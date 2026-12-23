@@ -18,12 +18,14 @@ export function bindPlaybackActivity(root, { className = 'playback-active', sign
   };
   const listen = (type, handler, options = {}) => root.addEventListener(type, handler, { ...options, signal });
   listen('pointerenter', event => {
-    lastX = event.clientX; lastY = event.clientY;
+    lastX = event.clientX;
+    lastY = event.clientY;
     reveal();
   });
   listen('pointermove', event => {
     if (event.clientX === lastX && event.clientY === lastY) return;
-    lastX = event.clientX; lastY = event.clientY;
+    lastX = event.clientX;
+    lastY = event.clientY;
     reveal();
   });
   listen('pointerleave', event => {
@@ -34,9 +36,13 @@ export function bindPlaybackActivity(root, { className = 'playback-active', sign
     listen(type, reveal, type === 'wheel' ? { passive: true } : {});
   // An open popover is kept visible by CSS. Give the user a fresh interval
   // when it closes, even if the pointer did not move during the selection.
-  listen('toggle', event => {
-    if (event.target.matches('[popover]') && event.newState === 'closed') reveal();
-  }, { capture: true });
+  listen(
+    'toggle',
+    event => {
+      if (event.target.matches('[popover]') && event.newState === 'closed') reveal();
+    },
+    { capture: true },
+  );
   signal?.addEventListener('abort', hide, { once: true });
   return { reveal, hide };
 }

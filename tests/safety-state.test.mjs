@@ -17,8 +17,17 @@ const attempt = `voice-attempts/${robot}.json`;
 const otherAttempt = `voice-attempts/${otherRobot}.json`;
 const interlock = `command-receipts/drive-interlocks/${robot}.json`;
 const mark = 'voice-attempts/history-unknown.json';
-const record = (device, pack) => JSON.stringify({ device, request: device, model: 'fixture', pack,
-  md5: '0123', before: 'EN', issued: 1, delivery: 'unknown' });
+const record = (device, pack) =>
+  JSON.stringify({
+    device,
+    request: device,
+    model: 'fixture',
+    pack,
+    md5: '0123',
+    before: 'EN',
+    issued: 1,
+    delivery: 'unknown',
+  });
 
 async function put(directory, files) {
   for (const [name, content] of Object.entries(files)) {
@@ -26,10 +35,11 @@ async function put(directory, files) {
     await fs.writeFile(join(directory, name), content);
   }
 }
-const text = (directory, name) => fs.readFile(join(directory, name), 'utf8').catch(error => {
-  if (error.code !== 'ENOENT') throw error;
-  return null;
-});
+const text = (directory, name) =>
+  fs.readFile(join(directory, name), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
 
 test('safety state across Platform data transitions', async t => {
   const workspace = await testWorkspace(t, 'safety-state');
@@ -50,8 +60,12 @@ test('safety state across Platform data transitions', async t => {
   const lifecycle = createLifecycle({
     registry,
     runMaintenance: (_ids, _action, task) => task(),
-    start: async (_id, _pointer, _record, _config, options) => { calls.push(options?.probe ? 'probe' : 'start'); },
-    stop: async () => { calls.push('stop'); },
+    start: async (_id, _pointer, _record, _config, options) => {
+      calls.push(options?.probe ? 'probe' : 'start');
+    },
+    stop: async () => {
+      calls.push('stop');
+    },
     isRunning: () => false,
     transactions: { begin: async () => {}, finish: async () => {} },
     healthState: { clearFailure() {}, fail() {} },
@@ -70,8 +84,14 @@ test('safety state across Platform data transitions', async t => {
   }
   async function transition(old, source, options = {}, engine = {}) {
     const candidate = pointer();
-    await lifecycle.transition('dreame', old && { active: old.pointer, previous: null, desired: 'stopped' },
-      candidate, { ...release, ...engine }, source, { desired: 'stopped', ...options });
+    await lifecycle.transition(
+      'dreame',
+      old && { active: old.pointer, previous: null, desired: 'stopped' },
+      candidate,
+      { ...release, ...engine },
+      source,
+      { desired: 'stopped', ...options },
+    );
     return generation('dreame', candidate.generation);
   }
 
@@ -85,7 +105,10 @@ test('safety state across Platform data transitions', async t => {
 
   await t.test('a Dreame update carries active and acknowledged notices into the new data generation', async () => {
     const noticePath = `attention/${robot}.json`;
-    const notices = JSON.stringify([{ code: 19, acknowledged: false }, { code: 12, acknowledged: true }]);
+    const notices = JSON.stringify([
+      { code: 19, acknowledged: false },
+      { code: 12, acknowledged: true },
+    ]);
     const active = await generationWith({ [noticePath]: notices });
     assert.equal(await text(await transition(active, active.directory), noticePath), notices);
   });
@@ -104,14 +127,29 @@ test('safety state across Platform data transitions', async t => {
   });
 
   await t.test('a full rollback takes safety state from the active generation', async () => {
-    const previous = await generationWith({ [attempt]: record(robot, 'OLD'), [otherAttempt]: record(otherRobot, 'OLD'),
-      'room-shortcuts/kept.json': '[]' });
-    const active = await generationWith({ [attempt]: record(robot, 'NEW'), [interlock]: 'open', 'room-shortcuts/newer.json': '[]' });
+    const previous = await generationWith({
+      [attempt]: record(robot, 'OLD'),
+      [otherAttempt]: record(otherRobot, 'OLD'),
+      'room-shortcuts/kept.json': '[]',
+    });
+    const active = await generationWith({
+      [attempt]: record(robot, 'NEW'),
+      [interlock]: 'open',
+      'room-shortcuts/newer.json': '[]',
+    });
     const result = await transition(active, previous.directory);
     assert.equal(await text(result, attempt), record(robot, 'NEW'));
-    assert.equal(await text(result, otherAttempt), null, 'a record the active generation no longer has must not return');
+    assert.equal(
+      await text(result, otherAttempt),
+      null,
+      'a record the active generation no longer has must not return',
+    );
     assert.equal(await text(result, interlock), 'open');
-    assert.equal(await text(result, 'room-shortcuts/kept.json'), '[]', 'ordinary data still comes from the rollback source');
+    assert.equal(
+      await text(result, 'room-shortcuts/kept.json'),
+      '[]',
+      'ordinary data still comes from the rollback source',
+    );
     assert.equal(await text(result, 'room-shortcuts/newer.json'), null);
   });
 
@@ -126,18 +164,26 @@ test('safety state across Platform data transitions', async t => {
     await fs.mkdir(backup);
     await put(backup, { 'room-shortcuts/kept.json': '[]' });
     const active = await generationWith({ [attempt]: record(robot, 'HE') });
-    const result = await transition(active, backup, { systemRestore: true, snapshotSchema: 2, prepare: restoreWithoutDreameAccount });
+    const result = await transition(active, backup, {
+      systemRestore: true,
+      snapshotSchema: 2,
+      prepare: restoreWithoutDreameAccount,
+    });
     assert.equal(await text(result, attempt), record(robot, 'HE'));
     assert.equal(await text(result, mark), null);
   });
 
-  await t.test('a transfer never imports the other computer\'s journal and keeps this one\'s', async () => {
+  await t.test("a transfer never imports the other computer's journal and keeps this one's", async () => {
     const imported = join(workspace, 'transfer-' + id());
     await fs.mkdir(imported);
     await put(imported, { [otherAttempt]: record(otherRobot, 'FR'), [interlock]: 'foreign' });
     const active = await generationWith({ [attempt]: record(robot, 'HE') });
-    const result = await transition(active, imported, { systemRestore: true, snapshotSchema: 2, forceStopped: true,
-      prepare: target => prepareTransferData('dreame', target) });
+    const result = await transition(active, imported, {
+      systemRestore: true,
+      snapshotSchema: 2,
+      forceStopped: true,
+      prepare: target => prepareTransferData('dreame', target),
+    });
     assert.equal(await text(result, attempt), record(robot, 'HE'));
     assert.equal(await text(result, otherAttempt), null);
     assert.equal(await text(result, interlock), null);
@@ -167,8 +213,11 @@ test('safety state across Platform data transitions', async t => {
   await t.test('disaster recovery from an unreadable generation records that the history is unknown', async () => {
     const backup = join(workspace, 'backup-' + id());
     await fs.mkdir(backup);
-    const result = await transition({ pointer: pointer() }, backup,
-      { systemRestore: true, snapshotSchema: 2, activeMayBeUnreadable: true });
+    const result = await transition({ pointer: pointer() }, backup, {
+      systemRestore: true,
+      snapshotSchema: 2,
+      activeMayBeUnreadable: true,
+    });
     assert.ok(Number.isSafeInteger(JSON.parse(await text(result, mark)).since));
   });
 
@@ -178,8 +227,11 @@ test('safety state across Platform data transitions', async t => {
 
   await t.test('an unfinished exclusion from a backup is not left for automatic map recovery', async () => {
     const backup = join(workspace, 'backup-' + id());
-    await put(backup, { [exclusionRun(robot)]: run('cleaning'), [exclusionRun(otherRobot)]: run('held'),
-      [interlock]: 'held' });
+    await put(backup, {
+      [exclusionRun(robot)]: run('cleaning'),
+      [exclusionRun(otherRobot)]: run('held'),
+      [interlock]: 'held',
+    });
     const target = await transition(null, backup, { systemRestore: true, snapshotSchema: 2 });
     assert.equal(await text(target, exclusionRun(robot)), null);
     assert.equal(await text(target, unreconciled(robot)), run('cleaning'), 'the record is kept for review');
@@ -205,8 +257,17 @@ test('safety state across Platform data transitions', async t => {
     assert.equal(await text(target, unreconciled(robot)), null);
   });
 
-  const request = (delivery, age) => JSON.stringify({ device: robot, request: robot, model: 'fixture', pack: 'HE',
-    md5: '0123', before: 'EN', issued: Date.now() - age, delivery });
+  const request = (delivery, age) =>
+    JSON.stringify({
+      device: robot,
+      request: robot,
+      model: 'fixture',
+      pack: 'HE',
+      md5: '0123',
+      before: 'EN',
+      issued: Date.now() - age,
+      delivery,
+    });
   for (const delivery of ['sending', 'accepted', 'unknown']) {
     await t.test(`a rollback to an engine without voice holds waits for a recent ${delivery} install`, async () => {
       const active = await generationWith({ [attempt]: request(delivery, 60_000) });
@@ -214,8 +275,11 @@ test('safety state across Platform data transitions', async t => {
       await transition(active, active.directory);
     });
   }
-  for (const [name, content] of [['verified', request('verified', 60_000)], ['rejected', request('rejected', 60_000)],
-    ['old', request('unknown', 11 * 60_000)]]) {
+  for (const [name, content] of [
+    ['verified', request('verified', 60_000)],
+    ['rejected', request('rejected', 60_000)],
+    ['old', request('unknown', 11 * 60_000)],
+  ]) {
     await t.test(`a rollback to an engine without voice holds is allowed after a ${name} install`, async () => {
       const active = await generationWith({ [attempt]: content });
       await transition(active, active.directory, {}, olderEngine);
@@ -240,7 +304,11 @@ test('safety state across Platform data transitions', async t => {
   for (const [name, seed, source] of [
     ['a new installation', { [power]: JSON.stringify({ ['a'.repeat(64)]: 'off' }) }, () => ({ active: null })],
     ['a backup with no journal', {}, () => ({ active: null })],
-    ['an unreadable active generation', {}, () => ({ active: join(workspace, 'missing-' + id()), mayBeUnreadable: true })],
+    [
+      'an unreadable active generation',
+      {},
+      () => ({ active: join(workspace, 'missing-' + id()), mayBeUnreadable: true }),
+    ],
   ]) {
     await t.test(`Camera power history is unknown after a restore from ${name}`, async () => {
       const { carrySafetyState } = await import('../platform/safety-state.mts');
@@ -259,8 +327,12 @@ test('safety state across Platform data transitions', async t => {
     const journal = JSON.stringify({ ['a'.repeat(64)]: 'verify' });
     const projection = '{"format":1,"scope":"test-home","items":{},"processed":{}}';
     await fs.mkdir(source);
-    await put(source, { 'go2rtc.yaml': 'streams: {}\n', 'camera-power-state.json': journal, 'camera-catalog-cache.json': '{}',
-      'camera-presentation-cloud.json': projection });
+    await put(source, {
+      'go2rtc.yaml': 'streams: {}\n',
+      'camera-power-state.json': journal,
+      'camera-catalog-cache.json': '{}',
+      'camera-presentation-cloud.json': projection,
+    });
     await snapshotData(dataLayout(registry.apps.camera, 1), source, target);
     assert.equal(await text(target, 'camera-power-state.json'), journal);
     assert.equal(await text(target, 'camera-presentation-cloud.json'), projection);
@@ -273,16 +345,35 @@ test('safety state across Platform data transitions', async t => {
 test('every data entry a component names is classified against the storage contract', async () => {
   const contracts = {
     dreame: {
-      persistent: ['session.dpapi', 'device', 'default-device.json', 'default-device-cloud.json', 'command-receipts', 'map-views',
-        'room-shortcuts', 'living-kitchen', 'voice-attempts', 'shortcut-aliases', 'shortcut-alias-sync', 'attention'],
+      persistent: [
+        'session.dpapi',
+        'device',
+        'default-device.json',
+        'default-device-cloud.json',
+        'command-receipts',
+        'map-views',
+        'room-shortcuts',
+        'living-kitchen',
+        'voice-attempts',
+        'shortcut-aliases',
+        'shortcut-alias-sync',
+        'attention',
+      ],
       // Recreated by the running process; meaningless in another generation.
       runtime: ['bridge.lock', 'supervisor-heartbeat'],
       sources: await files(join(root, 'apps/dreame/services/dreame-engine/src'), /\.rs$/, true),
       pattern: /\b(?:data_dir|data|root)\s*\.join\(\s*"([^"]+)"\s*\)/g,
     },
     camera: {
-      persistent: ['camera-addresses.json', 'camera-address-recovery.json', 'camera-presentation.json', 'camera-presentation-cloud.json',
-        'camera-power-state.json', 'camera-power-unverified.json', 'camera-xiaomi.dpapi'],
+      persistent: [
+        'camera-addresses.json',
+        'camera-address-recovery.json',
+        'camera-presentation.json',
+        'camera-presentation-cloud.json',
+        'camera-power-state.json',
+        'camera-power-unverified.json',
+        'camera-xiaomi.dpapi',
+      ],
       // Rebuilt from the cameras, or (recordings) placed by Platform outside the generation.
       runtime: ['camera-catalog-cache.json', 'recording-catalog-cache.json', 'archive-cache/', 'live-recordings/'],
       sources: await files(join(root, 'apps/camera'), /\.m[jt]s$/, false),
@@ -294,8 +385,11 @@ test('every data entry a component names is classified against the storage contr
     for (const path of sources) {
       for (const match of (await fs.readFile(path, 'utf8')).matchAll(pattern)) found.add(match[1]);
     }
-    assert.deepEqual([...found].sort(), [...persistent, ...runtime].sort(),
-      `${component}: a data entry was added or removed. Classify it here, and in config/apps.json if it must survive an update.`);
+    assert.deepEqual(
+      [...found].sort(),
+      [...persistent, ...runtime].sort(),
+      `${component}: a data entry was added or removed. Classify it here, and in config/apps.json if it must survive an update.`,
+    );
     for (const name of persistent) {
       assert.ok(apps.apps[component].persistent.includes(name), `${component}: ${name} is not persisted by Platform`);
     }
@@ -309,5 +403,7 @@ test('every data entry a component names is classified against the storage contr
 
 async function files(directory, pattern, recursive) {
   const entries = await fs.readdir(directory, { withFileTypes: true, recursive });
-  return entries.filter(entry => entry.isFile() && pattern.test(entry.name)).map(entry => join(entry.parentPath, entry.name));
+  return entries
+    .filter(entry => entry.isFile() && pattern.test(entry.name))
+    .map(entry => join(entry.parentPath, entry.name));
 }

@@ -11,7 +11,9 @@ test('a reported conflict is kept once per address and expires when it stops rec
   read(Buffer.from(report('192.168.1.3', '7c:b8:e6:00:00:02')));
   time += 60000;
   read(Buffer.from(report('192.168.1.3', '7c:b8:e6:00:00:02')));
-  assert.deepEqual(conflicts.list(), [{ host: '192.168.1.3', other: '7c:b8:e6:00:00:02', at: new Date(61000).toISOString() }]);
+  assert.deepEqual(conflicts.list(), [
+    { host: '192.168.1.3', other: '7c:b8:e6:00:00:02', at: new Date(61000).toISOString() },
+  ]);
   time += 60 * 60 * 1000 + 1;
   assert.deepEqual(conflicts.list(), []);
 });
@@ -27,7 +29,12 @@ test('a report split between reads is found among other diagnostics', () => {
 test('malformed or foreign values never reach the health report', () => {
   const conflicts = createAddressConflicts();
   const read = conflictLines(conflicts);
-  for (const [host, other] of [['camera.example', '7c:b8:e6:00:00:02'], ['192.168.1.3', '<script>'], ['192.168.1.3', undefined], [undefined, '7c:b8:e6:00:00:02']]) {
+  for (const [host, other] of [
+    ['camera.example', '7c:b8:e6:00:00:02'],
+    ['192.168.1.3', '<script>'],
+    ['192.168.1.3', undefined],
+    [undefined, '7c:b8:e6:00:00:02'],
+  ]) {
     read(Buffer.from(report(host, other)));
   }
   read(Buffer.from('{"addressConflict":null}\n{"addressConflict"\n'));
@@ -37,5 +44,8 @@ test('malformed or foreign values never reach the health report', () => {
 test('the number of remembered addresses is bounded', () => {
   const conflicts = createAddressConflicts({ capacity: 2 });
   for (const last of [1, 2, 3]) conflicts.note({ host: '192.168.1.' + last, other: '7c:b8:e6:00:00:02' });
-  assert.deepEqual(conflicts.list().map(({ host }) => host), ['192.168.1.2', '192.168.1.3']);
+  assert.deepEqual(
+    conflicts.list().map(({ host }) => host),
+    ['192.168.1.2', '192.168.1.3'],
+  );
 });

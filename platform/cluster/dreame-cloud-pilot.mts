@@ -22,20 +22,35 @@ export class DreameCloudPilot {
   #next = 0;
   #quiet = false;
 
-  constructor(path: string) { this.#file = path; }
+  constructor(path: string) {
+    this.#file = path;
+  }
 
   async load() {
     try {
       this.#role = pilotRole(await optional(this.#file, null));
       if (this.#role) this.#state = 'waitingForApproval';
-    } catch { this.#state = 'configurationError'; }
+    } catch {
+      this.#state = 'configurationError';
+    }
   }
 
   status() {
     const run = this.#run;
-    return { simulation: true, role: this.#role, state: this.#state, run: run && {
-      id: run.runId, owner: run.owner, epoch: run.epoch, state: run.state, stage: run.stage, total: run.total, leaseUntil: run.leaseUntil,
-    } };
+    return {
+      simulation: true,
+      role: this.#role,
+      state: this.#state,
+      run: run && {
+        id: run.runId,
+        owner: run.owner,
+        epoch: run.epoch,
+        state: run.state,
+        stage: run.stage,
+        total: run.total,
+        leaseUntil: run.leaseUntil,
+      },
+    };
   }
 
   async command(context: Context | null, operation?: string, argument?: string) {
@@ -73,7 +88,10 @@ export class DreameCloudPilot {
   tick(getContext: () => Context | null) {
     if (!this.#role || this.#closed || this.#work || performance.now() < this.#next) return;
     const context = getContext();
-    if (!context) { this.#state = 'waitingForApprovalOrConnection'; return; }
+    if (!context) {
+      this.#state = 'waitingForApprovalOrConnection';
+      return;
+    }
     const role = this.#role;
     return this.#serial(async () => {
       try {
@@ -83,24 +101,31 @@ export class DreameCloudPilot {
         if (!current) return;
         if (Date.parse(current.leaseUntil) <= Date.now()) {
           if (role !== 'standby' || (current.state !== 'ready' && current.state !== 'dispatching')) return;
-          this.#run = decodeDreameRun(await context.api.dreameLanRun(device, {
-            ...dreameRunFence(current), operation: 'claim',
-          }));
+          this.#run = decodeDreameRun(
+            await context.api.dreameLanRun(device, {
+              ...dreameRunFence(current),
+              operation: 'claim',
+            }),
+          );
           // Read back the acquired lease on the next poll; a lost claim reply
           // never grants permission to begin.
           return;
         }
         if (current.owner !== context.node || current.state !== 'ready') return;
         if (role === 'primary' && current.stage > 0) {
-          this.#run = decodeDreameRun(await context.api.dreameLanRun(device, {
-            ...dreameRunFence(current), operation: 'release',
-          }));
+          this.#run = decodeDreameRun(
+            await context.api.dreameLanRun(device, {
+              ...dreameRunFence(current),
+              operation: 'release',
+            }),
+          );
           return;
         }
         this.#run = await simulateDreameStage(context.api, device, current, role !== 'lose-ack');
       } catch (error) {
         const http = error instanceof Error && 'status' in error ? error.status : null;
-        this.#state = http === 401 || http === 403 ? 'waitingForApproval' : http === 404 ? 'migrationRequired' : 'retrying';
+        this.#state =
+          http === 401 || http === 403 ? 'waitingForApproval' : http === 404 ? 'migrationRequired' : 'retrying';
       } finally {
         // With no simulated run to drive the fixture is read once a minute instead of every turn.
         this.#next = performance.now() + (this.#state !== 'ready' ? 2500 : this.#quiet ? 60_000 : 0);
@@ -115,7 +140,10 @@ export class DreameCloudPilot {
 
   async #read({ api }: Context) {
     const current = decodeDreameRun(await api.dreameLanRun(device, { operation: 'read' }));
-    if (current) { this.#run = current; return current; }
+    if (current) {
+      this.#run = current;
+      return current;
+    }
     if (this.#run) {
       this.#run = decodeDreameRun(await api.dreameLanRun(device, { operation: 'read', runId: this.#run.runId }));
     }
@@ -124,7 +152,11 @@ export class DreameCloudPilot {
 
   async #serial<T>(task: () => Promise<T>): Promise<T> {
     if (this.#closed || this.#work) throw new Error('Dreame cloud pilot is busy');
-    const work = this.#work = task();
-    try { return await work; } finally { this.#work = null; }
+    const work = (this.#work = task());
+    try {
+      return await work;
+    } finally {
+      this.#work = null;
+    }
   }
 }

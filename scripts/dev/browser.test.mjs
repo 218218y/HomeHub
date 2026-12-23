@@ -8,8 +8,11 @@ import { testWorkspace } from '../../tests/workspace.mjs';
 import { components, root } from './config.mjs';
 import { startComponent } from './server.mjs';
 
-const executablePath = process.env.BROWSER_PATH ?? join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe');
-const playwright = process.env.PLAYWRIGHT_PATH ?? join(components.dreame.packageRoot, 'node_modules/playwright/index.mjs');
+const executablePath =
+  process.env.BROWSER_PATH ??
+  join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe');
+const playwright =
+  process.env.PLAYWRIGHT_PATH ?? join(components.dreame.packageRoot, 'node_modules/playwright/index.mjs');
 const { chromium } = await import(pathToFileURL(playwright).href);
 const browserTimeout = 12_000;
 
@@ -27,19 +30,28 @@ async function isolatedPort(component) {
 }
 
 const ready = {
-  hub: '#home-apps a[data-state="ready"]', camera: '#camera-grid .camera-card:not([data-catalog-pending])',
-  dreame: '#root button', climate: '#root button',
-  lighting: '#app button', switcher: '#app button', aircare: '#app button',
+  hub: '#home-apps a[data-state="ready"]',
+  camera: '#camera-grid .camera-card:not([data-catalog-pending])',
+  dreame: '#root button',
+  climate: '#root button',
+  lighting: '#app button',
+  switcher: '#app button',
+  aircare: '#app button',
 };
 
 test('All seven source interfaces run in Edge and navigation stays in DEV', { timeout: 120000 }, async t => {
   const browser = await chromium.launch({ executablePath, timeout: browserTimeout });
   const servers = [];
   t.after(async () => {
-    try { await browser.close(); }
-    finally { await Promise.all(servers.map(server => server.close())); }
+    try {
+      await browser.close();
+    } finally {
+      await Promise.all(servers.map(server => server.close()));
+    }
   });
-  const map = Object.fromEntries(await Promise.all(Object.entries(components).map(async ([id, component]) => [id, await isolatedPort(component)])));
+  const map = Object.fromEntries(
+    await Promise.all(Object.entries(components).map(async ([id, component]) => [id, await isolatedPort(component)])),
+  );
   const selected = Object.keys(map);
   const context = await browser.newContext();
   context.setDefaultTimeout(browserTimeout);
@@ -79,22 +91,33 @@ test('All seven source interfaces run in Edge and navigation stays in DEV', { ti
   await navigate(page, map.aircare.origin + '/home');
   assert.equal(new URL(page.url()).origin, map.hub.origin);
   await page.locator(ready.hub).first().waitFor();
-  await page.evaluate(entries => {
-    for (const [port, id] of entries) document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
-    window.dispatchEvent(new Event('homehub:shortcuts-changed'));
-  }, [[map.lighting.port, 'demo-lamp'], [map.aircare.port, '386af412'], [map.switcher.port, '000000000000000000000001'], [map.climate.port, 'demo-climate']]);
+  await page.evaluate(
+    entries => {
+      for (const [port, id] of entries)
+        document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
+      window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+    },
+    [
+      [map.lighting.port, 'demo-lamp'],
+      [map.aircare.port, '386af412'],
+      [map.switcher.port, '000000000000000000000001'],
+      [map.climate.port, 'demo-climate'],
+    ],
+  );
   for (const [app, label, path, check] of [
-    ['lighting','תאורה ראשית · כיבוי','/api/lighting/overview', data => data.state.main_power === false],
-    ['aircare','כיבוי','/api/devices', data => data.devices[0].values.power === false],
-    ['switcher','הפעלה','/api/devices', data => data.devices[0].state === 'on'],
-    ['climate','העלאת טמפרטורה','/api/overview', data => data.devices[0].state.temperature === 25],
+    ['lighting', 'תאורה ראשית · כיבוי', '/api/lighting/overview', data => data.state.main_power === false],
+    ['aircare', 'כיבוי', '/api/devices', data => data.devices[0].values.power === false],
+    ['switcher', 'הפעלה', '/api/devices', data => data.devices[0].state === 'on'],
+    ['climate', 'העלאת טמפרטורה', '/api/overview', data => data.devices[0].state.temperature === 25],
   ]) {
     const card = page.locator(`#home-shortcuts .home-shortcut[data-app="${app}"]`);
     await card.locator('.native-shortcut').waitFor();
     assert.equal(await card.locator('iframe').count(), 0);
-    await card.getByRole('button', { name: label, exact:true }).click();
-    await card.getByText('הפעולה אומתה מול המכשיר.', {exact:true}).waitFor();
-    const response = await fetch(map[app].origin + path, { signal: AbortSignal.any([t.signal, AbortSignal.timeout(browserTimeout)]) });
+    await card.getByRole('button', { name: label, exact: true }).click();
+    await card.getByText('הפעולה אומתה מול המכשיר.', { exact: true }).waitFor();
+    const response = await fetch(map[app].origin + path, {
+      signal: AbortSignal.any([t.signal, AbortSignal.timeout(browserTimeout)]),
+    });
     assert.ok(check(await response.json()), app);
   }
   await navigate(page, map.hub.origin + '/manage/');
@@ -108,8 +131,11 @@ test('All seven source interfaces run in Edge and navigation stays in DEV', { ti
 test('React, CSS and shared component edits refresh AirCare with local state intact', { timeout: 90000 }, async t => {
   let browser, server;
   const workspace = await testWorkspace(t, 'dev-browser', async () => {
-    try { await browser?.close(); }
-    finally { await server?.close(); }
+    try {
+      await browser?.close();
+    } finally {
+      await server?.close();
+    }
   });
   browser = await chromium.launch({ executablePath, timeout: browserTimeout });
   const source = join(workspace, 'apps/aircare/web');
@@ -120,10 +146,16 @@ test('React, CSS and shared component edits refresh AirCare with local state int
     cp(join(root, 'shared/ui'), sharedDirectory, { recursive: true }),
     cp(join(root, 'hub/tsconfig.json'), join(workspace, 'hub/tsconfig.json')),
   ]);
-  const app = { ...await isolatedPort(components.aircare), source };
-  server = await startComponent(app, ['hub', 'aircare'], { ...components, aircare: app }, {
-    sharedDirectory, cacheDirectory: join(workspace, 'vite-cache'),
-  });
+  const app = { ...(await isolatedPort(components.aircare)), source };
+  server = await startComponent(
+    app,
+    ['hub', 'aircare'],
+    { ...components, aircare: app },
+    {
+      sharedDirectory,
+      cacheDirectory: join(workspace, 'vite-cache'),
+    },
+  );
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
   await Promise.all([
@@ -134,7 +166,9 @@ test('React, CSS and shared component edits refresh AirCare with local state int
   await page.getByRole('button', { name: 'עדכון חיבור מחשבון Xiaomi' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.waitFor();
-  await page.evaluate(() => { globalThis.homeHubDevTest = true; });
+  await page.evaluate(() => {
+    globalThis.homeHubDevTest = true;
+  });
   async function replace(file, contents) {
     const candidate = file + '.edit';
     await writeFile(candidate, contents);
@@ -150,7 +184,9 @@ test('React, CSS and shared component edits refresh AirCare with local state int
   assert.equal(await page.evaluate(() => globalThis.homeHubDevTest), true);
   const css = join(source, 'style.css');
   await replace(css, (await readFile(css, 'utf8')) + '\n:root { --dev-hmr-test: current; }');
-  await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--dev-hmr-test').trim() === 'current');
+  await page.waitForFunction(
+    () => getComputedStyle(document.documentElement).getPropertyValue('--dev-hmr-test').trim() === 'current',
+  );
   await dialog.waitFor();
   const shared = join(sharedDirectory, 'react/AppHeader.tsx');
   const sharedCode = await readFile(shared, 'utf8');

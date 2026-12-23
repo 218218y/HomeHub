@@ -12,8 +12,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 export async function retryFileAccess(operation) {
   // Windows scanners and readers can briefly hold files open.
   for (let attempt = 0; ; attempt++) {
-    try { return await operation(); }
-    catch (error) {
+    try {
+      return await operation();
+    } catch (error) {
       const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
       if (attempt >= 4 || typeof code !== 'string' || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error;
       await delay(50 * (attempt + 1));
@@ -32,8 +33,14 @@ export async function writeAtomicJson(location, value, space, newline = '') {
   const temporary = path + '.' + randomUUID() + '.tmp';
   const file = await fs.open(temporary, 'wx', 0o600);
   try {
-    try { await file.writeFile(JSON.stringify(value, null, space) + newline); await file.sync(); }
-    finally { await file.close(); }
+    try {
+      await file.writeFile(JSON.stringify(value, null, space) + newline);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await retryFileAccess(() => fs.rename(temporary, path));
-  } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
+  } finally {
+    await fs.rm(temporary, { force: true }).catch(() => {});
+  }
 }

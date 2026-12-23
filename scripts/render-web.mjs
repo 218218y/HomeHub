@@ -8,9 +8,15 @@ export async function renderWeb(config, entry, render) {
   await mkdir(stage, { recursive: true });
   const directory = await mkdtemp(join(stage, 'web-render-'));
   try {
-    const result = await build({ ...config, publicDir: false, build: {
-      target: 'es2023', ssr: entry, write: false,
-    } });
+    const result = await build({
+      ...config,
+      publicDir: false,
+      build: {
+        target: 'es2023',
+        ssr: entry,
+        write: false,
+      },
+    });
     const chunk = result.output.find(item => item.type === 'chunk' && item.isEntry);
     if (!chunk) throw new Error('Web HTML renderer is missing.');
     const module = join(directory, 'pages.mjs');

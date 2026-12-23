@@ -7,17 +7,25 @@ export function createCameraGroups() {
   const locks = new Set<string>();
   const listeners = new Set<() => void>();
   const cards = new Map<(group: string) => void, (group: string) => void>();
-  const notify = () => { for (const listener of listeners) listener(); };
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     },
     register(card: (group: string) => void, refresh: (group: string) => void) {
       cards.set(card, refresh);
-      return () => { cards.delete(card); };
+      return () => {
+        cards.delete(card);
+      };
     },
-    blocked(group?: string) { return !!group && locks.has(group); },
+    blocked(group?: string) {
+      return !!group && locks.has(group);
+    },
     claim(group: string) {
       if (locks.has(group)) return;
       locks.add(group);
@@ -28,23 +36,43 @@ export function createCameraGroups() {
         notify();
       };
     },
-    stop(group: string) { for (const card of cards.keys()) card(group); },
+    stop(group: string) {
+      for (const card of cards.keys()) card(group);
+    },
   };
 }
 
 type Target = { id: string; group: string; name: string; off: boolean };
-type Props = { camera: Target; local: string; gateway: boolean; allowed: boolean; blocked: boolean; groups: ReturnType<typeof createCameraGroups> };
+type Props = {
+  camera: Target;
+  local: string;
+  gateway: boolean;
+  allowed: boolean;
+  blocked: boolean;
+  groups: ReturnType<typeof createCameraGroups>;
+};
 
-async function readPower({ camera, local, gateway }: Props, signal: AbortSignal, change?: { on: boolean; expected: boolean }) {
+async function readPower(
+  { camera, local, gateway }: Props,
+  signal: AbortSignal,
+  change?: { on: boolean; expected: boolean },
+) {
   const path = gateway ? '/apps/camera' + cameraPowerPath(camera.id) : local + '/power';
   const body = gateway ? change : { id: camera.id, group: camera.group, kind: change ? 'change' : 'read', ...change };
   const response = await fetch(path, {
-    signal, redirect: 'error', cache: 'no-store', method: body ? 'POST' : 'GET',
-    headers: { 'X-HomeHub-Client': 'shortcut', ...(body && { 'Content-Type': 'application/json', 'X-Camera-Action': 'power' }) },
+    signal,
+    redirect: 'error',
+    cache: 'no-store',
+    method: body ? 'POST' : 'GET',
+    headers: {
+      'X-HomeHub-Client': 'shortcut',
+      ...(body && { 'Content-Type': 'application/json', 'X-Camera-Action': 'power' }),
+    },
     body: body && JSON.stringify(body),
   });
   const value = await boundedJson(response, signal, 4096);
-  if (!response.ok) throw new Error(value && typeof value === 'object' && 'error' in value ? String(value.error) : 'unavailable');
+  if (!response.ok)
+    throw new Error(value && typeof value === 'object' && 'error' in value ? String(value.error) : 'unavailable');
   return decodeCameraPower(value);
 }
 
@@ -64,7 +92,10 @@ export function CameraShortcutPower(props: Props) {
       operation.current?.abort();
       dialog.current?.close();
     };
-    const cancel = () => { operation.current?.abort(); dialog.current?.close(); };
+    const cancel = () => {
+      operation.current?.abort();
+      dialog.current?.close();
+    };
     document.addEventListener('visibilitychange', hide);
     window.addEventListener('pagehide', cancel);
     return () => {
@@ -95,7 +126,10 @@ export function CameraShortcutPower(props: Props) {
     try {
       const observed = await readPower(props, deadline(25000));
       abort.signal.throwIfAborted();
-      if (!current.current.allowed) { setMessage(''); return; }
+      if (!current.current.allowed) {
+        setMessage('');
+        return;
+      }
       on = !observed.on;
       const confirmed = await new Promise<boolean>(resolve => {
         modal.returnValue = '';
@@ -104,7 +138,10 @@ export function CameraShortcutPower(props: Props) {
         modal.showModal();
         modal.querySelector<HTMLElement>('[value=cancel]')?.focus();
       });
-      if (!confirmed || abort.signal.aborted || !current.current.allowed) { setMessage(''); return; }
+      if (!confirmed || abort.signal.aborted || !current.current.allowed) {
+        setMessage('');
+        return;
+      }
       if (!on) groups.stop(camera.group);
       sent = true;
       setMessage('ממתין לאימות מצב המתח…');
@@ -117,7 +154,13 @@ export function CameraShortcutPower(props: Props) {
         setMessage('המצלמה בשימוש בחיבור נוסף. השהו את הצפייה שם ונסו שוב.');
       } else if (sent) {
         const observed = await readPower(props, deadline(25000)).catch(() => undefined);
-        setMessage(observed ? (observed.on ? 'המצלמה פועלת לפי הבדיקה החוזרת' : 'המצלמה כבויה לפי הבדיקה החוזרת') : 'מצב המתח לא אומת. בדקו את המצב לפני פעולה נוספת.');
+        setMessage(
+          observed
+            ? observed.on
+              ? 'המצלמה פועלת לפי הבדיקה החוזרת'
+              : 'המצלמה כבויה לפי הבדיקה החוזרת'
+            : 'מצב המתח לא אומת. בדקו את המצב לפני פעולה נוספת.',
+        );
       } else setMessage('לא ניתן לאמת את מצב המתח');
     } finally {
       operation.current = undefined;
@@ -126,17 +169,35 @@ export function CameraShortcutPower(props: Props) {
     }
   }
 
-  return <>
-    <button type="button" className="tile-button action-power" data-off={camera.off || undefined} aria-label="מתח" title="שינוי מצב המתח"
-      disabled={!allowed || blocked || busy} onClick={() => void run()}><Icon name="power" /></button>
-    <dialog ref={dialog} className="camera-shortcut-dialog" aria-label="שינוי מצב המתח" data-no-reorder="">
-      <form method="dialog">
-        <p>{prompt} <bdi>{camera.name}</bdi></p>
-        <div className="native-shortcut-actions">
-          <button value="cancel">ביטול</button><button value="confirm">אישור</button>
-        </div>
-      </form>
-    </dialog>
-    {message && <p className="camera-shortcut-power-status" role="status">{message}</p>}
-  </>;
+  return (
+    <>
+      <button
+        type="button"
+        className="tile-button action-power"
+        data-off={camera.off || undefined}
+        aria-label="מתח"
+        title="שינוי מצב המתח"
+        disabled={!allowed || blocked || busy}
+        onClick={() => void run()}
+      >
+        <Icon name="power" />
+      </button>
+      <dialog ref={dialog} className="camera-shortcut-dialog" aria-label="שינוי מצב המתח" data-no-reorder="">
+        <form method="dialog">
+          <p>
+            {prompt} <bdi>{camera.name}</bdi>
+          </p>
+          <div className="native-shortcut-actions">
+            <button value="cancel">ביטול</button>
+            <button value="confirm">אישור</button>
+          </div>
+        </form>
+      </dialog>
+      {message && (
+        <p className="camera-shortcut-power-status" role="status">
+          {message}
+        </p>
+      )}
+    </>
+  );
 }

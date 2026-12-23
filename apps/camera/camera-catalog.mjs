@@ -7,27 +7,46 @@ const revisionOf = value => createHash('sha256').update(JSON.stringify(value)).d
 
 function readSnapshot(value, native) {
   if (!Array.isArray(value)) return null;
-  const names = new Set(), layouts = new Set(), result = [];
+  const names = new Set(),
+    layouts = new Set(),
+    result = [];
   for (const row of value) {
-    if (!row || typeof row !== 'object' || Array.isArray(row) || !validName(row.name) || names.has(row.name)) return null;
+    if (!row || typeof row !== 'object' || Array.isArray(row) || !validName(row.name) || names.has(row.name))
+      return null;
     names.add(row.name);
-    if (!native) { result.push({ name: row.name }); continue; }
-    if (typeof row.identity !== 'string' || !validId.test(row.identity) ||
-        typeof row.layoutId !== 'string' || !validId.test(row.layoutId) || layouts.has(row.layoutId) ||
-        (row.label !== undefined && !validName(row.label))) return null;
+    if (!native) {
+      result.push({ name: row.name });
+      continue;
+    }
+    if (
+      typeof row.identity !== 'string' ||
+      !validId.test(row.identity) ||
+      typeof row.layoutId !== 'string' ||
+      !validId.test(row.layoutId) ||
+      layouts.has(row.layoutId) ||
+      (row.label !== undefined && !validName(row.label))
+    )
+      return null;
     layouts.add(row.layoutId);
     // Cache is derived presentation data. Never carry unknown fields forward.
-    result.push({ name: row.name, identity: row.identity, layoutId: row.layoutId,
-      ...(row.label !== undefined && { label: row.label }) });
+    result.push({
+      name: row.name,
+      identity: row.identity,
+      layoutId: row.layoutId,
+      ...(row.label !== undefined && { label: row.label }),
+    });
   }
   return result;
 }
 
 export function cameraCatalog(directory, identify) {
   const file = new URL('camera-catalog-cache.json', directory);
-  const initial = readSettings(file).catch(() => ({})).then(stored => ({
-    engine: readSnapshot(stored.engine, false), native: readSnapshot(stored.native, true),
-  }));
+  const initial = readSettings(file)
+    .catch(() => ({}))
+    .then(stored => ({
+      engine: readSnapshot(stored.engine, false),
+      native: readSnapshot(stored.native, true),
+    }));
   let previous;
 
   async function update({ streams, identities, features }) {
@@ -39,8 +58,13 @@ export function cameraCatalog(directory, identify) {
       const occurrences = new Map();
       for (const key of identities.values()) occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
       native = [...identities].map(([name, identity]) => ({
-        name, identity, ...(features.get(name)?.displayName && { label: features.get(name).displayName }),
-        layoutId: occurrences.get(identity) === 1 || previousByName.get(name)?.layoutId === identity ? identity : identify(name),
+        name,
+        identity,
+        ...(features.get(name)?.displayName && { label: features.get(name).displayName }),
+        layoutId:
+          occurrences.get(identity) === 1 || previousByName.get(name)?.layoutId === identity
+            ? identity
+            : identify(name),
       }));
     }
     const next = { engine, native };
@@ -53,21 +77,42 @@ export function cameraCatalog(directory, identify) {
 
   function present(next, streams, identities, features) {
     const { engine, native } = next;
-    const state = (live, snapshot) => live ? snapshot.length ? 'fresh' : 'empty' : snapshot ? 'stale' : 'unavailable';
+    const state = (live, snapshot) =>
+      live ? (snapshot.length ? 'fresh' : 'empty') : snapshot ? 'stale' : 'unavailable';
     const sources = { go2rtc: state(streams, engine), xiaomi: state(identities, native) };
     const nativeByName = new Map((native ?? []).map(row => [row.name, row]));
     const engineNames = new Set((engine ?? []).map(row => row.name));
     const names = new Set([...engineNames, ...nativeByName.keys()]);
-    const cameras = new Map([...names].map(name => {
-      const id = identify(name);
-      return [id, { name, label: nativeByName.get(name)?.label, engineConfigured: engine ? engineNames.has(name) : undefined,
-        stream: streams && Object.hasOwn(streams, name) ? streams[name] : null,
-        membership: [...(engineNames.has(name) ? ['go2rtc'] : []), ...(nativeByName.has(name) ? ['xiaomi'] : [])],
-        features: identities ? features.get(name) : undefined, layoutId: nativeByName.get(name)?.layoutId ?? id }];
-    }));
-    return { cameras, revision: revisionOf({ next, sources }), sources,
-      go2rtcAvailable: Boolean(streams), inventoryAvailable: Boolean(identities) };
+    const cameras = new Map(
+      [...names].map(name => {
+        const id = identify(name);
+        return [
+          id,
+          {
+            name,
+            label: nativeByName.get(name)?.label,
+            engineConfigured: engine ? engineNames.has(name) : undefined,
+            stream: streams && Object.hasOwn(streams, name) ? streams[name] : null,
+            membership: [...(engineNames.has(name) ? ['go2rtc'] : []), ...(nativeByName.has(name) ? ['xiaomi'] : [])],
+            features: identities ? features.get(name) : undefined,
+            layoutId: nativeByName.get(name)?.layoutId ?? id,
+          },
+        ];
+      }),
+    );
+    return {
+      cameras,
+      revision: revisionOf({ next, sources }),
+      sources,
+      go2rtcAvailable: Boolean(streams),
+      inventoryAvailable: Boolean(identities),
+    };
   }
 
-  return { update, async cached() { return present(previous ?? await initial); } };
+  return {
+    update,
+    async cached() {
+      return present(previous ?? (await initial));
+    },
+  };
 }
