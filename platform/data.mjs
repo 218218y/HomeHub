@@ -18,14 +18,19 @@ export function databaseOk(path) {
   try {
     const result = database.prepare('PRAGMA integrity_check').all();
     return result.length === 1 && result[0]?.integrity_check === 'ok';
-  } finally { database.close(); }
+  } finally {
+    database.close();
+  }
 }
 
 /** @param {string} source @param {string} destination */
 async function snapshotDatabase(source, destination) {
   const database = new DatabaseSync(source, { readOnly: true, timeout: 5000 });
-  try { await backup(database, destination); }
-  finally { database.close(); }
+  try {
+    await backup(database, destination);
+  } finally {
+    database.close();
+  }
   // The backup API copies WAL mode from the source. Normalize only the staged
   // copy so integrity checks and portable archives need no WAL or SHM files.
   const staged = new DatabaseSync(destination, { timeout: 5000 });
@@ -33,7 +38,9 @@ async function snapshotDatabase(source, destination) {
     if (staged.prepare('PRAGMA journal_mode=DELETE').get()?.journal_mode !== 'delete') {
       throw new Error('SQLite snapshot could not leave WAL mode');
     }
-  } finally { staged.close(); }
+  } finally {
+    staged.close();
+  }
   if (!databaseOk(destination)) throw new Error('SQLite integrity check failed');
 }
 
@@ -46,8 +53,9 @@ async function snapshotDatabase(source, destination) {
  */
 export async function snapshotData(spec, source, target, validate) {
   for (let attempt = 0; ; attempt++) {
-    try { return await copySnapshot(spec, source, target, validate); }
-    catch (error) {
+    try {
+      return await copySnapshot(spec, source, target, validate);
+    } catch (error) {
       if (errorCode(error) !== 'SNAPSHOT_CHANGED' || attempt >= 2) throw error;
       await delay(100 * (attempt + 1));
     }
@@ -66,14 +74,17 @@ function errorCode(error) {
  */
 export async function validateSnapshot(spec, directory, validate) {
   for (const name of [...(spec.database ? [spec.database] : []), ...(spec.requiredPersistent || [])]) {
-    if (!(await snapshotStat(join(directory, name)))?.isFile()) throw missingData('A required component file is missing after migration.');
+    if (!(await snapshotStat(join(directory, name)))?.isFile())
+      throw missingData('A required component file is missing after migration.');
   }
   if (spec.database) {
     try {
       if (!databaseOk(join(directory, spec.database))) throw new Error('SQLite integrity check failed');
     } catch (cause) {
-      throw Object.assign(new Error('The candidate SQLite database failed integrity validation.', { cause }),
-        { code: 'SNAPSHOT_CONTENT_INVALID', expose: true });
+      throw Object.assign(new Error('The candidate SQLite database failed integrity validation.', { cause }), {
+        code: 'SNAPSHOT_CONTENT_INVALID',
+        expose: true,
+      });
     }
   }
   await validateContent(directory, validate);
@@ -81,10 +92,13 @@ export async function validateSnapshot(spec, directory, validate) {
 
 /** @param {string} directory @param {DataTransform} [validate] */
 async function validateContent(directory, validate) {
-  try { await validate?.(directory); }
-  catch (cause) {
-    throw Object.assign(new Error('The component data failed validation.', { cause }),
-      { code: 'SNAPSHOT_CONTENT_INVALID', expose: true });
+  try {
+    await validate?.(directory);
+  } catch (cause) {
+    throw Object.assign(new Error('The component data failed validation.', { cause }), {
+      code: 'SNAPSHOT_CONTENT_INVALID',
+      expose: true,
+    });
   }
 }
 
@@ -114,11 +128,19 @@ async function copySnapshot(spec, source, target, validate) {
     const after = await inventory(source, names);
     if (!sameInventory(before, after)) throw newSnapshotChange();
     for (const { name, directory } of after) {
-      if (!directory && await retryFileAccess(() => sha256(join(stage, name))) !==
-          await retryFileAccess(() => sha256(join(source, name)))) throw newSnapshotChange();
+      if (
+        !directory &&
+        (await retryFileAccess(() => sha256(join(stage, name)))) !==
+          (await retryFileAccess(() => sha256(join(source, name))))
+      )
+        throw newSnapshotChange();
     }
-    if (!sameInventory(after, await inventory(source, names)) || !sameFile(sourceInfo, await snapshotStat(source)) ||
-        (databasePath && database && !sameFile(database, await snapshotStat(databasePath)))) throw newSnapshotChange();
+    if (
+      !sameInventory(after, await inventory(source, names)) ||
+      !sameFile(sourceInfo, await snapshotStat(source)) ||
+      (databasePath && database && !sameFile(database, await snapshotStat(databasePath)))
+    )
+      throw newSnapshotChange();
     await validateContent(stage, validate);
     if (await snapshotStat(target)) throw new Error('Snapshot destination already exists');
     await retryFileAccess(() => fs.rename(stage, target));
@@ -150,12 +172,18 @@ function missingData(message) {
 }
 
 function newSnapshotChange() {
-  return Object.assign(new Error('Persistent files changed during the snapshot. Retry after the current action completes.'), { code: 'SNAPSHOT_CHANGED', expose: true });
+  return Object.assign(
+    new Error('Persistent files changed during the snapshot. Retry after the current action completes.'),
+    { code: 'SNAPSHOT_CHANGED', expose: true },
+  );
 }
 
 /** @param {InventoryItem[]} left @param {InventoryItem[]} right */
 function sameInventory(left, right) {
-  return left.length === right.length && left.every((item, index) => item.name === right[index]?.name && item.stamp === right[index]?.stamp);
+  return (
+    left.length === right.length &&
+    left.every((item, index) => item.name === right[index]?.name && item.stamp === right[index]?.stamp)
+  );
 }
 
 /** @param {string} source @param {readonly string[]} roots */
@@ -187,16 +215,23 @@ async function inventory(source, roots) {
 export function legacyCandidates(id) {
   /** @type {Record<string, [string | undefined, string, string][]>} */
   const roots = {
-    dreame: [[process.env.LOCALAPPDATA, 'DreameWebControl', 'session.dpapi'],
-             [process.env.LOCALAPPDATA, 'DreameWebControl', 'room-shortcuts']],
-    climate: [[process.env.LOCALAPPDATA, 'TadiranSmartClimate', 'climate.sqlite3'],
-              [process.env.ProgramData, 'TadiranSmartClimate', 'climate.sqlite3']],
-    lighting: [[process.env.LOCALAPPDATA, 'YeelightDiagnostics', 'lighting.sqlite3'],
-               [process.env.ProgramData, 'HomeLighting', 'lighting.sqlite3']],
+    dreame: [
+      [process.env.LOCALAPPDATA, 'DreameWebControl', 'session.dpapi'],
+      [process.env.LOCALAPPDATA, 'DreameWebControl', 'room-shortcuts'],
+    ],
+    climate: [
+      [process.env.LOCALAPPDATA, 'TadiranSmartClimate', 'climate.sqlite3'],
+      [process.env.ProgramData, 'TadiranSmartClimate', 'climate.sqlite3'],
+    ],
+    lighting: [
+      [process.env.LOCALAPPDATA, 'YeelightDiagnostics', 'lighting.sqlite3'],
+      [process.env.ProgramData, 'HomeLighting', 'lighting.sqlite3'],
+    ],
     switcher: [[process.env.LOCALAPPDATA, 'SwitcherLocal', 'switcher.sqlite3']],
   };
   return (roots[id] || []).flatMap(([root, folder, marker]) =>
-    root ? [{ directory: join(root, folder), marker }] : []);
+    root ? [{ directory: join(root, folder), marker }] : [],
+  );
 }
 
 /** @param {string} id */
@@ -212,7 +247,7 @@ export async function legacySource(id) {
 /** @param {string} directory */
 export async function shortcutFiles(directory) {
   const root = join(directory, 'room-shortcuts');
-  if (!await exists(root)) return [];
+  if (!(await exists(root))) return [];
   if (!(await fs.lstat(root)).isDirectory()) throw new Error('Invalid Dreame shortcut directory');
   return (await fileList(root)).filter(file => /^[a-f0-9-]{36}\/-?\d+\.json$/.test(file));
 }
@@ -225,7 +260,8 @@ export async function recoverShortcuts(source, target, files) {
     if (await exists(destination)) continue;
     const origin = join(source, 'room-shortcuts', file);
     const bytes = await fs.readFile(origin);
-    if (bytes.length > 32768 || !Array.isArray(JSON.parse(bytes.toString('utf8')))) throw new Error('Invalid Dreame shortcut file');
+    if (bytes.length > 32768 || !Array.isArray(JSON.parse(bytes.toString('utf8'))))
+      throw new Error('Invalid Dreame shortcut file');
     await fs.mkdir(join(destination, '..'), { recursive: true });
     await fs.writeFile(destination, bytes, { flag: 'wx' });
     copied++;
@@ -237,12 +273,15 @@ export async function recoverShortcuts(source, target, files) {
 export async function ensureCameraConfig(directory, ports) {
   const config = join(directory, 'go2rtc.yaml');
   const localConfig = join(directory, 'homehub-listeners.json');
-  if (!await exists(config)) await fs.writeFile(config, 'streams: {}\n', { flag: 'wx' });
-  await fs.writeFile(localConfig, JSON.stringify({
-    api: { listen: '127.0.0.1:' + ports.go2rtc },
-    rtsp: { listen: '127.0.0.1:' + ports.rtsp },
-    webrtc: { listen: '127.0.0.1:' + ports.webrtc, candidates: ['127.0.0.1:' + ports.webrtc] },
-    log: { level: 'error' },
-  }));
+  if (!(await exists(config))) await fs.writeFile(config, 'streams: {}\n', { flag: 'wx' });
+  await fs.writeFile(
+    localConfig,
+    JSON.stringify({
+      api: { listen: '127.0.0.1:' + ports.go2rtc },
+      rtsp: { listen: '127.0.0.1:' + ports.rtsp },
+      webrtc: { listen: '127.0.0.1:' + ports.webrtc, candidates: ['127.0.0.1:' + ports.webrtc] },
+      log: { level: 'error' },
+    }),
+  );
   return { config, localConfig };
 }

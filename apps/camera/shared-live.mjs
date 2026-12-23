@@ -51,10 +51,15 @@ export function createSharedLive(open, empty) {
             watcher.ready = true;
             clearTimeout(watcher.timer);
           }
-        } catch (error) { watcher.finish(error); }
+        } catch (error) {
+          watcher.finish(error);
+        }
       });
       if (controller.signal.aborted) pipe.stop();
-      const drained = pipe.drained.catch(error => { stop(); return error; });
+      const drained = pipe.drained.catch(error => {
+        stop();
+        return error;
+      });
       const [ended, streamError] = await Promise.all([done, drained]);
       failure = ended ?? streamError;
     } catch (error) {
@@ -80,15 +85,25 @@ export function createSharedLive(open, empty) {
     if (watchers.has(target.lens)) throw new DeviceError('cameraInUse', 409);
     signal.throwIfAborted();
     const { promise, resolve, reject } = Promise.withResolvers();
-    const watcher = { id: ++sequence, lens: target.lens, owner, tab, signal, live, liveQuality, finish(error) {
-      if (!watchers.delete(target.lens)) return;
-      clearTimeout(watcher.timer);
-      signal.removeEventListener('abort', abort);
-      if (!watchers.size) stop();
-      else if (watcher.attached && !controller.signal.aborted) pipe.command('detach', { lens: target.lens }, watcher.id);
-      if (error) reject(error);
-      else resolve();
-    } };
+    const watcher = {
+      id: ++sequence,
+      lens: target.lens,
+      owner,
+      tab,
+      signal,
+      live,
+      liveQuality,
+      finish(error) {
+        if (!watchers.delete(target.lens)) return;
+        clearTimeout(watcher.timer);
+        signal.removeEventListener('abort', abort);
+        if (!watchers.size) stop();
+        else if (watcher.attached && !controller.signal.aborted)
+          pipe.command('detach', { lens: target.lens }, watcher.id);
+        if (error) reject(error);
+        else resolve();
+      },
+    };
     const abort = () => watcher.finish();
     watchers.set(target.lens, watcher);
     watcher.timer = setTimeout(() => watcher.finish(new DeviceError('initialFrameTimeout', 504)), 22000).unref();
@@ -99,7 +114,12 @@ export function createSharedLive(open, empty) {
 
   function command(target, owner, signal, operation, fields, tab) {
     const watcher = watchers.get(target.lens);
-    if (!watcher?.ready || watcher.owner !== owner || (operation === 'sharedStep' ? target.lens !== '0' : watcher.tab !== tab) || controller.signal.aborted) {
+    if (
+      !watcher?.ready ||
+      watcher.owner !== owner ||
+      (operation === 'sharedStep' ? target.lens !== '0' : watcher.tab !== tab) ||
+      controller.signal.aborted
+    ) {
       throw new DeviceError('cameraInUse', 409);
     }
     if (requests.size) throw new DeviceError('cameraBusy', 429);
@@ -138,9 +158,20 @@ export function createSharedLive(open, empty) {
       return command(target, owner, signal, 'sharedQuality', { liveQuality }, tab);
     });
     qualityTail = result.catch(() => {});
-    try { return await result; }
-    finally { queuedQuality.delete(watcher); }
+    try {
+      return await result;
+    } finally {
+      queuedQuality.delete(watcher);
+    }
   }
-  return { watch, step, quality, closed, get stopping() { return controller.signal.aborted; },
-    ownedByTab: tab => watchers.size > 0 && [...watchers.values()].every(watcher => watcher.tab === tab) };
+  return {
+    watch,
+    step,
+    quality,
+    closed,
+    get stopping() {
+      return controller.signal.aborted;
+    },
+    ownedByTab: tab => watchers.size > 0 && [...watchers.values()].every(watcher => watcher.tab === tab),
+  };
 }

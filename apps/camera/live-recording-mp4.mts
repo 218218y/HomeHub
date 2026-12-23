@@ -1,9 +1,20 @@
 // This format is the single-sample fMP4 packet emitted by sessionMux and
 // go2rtc's pinned MP4 library. It is not the go2rtc proxy wire format.
-interface Box { type: string; start: number; body: number; end: number }
-interface Track { id: number; timescale: number; codec: string }
+interface Box {
+  type: string;
+  start: number;
+  body: number;
+  end: number;
+}
+interface Track {
+  id: number;
+  timescale: number;
+  codec: string;
+}
 
-function invalid(): never { throw new Error('recordingMediaInvalid'); }
+function invalid(): never {
+  throw new Error('recordingMediaInvalid');
+}
 
 function readBox(data: Buffer, start: number, end: number): Box {
   if (end - start < 8) invalid();
@@ -38,7 +49,9 @@ export function go2rtcFragments(data: Buffer): Buffer[] {
   return fragments;
 }
 
-function children(data: Buffer, box: Box) { return boxes(data, box.body, box.end); }
+function children(data: Buffer, box: Box) {
+  return boxes(data, box.body, box.end);
+}
 
 function one(list: Box[], type: string, length = 0) {
   const matches = list.filter(box => box.type === type);
@@ -62,41 +75,56 @@ export function recordingInit(data: Buffer) {
   if (root.length !== 2) invalid();
   const videoCodecs = ['avc1', 'hev1'];
   const audioCodecs = ['mp4a', 'Opus', 'fLaC'];
-  const owned = movie.filter(box => box.type === 'trak').map(box => {
-    const track = children(data, box);
-    const tkhd = one(track, 'tkhd', 20);
-    const media = children(data, one(track, 'mdia'));
-    const mdhd = one(media, 'mdhd', 20);
-    const hdlr = one(media, 'hdlr', 12);
-    const stbl = children(data, one(children(data, one(media, 'minf')), 'stbl'));
-    const stsd = one(stbl, 'stsd', 16);
-    if (data[tkhd.body] !== 0 || data[mdhd.body] !== 0 || data.readUInt32BE(stsd.body + 4) !== 1) invalid();
-    const id = data.readUInt32BE(tkhd.body + 12);
-    const timescale = data.readUInt32BE(mdhd.body + 12);
-    const role = data.toString('latin1', hdlr.body + 8, hdlr.body + 12);
-    const codec = data.toString('latin1', stsd.body + 12, stsd.body + 16);
-    if (!timescale || (role === 'vide' ? id !== 1 || !videoCodecs.includes(codec)
-      : role !== 'soun' || id !== 2 || !audioCodecs.includes(codec))) invalid();
-    return { box, track: { id, timescale, codec } };
-  });
+  const owned = movie
+    .filter(box => box.type === 'trak')
+    .map(box => {
+      const track = children(data, box);
+      const tkhd = one(track, 'tkhd', 20);
+      const media = children(data, one(track, 'mdia'));
+      const mdhd = one(media, 'mdhd', 20);
+      const hdlr = one(media, 'hdlr', 12);
+      const stbl = children(data, one(children(data, one(media, 'minf')), 'stbl'));
+      const stsd = one(stbl, 'stsd', 16);
+      if (data[tkhd.body] !== 0 || data[mdhd.body] !== 0 || data.readUInt32BE(stsd.body + 4) !== 1) invalid();
+      const id = data.readUInt32BE(tkhd.body + 12);
+      const timescale = data.readUInt32BE(mdhd.body + 12);
+      const role = data.toString('latin1', hdlr.body + 8, hdlr.body + 12);
+      const codec = data.toString('latin1', stsd.body + 12, stsd.body + 16);
+      if (
+        !timescale ||
+        (role === 'vide'
+          ? id !== 1 || !videoCodecs.includes(codec)
+          : role !== 'soun' || id !== 2 || !audioCodecs.includes(codec))
+      )
+        invalid();
+      return { box, track: { id, timescale, codec } };
+    });
   const video = owned.find(item => item.track.id === 1)?.track;
   const audioEntry = owned.find(item => item.track.id === 2);
   if (!video || owned.length !== (audioEntry ? 2 : 1)) return invalid();
   const mvex = one(movie, 'mvex');
   const extensions = children(data, mvex);
-  const tracks = new Set(extensions.map(box => {
-    if (box.type !== 'trex' || box.end - box.body !== 24) return invalid();
-    return data.readUInt32BE(box.body + 4);
-  }));
+  const tracks = new Set(
+    extensions.map(box => {
+      if (box.type !== 'trex' || box.end - box.body !== 24) return invalid();
+      return data.readUInt32BE(box.body + 4);
+    }),
+  );
   if (extensions.length !== owned.length || !owned.every(item => tracks.has(item.track.id))) invalid();
 
   const bytes = (box: Box) => data.subarray(box.start, box.end);
   return {
-    video, audio: audioEntry?.track,
+    video,
+    audio: audioEntry?.track,
     bytes(withAudio: boolean) {
       if (withAudio || !audioEntry) return data;
-      const videoOnly = movie.filter(box => box !== audioEntry.box).map(box => box === mvex
-        ? wrap('mvex', extensions.filter(extension => data.readUInt32BE(extension.body + 4) === 1).map(bytes)) : bytes(box));
+      const videoOnly = movie
+        .filter(box => box !== audioEntry.box)
+        .map(box =>
+          box === mvex
+            ? wrap('mvex', extensions.filter(extension => data.readUInt32BE(extension.body + 4) === 1).map(bytes))
+            : bytes(box),
+        );
       return Buffer.concat([bytes(ftyp), wrap('moov', videoOnly)]);
     },
   };
@@ -108,7 +136,10 @@ function randomAccess(data: Buffer, offset: number, video: Track) {
     offset += 4;
     if (size < 1 || size > data.length - offset) return false;
     const first = data[offset]!;
-    if (video.codec === 'avc1' ? (first & 31) === 5 : size > 1 && ((first >> 1) & 63) >= 16 && ((first >> 1) & 63) <= 21) return true;
+    if (
+      video.codec === 'avc1' ? (first & 31) === 5 : size > 1 && ((first >> 1) & 63) >= 16 && ((first >> 1) & 63) <= 21
+    )
+      return true;
     offset += size;
   }
   return false;
@@ -128,13 +159,24 @@ export function recordingFragment(data: Buffer) {
   const id = data.readUInt32BE(tfhd.body + 4);
   const duration = data.readUInt32BE(tfhd.body + 8);
   const flags = data.readUInt32BE(tfhd.body + 16);
-  if (movie.length !== 2 || track.length !== 3 || data.readUInt32BE(tfhd.body) !== 0x020038 ||
-      data.readUInt32BE(tfdt.body) !== 0x01000000 || data.readUInt32BE(trun.body) !== 1 ||
-      data.readUInt32BE(trun.body + 4) !== 1 || data.readUInt32BE(trun.body + 8) !== mdat.body ||
-      data.readUInt32BE(tfhd.body + 12) !== mdat.end - mdat.body || mdat.end === mdat.body || !duration) invalid();
+  if (
+    movie.length !== 2 ||
+    track.length !== 3 ||
+    data.readUInt32BE(tfhd.body) !== 0x020038 ||
+    data.readUInt32BE(tfdt.body) !== 0x01000000 ||
+    data.readUInt32BE(trun.body) !== 1 ||
+    data.readUInt32BE(trun.body + 4) !== 1 ||
+    data.readUInt32BE(trun.body + 8) !== mdat.body ||
+    data.readUInt32BE(tfhd.body + 12) !== mdat.end - mdat.body ||
+    mdat.end === mdat.body ||
+    !duration
+  )
+    invalid();
   const dts = data.readBigUInt64BE(tfdt.body + 4);
   return {
-    id, dts, duration: BigInt(duration),
+    id,
+    dts,
+    duration: BigInt(duration),
     keyframe: (video: Track) => id === video.id && flags === 0x02000000 && randomAccess(data, mdat.body, video),
     rebase(origin: bigint, sequence: number) {
       // Copy just the headers. The immutable sample is shared with the live sink.

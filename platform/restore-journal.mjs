@@ -24,24 +24,36 @@ export async function beginRestore(entries) {
 export const commitRestore = entries => write(journal, { format: 2, phase: 'committed', entries });
 
 async function journalExists() {
-  return fs.lstat(journal).then(stat => {
-    if (!stat.isFile()) throw new Error('Invalid restore journal path.');
-    return true;
-  }, error => {
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  });
+  return fs.lstat(journal).then(
+    stat => {
+      if (!stat.isFile()) throw new Error('Invalid restore journal path.');
+      return true;
+    },
+    error => {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    },
+  );
 }
 
 /** @param {readonly string[]} components @returns {Promise<RestoreRecord | null>} */
 export async function restoreRecord(components) {
-  if (!await journalExists()) return null;
+  if (!(await journalExists())) return null;
   const record = await read(journal);
-  if (!(record?.format === 1 || (record?.format === 2 && ['applying', 'committed'].includes(record.phase))) ||
-      !Array.isArray(record.entries) || !record.entries.length ||
-      new Set(record.entries.map((/** @type {any} */ entry) => entry?.id)).size !== record.entries.length ||
-      record.entries.some((/** @type {any} */ entry) => !components.includes(entry?.id) || !isVersionPointer(entry.candidate) || !isComponentState(entry.before) ||
-        (entry.holdOriginal !== undefined && entry.holdOriginal !== true))) throw new Error('Invalid interrupted restore journal.');
+  if (
+    !(record?.format === 1 || (record?.format === 2 && ['applying', 'committed'].includes(record.phase))) ||
+    !Array.isArray(record.entries) ||
+    !record.entries.length ||
+    new Set(record.entries.map((/** @type {any} */ entry) => entry?.id)).size !== record.entries.length ||
+    record.entries.some(
+      (/** @type {any} */ entry) =>
+        !components.includes(entry?.id) ||
+        !isVersionPointer(entry.candidate) ||
+        !isComponentState(entry.before) ||
+        (entry.holdOriginal !== undefined && entry.holdOriginal !== true),
+    )
+  )
+    throw new Error('Invalid interrupted restore journal.');
   return record;
 }
 
@@ -55,8 +67,11 @@ export async function recoverRestore(record, stop) {
       }
       await endTransaction(id);
     }
-    try { await finishRestore(); }
-    catch { return 'cleanupPending'; }
+    try {
+      await finishRestore();
+    } catch {
+      return 'cleanupPending';
+    }
     return 'committed';
   }
   /** @type {Pick<RestoreEntry, 'id' | 'before' | 'holdOriginal'>[]} */

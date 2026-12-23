@@ -4,14 +4,17 @@ const segment = '[A-Za-z0-9_.:%-]+';
 const cameraId = '[a-f0-9]{24}';
 // Exclusion endpoints use Axum Path<(Uuid, i64)>. Unlike legacy routes,
 // accept only canonical UUIDs and signed 64-bit decimal floor IDs.
-const dreamePlans = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/maps/(0|-?[1-9][0-9]{0,18})/(?:exclusion-(?:plans|run)|pass-presets)';
-const dreameNativeShortcuts = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/native-shortcuts(?:/([1-9][0-9]{0,9}))?';
+const dreamePlans =
+  '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/maps/(0|-?[1-9][0-9]{0,18})/(?:exclusion-(?:plans|run)|pass-presets)';
+const dreameNativeShortcuts =
+  '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/native-shortcuts(?:/([1-9][0-9]{0,9}))?';
 const dreameAliases = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/shortcut-aliases';
 const dreameMapRefresh = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/map-refresh';
-const dreameAttention = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/attention/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/acknowledge';
+const dreameAttention =
+  '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/attention/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/acknowledge';
 const dreameFloor = (match: RegExpExecArray) => {
   const floor = BigInt(match[1]!); // the route already matched the decimal capture
-  return floor >= -(1n << 63n) && floor < (1n << 63n);
+  return floor >= -(1n << 63n) && floor < 1n << 63n;
 };
 type Route = readonly [RegExp, readonly string[], ((match: RegExpExecArray) => boolean)?];
 type AppPolicy = { page: string; read: Route[]; control: Route[]; headers: string[]; cookie?: string; socket?: string };
@@ -24,49 +27,120 @@ const file = '/assets/[A-Za-z0-9_.-]+';
 const policy = {
   camera: {
     page: '/cameras/',
-    read: [route('/cameras/(?:recordings/)?|/favicon\\.svg|/health|' + file),
+    read: [
+      route('/cameras/(?:recordings/)?|/favicon\\.svg|/health|' + file),
       route('/api/(?:cameras(?:/presentation)?|device-capabilities)'),
       route('/api/devices/' + cameraId + '/(?:session|events|event-image|archive(?:/\\d{1,10})?)'),
-      route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST')],
-    control: [route('/api/devices/' + cameraId + '/(?:step|control|quality|talk|power|settings)', 'POST'),
+      route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST'),
+    ],
+    control: [
+      route('/api/devices/' + cameraId + '/(?:step|control|quality|talk|power|settings)', 'POST'),
       route('/api/devices/' + cameraId + '/(?:power|settings)', 'GET'),
       route('/api/live-recordings/' + cameraId + '/(?:start|stop|status|ticket)', 'POST'),
       route('/api/live-recordings/download/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', 'GET'),
-      route('/api/cameras/' + cameraId + '/presentation', 'PATCH')],
-    socket: '/stream', headers: ['x-camera-action'],
+      route('/api/cameras/' + cameraId + '/presentation', 'PATCH'),
+    ],
+    socket: '/stream',
+    headers: ['x-camera-action'],
   },
   dreame: {
-    page: '/', cookie: 'dreame_local', headers: ['x-dreame-csrf'],
-    read: [route('/|/health|/favicon\\.svg|' + file),
-      route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))'), route(dreamePlans, 'GET HEAD', dreameFloor),
-      route(dreameNativeShortcuts, 'GET HEAD', match => !match[1] || Number(match[1]) <= 0xffffffff), route(dreameAliases),
-      route('/api/v1/devices/' + segment + '/cleaning-defaults')],
-    control: [route('/api/v1/(?:device|default-device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreamePlans, 'POST', dreameFloor), route(dreameNativeShortcuts, 'POST', match => !match[1]),
-      route(dreameAliases, 'POST'), route('/api/v1/devices/' + segment + '/cleaning-defaults', 'POST'), route(dreameMapRefresh, 'POST'), route(dreameAttention, 'POST')],
+    page: '/',
+    cookie: 'dreame_local',
+    headers: ['x-dreame-csrf'],
+    read: [
+      route('/|/health|/favicon\\.svg|' + file),
+      route(
+        '/api/v1/(?:session|events|drive|history|history/' +
+          segment +
+          '/map|schedules|obstacles|obstacles/' +
+          segment +
+          '/photo|commands(?:/' +
+          segment +
+          ')?|maps/' +
+          segment +
+          '(?:/profiles)?|devices/' +
+          segment +
+          '/maps/' +
+          segment +
+          '/(?:view|shortcuts))',
+      ),
+      route(dreamePlans, 'GET HEAD', dreameFloor),
+      route(dreameNativeShortcuts, 'GET HEAD', match => !match[1] || Number(match[1]) <= 0xffffffff),
+      route(dreameAliases),
+      route('/api/v1/devices/' + segment + '/cleaning-defaults'),
+    ],
+    control: [
+      route(
+        '/api/v1/(?:device|default-device|drive|commands(?:/' +
+          segment +
+          ')?|devices/' +
+          segment +
+          '/maps/' +
+          segment +
+          '/(?:view|shortcuts))',
+        'POST',
+      ),
+      route(dreamePlans, 'POST', dreameFloor),
+      route(dreameNativeShortcuts, 'POST', match => !match[1]),
+      route(dreameAliases, 'POST'),
+      route('/api/v1/devices/' + segment + '/cleaning-defaults', 'POST'),
+      route(dreameMapRefresh, 'POST'),
+      route(dreameAttention, 'POST'),
+    ],
   },
   climate: {
-    page: '/', cookie: 'tadiran_climate_session', socket: '/api/events', headers: ['x-climate-client'],
-    read: [route('/|/climate-icon\\.png|/climate\\.webmanifest|' + file),
-      route('/api/(?:overview|health|devices(?:/' + segment + '(?:/capabilities)?)?|schedules(?:/history)?|groups)')],
-    control: [route('/api/devices/' + segment + '/state', 'PATCH'), route('/api/(?:power|groups/' + segment + '/execute)', 'POST'),
-      route('/api/(?:schedules|schedule-batch|schedules/' + segment + '/skip)', 'POST'), route('/api/schedules/' + segment, 'PATCH DELETE')],
+    page: '/',
+    cookie: 'tadiran_climate_session',
+    socket: '/api/events',
+    headers: ['x-climate-client'],
+    read: [
+      route('/|/climate-icon\\.png|/climate\\.webmanifest|' + file),
+      route('/api/(?:overview|health|devices(?:/' + segment + '(?:/capabilities)?)?|schedules(?:/history)?|groups)'),
+    ],
+    control: [
+      route('/api/devices/' + segment + '/state', 'PATCH'),
+      route('/api/(?:power|groups/' + segment + '/execute)', 'POST'),
+      route('/api/(?:schedules|schedule-batch|schedules/' + segment + '/skip)', 'POST'),
+      route('/api/schedules/' + segment, 'PATCH DELETE'),
+    ],
   },
   lighting: {
-    page: '/', cookie: 'yeelight_diagnostics', socket: '/api/events', headers: ['x-lighting-client'],
-    read: [route('/|/app\\.(?:css|js)|/lamp\\.svg|/lighting\\.webmanifest|' + file),
-      route('/api/lighting/(?:overview|devices(?:/' + segment + '(?:/capabilities|/timer)?)?|profiles|schedules)')],
-    control: [route('/api/lighting/devices/' + segment + '/(?:state|main|ambient)', 'PATCH'),
-      route('/api/lighting/(?:devices/' + segment + '/timer|profiles/' + segment + '/apply|schedules|schedules/' + segment + '/skip)', 'POST'),
-      route('/api/lighting/schedules/' + segment, 'PATCH DELETE')],
+    page: '/',
+    cookie: 'yeelight_diagnostics',
+    socket: '/api/events',
+    headers: ['x-lighting-client'],
+    read: [
+      route('/|/app\\.(?:css|js)|/lamp\\.svg|/lighting\\.webmanifest|' + file),
+      route('/api/lighting/(?:overview|devices(?:/' + segment + '(?:/capabilities|/timer)?)?|profiles|schedules)'),
+    ],
+    control: [
+      route('/api/lighting/devices/' + segment + '/(?:state|main|ambient)', 'PATCH'),
+      route(
+        '/api/lighting/(?:devices/' +
+          segment +
+          '/timer|profiles/' +
+          segment +
+          '/apply|schedules|schedules/' +
+          segment +
+          '/skip)',
+        'POST',
+      ),
+      route('/api/lighting/schedules/' + segment, 'PATCH DELETE'),
+    ],
   },
   switcher: {
-    page: '/', headers: ['x-switcher-client'],
-    read: [route('/|/dashboard\\.js|/style\\.css|' + file),
-      route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules))?|summary|events|history)')],
+    page: '/',
+    headers: ['x-switcher-client'],
+    read: [
+      route('/|/dashboard\\.js|/style\\.css|' + file),
+      route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules))?|summary|events|history)'),
+    ],
     control: [route('/api/devices/' + segment + '/power', 'POST')],
   },
   aircare: {
-    page: '/', cookie: 'homehub_aircare', headers: ['x-aircare-client'],
+    page: '/',
+    cookie: 'homehub_aircare',
+    headers: ['x-aircare-client'],
     read: [route('/|/health|' + file), route('/api/devices(?:/[a-f0-9]{8}/history)?|/api/schedules')],
     control: [route('/api/devices/[a-f0-9]{8}/(?:refresh|command)', 'POST'), route('/api/schedules', 'POST')],
   },
@@ -84,20 +158,28 @@ export const lanPage = (id: LanApp) => lanPath(id) + policy[id].page;
 export function canonicalAppPage(path: string, account: Account): string | null {
   const id = /^\/apps\/([a-z][a-z0-9-]*)\/?$/.exec(path)?.[1];
   if (isLanApp(id) && account.apps.includes(id) && path !== lanPage(id)) return lanPage(id);
-  if (account.apps.includes('camera') && ['/apps/camera/cameras', '/apps/camera/cameras/recordings'].includes(path)) return path + '/';
+  if (account.apps.includes('camera') && ['/apps/camera/cameras', '/apps/camera/cameras/recordings'].includes(path))
+    return path + '/';
   return null;
 }
 
 export function requireGatewayPolicies(apps: Registry['apps']) {
   const declared = Object.entries(apps).filter(([, app]) => app.gateway === true);
-  if (lanApps.length !== declared.length || declared.some(([id, app]) => !isLanApp(id) || policy[id].page !== app.page)) {
+  if (
+    lanApps.length !== declared.length ||
+    declared.some(([id, app]) => !isLanApp(id) || policy[id].page !== app.page)
+  ) {
     throw new Error('Gateway permissions and entry pages must match the registered LAN applications.');
   }
 }
 
 // Why a signed-in account was refused a request to an application it holds, so
 // the page can say so. It only describes the decision; it never changes it.
-export function refusalReason(path: string, method: string | undefined, account: Account): 'viewOnly' | 'homeOnly' | null {
+export function refusalReason(
+  path: string,
+  method: string | undefined,
+  account: Account,
+): 'viewOnly' | 'homeOnly' | null {
   const id = /^\/apps\/([a-z][a-z0-9-]{0,31})\//.exec(path)?.[1];
   if (!isLanApp(id) || !account.apps.includes(id)) return null;
   return appPolicy(path, method, { apps: account.apps, role: 'control' }) ? 'viewOnly' : 'homeOnly';
@@ -109,9 +191,9 @@ export function appPolicy(path: string, method: string | undefined, account: Acc
   const upstream = match?.[2];
   if (!isLanApp(id) || !upstream || !method || !account.apps.includes(id)) return null;
   const spec: AppPolicy = policy[id];
-  const allowed = upgrade ? method === 'GET' && spec.socket === upstream :
-    [...spec.read, ...(account.role === 'control' ? spec.control : [])]
-      .some(([pattern, methods, validate]) => {
+  const allowed = upgrade
+    ? method === 'GET' && spec.socket === upstream
+    : [...spec.read, ...(account.role === 'control' ? spec.control : [])].some(([pattern, methods, validate]) => {
         if (!methods.includes(method)) return false;
         const parsed = pattern.exec(upstream);
         return parsed !== null && (!validate || validate(parsed));

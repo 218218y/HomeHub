@@ -30,8 +30,13 @@ function subscribe<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-export function recordingCatalogRefresh<T>({ now = Date.now, retryAfter = 15000,
-  maxRetry = 120000, capacity = 128, activeCapacity = 32 } = {}) {
+export function recordingCatalogRefresh<T>({
+  now = Date.now,
+  retryAfter = 15000,
+  maxRetry = 120000,
+  capacity = 128,
+  activeCapacity = 32,
+} = {}) {
   const jobs = new Map<string, Job<T>>();
   const attempts = new Map<string, Attempt>();
   let closed = false;
@@ -42,18 +47,28 @@ export function recordingCatalogRefresh<T>({ now = Date.now, retryAfter = 15000,
     if (attempts.size > capacity) attempts.delete(attempts.keys().next().value!);
   }
 
-  async function refresh(key: string, subscriber: AbortSignal, options: {
-    read: (signal: AbortSignal, onPromote: (promote: () => void) => void) => Promise<{ value: T; partial: boolean; observed?: boolean }>;
-    fallback: (error: unknown) => T;
-    cancelWhenUnobserved: boolean;
-    foreground?: boolean;
-  }): Promise<T> {
+  async function refresh(
+    key: string,
+    subscriber: AbortSignal,
+    options: {
+      read: (
+        signal: AbortSignal,
+        onPromote: (promote: () => void) => void,
+      ) => Promise<{ value: T; partial: boolean; observed?: boolean }>;
+      fallback: (error: unknown) => T;
+      cancelWhenUnobserved: boolean;
+      foreground?: boolean;
+    },
+  ): Promise<T> {
     subscriber.throwIfAborted();
     if (closed) throw new DeviceError('cameraUnavailable', 503);
     let job = jobs.get(key);
     if (job?.controller.signal.aborted) {
       // The previous standalone process still owns its lease until exit.
-      await subscribe(job.promise.catch(() => {}), subscriber);
+      await subscribe(
+        job.promise.catch(() => {}),
+        subscriber,
+      );
       return refresh(key, subscriber, options);
     }
     if (!job) {
@@ -64,28 +79,49 @@ export function recordingCatalogRefresh<T>({ now = Date.now, retryAfter = 15000,
       }
       if (jobs.size >= activeCapacity) throw new DeviceError('cameraBusy', 429);
       const controller = new AbortController();
-      const current: Job<T> = { controller, subscribers: 0, cancelWhenUnobserved: options.cancelWhenUnobserved,
-        foreground: Boolean(options.foreground), promise: Promise.resolve().then(async (): Promise<ReadOutcome<T>> => {
-        controller.signal.throwIfAborted();
-        try {
-          const { value, partial, observed = true } = await options.read(controller.signal, promote => {
-            current.promote = promote;
-            if (current.foreground) promote();
-          });
-          controller.signal.throwIfAborted();
-          if (observed) remember(key, { attemptedAt, outcome: partial ? 'partial' : 'complete', failures: 0,
-            retryAt: partial ? now() + retryAfter : 0 });
-          return { ok: true, value };
-        } catch (error) {
-          controller.signal.throwIfAborted();
-          // Ownership and request conflicts are scoped to the caller, not the card.
-          if (error instanceof DeviceError && error.status < 500) throw error;
-          const failures = (previous?.failures ?? 0) + 1;
-          remember(key, { attemptedAt, outcome: 'failed', failures, error,
-            retryAt: now() + Math.min(maxRetry, retryAfter * 2 ** Math.min(failures - 1, 8)) });
-          return { ok: false, error };
-        }
-      }).finally(() => jobs.delete(key)) };
+      const current: Job<T> = {
+        controller,
+        subscribers: 0,
+        cancelWhenUnobserved: options.cancelWhenUnobserved,
+        foreground: Boolean(options.foreground),
+        promise: Promise.resolve()
+          .then(async (): Promise<ReadOutcome<T>> => {
+            controller.signal.throwIfAborted();
+            try {
+              const {
+                value,
+                partial,
+                observed = true,
+              } = await options.read(controller.signal, promote => {
+                current.promote = promote;
+                if (current.foreground) promote();
+              });
+              controller.signal.throwIfAborted();
+              if (observed)
+                remember(key, {
+                  attemptedAt,
+                  outcome: partial ? 'partial' : 'complete',
+                  failures: 0,
+                  retryAt: partial ? now() + retryAfter : 0,
+                });
+              return { ok: true, value };
+            } catch (error) {
+              controller.signal.throwIfAborted();
+              // Ownership and request conflicts are scoped to the caller, not the card.
+              if (error instanceof DeviceError && error.status < 500) throw error;
+              const failures = (previous?.failures ?? 0) + 1;
+              remember(key, {
+                attemptedAt,
+                outcome: 'failed',
+                failures,
+                error,
+                retryAt: now() + Math.min(maxRetry, retryAfter * 2 ** Math.min(failures - 1, 8)),
+              });
+              return { ok: false, error };
+            }
+          })
+          .finally(() => jobs.delete(key)),
+      };
       job = current;
       jobs.set(key, job);
     } else if (options.foreground) {
@@ -100,8 +136,7 @@ export function recordingCatalogRefresh<T>({ now = Date.now, retryAfter = 15000,
       // Only the native read is shared. Each requester retains its own
       // policy for stale data, errors and user-visible success.
       return outcome.ok ? outcome.value : options.fallback(outcome.error);
-    }
-    finally {
+    } finally {
       job.subscribers--;
       if (job.cancelWhenUnobserved && !job.subscribers && jobs.get(key) === job) job.controller.abort();
     }
@@ -111,8 +146,12 @@ export function recordingCatalogRefresh<T>({ now = Date.now, retryAfter = 15000,
     refresh,
     state(key: string) {
       const attempt = attempts.get(key);
-      return { refreshing: jobs.has(key), attemptedAt: attempt ? new Date(attempt.attemptedAt).toISOString() : null,
-        lastRefresh: attempt?.outcome ?? null, retryAt: attempt?.retryAt ? new Date(attempt.retryAt).toISOString() : null };
+      return {
+        refreshing: jobs.has(key),
+        attemptedAt: attempt ? new Date(attempt.attemptedAt).toISOString() : null,
+        lastRefresh: attempt?.outcome ?? null,
+        retryAt: attempt?.retryAt ? new Date(attempt.retryAt).toISOString() : null,
+      };
     },
     close() {
       closed = true;

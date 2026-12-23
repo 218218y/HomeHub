@@ -10,12 +10,18 @@ export function idleCatalog() {
   let active: IdleRead | undefined;
   let closed = false;
   return {
-    get active() { return active !== undefined; },
+    get active() {
+      return active !== undefined;
+    },
     run(group: string, requester: AbortSignal, read: (signal: AbortSignal) => Promise<void>) {
       if (closed || active || requester.aborted) return;
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, requester]);
-      const done = Promise.resolve().then(() => read(signal)).finally(() => { active = undefined; });
+      const done = Promise.resolve()
+        .then(() => read(signal))
+        .finally(() => {
+          active = undefined;
+        });
       active = { group, controller, done };
       return done;
     },

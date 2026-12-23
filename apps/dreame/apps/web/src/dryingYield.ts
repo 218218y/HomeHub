@@ -8,8 +8,12 @@ import { waitFor } from './nativeShortcutZone.ts';
 
 /** The pads are drying and the robot offers to stop it. */
 export function stoppableDrying(snapshot: Snapshot): boolean {
-  return snapshot.phase === 'stationBusy' && snapshot.stationStatus === 'stationDrying' &&
-    snapshot.station.includes('stopDry') && snapshot.cleaningJob !== true;
+  return (
+    snapshot.phase === 'stationBusy' &&
+    snapshot.stationStatus === 'stationDrying' &&
+    snapshot.station.includes('stopDry') &&
+    snapshot.cleaningJob !== true
+  );
 }
 
 /** `stopFailed`: the drying was not seen to stop. `notReady`: it stopped, but the next step never became possible. */
@@ -20,11 +24,18 @@ export type DryingYield = 'ready' | 'stopFailed' | 'notReady';
  * available only after the robot is free, and another computer learns of it up to half a minute
  * later, so the second wait is longer than the first. Sends nothing but the stop.
  */
-export async function yieldDrying(input: { stop: () => Promise<Receipt | undefined>; drying: () => boolean; ready: () => boolean;
-  signal?: AbortSignal; stopLimitMs?: number; readyLimitMs?: number; stepMs?: number }): Promise<DryingYield> {
+export async function yieldDrying(input: {
+  stop: () => Promise<Receipt | undefined>;
+  drying: () => boolean;
+  ready: () => boolean;
+  signal?: AbortSignal;
+  stopLimitMs?: number;
+  readyLimitMs?: number;
+  stepMs?: number;
+}): Promise<DryingYield> {
   const { stop, drying, ready, signal, stopLimitMs = 20_000, readyLimitMs = 75_000, stepMs } = input;
   // It may have finished by itself while the question was on screen.
-  if (drying() && !await stop()) return 'stopFailed';
-  if (!await waitFor(() => !drying(), stopLimitMs, signal, stepMs)) return drying() ? 'stopFailed' : 'notReady';
-  return await waitFor(() => !drying() && ready(), readyLimitMs, signal, stepMs) ? 'ready' : 'notReady';
+  if (drying() && !(await stop())) return 'stopFailed';
+  if (!(await waitFor(() => !drying(), stopLimitMs, signal, stepMs))) return drying() ? 'stopFailed' : 'notReady';
+  return (await waitFor(() => !drying() && ready(), readyLimitMs, signal, stepMs)) ? 'ready' : 'notReady';
 }

@@ -8,7 +8,9 @@ test('go2rtc waits for an owned native release but refuses a foreign active view
   const request = new AbortController();
   assert.equal(await waitForNativeRelease(active, false, request.signal), false);
   let acquired = false;
-  const waiting = waitForNativeRelease(active, true, request.signal).then(result => { acquired = result; });
+  const waiting = waitForNativeRelease(active, true, request.signal).then(result => {
+    acquired = result;
+  });
   await Promise.resolve();
   assert.equal(acquired, false);
   worker.resolve();
@@ -35,10 +37,18 @@ test('physical camera lease fences a replacement from stale cleanup and holds un
   const independent = leases.reserve('other', next.signal);
   first.abort();
   let acquired = false;
-  const waiting = leases.acquire('dual', next.signal, { owner: 'same', review: true }, () => false, () => {}).then(lease => {
-    acquired = true;
-    return lease;
-  });
+  const waiting = leases
+    .acquire(
+      'dual',
+      next.signal,
+      { owner: 'same', review: true },
+      () => false,
+      () => {},
+    )
+    .then(lease => {
+      acquired = true;
+      return lease;
+    });
   await Promise.resolve();
   assert.equal(acquired, false);
   old.release();
@@ -59,10 +69,18 @@ test('native lease refuses a foreign archive and cancelled wait cannot consume a
   const signal = new AbortController().signal;
   const active = leases.reserve('dual', signal, { owner: 'a', review: true });
   let consumed = 0;
-  const before = () => { consumed++; };
-  await assert.rejects(leases.acquire('dual', signal, { owner: 'b', review: true }, () => false, before), { message: 'archiveInUse', status: 409 });
+  const before = () => {
+    consumed++;
+  };
+  await assert.rejects(
+    leases.acquire('dual', signal, { owner: 'b', review: true }, () => false, before),
+    { message: 'archiveInUse', status: 409 },
+  );
   const request = new AbortController();
-  const wait = assert.rejects(leases.acquire('dual', request.signal, { owner: 'a', review: true }, () => false, before), { name: 'AbortError' });
+  const wait = assert.rejects(
+    leases.acquire('dual', request.signal, { owner: 'a', review: true }, () => false, before),
+    { name: 'AbortError' },
+  );
   request.abort();
   await wait;
   assert.equal(consumed, 0);

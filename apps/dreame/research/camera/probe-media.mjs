@@ -7,15 +7,46 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 
-const formats = new Map([['video/mp2t', 'mpegts'], ['video/x-flv', 'flv']]);
+const formats = new Map([
+  ['video/mp2t', 'mpegts'],
+  ['video/x-flv', 'flv'],
+]);
 
 async function decodeFrames(ffmpeg, body, format, signal, started) {
-  const decoder = spawn(ffmpeg, [
-    '-hide_banner', '-loglevel', 'error', '-nostdin', '-protocol_whitelist', 'pipe',
-    '-probesize', '262144', '-analyzeduration', '1000000', '-f', format, '-i', 'pipe:0',
-    '-map', '0:v:0', '-an', '-fps_mode', 'passthrough', '-threads:v', '1',
-    '-frames:v', '2', '-f', 'framehash', '-flush_packets', '1', 'pipe:1',
-  ], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], signal });
+  const decoder = spawn(
+    ffmpeg,
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-nostdin',
+      '-protocol_whitelist',
+      'pipe',
+      '-probesize',
+      '262144',
+      '-analyzeduration',
+      '1000000',
+      '-f',
+      format,
+      '-i',
+      'pipe:0',
+      '-map',
+      '0:v:0',
+      '-an',
+      '-fps_mode',
+      'passthrough',
+      '-threads:v',
+      '1',
+      '-frames:v',
+      '2',
+      '-f',
+      'framehash',
+      '-flush_packets',
+      '1',
+      'pipe:1',
+    ],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], signal },
+  );
   const closed = new Promise(resolve => {
     decoder.on('error', () => {}); // `close` follows errors, including abort and spawn failure.
     decoder.once('close', resolve);
@@ -39,9 +70,17 @@ async function decodeFrames(ffmpeg, body, format, signal, started) {
 
 export async function probeMedia({ ffmpeg, adapter, seconds, cancel }) {
   const base = new URL(adapter);
-  if (!isAbsolute(ffmpeg) || !['127.0.0.1', '[::1]'].includes(base.hostname) ||
-      base.protocol !== 'http:' || base.href !== `${base.origin}/` || !base.port ||
-      !Number.isInteger(seconds) || seconds < 2 || seconds > 60) throw new Error('usage');
+  if (
+    !isAbsolute(ffmpeg) ||
+    !['127.0.0.1', '[::1]'].includes(base.hostname) ||
+    base.protocol !== 'http:' ||
+    base.href !== `${base.origin}/` ||
+    !base.port ||
+    !Number.isInteger(seconds) ||
+    seconds < 2 ||
+    seconds > 60
+  )
+    throw new Error('usage');
   await access(ffmpeg);
 
   const deadline = AbortSignal.timeout(seconds * 1000);
@@ -53,8 +92,11 @@ export async function probeMedia({ ffmpeg, adapter, seconds, cancel }) {
   try {
     // The ID is known before POST so cleanup can also cover a lost response.
     const open = await fetch(session, {
-      method: 'POST', body: JSON.stringify({ expiresInSeconds: seconds + 5 }),
-      headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal,
+      method: 'POST',
+      body: JSON.stringify({ expiresInSeconds: seconds + 5 }),
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      signal,
     });
     await open.body?.cancel();
     if (open.status !== 201) return report;
@@ -73,7 +115,9 @@ export async function probeMedia({ ffmpeg, adapter, seconds, cancel }) {
     if (signal.aborted) report.status = cancel?.aborted ? 'cancelled' : 'timedOut';
     try {
       const close = await fetch(session, {
-        method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(5000),
+        method: 'DELETE',
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
       });
       // 204 is reserved for an adapter with positive device-side evidence.
       if (close.status === 204) report.close = 'confirmedByAdapter';

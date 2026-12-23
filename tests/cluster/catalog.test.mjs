@@ -14,8 +14,15 @@ test('three independent replicas converge after a missed delta, and an outdated 
   const folder = await fs.mkdtemp(join(tmpdir(), 'homehub-catalog-'));
   const devices = [randomUUID(), randomUUID()];
   const first = { id: devices[0], revision: 1, value };
-  const second = { id: devices[1], revision: 2, value: { adapter: 'lighting', vendorRef: '0x123', name: 'Light', room: '' } };
-  const replicas = Array.from({ length: 3 }, (_, i) => new CatalogReplica(join(folder, `${i}.sqlite`), { ...binding, nodeId: randomUUID() }));
+  const second = {
+    id: devices[1],
+    revision: 2,
+    value: { adapter: 'lighting', vendorRef: '0x123', name: 'Light', room: '' },
+  };
+  const replicas = Array.from(
+    { length: 3 },
+    (_, i) => new CatalogReplica(join(folder, `${i}.sqlite`), { ...binding, nodeId: randomUUID() }),
+  );
   t.after(async () => {
     for (const replica of replicas) replica.close();
     await fs.rm(folder, { recursive: true, force: true });
@@ -67,7 +74,10 @@ test('read-only component previews project names and stable identities without e
   const climate = new DatabaseSync(climatePath);
   climate.exec('CREATE TABLE devices (id TEXT PRIMARY KEY, body TEXT NOT NULL)');
   const climateInsert = climate.prepare('INSERT INTO devices VALUES (?,?)');
-  climateInsert.run(value.vendorRef, JSON.stringify({ name: value.name, area: value.room, ip: '192.0.2.3', token: 'fixture' }));
+  climateInsert.run(
+    value.vendorRef,
+    JSON.stringify({ name: value.name, area: value.room, ip: '192.0.2.3', token: 'fixture' }),
+  );
   climateInsert.run('112233445566', '{"hidden":true}');
   climate.close();
   const lightingPath = join(folder, 'lighting.sqlite');
@@ -80,7 +90,18 @@ test('read-only component previews project names and stable identities without e
   const original = await fs.readFile(climatePath);
   assert.deepEqual(inventoryPreview('climate', climatePath), [value]);
   assert.deepEqual(await fs.readFile(climatePath), original);
-  assert.deepEqual(inventoryPreview('lighting', lightingPath), [{ adapter: 'lighting', vendorRef: '0x456', name: 'Lab Lamp', room: '' }]);
-  assert.throws(() => catalogMutation({ mutationId: randomUUID(), id: randomUUID(), expectedRevision: 0, value: { ...value, token: 'fixture' } }), /Invalid/);
+  assert.deepEqual(inventoryPreview('lighting', lightingPath), [
+    { adapter: 'lighting', vendorRef: '0x456', name: 'Lab Lamp', room: '' },
+  ]);
+  assert.throws(
+    () =>
+      catalogMutation({
+        mutationId: randomUUID(),
+        id: randomUUID(),
+        expectedRevision: 0,
+        value: { ...value, token: 'fixture' },
+      }),
+    /Invalid/,
+  );
   assert.throws(() => inventoryPreview('lighting', join(folder, 'missing.sqlite')));
 });

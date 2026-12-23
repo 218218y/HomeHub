@@ -10,13 +10,25 @@ test('Xiaomi enrollment scopes its challenge to the initiating browser and commi
   let login;
   let saved = 0;
   const controller = {
-    send(res, code, type = 'text/plain', content = '') { res.writeHead(code, { 'Content-Type': type }); res.end(content); },
+    send(res, code, type = 'text/plain', content = '') {
+      res.writeHead(code, { 'Content-Type': type });
+      res.end(content);
+    },
     async start(target, operation, fields, signal) {
       assert.equal(operation, 'xiaomiEnrollment');
       assert.equal(fields.enrollment.password, 'fixture-secret');
-      const stdin = new PassThrough(), stdout = new PassThrough();
+      const stdin = new PassThrough(),
+        stdout = new PassThrough();
       const result = Promise.withResolvers();
-      signal.addEventListener('abort', () => { stdout.end(); stdin.end(); result.resolve(new Error('cancelled')); }, { once: true });
+      signal.addEventListener(
+        'abort',
+        () => {
+          stdout.end();
+          stdin.end();
+          result.resolve(new Error('cancelled'));
+        },
+        { once: true },
+      );
       stdout.write(JSON.stringify({ state: 'captcha', image: 'data:image/png;base64,iVBORw0KGgo=' }) + '\n');
       stdin.on('data', chunk => {
         const { code } = JSON.parse(chunk.toString());
@@ -30,7 +42,9 @@ test('Xiaomi enrollment scopes its challenge to the initiating browser and commi
       return { worker: { stdin, stdout }, done: result.promise };
     },
     busy: () => false,
-    changed: () => { saved++; },
+    changed: () => {
+      saved++;
+    },
   };
   const server = createServer((req, res) => void login.handle(req, res, new URL(req.url, origin)));
   t.after(() => server.close());
@@ -39,9 +53,12 @@ test('Xiaomi enrollment scopes its challenge to the initiating browser and commi
   origin = 'http://127.0.0.1:' + server.address().port;
   login = cameraEnrollment({ ...controller, origin });
   t.after(login.stop);
-  const post = (body, caller = origin) => fetch(origin + '/signin', { method: 'POST',
-    headers: { Origin: caller, 'X-Camera-Action': 'xiaomi-account', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body) });
+  const post = (body, caller = origin) =>
+    fetch(origin + '/signin', {
+      method: 'POST',
+      headers: { Origin: caller, 'X-Camera-Action': 'xiaomi-account', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
   const input = { action: 'start', username: 'fixture', password: 'fixture-secret', region: 'de' };
   assert.equal((await post(input, 'https://foreign.invalid')).status, 403);
   const challenge = await (await post(input)).json();

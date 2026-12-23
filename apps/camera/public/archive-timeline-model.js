@@ -1,6 +1,14 @@
 const zone = 'Asia/Jerusalem';
-const clock = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit',
-  day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const clock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: zone,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
 const dayTitle = new Intl.DateTimeFormat('he-IL', { timeZone: 'UTC', dateStyle: 'full' });
 
 /** @param {number} seconds */
@@ -14,11 +22,13 @@ export function localInstants(day, clockTime) {
   const wanted = clockTime.length === 5 ? clockTime + ':00' : clockTime;
   const wall = Date.parse(day + 'T' + wanted + 'Z');
   if (!Number.isFinite(wall)) return [];
-  const candidates = [-86400000, 0, 86400000].map(delta => {
-    const sample = wall + delta;
-    const local = localParts(sample / 1000);
-    return (wall + sample - Date.parse(local.date + 'T' + local.time + 'Z')) / 1000;
-  }).sort((a, b) => a - b);
+  const candidates = [-86400000, 0, 86400000]
+    .map(delta => {
+      const sample = wall + delta;
+      const local = localParts(sample / 1000);
+      return (wall + sample - Date.parse(local.date + 'T' + local.time + 'Z')) / 1000;
+    })
+    .sort((a, b) => a - b);
   return [...new Set(candidates)].filter(candidate => {
     const local = localParts(candidate);
     return local.date === day && local.time === wanted;
@@ -52,7 +62,10 @@ export function archiveHours(day, clips) {
     if (!validClip(clip)) continue;
     const first = Math.max(0, Math.floor((clip.start - start) / 3600));
     const last = Math.min(hours.length, Math.ceil((clip.start + clip.duration - start) / 3600));
-    for (let i = first; i < last; i++) { const hour = hours[i]; if (hour) hour.clips.push({ clip, at: Math.max(clip.start, hour.start) }); }
+    for (let i = first; i < last; i++) {
+      const hour = hours[i];
+      if (hour) hour.clips.push({ clip, at: Math.max(clip.start, hour.start) });
+    }
   }
   /** @type {Map<string, typeof hours>} */
   const duplicates = new Map();
@@ -62,14 +75,22 @@ export function archiveHours(day, clips) {
     duplicates.set(hour.label, group);
   }
   for (const group of duplicates.values()) {
-    if (group.length > 1) group.forEach((hour, index) => { hour.label += ' (' + (index + 1) + ')'; });
+    if (group.length > 1)
+      group.forEach((hour, index) => {
+        hour.label += ' (' + (index + 1) + ')';
+      });
   }
   return hours;
 }
 
 /** @param {Clip} clip */
 function validClip(clip) {
-  return Number.isFinite(clip.start) && Number.isFinite(clip.duration) && clip.duration > 0 && Number.isFinite(clip.start + clip.duration);
+  return (
+    Number.isFinite(clip.start) &&
+    Number.isFinite(clip.duration) &&
+    clip.duration > 0 &&
+    Number.isFinite(clip.start + clip.duration)
+  );
 }
 
 /** Merge coverage in chronological order without modifying the caller's catalogue.
@@ -124,16 +145,26 @@ export function timelineViewport(start, end, center, duration) {
 // generic motion flags, not Xiaomi's person classification.
 /** @param {string} day @param {readonly string[] | undefined} days @param {number} direction */
 export function personSearchDays(day, days, direction) {
-  return [day, ...[...new Set(days ?? [])].filter(value => direction < 0 ? value < day : value > day)
-    .sort((a, b) => direction < 0 ? b.localeCompare(a) : a.localeCompare(b))];
+  return [
+    day,
+    ...[...new Set(days ?? [])]
+      .filter(value => (direction < 0 ? value < day : value > day))
+      .sort((a, b) => (direction < 0 ? b.localeCompare(a) : a.localeCompare(b))),
+  ];
 }
 
 /** @typedef {{kind: string, atMs: number}} CameraEvent */
 /** @param {string} day @param {readonly Clip[]} clips @param {readonly CameraEvent[]} events */
 export function coveredPersonTimes(day, clips, events) {
   const [start, end] = dayBounds(day);
-  return [...new Set(events.filter(event => event.kind === 'person').map(event => Math.floor(event.atMs / 1000))
-    .filter(at => at >= start && at < end && coveringClip(clips, at)))].sort((a, b) => a - b);
+  return [
+    ...new Set(
+      events
+        .filter(event => event.kind === 'person')
+        .map(event => Math.floor(event.atMs / 1000))
+        .filter(at => at >= start && at < end && coveringClip(clips, at)),
+    ),
+  ].sort((a, b) => a - b);
 }
 
 /** @param {{day: string, days?: readonly string[], direction: number, reference: number, anchor?: number, readDay: (date: string) => Promise<{clips: readonly Clip[], events: readonly CameraEvent[], partial: boolean}>, signal: AbortSignal}} options */
@@ -158,12 +189,17 @@ export async function findPersonAcrossDays({ day, days, direction, reference, an
 
 /** @param {string} day @param {readonly string[]} [days] */
 export function timelineDates(day, days = []) {
-  return [...new Set([...days, day])].filter(value => {
-    const midnight = Date.parse(value + 'T00:00:00Z');
-    return Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === value;
-  }).sort().map(value => ({
-    value, label: value.slice(8, 10) + '/' + value.slice(5, 7), title: dayTitle.format(new Date(value + 'T12:00:00Z')),
-  }));
+  return [...new Set([...days, day])]
+    .filter(value => {
+      const midnight = Date.parse(value + 'T00:00:00Z');
+      return Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === value;
+    })
+    .sort()
+    .map(value => ({
+      value,
+      label: value.slice(8, 10) + '/' + value.slice(5, 7),
+      title: dayTitle.format(new Date(value + 'T12:00:00Z')),
+    }));
 }
 
 /** @typedef {{kind: 'coverage' | 'event' | 'person' | 'unloaded', left: number, right?: number}} TimelineSegment */
@@ -177,9 +213,10 @@ export function timelineProjection({ start, end, from, to, trackWidth, loaded = 
   /** @type {TimelineTick[]} */
   const ticks = [];
   const width = to - from;
-  if (![start, from, to, trackWidth].every(Number.isFinite) || width <= 0 || trackWidth <= 0) return { segments, ticks };
+  if (![start, from, to, trackWidth].every(Number.isFinite) || width <= 0 || trackWidth <= 0)
+    return { segments, ticks };
   /** @param {number} at */
-  const percent = at => (at - from) * 100 / width;
+  const percent = at => ((at - from) * 100) / width;
   // Outside the selected day and the neighbouring days already read, indicate
   // that coverage has not yet been loaded rather than implying an empty card.
   if (end !== undefined) {
@@ -188,7 +225,9 @@ export function timelineProjection({ start, end, from, to, trackWidth, loaded = 
     const unloaded = until => {
       if (until > known) segments.push({ kind: 'unloaded', left: percent(known), right: 100 - percent(until) });
     };
-    for (const span of [{ start, end }, ...loaded].filter(value => value.start < to && value.end > from).sort((a, b) => a.start - b.start)) {
+    for (const span of [{ start, end }, ...loaded]
+      .filter(value => value.start < to && value.end > from)
+      .sort((a, b) => a.start - b.start)) {
       unloaded(span.start);
       known = Math.max(known, span.end);
     }
@@ -197,7 +236,12 @@ export function timelineProjection({ start, end, from, to, trackWidth, loaded = 
   /** @param {readonly Span[]} values @param {'coverage' | 'event'} kind */
   function addSpans(values, kind) {
     for (const value of values) {
-      if (value.start < to && value.end > from) segments.push({ kind, left: percent(Math.max(from, value.start)), right: 100 - Math.min(100, percent(value.end)) });
+      if (value.start < to && value.end > from)
+        segments.push({
+          kind,
+          left: percent(Math.max(from, value.start)),
+          right: 100 - Math.min(100, percent(value.end)),
+        });
     }
   }
   addSpans(coverage, 'coverage');
@@ -211,15 +255,20 @@ export function timelineProjection({ start, end, from, to, trackWidth, loaded = 
     const seconds = at - start;
     const hour = seconds % 3600 === 0;
     /** @type {TimelineTick} */
-    const tick = { left: percent(at), kind: hour ? 'hour' : seconds % 1800 === 0 ? 'half' : seconds % 900 === 0 ? 'quarter' : 'minor' };
+    const tick = {
+      left: percent(at),
+      kind: hour ? 'hour' : seconds % 1800 === 0 ? 'half' : seconds % 900 === 0 ? 'quarter' : 'minor',
+    };
     ticks.push(tick);
-    const withLabel = hour || interval * pixelsPerSecond >= 52 || seconds % (interval * 2) === 0 && interval * pixelsPerSecond >= 26;
+    const withLabel =
+      hour || interval * pixelsPerSecond >= 52 || (seconds % (interval * 2) === 0 && interval * pixelsPerSecond >= 26);
     if (!withLabel) continue;
     const parts = localParts(at);
     const crossing = end !== undefined && (from < start || to > end) && parts.time === '00:00:00';
-    const text = crossing ? parts.date.slice(8) + '/' + parts.date.slice(5, 7) :
-      parts.time.slice(0, hour ? (fullHours ? 5 : 2) : (interval < 60 ? 8 : 5));
-    const halfWidth = text.length * 6.1 / 2;
+    const text = crossing
+      ? parts.date.slice(8) + '/' + parts.date.slice(5, 7)
+      : parts.time.slice(0, hour ? (fullHours ? 5 : 2) : interval < 60 ? 8 : 5);
+    const halfWidth = (text.length * 6.1) / 2;
     const edge = halfWidth + 2;
     if (2 * edge > trackWidth) continue;
     const center = clamp((at - from) * pixelsPerSecond, edge, trackWidth - edge);

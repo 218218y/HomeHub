@@ -7,10 +7,12 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38737);
 const go2rtc = 'http://127.0.0.1:' + (process.env.CAMERA_GO2RTC_PORT || 38736);
 const home = 'http://127.0.0.1:' + (process.env.HOMEHUB_PORT || 38732);
-const browserPath = process.env.BROWSER_PATH || [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-].find(file => existsSync(file));
+const browserPath =
+  process.env.BROWSER_PATH ||
+  [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  ].find(file => existsSync(file));
 
 async function waitFor(check, timeout = 9000) {
   const end = Date.now() + timeout;
@@ -34,9 +36,16 @@ async function consumerCounts(names) {
   const capabilities = async () => (await (await fetch(origin + '/api/device-capabilities')).json()).devices;
   const baselineCapabilities = await capabilities();
   assert.ok(cameras.length > 1);
-  assert.ok(cameras.every(camera => /^[0-9a-f]{24}$/.test(camera.id) &&
-    /^(?:device-)?[0-9a-f]{24}$/.test(camera.layoutId) &&
-    Object.keys(camera).every(key => ['id', 'name', 'layoutId', 'alias', 'room', 'go2rtcAvailable', 'features'].includes(key))));
+  assert.ok(
+    cameras.every(
+      camera =>
+        /^[0-9a-f]{24}$/.test(camera.id) &&
+        /^(?:device-)?[0-9a-f]{24}$/.test(camera.layoutId) &&
+        Object.keys(camera).every(key =>
+          ['id', 'name', 'layoutId', 'alias', 'room', 'go2rtcAvailable', 'features'].includes(key),
+        ),
+    ),
+  );
   assert.equal((await fetch(origin + '/api/streams')).status, 404);
   assert.equal((await fetch(origin + '/api/cameras', { headers: { Origin: 'https://example.com' } })).status, 403);
   assert.equal((await fetch(origin + '/api/cameras', { method: 'POST' })).status, 405);
@@ -53,8 +62,12 @@ async function consumerCounts(names) {
     const page = await context.newPage();
     let pageErrors = 0;
     let streamConnections = 0;
-    page.on('pageerror', () => { pageErrors++; });
-    page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/stream') streamConnections++; });
+    page.on('pageerror', () => {
+      pageErrors++;
+    });
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).pathname === '/stream') streamConnections++;
+    });
     await page.goto(home + '/');
     await page.getByRole('heading', { name: 'מצלמות', exact: true }).waitFor();
     assert.equal(await page.locator('.home-title, .sitebar').count(), 0);
@@ -93,10 +106,15 @@ async function consumerCounts(names) {
       await tile(index).locator('.tile-screen').hover();
       await action(index, name).click();
     };
-    const waitVideo = index => page.waitForFunction(id => {
-      const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
-      return video?.videoWidth > 0 && video.currentTime > 0.12;
-    }, cameras[index].id, { timeout: 26000 });
+    const waitVideo = index =>
+      page.waitForFunction(
+        id => {
+          const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
+          return video?.videoWidth > 0 && video.currentTime > 0.12;
+        },
+        cameras[index].id,
+        { timeout: 26000 },
+      );
     const started = [];
     const failed = [];
     const testCameras = process.env.CAMERA_ALL ? cameras.length : 2;
@@ -109,7 +127,10 @@ async function consumerCounts(names) {
       } catch {
         failed.push(index + 1);
       }
-      await page.locator('#stop-all').click({ timeout: 500 }).catch(() => {});
+      await page
+        .locator('#stop-all')
+        .click({ timeout: 500 })
+        .catch(() => {});
       await waitFor(backToBaseline);
     }
     console.log('Actual video and individual playback release:', started.length + '/' + testCameras);
@@ -127,7 +148,9 @@ async function consumerCounts(names) {
       await page.setViewportSize({ width: 1366, height: 900 });
     }
 
-    const motor = cameras.findIndex(camera => baselineCapabilities.some(device => device.id === camera.id && device.move));
+    const motor = cameras.findIndex(camera =>
+      baselineCapabilities.some(device => device.id === camera.id && device.move),
+    );
     if (motor >= 0) {
       await action(motor, 'play').click();
       await waitVideo(motor);
@@ -138,10 +161,20 @@ async function consumerCounts(names) {
         await clickControl(motor, 'fullscreen');
         await page.waitForFunction(() => document.fullscreenElement !== null);
         assert.equal(await tile(motor).locator('.ptz-controls').isVisible(), false);
-        assert.equal(await tile(motor).locator('.video-layer video').evaluate((video, original) => video === original, player), true);
+        assert.equal(
+          await tile(motor)
+            .locator('.video-layer video')
+            .evaluate((video, original) => video === original, player),
+          true,
+        );
         await clickControl(motor, 'fullscreen');
         await page.waitForFunction(() => document.fullscreenElement === null);
-        assert.equal(await tile(motor).locator('.video-layer video').evaluate((video, original) => video === original, player), true);
+        assert.equal(
+          await tile(motor)
+            .locator('.video-layer video')
+            .evaluate((video, original) => video === original, player),
+          true,
+        );
       }
       assert.equal(streamConnections, before);
       await page.locator('#stop-all').click();
@@ -176,13 +209,21 @@ async function consumerCounts(names) {
     });
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.locator('#columns').selectOption('auto');
-    await Promise.all([0, 1].map(async index => {
-      const previousTime = await tile(index).locator('.video-layer video').evaluate(video => video.currentTime);
-      await page.waitForFunction(({ id, previousTime }) => {
-        const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
-        return video?.currentTime > previousTime + 0.1;
-      }, { id: cameras[index].id, previousTime }, { timeout: 2500 });
-    }));
+    await Promise.all(
+      [0, 1].map(async index => {
+        const previousTime = await tile(index)
+          .locator('.video-layer video')
+          .evaluate(video => video.currentTime);
+        await page.waitForFunction(
+          ({ id, previousTime }) => {
+            const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
+            return video?.currentTime > previousTime + 0.1;
+          },
+          { id: cameras[index].id, previousTime },
+          { timeout: 2500 },
+        );
+      }),
+    );
     assert.equal(streamConnections, connectionsBeforeSwitching);
 
     await tile(0).locator('.tile-screen').hover();
@@ -210,8 +251,18 @@ async function consumerCounts(names) {
       assert.equal(await video.evaluate(node => node.muted), false);
     }
     await clickControl(0, 'sound');
-    assert.equal(await tile(0).locator('.video-layer video').evaluate(video => video.muted), true);
-    assert.equal(await tile(1).locator('.video-layer video').evaluate(video => video.muted), false);
+    assert.equal(
+      await tile(0)
+        .locator('.video-layer video')
+        .evaluate(video => video.muted),
+      true,
+    );
+    assert.equal(
+      await tile(1)
+        .locator('.video-layer video')
+        .evaluate(video => video.muted),
+      false,
+    );
     await clickControl(0, 'sound');
     const connectionsBeforeFullscreen = streamConnections;
     const screen = tile(0).locator('.tile-screen');
@@ -235,11 +286,14 @@ async function consumerCounts(names) {
     await screen.scrollIntoViewIfNeeded();
     const from = await screen.boundingBox();
     const to = await tile(1).locator('.tile-screen').boundingBox();
-    await page.mouse.move(from.x + from.width * .35, from.y + from.height * .35);
+    await page.mouse.move(from.x + from.width * 0.35, from.y + from.height * 0.35);
     await page.mouse.down();
     await page.locator('.camera-drag-preview').waitFor();
-    await page.mouse.move(to.x + to.width * .35, to.y + to.height * .35);
-    await page.waitForFunction(id => document.querySelector('.camera-card.reorder-target')?.dataset.id === id, cameras[1].id);
+    await page.mouse.move(to.x + to.width * 0.35, to.y + to.height * 0.35);
+    await page.waitForFunction(
+      id => document.querySelector('.camera-card.reorder-target')?.dataset.id === id,
+      cameras[1].id,
+    );
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[1].id);
     await page.mouse.up();
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[0].id);
@@ -266,10 +320,13 @@ async function consumerCounts(names) {
 
     let attempts = 0;
     let firstConnection;
-    await page.routeWebSocket(url => url.pathname === '/stream', socket => {
-      socket.connectToServer();
-      if (++attempts === 1) firstConnection = socket;
-    });
+    await page.routeWebSocket(
+      url => url.pathname === '/stream',
+      socket => {
+        socket.connectToServer();
+        if (++attempts === 1) firstConnection = socket;
+      },
+    );
     await page.goto(origin + '/cameras/');
     await action(1, 'play').click();
     await waitVideo(1);
@@ -291,9 +348,14 @@ async function consumerCounts(names) {
       addressLookups++;
       return route.fulfill({ json: { changed: false } });
     });
-    await diagnostic.routeWebSocket(url => url.pathname === '/stream', socket => {
-      socket.onMessage(() => socket.send(JSON.stringify({ type: 'error', value: 'streams: read udp [::]:54000: i/o timeout' })));
-    });
+    await diagnostic.routeWebSocket(
+      url => url.pathname === '/stream',
+      socket => {
+        socket.onMessage(() =>
+          socket.send(JSON.stringify({ type: 'error', value: 'streams: read udp [::]:54000: i/o timeout' })),
+        );
+      },
+    );
     await diagnostic.goto(origin + '/cameras/');
     await diagnostic.locator('.camera-card').first().locator('[data-action="play"]').click();
     await diagnostic.getByText('Windows מסווג את רשת המצלמה כציבורית.', { exact: false }).waitFor({ timeout: 14000 });
@@ -303,7 +365,9 @@ async function consumerCounts(names) {
 
     assert.equal(pageErrors, 0);
     if (failed.length) process.exitCode = 1;
-    console.log('Scrolling, hidden-page events, fullscreen, audio controls, layout persistence, transport recovery and teardown passed.');
+    console.log(
+      'Scrolling, hidden-page events, fullscreen, audio controls, layout persistence, transport recovery and teardown passed.',
+    );
   } finally {
     await browser.close();
   }

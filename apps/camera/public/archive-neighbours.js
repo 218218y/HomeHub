@@ -25,7 +25,8 @@ export function neighbourDays({ readClips, readPeople, mayReadPeople, show, now 
   const days = new Map();
   /** @type {readonly string[]} */ let wanted = [];
   let lifetime = new AbortController();
-  let readingClips = false, readingPeople = false;
+  let readingClips = false,
+    readingPeople = false;
 
   /** @param {string} day */
   function entryOf(day) {
@@ -34,7 +35,7 @@ export function neighbourDays({ readClips, readPeople, mayReadPeople, show, now 
     return entry;
   }
   function publish() {
-    show([...days].flatMap(([day, { clips, people = [] }]) => clips ? [{ day, clips, people }] : []));
+    show([...days].flatMap(([day, { clips, people = [] }]) => (clips ? [{ day, clips, people }] : [])));
   }
 
   async function catalogues() {
@@ -53,7 +54,9 @@ export function neighbourDays({ readClips, readPeople, mayReadPeople, show, now 
         publish();
         void markers();
       }
-    } finally { if (signal === lifetime.signal) readingClips = false; }
+    } finally {
+      if (signal === lifetime.signal) readingClips = false;
+    }
   }
 
   async function markers() {
@@ -62,20 +65,25 @@ export function neighbourDays({ readClips, readPeople, mayReadPeople, show, now 
     const { signal } = lifetime;
     try {
       for (;;) {
-        const day = mayReadPeople() ? wanted.find(value => {
-          const entry = days.get(value);
-          return entry?.clips?.length && entry.peopleDue <= now();
-        }) : undefined;
+        const day = mayReadPeople()
+          ? wanted.find(value => {
+              const entry = days.get(value);
+              return entry?.clips?.length && entry.peopleDue <= now();
+            })
+          : undefined;
         if (!day || signal.aborted) return;
         const entry = entryOf(day);
-        const people = await oneAtATime(async () => signal.aborted ? undefined : readPeople(day, entry.clips ?? [], signal))
-          .catch(() => undefined);
+        const people = await oneAtATime(async () =>
+          signal.aborted ? undefined : readPeople(day, entry.clips ?? [], signal),
+        ).catch(() => undefined);
         if (signal.aborted) return;
         entry.peopleDue = now() + (people ? 120000 : 45000);
         if (people) entry.people = people;
         publish();
       }
-    } finally { if (signal === lifetime.signal) readingPeople = false; }
+    } finally {
+      if (signal === lifetime.signal) readingPeople = false;
+    }
   }
 
   function resume() {

@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test';
 
-for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 }, { width: 390, height: 844 }]) {
+for (const viewport of [
+  { width: 1440, height: 930 },
+  { width: 850, height: 800 },
+  { width: 390, height: 844 },
+]) {
   test(`Dreame palette is complete and reversible at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -27,14 +31,18 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 
         const contrast = await element.evaluate(node => {
           const style = getComputedStyle(node);
           const luminance = (color: string) => {
-            const rgb = color.match(/\d+/g)!.slice(0, 3).map(value => {
-              const channel = Number(value) / 255;
-              return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
-            });
-            return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+            const rgb = color
+              .match(/\d+/g)!
+              .slice(0, 3)
+              .map(value => {
+                const channel = Number(value) / 255;
+                return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+              });
+            return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
           };
-          const foreground = luminance(style.color), background = luminance(style.backgroundColor);
-          return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+          const foreground = luminance(style.color),
+            background = luminance(style.backgroundColor);
+          return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
         });
         expect(contrast).toBeGreaterThanOrEqual(4.5);
       }
@@ -54,7 +62,10 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 
 }
 
 // The choice is a persistent semantic state, not hover or the last clicked button.
-for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 }]) {
+for (const viewport of [
+  { width: 1440, height: 930 },
+  { width: 390, height: 844 },
+]) {
   test(`selection follows confirmed choices in both themes at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.addInitScript(() => localStorage.setItem('dreame.mode', 'demo'));
@@ -76,7 +87,7 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
       await expect(button).toHaveCSS('opacity', '1');
     };
     for (const mode of ['light', 'dark'] as const) {
-      if (await root.getAttribute('data-theme') !== mode) await toggle.click();
+      if ((await root.getAttribute('data-theme')) !== mode) await toggle.click();
       await expect(root).toHaveAttribute('data-theme', mode);
       const dark = mode === 'dark';
       await page.mouse.move(0, 0);
@@ -88,7 +99,10 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
       await rooms.hover();
       await expect(rooms).toHaveAttribute('aria-pressed', 'false');
       await expect(rooms).toHaveCSS('box-shadow', 'none');
-      await expect(rooms).not.toHaveCSS('background-color', await whole.evaluate(el => getComputedStyle(el).backgroundColor));
+      await expect(rooms).not.toHaveCSS(
+        'background-color',
+        await whole.evaluate(el => getComputedStyle(el).backgroundColor),
+      );
       await rooms.press('Space');
       await page.mouse.move(0, 0);
       await expect(rooms).toHaveAttribute('aria-pressed', 'true');
@@ -150,7 +164,10 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
   });
 }
 
-for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 }]) {
+for (const viewport of [
+  { width: 1440, height: 930 },
+  { width: 390, height: 844 },
+]) {
   test(`work confirmation keeps the safe choice prominent at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.addInitScript(() => localStorage.setItem('dreame.mode', 'demo'));
@@ -162,7 +179,7 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
     const all = page.locator('.scope-options').getByRole('button', { name: 'כל הבית', exact: true });
     const dialog = page.getByRole('dialog', { name: 'לשנות את יעד הניקיון?' });
     for (const mode of ['light', 'dark'] as const) {
-      if (await root.getAttribute('data-theme') !== mode) await toggle.click();
+      if ((await root.getAttribute('data-theme')) !== mode) await toggle.click();
       await start.click();
       await rooms.click();
       await expect(dialog).toBeVisible();

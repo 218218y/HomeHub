@@ -10,8 +10,11 @@ export type BackupIndex = { id: string; entries: BackupIndexEntry[] };
 
 export function backupParts(name: unknown): string[] {
   if (typeof name !== 'string' || name.length > 512) throw new Error('Invalid backup path');
-  try { return storageParts(name); }
-  catch { throw new Error('Invalid backup path'); }
+  try {
+    return storageParts(name);
+  } catch {
+    throw new Error('Invalid backup path');
+  }
 }
 
 function object(value: unknown): value is Record<string, unknown> {

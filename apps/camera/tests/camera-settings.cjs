@@ -4,7 +4,7 @@ async function exerciseCameraSettings(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 820 } });
   page.setDefaultTimeout(8000);
   const ids = ['4'.repeat(24), '5'.repeat(24), '6'.repeat(24)];
-  const roomFor = index => index === 1 ? 'חצר' : 'כניסה';
+  const roomFor = index => (index === 1 ? 'חצר' : 'כניסה');
   const account = 'a'.repeat(64);
   const key = 'fixture-challenge';
   const errors = [];
@@ -15,16 +15,38 @@ async function exerciseCameraSettings(browser, origin) {
   let healthy = false;
   let alias = '';
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/api/cameras', route => route.fulfill({ json: {
-    cameras: ids.map((id, index) => ({ id, name: 'Camera ' + (index + 1), alias: index ? '' : alias, room: roomFor(index) })),
-    inventoryAvailable: true, go2rtcAvailable: true,
-  } }));
-  await page.route('**/api/cameras/presentation', route => route.fulfill({ json: {
-    labels: Object.fromEntries(ids.map((id, index) => [id, { alias: index ? '' : alias, room: roomFor(index) }])), issue: null,
-  } }));
-  await page.route('**/health', route => healthy ? route.fulfill({ json: {
-    go2rtc: { available: true, streamsReadable: true, version: '1.2.3' }, device: { sessions: 0, processes: 0 },
-  } }) : route.fulfill({ status: 503 }));
+  await page.route('**/api/cameras', route =>
+    route.fulfill({
+      json: {
+        cameras: ids.map((id, index) => ({
+          id,
+          name: 'Camera ' + (index + 1),
+          alias: index ? '' : alias,
+          room: roomFor(index),
+        })),
+        inventoryAvailable: true,
+        go2rtcAvailable: true,
+      },
+    }),
+  );
+  await page.route('**/api/cameras/presentation', route =>
+    route.fulfill({
+      json: {
+        labels: Object.fromEntries(ids.map((id, index) => [id, { alias: index ? '' : alias, room: roomFor(index) }])),
+        issue: null,
+      },
+    }),
+  );
+  await page.route('**/health', route =>
+    healthy
+      ? route.fulfill({
+          json: {
+            go2rtc: { available: true, streamsReadable: true, version: '1.2.3' },
+            device: { sessions: 0, processes: 0 },
+          },
+        })
+      : route.fulfill({ status: 503 }),
+  );
   await page.route('**/api/cameras/*/presentation', async route => {
     assert.equal(route.request().method(), 'PATCH');
     assert.equal(route.request().headers()['x-camera-action'], 'presentation');
@@ -39,7 +61,9 @@ async function exerciseCameraSettings(browser, origin) {
       await accountReply.promise;
       return route.fulfill({ json: { accounts: 5 } }).catch(() => {});
     }
-    return route.fulfill({ json: { accounts: 1, saved: [{ id: account, region: 'de', suffix: '45', state: 'complete' }] } });
+    return route.fulfill({
+      json: { accounts: 1, saved: [{ id: account, region: 'de', suffix: '45', state: 'complete' }] },
+    });
   });
   await page.route('**/api/xiaomi-account/signin', async route => {
     assert.equal(route.request().headers()['x-camera-action'], 'xiaomi-account');
@@ -94,10 +118,10 @@ async function exerciseCameraSettings(browser, origin) {
     await entrance.click();
     assert.deepEqual(await order(), [ids[2], ids[0]]);
     const [first, second] = await Promise.all([visible.first().boundingBox(), visible.nth(1).boundingBox()]);
-    await page.mouse.move(first.x + first.width * .34, first.y + first.height * .36);
+    await page.mouse.move(first.x + first.width * 0.34, first.y + first.height * 0.36);
     await page.mouse.down();
     await page.locator('.camera-drag-preview').waitFor();
-    await page.mouse.move(second.x + second.width * .34, second.y + second.height * .36);
+    await page.mouse.move(second.x + second.width * 0.34, second.y + second.height * 0.36);
     await page.locator('.reorder-target').waitFor();
     await page.mouse.up();
     assert.deepEqual(await order(), [ids[0], ids[2]]);
@@ -129,7 +153,10 @@ async function exerciseCameraSettings(browser, origin) {
     assert.equal(await page.locator('#save-service-report').isVisible(), false);
     healthy = true;
     await page.locator('#check-service').click();
-    await page.locator('#service-status').getByText(/go2rtc 1\.2\.3/).waitFor();
+    await page
+      .locator('#service-status')
+      .getByText(/go2rtc 1\.2\.3/)
+      .waitFor();
     assert.equal(await page.locator('#save-service-report').isVisible(), true);
     await page.keyboard.press('Escape');
     assert.equal(await menu.evaluate(element => element === document.activeElement), true);
@@ -156,7 +183,10 @@ async function exerciseCameraSettings(browser, origin) {
     await dialog.locator('#cancel-camera-edit').click();
     await cards.first().getByRole('button', { name: 'עריכת שם וחדר – Front door' }).waitFor();
 
-    const openAccount = async () => { await menu.click(); await page.locator('#xiaomi-account-open').click(); };
+    const openAccount = async () => {
+      await menu.click();
+      await page.locator('#xiaomi-account-open').click();
+    };
     const accountDialog = page.locator('#xiaomi-account');
     const pendingAccount = page.waitForRequest('**/api/xiaomi-account');
     await openAccount();
@@ -179,8 +209,11 @@ async function exerciseCameraSettings(browser, origin) {
     await accountDialog.getByText('הקלידו את קוד האימות ש־Xiaomi שלחה.').waitFor();
     assert.equal(await accountDialog.locator('#xiaomi-captcha').count(), 0);
     assert.equal(await verification.locator('[name=code]').inputValue(), '');
-    const cancelled = page.waitForResponse(response => new URL(response.url()).pathname === '/api/xiaomi-account/signin' &&
-      response.request().postDataJSON().action === 'cancel');
+    const cancelled = page.waitForResponse(
+      response =>
+        new URL(response.url()).pathname === '/api/xiaomi-account/signin' &&
+        response.request().postDataJSON().action === 'cancel',
+    );
     await page.keyboard.press('Escape');
     await cancelled;
     assert.deepEqual(requests, ['start', 'answer', 'cancel']);

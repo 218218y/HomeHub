@@ -5,7 +5,9 @@ import { pageRole, recheckPageRole, subscribePageRole } from './device-client';
 // the page comes back to the front and once a minute while it stays there.
 export function usePageRole() {
   useEffect(() => {
-    const check = () => { if (document.visibilityState === 'visible') void recheckPageRole(); };
+    const check = () => {
+      if (document.visibilityState === 'visible') void recheckPageRole();
+    };
     const timer = window.setInterval(check, 60_000);
     document.addEventListener('visibilitychange', check);
     window.addEventListener('pageshow', check);

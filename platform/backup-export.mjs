@@ -8,7 +8,13 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { safeId } from './paths.mjs';
 import { sha256, verify } from './integrity.mjs';
-import { archiveLimit, indexLimit, recordLimit, backupParts as components, validateBackupIndex } from './backup-index.mts';
+import {
+  archiveLimit,
+  indexLimit,
+  recordLimit,
+  backupParts as components,
+  validateBackupIndex,
+} from './backup-index.mts';
 import { convertTransferCredentials } from './transfer-data.mjs';
 
 const magic = Buffer.from('HOMEHUB\x01');
@@ -37,8 +43,11 @@ function within(path, parent) {
 
 /** @param {unknown} path @returns {path is string} */
 function physicalPath(path) {
-  return typeof path === 'string' && isAbsolute(path) &&
-    (process.platform !== 'win32' || /^(?:[a-z]:[\\/]|\\\\[^?.\\/][^\\/]*[\\/][^\\/]+)/i.test(path));
+  return (
+    typeof path === 'string' &&
+    isAbsolute(path) &&
+    (process.platform !== 'win32' || /^(?:[a-z]:[\\/]|\\\\[^?.\\/][^\\/]*[\\/][^\\/]+)/i.test(path))
+  );
 }
 
 /** @param {Buffer} passphrase @param {Buffer} header */
@@ -46,7 +55,12 @@ async function key(passphrase, header) {
   if (!Buffer.isBuffer(passphrase) || passphrase.length < 16 || passphrase.length > 1024) {
     throw new Error('The backup passphrase must contain at least 16 UTF-8 bytes');
   }
-  return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 160 * 1024 ** 2 });
+  return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32, {
+    N: 2 ** 17,
+    r: 8,
+    p: 1,
+    maxmem: 160 * 1024 ** 2,
+  });
 }
 
 /**
@@ -118,7 +132,9 @@ async function unpack(stream, stage, expected) {
   async function read(length) {
     const buffer = Buffer.alloc(length);
     let offset = 0;
-    await consume(length, chunk => { offset += chunk.copy(buffer, offset); });
+    await consume(length, chunk => {
+      offset += chunk.copy(buffer, offset);
+    });
     return buffer;
   }
   const length = (await read(4)).readUInt32BE();
@@ -131,8 +147,11 @@ async function unpack(stream, stage, expected) {
     if (expected) {
       if (entry.kind === 'directory') continue;
       const hash = createHash('sha256');
-      await consume(entry.bytes, chunk => { hash.update(chunk); });
-      if (!missing.delete(name) || hash.digest('hex') !== expected.hashes[name]) throw new Error('Backup changed during export');
+      await consume(entry.bytes, chunk => {
+        hash.update(chunk);
+      });
+      if (!missing.delete(name) || hash.digest('hex') !== expected.hashes[name])
+        throw new Error('Backup changed during export');
       continue;
     }
     if (stage === null) throw new Error('A backup cannot be extracted without a destination');
@@ -140,8 +159,11 @@ async function unpack(stream, stage, expected) {
     if (entry.kind === 'directory') await fs.mkdir(destination);
     else {
       const file = await fs.open(destination, 'wx', 0o600);
-      try { await consume(entry.bytes, chunk => file.writeFile(chunk)); }
-      finally { await file.close(); }
+      try {
+        await consume(entry.bytes, chunk => file.writeFile(chunk));
+      } finally {
+        await file.close();
+      }
     }
   }
   if (missing.size) throw new Error('Exported backup is missing files');
@@ -160,20 +182,29 @@ async function decrypt(archive, passphrase, stage, expected) {
   try {
     const header = Buffer.alloc(headerLength);
     const tag = Buffer.alloc(tagLength);
-    if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length || !magic.equals(header.subarray(0, magic.length)) ||
-        (await file.read(tag, 0, tag.length, info.size - tag.length)).bytesRead !== tag.length) throw new Error('Invalid backup archive header');
+    if (
+      (await file.read(header, 0, header.length, 0)).bytesRead !== header.length ||
+      !magic.equals(header.subarray(0, magic.length)) ||
+      (await file.read(tag, 0, tag.length, info.size - tag.length)).bytesRead !== tag.length
+    )
+      throw new Error('Invalid backup archive header');
     secret = await key(passphrase, header);
     const decipher = createDecipheriv('aes-256-gcm', secret, header.subarray(-12), options);
     decipher.setAAD(header);
     decipher.setAuthTag(tag);
     const input = file.createReadStream({ start: headerLength, end: info.size - tagLength - 1, autoClose: false });
     return await pipeline(input, decipher, stream => unpack(stream, stage, expected));
-  } finally { secret?.fill(0); await file.close(); }
+  } finally {
+    secret?.fill(0);
+    await file.close();
+  }
 }
 
 /** @param {string} path */
 async function requireMissing(path) {
-  const info = await fs.lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  const info = await fs.lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
   if (info) throw new Error('A backup already exists at the destination');
 }
 
@@ -198,7 +229,9 @@ export async function exportBackup(sourceRoot, id, directory, protectedPaths, pa
     const verified = await backupManifest(copy, id);
     await convertTransferCredentials(copy, verified, 'portable', passphrase, transform);
     return await exportArchive(stage, id, directory, protectedPaths, passphrase);
-  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+  } finally {
+    await fs.rm(stage, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -210,7 +243,8 @@ export async function exportBackup(sourceRoot, id, directory, protectedPaths, pa
  * @param {SealedManifest} [verified]
  */
 async function exportArchive(sourceRoot, id, directory, protectedPaths, passphrase, verified = undefined) {
-  if (!safeId(id) || !physicalPath(directory)) throw new Error('Use backup-export ID with an existing absolute destination directory');
+  if (!safeId(id) || !physicalPath(directory))
+    throw new Error('Use backup-export ID with an existing absolute destination directory');
   if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Invalid backup destination directory');
   const root = await fs.realpath(directory);
   for (const folder of protectedPaths) {
@@ -218,7 +252,7 @@ async function exportArchive(sourceRoot, id, directory, protectedPaths, passphra
     if (within(root, protectedRoot) || within(protectedRoot, root)) throw new Error('Use a separate backup directory');
   }
   const source = join(sourceRoot, id);
-  const backup = verified ?? await backupManifest(source, id);
+  const backup = verified ?? (await backupManifest(source, id));
   if (backup.format === 3 && backup.credentialState !== 'portable') throw new Error('Invalid portable transfer state');
   const hash = await sha256(join(source, 'backup.json'));
   const index = validateBackupIndex({ id, entries: await indexFiles(source) });
@@ -238,15 +272,29 @@ async function exportArchive(sourceRoot, id, directory, protectedPaths, passphra
     await fs.writeFile(temp, header, { flag: 'wx', mode: 0o600 });
     await pipeline(Readable.from(pack(source, index, metadata)), cipher, createWriteStream(temp, { flags: 'a' }));
     const file = await fs.open(temp, 'a');
-    try { await file.writeFile(cipher.getAuthTag()); await file.sync(); }
-    finally { await file.close(); }
+    try {
+      await file.writeFile(cipher.getAuthTag());
+      await file.sync();
+    } finally {
+      await file.close();
+    }
 
     // Re-read the encrypted destination; compare authenticated plaintext by hash without writing a plaintext copy.
     await decrypt(temp, passphrase, null, { id, hashes: { ...backup.files, 'backup.json': hash } });
     await requireMissing(target);
     await fs.rename(temp, target);
-    return { id, portable: backup.format === 2, ...(backup.format === 3 && { transfer: true }), encrypted: true, verified: true, file: id + '.hhbackup' };
-  } finally { secret?.fill(0); await fs.rm(lock, { recursive: true, force: true }); }
+    return {
+      id,
+      portable: backup.format === 2,
+      ...(backup.format === 3 && { transfer: true }),
+      encrypted: true,
+      verified: true,
+      file: id + '.hhbackup',
+    };
+  } finally {
+    secret?.fill(0);
+    await fs.rm(lock, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -257,12 +305,15 @@ async function exportArchive(sourceRoot, id, directory, protectedPaths, passphra
  * @param {boolean} [requireTransfer]
  */
 export async function importBackup(archive, destination, passphrase, transform = undefined, requireTransfer = false) {
-  if (!physicalPath(archive) || !archive.toLowerCase().endsWith('.hhbackup')) throw new Error('Choose an absolute .hhbackup path');
+  if (!physicalPath(archive) || !archive.toLowerCase().endsWith('.hhbackup'))
+    throw new Error('Choose an absolute .hhbackup path');
   await fs.mkdir(destination, { recursive: true });
   if (!(await fs.lstat(destination)).isDirectory()) throw new Error('Backup destination is not a regular directory');
   const stage = await fs.mkdtemp(join(destination, '.backup-import-'));
   try {
-    const id = await decrypt(archive, passphrase, stage).catch(() => { throw new Error('Could not authenticate or read the encrypted backup'); });
+    const id = await decrypt(archive, passphrase, stage).catch(() => {
+      throw new Error('Could not authenticate or read the encrypted backup');
+    });
     const record = await backupManifest(stage, id);
     if (requireTransfer && record.format !== 3) throw new Error('This is a recovery backup, not a device transfer.');
     const target = join(destination, id);
@@ -273,6 +324,13 @@ export async function importBackup(archive, destination, passphrase, transform =
       await backupManifest(stage, id);
     }
     await fs.rename(stage, target);
-    return { id, portable: record.format === 2, ...(record.format === 3 && { transfer: true, apps: record.apps.map(app => app.id) }), verified: true };
-  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+    return {
+      id,
+      portable: record.format === 2,
+      ...(record.format === 3 && { transfer: true, apps: record.apps.map(app => app.id) }),
+      verified: true,
+    };
+  } finally {
+    await fs.rm(stage, { recursive: true, force: true });
+  }
 }

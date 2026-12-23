@@ -32,18 +32,30 @@ export function DefaultRobot({ devices, value, csrf, disabled, t, onChange, onNo
         if (current?.defaultDevice) onChange(current.defaultDevice);
         onNotice('defaultRobotChanged');
       } else {
-        onNotice(error instanceof ApiError && error.status === 403 ? error.message as TextKey : 'defaultRobotError');
+        onNotice(error instanceof ApiError && error.status === 403 ? (error.message as TextKey) : 'defaultRobotError');
       }
     } finally {
       setBusy(false);
     }
   }
-  return <label className="device-picker">
-    <span>{t('defaultRobot')}</span>
-    <select value={listed && value.id ? value.id : ''} disabled={disabled || busy} onChange={event => void choose(event.target.value || null)}>
-      <option value="">{t('noDefaultRobot')}</option>
-      {devices.map(device => <option key={device.id} value={device.id} dir="auto">{device.name}</option>)}
-    </select>
-    <small role={value.conflict ? 'status' : undefined}>{t(value.conflict ? 'defaultRobotConflict' : 'defaultRobotHint')}</small>
-  </label>;
+  return (
+    <label className="device-picker">
+      <span>{t('defaultRobot')}</span>
+      <select
+        value={listed && value.id ? value.id : ''}
+        disabled={disabled || busy}
+        onChange={event => void choose(event.target.value || null)}
+      >
+        <option value="">{t('noDefaultRobot')}</option>
+        {devices.map(device => (
+          <option key={device.id} value={device.id} dir="auto">
+            {device.name}
+          </option>
+        ))}
+      </select>
+      <small role={value.conflict ? 'status' : undefined}>
+        {t(value.conflict ? 'defaultRobotConflict' : 'defaultRobotHint')}
+      </small>
+    </label>
+  );
 }

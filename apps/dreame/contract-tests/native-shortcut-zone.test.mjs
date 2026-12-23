@@ -1,17 +1,52 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stoppableDrying, yieldDrying } from '../apps/web/src/dryingYield.ts';
-import { chosenZone, mapZone, readZonePreference, usableZones, waitFor, writeZonePreference, zoneAfterDrying, zoneBlocks, zoneCommand, zoneCovered, zoneHeld, zoneNeedsDecision, zoneNeedsUpdate, zoneStatus, zoneSupported } from '../apps/web/src/nativeShortcutZone.ts';
+import {
+  chosenZone,
+  mapZone,
+  readZonePreference,
+  usableZones,
+  waitFor,
+  writeZonePreference,
+  zoneAfterDrying,
+  zoneBlocks,
+  zoneCommand,
+  zoneCovered,
+  zoneHeld,
+  zoneNeedsDecision,
+  zoneNeedsUpdate,
+  zoneStatus,
+  zoneSupported,
+} from '../apps/web/src/nativeShortcutZone.ts';
 import { emptySnapshot } from '../packages/api-contracts/index.ts';
 
 const map = { id: '7', revision: 'rev', noGo: [], rooms: [{ id: 1 }], bounds: [-1000, -1000, 1000, 1000] };
-const entry = (id, patch = {}) => ({ format: 2, id, name: id, mode: 'mop', sweepPasses: 1, settings: {}, baseSignature: 'sig', strategy: null,
-  calibration: { revision: 'rev', roomIds: [1], tableExclusion: [100, 100, 400, 400], marginMm: 20, mopPasses: 2 }, ...patch });
-const store = () => { const values = new Map(); return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), values }; };
+const entry = (id, patch = {}) => ({
+  format: 2,
+  id,
+  name: id,
+  mode: 'mop',
+  sweepPasses: 1,
+  settings: {},
+  baseSignature: 'sig',
+  strategy: null,
+  calibration: { revision: 'rev', roomIds: [1], tableExclusion: [100, 100, 400, 400], marginMm: 20, mopPasses: 2 },
+  ...patch,
+});
+const store = () => {
+  const values = new Map();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), values };
+};
 
 test('the saved geometry survives routine revisions and room changes but must fit the active floor', () => {
-  const stale = entry('stale', { baseSignature: undefined, calibration: { ...entry('x').calibration, revision: 'older' } });
-  assert.deepEqual(usableZones([entry('a'), stale, entry('b', { format: 1 })], map).map(item => item.id), ['a', 'stale']);
+  const stale = entry('stale', {
+    baseSignature: undefined,
+    calibration: { ...entry('x').calibration, revision: 'older' },
+  });
+  assert.deepEqual(
+    usableZones([entry('a'), stale, entry('b', { format: 1 })], map).map(item => item.id),
+    ['a', 'stale'],
+  );
   assert.deepEqual(usableZones([entry('a')], { ...map, bounds: [-100, -100, 200, 200] }), []);
   assert.deepEqual(usableZones([entry('a')], { ...map, revision: undefined }), []);
   assert.deepEqual(usableZones(undefined, map), []);
@@ -39,36 +74,83 @@ test('a permanent no-go that holds the whole zone and its margin means nothing i
 });
 
 test('the hold is asked for only while this computer can make and release it, and trusted only when verified', () => {
-  const ready = { ...emptySnapshot, coordinationArmed: true, mapHoldReady: true, mapHoldRelease: true, shortcutProtocol: 2 };
+  const ready = {
+    ...emptySnapshot,
+    coordinationArmed: true,
+    mapHoldReady: true,
+    mapHoldRelease: true,
+    shortcutProtocol: 2,
+  };
   assert.equal(zoneSupported(ready, true), true);
   assert.equal(zoneSupported(ready, false), false);
   assert.equal(zoneSupported({ ...ready, shortcutProtocol: undefined }, true), false);
   assert.equal(zoneSupported({ ...ready, mapHoldRelease: undefined }, true), false);
   assert.equal(zoneSupported({ ...ready, coordinationArmed: false }, true), false);
-  assert.equal(zoneSupported({ ...ready, sharedRun: { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false } }, true), false);
-  const run = { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held', nativeHoldControl: true, mapHeld: true };
+  assert.equal(
+    zoneSupported(
+      { ...ready, sharedRun: { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false } },
+      true,
+    ),
+    false,
+  );
+  const run = {
+    id: 'r',
+    state: 'review',
+    stage: 0,
+    total: 1,
+    controlPaused: false,
+    mapHold: 'held',
+    nativeHoldControl: true,
+    mapHeld: true,
+  };
   assert.equal(zoneHeld({ ...ready, sharedRun: run }, true, 'r'), true);
   assert.equal(zoneHeld({ ...ready, sharedRun: run }, false, 'r'), false);
   // A hold made by another request is not the one this page asked for.
   assert.equal(zoneHeld({ ...ready, sharedRun: run }, true, 'other'), false);
-  for (const patch of [{ mapHold: 'applying' }, { nativeHoldControl: false }, { mapHeld: false }, { mapHold: 'removing' }])
+  for (const patch of [
+    { mapHold: 'applying' },
+    { nativeHoldControl: false },
+    { mapHeld: false },
+    { mapHold: 'removing' },
+  ])
     assert.equal(zoneHeld({ ...ready, sharedRun: { ...run, ...patch } }, true, 'r'), false);
 });
 
 test('the zone request holds the map only, for one shortcut run, on the revision that was read', () => {
   const request = zoneCommand(map, entry('a'));
-  assert.deepEqual(request, { kind: 'coordinatedShortcut', floor: '7', revision: 'rev', shortcut: entry('a'), overrides: {},
-    mapOnly: true, releaseAfterCleaning: true });
+  assert.deepEqual(request, {
+    kind: 'coordinatedShortcut',
+    floor: '7',
+    revision: 'rev',
+    shortcut: entry('a'),
+    overrides: {},
+    mapOnly: true,
+    releaseAfterCleaning: true,
+  });
   assert.equal(zoneCommand({ ...map, revision: undefined }, entry('a')), undefined);
 });
 
 test('a zone that is already on the map is told apart by who it belongs to', () => {
-  const run = { id: 'r', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held', nativeHoldControl: true, mapHeld: true };
+  const run = {
+    id: 'r',
+    state: 'review',
+    stage: 0,
+    total: 1,
+    controlPaused: false,
+    mapHold: 'held',
+    nativeHoldControl: true,
+    mapHeld: true,
+  };
   const live = { ...emptySnapshot, coordinationArmed: true, sharedRun: run };
   assert.equal(mapZone(live, true), 'manual');
   assert.equal(mapZone({ ...live, sharedRun: { ...run, forShortcut: true } }, true), 'shortcut');
   assert.equal(mapZone(live, false), 'changing');
-  for (const patch of [{ mapHold: 'applying' }, { mapHold: 'removing' }, { mapHeld: false }, { nativeHoldControl: false }])
+  for (const patch of [
+    { mapHold: 'applying' },
+    { mapHold: 'removing' },
+    { mapHeld: false },
+    { nativeHoldControl: false },
+  ])
     assert.equal(mapZone({ ...live, sharedRun: { ...run, ...patch } }, true), 'changing');
   assert.equal(mapZone({ ...live, sharedRun: null }, true), undefined);
   assert.equal(mapZone({ ...live, sharedRun: { ...run, mapHold: undefined } }, true), undefined);
@@ -76,7 +158,14 @@ test('a zone that is already on the map is told apart by who it belongs to', () 
 
 test('a zone the person already added starts the shortcut as it is, and any other zone on the map waits', () => {
   const covered = { ...map, noGo: [[80, 80, 420, 420]] };
-  const input = { preference: { enabled: true }, plans: [entry('a')], failed: false, map: covered, supported: false, onMap: 'manual' };
+  const input = {
+    preference: { enabled: true },
+    plans: [entry('a')],
+    failed: false,
+    map: covered,
+    supported: false,
+    onMap: 'manual',
+  };
   const status = patch => zoneStatus({ ...input, ...patch }).status;
   assert.equal(status({}), 'held');
   // The zone is on the map whether or not the saved list can be read.
@@ -87,8 +176,10 @@ test('a zone the person already added starts the shortcut as it is, and any othe
   assert.equal(status({ map }), 'heldOther');
   assert.equal(status({ onMap: 'shortcut' }), 'heldShortcut');
   assert.equal(status({ onMap: 'changing', preference: { enabled: false } }), 'heldChanging');
-  for (const kind of ['heldOff', 'heldOther', 'heldShortcut', 'heldChanging']) assert.equal(zoneBlocks(kind), true, kind);
-  for (const kind of ['held', 'off', 'none', 'covered', 'ready', 'unavailable']) assert.equal(zoneBlocks(kind), false, kind);
+  for (const kind of ['heldOff', 'heldOther', 'heldShortcut', 'heldChanging'])
+    assert.equal(zoneBlocks(kind), true, kind);
+  for (const kind of ['held', 'off', 'none', 'covered', 'ready', 'unavailable'])
+    assert.equal(zoneBlocks(kind), false, kind);
   assert.equal(zoneNeedsDecision('held'), false);
 });
 
@@ -140,11 +231,23 @@ test('a busy robot is told apart from a computer that cannot apply a zone', () =
   assert.equal(zoneNeedsUpdate({ ...armed, mapHoldReady: true }), true);
 });
 
-const drying = { ...emptySnapshot, coordinationArmed: true, phase: 'stationBusy', stationStatus: 'stationDrying', station: ['stopDry'], workActive: true };
+const drying = {
+  ...emptySnapshot,
+  coordinationArmed: true,
+  phase: 'stationBusy',
+  stationStatus: 'stationDrying',
+  station: ['stopDry'],
+  workActive: true,
+};
 
 test('only pad drying that the robot offers to stop gives way to another action', () => {
   assert.equal(stoppableDrying(drying), true);
-  for (const patch of [{ stationStatus: 'stationWashing', station: ['stopWash'] }, { station: [] }, { phase: 'cleaning' }, { cleaningJob: true }])
+  for (const patch of [
+    { stationStatus: 'stationWashing', station: ['stopWash'] },
+    { station: [] },
+    { phase: 'cleaning' },
+    { cleaningJob: true },
+  ])
     assert.equal(stoppableDrying({ ...drying, ...patch }), false);
   assert.equal(zoneAfterDrying(drying, true), true);
   assert.equal(zoneAfterDrying(drying, false), false);
@@ -155,15 +258,42 @@ test('the drying is stopped once and the next step waits until the robot is seen
   const limits = { stopLimitMs: 40, readyLimitMs: 40, stepMs: 5 };
   // The robot's reports advance with each look at them, so a loaded machine cannot run out the limit.
   const patient = { stopLimitMs: 10_000, readyLimitMs: 10_000, stepMs: 1 };
-  let stops = 0, dryingReports = 0, busyReports = 0;
-  const stop = async () => { stops++; return { id: 'x', status: 'accepted' }; };
-  assert.equal(await yieldDrying({ ...patient, stop, drying: () => !stops || dryingReports++ < 3, ready: () => busyReports++ >= 3 }), 'ready');
+  let stops = 0,
+    dryingReports = 0,
+    busyReports = 0;
+  const stop = async () => {
+    stops++;
+    return { id: 'x', status: 'accepted' };
+  };
+  assert.equal(
+    await yieldDrying({
+      ...patient,
+      stop,
+      drying: () => !stops || dryingReports++ < 3,
+      ready: () => busyReports++ >= 3,
+    }),
+    'ready',
+  );
   assert.equal(stops, 1);
   assert.ok(dryingReports > 3 && busyReports > 3, 'it waited for the drying to end and then for the robot to be free');
   assert.equal(await yieldDrying({ ...limits, stop, drying: () => false, ready: () => true }), 'ready');
   assert.equal(stops, 1, 'a drying that already ended is not stopped');
-  assert.equal(await yieldDrying({ ...limits, stop: async () => undefined, drying: () => true, ready: () => true }), 'stopFailed');
-  assert.equal(await yieldDrying({ ...limits, stop: async () => ({ id: 'x', status: 'verified' }), drying: () => true, ready: () => true }), 'stopFailed');
+  assert.equal(
+    await yieldDrying({ ...limits, stop: async () => undefined, drying: () => true, ready: () => true }),
+    'stopFailed',
+  );
+  assert.equal(
+    await yieldDrying({
+      ...limits,
+      stop: async () => ({ id: 'x', status: 'verified' }),
+      drying: () => true,
+      ready: () => true,
+    }),
+    'stopFailed',
+  );
   assert.equal(await yieldDrying({ ...limits, stop, drying: () => false, ready: () => false }), 'notReady');
-  assert.equal(await yieldDrying({ ...limits, stop, drying: () => false, ready: () => true, signal: AbortSignal.abort() }), 'notReady');
+  assert.equal(
+    await yieldDrying({ ...limits, stop, drying: () => false, ready: () => true, signal: AbortSignal.abort() }),
+    'notReady',
+  );
 });

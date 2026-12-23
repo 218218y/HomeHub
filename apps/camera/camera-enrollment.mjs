@@ -12,7 +12,11 @@ async function readInput(req) {
     if (size > 4096) return;
     parts.push(part);
   }
-  try { return JSON.parse(Buffer.concat(parts)); } catch { return undefined; }
+  try {
+    return JSON.parse(Buffer.concat(parts));
+  } catch {
+    return undefined;
+  }
 }
 
 export function cameraEnrollment({ origin, send, start, busy, changed }) {
@@ -34,15 +38,27 @@ export function cameraEnrollment({ origin, send, start, busy, changed }) {
     let attempt = pending;
     if (input.action === 'start') {
       const { username, password, region } = input;
-      if (typeof username !== 'string' || !username.trim() || username.length > 254 ||
-          typeof password !== 'string' || !password || password.length > 256 || !regions.has(region)) {
+      if (
+        typeof username !== 'string' ||
+        !username.trim() ||
+        username.length > 254 ||
+        typeof password !== 'string' ||
+        !password ||
+        password.length > 256 ||
+        !regions.has(region)
+      ) {
         return json({ error: 'invalidRequest' }, 400);
       }
       if (busy() || pending || Date.now() < nextAttempt) return json({ error: 'cameraBusy' }, 429);
       attempt = pending = { key: randomUUID(), controller: new AbortController(), waiting: false };
       nextAttempt = Date.now() + 30000;
-    } else if (input.action !== 'answer' || !attempt?.waiting || attempt.key !== input.key ||
-        typeof input.code !== 'string' || !/^[0-9a-zA-Z]{1,16}$/.test(input.code)) {
+    } else if (
+      input.action !== 'answer' ||
+      !attempt?.waiting ||
+      attempt.key !== input.key ||
+      typeof input.code !== 'string' ||
+      !/^[0-9a-zA-Z]{1,16}$/.test(input.code)
+    ) {
       return json({ error: 'invalidRequest' }, 400);
     }
     attempt.waiting = false;
@@ -51,9 +67,14 @@ export function cameraEnrollment({ origin, send, start, busy, changed }) {
     try {
       if (input.action === 'start') {
         const signal = AbortSignal.any([attempt.controller.signal, AbortSignal.timeout(120000)]);
-        const tool = await start({}, 'xiaomiEnrollment', {
-          enrollment: { username: input.username, password: input.password, region: input.region },
-        }, signal);
+        const tool = await start(
+          {},
+          'xiaomiEnrollment',
+          {
+            enrollment: { username: input.username, password: input.password, region: input.region },
+          },
+          signal,
+        );
         attempt.tool = tool;
         const lines = createInterface({ input: tool.worker.stdout, crlfDelay: Infinity });
         attempt.lines = lines[Symbol.asyncIterator]();
@@ -73,8 +94,10 @@ export function cameraEnrollment({ origin, send, start, busy, changed }) {
         await changed();
         return json({ state: 'connected' });
       }
-      if (reply.state === 'verify' || (reply.state === 'captcha' &&
-          /^data:image\/(?:png|jpeg|gif);base64,[a-zA-Z0-9+/=]+$/.test(reply.image ?? ''))) {
+      if (
+        reply.state === 'verify' ||
+        (reply.state === 'captcha' && /^data:image\/(?:png|jpeg|gif);base64,[a-zA-Z0-9+/=]+$/.test(reply.image ?? ''))
+      ) {
         attempt.waiting = true;
         return json({ state: reply.state, key: attempt.key, ...(reply.state === 'captcha' && { image: reply.image }) });
       }

@@ -2,10 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMsePlayer, observeLiveFrames } from '../public/mse-player.js';
 
-function fixture(t, { visible = () => true, userAgent = "Chromium", direct = false } = {}) {
+function fixture(t, { visible = () => true, userAgent = 'Chromium', direct = false } = {}) {
   const video = Object.assign(new EventTarget(), {
-    paused: true, currentTime: 6, buffered: { length: 1, start: () => 0, end: () => 8 },
-    play: async () => {}, pause() {}, load() {}, remove() {}, removeAttribute() {},
+    paused: true,
+    currentTime: 6,
+    buffered: { length: 1, start: () => 0, end: () => 8 },
+    play: async () => {},
+    pause() {},
+    load() {},
+    remove() {},
+    removeAttribute() {},
   });
   const ops = [];
   const sent = [];
@@ -14,32 +20,67 @@ function fixture(t, { visible = () => true, userAgent = "Chromium", direct = fal
     updating: false,
     appendBuffer(value) {
       assert.equal(this.updating, false);
-      if (quota > 0) { quota--; throw new DOMException('Full', 'QuotaExceededError'); }
+      if (quota > 0) {
+        quota--;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
       ops.push({ append: [...new Uint8Array(value)] });
       this.updating = true;
     },
-    remove(start, end) { assert.equal(this.updating, false); ops.push({ remove: [start, end] }); this.updating = true; },
-    done() { this.updating = false; this.dispatchEvent(new Event('updateend')); },
+    remove(start, end) {
+      assert.equal(this.updating, false);
+      ops.push({ remove: [start, end] });
+      this.updating = true;
+    },
+    done() {
+      this.updating = false;
+      this.dispatchEvent(new Event('updateend'));
+    },
   });
   let media, socket;
   /* eslint-disable @typescript-eslint/no-this-alias -- The test drives the newest instance from outside. */
   class Source extends EventTarget {
-    constructor() { super(); media = this; this.readyState = 'open'; }
-    addSourceBuffer() { return buffer; }
-    setLiveSeekableRange(start, end) { this.range = [start, end]; }
-    static isTypeSupported() { return true; }
+    constructor() {
+      super();
+      media = this;
+      this.readyState = 'open';
+    }
+    addSourceBuffer() {
+      return buffer;
+    }
+    setLiveSeekableRange(start, end) {
+      this.range = [start, end];
+    }
+    static isTypeSupported() {
+      return true;
+    }
   }
   class Socket extends EventTarget {
     static OPEN = 1;
-    constructor() { super(); socket = this; this.readyState = 1; }
-    send(value) { sent.push(value); }
-    close() { this.closed = (this.closed || 0) + 1; this.dispatchEvent(new Event('close')); }
-    frame(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
+    constructor() {
+      super();
+      socket = this;
+      this.readyState = 1;
+    }
+    send(value) {
+      sent.push(value);
+    }
+    close() {
+      this.closed = (this.closed || 0) + 1;
+      this.dispatchEvent(new Event('close'));
+    }
+    frame(data) {
+      this.dispatchEvent(new MessageEvent('message', { data }));
+    }
   }
   /* eslint-enable @typescript-eslint/no-this-alias */
   const saved = new Map();
-  for (const [key, value] of Object.entries({ document: { createElement: () => video }, window: { ManagedMediaSource: Source, navigator: { userAgent } },
-    location: new URL('http://127.0.0.1/'), WebSocket: Socket })) {
+  for (const [key, value] of Object.entries({
+    document: { createElement: () => video },
+    window: { ManagedMediaSource: Source, navigator: { userAgent } },
+    location: new URL('http://127.0.0.1/'),
+    WebSocket: Socket,
+  })) {
     saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, value });
   }
@@ -53,7 +94,19 @@ function fixture(t, { visible = () => true, userAgent = "Chromium", direct = fal
   const player = createMsePlayer(Source, { append() {} }, '/stream', visible, reason => failures.push(reason), direct);
   media.dispatchEvent(new Event('sourceopen'));
   socket.frame(JSON.stringify({ type: 'mse', value: 'video/mp4' }));
-  return { player, video, buffer, socket, media, ops, failures, sent, quota: value => { quota = value; } };
+  return {
+    player,
+    video,
+    buffer,
+    socket,
+    media,
+    ops,
+    failures,
+    sent,
+    quota: value => {
+      quota = value;
+    },
+  };
 }
 
 test('the live buffer keeps media in order and retries mixed chunks only after eviction completes', t => {
@@ -103,12 +156,24 @@ test('overflow closes the connection without appending later media to the old bu
 });
 
 test('real frame callbacks establish playback and callbacks after disposal are ignored', () => {
-  let current, cancelled, presented = 0;
+  let current,
+    cancelled,
+    presented = 0;
   const video = {
-    requestVideoFrameCallback(callback) { current = callback; return 41; },
-    cancelVideoFrameCallback(id) { cancelled = id; },
+    requestVideoFrameCallback(callback) {
+      current = callback;
+      return 41;
+    },
+    cancelVideoFrameCallback(id) {
+      cancelled = id;
+    },
   };
-  const observer = observeLiveFrames(video, () => true, () => presented++, () => assert.fail('unexpected stall'));
+  const observer = observeLiveFrames(
+    video,
+    () => true,
+    () => presented++,
+    () => assert.fail('unexpected stall'),
+  );
   try {
     assert.equal(presented, 0);
     current(100, { mediaTime: 3 });
@@ -120,12 +185,13 @@ test('real frame callbacks establish playback and callbacks after disposal are i
     assert.equal(presented, 1);
     current(104, { mediaTime: 5 });
     assert.equal(presented, 2);
-  } finally { observer.stop(); }
+  } finally {
+    observer.stop();
+  }
   assert.equal(cancelled, 41);
   current(105, { mediaTime: 6 });
   assert.equal(presented, 2);
 });
-
 
 test('moderate go2rtc drift is corrected by playback rate, not a seek or a new connection', t => {
   let visible = true;
@@ -173,7 +239,6 @@ test('WebKit avoids playback-rate changes', t => {
   assert.equal(video.playbackRate, 1);
   player.ondisconnect();
 });
-
 
 test('direct Xiaomi receives format and binary media on a socket without an HTTP stream or go2rtc negotiation', t => {
   const { player, socket, media, ops, sent, failures } = fixture(t, { direct: true });

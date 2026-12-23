@@ -15,7 +15,9 @@ export function Home() {
       try {
         const saved = localStorage.getItem('camera-hub.theme');
         setCameraTheme(saved === 'light' || saved === 'dark' ? saved : undefined);
-      } catch { /* The regular link still works. */ }
+      } catch {
+        /* The regular link still works. */
+      }
     };
     handoff();
     return subscribePresentation(handoff);
@@ -23,6 +25,19 @@ export function Home() {
   const state = usePolling(readStatus, refreshTime, 4000);
   const status = state.value && new Map(state.value.apps.map(app => [app.id, app.status]));
   const fallback = state.freshness === 'loading' ? undefined : 'מצב לא זמין';
-  return <><HomeCardGrid status={status} fallback={fallback} stale={state.freshness === 'stale' || state.freshness === 'refreshing'} cameraTheme={cameraTheme} />
-    {shortcutMount && createPortal(<HomeDevices statuses={state.value?.apps} current={state.freshness === 'current'} />, shortcutMount)}</>;
+  return (
+    <>
+      <HomeCardGrid
+        status={status}
+        fallback={fallback}
+        stale={state.freshness === 'stale' || state.freshness === 'refreshing'}
+        cameraTheme={cameraTheme}
+      />
+      {shortcutMount &&
+        createPortal(
+          <HomeDevices statuses={state.value?.apps} current={state.freshness === 'current'} />,
+          shortcutMount,
+        )}
+    </>
+  );
 }

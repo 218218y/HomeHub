@@ -18,17 +18,25 @@ const labels = {
 const optionLabels = { on: 'פעיל', off: 'כבוי', automatic: 'אוטומטי' };
 
 export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
-  const [name, status, fields, power, refresh] = ['name', 'status', 'fields', 'power', 'refresh']
-    .map(suffix => dialog.querySelector('#camera-device-settings-' + suffix));
+  const [name, status, fields, power, refresh] = ['name', 'status', 'fields', 'power', 'refresh'].map(suffix =>
+    dialog.querySelector('#camera-device-settings-' + suffix),
+  );
   const powerRow = dialog.querySelector('#camera-device-settings-power-row');
   const powerDetail = dialog.querySelector('#camera-device-settings-power-detail');
   let current;
   async function request(camera, action, change, lifetime) {
     const signal = AbortSignal.any([lifetime, AbortSignal.timeout(28000)]);
-    const response = await checked(fetch(`${mount}/api/devices/${camera.id}/${action}`, {
-      signal, cache: 'no-store',
-      ...(change && { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': action }, body: JSON.stringify(change) }),
-    }));
+    const response = await checked(
+      fetch(`${mount}/api/devices/${camera.id}/${action}`, {
+        signal,
+        cache: 'no-store',
+        ...(change && {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Camera-Action': action },
+          body: JSON.stringify(change),
+        }),
+      }),
+    );
     return readJson(response, signal, 8192);
   }
   const valid = state => state && state === current && dialog.open && isAllowed(state.camera);
@@ -50,7 +58,11 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
         const value = settings.value?.values?.[key];
         const numeric = Number.isSafeInteger(value);
         const options = settings.value?.options?.[key];
-        if (typeof value !== 'boolean' && (!numeric || !Array.isArray(options) || !options.some(option => option.value === value))) continue;
+        if (
+          typeof value !== 'boolean' &&
+          (!numeric || !Array.isArray(options) || !options.some(option => option.value === value))
+        )
+          continue;
         const row = document.createElement('label');
         row.className = 'setting-switch';
         const copy = document.createElement('span');
@@ -92,7 +104,8 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     powerRow.hidden = false;
     power.checked = state.power === true;
     power.indeterminate = state.power === undefined;
-    powerDetail.textContent = state.power === undefined ? 'מצב המצלמה לא אומת. נסו לרענן.' : 'כיבוי מפסיק את השידור מהמצלמה.';
+    powerDetail.textContent =
+      state.power === undefined ? 'מצב המצלמה לא אומת. נסו לרענן.' : 'כיבוי מפסיק את השידור מהמצלמה.';
     state.busy = refresh.disabled = false;
     power.disabled = state.power === undefined;
   }
@@ -107,9 +120,16 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     for (const field of fields.querySelectorAll('input,select')) field.disabled = true;
     let message;
     try {
-      const result = await request(state.camera, 'settings', { setting, expected, ...(numeric ? { value } : { on: value }) }, state.lifetime.signal);
+      const result = await request(
+        state.camera,
+        'settings',
+        { setting, expected, ...(numeric ? { value } : { on: value }) },
+        state.lifetime.signal,
+      );
       if (result?.values?.[setting] !== value) throw new Error('השינוי לא אומת במצלמה.');
-    } catch (error) { message = error.message; }
+    } catch (error) {
+      message = error.message;
+    }
     if (!valid(state)) return;
     state.busy = false;
     await load(state);
@@ -118,7 +138,9 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
       (fields.querySelector(`[name="${setting}"]:enabled`) ?? refresh).focus({ preventScroll: true });
     }
   }
-  refresh.addEventListener('click', () => { if (current) void load(current); });
+  refresh.addEventListener('click', () => {
+    if (current) void load(current);
+  });
   power.addEventListener('change', async () => {
     const state = current;
     const desired = power.checked;
@@ -127,8 +149,12 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     state.busy = true;
     refresh.disabled = power.disabled = true;
     for (const field of fields.querySelectorAll('input,select')) field.disabled = true;
-    try { await togglePower(state.camera, desired, state.power); }
-    finally { state.busy = false; if (valid(state)) await load(state); }
+    try {
+      await togglePower(state.camera, desired, state.power);
+    } finally {
+      state.busy = false;
+      if (valid(state)) await load(state);
+    }
   });
   dialog.addEventListener('close', () => {
     current?.lifetime.abort();
@@ -143,6 +169,8 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
       dialog.showModal();
       void load(current);
     },
-    close() { if (dialog.open) dialog.close(); },
+    close() {
+      if (dialog.open) dialog.close();
+    },
   };
 }

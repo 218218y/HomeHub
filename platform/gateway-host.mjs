@@ -17,7 +17,9 @@ const reportedReasons = ['configInvalid', 'conflict', 'interfaceUnavailable', 'a
  */
 export function loadFailureReason(error) {
   const reason = error instanceof Error && 'reason' in error ? error.reason : undefined;
-  return typeof reason === 'string' && reportedReasons.includes(reason) ? /** @type {FailureReason} */ (reason) : 'configInvalid';
+  return typeof reason === 'string' && reportedReasons.includes(reason)
+    ? /** @type {FailureReason} */ (reason)
+    : 'configInvalid';
 }
 
 /**
@@ -66,34 +68,54 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report, restr
   async function tick(now = Date.now()) {
     if (stopped) return;
     // An expired active context must not survive a renewal backoff.
-    if (server && expires && Date.parse(expires) <= now) { close(); next = 0; }
+    if (server && expires && Date.parse(expires) <= now) {
+      close();
+      next = 0;
+    }
     if (checking || now < next) return;
     checking = true;
     /** @type {FailureReason} */
     let stage = 'configInvalid';
     try {
       let config;
-      try { config = await loadSettings(enabled => { requested = enabled; }); }
-      catch (failure) { stage = loadFailureReason(failure); close(); settings = undefined; throw failure; }
+      try {
+        config = await loadSettings(enabled => {
+          requested = enabled;
+        });
+      } catch (failure) {
+        stage = loadFailureReason(failure);
+        close();
+        settings = undefined;
+        throw failure;
+      }
       if (stopped) return;
       if (gatewayTrustBoundary(settings) !== gatewayTrustBoundary(config)) close();
       const previous = settings;
       settings = config;
-      if (!config) { expires = null; certificateSource = null; }
-      else {
+      if (!config) {
+        expires = null;
+        certificateSource = null;
+      } else {
         // Within one trust boundary only the peers may change. The open listener reads them
         // from `settings` on every request; sessions of a peer that was removed end now.
-        if (server && gatewayPeers(previous) !== gatewayPeers(config)) await Promise.resolve(restrict(config)).catch(() => {});
+        if (server && gatewayPeers(previous) !== gatewayPeers(config))
+          await Promise.resolve(restrict(config)).catch(() => {});
         stage = 'certificateUnavailable';
         const tls = await loadTls(config);
         if (stopped) return;
         if (server?.listening) server.setSecureContext(tls.options);
         else {
           stage = 'listenFailed';
-          const opened = await listen(/** @type {Settings} */ ({ ...config, accepts: peer => Boolean(settings?.accepts?.(peer)) }), tls.options);
+          const opened = await listen(
+            /** @type {Settings} */ ({ ...config, accepts: peer => Boolean(settings?.accepts?.(peer)) }),
+            tls.options,
+          );
           server = opened;
           bound = config;
-          if (stopped) { close(); return; }
+          if (stopped) {
+            close();
+            return;
+          }
           opened.on('error', () => {
             if (server !== opened) return;
             close();
@@ -118,14 +140,38 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report, restr
       error = issue;
       reason = stage;
       next = now + Math.min(60000, 2500 * 2 ** Math.min(++failures - 1, 5));
-    } finally { checking = false; }
+    } finally {
+      checking = false;
+    }
   }
 
   function status() {
-    return { enabled: requested, listening: Boolean(server?.listening), error, reason,
+    return {
+      enabled: requested,
+      listening: Boolean(server?.listening),
+      error,
+      reason,
       nextAttemptAt: failures ? new Date(next).toISOString() : null,
-      certificateSource, certificateExpiresAt: expires, certificateExpiresSoon: expires !== null && Date.parse(expires) - Date.now() < 14 * 86400000,
-      ...(settings && { origin: settings.origin, address: settings.address, port: settings.port, subnets: settings.subnets, cloudOrigin: settings.cloudOrigin, scope: settings.scope ?? 'lan', interfaceName: settings.interfaceName }) };
+      certificateSource,
+      certificateExpiresAt: expires,
+      certificateExpiresSoon: expires !== null && Date.parse(expires) - Date.now() < 14 * 86400000,
+      ...(settings && {
+        origin: settings.origin,
+        address: settings.address,
+        port: settings.port,
+        subnets: settings.subnets,
+        cloudOrigin: settings.cloudOrigin,
+        scope: settings.scope ?? 'lan',
+        interfaceName: settings.interfaceName,
+      }),
+    };
   }
-  return { tick, status, shutdown: () => { stopped = true; close(); } };
+  return {
+    tick,
+    status,
+    shutdown: () => {
+      stopped = true;
+      close();
+    },
+  };
 }

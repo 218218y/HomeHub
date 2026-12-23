@@ -1,25 +1,52 @@
 export { savedStreamPolicy, savedLiveEngine, savedDualView } from './layout-preference.js';
 
-export function liveEngine({ preference, control, supported, useGroupGo2rtc, go2rtcAvailable, go2rtcConfigured,
-  groupGo2rtcConfigured = false }) {
+export function liveEngine({
+  preference,
+  control,
+  supported,
+  useGroupGo2rtc,
+  go2rtcAvailable,
+  go2rtcConfigured,
+  groupGo2rtcConfigured = false,
+}) {
   if (!control && preference === 'go2rtc') {
     if (go2rtcConfigured !== false) return { engine: 'go2rtc', available: go2rtcAvailable };
     if (groupGo2rtcConfigured !== false) return { engine: 'go2rtc', available: false, reason: 'groupGo2rtc' };
   }
   if (!control && useGroupGo2rtc) return { engine: 'go2rtc', available: true, reason: 'shared' };
-  if (supported !== true) return { engine: 'xiaomi', available: false, reason: supported === false ? 'unsupported' : 'inventory' };
+  if (supported !== true)
+    return { engine: 'xiaomi', available: false, reason: supported === false ? 'unsupported' : 'inventory' };
   return { engine: 'xiaomi', available: true };
 }
 
 export function exclusiveLens(cameras, preferred, focused) {
   const wanted = cameras.filter(camera => camera.wanted);
-  return wanted.find(camera => camera.id === focused) ?? cameras.find(camera => camera.id === preferred) ??
-    wanted.find(camera => camera.player) ?? wanted[0];
+  return (
+    wanted.find(camera => camera.id === focused) ??
+    cameras.find(camera => camera.id === preferred) ??
+    wanted.find(camera => camera.player) ??
+    wanted[0]
+  );
 }
 
-const nativeTransient = new Set(['connectionClosed', 'transport', 'addressConflict', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
-  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired', 'engineUnavailable',
-  'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']);
+const nativeTransient = new Set([
+  'connectionClosed',
+  'transport',
+  'addressConflict',
+  'timedOut',
+  'cameraUnavailable',
+  'mediaBuffer',
+  'initialFrameTimeout',
+  'playbackStalled',
+  'decodeError',
+  'clipIncomplete',
+  'sessionExpired',
+  'engineUnavailable',
+  'livePeerClosed',
+  'liveReadTimeout',
+  'liveReadEOF',
+  'liveReadFailed',
+]);
 
 export const nativeBusy = failure => ['cameraBusy', 'cameraInUse', 'archiveInUse'].includes(failure);
 
@@ -31,7 +58,15 @@ export function recoverNative(failure, retries) {
   return 'blocked';
 }
 
-export function suspendLive({ archiveOwner, archived, conflictingDevice, policy, background, reviewing, otherControl }) {
+export function suspendLive({
+  archiveOwner,
+  archived,
+  conflictingDevice,
+  policy,
+  background,
+  reviewing,
+  otherControl,
+}) {
   if (archiveOwner) return false;
   if (archived || conflictingDevice) return true;
   return policy !== 'keep' && Boolean(background || reviewing || (policy === 'economy' && otherControl));
@@ -39,8 +74,11 @@ export function suspendLive({ archiveOwner, archived, conflictingDevice, policy,
 
 // Talkback intentionally isolates its return audio to avoid competing feeds.
 export function liveSound(camera, talking) {
-  return !camera.archivePaused && !camera.audioBlocked &&
-    (talking === undefined ? camera.soundEnabled : talking === camera.id);
+  return (
+    !camera.archivePaused &&
+    !camera.audioBlocked &&
+    (talking === undefined ? camera.soundEnabled : talking === camera.id)
+  );
 }
 
 // An automatic address probe requires exclusive access to the whole camera.
@@ -54,8 +92,10 @@ function physicalPeers(camera, peers) {
 }
 
 export function canAutoLocate(camera, peers, now = Date.now()) {
-  return physicalPeers(camera, peers).every(other => now >= (other.nextLocateAt ?? 0) &&
-    (other === camera || !(other.player || other.mounting || other.locating)));
+  return physicalPeers(camera, peers).every(
+    other =>
+      now >= (other.nextLocateAt ?? 0) && (other === camera || !(other.player || other.mounting || other.locating)),
+  );
 }
 
 // Once a session has delivered actual pictures, a broken connection is not
@@ -69,7 +109,8 @@ export function reserveAddressLookup(camera, peers, until) {
 }
 
 export function reserveCatalogConnectionRetry(camera, peers, until) {
-  for (const other of physicalPeers(camera, peers)) other.catalogIdleAfter = Math.max(other.catalogIdleAfter ?? 0, until);
+  for (const other of physicalPeers(camera, peers))
+    other.catalogIdleAfter = Math.max(other.catalogIdleAfter ?? 0, until);
 }
 
 // A rejected MISS proof may have been presented to an obsolete address.
@@ -82,13 +123,20 @@ export function canVerifyRejectedAddress(camera, peers, now) {
 export function verifiedAddressRetry(camera, peers, addressChanged) {
   if (addressChanged !== true) return [];
   const group = camera.features?.group;
-  return peers.filter(other => (other === camera || group && other.features?.group === group) &&
-    other.authAddressBlocked && other.wanted && !other.player && !other.mounting);
+  return peers.filter(
+    other =>
+      (other === camera || (group && other.features?.group === group)) &&
+      other.authAddressBlocked &&
+      other.wanted &&
+      !other.player &&
+      !other.mounting,
+  );
 }
 
 export function repairedEnginePeers(camera, peers) {
-  return physicalPeers(camera, peers).filter(other =>
-    other.engineAuthBlocked && other.wanted && !other.player && !other.mounting);
+  return physicalPeers(camera, peers).filter(
+    other => other.engineAuthBlocked && other.wanted && !other.player && !other.mounting,
+  );
 }
 
 export function groupLocationInProgress(camera, peers) {

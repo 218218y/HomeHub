@@ -2,9 +2,37 @@
 import { promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { codeDir, data, exists, generation, install, local, optional, pipe, read, registry as loadRegistry, runtime, safeId, stateDir, write } from './paths.mjs';
+import {
+  codeDir,
+  data,
+  exists,
+  generation,
+  install,
+  local,
+  optional,
+  pipe,
+  read,
+  registry as loadRegistry,
+  runtime,
+  safeId,
+  stateDir,
+  write,
+} from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { alive, assertFree, closePortReader, enablePortReader, health, listeners, onActivity, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
+import {
+  alive,
+  assertFree,
+  closePortReader,
+  enablePortReader,
+  health,
+  listeners,
+  onActivity,
+  recoverCameraEngine,
+  startGroup,
+  stopGroup,
+  verifyStable,
+  waitHealthy,
+} from './processes.mts';
 import { rpcServer } from './rpc.mts';
 import { maintenanceRequest } from './supervisor-policy.mts';
 import { argument, createSupervisorDispatcher } from './supervisor-dispatch.mts';
@@ -86,14 +114,20 @@ const webToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().r
 /** @type {Map<ComponentId, ManagedGroup>} */
 const groups = new Map();
 // Every failure that is contained here and not shown to whoever asked goes through this.
-const incidents = new Incidents((id, action, error) => { void event(id, action, faultCode(error), 'error'); },
-  (id, action) => { void event(id, action, 'recovered'); });
+const incidents = new Incidents(
+  (id, action, error) => {
+    void event(id, action, faultCode(error), 'error');
+  },
+  (id, action) => {
+    void event(id, action, 'recovered');
+  },
+);
 const activityLog = openActivityLog(error => {
   // Through the event journal alone would be circular: the incident itself is another line here.
   if (error === undefined) incidents.succeeded('system', 'activity-log');
   else incidents.failed('system', 'activity-log', error);
 });
-const source = (/** @type {string} */ id) => id === 'go2rtc' || ids.includes(id) ? id : 'platform';
+const source = (/** @type {string} */ id) => (id === 'go2rtc' || ids.includes(id) ? id : 'platform');
 onEvent((id, action, code, level) => activityLog.record(source(id), { level, action, code }));
 onActivity((id, activity) => activityLog.record(id, activity));
 // A cloud read, or a reader that Windows restarts, may fail for a moment without being a fault.
@@ -108,7 +142,8 @@ const lightingPreparation = new LightingPreparation({
       return null;
     });
     if (!stat) return null;
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) throw new Error('Invalid Lighting preparation journal.');
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096)
+      throw new Error('Invalid Lighting preparation journal.');
     const record = await read(lightingPreparationJournal);
     if (record === null) throw new Error('Invalid Lighting preparation journal.');
     return record;
@@ -121,41 +156,72 @@ const lightingPreparation = new LightingPreparation({
   },
   async assertFree() {
     if (groups.has('lighting')) throw rejected('The Lighting process has not drained.');
-    try { await assertFree('lighting', registry.ports); }
-    catch (error) { throw rejected('The installed Lighting listener is busy or ownership is unavailable.', error); }
+    try {
+      await assertFree('lighting', registry.ports);
+    } catch (error) {
+      throw rejected('The installed Lighting listener is busy or ownership is unavailable.', error);
+    }
   },
 });
-const transactions = new TransactionManager({ read: readTransaction, write: beginTransaction, remove: endTransaction,
-  active: async id => (await state(id))?.active ?? null, report: (id, outcome) => event(id, 'recovery', outcome) });
+const transactions = new TransactionManager({
+  read: readTransaction,
+  write: beginTransaction,
+  remove: endTransaction,
+  active: async id => (await state(id))?.active ?? null,
+  report: (id, outcome) => event(id, 'recovery', outcome),
+});
 const restoreState = new RestoreCoordinator(ids, {
   load: () => restoreRecord(ids),
-  recover: async record => { await recoverRestore(record, stop); },
+  recover: async record => {
+    await recoverRestore(record, stop);
+  },
   async recovered(id, restart) {
     healthState.clearFailure(id);
     await event(id, 'recovery', 'restoreReverted');
     if (restart) {
       const original = await state(id).catch(() => null); // The next turn reads it again and reports it.
-      if (original?.desired === 'running') await start(id, original.active).catch(error => {
-        healthState.fail(id, 'rollbackRestartFailed');
-        return event(id, 'recovery', startupReason(error), 'error');
-      });
+      if (original?.desired === 'running')
+        await start(id, original.active).catch(error => {
+          healthState.fail(id, 'rollbackRestartFailed');
+          return event(id, 'recovery', startupReason(error), 'error');
+        });
     }
   },
 });
-const coordinator = new OperationCoordinator(id => restoreState.holds(id), id => id === 'lighting' && lightingPreparation.held);
+const coordinator = new OperationCoordinator(
+  id => restoreState.holds(id),
+  id => id === 'lighting' && lightingPreparation.held,
+);
 function historyContext() {
   // A shortcut or settings reconcile in the background must not disconnect the run coordinator.
   if (trial || agent.shadow || !coordinator.isServing('dreame')) return null;
   const connection = agent.dreameHistoryContext();
   const access = dreameReplica.runAccess();
   const group = groups.get('dreame');
-  if (!access || !connection || connection.api.origin !== access.scope.origin || connection.api.home !== access.scope.home ||
-      !alive(group?.app) || !group.dreameReplicaToken || !group.active) return null;
-  return { ...connection, access, bridge: dreameRunEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken,
-    group.active.generation, access.localDevice, access.scope.floor),
+  if (
+    !access ||
+    !connection ||
+    connection.api.origin !== access.scope.origin ||
+    connection.api.home !== access.scope.home ||
+    !alive(group?.app) ||
+    !group.dreameReplicaToken ||
+    !group.active
+  )
+    return null;
+  return {
+    ...connection,
+    access,
+    bridge: dreameRunEndpoint(
+      componentPort(registry, 'dreame'),
+      group.dreameReplicaToken,
+      group.active.generation,
+      access.localDevice,
+      access.scope.floor,
+    ),
     // The run ledger is read again at least once a minute even when its cloud head has not moved.
     quiet: () => agent.gate.current('dreame-run', 60_000),
-    readLedger: (/** @type {() => Promise<any>} */ task) => agent.gate.read('dreame-run', task) };
+    readLedger: (/** @type {() => Promise<any>} */ task) => agent.gate.read('dreame-run', task),
+  };
 }
 // Actions after which an installed version may no longer be selected.
 const versionActions = new Set(['update', 'rollback', 'migrate', 'repair', 'restore']);
@@ -166,15 +232,27 @@ const versionActions = new Set(['update', 'rollback', 'migrate', 'repair', 'rest
  * @param {() => T | Promise<T>} task
  */
 function runMaintenance(targets, action, task) {
-  return coordinator.run(targets, action, async () => {
-    for (const id of targets) {
-      if (await transactions.check(id)) throw rejected('Version transaction recovery is required for this component.');
-    }
-    return task();
-  }).finally(() => { if (versionActions.has(action)) requestCleanup(); });
+  return coordinator
+    .run(targets, action, async () => {
+      for (const id of targets) {
+        if (await transactions.check(id))
+          throw rejected('Version transaction recovery is required for this component.');
+      }
+      return task();
+    })
+    .finally(() => {
+      if (versionActions.has(action)) requestCleanup();
+    });
 }
-const lifecycle = createLifecycle({ registry, runMaintenance, start, stop, transactions, healthState,
-  isRunning: id => Boolean(alive(groups.get(id)?.app)) });
+const lifecycle = createLifecycle({
+  registry,
+  runMaintenance,
+  start,
+  stop,
+  transactions,
+  healthState,
+  isRunning: id => Boolean(alive(groups.get(id)?.app)),
+});
 /** @type {Awaited<ReturnType<typeof gatewayAccess>> | undefined} */
 let lanAccess;
 /** @type {Awaited<ReturnType<typeof operations>> | undefined} */
@@ -196,10 +274,14 @@ async function reportFailure(error, action, component, id) {
   const record = fault(error, action, component, id);
   /** @type {import('./rpc.mts').Failure} */
   const result = publicFault(error, record);
-  try { await recordFault(record); }
-  catch {
+  try {
+    await recordFault(record);
+  } catch {
     await event('system', 'diagnostics', 'faultJournalUnavailable', 'error');
-    result.error = (error instanceof Error && 'expose' in error && error.expose === true ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
+    result.error =
+      (error instanceof Error && 'expose' in error && error.expose === true
+        ? error.message + ' '
+        : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
     result.errorCode = 'diagnosticsUnavailable';
     delete result.errorId;
   }
@@ -229,59 +311,139 @@ async function portRows() {
 /** @param {ComponentId} id @param {PortRows} rows */
 async function inspect(id, rows) {
   let invalid = false; // Shown as stateCheckFailed.
-  const current = await state(id).catch(() => { invalid = true; return null; });
+  const current = await state(id).catch(() => {
+    invalid = true;
+    return null;
+  });
   const group = groups.get(id);
-  const processId = group && alive(group.app) ? group.app.pid ?? null : null;
+  const processId = group && alive(group.app) ? (group.app.pid ?? null) : null;
   const desired = current?.desired ?? null;
   const inMaintenance = coordinator.inMaintenance(id);
-  const health = healthState.describe(id, { desired, processId, invalid, inMaintenance: coordinator.blocksRouting(id),
+  const health = healthState.describe(id, {
+    desired,
+    processId,
+    invalid,
+    inMaintenance: coordinator.blocksRouting(id),
     portOwnership: portOwnership(rows, componentPort(registry, id), processId),
     pointerMatches: Boolean(current && sameVersion(group?.active, current.active)),
-    recoveryReason: restoreState.holds(id) ? 'restoreRecoveryRequired' : transactions.blocksRuntime(id) ? 'versionRecoveryRequired' : null });
-  return { current, group, desired, processId, health: { ...health, inMaintenance },
-    target: !agent.shadow && health.routable && componentSpec(registry, id).gateway !== false && group?.release.gatewayPath === 1 &&
-      !coordinator.closing ? local(componentPort(registry, id)) : null };
+    recoveryReason: restoreState.holds(id)
+      ? 'restoreRecoveryRequired'
+      : transactions.blocksRuntime(id)
+        ? 'versionRecoveryRequired'
+        : null,
+  });
+  return {
+    current,
+    group,
+    desired,
+    processId,
+    health: { ...health, inMaintenance },
+    target:
+      !agent.shadow &&
+      health.routable &&
+      componentSpec(registry, id).gateway !== false &&
+      group?.release.gatewayPath === 1 &&
+      !coordinator.closing
+        ? local(componentPort(registry, id))
+        : null,
+  };
 }
 
 /** @param {ComponentId} id @param {PortRows} rows */
 async function describe(id, rows) {
   const spec = componentSpec(registry, id);
   const port = componentPort(registry, id);
-  const { current, group, desired, processId, target, health: { engineReady, ...health } } = await inspect(id, rows);
+  const {
+    current,
+    group,
+    desired,
+    processId,
+    target,
+    health: { engineReady, ...health },
+  } = await inspect(id, rows);
   // Labels only. An installed version that cannot be read is reported when it is started.
-  const active = current && await metadata(codeDir(id, current.active.buildId)).catch(() => null);
-  const previous = current?.previous && await metadata(codeDir(id, current.previous.buildId)).catch(() => null);
+  const active = current && (await metadata(codeDir(id, current.active.buildId)).catch(() => null));
+  const previous = current?.previous && (await metadata(codeDir(id, current.previous.buildId)).catch(() => null));
   return {
-    id, label: spec.label, url: local(port) + spec.page, port, ...health, routable: Boolean(target),
+    id,
+    label: spec.label,
+    url: local(port) + spec.page,
+    port,
+    ...health,
+    routable: Boolean(target),
     ...(trial && { trialVerification: trialChecks.get(id) ?? 'pending' }),
-    desired, processId, active, previous: previous || null, startedAt: group?.startedAt || null,
-    ...(id === 'camera' && { dependency: { id: 'go2rtc', port: registry.ports.go2rtc,
-      version: group?.engineVersion ?? null, processId: alive(group?.engine) ? group.engine.pid : null,
-      ready: Boolean(engineReady && alive(group?.engine)) } }),
+    desired,
+    processId,
+    active,
+    previous: previous || null,
+    startedAt: group?.startedAt || null,
+    ...(id === 'camera' && {
+      dependency: {
+        id: 'go2rtc',
+        port: registry.ports.go2rtc,
+        version: group?.engineVersion ?? null,
+        processId: alive(group?.engine) ? group.engine.pid : null,
+        ready: Boolean(engineReady && alive(group?.engine)),
+      },
+    }),
   };
 }
 
 async function status() {
   const rows = await portRows();
-  return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, platformTrial: trial, lan: lan.status(), automaticBackup: backupScheduler,
+  return {
+    apiVersion: 1,
+    platformBuildId,
+    supervisorProcessId: process.pid,
+    platformTrial: trial,
+    lan: lan.status(),
+    automaticBackup: backupScheduler,
     cluster: { ...agent.status(), lightingPilot: lightingPilotStatus() },
-    restoreRecovery: restoreState.report, restoreResumeFailures: restoreState.resumeFailures, versionRecovery: transactions.report,
-    operationJournal: maintenance?.status() ?? 'journalUnavailable', operationClock: 1, eventJournal: eventJournal.report,
-    apps: await Promise.all(ids.map(id => describe(id, rows))) };
+    restoreRecovery: restoreState.report,
+    restoreResumeFailures: restoreState.resumeFailures,
+    versionRecovery: transactions.report,
+    operationJournal: maintenance?.status() ?? 'journalUnavailable',
+    operationClock: 1,
+    eventJournal: eventJournal.report,
+    apps: await Promise.all(ids.map(id => describe(id, rows))),
+  };
 }
 
 async function support() {
   const system = await status();
   return {
-    apiVersion: 1, createdAt: new Date().toISOString(),
-    apps: system.apps.map(({ id, status, desired, reason, readiness, liveness, active }) =>
-      ({ id, status, desired, reason, readiness, liveness, version: active?.version, buildId: active?.buildId })),
+    apiVersion: 1,
+    createdAt: new Date().toISOString(),
+    apps: system.apps.map(({ id, status, desired, reason, readiness, liveness, active }) => ({
+      id,
+      status,
+      desired,
+      reason,
+      readiness,
+      liveness,
+      version: active?.version,
+      buildId: active?.buildId,
+    })),
     automaticBackup: { status: backupScheduler.status },
-    restoreRecovery: system.restoreRecovery, restoreResumeFailures: system.restoreResumeFailures, versionRecovery: system.versionRecovery,
-    operationJournal: system.operationJournal, eventJournal: system.eventJournal,
+    restoreRecovery: system.restoreRecovery,
+    restoreResumeFailures: system.restoreResumeFailures,
+    versionRecovery: system.versionRecovery,
+    operationJournal: system.operationJournal,
+    eventJournal: system.eventJournal,
     cluster: { mode: system.cluster.mode, state: system.cluster.state, lastSync: system.cluster.lastSync },
-    lan: { enabled: system.lan.enabled, listening: system.lan.listening, error: system.lan.error, configError: system.lan.configError,
-      listeners: system.lan.listeners.map(({ id, scope, listening, error, reason }) => ({ id, scope, listening, error, reason })) },
+    lan: {
+      enabled: system.lan.enabled,
+      listening: system.lan.listening,
+      error: system.lan.error,
+      configError: system.lan.configError,
+      listeners: system.lan.listeners.map(({ id, scope, listening, error, reason }) => ({
+        id,
+        scope,
+        listening,
+        error,
+        reason,
+      })),
+    },
     processes: await processEvents(),
     // An unreadable journal is reported as faultJournalUnavailable by the next failure.
     faults: (await faults().catch(() => [])).slice(-40),
@@ -309,30 +471,49 @@ const lan = gatewayListeners({
   async load() {
     if (agent.shadow) return noGateway;
     // Accounts first: lan-account must work while a listener file is being repaired.
-    try { lanAccess ??= await gatewayAccess(data); }
-    catch { throw gatewayFailure('LAN account storage is unavailable', 'accountsUnavailable'); }
+    try {
+      lanAccess ??= await gatewayAccess(data);
+    } catch {
+      throw gatewayFailure('LAN account storage is unavailable', 'accountsUnavailable');
+    }
     return readGatewayConfiguration(data, Object.values(registry.ports));
   },
   verify: settings => verifyGatewayInterface(settings),
   loadTls: settings => gatewayTls(data, settings.hostname, settings.tlsSource),
   listen(settings, tls) {
     if (!lanAccess) throw new Error('LAN account storage is unavailable');
-    return listenGateway({ ...settings, homeOrigin: local(componentPort(registry, 'hub')) }, data, lanAccess, {
-      webUi,
-      activity: activity => activityLog.record('gateway', activity),
-      target: async id => (await inspect(id, await portRows())).target,
-      status: async permitted => {
-        const rows = await portRows();
-        return Promise.all(permitted.map(async id => {
-          const { health, target } = await inspect(id, rows);
-          return { id, label: componentSpec(registry, id).label, status: health.status, available: Boolean(target), url: lanPage(id) };
-        }));
+    return listenGateway(
+      { ...settings, homeOrigin: local(componentPort(registry, 'hub')) },
+      data,
+      lanAccess,
+      {
+        webUi,
+        activity: activity => activityLog.record('gateway', activity),
+        target: async id => (await inspect(id, await portRows())).target,
+        status: async permitted => {
+          const rows = await portRows();
+          return Promise.all(
+            permitted.map(async id => {
+              const { health, target } = await inspect(id, rows);
+              return {
+                id,
+                label: componentSpec(registry, id).label,
+                status: health.status,
+                available: Boolean(target),
+                url: lanPage(id),
+              };
+            }),
+          );
+        },
       },
-    }, tls);
+      tls,
+    );
   },
   revoke: settings => lanAccess?.shutdown(gatewayBinding(settings)),
   restrict: settings => lanAccess?.restrict(gatewayBinding(settings), peer => settings.accepts(peer)),
-  report: (id, outcome) => { void event('system', 'lan:' + id, outcome); },
+  report: (id, outcome) => {
+    void event('system', 'lan:' + id, outcome);
+  },
 });
 
 async function platformIsTrial() {
@@ -342,7 +523,8 @@ async function platformIsTrial() {
     incidents.succeeded('system', 'platform-selection');
   } catch (error) {
     // A first installation has no selection yet. Without a readable one this remains a trial.
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) incidents.failed('system', 'platform-selection', error);
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+      incidents.failed('system', 'platform-selection', error);
   }
   return trial;
 }
@@ -363,18 +545,25 @@ async function stop(id) {
  * @param {{ probe?: boolean, stable?: boolean }} [options]
  */
 async function start(id, active, verified, config = registry, options = {}) {
-  if (agent.shadow && id !== 'hub' && !options.probe) throw rejected('Hardware components are disabled in shadow mode.');
+  if (agent.shadow && id !== 'hub' && !options.probe)
+    throw rejected('Hardware components are disabled in shadow mode.');
   if (id === 'lighting' && lightingPreparation.held) throw rejected('Lighting has an active DEV preparation.');
   if (!options.probe) {
     const selected = await state(id);
     const systemRestore = await restoreRecord(ids);
-    if (await platformIsTrial() || selected?.desired !== 'running' || !sameVersion(selected.active, active) ||
-        (systemRestore && !(systemRestore.format === 2 && systemRestore.phase === 'committed') &&
-          systemRestore.entries.some(entry => entry.id === id))) throw new Error('activationNotCommitted');
+    if (
+      (await platformIsTrial()) ||
+      selected?.desired !== 'running' ||
+      !sameVersion(selected.active, active) ||
+      (systemRestore &&
+        !(systemRestore.format === 2 && systemRestore.phase === 'committed') &&
+        systemRestore.entries.some(entry => entry.id === id))
+    )
+      throw new Error('activationNotCommitted');
   } else if (verified?.offlinePreflight !== 1) throw new Error('offlinePreflightRequired');
   const directory = codeDir(id, active.buildId);
   await recoverDirectory(directory, async path => (await verifyRelease(path, id)).buildId === active.buildId);
-  const record = verified || await verifyRelease(directory, id);
+  const record = verified || (await verifyRelease(directory, id));
   if (record.buildId !== active.buildId) throw new Error('Release metadata disagrees with active pointer');
   requireDataSchema(componentSpec(registry, id), record);
   const folder = generation(id, active.generation);
@@ -421,26 +610,31 @@ async function supervisorTick() {
     if (coordinator.onlineMaintenance(id)) {
       const group = groups.get(id);
       if (!group || !alive(group.app)) continue;
-      online.push(incidents.watch(id, 'health', async () => {
-        const owners = await (rows ??= portRows());
-        if (!owners) return;
-        const result = await health(id, registry, group, owners);
-        if (groups.get(id) !== group || coordinator.blocksRouting(id)) return;
-        healthState.record(id, result);
-        await heartbeat(id, group);
-      }));
+      online.push(
+        incidents.watch(id, 'health', async () => {
+          const owners = await (rows ??= portRows());
+          if (!owners) return;
+          const result = await health(id, registry, group, owners);
+          if (groups.get(id) !== group || coordinator.blocksRouting(id)) return;
+          healthState.record(id, result);
+          await heartbeat(id, group);
+        }),
+      );
       continue;
     }
     if (!coordinator.canReconcile(id)) {
       // Cloud replica work can own reconcile for several consecutive ticks.
       // Keep independent read-only health samples current in that interval.
       const group = groups.get(id);
-      if (group && alive(group.app) && !coordinator.blocksRouting(id)) online.push(incidents.watch(id, 'health', async () => {
-        const owners = await (rows ??= portRows());
-        if (!owners) return;
-        const result = await health(id, registry, group, owners);
-        if (groups.get(id) === group && !coordinator.blocksRouting(id)) healthState.record(id,result);
-      }));
+      if (group && alive(group.app) && !coordinator.blocksRouting(id))
+        online.push(
+          incidents.watch(id, 'health', async () => {
+            const owners = await (rows ??= portRows());
+            if (!owners) return;
+            const result = await health(id, registry, group, owners);
+            if (groups.get(id) === group && !coordinator.blocksRouting(id)) healthState.record(id, result);
+          }),
+        );
       continue;
     }
     void background(id, 'reconcile', async () => {
@@ -506,14 +700,16 @@ function verifyPlatformTrial() {
   for (const id of ids) {
     if (trialChecks.has(id)) continue;
     trialChecks.set(id, 'checking');
-    void coordinator.run([id], 'reconcile', async () => {
-      const current = await state(id);
-      if (current?.desired === 'running') await lifecycle.verifyTrial(id, current.active);
-      trialChecks.set(id, 'verified');
-    }).catch(error => {
-      trialChecks.set(id, 'failed');
-      return event(id, 'preflight', startupReason(error), 'error');
-    });
+    void coordinator
+      .run([id], 'reconcile', async () => {
+        const current = await state(id);
+        if (current?.desired === 'running') await lifecycle.verifyTrial(id, current.active);
+        trialChecks.set(id, 'verified');
+      })
+      .catch(error => {
+        trialChecks.set(id, 'failed');
+        return event(id, 'preflight', startupReason(error), 'error');
+      });
   }
 }
 
@@ -528,7 +724,7 @@ async function scheduleBackup() {
       backupScheduler = { status: 'scheduled', nextAt: new Date(next).toISOString() };
       return;
     }
-    if (await freeMiB(data) < automaticPolicy.minimumFreeMiB) {
+    if ((await freeMiB(data)) < automaticPolicy.minimumFreeMiB) {
       backupScheduler = { status: 'insufficientSpace' };
       return;
     }
@@ -538,24 +734,32 @@ async function scheduleBackup() {
       return;
     }
     const policy = automaticPolicy;
-    await runMaintenance(ids, 'backup-auto', () => manageBackups(async backups => {
-      backupScheduler = { status: 'running' };
-      const saved = await backups.create(registry, ids, false, true);
-      const removed = await backups.prune(policy.keep);
-      incidents.succeeded('system', 'backup-auto', 0);
-      backupScheduler = { status: 'scheduled', lastBackupId: saved.id, removed: removed.length,
-        nextAt: new Date(Date.parse(saved.createdAt) + policy.intervalHours * 3600000).toISOString() };
-    }));
+    await runMaintenance(ids, 'backup-auto', () =>
+      manageBackups(async backups => {
+        backupScheduler = { status: 'running' };
+        const saved = await backups.create(registry, ids, false, true);
+        const removed = await backups.prune(policy.keep);
+        incidents.succeeded('system', 'backup-auto', 0);
+        backupScheduler = {
+          status: 'scheduled',
+          lastBackupId: saved.id,
+          removed: removed.length,
+          nextAt: new Date(Date.parse(saved.createdAt) + policy.intervalHours * 3600000).toISOString(),
+        };
+      }),
+    );
   } catch (error) {
     backupScheduler = { status: 'failed' };
     incidents.failed('system', 'backup-auto', error);
-  } finally { automaticRunning = false; }
+  } finally {
+    automaticRunning = false;
+  }
 }
 
 /** @param {ComponentId} id */
 async function selectedVersions(id) {
   // Recovery decides between the versions that an unfinished operation names.
-  if (restoreState.report.status !== 'clear' || await restoreRecord(ids) || await readTransaction(id)) return null;
+  if (restoreState.report.status !== 'clear' || (await restoreRecord(ids)) || (await readTransaction(id))) return null;
   const current = await state(id);
   return current && new Set([current.active.buildId, ...(current.previous ? [current.previous.buildId] : [])]);
 }
@@ -571,7 +775,8 @@ function requestCleanup() {
   nextCleanup = Math.max(nextCleanup, Date.now() + 20000);
 }
 async function scheduleCleanup() {
-  if (!cleanupDue || cleanupRunning || nextCleanup > Date.now() || coordinator.closing || coordinator.hasMaintenance) return;
+  if (!cleanupDue || cleanupRunning || nextCleanup > Date.now() || coordinator.closing || coordinator.hasMaintenance)
+    return;
   cleanupRunning = true;
   cleanupDue = false;
   let pending = 0;
@@ -579,19 +784,33 @@ async function scheduleCleanup() {
   let failure;
   try {
     const { removed, pending: kept } = await cleanInstallation({
-      install, components: ids, closing: () => coordinator.closing,
-      failed: error => { failure ??= error; },
+      install,
+      components: ids,
+      closing: () => coordinator.closing,
+      failed: error => {
+        failure ??= error;
+      },
       async platformSelection() {
         const active = (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim();
-        return active === platformBuildId && !await exists(join(install, 'platform.transaction')) ? new Set([active]) : null;
+        return active === platformBuildId && !(await exists(join(install, 'platform.transaction')))
+          ? new Set([active])
+          : null;
       },
-      platformLock: task => withNativeLock('--platform-lock', {
-        busy: { message: 'A HomeHub installation is in progress.', code: 'EBUSY' },
-        unavailable: { message: 'The installation lock is unavailable.', code: 'UNKNOWN' },
-      }, task).then(() => true, error => {
-        if (error?.code !== 'EBUSY') throw error;
-        return false;
-      }),
+      platformLock: task =>
+        withNativeLock(
+          '--platform-lock',
+          {
+            busy: { message: 'A HomeHub installation is in progress.', code: 'EBUSY' },
+            unavailable: { message: 'The installation lock is unavailable.', code: 'UNKNOWN' },
+          },
+          task,
+        ).then(
+          () => true,
+          error => {
+            if (error?.code !== 'EBUSY') throw error;
+            return false;
+          },
+        ),
       componentSelection: selectedVersions,
       async componentLock(id, task) {
         const deadline = performance.now() + 10000;
@@ -599,14 +818,24 @@ async function scheduleCleanup() {
           if (coordinator.closing || performance.now() >= deadline) return false;
           await delay(50);
         }
-        return coordinator.run([id], 'reconcile', task).then(() => true, error => {
-          if (error?.expose !== true) throw error;
-          return false; // Another operation took the component first.
-        });
+        return coordinator.run([id], 'reconcile', task).then(
+          () => true,
+          error => {
+            if (error?.expose !== true) throw error;
+            return false; // Another operation took the component first.
+          },
+        );
       },
       async engineSelection() {
         const versions = await selectedVersions('camera');
-        return versions && new Set(await Promise.all([...versions].map(build => sha256(join(codeDir('camera', build), registry.go2rtc.entry)))));
+        return (
+          versions &&
+          new Set(
+            await Promise.all(
+              [...versions].map(build => sha256(join(codeDir('camera', build), registry.go2rtc.entry))),
+            ),
+          )
+        );
       },
     });
     pending = kept;
@@ -629,7 +858,8 @@ async function scheduleCleanup() {
 async function clusterComponent(id, capability, version = 1, expectedBuildId) {
   const active = (await state(id))?.active;
   if (!active) throw rejected('The device component is not installed.');
-  if (expectedBuildId && active.buildId !== expectedBuildId) throw rejected('The device component changed during the operation.');
+  if (expectedBuildId && active.buildId !== expectedBuildId)
+    throw rejected('The device component changed during the operation.');
   const folder = codeDir(id, active.buildId);
   const manifest = await verifyRelease(folder, id);
   if (manifest.buildId !== active.buildId || Reflect.get(manifest, capability) !== version) {
@@ -652,11 +882,19 @@ async function lightingPilotRuntime() {
   if (lightingRecoveryHeld()) return null;
   const active = (await state('lighting'))?.active;
   if (!active) return null;
-  return { buildId: active.buildId, executable: () => clusterComponent('lighting', 'clusterPowerWorker', 4, active.buildId) };
+  return {
+    buildId: active.buildId,
+    executable: () => clusterComponent('lighting', 'clusterPowerWorker', 4, active.buildId),
+  };
 }
 
 async function ensureEnrollmentReady() {
-  if (maintenance?.pending() || restoreState.report.status !== 'clear' || lightingPreparation.held || await exists(join(install, 'platform.transaction'))) {
+  if (
+    maintenance?.pending() ||
+    restoreState.report.status !== 'clear' ||
+    lightingPreparation.held ||
+    (await exists(join(install, 'platform.transaction')))
+  ) {
     throw rejected('Finish existing HomeHub maintenance before joining in shadow mode.');
   }
   for (const app of ids.filter(component => component !== 'hub')) {
@@ -665,7 +903,9 @@ async function ensureEnrollmentReady() {
     }
   }
   const rows = await portRows();
-  const hardwarePorts = Object.entries(registry.ports).filter(([component]) => component !== 'hub').map(([, port]) => port);
+  const hardwarePorts = Object.entries(registry.ports)
+    .filter(([component]) => component !== 'hub')
+    .map(([, port]) => port);
   if (!rows || rows.some(row => hardwarePorts.includes(row.port))) {
     throw rejected('Hardware ports are in use or their ownership could not be verified.');
   }
@@ -675,10 +915,15 @@ async function ensureEnrollmentReady() {
 async function lanAccount(args) {
   if (!lanAccess) throw rejected('LAN account storage is unavailable');
   const [action = '', name, role, resources] = args;
-  try { return await lanAccess.update(action, name, role, resources); }
-  catch (error) {
-    throw rejected(error instanceof Error && /^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message) ?
-      error.message : 'LAN account operation failed', error);
+  try {
+    return await lanAccess.update(action, name, role, resources);
+  } catch (error) {
+    throw rejected(
+      error instanceof Error && /^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message)
+        ? error.message
+        : 'LAN account operation failed',
+      error,
+    );
   }
 }
 
@@ -693,7 +938,8 @@ function getOperations([id]) {
 function enqueueOperation(args, keyed) {
   if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
   const request = maintenanceRequest(args, keyed);
-  if (agent.shadow && !['backup','stop'].includes(request.action)) throw rejected('The operation is unavailable in shadow mode.');
+  if (agent.shadow && !['backup', 'stop'].includes(request.action))
+    throw rejected('The operation is unavailable in shadow mode.');
   const target = argument(request.args, 0);
   if (target !== 'all') validate(target);
   if (lightingPreparation.held && ['all', 'lighting'].includes(target)) {
@@ -704,11 +950,12 @@ function enqueueOperation(args, keyed) {
 
 /** @param {'dev-lighting-prepare' | 'dev-lighting-release'} command @param {string[]} args */
 function changeLightingPreparation(command, [id, value]) {
-  if (id !== 'lighting' || value === undefined || !safeId(value)) throw rejected('Use a Lighting component and a valid preparation ID.');
+  if (id !== 'lighting' || value === undefined || !safeId(value))
+    throw rejected('Use a Lighting component and a valid preparation ID.');
   validate(id);
   return runMaintenance([id], command, async () => {
     if (command === 'dev-lighting-prepare') {
-      if (maintenance?.pending() || restoreState.active || await exists(join(install, 'platform.transaction'))) {
+      if (maintenance?.pending() || restoreState.active || (await exists(join(install, 'platform.transaction')))) {
         throw rejected('Platform or component maintenance is in progress.');
       }
       const result = await lightingPreparation.prepare(value);
@@ -729,8 +976,10 @@ async function shutdown() {
   try {
     await lightingPilot.close();
     await coordinator.waitForIdle();
+  } catch (error) {
+    coordinator.cancelShutdown();
+    throw error;
   }
-  catch (error) { coordinator.cancelShutdown(); throw error; }
   lan.shutdown();
   await webUi.close();
   await dreameHistory.close();
@@ -746,43 +995,73 @@ async function shutdown() {
   return { supervisor: false, ...(eventsPending && { eventsPending }) };
 }
 
-const dispatch = createSupervisorDispatcher({
-  ping: () => ({ supervisor: true }),
-  status,
-  support,
-  events: () => events(),
-  ...clusterCommands({ agent, dreame: dreameReplica, dreamePilot, dreameHistory, historyContext, pilot: lightingPilot, pilotStatus: lightingPilotStatus, ids, runMaintenance,
-    ensureEnrollmentReady, shutdownGateway: () => lan.shutdown(), executable: clusterComponent }),
-  'lan-status': () => lan.status(),
-  'open-target': openTarget,
-  'open-target-pin': async args => { await saveOpenPin(openPinFile, argument(args, 0)); return openTarget(); },
-  'lan-account': lanAccount,
-  'web-ui': args => webUi.command(args).catch(error => {
-    if (error?.expose) throw error;
-    throw rejected('Web UI operation failed. Check the configured feed or local release and cache.', error);
-  }),
-  operations: getOperations,
-  'queue-operation': args => enqueueOperation(args, false),
-  'queue-operation-keyed': args => enqueueOperation(args, true),
-  'queue-operation-clock': args => enqueueOperation(args, true),
-  'dreame-shortcuts': ([id]) => dreameShortcuts(id, runMaintenance, lifecycle.transition),
-  'dev-lighting-status': () => lightingPreparation.report,
-  'dev-lighting-prepare': args => changeLightingPreparation('dev-lighting-prepare', args),
-  'dev-lighting-release': args => changeLightingPreparation('dev-lighting-release', args),
-  ...backupCommands({ registry, runMaintenance, lifecycle, recovery: restoreState }),
-  ...lifecycleCommands(registry, lifecycle, shutdown),
-}, async () => ({ trial: await platformIsTrial(), shadow: agent.shadow }));
+const dispatch = createSupervisorDispatcher(
+  {
+    ping: () => ({ supervisor: true }),
+    status,
+    support,
+    events: () => events(),
+    ...clusterCommands({
+      agent,
+      dreame: dreameReplica,
+      dreamePilot,
+      dreameHistory,
+      historyContext,
+      pilot: lightingPilot,
+      pilotStatus: lightingPilotStatus,
+      ids,
+      runMaintenance,
+      ensureEnrollmentReady,
+      shutdownGateway: () => lan.shutdown(),
+      executable: clusterComponent,
+    }),
+    'lan-status': () => lan.status(),
+    'open-target': openTarget,
+    'open-target-pin': async args => {
+      await saveOpenPin(openPinFile, argument(args, 0));
+      return openTarget();
+    },
+    'lan-account': lanAccount,
+    'web-ui': args =>
+      webUi.command(args).catch(error => {
+        if (error?.expose) throw error;
+        throw rejected('Web UI operation failed. Check the configured feed or local release and cache.', error);
+      }),
+    operations: getOperations,
+    'queue-operation': args => enqueueOperation(args, false),
+    'queue-operation-keyed': args => enqueueOperation(args, true),
+    'queue-operation-clock': args => enqueueOperation(args, true),
+    'dreame-shortcuts': ([id]) => dreameShortcuts(id, runMaintenance, lifecycle.transition),
+    'dev-lighting-status': () => lightingPreparation.report,
+    'dev-lighting-prepare': args => changeLightingPreparation('dev-lighting-prepare', args),
+    'dev-lighting-release': args => changeLightingPreparation('dev-lighting-release', args),
+    ...backupCommands({ registry, runMaintenance, lifecycle, recovery: restoreState }),
+    ...lifecycleCommands(registry, lifecycle, shutdown),
+  },
+  async () => ({ trial: await platformIsTrial(), shadow: agent.shadow }),
+);
 
 async function checkMaintenanceJournal() {
   if (maintenance) return maintenance.flush();
   if (Date.now() < nextJournalRead) return;
   nextJournalRead = Date.now() + 5000;
   try {
-    maintenance = await operations(stateDir, (action, args) => dispatch(action, args, 'web'), reportFailure,
-      ({ id, action, args: [target = ''] }, code) => activityLog.record(source(target),
-        { level: ['started', 'completed'].includes(code) ? 'info' : 'error', action, code, run: id }));
+    maintenance = await operations(
+      stateDir,
+      (action, args) => dispatch(action, args, 'web'),
+      reportFailure,
+      ({ id, action, args: [target = ''] }, code) =>
+        activityLog.record(source(target), {
+          level: ['started', 'completed'].includes(code) ? 'info' : 'error',
+          action,
+          code,
+          run: id,
+        }),
+    );
     incidents.succeeded('system', 'operations-journal', 0);
-  } catch (error) { incidents.failed('system', 'operations-journal', error); }
+  } catch (error) {
+    incidents.failed('system', 'operations-journal', error);
+  }
 }
 
 await init();
@@ -810,33 +1089,56 @@ async function initializeRecovery() {
  * missing approval as its own state, so what still rejects here is a fault.
  * @param {string} action @param {Promise<unknown> | null | undefined | void} pass
  */
-function worker(action, pass) { if (pass) void incidents.watch('system', action, () => pass); }
-const turn = new SupervisorTurn({
-  closing: () => coordinator.closing,
-  always: [
-    { name: 'gateway', detached: true, run: () => lan.tick() },
-    { name: 'event-journal', detached: true, run: () => eventJournal.flush() },
-  ],
-  trial: platformIsTrial,
-  duringTrial: [{ name: 'trial-verification', run: verifyPlatformTrial }],
-  recovery: { name: 'recovery', run: initializeRecovery },
-  ordinary: [
-    { name: 'cloud-agent', run: () => worker('cloud-agent', agent.tick()) },
-    { name: 'dreame-pilot', run: () => worker('dreame-pilot', dreamePilot.tick(() => agent.dreameCloudPilotContext())) },
-    { name: 'dreame-history', run: () => worker('dreame-history', dreameHistory.tick(historyContext())) },
-    { name: 'dreame-replica', run: () => reconcileDreame() },
-    { name: 'climate-schedules', run: () => reconcileHouseholdSchedules('climate') },
-    { name: 'lighting-schedules', run: () => reconcileHouseholdSchedules('lighting') },
-    { name: 'aircare-schedules', run: () => reconcileAircareSchedules() },
-    { name: 'camera-presentation', run: () => reconcileCameraPresentation() },
-    { name: 'web-ui', run: () => { if (!agent.shadow && lan.status().listening) webUi.tick(); } },
-    { name: 'automatic-backup', detached: true, run: () => { if (restoreState.report.status === 'clear') return scheduleBackup(); } },
-    { name: 'install-cleanup', detached: true, run: scheduleCleanup },
-    { name: 'restore-recovery', detached: true, run: () => restoreState.tick() },
-    { name: 'operations-journal', run: checkMaintenanceJournal },
-    { name: 'components', run: supervisorTick },
-  ],
-}, incidents);
+function worker(action, pass) {
+  if (pass) void incidents.watch('system', action, () => pass);
+}
+const turn = new SupervisorTurn(
+  {
+    closing: () => coordinator.closing,
+    always: [
+      { name: 'gateway', detached: true, run: () => lan.tick() },
+      { name: 'event-journal', detached: true, run: () => eventJournal.flush() },
+    ],
+    trial: platformIsTrial,
+    duringTrial: [{ name: 'trial-verification', run: verifyPlatformTrial }],
+    recovery: { name: 'recovery', run: initializeRecovery },
+    ordinary: [
+      { name: 'cloud-agent', run: () => worker('cloud-agent', agent.tick()) },
+      {
+        name: 'dreame-pilot',
+        run: () =>
+          worker(
+            'dreame-pilot',
+            dreamePilot.tick(() => agent.dreameCloudPilotContext()),
+          ),
+      },
+      { name: 'dreame-history', run: () => worker('dreame-history', dreameHistory.tick(historyContext())) },
+      { name: 'dreame-replica', run: () => reconcileDreame() },
+      { name: 'climate-schedules', run: () => reconcileHouseholdSchedules('climate') },
+      { name: 'lighting-schedules', run: () => reconcileHouseholdSchedules('lighting') },
+      { name: 'aircare-schedules', run: () => reconcileAircareSchedules() },
+      { name: 'camera-presentation', run: () => reconcileCameraPresentation() },
+      {
+        name: 'web-ui',
+        run: () => {
+          if (!agent.shadow && lan.status().listening) webUi.tick();
+        },
+      },
+      {
+        name: 'automatic-backup',
+        detached: true,
+        run: () => {
+          if (restoreState.report.status === 'clear') return scheduleBackup();
+        },
+      },
+      { name: 'install-cleanup', detached: true, run: scheduleCleanup },
+      { name: 'restore-recovery', detached: true, run: () => restoreState.tick() },
+      { name: 'operations-journal', run: checkMaintenanceJournal },
+      { name: 'components', run: supervisorTick },
+    ],
+  },
+  incidents,
+);
 if (!trial) await turn.recover();
 const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
@@ -860,14 +1162,19 @@ const confirmedAt = new Map();
 // faster than four turns a second.
 let wakeLoop = () => {};
 let turnStarted = 0;
-const sleepUntilWoken = (/** @type {number} */ milliseconds) => new Promise(resolve => {
-  let timer = setTimeout(done, milliseconds);
-  function done() { clearTimeout(timer); wakeLoop = () => {}; resolve(undefined); }
-  wakeLoop = () => {
-    clearTimeout(timer);
-    timer = setTimeout(done, Math.max(0, 250 - (performance.now() - turnStarted)));
-  };
-});
+const sleepUntilWoken = (/** @type {number} */ milliseconds) =>
+  new Promise(resolve => {
+    let timer = setTimeout(done, milliseconds);
+    function done() {
+      clearTimeout(timer);
+      wakeLoop = () => {};
+      resolve(undefined);
+    }
+    wakeLoop = () => {
+      clearTimeout(timer);
+      timer = setTimeout(done, Math.max(0, 250 - (performance.now() - turnStarted)));
+    };
+  });
 agent.onWake(() => wakeLoop());
 const gate = agent.gate;
 gate.onOutcome((scope, error) => {
@@ -884,10 +1191,16 @@ const reportedByGate = () => {};
 /** @param {ComponentId} id @param {'climate' | 'lighting' | 'aircare'} scope @param {string} file @param {{ origin: string, home: string }} api */
 function confirmSchedules(id, scope, file, api) {
   if (!gate.current(scope) || performance.now() - (confirmedAt.get(scope) ?? -Infinity) < confirmEvery) return;
-  void background(id, 'confirm:' + scope, async () => {
-    // Asked again under the component's lock: a change may have been announced meanwhile.
-    if (gate.current(scope) && await confirmProjection(file, JSON.stringify([api.origin, api.home]))) confirmedAt.set(scope, performance.now());
-  }, syncPatience);
+  void background(
+    id,
+    'confirm:' + scope,
+    async () => {
+      // Asked again under the component's lock: a change may have been announced meanwhile.
+      if (gate.current(scope) && (await confirmProjection(file, JSON.stringify([api.origin, api.home]))))
+        confirmedAt.set(scope, performance.now());
+    },
+    syncPatience,
+  );
 }
 async function reconcileDreame() {
   if (!coordinator.canReconcile('dreame')) return;
@@ -905,51 +1218,93 @@ async function reconcileDreame() {
   };
   // One reconcile owns the Dreame data folder at a time, so the home's
   // default robot is projected in the same turn as the shortcut replica.
-  void coordinator.run(['dreame'], 'reconcile', () => Promise.allSettled([
-    incidents.watch('dreame', 'replica', () => dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
-      const group = groups.get('dreame');
-      return alive(group?.app) && group.dreameReplicaToken && group.active
-        ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
-        : null;
-    }, gate)),
-    settings('dreame-default', syncDreameDefaultDevice),
-    settings('dreame-alias', syncDreameAliases),
-    settings('dreame-cleaning', syncDreameCleaningDefaults),
-  ])).catch(reportedByGate);
+  void coordinator
+    .run(['dreame'], 'reconcile', () =>
+      Promise.allSettled([
+        incidents.watch('dreame', 'replica', () =>
+          dreameReplica.tick(
+            scope => agent.replicaApi(scope),
+            (device, floor, collection) => {
+              const group = groups.get('dreame');
+              return alive(group?.app) && group.dreameReplicaToken && group.active
+                ? dreameReplicaEndpoint(
+                    componentPort(registry, 'dreame'),
+                    group.dreameReplicaToken,
+                    group.active.generation,
+                    device,
+                    floor,
+                    collection,
+                  )
+                : null;
+            },
+            gate,
+          ),
+        ),
+        settings('dreame-default', syncDreameDefaultDevice),
+        settings('dreame-alias', syncDreameAliases),
+        settings('dreame-cleaning', syncDreameCleaningDefaults),
+      ]),
+    )
+    .catch(reportedByGate);
 }
 /** @param {'climate' | 'lighting'} adapter */
 async function reconcileHouseholdSchedules(adapter) {
   const group = groups.get(adapter);
   if (!group || !alive(group.app)) return;
   // The app asks for a claim through request files; those, and local edits, make the scope due.
-  gate.local(adapter, await localFingerprint(group.dataDir, ['household-schedules-edits.json', 'household-schedule-requests']));
+  gate.local(
+    adapter,
+    await localFingerprint(group.dataDir, ['household-schedules-edits.json', 'household-schedule-requests']),
+  );
   if (coordinator.closing || agent.shadow || !alive(group.app) || !coordinator.canReconcile(adapter)) return;
   const api = agent.replicaApi();
   if (api && gate.due(adapter)) {
-    void coordinator.run([adapter], 'reconcile', () => gate.read(adapter, async () => {
-      await householdScheduleRequests(group.dataDir, adapter, api);
-      const complete = await syncHouseholdSchedules(group.dataDir, adapter, api);
-      await householdScheduleRequests(group.dataDir, adapter, api);
-      confirmedAt.set(adapter, performance.now());
-      return complete;
-    })).catch(reportedByGate);
+    void coordinator
+      .run([adapter], 'reconcile', () =>
+        gate.read(adapter, async () => {
+          await householdScheduleRequests(group.dataDir, adapter, api);
+          const complete = await syncHouseholdSchedules(group.dataDir, adapter, api);
+          await householdScheduleRequests(group.dataDir, adapter, api);
+          confirmedAt.set(adapter, performance.now());
+          return complete;
+        }),
+      )
+      .catch(reportedByGate);
   } else if (api) confirmSchedules(adapter, adapter, join(group.dataDir, 'household-schedules-cloud.json'), api);
 }
 async function reconcileAircareSchedules() {
   const aircare = groups.get('aircare');
   if (!aircare || !alive(aircare.app)) return;
   gate.local('aircare', await localFingerprint(aircare.dataDir, ['aircare-schedule-edits.json']));
-  if (coordinator.closing || agent.shadow || performance.now() < aircareSchedulesAfter || !alive(aircare.app) ||
-      !coordinator.canReconcile('aircare')) return;
+  if (
+    coordinator.closing ||
+    agent.shadow ||
+    performance.now() < aircareSchedulesAfter ||
+    !alive(aircare.app) ||
+    !coordinator.canReconcile('aircare')
+  )
+    return;
   const api = agent.replicaApi();
   // A schedule fires in the first seconds of its minute, so that minute always reads the cloud.
-  if (api && (gate.due('aircare') || await aircareScheduleMinute(aircare.dataDir)) && coordinator.canReconcile('aircare')) {
+  if (
+    api &&
+    (gate.due('aircare') || (await aircareScheduleMinute(aircare.dataDir))) &&
+    coordinator.canReconcile('aircare')
+  ) {
     aircareSchedulesAfter = performance.now() + 2500;
-    void coordinator.run(['aircare'], 'reconcile', () => gate.read('aircare', async () => {
-      const complete = await syncAircareSchedules(aircare.dataDir, api, aircareScheduleEndpoint(componentPort(registry, 'aircare')));
-      confirmedAt.set('aircare', performance.now());
-      return complete;
-    })).catch(reportedByGate);
+    void coordinator
+      .run(['aircare'], 'reconcile', () =>
+        gate.read('aircare', async () => {
+          const complete = await syncAircareSchedules(
+            aircare.dataDir,
+            api,
+            aircareScheduleEndpoint(componentPort(registry, 'aircare')),
+          );
+          confirmedAt.set('aircare', performance.now());
+          return complete;
+        }),
+      )
+      .catch(reportedByGate);
   } else if (api) confirmSchedules('aircare', 'aircare', join(aircare.dataDir, 'aircare-schedule-cloud.json'), api);
 }
 async function reconcileCameraPresentation() {
@@ -958,7 +1313,10 @@ async function reconcileCameraPresentation() {
   gate.local('camera', await localFingerprint(camera.dataDir, ['camera-presentation.json']));
   if (coordinator.closing || !alive(camera.app) || !gate.due('camera') || !coordinator.canReconcile('camera')) return;
   const api = agent.replicaApi();
-  if (api) void coordinator.run(['camera'], 'reconcile', () => gate.read('camera', () => syncCameraPresentation(camera.dataDir, api))).catch(reportedByGate);
+  if (api)
+    void coordinator
+      .run(['camera'], 'reconcile', () => gate.read('camera', () => syncCameraPresentation(camera.dataDir, api)))
+      .catch(reportedByGate);
 }
 while (true) {
   turnStarted = performance.now();

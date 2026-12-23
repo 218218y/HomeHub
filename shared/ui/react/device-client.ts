@@ -15,13 +15,19 @@ export function decode<T>(input: unknown, valid: boolean): T {
 }
 export const jsonObject: Decoder<Record<string, unknown>> = value => decode(value, object(value));
 const commandStates = ['accepted', 'sent', 'acknowledged', 'verified', 'partial', 'uncertain', 'rejected'] as const;
-export type CommandOutcome = { state: typeof commandStates[number]; code: string; retryable: boolean };
+export type CommandOutcome = { state: (typeof commandStates)[number]; code: string; retryable: boolean };
 export function optionalOutcome(value: unknown): value is CommandOutcome | undefined {
-  return value === undefined || (object(value) && commandStates.some(state => state === value.state) &&
-    str(value.code) && bool(value.retryable) && (!value.retryable || value.state === 'rejected'));
+  return (
+    value === undefined ||
+    (object(value) &&
+      commandStates.some(state => state === value.state) &&
+      str(value.code) &&
+      bool(value.retryable) &&
+      (!value.retryable || value.state === 'rejected'))
+  );
 }
 
-export const appMount = (name: string) => location.pathname.startsWith('/apps/' + name + '/') ? '/apps/' + name : '';
+export const appMount = (name: string) => (location.pathname.startsWith('/apps/' + name + '/') ? '/apps/' + name : '');
 
 export function applicationSocket(path: string) {
   const url = new URL(path, location.origin);
@@ -50,7 +56,9 @@ function withdrawControl(role: 'view' | 'unknown') {
 
 export function subscribePageRole(listener: () => void) {
   roleListeners.add(listener);
-  return () => { roleListeners.delete(listener); };
+  return () => {
+    roleListeners.delete(listener);
+  };
 }
 
 // Asks the gateway whether a page that shows controls may keep showing them. A
@@ -63,7 +71,9 @@ export async function recheckPageRole() {
     const value = await boundedJson(response, 64 * 1024, signal);
     const lost = lostRole(response.status, value);
     if (lost) withdrawControl(lost);
-  } catch { /* The next check, or the gateway's refusal of a write, decides. */ }
+  } catch {
+    /* The next check, or the gateway's refusal of a write, decides. */
+  }
 }
 
 export function pageRole(): PageRole {
@@ -83,19 +93,25 @@ export async function establishPageRole() {
     const response = await fetch('/api/v1/status', { cache: 'no-store', signal });
     const value = await boundedJson(response, 64 * 1024, signal);
     if (response.ok && object(value) && accountRole(value.role)) reportedRole = value.role;
-  } catch { /* The role stays unknown and the page stays read-only. */ }
+  } catch {
+    /* The role stays unknown and the page stays read-only. */
+  }
 }
 
 export const viewOnlyPage = () => pageRole() !== 'control';
-export const viewOnlyNotice = () => pageRole() === 'unknown'
-  ? 'לא ניתן לברר כרגע את הרשאות החשבון, ולכן השליטה במכשירים מושבתת. רעננו את הדף.'
-  : 'החשבון מוגדר לצפייה בלבד. השליטה במכשירים אינה זמינה.';
+export const viewOnlyNotice = () =>
+  pageRole() === 'unknown'
+    ? 'לא ניתן לברר כרגע את הרשאות החשבון, ולכן השליטה במכשירים מושבתת. רעננו את הדף.'
+    : 'החשבון מוגדר לצפייה בלבד. השליטה במכשירים אינה זמינה.';
 
 // The HomeHub gateway names why it refused a request made through the site.
 export function gatewayRefusal(status: number, value: unknown) {
   if (status !== 403 || !object(value)) return undefined;
-  return value.reason === 'viewOnly' ? 'החשבון מוגדר לצפייה בלבד.' :
-    value.reason === 'homeOnly' ? 'הפעולה זמינה רק במחשב שבבית.' : undefined;
+  return value.reason === 'viewOnly'
+    ? 'החשבון מוגדר לצפייה בלבד.'
+    : value.reason === 'homeOnly'
+      ? 'הפעולה זמינה רק במחשב שבבית.'
+      : undefined;
 }
 
 // An error answer to a request. A request that ended without any answer (timeout,
@@ -126,7 +142,11 @@ export function provesRefusal(response: Response, value: unknown) {
 const replyLimit = 16 * 1024 * 1024;
 
 // `null` for a body that is absent, not UTF-8 or not JSON; a body over the limit is abandoned.
-export function boundedJson(response: Response, limit = replyLimit, signal = AbortSignal.timeout(22000)): Promise<unknown> {
+export function boundedJson(
+  response: Response,
+  limit = replyLimit,
+  signal = AbortSignal.timeout(22000),
+): Promise<unknown> {
   return readJson(response, signal, limit, true);
 }
 
@@ -138,18 +158,33 @@ export function policyError(response: Response, value: unknown) {
   if (refusal) return new RequestError(refusal, response.status, true);
 }
 
-export function deviceClient(base: string, headers: Record<string, string>, options: {
-  error?: (code: string) => string;
-  fallback?: (status: number) => string | undefined;
-  renew?: () => Promise<void>;
-  timeout?: number;
-} = {}) {
-  return async function request<T>(path: string, parse: Decoder<T>, method = 'GET', data?: unknown, signal?: AbortSignal) {
+export function deviceClient(
+  base: string,
+  headers: Record<string, string>,
+  options: {
+    error?: (code: string) => string;
+    fallback?: (status: number) => string | undefined;
+    renew?: () => Promise<void>;
+    timeout?: number;
+  } = {},
+) {
+  return async function request<T>(
+    path: string,
+    parse: Decoder<T>,
+    method = 'GET',
+    data?: unknown,
+    signal?: AbortSignal,
+  ) {
     const limit = AbortSignal.timeout(options.timeout ?? 22000);
     const deadline = signal ? AbortSignal.any([signal, limit]) : limit;
-    const send = () => fetch(base + path, { method, headers: { ...headers, ...(data !== undefined && { 'Content-Type': 'application/json' }) },
-      body: data === undefined ? undefined : JSON.stringify(data), cache: 'no-store',
-      signal: deadline });
+    const send = () =>
+      fetch(base + path, {
+        method,
+        headers: { ...headers, ...(data !== undefined && { 'Content-Type': 'application/json' }) },
+        body: data === undefined ? undefined : JSON.stringify(data),
+        cache: 'no-store',
+        signal: deadline,
+      });
     let response = await send();
     if (response.status === 401 && options.renew && (method === 'GET' || method === 'HEAD')) {
       await response.body?.cancel().catch(() => {});
@@ -165,8 +200,13 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
       if (refusal) throw refusal;
       const detail = object(value) ? value.detail : null;
       const issue = Array.isArray(detail) && object(detail[0]) ? detail[0].msg : detail;
-      throw new RequestError(str(issue) ? options.error?.(issue) ?? issue.replace(/^Value error, /, '')
-        : options.fallback?.(response.status) ?? 'לא ניתן להשלים את הפעולה.', response.status, notSent);
+      throw new RequestError(
+        str(issue)
+          ? (options.error?.(issue) ?? issue.replace(/^Value error, /, ''))
+          : (options.fallback?.(response.status) ?? 'לא ניתן להשלים את הפעולה.'),
+        response.status,
+        notSent,
+      );
     }
     return parse(value);
   };

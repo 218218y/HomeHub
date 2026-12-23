@@ -29,12 +29,21 @@ const configuredBroker = process.env.CAMERA_ARCHIVE_BROKER_PORT;
 if (configuredBroker !== undefined && !/^[1-9]\d{3,4}$/.test(configuredBroker)) {
   throw new Error('Invalid Camera archive broker port');
 }
-const archiveBrokerPort = configuredBroker === undefined
-  ? (port === defaultCameraPort ? defaultArchiveBrokerPort : null)
-  : Number(configuredBroker);
-if (archiveBrokerPort !== null && (archiveBrokerPort > 65535 || archiveBrokerPort < 1024 || archiveBrokerPort === port ||
-    archiveBrokerPort === defaultCameraPort || port === defaultArchiveBrokerPort ||
-    (port === defaultCameraPort) !== (archiveBrokerPort === defaultArchiveBrokerPort))) {
+const archiveBrokerPort =
+  configuredBroker === undefined
+    ? port === defaultCameraPort
+      ? defaultArchiveBrokerPort
+      : null
+    : Number(configuredBroker);
+if (
+  archiveBrokerPort !== null &&
+  (archiveBrokerPort > 65535 ||
+    archiveBrokerPort < 1024 ||
+    archiveBrokerPort === port ||
+    archiveBrokerPort === defaultCameraPort ||
+    port === defaultArchiveBrokerPort ||
+    (port === defaultCameraPort) !== (archiveBrokerPort === defaultArchiveBrokerPort))
+) {
   throw new Error('Camera and archive broker ports must belong to the same local profile');
 }
 const nativeArchive = archiveBrokerPort === null ? null : { origin, broker: 'http://127.0.0.1:' + archiveBrokerPort };
@@ -42,17 +51,24 @@ const engine = 'http://127.0.0.1:' + Number(process.env.CAMERA_GO2RTC_PORT || 38
 const home = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_PORT || 38732);
 const version = process.env.HOMEHUB_RELEASE_VERSION || '1.0.0';
 const recordingEngineVersions = new Set(['1.10.0', '1.11.0']);
-const engineVersion = await readFile(new URL('./release.json', import.meta.url), 'utf8').then(text => {
-  const expected = JSON.parse(text).go2rtcVersion;
-  if (expected === undefined) return null;
-  if (typeof expected !== 'string' || !/^\d+\.\d+\.\d+$/.test(expected)) throw new Error('Invalid Camera engine version in release manifest');
-  return expected;
-}, error => {
-  if (error.code !== 'ENOENT') throw error;
-  return null;
-});
+const engineVersion = await readFile(new URL('./release.json', import.meta.url), 'utf8').then(
+  text => {
+    const expected = JSON.parse(text).go2rtcVersion;
+    if (expected === undefined) return null;
+    if (typeof expected !== 'string' || !/^\d+\.\d+\.\d+$/.test(expected))
+      throw new Error('Invalid Camera engine version in release manifest');
+    return expected;
+  },
+  error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  },
+);
 const assets = new Map([
-  ...cameraPublicAssets.map(file => ['/assets/' + file, [file, file.endsWith('.css') ? 'text/css' : 'text/javascript']]),
+  ...cameraPublicAssets.map(file => [
+    '/assets/' + file,
+    [file, file.endsWith('.css') ? 'text/css' : 'text/javascript'],
+  ]),
   ['/cameras/', ['cameras.html', 'text/html']],
   ['/cameras/recordings/', ['recordings.html', 'text/html']],
   ['/assets/floating-notice.css', ['floating-notice.css', 'text/css']],
@@ -69,11 +85,17 @@ const assets = new Map([
 const securityHeaders = {
   'Cache-Control': 'no-store',
   'Content-Security-Policy': [
-    "default-src 'none'", "script-src 'self'", "style-src 'self'",
-    "img-src 'self' data:", "font-src 'self'", "media-src 'self' blob:",
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "media-src 'self' blob:",
     ["connect-src 'self'", 'ws://' + host + ':' + port, nativeArchive?.broker].filter(Boolean).join(' '),
-    'frame-src ' + home, "frame-ancestors 'none'",
-    "base-uri 'none'", "form-action 'none'",
+    'frame-src ' + home,
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
   ].join('; '),
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Referrer-Policy': 'no-referrer',
@@ -87,16 +109,32 @@ let accountTask;
 const accountRefreshPoll = 40 * 1000;
 const savedAccountFile = new URL('camera-xiaomi.dpapi', dataDirectory);
 const nextAccountRequest = new Map();
-const accountOperations = new Map([['preview', 'xiaomiDiscovery'], ['import', 'xiaomiImport'], ['refresh', 'xiaomiRefresh']]);
-const enrollment = cameraEnrollment({ origin, send, start: startTool, busy: () => Boolean(accountTask), async changed() {
-  await catalogRequest?.catch(() => {});
-  catalogTime = 0;
-} });
+const accountOperations = new Map([
+  ['preview', 'xiaomiDiscovery'],
+  ['import', 'xiaomiImport'],
+  ['refresh', 'xiaomiRefresh'],
+]);
+const enrollment = cameraEnrollment({
+  origin,
+  send,
+  start: startTool,
+  busy: () => Boolean(accountTask),
+  async changed() {
+    await catalogRequest?.catch(() => {});
+    catalogTime = 0;
+  },
+});
 
 async function refreshImportedAccounts() {
   if (accountTask || enrollment.active()) return;
   accountTask = (async () => {
-    if (!await stat(savedAccountFile).then(file => file.isFile(), () => false)) return;
+    if (
+      !(await stat(savedAccountFile).then(
+        file => file.isFile(),
+        () => false,
+      ))
+    )
+      return;
     const status = JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000)));
     const xiaomiAccount = nextXiaomiAccount(status.saved);
     if (xiaomiAccount) {
@@ -105,9 +143,13 @@ async function refreshImportedAccounts() {
       catalogTime = 0;
     }
   })();
-  try { await accountTask; }
-  catch { /* Keep the last account inventory after an unsuccessful background refresh. */ }
-  finally { accountTask = undefined; }
+  try {
+    await accountTask;
+  } catch {
+    /* Keep the last account inventory after an unsuccessful background refresh. */
+  } finally {
+    accountTask = undefined;
+  }
 }
 
 async function accountRequest(req, res, url) {
@@ -115,15 +157,19 @@ async function accountRequest(req, res, url) {
   const [, , , action, account, savedAction] = url.pathname.split('/');
   const json = (value, status = 200) => send(res, status, 'application/json', JSON.stringify(value));
   if (req.method === 'GET' && !action) {
-    try { return json(JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000)))); }
-    catch { return json({ error: 'profileUnavailable' }, 503); }
+    try {
+      return json(JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000))));
+    } catch {
+      return json({ error: 'profileUnavailable' }, 503);
+    }
   }
   const logout = account && !savedAction;
   const operation = logout ? 'xiaomiLogout' : accountOperations.get(savedAction ?? action);
   if (req.method !== (logout ? 'DELETE' : 'POST') || !operation) return send(res, 405);
   if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'xiaomi-account') return send(res, 403);
   if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) return send(res, 400);
-  if (accountTask || enrollment.active() || Date.now() < (nextAccountRequest.get(operation) ?? 0)) return json({ error: 'cameraBusy' }, 429);
+  if (accountTask || enrollment.active() || Date.now() < (nextAccountRequest.get(operation) ?? 0))
+    return json({ error: 'cameraBusy' }, 429);
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   res.once('close', disconnect);
@@ -132,14 +178,16 @@ async function accountRequest(req, res, url) {
   const signal = logout ? AbortSignal.timeout(8000) : AbortSignal.any([controller.signal, AbortSignal.timeout(32000)]);
   accountTask = runTool({}, operation, account ? { xiaomiAccount: account } : {}, signal);
   try {
-    const result = JSON.parse(await accountTask.finally(() => logout ? stopWorkers(account) : undefined));
+    const result = JSON.parse(await accountTask.finally(() => (logout ? stopWorkers(account) : undefined)));
     if (operation !== 'xiaomiDiscovery') {
       await catalogRequest?.catch(() => {});
       catalogTime = 0;
     }
     if (!res.destroyed) return json(result);
   } catch (error) {
-    const code = ['profileSignIn', 'invalidRequest', 'timedOut'].includes(error.message) ? error.message : 'profileUnavailable';
+    const code = ['profileSignIn', 'invalidRequest', 'timedOut'].includes(error.message)
+      ? error.message
+      : 'profileUnavailable';
     if (!res.destroyed) return json({ error: code }, code === 'invalidRequest' ? 409 : 503);
   } finally {
     nextAccountRequest.set(operation, Date.now() + 15000);
@@ -164,11 +212,22 @@ async function readEngineStreams({ signal } = {}) {
   try {
     const response = await fetchEngine('/api/streams', signal ? AbortSignal.any([deadline, signal]) : deadline);
     const list = await response.json();
-    if (!list || typeof list !== 'object' || Array.isArray(list) || Object.values(list).some(stream =>
-      !stream || typeof stream !== 'object' || Array.isArray(stream) ||
-      (stream.consumers != null && !Array.isArray(stream.consumers)) ||
-      (stream.producers != null && (!Array.isArray(stream.producers) || stream.producers.some(producer =>
-        !producer || typeof producer !== 'object' || Array.isArray(producer)))))) throw new Error('Unexpected go2rtc catalog');
+    if (
+      !list ||
+      typeof list !== 'object' ||
+      Array.isArray(list) ||
+      Object.values(list).some(
+        stream =>
+          !stream ||
+          typeof stream !== 'object' ||
+          Array.isArray(stream) ||
+          (stream.consumers != null && !Array.isArray(stream.consumers)) ||
+          (stream.producers != null &&
+            (!Array.isArray(stream.producers) ||
+              stream.producers.some(producer => !producer || typeof producer !== 'object' || Array.isArray(producer)))),
+      )
+    )
+      throw new Error('Unexpected go2rtc catalog');
     return list;
   } catch (error) {
     signal?.throwIfAborted();
@@ -187,20 +246,28 @@ const deviceService = createDeviceService({
   async updateSource(name, source) {
     const query = new URLSearchParams({ name, src: source });
     const response = await fetch(engine + '/api/streams?' + query, {
-      method: 'PATCH', signal: AbortSignal.timeout(3000), redirect: 'error',
+      method: 'PATCH',
+      signal: AbortSignal.timeout(3000),
+      redirect: 'error',
     });
     if (!response.ok) throw new Error('go2rtc rejected a camera address update');
     await response.body?.cancel();
   },
-  cameraId, send, headers: securityHeaders, origin,
+  cameraId,
+  send,
+  headers: securityHeaders,
+  origin,
 });
 
 async function serviceHealth() {
   const [go2rtc, streamState, { build, ...device }] = await Promise.all([
-    fetchEngine('/api').then(response => response.json()).then(info => {
-      const version = /^v?\d+(?:\.\d+){1,3}(?:[-+][\w.]+)?$/.test(info.version) ? info.version : null;
-      return { available: Boolean(version), version };
-    }).catch(() => ({ available: false, version: null })),
+    fetchEngine('/api')
+      .then(response => response.json())
+      .then(info => {
+        const version = /^v?\d+(?:\.\d+){1,3}(?:[-+][\w.]+)?$/.test(info.version) ? info.version : null;
+        return { available: Boolean(version), version };
+      })
+      .catch(() => ({ available: false, version: null })),
     readEngineStreams().catch(() => undefined),
     deviceService.health(),
   ]);
@@ -210,12 +277,36 @@ async function serviceHealth() {
   const nativeReady = device.available && device.manifestVerified;
   const independentNative = nativeReady && device.directChannels > 0;
   const ready = preflight ? engineReady && nativeReady : engineReady || independentNative;
-  const degradation = go2rtc.available && !versionMatches ? 'engineVersionMismatch' : device.addressRecoveryIssue ?? device.addressSettingsIssue ??
-    (device.addressRecoveryOrphans ? 'addressRecoveryOrphaned' : device.addressRecoveryPending ? 'addressRecoveryPending' :
-      !device.manifestVerified ? 'unverifiedBuild' : !device.available ? 'nativeDeviceUnavailable' :
-        device.archiveCache.failedDeletions ? 'archiveCacheCleanupPending' : !engineReady ? 'engineUnavailable' : null);
-  return { service: 'camera-hub', version, processId: process.pid, ready, status: ready && !degradation ? 'ready' : 'degraded', degradation,
-    go2rtc: { ...go2rtc, streamsReadable }, independentNative, device, build };
+  const degradation =
+    go2rtc.available && !versionMatches
+      ? 'engineVersionMismatch'
+      : (device.addressRecoveryIssue ??
+        device.addressSettingsIssue ??
+        (device.addressRecoveryOrphans
+          ? 'addressRecoveryOrphaned'
+          : device.addressRecoveryPending
+            ? 'addressRecoveryPending'
+            : !device.manifestVerified
+              ? 'unverifiedBuild'
+              : !device.available
+                ? 'nativeDeviceUnavailable'
+                : device.archiveCache.failedDeletions
+                  ? 'archiveCacheCleanupPending'
+                  : !engineReady
+                    ? 'engineUnavailable'
+                    : null));
+  return {
+    service: 'camera-hub',
+    version,
+    processId: process.pid,
+    ready,
+    status: ready && !degradation ? 'ready' : 'degraded',
+    degradation,
+    go2rtc: { ...go2rtc, streamsReadable },
+    independentNative,
+    device,
+    build,
+  };
 }
 
 function getCatalog(force = false) {
@@ -230,127 +321,194 @@ function getCatalog(force = false) {
     if (!streams && !identities && !catalog.cameras.size) throw new Error('Camera catalogs are unavailable');
     catalogTime = Date.now();
     return catalog;
-  })().finally(() => { catalogRequest = undefined; });
+  })().finally(() => {
+    catalogRequest = undefined;
+  });
 
   return catalogRequest;
 }
 
 function isLocalRequest(req) {
-  return req.headers.host === host + ':' + port &&
+  return (
+    req.headers.host === host + ':' + port &&
     (!req.headers.origin || req.headers.origin === origin) &&
     (!['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']) ||
-      (req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' &&
-        ['/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/'].includes(req.url?.split('?')[0])));
+      (req.method === 'GET' &&
+        req.headers['sec-fetch-mode'] === 'navigate' &&
+        ['/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/'].includes(req.url?.split('?')[0])))
+  );
 }
 
-const server = createServer((req, res) => observeRequest(req, res, async () => {
-  if (!isLocalRequest(req)) return send(res, 403);
-  try {
-    const url = new URL(req.url, origin);
-    const path = url.pathname;
-    if (preflight && (req.method !== 'GET' || !['/health/live', '/health'].includes(path))) return send(res, 403);
-    if (path === '/api/xiaomi-account/signin') return await enrollment.handle(req, res, url);
-    if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh|saved\/[a-f0-9]{64}(?:\/refresh)?))?$/.test(path)) {
-      return await accountRequest(req, res, url);
-    }
-    if (await deviceService.handle(req, res, url)) return;
-    const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
-    if (presentation && req.method === 'PATCH') {
-      if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'presentation') return send(res, 403);
-      const camera = (await getCatalog()).cameras.get(presentation[1]);
-      if (!camera) return send(res, 404);
-      const value = await presentationInput(req);
-      if (!value) return send(res, 400);
-      try { await saveCameraPresentation(camera.layoutId, value); }
-      catch (error) {
-        const invalid = error instanceof SyntaxError;
-        const conflict = error.code === 'presentationConflict';
-        return send(res, invalid || conflict ? 409 : 503, 'application/json', JSON.stringify({
-          error: conflict ? error.code : invalid ? 'presentationInvalid' : 'presentationUnreadable',
-        }));
+const server = createServer((req, res) =>
+  observeRequest(req, res, async () => {
+    if (!isLocalRequest(req)) return send(res, 403);
+    try {
+      const url = new URL(req.url, origin);
+      const path = url.pathname;
+      if (preflight && (req.method !== 'GET' || !['/health/live', '/health'].includes(path))) return send(res, 403);
+      if (path === '/api/xiaomi-account/signin') return await enrollment.handle(req, res, url);
+      if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh|saved\/[a-f0-9]{64}(?:\/refresh)?))?$/.test(path)) {
+        return await accountRequest(req, res, url);
       }
-      return send(res, 200, 'application/json', JSON.stringify({ alias: value.alias, room: value.room }));
-    }
-    if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
-    if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
-    if (path === '/health') return send(res, 200, 'application/json', JSON.stringify({ ...await serviceHealth(), preflight }));
-    if (path === '/assets/runtime.js') {
-      return send(res, 200, 'text/javascript',
-        "export const mount = new URL('../', import.meta.url).pathname.slice(0, -1);\n" +
-        'export const home = mount ? location.origin : ' + JSON.stringify(home) + ';\n' +
-        'export const nativeArchive = mount ? null : ' + JSON.stringify(nativeArchive) + ';\n');
-    }
-    if (path === '/') {
-      res.writeHead(302, { ...securityHeaders, Location: home + '/' }).end();
-      return;
-    }
-    if (path === '/cameras') {
-      res.writeHead(308, { ...securityHeaders, Location: '/cameras/' + url.search }).end();
-      return;
-    }
-    if (path === '/cameras/recordings') {
-      res.writeHead(308, { ...securityHeaders, Location: '/cameras/recordings/' + url.search }).end();
-      return;
-    }
-    if (path === '/api/cameras/presentation') {
-      const { labels, issue } = await cameraPresentation();
-      return send(res, 200, 'application/json', JSON.stringify({ labels: Object.fromEntries(labels), issue }));
-    }
-    if (path === '/api/cameras') {
-      const [shortcut, ...duplicates] = url.searchParams.getAll('homeShortcut');
-      if (duplicates.length || (shortcut !== undefined && !cameraLayoutId(shortcut))) {
-        return send(res, 400, 'application/json', '{"error":"invalidShortcut"}');
+      if (await deviceService.handle(req, res, url)) return;
+      const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
+      if (presentation && req.method === 'PATCH') {
+        if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'presentation') return send(res, 403);
+        const camera = (await getCatalog()).cameras.get(presentation[1]);
+        if (!camera) return send(res, 404);
+        const value = await presentationInput(req);
+        if (!value) return send(res, 400);
+        try {
+          await saveCameraPresentation(camera.layoutId, value);
+        } catch (error) {
+          const invalid = error instanceof SyntaxError;
+          const conflict = error.code === 'presentationConflict';
+          return send(
+            res,
+            invalid || conflict ? 409 : 503,
+            'application/json',
+            JSON.stringify({
+              error: conflict ? error.code : invalid ? 'presentationInvalid' : 'presentationUnreadable',
+            }),
+          );
+        }
+        return send(res, 200, 'application/json', JSON.stringify({ alias: value.alias, room: value.room }));
       }
-      const [{ cameras, go2rtcAvailable, inventoryAvailable, revision, sources }, { labels, issue }] =
-        await Promise.all([getCatalog(shortcut === undefined), cameraPresentation()]);
-      const rows = [];
-      for (const [id, { name, label, layoutId, stream, features, engineConfigured, membership }] of cameras) {
-        if (shortcut && (layoutId ?? id) !== shortcut) continue;
-        rows.push({ id, name: label || name, layoutId, go2rtcAvailable: Boolean(stream),
-          go2rtcConfigured: engineConfigured, membership, features, ...labels.get(layoutId) });
+      if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
+      if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
+      if (path === '/health')
+        return send(res, 200, 'application/json', JSON.stringify({ ...(await serviceHealth()), preflight }));
+      if (path === '/assets/runtime.js') {
+        return send(
+          res,
+          200,
+          'text/javascript',
+          "export const mount = new URL('../', import.meta.url).pathname.slice(0, -1);\n" +
+            'export const home = mount ? location.origin : ' +
+            JSON.stringify(home) +
+            ';\n' +
+            'export const nativeArchive = mount ? null : ' +
+            JSON.stringify(nativeArchive) +
+            ';\n',
+        );
       }
-      return send(res, 200, 'application/json', JSON.stringify({
-        cameras: rows,
-        go2rtcAvailable, inventoryAvailable, revision, sources,
-        presentationIssue: issue,
-      }));
-    }
-    const liveNetwork = /^\/api\/cameras\/([0-9a-f]{24})\/live-network$/.exec(path);
-    if (liveNetwork) {
-      const channel = (await getCatalog()).cameras.get(liveNetwork[1]);
-      if (!channel) return send(res, 404);
-      return send(res, 200, 'application/json', JSON.stringify({ issue: await checkLiveNetwork(channel.stream) }));
-    }
-    if (path === '/engine/video-rtc.js') {
-      const response = await fetchEngine('/video-rtc.js');
-      return send(res, 200, 'text/javascript', await response.text());
-    }
-    const asset = assets.get(path);
-    if (!asset) return send(res, 404);
-    const [file, type] = asset;
-    const content = await readFile(file === 'bounded-json.js' ? new URL(readerSource) : new URL('./public/' + file, import.meta.url)).catch(error => {
-      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js'].includes(file)) {
-        return readFile(new URL('../../shared/ui/' + file, import.meta.url));
+      if (path === '/') {
+        res.writeHead(302, { ...securityHeaders, Location: home + '/' }).end();
+        return;
       }
-      if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(file)) {
-        return readFile(new URL('./.web/' + file, import.meta.url));
+      if (path === '/cameras') {
+        res.writeHead(308, { ...securityHeaders, Location: '/cameras/' + url.search }).end();
+        return;
       }
-      throw error;
-    });
-    if (file === 'cameras.html' && req.method === 'GET') {
-      const [cached, { labels }] = await Promise.all([catalogSources.cached(), cameraPresentation()]);
-      const ids = url.searchParams.getAll('homeShortcut');
-      const shortcut = req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-site' &&
-        ids.length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(ids[0]);
-      return send(res, 200, type, catalogShell(content.toString('utf8'), cached, labels, shortcut ? ids[0] : undefined), shortcut ? {
-        'Content-Security-Policy': securityHeaders['Content-Security-Policy'].replace("frame-ancestors 'none'", 'frame-ancestors ' + home),
-      } : {});
+      if (path === '/cameras/recordings') {
+        res.writeHead(308, { ...securityHeaders, Location: '/cameras/recordings/' + url.search }).end();
+        return;
+      }
+      if (path === '/api/cameras/presentation') {
+        const { labels, issue } = await cameraPresentation();
+        return send(res, 200, 'application/json', JSON.stringify({ labels: Object.fromEntries(labels), issue }));
+      }
+      if (path === '/api/cameras') {
+        const [shortcut, ...duplicates] = url.searchParams.getAll('homeShortcut');
+        if (duplicates.length || (shortcut !== undefined && !cameraLayoutId(shortcut))) {
+          return send(res, 400, 'application/json', '{"error":"invalidShortcut"}');
+        }
+        const [{ cameras, go2rtcAvailable, inventoryAvailable, revision, sources }, { labels, issue }] =
+          await Promise.all([getCatalog(shortcut === undefined), cameraPresentation()]);
+        const rows = [];
+        for (const [id, { name, label, layoutId, stream, features, engineConfigured, membership }] of cameras) {
+          if (shortcut && (layoutId ?? id) !== shortcut) continue;
+          rows.push({
+            id,
+            name: label || name,
+            layoutId,
+            go2rtcAvailable: Boolean(stream),
+            go2rtcConfigured: engineConfigured,
+            membership,
+            features,
+            ...labels.get(layoutId),
+          });
+        }
+        return send(
+          res,
+          200,
+          'application/json',
+          JSON.stringify({
+            cameras: rows,
+            go2rtcAvailable,
+            inventoryAvailable,
+            revision,
+            sources,
+            presentationIssue: issue,
+          }),
+        );
+      }
+      const liveNetwork = /^\/api\/cameras\/([0-9a-f]{24})\/live-network$/.exec(path);
+      if (liveNetwork) {
+        const channel = (await getCatalog()).cameras.get(liveNetwork[1]);
+        if (!channel) return send(res, 404);
+        return send(res, 200, 'application/json', JSON.stringify({ issue: await checkLiveNetwork(channel.stream) }));
+      }
+      if (path === '/engine/video-rtc.js') {
+        const response = await fetchEngine('/video-rtc.js');
+        return send(res, 200, 'text/javascript', await response.text());
+      }
+      const asset = assets.get(path);
+      if (!asset) return send(res, 404);
+      const [file, type] = asset;
+      const content = await readFile(
+        file === 'bounded-json.js' ? new URL(readerSource) : new URL('./public/' + file, import.meta.url),
+      ).catch(error => {
+        if (
+          error.code === 'ENOENT' &&
+          [
+            'base.css',
+            'theme.js',
+            'icons.svg',
+            'favicon.svg',
+            'presentation.css',
+            'presentation.js',
+            'pointer-reorder.js',
+            'floating-notice.css',
+            'home-shortcuts.js',
+          ].includes(file)
+        ) {
+          return readFile(new URL('../../shared/ui/' + file, import.meta.url));
+        }
+        if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(file)) {
+          return readFile(new URL('./.web/' + file, import.meta.url));
+        }
+        throw error;
+      });
+      if (file === 'cameras.html' && req.method === 'GET') {
+        const [cached, { labels }] = await Promise.all([catalogSources.cached(), cameraPresentation()]);
+        const ids = url.searchParams.getAll('homeShortcut');
+        const shortcut =
+          req.headers['sec-fetch-dest'] === 'iframe' &&
+          req.headers['sec-fetch-site'] === 'same-site' &&
+          ids.length === 1 &&
+          /^[A-Za-z0-9_:-]{1,96}$/.test(ids[0]);
+        return send(
+          res,
+          200,
+          type,
+          catalogShell(content.toString('utf8'), cached, labels, shortcut ? ids[0] : undefined),
+          shortcut
+            ? {
+                'Content-Security-Policy': securityHeaders['Content-Security-Policy'].replace(
+                  "frame-ancestors 'none'",
+                  'frame-ancestors ' + home,
+                ),
+              }
+            : {},
+        );
+      }
+      return send(res, 200, type, content);
+    } catch {
+      return send(res, 503, 'application/json', '{"error":"unavailable"}');
     }
-    return send(res, 200, type, content);
-  } catch {
-    return send(res, 503, 'application/json', '{"error":"unavailable"}');
-  }
-}));
+  }),
+);
 
 function rejectUpgrade(socket, status) {
   if (!socket.destroyed) socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -372,22 +530,36 @@ server.on('upgrade', async (req, socket, head) => {
   const url = new URL(req.url, origin);
   const id = url.searchParams.get('id');
   const tab = url.searchParams.get('tab');
-  if (req.method !== 'GET' || url.pathname !== '/stream' || !/^[0-9a-f]{24}$/.test(id ?? '') ||
-      req.headers.upgrade?.toLowerCase() !== 'websocket' ||
-      req.headers['sec-websocket-version'] !== '13' ||
-      !/^[A-Za-z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'] ?? '') ||
-      (tab !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tab))) {
+  if (
+    req.method !== 'GET' ||
+    url.pathname !== '/stream' ||
+    !/^[0-9a-f]{24}$/.test(id ?? '') ||
+    req.headers.upgrade?.toLowerCase() !== 'websocket' ||
+    req.headers['sec-websocket-version'] !== '13' ||
+    !/^[A-Za-z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'] ?? '') ||
+    (tab !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tab))
+  ) {
     return rejectUpgrade(socket, '400 Bad Request');
   }
 
   if (url.searchParams.has('mode')) {
     const owner = url.searchParams.get('view');
-    if (url.searchParams.get('mode') !== 'archive' || !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
-        [...url.searchParams.keys()].some(name => !['id', 'mode', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+    if (
+      url.searchParams.get('mode') !== 'archive' ||
+      !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
+      [...url.searchParams.keys()].some(
+        name => !['id', 'mode', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1,
+      )
+    ) {
       return rejectUpgrade(socket, '400 Bad Request');
     }
-    await serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
-      (signal, onLive) => deviceService.holdArchive(id, owner, signal, () => onLive('ready')), leaseCheckMs);
+    await serveLiveSocket(
+      socket,
+      head,
+      req.headers['sec-websocket-key'],
+      (signal, onLive) => deviceService.holdArchive(id, owner, signal, () => onLive('ready')),
+      leaseCheckMs,
+    );
     return;
   }
 
@@ -396,21 +568,33 @@ server.on('upgrade', async (req, socket, head) => {
     const ticket = url.searchParams.get('control');
     const dual = url.searchParams.get('dual');
     const quality = url.searchParams.get('quality');
-    if (url.searchParams.get('engine') !== 'xiaomi' || !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
-        (ticket !== null && !/^[a-f0-9]{48}$/.test(ticket)) ||
-        (dual !== null && dual !== '1') ||
-        (quality !== null && !['low', 'high'].includes(quality)) ||
-        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view', 'control', 'dual', 'tab', 'quality'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+    if (
+      url.searchParams.get('engine') !== 'xiaomi' ||
+      !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
+      (ticket !== null && !/^[a-f0-9]{48}$/.test(ticket)) ||
+      (dual !== null && dual !== '1') ||
+      (quality !== null && !['low', 'high'].includes(quality)) ||
+      [...url.searchParams.keys()].some(
+        name =>
+          !['id', 'engine', 'view', 'control', 'dual', 'tab', 'quality'].includes(name) ||
+          url.searchParams.getAll(name).length !== 1,
+      )
+    ) {
       return rejectUpgrade(socket, '400 Bad Request');
     }
-    await serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
-      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive, ticket, dual === '1', tab, quality ?? undefined));
+    await serveLiveSocket(socket, head, req.headers['sec-websocket-key'], (signal, onLive) =>
+      deviceService.streamLive(id, owner, signal, onLive, ticket, dual === '1', tab, quality ?? undefined),
+    );
     return;
   }
 
   const view = url.searchParams.get('view');
-  if ((view !== null && (!tab || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(view))) ||
-      [...url.searchParams.keys()].some(name => !['id', 'tab', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+  if (
+    (view !== null && (!tab || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(view))) ||
+    [...url.searchParams.keys()].some(
+      name => !['id', 'tab', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1,
+    )
+  ) {
     return rejectUpgrade(socket, '400 Bad Request');
   }
   // A WebSocket cannot keep streaming after either TCP peer has ended its input.
@@ -426,20 +610,33 @@ server.on('upgrade', async (req, socket, head) => {
   if (!channel.stream) return rejectUpgrade(socket, '503 Service Unavailable');
   if (socket.destroyed) return;
   let release;
-  try { release = await deviceService.holdLive(channel.name, tab, () => socket.destroy(), disconnect.signal); }
-  catch { return rejectUpgrade(socket, '503 Service Unavailable'); }
+  try {
+    release = await deviceService.holdLive(channel.name, tab, () => socket.destroy(), disconnect.signal);
+  } catch {
+    return rejectUpgrade(socket, '503 Service Unavailable');
+  }
   if (!release) return rejectUpgrade(socket, '409 Conflict');
-  if (socket.destroyed) { release(); return; }
-  const recording = view && channel.features?.go2rtcRecording ? await (async () => {
-    if (engineVersion && !recordingEngineVersions.has(engineVersion)) return;
-    const budget = AbortSignal.any([disconnect.signal, AbortSignal.timeout(700)]);
-    const info = await fetchEngine('/api', budget).then(response => response.json());
-    const actual = typeof info?.version === 'string' && info.version.replace(/^v/, '');
-    if (recordingEngineVersions.has(actual) && (!engineVersion || actual === engineVersion)) {
-      return deviceService.recordEngineStream(id, view, tab, disconnect.signal);
-    }
-  })().catch(() => undefined) : undefined;
-  if (socket.destroyed) { recording?.close(); release(); return; }
+  if (socket.destroyed) {
+    release();
+    return;
+  }
+  const recording =
+    view && channel.features?.go2rtcRecording
+      ? await (async () => {
+          if (engineVersion && !recordingEngineVersions.has(engineVersion)) return;
+          const budget = AbortSignal.any([disconnect.signal, AbortSignal.timeout(700)]);
+          const info = await fetchEngine('/api', budget).then(response => response.json());
+          const actual = typeof info?.version === 'string' && info.version.replace(/^v/, '');
+          if (recordingEngineVersions.has(actual) && (!engineVersion || actual === engineVersion)) {
+            return deviceService.recordEngineStream(id, view, tab, disconnect.signal);
+          }
+        })().catch(() => undefined)
+      : undefined;
+  if (socket.destroyed) {
+    recording?.close();
+    release();
+    return;
+  }
   socket.once('close', () => recording?.close());
 
   const target = new URL('/api/ws', engine);
@@ -455,7 +652,9 @@ server.on('upgrade', async (req, socket, head) => {
   });
 
   upstream.setTimeout(5000, () => upstream.destroy());
-  upstream.once('close', () => { if (!peer) release(); });
+  upstream.once('close', () => {
+    if (!peer) release();
+  });
   upstream.on('error', () => rejectUpgrade(socket, '502 Bad Gateway'));
   upstream.on('response', response => {
     response.resume();
@@ -465,7 +664,10 @@ server.on('upgrade', async (req, socket, head) => {
     peer = stream;
     peer.on('error', () => socket.destroy());
     peer.once('end', () => peer.destroy());
-    peer.once('close', () => { release(); socket.destroy(); });
+    peer.once('close', () => {
+      release();
+      socket.destroy();
+    });
     if (socket.destroyed) return peer.destroy();
     peer.setTimeout(0);
     const accept = response.headers['sec-websocket-accept'];
@@ -473,8 +675,12 @@ server.on('upgrade', async (req, socket, head) => {
       rejectUpgrade(socket, '502 Bad Gateway');
       return peer.destroy();
     }
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
-      'Upgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
+        'Upgrade: websocket\r\nSec-WebSocket-Accept: ' +
+        accept +
+        '\r\n\r\n',
+    );
     if (head.length) peer.write(head);
     socket.pipe(peer);
     if (recording) {

@@ -10,6 +10,8 @@ export function useLiveMap(repository: MapRepository, device: string | undefined
 
   return {
     ...mapResource(state, device, id, revision),
-    retry: () => { if (device && id && revision) repository.retry({ device, id, revision }); },
+    retry: () => {
+      if (device && id && revision) repository.retry({ device, id, revision });
+    },
   };
 }

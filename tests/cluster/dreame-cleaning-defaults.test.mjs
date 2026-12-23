@@ -16,14 +16,18 @@ test('Dreame cleaning defaults converge per robot and preserve conflicts and hom
   const value = { mode: 'sweepThenMop', passes: 1, sweepPasses: 1, mopPasses: 2, separate: true };
   const items = {};
   let mutations = 0;
-  const api = { origin, home, dreameCleaningDefaults: async () => items,
+  const api = {
+    origin,
+    home,
+    dreameCleaningDefaults: async () => items,
     async changeDreameCleaningDefaults(id, value, expected) {
       mutations++;
       const revision = items[id]?.revision ?? 0;
       if (expected !== revision) return { conflict: true, row: items[id] };
       items[id] = { value, revision: revision + 1 };
       return { conflict: false, row: items[id] };
-    } };
+    },
+  };
   const projection = path => readFile(join(path, 'cleaning-defaults-cloud.json'), 'utf8').then(JSON.parse);
   const edit = (id, revision, value, editScope = JSON.stringify([origin, home])) => ({
     [id]: { value, editId: randomUUID(), editScope, baseRevision: revision, priorEdit: null },

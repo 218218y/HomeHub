@@ -6,8 +6,13 @@ function fixture() {
   const callbacks = new Map();
   let key = 0;
   const video = Object.assign(new EventTarget(), {
-    requestVideoFrameCallback(ready) { callbacks.set(++key, ready); return key; },
-    cancelVideoFrameCallback(id) { callbacks.delete(id); },
+    requestVideoFrameCallback(ready) {
+      callbacks.set(++key, ready);
+      return key;
+    },
+    cancelVideoFrameCallback(id) {
+      callbacks.delete(id);
+    },
   });
   const calls = [];
   const player = { video, ondisconnect: () => calls.push('disconnect'), remove: () => calls.push('remove') };
@@ -20,10 +25,16 @@ test('one live session owns the video callbacks, deadline and transport cleanup'
   const session = startLiveSession({
     open: () => player,
     visible: () => true,
-    playing: () => { calls.push('frame'); session.setDeadline(); },
+    playing: () => {
+      calls.push('frame');
+      session.setDeadline();
+    },
     stalled: () => {},
     autoMuted: () => calls.push('muted'),
-    blocked: () => { calls.push('blocked'); session.setDeadline(); },
+    blocked: () => {
+      calls.push('blocked');
+      session.setDeadline();
+    },
     failed: reason => calls.push(reason),
   });
   try {
@@ -45,19 +56,28 @@ test('one live session owns the video callbacks, deadline and transport cleanup'
     video.dispatchEvent(new Event('homehub-auto-muted'));
     assert.equal(session.signal.aborted, true);
     assert.deepEqual(calls, ['blocked', 'frame', 'disconnect', 'remove']);
-  } finally { session.dispose(); }
+  } finally {
+    session.dispose();
+  }
 });
 
 test('an opening failure is published once after the caller can bind the session', async () => {
   const { video, callbacks, calls, player } = fixture();
   let handle;
   const session = startLiveSession({
-    open(_visible, fail) { fail('format'); fail('repeat'); return player; },
+    open(_visible, fail) {
+      fail('format');
+      fail('repeat');
+      return player;
+    },
     visible: () => true,
     playing: () => calls.push('frame'),
     stalled: () => {},
     resized: () => calls.push('resize'),
-    failed(reason) { assert.ok(handle); calls.push(reason); },
+    failed(reason) {
+      assert.ok(handle);
+      calls.push(reason);
+    },
   });
   handle = session;
   try {
@@ -66,7 +86,9 @@ test('an opening failure is published once after the caller can bind the session
     assert.deepEqual(calls, []);
     await Promise.resolve();
     assert.deepEqual(calls, ['format']);
-  } finally { session.dispose(); }
+  } finally {
+    session.dispose();
+  }
 });
 
 test('repeated reconciliation preserves a playback deadline and suspension invalidates it', t => {
@@ -94,5 +116,7 @@ test('repeated reconciliation preserves a playback deadline and suspension inval
     session.setDeadline(20, 'repeated');
     t.mock.timers.tick(20);
     assert.deepEqual(calls, ['playbackStalled']);
-  } finally { session.dispose(); }
+  } finally {
+    session.dispose();
+  }
 });

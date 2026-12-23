@@ -14,7 +14,9 @@ import { writeAtomicJson } from '../shared/node/atomic-json.mjs';
 
 const readJson = async path => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
 async function optionalJson(path) {
-  const info = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  const info = await lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
   if (!info) return undefined;
   if (!info.isFile()) throw new Error('Unsafe existing ' + basename(path));
   return readJson(path);
@@ -42,8 +44,15 @@ export async function currentListeners(directory) {
   }
   const legacy = await optionalJson(join(directory, 'lan.json'));
   let usable;
-  try { usable = gatewaySettings(legacy ?? null); } catch { usable = null; }
-  return { source: legacy === undefined ? null : 'lan.json', listeners: usable ? { [legacyListenerId(legacy)]: legacy } : {} };
+  try {
+    usable = gatewaySettings(legacy ?? null);
+  } catch {
+    usable = null;
+  }
+  return {
+    source: legacy === undefined ? null : 'lan.json',
+    listeners: usable ? { [legacyListenerId(legacy)]: legacy } : {},
+  };
 }
 
 /** The listener's own preflight: its address on this computer, and a certificate that is valid now. */
@@ -53,7 +62,12 @@ async function preflight(directory, id, value, reserved, interfaces) {
   if (settings.scope === 'tailnet') verifyGatewayInterface(settings, interfaces);
   else {
     if (!settings.accepts(settings.address)) throw new Error('The gateway address must belong to the permitted subnet');
-    if (settings.scope !== 'this-pc' && !Object.values(interfaces).flat().some(info => info?.address === settings.address && !info.internal)) {
+    if (
+      settings.scope !== 'this-pc' &&
+      !Object.values(interfaces)
+        .flat()
+        .some(info => info?.address === settings.address && !info.internal)
+    ) {
       throw new Error('The IPv4 address is not assigned to this computer');
     }
   }
@@ -62,9 +76,15 @@ async function preflight(directory, id, value, reserved, interfaces) {
 
 /** Every listener must be valid and free of conflicts before the file is written. */
 function validateAll(listeners, reserved) {
-  const invalid = [...gatewayConfiguration({ gateways: { format: 2, listeners } }, reserved).listeners.values()].filter(entry => entry.error);
+  const invalid = [...gatewayConfiguration({ gateways: { format: 2, listeners } }, reserved).listeners.values()].filter(
+    entry => entry.error,
+  );
   if (invalid.length) {
-    throw new Error('gateways.json would not be valid (' + invalid.map(entry => entry.id + ': ' + (entry.error?.reason ?? 'invalid')).join(', ') + '). Nothing changed.');
+    throw new Error(
+      'gateways.json would not be valid (' +
+        invalid.map(entry => entry.id + ': ' + (entry.error?.reason ?? 'invalid')).join(', ') +
+        '). Nothing changed.',
+    );
   }
 }
 
@@ -76,11 +96,17 @@ export async function saveGatewayListener({ directory, id, value, interfaces = n
   const { settings, tls } = await preflight(directory, id, value, reserved, interfaces);
   const current = await currentListeners(directory);
   const listeners = { ...current.listeners, [id]: value };
-  if (Object.keys(listeners).length > maxListeners) throw new Error('At most ' + maxListeners + ' gateway listeners are supported');
+  if (Object.keys(listeners).length > maxListeners)
+    throw new Error('At most ' + maxListeners + ' gateway listeners are supported');
   validateAll(listeners, reserved);
   const path = join(directory, 'gateways.json');
-  const result = { path, id, origin: settings.origin, expiresAt: tls.expiresAt,
-    ...(current.source === 'lan.json' && { tookOver: Object.keys(current.listeners).filter(name => name !== id) }) };
+  const result = {
+    path,
+    id,
+    origin: settings.origin,
+    expiresAt: tls.expiresAt,
+    ...(current.source === 'lan.json' && { tookOver: Object.keys(current.listeners).filter(name => name !== id) }),
+  };
   let backup;
   if (current.source === 'gateways.json') {
     if (JSON.stringify(current.listeners[id]) === JSON.stringify(value)) return result;
@@ -102,19 +128,29 @@ const backupName = /^lan-before-(?:tailnet|cloud)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-
  * @param {{ directory: string, remote?: { hostname: string, port: number, cloudOrigin: string } | undefined }} options
  */
 export async function planGatewayMigration({ directory, remote }) {
-  if (await optionalJson(join(directory, 'gateways.json')) !== undefined) throw new Error('gateways.json already exists; nothing to migrate. Change a listener with Setup-CloudLocal.bat or Setup-Tailnet.bat prepare.');
+  if ((await optionalJson(join(directory, 'gateways.json'))) !== undefined)
+    throw new Error(
+      'gateways.json already exists; nothing to migrate. Change a listener with Setup-CloudLocal.bat or Setup-Tailnet.bat prepare.',
+    );
   const reserved = await reservedPorts(directory);
   const candidate = async name => {
     try {
       const value = await readJson(join(directory, name));
       const settings = gatewaySettings(value, reserved);
       return settings ? { name, value, scope: settings.scope } : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   };
-  const history = await Promise.all((await readdir(directory)).filter(name => backupName.test(name))
-    .map(async name => ({ name, modified: (await lstat(join(directory, name))).mtimeMs })));
-  const found = [await candidate('lan.json'), ...await Promise.all(history.sort((a, b) => b.modified - a.modified).map(entry => candidate(entry.name)))]
-    .filter(entry => entry !== null);
+  const history = await Promise.all(
+    (await readdir(directory))
+      .filter(name => backupName.test(name))
+      .map(async name => ({ name, modified: (await lstat(join(directory, name))).mtimeMs })),
+  );
+  const found = [
+    await candidate('lan.json'),
+    ...(await Promise.all(history.sort((a, b) => b.modified - a.modified).map(entry => candidate(entry.name)))),
+  ].filter(entry => entry !== null);
   const local = found.find(entry => entry.scope !== 'tailnet');
   const tailnet = found.find(entry => entry.scope === 'tailnet');
   const listeners = {};
@@ -127,20 +163,39 @@ export async function planGatewayMigration({ directory, remote }) {
     let value = tailnet.value;
     notes.push('remote: Tailscale listener from ' + tailnet.name + ' (address, adapter and allowed devices kept)');
     if (value.tlsSource !== 'acme') {
-      const certificate = remote && await gatewayTls(directory, remote.hostname, 'acme').catch(() => null);
+      const certificate = remote && (await gatewayTls(directory, remote.hostname, 'acme').catch(() => null));
       if (remote && certificate) {
-        value = { ...value, hostname: remote.hostname, port: remote.port, tlsSource: 'acme', cloudOrigin: remote.cloudOrigin };
+        value = {
+          ...value,
+          hostname: remote.hostname,
+          port: remote.port,
+          tlsSource: 'acme',
+          cloudOrigin: remote.cloudOrigin,
+        };
         notes.push('remote: uses ' + remote.hostname + ' with its ACME certificate, so the cloud site can open it');
-        if (remote.port !== tailnet.value.port) notes.push('remote: the port changes to ' + remote.port + '; update the "HomeHub-Tailnet" firewall rule and the Tailscale grant');
+        if (remote.port !== tailnet.value.port)
+          notes.push(
+            'remote: the port changes to ' +
+              remote.port +
+              '; update the "HomeHub-Tailnet" firewall rule and the Tailscale grant',
+          );
       } else {
-        notes.push('remote: keeps its Tailscale name (open it directly). ' + (remote
-          ? 'No valid certificate for ' + remote.hostname + ' yet: run Prepare-CloudCertificate.bat -Gateway remote, then Setup-Tailnet.bat prepare --yes.'
-          : 'The cloud configuration has no "remote" gateway.'));
+        notes.push(
+          'remote: keeps its Tailscale name (open it directly). ' +
+            (remote
+              ? 'No valid certificate for ' +
+                remote.hostname +
+                ' yet: run Prepare-CloudCertificate.bat -Gateway remote, then Setup-Tailnet.bat prepare --yes.'
+              : 'The cloud configuration has no "remote" gateway.'),
+        );
       }
     }
     listeners.remote = value;
   }
-  if (!Object.keys(listeners).length) throw new Error('No usable lan.json or kept backup was found; configure the listeners with Setup-CloudLocal.bat and Setup-Tailnet.bat prepare.');
+  if (!Object.keys(listeners).length)
+    throw new Error(
+      'No usable lan.json or kept backup was found; configure the listeners with Setup-CloudLocal.bat and Setup-Tailnet.bat prepare.',
+    );
   validateAll(listeners, reserved);
   return { listeners, notes };
 }
@@ -155,7 +210,8 @@ export async function applyGatewayMigration({ directory, listeners, interfaces =
     results.push({ id, origin: settings.origin, expiresAt: tls.expiresAt });
   }
   const path = join(directory, 'gateways.json');
-  if (await optionalJson(path) !== undefined) throw new Error('gateways.json appeared during the migration; nothing changed.');
+  if ((await optionalJson(path)) !== undefined)
+    throw new Error('gateways.json appeared during the migration; nothing changed.');
   await writeAtomicJson(path, { format: 2, listeners }, 2, '\n');
   return { path, listeners: results };
 }

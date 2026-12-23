@@ -25,7 +25,10 @@ export function openReviewLease(url, signal, openTimeoutMs = 18_000) {
       }
       resolve(response);
     });
-    const timeout = setTimeout(() => request.destroy(new Error('Camera Hub did not open the review session.')), openTimeoutMs).unref();
+    const timeout = setTimeout(
+      () => request.destroy(new Error('Camera Hub did not open the review session.')),
+      openTimeoutMs,
+    ).unref();
     request.once('error', reject);
     request.once('close', () => clearTimeout(timeout));
   });
@@ -49,7 +52,8 @@ export async function* recordingMedia(body, result) {
         if (headerBytes < 5) break;
         length = header.readUInt32BE(1);
         const kind = header[0];
-        if (length > maxFrame || (kind !== 77 && length > (kind === 65 ? 4096 : 1024))) throw streamError(result, 'oversized-frame');
+        if (length > maxFrame || (kind !== 77 && length > (kind === 65 ? 4096 : 1024)))
+          throw streamError(result, 'oversized-frame');
         packet = Buffer.allocUnsafe(length);
         position = 0;
       }
@@ -66,23 +70,32 @@ export async function* recordingMedia(body, result) {
           break;
         case 65: // Source receipt
           if (!length || result.receipt) throw streamError(result, 'unexpected-receipt');
-          try { result.receipt = JSON.parse(packet.toString('utf8')); }
-          catch { throw streamError(result, 'invalid-receipt'); }
+          try {
+            result.receipt = JSON.parse(packet.toString('utf8'));
+          } catch {
+            throw streamError(result, 'invalid-receipt');
+          }
           if (!result.receipt || typeof result.receipt !== 'object' || Array.isArray(result.receipt)) {
             throw streamError(result, 'invalid-receipt');
           }
           break;
-        case 88: { // Verified producer terminal, optionally with catalogue continuation.
+        case 88: {
+          // Verified producer terminal, optionally with catalogue continuation.
           const value = packet.toString('ascii');
-          if (!result.inputBytes || (length && (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > 0xffffffff))) throw streamError(result, 'invalid-terminal');
+          if (!result.inputBytes || (length && (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > 0xffffffff)))
+            throw streamError(result, 'invalid-terminal');
           result.next = length ? Number(value) : null;
           result.terminal = 'complete';
           break;
         }
         case 69:
           result.terminal = 'producer-error';
-          result.producerError = /^(cameraUnavailable|cameraCancelled|sessionExpired|clipIncomplete|timedOut|unsupported)$/.test(packet.toString('ascii'))
-            ? packet.toString('ascii') : 'invalid-producer-terminal';
+          result.producerError =
+            /^(cameraUnavailable|cameraCancelled|sessionExpired|clipIncomplete|timedOut|unsupported)$/.test(
+              packet.toString('ascii'),
+            )
+              ? packet.toString('ascii')
+              : 'invalid-producer-terminal';
           throw streamError(result, 'producer-error');
         default:
           throw streamError(result, 'unknown-frame');
@@ -94,16 +107,22 @@ export async function* recordingMedia(body, result) {
   if (result.terminal !== 'complete') throw streamError(result, 'missing-terminal');
 }
 
-
 // This validates the producer's source endpoint. It does not certify the
 // interior samples, playback clock or renderer coverage.
 export function archiveEpochs(report) {
   if (report?.epochs === undefined) return [];
   if (!Array.isArray(report.epochs) || !report.epochs.length || report.epochs.length > 4) return null;
-  let shift = 0, lastPresentation = -1;
+  let shift = 0,
+    lastPresentation = -1;
   for (const point of report.epochs) {
-    if (!Number.isSafeInteger(point?.sourceMs) || point.sourceMs < 0 || point.sourceMs > 900000 ||
-        !Number.isSafeInteger(point.presentationMs) || point.presentationMs <= lastPresentation) return null;
+    if (
+      !Number.isSafeInteger(point?.sourceMs) ||
+      point.sourceMs < 0 ||
+      point.sourceMs > 900000 ||
+      !Number.isSafeInteger(point.presentationMs) ||
+      point.presentationMs <= lastPresentation
+    )
+      return null;
     const next = point.presentationMs - point.sourceMs;
     if (next <= shift || next > 20000 || next - shift > 5000) return null;
     shift = next;
@@ -116,18 +135,50 @@ const edgeToleranceMs = 1500;
 const audioGapBudgetMs = 80;
 const maxPublishedDurationMs = 900000 + 20000 + 300;
 const uint32Max = 0xffffffff;
-const coverageKeys = ['sourceStartMs', 'sourceEndMs', 'sourceUniqueMs', 'sourceLargestGapMs', 'presentationStartMs',
-  'presentationEndMs', 'presentationMs', 'repeatedSourceMs', 'intervals'];
+const coverageKeys = [
+  'sourceStartMs',
+  'sourceEndMs',
+  'sourceUniqueMs',
+  'sourceLargestGapMs',
+  'presentationStartMs',
+  'presentationEndMs',
+  'presentationMs',
+  'repeatedSourceMs',
+  'intervals',
+];
 const trackKeys = ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'];
 const sourceTimingKeys = ['videoGaps', 'lateVideo', 'audioDrops'];
-const inputKeys = ['videoPackets', 'audioPackets', 'audioBeforeAnchor', 'audioOutsideClip', 'audioRelativeClock',
-  'audioStaging', 'audioNoTrack', 'audioInvalid', 'audioMuxCandidates'];
+const inputKeys = [
+  'videoPackets',
+  'audioPackets',
+  'audioBeforeAnchor',
+  'audioOutsideClip',
+  'audioRelativeClock',
+  'audioStaging',
+  'audioNoTrack',
+  'audioInvalid',
+  'audioMuxCandidates',
+];
 const stageKeys = ['overflowPackets', 'overflowSamples', 'unconfirmedPackets', 'unconfirmedSamples'];
-const audioAccountKeys = ['rate', 'inputPackets', 'inputSamples', 'writtenPackets', 'writtenSamples', 'beforeOriginSamples',
-  'invalidClockSamples', 'overlapDroppedPackets', 'overlapDroppedSamples', 'overlapTicks', 'quantizedShiftTicks', 'gapTicks', 'encodeFailureSamples'];
+const audioAccountKeys = [
+  'rate',
+  'inputPackets',
+  'inputSamples',
+  'writtenPackets',
+  'writtenSamples',
+  'beforeOriginSamples',
+  'invalidClockSamples',
+  'overlapDroppedPackets',
+  'overlapDroppedSamples',
+  'overlapTicks',
+  'quantizedShiftTicks',
+  'gapTicks',
+  'encodeFailureSamples',
+];
 
 function safeNumbers(input, keys, maximum = Number.MAX_SAFE_INTEGER) {
-  if (!input || !keys.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0 && input[key] <= maximum)) return null;
+  if (!input || !keys.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0 && input[key] <= maximum))
+    return null;
   return Object.fromEntries(keys.map(key => [key, input[key]]));
 }
 
@@ -138,21 +189,32 @@ function audioAccounting(report, input, audio, gaps) {
   if (count !== input.audioPackets || input.audioStaging > input.audioMuxCandidates) return false;
   const account = safeNumbers(report.audioAccounting, audioAccountKeys);
   if (!account) return false;
-  return account.rate === audio.timescale && account.inputPackets === input.audioMuxCandidates &&
-    account.inputPackets === account.writtenPackets && account.writtenPackets === audio.samples &&
-    account.writtenSamples === audio.durationTicks && account.inputSamples === account.writtenSamples &&
-    account.gapTicks === gaps && !account.beforeOriginSamples && !account.invalidClockSamples &&
+  return (
+    account.rate === audio.timescale &&
+    account.inputPackets === input.audioMuxCandidates &&
+    account.inputPackets === account.writtenPackets &&
+    account.writtenPackets === audio.samples &&
+    account.writtenSamples === audio.durationTicks &&
+    account.inputSamples === account.writtenSamples &&
+    account.gapTicks === gaps &&
+    !account.beforeOriginSamples &&
+    !account.invalidClockSamples &&
     account.quantizedShiftTicks / account.inputPackets <= Math.ceil(account.rate / 1000) &&
-    !account.overlapDroppedPackets && !account.overlapDroppedSamples && !account.overlapTicks && !account.encodeFailureSamples;
+    !account.overlapDroppedPackets &&
+    !account.overlapDroppedSamples &&
+    !account.overlapTicks &&
+    !account.encodeFailureSamples
+  );
 }
 
 function assessAudio(report, video, audio, source, input) {
   const observed = report?.audioSeen === true || (input?.audioPackets ?? 0) > 0;
   if (!audio || !audio.timescale || !audio.samples || !audio.lastDuration || audio.endTick <= audio.firstTick) {
-    return observed ? { status: 'missing', reason: 'audio-observed-without-usable-track' }
+    return observed
+      ? { status: 'missing', reason: 'audio-observed-without-usable-track' }
       : { status: 'unknown', reason: 'audio-presence-unverified' };
   }
-  const ms = (ticks, track) => ticks * 1000 / track.timescale;
+  const ms = (ticks, track) => (ticks * 1000) / track.timescale;
   const gapMs = ms(audio.largestGap, audio);
   if (!video?.timescale || !video.samples || !video.lastDuration || video.endTick <= video.firstTick) {
     return { status: 'unknown', reason: 'missing-video-timing', gapMs };
@@ -165,30 +227,54 @@ function assessAudio(report, video, audio, source, input) {
   if (input?.audioNoTrack > 0 || input?.audioInvalid > 0 || input?.audioRelativeClock > 0) {
     return { status: 'degraded', reason: 'unusable-source-audio-packets', ...timing };
   }
-  if (source?.audioDrops > 0 || stageDrops?.overflowPackets > 0 || stageDrops?.unconfirmedPackets > 0 ||
-      gapMs > audioGapBudgetMs || Math.abs(onsetDeltaMs) > 120 || Math.abs(tailDeltaMs) > 250) {
+  if (
+    source?.audioDrops > 0 ||
+    stageDrops?.overflowPackets > 0 ||
+    stageDrops?.unconfirmedPackets > 0 ||
+    gapMs > audioGapBudgetMs ||
+    Math.abs(onsetDeltaMs) > 120 ||
+    Math.abs(tailDeltaMs) > 250
+  ) {
     return { status: 'degraded', reason: 'audio-drops-or-timing-gap', ...timing };
   }
-  if (!source || report.timing.version !== 1 || report.timing.source.absolute !== true || report.audioSeen !== true ||
-      !input || audio.durationTicks === undefined || !report.audioAccounting) {
+  if (
+    !source ||
+    report.timing.version !== 1 ||
+    report.timing.source.absolute !== true ||
+    report.audioSeen !== true ||
+    !input ||
+    audio.durationTicks === undefined ||
+    !report.audioAccounting
+  ) {
     return { status: 'unknown', reason: 'source-audio-accounting-unavailable', ...timing };
   }
-  if (input.audioBeforeAnchorClocked > input.audioBeforeAnchor || input.audioOutsideWindow > input.audioOutsideClip ||
-      input.audioBeforeAnchor > 0 && (input.audioBeforeAnchorClocked !== input.audioBeforeAnchor ||
-      !Number.isSafeInteger(report.firstMs) || input.audioBeforeAnchorLastEndMs === null ||
-      input.audioBeforeAnchorLastEndMs > report.firstMs) ||
-      input.audioOutsideClip > 0 && input.audioOutsideWindow !== input.audioOutsideClip) {
+  if (
+    input.audioBeforeAnchorClocked > input.audioBeforeAnchor ||
+    input.audioOutsideWindow > input.audioOutsideClip ||
+    (input.audioBeforeAnchor > 0 &&
+      (input.audioBeforeAnchorClocked !== input.audioBeforeAnchor ||
+        !Number.isSafeInteger(report.firstMs) ||
+        input.audioBeforeAnchorLastEndMs === null ||
+        input.audioBeforeAnchorLastEndMs > report.firstMs)) ||
+    (input.audioOutsideClip > 0 && input.audioOutsideWindow !== input.audioOutsideClip)
+  ) {
     return { status: 'unknown', reason: 'unverified-audio-window-routing', ...timing };
   }
   const span = audio.endTick - audio.firstTick;
   const gaps = span - audio.durationTicks;
-  if (stage !== undefined && (!stageDrops || stageDrops.overflowSamples || stageDrops.unconfirmedSamples) ||
-      audio.timescale > uint32Max || audio.samples > uint32Max || audio.lastDuration > uint32Max ||
-      audio.durationTicks - audio.lastDuration < audio.samples - 1 ||
-      audio.samples === 1 && audio.durationTicks !== audio.lastDuration ||
-      gaps < audio.largestGap || gaps > 0 && (!audio.largestGap || gaps / audio.largestGap > audio.samples - 1) ||
-      ms(audio.endTick, audio) > maxPublishedDurationMs || report.audioMs !== Math.floor(ms(audio.durationTicks, audio)) ||
-      !audioAccounting(report, input, audio, gaps)) {
+  if (
+    (stage !== undefined && (!stageDrops || stageDrops.overflowSamples || stageDrops.unconfirmedSamples)) ||
+    audio.timescale > uint32Max ||
+    audio.samples > uint32Max ||
+    audio.lastDuration > uint32Max ||
+    audio.durationTicks - audio.lastDuration < audio.samples - 1 ||
+    (audio.samples === 1 && audio.durationTicks !== audio.lastDuration) ||
+    gaps < audio.largestGap ||
+    (gaps > 0 && (!audio.largestGap || gaps / audio.largestGap > audio.samples - 1)) ||
+    ms(audio.endTick, audio) > maxPublishedDurationMs ||
+    report.audioMs !== Math.floor(ms(audio.durationTicks, audio)) ||
+    !audioAccounting(report, input, audio, gaps)
+  ) {
     return { status: 'unknown', reason: 'inconsistent-audio-accounting', ...timing };
   }
   const internalGapMs = ms(gaps, audio);
@@ -205,34 +291,70 @@ function coverageReceipt(report) {
   const value = report?.videoCoverage;
   if (value?.version !== 1 || typeof value.overflow !== 'boolean') return null;
   const numeric = safeNumbers(value, coverageKeys);
-  if (!numeric || numeric.intervals > 256 || numeric.sourceEndMs > maxPublishedDurationMs ||
-      numeric.presentationEndMs > maxPublishedDurationMs) return null;
+  if (
+    !numeric ||
+    numeric.intervals > 256 ||
+    numeric.sourceEndMs > maxPublishedDurationMs ||
+    numeric.presentationEndMs > maxPublishedDurationMs
+  )
+    return null;
   return { version: 1, ...numeric, overflow: value.overflow };
 }
 
 function scanReceipt(report, duration) {
   const raw = report?.scan;
-  if (raw?.version !== 1 || raw.requestedSpeed !== 4 || raw.pacing !== 'source-gop' || raw.audio !== 'muted' ||
-      !Array.isArray(raw.spans) || !raw.spans.length || raw.spans.length > 32) return null;
+  if (
+    raw?.version !== 1 ||
+    raw.requestedSpeed !== 4 ||
+    raw.pacing !== 'source-gop' ||
+    raw.audio !== 'muted' ||
+    !Array.isArray(raw.spans) ||
+    !raw.spans.length ||
+    raw.spans.length > 32
+  )
+    return null;
   const nums = safeNumbers(raw, ['firstSourceMs', 'lastSourceMs', 'skippedSourceMs']);
-  if (!nums || nums.lastSourceMs < nums.firstSourceMs || nums.lastSourceMs >= duration ||
-      nums.skippedSourceMs > nums.lastSourceMs - nums.firstSourceMs) return null;
+  if (
+    !nums ||
+    nums.lastSourceMs < nums.firstSourceMs ||
+    nums.lastSourceMs >= duration ||
+    nums.skippedSourceMs > nums.lastSourceMs - nums.firstSourceMs
+  )
+    return null;
   const spans = [];
   for (const point of raw.spans) {
     const entry = safeNumbers(point, ['sourceMs', 'presentationMs']);
     const previous = spans.at(-1);
-    if (!entry || entry.sourceMs > nums.lastSourceMs || entry.presentationMs > entry.sourceMs || (previous
-      ? entry.sourceMs <= previous.sourceMs || entry.presentationMs <= previous.presentationMs ||
-        entry.presentationMs - previous.presentationMs > entry.sourceMs - previous.sourceMs
-      : entry.sourceMs !== nums.firstSourceMs || entry.presentationMs !== nums.firstSourceMs)) return null;
+    if (
+      !entry ||
+      entry.sourceMs > nums.lastSourceMs ||
+      entry.presentationMs > entry.sourceMs ||
+      (previous
+        ? entry.sourceMs <= previous.sourceMs ||
+          entry.presentationMs <= previous.presentationMs ||
+          entry.presentationMs - previous.presentationMs > entry.sourceMs - previous.sourceMs
+        : entry.sourceMs !== nums.firstSourceMs || entry.presentationMs !== nums.firstSourceMs)
+    )
+      return null;
     spans.push(entry);
   }
   const tail = spans.at(-1);
   if (tail.sourceMs - tail.presentationMs !== nums.skippedSourceMs) return null;
-  const stop = ['verified-window-boundary', 'sequence-or-clock-discontinuity', 'scan-outside-window',
-    'scan-skipped-indexed-clip', 'scan-omission-without-idr', 'scan-span-limit',
-    'scan-format-changed', 'unverified-scan-cadence', 'scan-video-silence', 'scan-deadline',
-    'scan-bridge-disconnected'].includes(raw.stop) ? raw.stop : null;
+  const stop = [
+    'verified-window-boundary',
+    'sequence-or-clock-discontinuity',
+    'scan-outside-window',
+    'scan-skipped-indexed-clip',
+    'scan-omission-without-idr',
+    'scan-span-limit',
+    'scan-format-changed',
+    'unverified-scan-cadence',
+    'scan-video-silence',
+    'scan-deadline',
+    'scan-bridge-disconnected',
+  ].includes(raw.stop)
+    ? raw.stop
+    : null;
   const observedMs = Number.isSafeInteger(raw.observedMs) && Math.abs(raw.observedMs) <= 900000 ? raw.observedMs : null;
   return { version: 1, requestedSpeed: 4, pacing: 'source-gop', audio: 'muted', ...nums, spans, stop, observedMs };
 }
@@ -241,8 +363,12 @@ export function sourceAssessment(outcome, window) {
   const report = outcome.receipt;
   const { start, end, offset } = window;
   const durationMs = (end - start) * 1000;
-  const sample = Object.fromEntries(['firstMs', 'lastMs', 'videoMs', 'maxGapMs'].map(key => [key,
-    Number.isSafeInteger(report?.[key]) && report[key] >= 0 ? report[key] : null]));
+  const sample = Object.fromEntries(
+    ['firstMs', 'lastMs', 'videoMs', 'maxGapMs'].map(key => [
+      key,
+      Number.isSafeInteger(report?.[key]) && report[key] >= 0 ? report[key] : null,
+    ]),
+  );
   const videoCoverage = coverageReceipt(report);
   const epochs = archiveEpochs(report);
   const videoTrack = safeNumbers(report?.timing?.video, trackKeys);
@@ -252,62 +378,113 @@ export function sourceAssessment(outcome, window) {
   const input = report?.inputEvidence;
   const inputCounts = input?.version === 1 && safeNumbers(input, inputKeys, uint32Max);
   const sourceTiming = safeNumbers(report?.timing?.source, sourceTimingKeys, uint32Max);
-  const relativeOffset = value => Number.isSafeInteger(value) && value >= 0 && value < 900000 ? value : null;
-  const inputEvidence = inputCounts ? {
-    version: 1, ...inputCounts,
-    firstVideoOffsetMs: relativeOffset(input.firstVideoOffsetMs), lastVideoOffsetMs: relativeOffset(input.lastVideoOffsetMs),
-    ...safeNumbers(input, ['audioBeforeAnchorClocked', 'audioOutsideWindow'], uint32Max),
-    audioBeforeAnchorLastEndMs: Number.isSafeInteger(input.audioBeforeAnchorLastEndMs) &&
-      Math.abs(input.audioBeforeAnchorLastEndMs) < 2000000 ? input.audioBeforeAnchorLastEndMs : null,
-  } : null;
+  const relativeOffset = value => (Number.isSafeInteger(value) && value >= 0 && value < 900000 ? value : null);
+  const inputEvidence = inputCounts
+    ? {
+        version: 1,
+        ...inputCounts,
+        firstVideoOffsetMs: relativeOffset(input.firstVideoOffsetMs),
+        lastVideoOffsetMs: relativeOffset(input.lastVideoOffsetMs),
+        ...safeNumbers(input, ['audioBeforeAnchorClocked', 'audioOutsideWindow'], uint32Max),
+        audioBeforeAnchorLastEndMs:
+          Number.isSafeInteger(input.audioBeforeAnchorLastEndMs) && Math.abs(input.audioBeforeAnchorLastEndMs) < 2000000
+            ? input.audioBeforeAnchorLastEndMs
+            : null,
+      }
+    : null;
   const scan = window.scan === 4 ? scanReceipt(report, durationMs) : null;
-  const evidence = { version: 3, durationMs, requestedOffsetMs: offset,
+  const evidence = {
+    version: 3,
+    durationMs,
+    requestedOffsetMs: offset,
     ...sample,
-    trackTimingUnit: 'ticks', videoTrack, audioTrack, videoCoverage, epochs,
+    trackTimingUnit: 'ticks',
+    videoTrack,
+    audioTrack,
+    videoCoverage,
+    epochs,
     producer: { terminal: outcome.terminal ?? null, framed: outcome.terminal === 'complete' && !outcome.streamError },
-    audio: scan ? { status: 'intentionally-muted', reason: 'sampled-scan' }
+    audio: scan
+      ? { status: 'intentionally-muted', reason: 'sampled-scan' }
       : assessAudio(report, videoTrack, audioTrack, sourceTiming, inputEvidence),
     ...(sourceTiming && { sourceTiming }),
     ...(inputEvidence && { inputEvidence }),
-    ...(window.scan === 4 && { scan }) };
-  const result = (status, reason) => ({ status, reason, ...evidence,
-    video: { status: status === 'source-complete' ? 'source-video-complete'
-      : status === 'source-scan-ended' ? 'sampled' : 'unverified' },
+    ...(window.scan === 4 && { scan }),
+  };
+  const result = (status, reason) => ({
+    status,
+    reason,
+    ...evidence,
+    video: {
+      status:
+        status === 'source-complete'
+          ? 'source-video-complete'
+          : status === 'source-scan-ended'
+            ? 'sampled'
+            : 'unverified',
+    },
   });
   if (outcome.terminal === 'producer-error') return result('producer-error', 'producer-terminal-error');
   if (outcome.terminal !== 'complete' || outcome.streamError) return result('truncated', 'terminal-or-frame-invalid');
   if (!report) return result('missing-receipt', 'missing-source-receipt');
   if (window.scan === 4) {
-    return report.speed === 4 && report.start === start && report.reason === 'finished' && outcome.next === null &&
-      evidence.scan?.stop === 'verified-window-boundary' && evidence.scan.observedMs >= durationMs &&
+    return report.speed === 4 &&
+      report.start === start &&
+      report.reason === 'finished' &&
+      outcome.next === null &&
+      evidence.scan?.stop === 'verified-window-boundary' &&
+      evidence.scan.observedMs >= durationMs &&
       evidence.scan.spans.length > 1
-      ? result('source-scan-ended', 'sampled-window-ended') : result('invalid-coverage', 'unverified-scan-receipt');
+      ? result('source-scan-ended', 'sampled-window-ended')
+      : result('invalid-coverage', 'unverified-scan-receipt');
   }
-  if (!epochs || epochs.some(point => point.sourceMs >= durationMs)) return result('invalid-epoch-map', 'invalid-epoch-map');
+  if (!epochs || epochs.some(point => point.sourceMs >= durationMs))
+    return result('invalid-epoch-map', 'invalid-epoch-map');
   const finalEpoch = epochs.at(-1);
   const shift = finalEpoch ? finalEpoch.presentationMs - finalEpoch.sourceMs : 0;
-  if (report.start !== start || report.speed !== 1 ||
-      report.reason !== (outcome.next === null ? 'finished' : 'continuation') ||
-      !Number.isSafeInteger(report.firstMs) || report.firstMs < offset ||
-      !Number.isSafeInteger(report.lastMs) || report.lastMs <= report.firstMs || report.lastMs >= durationMs ||
-      !Number.isSafeInteger(report.videoMs) || report.videoMs <= 0 || report.videoMs > durationMs + shift + edgeToleranceMs) {
+  if (
+    report.start !== start ||
+    report.speed !== 1 ||
+    report.reason !== (outcome.next === null ? 'finished' : 'continuation') ||
+    !Number.isSafeInteger(report.firstMs) ||
+    report.firstMs < offset ||
+    !Number.isSafeInteger(report.lastMs) ||
+    report.lastMs <= report.firstMs ||
+    report.lastMs >= durationMs ||
+    !Number.isSafeInteger(report.videoMs) ||
+    report.videoMs <= 0 ||
+    report.videoMs > durationMs + shift + edgeToleranceMs
+  ) {
     return result('invalid-coverage', 'receipt-window-mismatch');
   }
   if (report.firstMs - offset > 3500) return result('partial-coverage', 'late-source-onset');
   if (durationMs - report.lastMs > edgeToleranceMs) return result('partial-coverage', 'early-source-tail');
   if (report.videoCoverage !== undefined || epochs.length) {
     const v = videoCoverage;
-    if (!v || v.overflow || !v.intervals || !videoTrack || videoTrack.timescale !== 90000 ||
-        !report.timing?.source?.absolute || v.presentationStartMs !== report.firstMs ||
-        v.presentationMs !== report.videoMs || v.presentationEndMs <= v.presentationStartMs ||
-        v.presentationEndMs - v.presentationStartMs < v.presentationMs ||
-        v.sourceStartMs > report.firstMs || v.sourceStartMs < offset ||
-        v.sourceEndMs <= report.lastMs || v.sourceEndMs > durationMs + 300 ||
-        v.presentationEndMs <= report.lastMs + shift || v.presentationEndMs > report.lastMs + shift + 300 ||
-        v.sourceUniqueMs <= 0 || v.sourceUniqueMs > v.sourceEndMs - v.sourceStartMs ||
-        v.repeatedSourceMs !== v.presentationMs - v.sourceUniqueMs ||
-        v.sourceLargestGapMs > v.sourceEndMs - v.sourceStartMs - v.sourceUniqueMs ||
-        videoTrack.firstTick !== 0 || videoTrack.endTick !== (v.presentationEndMs - v.presentationStartMs) * 90) {
+    if (
+      !v ||
+      v.overflow ||
+      !v.intervals ||
+      !videoTrack ||
+      videoTrack.timescale !== 90000 ||
+      !report.timing?.source?.absolute ||
+      v.presentationStartMs !== report.firstMs ||
+      v.presentationMs !== report.videoMs ||
+      v.presentationEndMs <= v.presentationStartMs ||
+      v.presentationEndMs - v.presentationStartMs < v.presentationMs ||
+      v.sourceStartMs > report.firstMs ||
+      v.sourceStartMs < offset ||
+      v.sourceEndMs <= report.lastMs ||
+      v.sourceEndMs > durationMs + 300 ||
+      v.presentationEndMs <= report.lastMs + shift ||
+      v.presentationEndMs > report.lastMs + shift + 300 ||
+      v.sourceUniqueMs <= 0 ||
+      v.sourceUniqueMs > v.sourceEndMs - v.sourceStartMs ||
+      v.repeatedSourceMs !== v.presentationMs - v.sourceUniqueMs ||
+      v.sourceLargestGapMs > v.sourceEndMs - v.sourceStartMs - v.sourceUniqueMs ||
+      videoTrack.firstTick !== 0 ||
+      videoTrack.endTick !== (v.presentationEndMs - v.presentationStartMs) * 90
+    ) {
       return result('invalid-coverage', 'unverified-source-intervals');
     }
     evidence.internalSourceGapMs = v.sourceEndMs - v.sourceStartMs - v.sourceUniqueMs;
@@ -315,14 +492,20 @@ export function sourceAssessment(outcome, window) {
     if (v.sourceLargestGapMs > edgeToleranceMs || evidence.internalSourceGapMs > edgeToleranceMs) {
       return result('partial-coverage', 'source-interior-gaps');
     }
-    if (evidence.internalPresentationGapMs > edgeToleranceMs) return result('partial-coverage', 'presentation-interior-gaps');
+    if (evidence.internalPresentationGapMs > edgeToleranceMs)
+      return result('partial-coverage', 'presentation-interior-gaps');
     if (report.timing.source.lateVideo > 0) return result('partial-coverage', 'unaccounted-video-frames');
   } else if (report.lastMs - report.firstMs - report.videoMs > edgeToleranceMs) {
     return result('partial-coverage', 'legacy-sample-span-deficit');
   }
   const stop = report.nativeStop;
-  if (stop && (!['window-end', 'unattributed'].includes(stop.category) || !Number.isSafeInteger(stop.observedMs) ||
-      stop.observedMs < durationMs || stop.previousMs !== report.lastMs)) {
+  if (
+    stop &&
+    (!['window-end', 'unattributed'].includes(stop.category) ||
+      !Number.isSafeInteger(stop.observedMs) ||
+      stop.observedMs < durationMs ||
+      stop.previousMs !== report.lastMs)
+  ) {
     return result('unexpected-source-boundary', 'producer-stop-outside-window-contract');
   }
   return result('source-complete', 'validated-source-window');
@@ -334,16 +517,30 @@ export function sourceCompletion(outcome, window) {
 
 export function sourceRecoverySecond({ outcome, window, timing }) {
   const { receipt, terminal, streamError, inputBytes, producerError } = outcome;
-  const validTerminal = (terminal === 'complete' && !streamError &&
-    receipt?.reason === (outcome.next === null ? 'finished' : 'continuation')) ||
-    (terminal === 'producer-error' && streamError === 'producer-error' &&
-      ['clipIncomplete', 'cameraUnavailable'].includes(producerError) && receipt?.reason === producerError);
+  const validTerminal =
+    (terminal === 'complete' &&
+      !streamError &&
+      receipt?.reason === (outcome.next === null ? 'finished' : 'continuation')) ||
+    (terminal === 'producer-error' &&
+      streamError === 'producer-error' &&
+      ['clipIncomplete', 'cameraUnavailable'].includes(producerError) &&
+      receipt?.reason === producerError);
   // The receipt is for the source, not a claim about the last rendered frame.
-  if (!validTerminal || !timing.sourceClockAbsolute || !inputBytes || receipt?.start !== window.start ||
-      receipt.speed !== 1 || !Number.isSafeInteger(receipt.videoMs) || receipt.videoMs <= 0 ||
-      !Number.isSafeInteger(receipt.firstMs) || receipt.firstMs < window.offset ||
-      !Number.isSafeInteger(receipt.lastMs) || receipt.lastMs <= receipt.firstMs ||
-      receipt.lastMs >= (window.end - window.start) * 1000) return undefined;
+  if (
+    !validTerminal ||
+    !timing.sourceClockAbsolute ||
+    !inputBytes ||
+    receipt?.start !== window.start ||
+    receipt.speed !== 1 ||
+    !Number.isSafeInteger(receipt.videoMs) ||
+    receipt.videoMs <= 0 ||
+    !Number.isSafeInteger(receipt.firstMs) ||
+    receipt.firstMs < window.offset ||
+    !Number.isSafeInteger(receipt.lastMs) ||
+    receipt.lastMs <= receipt.firstMs ||
+    receipt.lastMs >= (window.end - window.start) * 1000
+  )
+    return undefined;
   const epochs = archiveEpochs(receipt);
   if (!epochs || epochs.some(point => point.sourceMs >= (window.end - window.start) * 1000)) return undefined;
   return window.start + Math.floor(receipt.lastMs / 1000);
@@ -353,11 +550,19 @@ export function nextRecording(outcome, window, assessment = sourceAssessment(out
   if (assessment.status !== 'source-complete' || assessment.audio.status !== 'mux-timing-verified') return null;
   // The header is only an offer. The terminal may contradict it (e.g. a
   // worker opened only the first clip of a planned multi-clip window).
-  if (window.next !== window.end || outcome.next !== null && outcome.next !== window.next) return null;
+  if (window.next !== window.end || (outcome.next !== null && outcome.next !== window.next)) return null;
   return window.next * 1000;
 }
 
-export async function openRecordingSession({ port, channel, camera, signal, longToken, scanToken, browserHandoff = false }) {
+export async function openRecordingSession({
+  port,
+  channel,
+  camera,
+  signal,
+  longToken,
+  scanToken,
+  browserHandoff = false,
+}) {
   const origin = 'http://127.0.0.1:' + port;
   const consumer = new AbortController();
   const active = AbortSignal.any([signal, consumer.signal]);
@@ -390,21 +595,27 @@ export async function openRecordingSession({ port, channel, camera, signal, long
   let leaseEnded = null;
   let current;
   const closed = (async () => {
-    try { for await (const _ of lease) { /* The archive lease has no media. */ } }
-    catch { /* The media reader observes the same cancellation below. */ }
-    finally {
+    try {
+      for await (const _ of lease) {
+        /* The archive lease has no media. */
+      }
+    } catch {
+      /* The media reader observes the same cancellation below. */
+    } finally {
       leaseEnded = active.aborted ? 'cancelled' : 'peer-closed';
       consumer.abort();
     }
   })();
   return {
-    get leaseEnded() { return leaseEnded; },
+    get leaseEnded() {
+      return leaseEnded;
+    },
     signal: active,
     async open(at, { continuing = false, signal: readSignal } = {}) {
       active.throwIfAborted();
       readSignal?.throwIfAborted();
       if (current) throw new Error('The previous archive response is still active.');
-      const mediaAbort = current = new AbortController();
+      const mediaAbort = (current = new AbortController());
       const streamSignal = AbortSignal.any([active, mediaAbort.signal, ...(readSignal ? [readSignal] : [])]);
       function close() {
         mediaAbort.abort();
@@ -412,40 +623,85 @@ export async function openRecordingSession({ port, channel, camera, signal, long
       }
       try {
         const archive = device + '/archive';
-        const catalogue = await (await request(archive + '?at=' + Math.floor(at / 1000) + '&view=' + owner, streamSignal)).json();
+        const catalogue = await (
+          await request(archive + '?at=' + Math.floor(at / 1000) + '&view=' + owner, streamSignal)
+        ).json();
         const entry = catalogue.match;
-        if (!entry || !Number.isSafeInteger(entry.start) || entry.start < 1 || entry.start > 0xffffffff ||
-            !Number.isSafeInteger(entry.duration) || entry.duration < 1 || entry.duration > 900 ||
-            at < entry.start * 1000 || at >= (entry.start + entry.duration) * 1000 ||
-            continuing && (catalogue.catalogStatus !== 'complete' || entry.start * 1000 !== at)) {
+        if (
+          !entry ||
+          !Number.isSafeInteger(entry.start) ||
+          entry.start < 1 ||
+          entry.start > 0xffffffff ||
+          !Number.isSafeInteger(entry.duration) ||
+          entry.duration < 1 ||
+          entry.duration > 900 ||
+          at < entry.start * 1000 ||
+          at >= (entry.start + entry.duration) * 1000 ||
+          (continuing && (catalogue.catalogStatus !== 'complete' || entry.start * 1000 !== at))
+        ) {
           throw new Error('The selected time has no verified catalogue entry.');
         }
         const offset = at - entry.start * 1000;
-        const query = new URLSearchParams({ view: owner, stream: '1', continuous: '1', offset: String(offset), ...(scanToken && { speed: '4' }) });
+        const query = new URLSearchParams({
+          view: owner,
+          stream: '1',
+          continuous: '1',
+          offset: String(offset),
+          ...(scanToken && { speed: '4' }),
+        });
         const response = await request(archive + '/' + entry.start + '?' + query, streamSignal, {
-          'x-camera-archive-trace': '1', 'x-camera-archive-companion': '1', ...(longToken && { 'x-camera-archive-long-native': longToken }),
+          'x-camera-archive-trace': '1',
+          'x-camera-archive-companion': '1',
+          ...(longToken && { 'x-camera-archive-long-native': longToken }),
           ...(scanToken && { 'x-camera-archive-scan-four': scanToken }),
         });
-        if ((scanToken && response.headers.get('x-camera-native-scan') !== '4') || !response.body || !/^video\/mp4(?:$|;)/i.test(response.headers.get('x-camera-video-type') ?? '')) {
+        if (
+          (scanToken && response.headers.get('x-camera-native-scan') !== '4') ||
+          !response.body ||
+          !/^video\/mp4(?:$|;)/i.test(response.headers.get('x-camera-video-type') ?? '')
+        ) {
           await response.body?.cancel();
           throw new Error('Unexpected camera media format.');
         }
         const startHeader = response.headers.get('x-camera-start-offset');
         const endHeader = response.headers.get('x-camera-run-end');
-        const borders = (response.headers.get('x-camera-native-borders') ?? '').split(',').filter(value => /^\d{1,3}$/.test(value)).map(Number);
-        const declared = /^\d{1,10}$/.test(endHeader ?? '') && Number(endHeader) >= entry.start + entry.duration
-          && Number(endHeader) <= entry.start + 900 ? Number(endHeader) : null;
+        const borders = (response.headers.get('x-camera-native-borders') ?? '')
+          .split(',')
+          .filter(value => /^\d{1,3}$/.test(value))
+          .map(Number);
+        const declared =
+          /^\d{1,10}$/.test(endHeader ?? '') &&
+          Number(endHeader) >= entry.start + entry.duration &&
+          Number(endHeader) <= entry.start + 900
+            ? Number(endHeader)
+            : null;
         const offered = /^1:([1-9]\d{0,9}):([1-9]\d{0,2})$/.exec(response.headers.get('x-camera-next-window') ?? '');
-        const window = { start: entry.start, offset, end: declared ?? entry.start + entry.duration, scan: scanToken ? 4 : 1,
-          next: catalogue.catalogStatus === 'complete' && offered && Number(offered[1]) <= 0xffffffff ? Number(offered[1]) : null };
+        const window = {
+          start: entry.start,
+          offset,
+          end: declared ?? entry.start + entry.duration,
+          scan: scanToken ? 4 : 1,
+          next:
+            catalogue.catalogStatus === 'complete' && offered && Number(offered[1]) <= 0xffffffff
+              ? Number(offered[1])
+              : null,
+        };
         const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null };
         return {
-          outcome, window, media: recordingMedia(response.body, outcome), signal: streamSignal,
-          timing: { requestedOffsetMs: offset, sourceClockAbsolute: response.headers.get('x-camera-source-clock') === 'absolute',
+          outcome,
+          window,
+          media: recordingMedia(response.body, outcome),
+          signal: streamSignal,
+          timing: {
+            requestedOffsetMs: offset,
+            sourceClockAbsolute: response.headers.get('x-camera-source-clock') === 'absolute',
             firstSourceOffsetMs: /^\d{1,6}$/.test(startHeader ?? '') ? Number(startHeader) : null,
             runDurationMs: (window.end - window.start) * 1000,
-            catalogueStatus: ['complete', 'stale', 'partial'].includes(catalogue.catalogStatus) ? catalogue.catalogStatus : null,
-            indexedBorderOffsetsMs: borders.map(seconds => seconds * 1000) },
+            catalogueStatus: ['complete', 'stale', 'partial'].includes(catalogue.catalogStatus)
+              ? catalogue.catalogStatus
+              : null,
+            indexedBorderOffsetsMs: borders.map(seconds => seconds * 1000),
+          },
           close,
         };
       } catch (error) {
@@ -453,6 +709,9 @@ export async function openRecordingSession({ port, channel, camera, signal, long
         throw error;
       }
     },
-    async close() { consumer.abort(); await closed; },
+    async close() {
+      consumer.abort();
+      await closed;
+    },
   };
 }

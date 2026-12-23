@@ -8,10 +8,17 @@ const maxResponse = 8 * 1024 * 1024;
 function validListener(value: unknown): value is PortListener {
   if (typeof value !== 'object' || value === null) return false;
   const row = value as Record<string, unknown>;
-  return (row.protocol === 'TCP' || row.protocol === 'UDP') &&
-    typeof row.pid === 'number' && Number.isSafeInteger(row.pid) && row.pid >= 0 &&
-    typeof row.port === 'number' && Number.isInteger(row.port) && row.port >= 0 && row.port <= 65535 &&
-    typeof row.loopback === 'boolean';
+  return (
+    (row.protocol === 'TCP' || row.protocol === 'UDP') &&
+    typeof row.pid === 'number' &&
+    Number.isSafeInteger(row.pid) &&
+    row.pid >= 0 &&
+    typeof row.port === 'number' &&
+    Number.isInteger(row.port) &&
+    row.port >= 0 &&
+    row.port <= 65535 &&
+    typeof row.loopback === 'boolean'
+  );
 }
 
 export function parsePortListeners(response: string): PortListener[] {
@@ -90,8 +97,10 @@ export class PortReader {
         const prefix = pending.id + ' ';
         if (!response.startsWith(prefix)) throw new Error('Response does not match request');
         rows = parsePortListeners(response.slice(prefix.length));
+      } catch {
+        fail(new Error('Invalid port ownership response'));
+        return;
       }
-      catch { fail(new Error('Invalid port ownership response')); return; }
       response = '';
       this.#pending = null;
       clearTimeout(pending.timer);
@@ -104,16 +113,27 @@ export class PortReader {
     if (this.#closed) return Promise.reject(new Error('Port ownership reader is closed'));
     if (this.#pending) return this.#pending.promise;
     let child: ChildProcessWithoutNullStreams;
-    try { child = this.#child ?? this.#connect(); }
-    catch (error) { return Promise.reject(error); }
+    try {
+      child = this.#child ?? this.#connect();
+    } catch (error) {
+      return Promise.reject(error);
+    }
     let resolve!: Pending['resolve'];
     let reject!: Pending['reject'];
-    const promise = new Promise<PortListener[]>((yes, no) => { resolve = yes; reject = no; });
+    const promise = new Promise<PortListener[]>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
     const id = randomUUID().replaceAll('-', '');
     const timer = setTimeout(() => this.#discard(child, new Error('Port ownership request timed out')), this.#timeout);
     this.#pending = { id, promise, resolve, reject, timer };
-    try { child.stdin.write('ports ' + id + '\n', error => { if (error) this.#discard(child, error); }); }
-    catch (error) { this.#discard(child, error instanceof Error ? error : new Error('Port ownership request failed')); }
+    try {
+      child.stdin.write('ports ' + id + '\n', error => {
+        if (error) this.#discard(child, error);
+      });
+    } catch (error) {
+      this.#discard(child, error instanceof Error ? error : new Error('Port ownership request failed'));
+    }
     return promise;
   }
 

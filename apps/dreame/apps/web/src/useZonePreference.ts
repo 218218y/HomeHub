@@ -17,9 +17,12 @@ export function useZonePreference(device: string): [ZonePreference, (next: ZoneP
     window.addEventListener(changed, sync);
     return () => window.removeEventListener(changed, sync);
   }, [device]);
-  const change = useCallback((next: ZonePreference) => {
-    writeZonePreference(device, next);
-    window.dispatchEvent(new CustomEvent<Change>(changed, { detail: { device, preference: next } }));
-  }, [device]);
+  const change = useCallback(
+    (next: ZonePreference) => {
+      writeZonePreference(device, next);
+      window.dispatchEvent(new CustomEvent<Change>(changed, { detail: { device, preference: next } }));
+    },
+    [device],
+  );
   return [preference, change];
 }

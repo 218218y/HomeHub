@@ -4,7 +4,7 @@ import { safelyReportFailure } from './rpc.mts';
 import type { Failure } from './rpc.mts';
 
 const statuses = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
-type Status = typeof statuses[number];
+type Status = (typeof statuses)[number];
 type Entry = Partial<Failure> & {
   id: string;
   action: string;
@@ -27,30 +27,56 @@ const invalidRequest = (message: string) => Object.assign(new Error(message), { 
 function validEntry(value: unknown): value is Entry {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const item: Record<string, unknown> = Object.fromEntries(Object.entries(value));
-  return safeId(item.id) && typeof item.action === 'string' && Array.isArray(item.args) &&
-    item.args.every(arg => typeof arg === 'string') && statuses.some(status => status === item.status) &&
+  return (
+    safeId(item.id) &&
+    typeof item.action === 'string' &&
+    Array.isArray(item.args) &&
+    item.args.every(arg => typeof arg === 'string') &&
+    statuses.some(status => status === item.status) &&
     (item.clientRequest === undefined || typeof item.clientRequest === 'boolean') &&
-    ['queuedAt', 'startedAt', 'endedAt', 'error', 'errorId', 'errorCode'].every(key =>
-      item[key] === undefined || typeof item[key] === 'string');
+    ['queuedAt', 'startedAt', 'endedAt', 'error', 'errorId', 'errorCode'].every(
+      key => item[key] === undefined || typeof item[key] === 'string',
+    )
+  );
 }
 
 export async function operations(
-  directory: string, run: (action: string, args: string[]) => unknown,
-  reportFailure: (error: unknown, action: string, component: string | undefined, id: string) => Failure | Promise<Failure> =
-    error => ({ error: error instanceof Error && 'expose' in error && error.expose
-      ? error.message : 'Operation failed. See the local event log.' }),
+  directory: string,
+  run: (action: string, args: string[]) => unknown,
+  reportFailure: (
+    error: unknown,
+    action: string,
+    component: string | undefined,
+    id: string,
+  ) => Failure | Promise<Failure> = error => ({
+    error:
+      error instanceof Error && 'expose' in error && error.expose
+        ? error.message
+        : 'Operation failed. See the local event log.',
+  }),
   progress: (entry: Readonly<Pick<Entry, 'id' | 'action' | 'args'>>, code: string) => void = () => {},
 ) {
   const file = join(directory, 'operations.json');
   const expiration = join(directory, 'operations-expiry.json');
   const input: unknown = await optional(file, []);
-  if (!Array.isArray(input) || !input.every(validEntry) || new Set(input.map(entry => entry.id)).size !== input.length) {
+  if (
+    !Array.isArray(input) ||
+    !input.every(validEntry) ||
+    new Set(input.map(entry => entry.id)).size !== input.length
+  ) {
     throw new Error('Invalid operations journal');
   }
   const checkpoint: unknown = await optional(expiration, { format: 1, cutoff: 0 });
-  if (!checkpoint || typeof checkpoint !== 'object' || !('format' in checkpoint) || checkpoint.format !== 1 ||
-      !('cutoff' in checkpoint) || typeof checkpoint.cutoff !== 'number' ||
-      !Number.isSafeInteger(checkpoint.cutoff) || checkpoint.cutoff < 0) {
+  if (
+    !checkpoint ||
+    typeof checkpoint !== 'object' ||
+    !('format' in checkpoint) ||
+    checkpoint.format !== 1 ||
+    !('cutoff' in checkpoint) ||
+    typeof checkpoint.cutoff !== 'number' ||
+    !Number.isSafeInteger(checkpoint.cutoff) ||
+    checkpoint.cutoff < 0
+  ) {
     throw new Error('Invalid operations expiry checkpoint');
   }
   let cutoff = checkpoint.cutoff;
@@ -59,7 +85,7 @@ export async function operations(
   let dirty = records.some(pending);
   if (dirty) {
     const endedAt = new Date().toISOString();
-    records = records.map(entry => pending(entry) ? { ...entry, status: 'interrupted', endedAt } : entry);
+    records = records.map(entry => (pending(entry) ? { ...entry, status: 'interrupted', endedAt } : entry));
   }
   let saving = Promise.resolve();
   let journalUnavailable = false;
@@ -69,8 +95,9 @@ export async function operations(
     const transaction = saving.then(async () => {
       const next = await change(records);
       if (next === records && !dirty && !journalUnavailable) return;
-      try { await write(file, next); }
-      catch (error) {
+      try {
+        await write(file, next);
+      } catch (error) {
         journalUnavailable = true;
         if (!terminal) throw error;
         records = next;
@@ -85,15 +112,21 @@ export async function operations(
     return transaction;
   }
   function set(id: string, fields: Partial<Entry>, terminal = false) {
-    return mutate(entries => entries.map(entry => entry.id === id ? { ...entry, ...fields } : entry), terminal);
+    return mutate(entries => entries.map(entry => (entry.id === id ? { ...entry, ...fields } : entry)), terminal);
   }
-  const flush = () => dirty || journalUnavailable || expiryUnavailable ? mutate(async entries => {
-    if (expiryUnavailable) {
-      try { await advanceExpiry(Date.now()); }
-      catch { /* Keep retrying the expiry checkpoint without interrupting the supervisor. */ }
-    }
-    return entries;
-  }, true) : Promise.resolve();
+  const flush = () =>
+    dirty || journalUnavailable || expiryUnavailable
+      ? mutate(async entries => {
+          if (expiryUnavailable) {
+            try {
+              await advanceExpiry(Date.now());
+            } catch {
+              /* Keep retrying the expiry checkpoint without interrupting the supervisor. */
+            }
+          }
+          return entries;
+        }, true)
+      : Promise.resolve();
   await flush();
   async function advanceExpiry(now: number) {
     observedCutoff = Math.max(observedCutoff, now - requestTTL);
@@ -111,9 +144,18 @@ export async function operations(
     }
   }
   async function execute(entry: Entry) {
-    try { await set(entry.id, { status: 'running', startedAt: new Date().toISOString() }); }
-    catch {
-      await set(entry.id, { status: 'interrupted', endedAt: new Date().toISOString(), error: 'Maintenance could not start because its journal is unavailable.' }, true);
+    try {
+      await set(entry.id, { status: 'running', startedAt: new Date().toISOString() });
+    } catch {
+      await set(
+        entry.id,
+        {
+          status: 'interrupted',
+          endedAt: new Date().toISOString(),
+          error: 'Maintenance could not start because its journal is unavailable.',
+        },
+        true,
+      );
       return;
     }
     progress(entry, 'started');
@@ -124,13 +166,13 @@ export async function operations(
       const failure = await safelyReportFailure(() => reportFailure(error, entry.action, entry.args[0], entry.id));
       outcome = { status: 'failed', ...failure };
     }
-    progress(entry, outcome.status === 'failed' ? outcome.errorCode ?? 'failed' : 'completed');
+    progress(entry, outcome.status === 'failed' ? (outcome.errorCode ?? 'failed') : 'completed');
     await set(entry.id, { ...outcome, endedAt: new Date().toISOString() }, true);
   }
   return {
-    get: (id?: string) => id ? records.find(entry => entry.id === id) || null : records.toReversed().slice(0, 100),
+    get: (id?: string) => (id ? records.find(entry => entry.id === id) || null : records.toReversed().slice(0, 100)),
     pending: () => records.some(pending),
-    status: () => journalUnavailable || expiryUnavailable ? 'journalUnavailable' : 'ready',
+    status: () => (journalUnavailable || expiryUnavailable ? 'journalUnavailable' : 'ready'),
     flush,
     async enqueue(action: string, args: string[], requestId?: string) {
       let entry: Entry | undefined;
@@ -142,8 +184,12 @@ export async function operations(
           if (!safeId(requestId)) throw invalidRequest('Invalid maintenance request ID');
           existing = entries.find(item => item.id === requestId);
           if (existing) {
-            if (!existing.clientRequest || existing.action !== action || existing.args.length !== args.length ||
-                existing.args.some((arg, index) => arg !== args[index])) {
+            if (
+              !existing.clientRequest ||
+              existing.action !== action ||
+              existing.args.length !== args.length ||
+              existing.args.some((arg, index) => arg !== args[index])
+            ) {
               throw invalidRequest('Maintenance request ID already belongs to another action');
             }
             return entries;
@@ -155,13 +201,18 @@ export async function operations(
             throw invalidRequest('Maintenance request limit reached');
           }
         }
-        if (entries.filter(pending).length >= 8 ||
-            entries.some(other => pending(other) && other.args[0] === args[0])) {
+        if (entries.filter(pending).length >= 8 || entries.some(other => pending(other) && other.args[0] === args[0])) {
           throw invalidRequest('A maintenance operation is already pending for this component');
         }
         const recent = new Set(entries.filter(other => !pending(other)).slice(-99));
-        entry = { id: requestId ?? crypto.randomUUID().replaceAll('-', ''), action, args: [...args],
-          status: 'queued', queuedAt: new Date(now).toISOString(), ...(requestId && { clientRequest: true }) };
+        entry = {
+          id: requestId ?? crypto.randomUUID().replaceAll('-', ''),
+          action,
+          args: [...args],
+          status: 'queued',
+          queuedAt: new Date(now).toISOString(),
+          ...(requestId && { clientRequest: true }),
+        };
         return [...entries.filter(other => pending(other) || recent.has(other) || protect(other, cutoff)), entry];
       });
       if (existing) return existing;

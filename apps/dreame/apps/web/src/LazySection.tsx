@@ -15,15 +15,32 @@ type Props = { children: ReactNode; t: (key: TextKey) => string };
 export class LazySection extends Component<Props, { failed: boolean }> {
   state = { failed: false };
 
-  static getDerivedStateFromError() { return { failed: true }; }
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
 
   render() {
     const { children, t } = this.props;
-    if (this.state.failed) return <section className="panel detail" role="alert">
-      <h2>{t('screenFailedTitle')}</h2>
-      <p className="info-copy">{t('screenFailedHint')}</p>
-      <button type="button" className="secondary-button" onClick={() => window.location.reload()}>{t('reloadPage')}</button>
-    </section>;
-    return <Suspense fallback={<p className="info-copy" role="status">{t('loading')}</p>}>{children}</Suspense>;
+    if (this.state.failed)
+      return (
+        <section className="panel detail" role="alert">
+          <h2>{t('screenFailedTitle')}</h2>
+          <p className="info-copy">{t('screenFailedHint')}</p>
+          <button type="button" className="secondary-button" onClick={() => window.location.reload()}>
+            {t('reloadPage')}
+          </button>
+        </section>
+      );
+    return (
+      <Suspense
+        fallback={
+          <p className="info-copy" role="status">
+            {t('loading')}
+          </p>
+        }
+      >
+        {children}
+      </Suspense>
+    );
   }
 }

@@ -53,7 +53,9 @@ export async function carrySafetyState(id: ComponentId, target: string, source: 
         }
         return 'known';
       }
-    } finally { await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); }
+    } finally {
+      await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
+    }
   }
   // Whatever the restored data says, a command may have been sent after it was written.
   if (id === 'camera') {
@@ -75,8 +77,11 @@ const historyMark = 'history-unknown.json';
 const deviceFile = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/i;
 
 async function json(path: string): Promise<unknown> {
-  try { return JSON.parse(await fs.readFile(path, 'utf8')); }
-  catch { return undefined; }
+  try {
+    return JSON.parse(await fs.readFile(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
 }
 
 async function names(directory: string): Promise<string[]> {
@@ -95,9 +100,15 @@ async function setAsideUnfinishedExclusions(receipts: string) {
   for (const name of await names(runs)) {
     if (!deviceFile.test(name)) continue;
     const record = await json(join(runs, name));
-    if (typeof record !== 'object' || record === null || !('phase' in record) ||
-        typeof record.phase !== 'string' || record.phase === 'held' ||
-        ('coordinated' in record && record.coordinated !== null)) continue;
+    if (
+      typeof record !== 'object' ||
+      record === null ||
+      !('phase' in record) ||
+      typeof record.phase !== 'string' ||
+      record.phase === 'held' ||
+      ('coordinated' in record && record.coordinated !== null)
+    )
+      continue;
     const review = join(receipts, 'unreconciled-exclusion-runs');
     await fs.mkdir(review, { recursive: true });
     await fs.rename(join(runs, name), join(review, name));
@@ -115,7 +126,14 @@ export async function voicePackRequestOpen(directory: string, now = Date.now()):
     const record = await json(join(folder, name));
     if (typeof record !== 'object' || record === null) return true;
     if ('delivery' in record && (record.delivery === 'verified' || record.delivery === 'rejected')) continue;
-    const at = name === historyMark ? ('since' in record ? record.since : undefined) : ('issued' in record ? record.issued : undefined);
+    const at =
+      name === historyMark
+        ? 'since' in record
+          ? record.since
+          : undefined
+        : 'issued' in record
+          ? record.issued
+          : undefined;
     // A time in the future means the clock moved; that proves nothing either.
     if (typeof at !== 'number' || at > now || now - at < voiceWindow) return true;
   }

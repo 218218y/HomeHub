@@ -28,8 +28,11 @@ const menuReconnect = $('#menu-reconnect');
 const menuDirect = $('#menu-direct');
 const viaNote = $('#via-note');
 const viaChoices = {
-  auto: $('#via-auto'), 'remote-first': $('#via-remote-first'), 'local-first': $('#via-local-first'),
-  local: $('#via-local'), remote: $('#via-remote'),
+  auto: $('#via-auto'),
+  'remote-first': $('#via-remote-first'),
+  'local-first': $('#via-local-first'),
+  local: $('#via-local'),
+  remote: $('#via-remote'),
 };
 const banner = $('#lost-banner');
 const bannerText = $('#lost-text');
@@ -38,7 +41,9 @@ const bannerSwitch = $('#lost-switch');
 
 const paths = ['local', 'remote'].filter(path => typeof gateways[path] === 'string');
 // The site's own order; a path the configuration did not order still comes last.
-const siteOrder = [...new Set([...(Array.isArray(preferredOrder) ? preferredOrder : []), ...paths])].filter(path => paths.includes(path));
+const siteOrder = [...new Set([...(Array.isArray(preferredOrder) ? preferredOrder : []), ...paths])].filter(path =>
+  paths.includes(path),
+);
 const short = { local: 'מקומי', remote: 'מרחוק' };
 const named = { local: 'החיבור המקומי', remote: 'החיבור מרחוק' };
 const switchTo = { local: 'מעבר לחיבור המקומי', remote: 'מעבר לחיבור מרחוק' };
@@ -55,7 +60,10 @@ const collapseDelay = 4000;
 // A path refused by its gateway (this device is not allowed there) is not tried by itself for a day.
 const refusalMemory = 86400000;
 // The first name this browser knows decides; local is usually loopback, remote a private address.
-const permissionNames = { local: ['loopback-network', 'local-network-access'], remote: ['local-network', 'local-network-access'] };
+const permissionNames = {
+  local: ['loopback-network', 'local-network-access'],
+  remote: ['local-network', 'local-network-access'],
+};
 const advice = {
   local: {
     network: 'השירות במחשב זה לא ענה. ודאו ש־HomeHub פועל במחשב זה.',
@@ -77,21 +85,44 @@ const advice = {
 const failures = new Set(['network', 'timeout', 'refused', 'unexpected', 'denied', 'notReady']);
 
 const storage = {
-  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
-  set(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } },
+  get(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };
 // Private browsing or blocked storage: choices last for this visit only, and the menu says so.
 let storageWorks;
-try { localStorage.setItem('homehub.storage-check', '1'); localStorage.removeItem('homehub.storage-check'); storageWorks = true; } catch { storageWorks = false; }
+try {
+  localStorage.setItem('homehub.storage-check', '1');
+  localStorage.removeItem('homehub.storage-check');
+  storageWorks = true;
+} catch {
+  storageWorks = false;
+}
 const modes = ['auto', 'remote-first', 'local-first', 'local', 'remote'];
-const applicable = via => via === 'auto' || (paths.length > 1 && (via === 'remote-first' || via === 'local-first') && paths.includes(via.split('-')[0])) ||
+const applicable = via =>
+  via === 'auto' ||
+  (paths.length > 1 && (via === 'remote-first' || via === 'local-first') && paths.includes(via.split('-')[0])) ||
   ((via === 'local' || via === 'remote') && paths.includes(via));
 let override = null;
 let visitChoice = null;
 try {
   const requested = new URLSearchParams(location.search).get('via');
   if (modes.includes(requested) && applicable(requested)) override = requested;
-} catch { override = null; }
+} catch {
+  override = null;
+}
 let attempt;
 let everConnected = false;
 let collapseTimer;
@@ -116,13 +147,20 @@ const other = path => paths.find(item => item !== path);
  */
 function readMemory() {
   let saved;
-  try { saved = JSON.parse(storage.get('homehub.paths') ?? 'null'); } catch { saved = null; }
+  try {
+    saved = JSON.parse(storage.get('homehub.paths') ?? 'null');
+  } catch {
+    saved = null;
+  }
   const memory = {};
   for (const path of paths) {
     const entry = saved?.[path];
     if (!entry || typeof entry !== 'object') continue;
     const known = (entry.result === 'ok' || failures.has(entry.result)) && Number.isFinite(entry.at);
-    memory[path] = { ...(known && { result: entry.result, at: entry.at }), ...(Number.isFinite(entry.okAt) && { okAt: entry.okAt }) };
+    memory[path] = {
+      ...(known && { result: entry.result, at: entry.at }),
+      ...(Number.isFinite(entry.okAt) && { okAt: entry.okAt }),
+    };
   }
   return memory;
 }
@@ -138,7 +176,11 @@ const succeeded = (path, memory) => memory[path]?.okAt !== undefined || storage.
 
 async function permission(path) {
   for (const name of permissionNames[path]) {
-    try { return (await navigator.permissions.query({ name })).state; } catch { /* Not known to this browser. */ }
+    try {
+      return (await navigator.permissions.query({ name })).state;
+    } catch {
+      /* Not known to this browser. */
+    }
   }
   return 'unsupported';
 }
@@ -161,12 +203,20 @@ function connectsWithoutClick(path, state, memory) {
 async function probe(path, timeout, signal) {
   const controller = new AbortController();
   let expired = false;
-  const timer = setTimeout(() => { expired = true; controller.abort(); }, timeout);
+  const timer = setTimeout(() => {
+    expired = true;
+    controller.abort();
+  }, timeout);
   const abort = () => controller.abort();
   signal.addEventListener('abort', abort);
   try {
     const response = await fetch(gateways[path] + '/homehub-probe', {
-      mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'origin', signal: controller.signal,
+      mode: 'cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      referrerPolicy: 'origin',
+      signal: controller.signal,
     });
     if (response.status === 403) return 'refused';
     if (!response.ok) return 'unexpected';
@@ -186,7 +236,12 @@ function setFrame(origin) {
     // The sandbox preserves the gateway's cross-origin identity and cookies.
     // Never insert an initial about:blank iframe belonging to this origin.
     next.src = origin + '/';
-    next.setAttribute('allow', ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network'].map(feature => feature + ' ' + origin).join('; '));
+    next.setAttribute(
+      'allow',
+      ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network']
+        .map(feature => feature + ' ' + origin)
+        .join('; '),
+    );
   } else {
     next.id = 'gateway';
     next.hidden = true;
@@ -199,7 +254,9 @@ function setFrame(origin) {
 }
 
 /** starting (before the script decides) → connecting (by itself) or landing (the welcome) → connected. */
-function phase(name) { shell.setAttribute('data-phase', name); }
+function phase(name) {
+  shell.setAttribute('data-phase', name);
+}
 function say(text) {
   status.textContent = text;
   startingText.textContent = text || 'מתחבר לבית…';
@@ -243,13 +300,17 @@ function closeMenu(restoreFocus) {
 }
 function collapseLater() {
   clearTimeout(collapseTimer);
-  collapseTimer = setTimeout(() => { if (menu.hidden) badge.setAttribute('data-collapsed', ''); }, collapseDelay);
+  collapseTimer = setTimeout(() => {
+    if (menu.hidden) badge.setAttribute('data-collapsed', '');
+  }, collapseDelay);
 }
 function showNote(text) {
   clearTimeout(noteTimer);
   note.textContent = text;
   note.hidden = false;
-  noteTimer = setTimeout(() => { note.hidden = true; }, collapseDelay);
+  noteTimer = setTimeout(() => {
+    note.hidden = true;
+  }, collapseDelay);
 }
 
 function release(current) {
@@ -294,8 +355,18 @@ function stop(current, message, results) {
  */
 async function start({ list, gesture, initial }) {
   if (attempt) release(attempt);
-  const current = attempt = { controller: new AbortController(), ready: false, path: undefined, frame: undefined, timer: undefined,
-    watch: undefined, initial, gesture, list, results: {} };
+  const current = (attempt = {
+    controller: new AbortController(),
+    ready: false,
+    path: undefined,
+    frame: undefined,
+    timer: undefined,
+    watch: undefined,
+    initial,
+    gesture,
+    list,
+    results: {},
+  });
   if (gesture) {
     landing('', null);
     connect.textContent = 'ביטול חיבור';
@@ -316,7 +387,9 @@ async function choose(current, list) {
   current.controller.signal.addEventListener('abort', cancel);
   const outcome = {};
   const started = new Set();
-  let graceTimer, graceOver = false, finished = false;
+  let graceTimer,
+    graceOver = false,
+    finished = false;
   const chosen = await new Promise(resolve => {
     const finish = path => {
       if (finished) return;
@@ -327,8 +400,16 @@ async function choose(current, list) {
     const launch = path => {
       started.add(path);
       const prompting = states[path] === 'prompt';
-      say(prompting ? 'אם הדפדפן מבקש גישה לרשת המקומית, אשרו אותה עבור אתר זה (' + named[path] + ').'
-        : 'בודק את ' + candidates.filter(item => states[item] !== 'prompt').map(item => named[item]).join(' ואת ') + '…');
+      say(
+        prompting
+          ? 'אם הדפדפן מבקש גישה לרשת המקומית, אשרו אותה עבור אתר זה (' + named[path] + ').'
+          : 'בודק את ' +
+              candidates
+                .filter(item => states[item] !== 'prompt')
+                .map(item => named[item])
+                .join(' ואת ') +
+              '…',
+      );
       void probe(path, prompting ? promptTimeout : probeTimeout[path], race.signal).then(result => {
         if (result === 'cancelled' || attempt !== current) return finish(undefined);
         outcome[path] = result !== 'ok' && states[path] === 'denied' ? 'denied' : result;
@@ -350,7 +431,10 @@ async function choose(current, list) {
         const answered = candidates.slice(index + 1).find(item => outcome[item] === 'ok');
         if (answered && states[path] !== 'prompt') {
           if (graceOver) return finish(answered);
-          graceTimer ??= setTimeout(() => { graceOver = true; decide(); }, preferenceGrace);
+          graceTimer ??= setTimeout(() => {
+            graceOver = true;
+            decide();
+          }, preferenceGrace);
         }
         return;
       }
@@ -364,10 +448,18 @@ async function choose(current, list) {
   if (attempt !== current) return;
   Object.assign(current.results, outcome);
   if (!chosen) {
-    return stop(current, current.gesture ? 'לא הצלחנו להתחבר לבית. אפשר לנסות שוב.' : 'החיבור האוטומטי לא הצליח. אפשר לנסות שוב.', current.results);
+    return stop(
+      current,
+      current.gesture ? 'לא הצלחנו להתחבר לבית. אפשר לנסות שוב.' : 'החיבור האוטומטי לא הצליח. אפשר לנסות שוב.',
+      current.results,
+    );
   }
   // If the chosen interface never becomes ready, the first connection may still try the others.
-  open(current, chosen, candidates.filter(path => path !== chosen && !failures.has(outcome[path])));
+  open(
+    current,
+    chosen,
+    candidates.filter(path => path !== chosen && !failures.has(outcome[path])),
+  );
 }
 
 function open(current, path, rest) {
@@ -461,14 +553,29 @@ if (location.origin !== cloudOrigin || !paths.length) {
   connect.disabled = false;
   window.addEventListener('message', event => {
     const current = attempt;
-    if (!current || current.ready || !current.path || event.origin !== gateways[current.path] || !current.frame?.contentWindow ||
-        event.source !== current.frame.contentWindow) return;
+    if (
+      !current ||
+      current.ready ||
+      !current.path ||
+      event.origin !== gateways[current.path] ||
+      !current.frame?.contentWindow ||
+      event.source !== current.frame.contentWindow
+    )
+      return;
     const data = event.data;
     // A gateway older than the path field is accepted; a different path is not.
-    if (data?.type !== 'homehub:gateway-ready' || data.version !== 1 || (data.path !== undefined && data.path !== current.path)) return;
+    if (
+      data?.type !== 'homehub:gateway-ready' ||
+      data.version !== 1 ||
+      (data.path !== undefined && data.path !== current.path)
+    )
+      return;
     clearTimeout(current.timer);
     current.ready = true;
-    const focusGateway = document.activeElement === connect || document.activeElement === direct || document.activeElement === startingCancel;
+    const focusGateway =
+      document.activeElement === connect ||
+      document.activeElement === direct ||
+      document.activeElement === startingCancel;
     welcome.hidden = true;
     header.hidden = true;
     current.frame.hidden = false;
@@ -498,8 +605,10 @@ if (location.origin !== cloudOrigin || !paths.length) {
   menu.addEventListener('keydown', event => {
     const items = menuItems();
     const index = items.indexOf(document.activeElement);
-    if (event.key === 'Escape') { event.preventDefault(); closeMenu(true); }
-    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeMenu(true);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
     } else if (event.key === 'Home' || event.key === 'End') {
@@ -545,11 +654,13 @@ if (location.origin !== cloudOrigin || !paths.length) {
   const memory = readMemory();
   const welcomeText = 'לחצו על התחברות לבית כדי לפתוח את HomeHub.';
   if (!paths.some(path => succeeded(path, memory))) landing(welcomeText, null);
-  else void (async () => {
-    const list = order(preference());
-    const states = await Promise.all(list.map(permission));
-    if (attempt || everConnected) return;
-    if (list.some((path, index) => connectsWithoutClick(path, states[index], memory))) void start({ list, gesture: false, initial: true });
-    else landing(welcomeText, null);
-  })();
+  else
+    void (async () => {
+      const list = order(preference());
+      const states = await Promise.all(list.map(permission));
+      if (attempt || everConnected) return;
+      if (list.some((path, index) => connectsWithoutClick(path, states[index], memory)))
+        void start({ list, gesture: false, initial: true });
+      else landing(welcomeText, null);
+    })();
 }

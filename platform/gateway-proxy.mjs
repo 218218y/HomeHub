@@ -8,9 +8,23 @@ import { requestHeader } from './request-log.mjs';
 import { relayWebSocket } from './upstream-websocket.mjs';
 
 const inbound = ['accept', 'content-type', 'content-length', 'range', 'if-range'];
-const outbound = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition',
-  'retry-after', 'x-camera-download', 'x-camera-start-offset', 'x-camera-video-type',
-  'x-camera-media-speed', 'x-camera-rate-mode', 'x-camera-run-end', 'server-timing', 'content-security-policy', 'x-frame-options'];
+const outbound = [
+  'content-type',
+  'content-length',
+  'content-range',
+  'accept-ranges',
+  'content-disposition',
+  'retry-after',
+  'x-camera-download',
+  'x-camera-start-offset',
+  'x-camera-video-type',
+  'x-camera-media-speed',
+  'x-camera-rate-mode',
+  'x-camera-run-end',
+  'server-timing',
+  'content-security-policy',
+  'x-frame-options',
+];
 const sessionValue = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
@@ -56,15 +70,22 @@ function scopedCookie(cookie, target) {
 
 /** @param {Target} target @param {AbortSignal} signal */
 function openApplicationSession(target, signal) {
-  return new Promise(/** @param {(value: string | undefined) => void} resolve */ resolve => {
-    const upstream = request(target.origin + '/', { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) }, response => {
-      const cookie = response.statusCode === 200 ? applicationCookie(response.headers, target.spec.cookie) : undefined;
-      response.destroy();
-      resolve(cookie);
-    });
-    upstream.on('error', () => resolve(undefined));
-    upstream.end();
-  });
+  return new Promise(
+    /** @param {(value: string | undefined) => void} resolve */ resolve => {
+      const upstream = request(
+        target.origin + '/',
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) },
+        response => {
+          const cookie =
+            response.statusCode === 200 ? applicationCookie(response.headers, target.spec.cookie) : undefined;
+          response.destroy();
+          resolve(cookie);
+        },
+      );
+      upstream.on('error', () => resolve(undefined));
+      upstream.end();
+    },
+  );
 }
 
 /**
@@ -91,12 +112,22 @@ function responseHeaders(source, target, settings) {
   const cookie = applicationCookie(source, target.spec.cookie);
   if (cookie) headers['set-cookie'] = scopedCookie(cookie, target);
   if (headers['content-security-policy']) {
-    headers['content-security-policy'] = headers['content-security-policy'].split(';').map(directive => {
-      const pieces = directive.trim().split(/\s+/).map(value =>
-        value === settings.homeOrigin ? "'self'" : value === target.origin.replace(/^http:/, 'ws:') ?
-          settings.origin.replace(/^https:/, 'wss:') : value);
-      return pieces.join(' ');
-    }).join('; ');
+    headers['content-security-policy'] = headers['content-security-policy']
+      .split(';')
+      .map(directive => {
+        const pieces = directive
+          .trim()
+          .split(/\s+/)
+          .map(value =>
+            value === settings.homeOrigin
+              ? "'self'"
+              : value === target.origin.replace(/^http:/, 'ws:')
+                ? settings.origin.replace(/^https:/, 'wss:')
+                : value,
+          );
+        return pieces.join(' ');
+      })
+      .join('; ');
   }
   return headers;
 }
@@ -113,13 +144,24 @@ export function mountedHtml(html, id, homeOrigin) {
   // Marked shells resolve their assets from either canonical entry.
   // Older independently installed packages still need the legacy transform.
   if (page.includes('<meta name="homehub-asset-paths" content="relative-v1">')) return page;
-  return page.replace(/\b(href|src)=(["'])([^"']*)\2/gi, (/** @type {string} */ original, /** @type {string} */ attribute, /** @type {string} */ quote, /** @type {string} */ value) => {
-    if (attribute.toLowerCase() === 'href' && (value === '/home' || value === homeOrigin + '/' || value === 'http://127.0.0.1:38732/')) {
-      return attribute + '=' + quote + '/' + quote;
-    }
-    if (value === '/' || !/^\/(?!\/)/.test(value)) return original;
-    return attribute + '=' + quote + lanPath(id) + value + quote;
-  });
+  return page.replace(
+    /\b(href|src)=(["'])([^"']*)\2/gi,
+    (
+      /** @type {string} */ original,
+      /** @type {string} */ attribute,
+      /** @type {string} */ quote,
+      /** @type {string} */ value,
+    ) => {
+      if (
+        attribute.toLowerCase() === 'href' &&
+        (value === '/home' || value === homeOrigin + '/' || value === 'http://127.0.0.1:38732/')
+      ) {
+        return attribute + '=' + quote + '/' + quote;
+      }
+      if (value === '/' || !/^\/(?!\/)/.test(value)) return original;
+      return attribute + '=' + quote + lanPath(id) + value + quote;
+    },
+  );
 }
 
 // Vite-generated styles can retain root-relative asset URLs. Resolve those
@@ -129,8 +171,16 @@ export function mountedHtml(html, id, homeOrigin) {
  * @param {LanApp} id
  */
 export function mountedCss(css, id) {
-  return css.replace(/(\burl\(\s*)(["']?)(\/assets\/[A-Za-z0-9_.-]+(?:[?#][A-Za-z0-9_.%=&-]+)?)(\2\s*\))/gi,
-    (/** @type {string} */ _match, /** @type {string} */ opening, /** @type {string} */ quote, /** @type {string} */ path, /** @type {string} */ closing) => opening + quote + lanPath(id) + path + closing);
+  return css.replace(
+    /(\burl\(\s*)(["']?)(\/assets\/[A-Za-z0-9_.-]+(?:[?#][A-Za-z0-9_.%=&-]+)?)(\2\s*\))/gi,
+    (
+      /** @type {string} */ _match,
+      /** @type {string} */ opening,
+      /** @type {string} */ quote,
+      /** @type {string} */ path,
+      /** @type {string} */ closing,
+    ) => opening + quote + lanPath(id) + path + closing,
+  );
 }
 
 /**
@@ -176,7 +226,9 @@ export async function forwardHttp(req, res, target, settings, session, fail, sti
     if (controller.signal.aborted) return;
     if (!stillCurrent()) return fail(401);
     const upstream = request(target.origin + target.upstream + target.search, {
-      method: req.method, headers: forwardedHeaders, signal: controller.signal,
+      method: req.method,
+      headers: forwardedHeaders,
+      signal: controller.signal,
     });
     // A paused recording leaves the application waiting for this reader, which
     // is not a silent application. Such a pause is still limited to ten minutes.
@@ -186,7 +238,9 @@ export async function forwardHttp(req, res, target, settings, session, fail, sti
       if (res.headersSent && res.writableNeedDrain && ++pauses < 10) upstream.setTimeout(65000);
       else upstream.destroy(new Error('Upstream timed out'));
     });
-    upstream.on('error', () => { if (!controller.signal.aborted) fail(502); });
+    upstream.on('error', () => {
+      if (!controller.signal.aborted) fail(502);
+    });
     upstream.on('response', async response => {
       try {
         if (response.statusCode === 401 && mayRenew) {
@@ -198,30 +252,51 @@ export async function forwardHttp(req, res, target, settings, session, fail, sti
           }
         }
         const headers = responseHeaders(response.headers, target, settings);
-        if (cookie && !headers['set-cookie'] && response.statusCode !== 401) headers['set-cookie'] = scopedCookie(cookie, target);
+        if (cookie && !headers['set-cookie'] && response.statusCode !== 401)
+          headers['set-cookie'] = scopedCookie(cookie, target);
         const html = /^text\/html\b/i.test(headers['content-type'] || '');
         const query = new URLSearchParams(target.search);
-        const compact = html && req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-origin' &&
-          query.getAll('homeShortcut').length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(query.get('homeShortcut') || '') &&
-          query.getAll('shortcutParent').length === 1 && query.get('shortcutParent') === settings.origin;
+        const compact =
+          html &&
+          req.headers['sec-fetch-dest'] === 'iframe' &&
+          req.headers['sec-fetch-site'] === 'same-origin' &&
+          query.getAll('homeShortcut').length === 1 &&
+          /^[A-Za-z0-9_:-]{1,96}$/.test(query.get('homeShortcut') || '') &&
+          query.getAll('shortcutParent').length === 1 &&
+          query.get('shortcutParent') === settings.origin;
         if (html && (settings.cloudOrigin || compact)) {
           delete headers['x-frame-options'];
-          if (headers['content-security-policy']) headers['content-security-policy'] =
-            cloudFramePolicy(headers['content-security-policy'], settings.cloudOrigin, compact);
-          else if (compact && !settings.cloudOrigin) res.setHeader('Content-Security-Policy', cloudFramePolicy(String(res.getHeader('Content-Security-Policy')), undefined, true));
+          if (headers['content-security-policy'])
+            headers['content-security-policy'] = cloudFramePolicy(
+              headers['content-security-policy'],
+              settings.cloudOrigin,
+              compact,
+            );
+          else if (compact && !settings.cloudOrigin)
+            res.setHeader(
+              'Content-Security-Policy',
+              cloudFramePolicy(String(res.getHeader('Content-Security-Policy')), undefined, true),
+            );
           res.removeHeader('X-Frame-Options');
           // If upstream has no CSP, retain the gateway's already-set policy.
         }
-        const css = response.statusCode === 200 && /^text\/css\b/i.test(headers['content-type'] || '') &&
+        const css =
+          response.statusCode === 200 &&
+          /^text\/css\b/i.test(headers['content-type'] || '') &&
           /^\/assets\/[A-Za-z0-9_.-]+\.css$/.test(target.upstream);
         delete headers['content-length'];
-        if (!html && !css && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
+        if (!html && !css && response.headers['content-length'])
+          headers['content-length'] = response.headers['content-length'];
         if (html && req.method !== 'HEAD') {
           let body = mountedHtml(await readText(response, 384 * 1024), target.id, settings.homeOrigin);
           // Mounted controls receive a non-secret role hint. The server-side
           // allowlist remains the security boundary for every request.
-          body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
-            (session.account.role === 'control' ? 'control' : 'view') + '"></head>');
+          body = body.replace(
+            '</head>',
+            '<meta name="homehub-gateway-role" content="' +
+              (session.account.role === 'control' ? 'control' : 'view') +
+              '"></head>',
+          );
           res.writeHead(response.statusCode ?? 502, headers).end(body);
         } else if (css && req.method !== 'HEAD') {
           const body = mountedCss(await readText(response, 2 * 1024 * 1024), target.id);
@@ -233,7 +308,9 @@ export async function forwardHttp(req, res, target, settings, session, fail, sti
           res.flushHeaders();
           await pipeline(response, res);
         }
-      } catch { if (!controller.signal.aborted) fail(502); }
+      } catch {
+        if (!controller.signal.aborted) fail(502);
+      }
     });
     if (read) upstream.end();
     else {
@@ -252,5 +329,12 @@ export async function forwardHttp(req, res, target, settings, session, fail, sti
  * @param {Fail} fail
  */
 export function forwardSocket(req, socket, head, target, fail) {
-  return relayWebSocket(req, socket, head, target.origin + target.upstream + target.search, upstreamHeaders(req, target), fail);
+  return relayWebSocket(
+    req,
+    socket,
+    head,
+    target.origin + target.upstream + target.search,
+    upstreamHeaders(req, target),
+    fail,
+  );
 }

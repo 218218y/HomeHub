@@ -8,7 +8,10 @@ export function connectDeviceSession(worker, receive) {
     // The worker's 9-byte header and payload may span any number of reads.
     // Allocate only once for a split payload; keep complete packets zero-copy.
     const header = Buffer.alloc(9);
-    let headerBytes = 0, length = 0, payload, filled = 0;
+    let headerBytes = 0,
+      length = 0,
+      payload,
+      filled = 0;
     for await (const chunk of worker.stdout) {
       let offset = 0;
       while (offset < chunk.length) {
@@ -34,7 +37,8 @@ export function connectDeviceSession(worker, receive) {
           if (filled < length) break;
           bytes = payload;
         }
-        const kind = String.fromCharCode(header[0]), id = header.readUInt32BE(1);
+        const kind = String.fromCharCode(header[0]),
+          id = header.readUInt32BE(1);
         headerBytes = filled = 0;
         payload = undefined;
         const result = receive(kind, id, bytes);
@@ -49,17 +53,22 @@ export function connectDeviceSession(worker, receive) {
       worker.stdin.write(JSON.stringify({ id, operation, ...fields }) + '\n');
       return id;
     },
-    stop: worker.stopCameraTool ?? (() => {
-      worker.stdin.end();
-      const deadline = setTimeout(() => worker.kill(), workerCleanupMs).unref();
-      worker.once('close', () => clearTimeout(deadline));
-    }),
+    stop:
+      worker.stopCameraTool ??
+      (() => {
+        worker.stdin.end();
+        const deadline = setTimeout(() => worker.kill(), workerCleanupMs).unref();
+        worker.once('close', () => clearTimeout(deadline));
+      }),
   };
 }
 
 // Own the pipe, command deadlines and cancellation acknowledgement for both
 // browser-owned sessions and one-shot archive playback.
-export function bindDeviceSession({ worker, done }, { signal, review, keepIdle = true, onLive, openTimeout = 18000, catalogTimeout = 48000 }) {
+export function bindDeviceSession(
+  { worker, done },
+  { signal, review, keepIdle = true, onLive, openTimeout = 18000, catalogTimeout = 48000 },
+) {
   const opened = Promise.withResolvers();
   void opened.promise.catch(() => {});
   const receiving = new AbortController();
@@ -136,8 +145,12 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
     ready: opened.promise,
     closed,
     stop,
-    get closing() { return stopping || signal.aborted; },
-    get liveTransport() { return liveTransport; },
+    get closing() {
+      return stopping || signal.aborted;
+    },
+    get liveTransport() {
+      return liveTransport;
+    },
     async command(operation, fields, commandSignal, onData) {
       await opened.promise;
       commandSignal.throwIfAborted();
@@ -180,30 +193,38 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
       const abort = () => cancel(new DeviceError('timedOut', 504));
       const tail = fields.following?.at(-1);
       const window = tail ? tail.start + tail.duration - fields.start : fields.duration;
-      let timeout = setTimeout(abort, operation === 'play' ? (window + 25) * 1000
-        : operation === 'catalog' ? catalogTimeout : 4500).unref();
+      let timeout = setTimeout(
+        abort,
+        operation === 'play' ? (window + 25) * 1000 : operation === 'catalog' ? catalogTimeout : 4500,
+      ).unref();
       commandSignal.addEventListener('abort', abort, { once: true });
-      requests.set(id, { finish, packet(kind, bytes) {
-        try {
-          if (cancelling) {
-            if (kind === 'E' || kind === 'X') finish(cancelling);
-          } else if (kind === 'J') finish(null, JSON.parse(bytes));
-          else if (kind === 'X') {
-            if (!bytes.length) finish(null);
-            else {
-              const next = bytes.toString('latin1');
-              if (!/^[1-9]\d{0,9}$/.test(next) || Number(next) > 0xffffffff) finish(new DeviceError('clipIncomplete'));
-              else finish(null, Number(next));
+      requests.set(id, {
+        finish,
+        packet(kind, bytes) {
+          try {
+            if (cancelling) {
+              if (kind === 'E' || kind === 'X') finish(cancelling);
+            } else if (kind === 'J') finish(null, JSON.parse(bytes));
+            else if (kind === 'X') {
+              if (!bytes.length) finish(null);
+              else {
+                const next = bytes.toString('latin1');
+                if (!/^[1-9]\d{0,9}$/.test(next) || Number(next) > 0xffffffff)
+                  finish(new DeviceError('clipIncomplete'));
+                else finish(null, Number(next));
+              }
+            } else if (kind === 'E') {
+              const issue = bytes.toString('ascii');
+              const code = workerErrors.has(issue) ? issue : 'cameraUnavailable';
+              finish(new DeviceError(code, errorStatuses[code]));
+            } else {
+              return onData?.(kind, bytes, pipeSignal)?.catch?.(cancel);
             }
-          } else if (kind === 'E') {
-            const issue = bytes.toString('ascii');
-            const code = workerErrors.has(issue) ? issue : 'cameraUnavailable';
-            finish(new DeviceError(code, errorStatuses[code]));
-          } else {
-            return onData?.(kind, bytes, pipeSignal)?.catch?.(cancel);
+          } catch (error) {
+            cancel(error);
           }
-        } catch (error) { cancel(error); }
-      } });
+        },
+      });
       if (commandSignal.aborted) abort();
       return promise;
     },

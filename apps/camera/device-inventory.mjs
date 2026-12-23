@@ -9,23 +9,34 @@ let retryInventoryAt = 0;
 const emptySources = new Map();
 
 export async function cameraInventory({ cachedOnly = false } = {}) {
-  const [binary, settings, vault] = await Promise.all([executable, config, new URL('camera-xiaomi.dpapi', dataDirectory)]
-    .map(path => stat(path, { bigint: true }).catch(() => null)));
+  const [binary, settings, vault] = await Promise.all(
+    [executable, config, new URL('camera-xiaomi.dpapi', dataDirectory)].map(path =>
+      stat(path, { bigint: true }).catch(() => null),
+    ),
+  );
   if (!binary?.isFile()) return { sources: emptySources, executable: false, issue: 'missingExecutable' };
-  if (!settings?.isFile() && !vault?.isFile()) return { sources: emptySources, executable: null, issue: 'missingConfiguration' };
+  if (!settings?.isFile() && !vault?.isFile())
+    return { sources: emptySources, executable: null, issue: 'missingConfiguration' };
   const { verified, stamp } = await verifyBuild();
   if (!verified) return { sources: emptySources, executable: true, issue: 'unverifiedBuild' };
-  const revision = [stamp, ...[settings, vault].flatMap(file => file
-    ? [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs] : ['missing'])].join(':');
-  if (cachedOnly) return resolvedCatalog?.revision === revision ? resolvedCatalog.catalog
-    : { sources: emptySources, executable: true, issue: 'inventoryUnavailable' };
-  if (sourceRevision !== revision || retryInventoryAt && retryInventoryAt <= Date.now()) {
+  const revision = [
+    stamp,
+    ...[settings, vault].flatMap(file =>
+      file ? [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs] : ['missing'],
+    ),
+  ].join(':');
+  if (cachedOnly)
+    return resolvedCatalog?.revision === revision
+      ? resolvedCatalog.catalog
+      : { sources: emptySources, executable: true, issue: 'inventoryUnavailable' };
+  if (sourceRevision !== revision || (retryInventoryAt && retryInventoryAt <= Date.now())) {
     sourceRevision = revision;
     retryInventoryAt = 0;
     sourceCatalog = runTool({}, 'inventory', {}, AbortSignal.timeout(4000))
       .then(bytes => {
         const inventory = JSON.parse(bytes);
-        if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) throw new Error('Invalid inventory');
+        if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory))
+          throw new Error('Invalid inventory');
         const catalog = { sources: new Map(Object.entries(inventory)), executable: true, revision };
         if (sourceRevision === revision) resolvedCatalog = { revision, catalog };
         return catalog;
@@ -33,8 +44,11 @@ export async function cameraInventory({ cachedOnly = false } = {}) {
       .catch(error => {
         if (sourceRevision === revision) retryInventoryAt = Date.now() + 5000;
         const profile = error.message === 'profileUnavailable';
-        return { sources: emptySources, executable: profile ? true : null, issue: profile
-          ? 'invalidConfiguration' : 'inventoryUnavailable' };
+        return {
+          sources: emptySources,
+          executable: profile ? true : null,
+          issue: profile ? 'invalidConfiguration' : 'inventoryUnavailable',
+        };
       });
   }
   return sourceCatalog;

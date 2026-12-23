@@ -9,24 +9,39 @@ import { SupervisorTurn } from '../platform/supervisor-turn.mts';
 const ordinary = ['agent', 'schedules', 'backup', 'components'];
 
 function fixture(changes = {}) {
-  const calls = [], failed = [], recovered = [];
+  const calls = [],
+    failed = [],
+    recovered = [];
   const state = { closing: false, trial: false, now: 0, fail: new Map(), ...changes };
-  const step = (name, options = {}) => ({ name, ...options, run: () => {
-    calls.push(name);
-    const failure = state.fail.get(name);
-    if (failure === 'throw') throw new Error(name);
-    if (failure === 'reject') return Promise.reject(new Error(name));
-    return state.run?.(name);
-  } });
-  const turn = new SupervisorTurn({
-    closing: () => state.closing,
-    always: [step('gateway', { detached: true })],
-    trial: async () => { if (state.fail.has('platform-trial')) throw new Error('platform-trial'); return state.trial; },
-    duringTrial: [step('trial-verification')],
-    recovery: step('recovery'),
-    ordinary: ordinary.map(name => step(name, { detached: name === 'backup' })),
-  }, new Incidents((_id, action, error) => failed.push([action.replace('loop:', ''), error.message]),
-    (_id, action) => recovered.push(action.replace('loop:', '')), () => state.now));
+  const step = (name, options = {}) => ({
+    name,
+    ...options,
+    run: () => {
+      calls.push(name);
+      const failure = state.fail.get(name);
+      if (failure === 'throw') throw new Error(name);
+      if (failure === 'reject') return Promise.reject(new Error(name));
+      return state.run?.(name);
+    },
+  });
+  const turn = new SupervisorTurn(
+    {
+      closing: () => state.closing,
+      always: [step('gateway', { detached: true })],
+      trial: async () => {
+        if (state.fail.has('platform-trial')) throw new Error('platform-trial');
+        return state.trial;
+      },
+      duringTrial: [step('trial-verification')],
+      recovery: step('recovery'),
+      ordinary: ordinary.map(name => step(name, { detached: name === 'backup' })),
+    },
+    new Incidents(
+      (_id, action, error) => failed.push([action.replace('loop:', ''), error.message]),
+      (_id, action) => recovered.push(action.replace('loop:', '')),
+      () => state.now,
+    ),
+  );
   return { turn, state, calls, failed, recovered };
 }
 
@@ -82,7 +97,10 @@ test('a trial Platform only verifies, and recovers once when it is committed', a
 
 test('a step that keeps failing is reported once, and its return after a quiet minute', async () => {
   const { turn, state, failed, recovered } = fixture({ fail: new Map([['schedules', 'reject']]) });
-  const turnAt = async now => { state.now = now; await turn.run(); };
+  const turnAt = async now => {
+    state.now = now;
+    await turn.run();
+  };
   await turnAt(0);
   await turnAt(2500);
   state.fail.clear();
@@ -102,7 +120,7 @@ test('a step that keeps failing is reported once, and its return after a quiet m
 test('a detached step does not hold the turn and never runs twice at once', async () => {
   const held = Promise.withResolvers();
   const { turn, state, calls } = fixture();
-  state.run = name => name === 'backup' ? held.promise : undefined;
+  state.run = name => (name === 'backup' ? held.promise : undefined);
   await turn.run();
   await turn.run();
   assert.equal(calls.filter(name => name === 'backup').length, 1);
@@ -115,7 +133,9 @@ test('a detached step does not hold the turn and never runs twice at once', asyn
 
 test('a shutdown that begins during a turn starts no further step', async () => {
   const { turn, state, calls } = fixture();
-  state.run = name => { if (name === 'agent') state.closing = true; };
+  state.run = name => {
+    if (name === 'agent') state.closing = true;
+  };
   await turn.run();
   assert.deepEqual(calls, ['gateway', 'recovery', 'agent']);
   await turn.run();
@@ -125,7 +145,10 @@ test('a shutdown that begins during a turn starts no further step', async () => 
 test('the supervisor loop awaits nothing outside the contained turn', async () => {
   const source = await readFile(new URL('../platform/supervisor.mjs', import.meta.url), 'utf8');
   const loop = source.slice(source.indexOf('while (true) {')).replaceAll('\r\n', '\n');
-  assert.equal(loop, 'while (true) {\n  turnStarted = performance.now();\n  await turn.run();\n  await sleepUntilWoken(2500);\n}\n');
+  assert.equal(
+    loop,
+    'while (true) {\n  turnStarted = performance.now();\n  await turn.run();\n  await sleepUntilWoken(2500);\n}\n',
+  );
 });
 
 test('the supervisor ignores no failure without a stated reason', async () => {

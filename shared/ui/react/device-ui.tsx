@@ -29,7 +29,9 @@ export function useDeviceFeed<T>(connect: Stream, parse: Decoder<T>, silence: nu
       function retry() {
         if (active !== attempt) return;
         retire();
-        setValue(previous => previous.checkedAt === undefined ? { freshness: 'unavailable' } : { ...previous, freshness: 'stale' });
+        setValue(previous =>
+          previous.checkedAt === undefined ? { freshness: 'unavailable' } : { ...previous, freshness: 'stale' },
+        );
         timer = setTimeout(start, delay);
         delay = Math.min(delay * 2, 8000);
       }
@@ -43,12 +45,15 @@ export function useDeviceFeed<T>(connect: Stream, parse: Decoder<T>, silence: nu
             attempt.watchdog = setTimeout(retry, silence);
             delay = 800;
             setValue({ freshness: 'current', value: reading, checkedAt: Date.now() });
+          } catch {
+            retry();
           }
-          catch { retry(); }
         }, retry);
         if (active === attempt) attempt.disconnect = disconnect;
         else disconnect();
-      } catch { retry(); }
+      } catch {
+        retry();
+      }
     }
     start();
     return () => {
@@ -61,14 +66,24 @@ export function useDeviceFeed<T>(connect: Stream, parse: Decoder<T>, silence: nu
 }
 
 export const freshnessLabel = (reading: Reading<unknown>) =>
-  ({ current: 'מחובר', loading: 'מתחבר…', refreshing: 'מרענן נתונים…', stale: 'החיבור נותק · מידע ישן', unavailable: 'השירות אינו זמין' })[reading.freshness];
+  ({
+    current: 'מחובר',
+    loading: 'מתחבר…',
+    refreshing: 'מרענן נתונים…',
+    stale: 'החיבור נותק · מידע ישן',
+    unavailable: 'השירות אינו זמין',
+  })[reading.freshness];
 
 export function useOperation() {
   const [busy, setBusy] = useState(false);
   const [{ notice, important }, setFeedback] = useState({ notice: '', important: false });
   const gate = useRef(false);
   const setNotice = useCallback((notice: string, important = false) => setFeedback({ notice, important }), []);
-  async function perform<T>(task: () => Promise<T>, message?: string | ((value: T) => string), unverified?: (value: T) => boolean) {
+  async function perform<T>(
+    task: () => Promise<T>,
+    message?: string | ((value: T) => string),
+    unverified?: (value: T) => boolean,
+  ) {
     if (gate.current) return;
     gate.current = true;
     setBusy(true);
@@ -92,15 +107,24 @@ export function useTheme() {
   return { theme, setTheme: (next: ResolvedTheme) => window.homeHubPresentation?.set(next) };
 }
 
-export function DeviceDialog({ title, close, children }: {title: string; close: () => void; children: ReactNode}) {
+export function DeviceDialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const focused = document.activeElement;
     ref.current?.showModal();
-    return () => { if (focused instanceof HTMLElement) focused.focus(); };
+    return () => {
+      if (focused instanceof HTMLElement) focused.focus();
+    };
   }, []);
-  return <dialog ref={ref} aria-label={title} onClose={close}>
-    <header className="section-head panel-header"><h2>{title}</h2><button type="button" onClick={close} aria-label="סגירה">✕</button></header>
-    <div className="dialog-body">{children}</div>
-  </dialog>;
+  return (
+    <dialog ref={ref} aria-label={title} onClose={close}>
+      <header className="section-head panel-header">
+        <h2>{title}</h2>
+        <button type="button" onClick={close} aria-label="סגירה">
+          ✕
+        </button>
+      </header>
+      <div className="dialog-body">{children}</div>
+    </dialog>
+  );
 }

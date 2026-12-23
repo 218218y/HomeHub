@@ -9,7 +9,9 @@ export class RunControls {
   #readback: { key: string; until: number } | null = null;
   #backupProbeAfter = 0;
 
-  constructor(closed: () => boolean) { this.#closed = closed; }
+  constructor(closed: () => boolean) {
+    this.#closed = closed;
+  }
 
   async deliver(context: Context, active: Run) {
     if (active.mapHold) return;
@@ -23,24 +25,43 @@ export class RunControls {
       if (this.#readback?.key === key && performance.now() < this.#readback.until) return;
       this.#readback = { key, until: performance.now() + 5000 };
     }
-    const receipt = durable ? await context.api.dreameControlIntent(device, active.runId, readback ? 'readback' : 'take') :
-      await context.api.dreameRunningControl(device, 'take');
+    const receipt = durable
+      ? await context.api.dreameControlIntent(device, active.runId, readback ? 'readback' : 'take')
+      : await context.api.dreameRunningControl(device, 'take');
     if (receipt === null || this.#closed()) return;
     const { request, action, run, epoch, stage, expiresAt, serverNow } = jsonObject(receipt);
-    if (!isUuid(request) || !isUuid(run) || (action !== 'pause' && action !== 'resume') || typeof epoch !== 'number' ||
-        typeof stage !== 'number' || typeof expiresAt !== 'string' || typeof serverNow !== 'string') return;
+    if (
+      !isUuid(request) ||
+      !isUuid(run) ||
+      (action !== 'pause' && action !== 'resume') ||
+      typeof epoch !== 'number' ||
+      typeof stage !== 'number' ||
+      typeof expiresAt !== 'string' ||
+      typeof serverNow !== 'string'
+    )
+      return;
     const budget = Math.floor(Date.parse(expiresAt) - Date.parse(serverNow) - (performance.now() - started) - 500);
     if (!Number.isFinite(budget) || budget < 1500) return;
     let outcome = 'unknown';
     try {
-      const result = jsonObject(await context.bridge.remoteControl({ request, action, run, epoch, stage,
-        expires: Date.now() + budget, ...(readback ? { readOnly: true } : {}) }));
+      const result = jsonObject(
+        await context.bridge.remoteControl({
+          request,
+          action,
+          run,
+          epoch,
+          stage,
+          expires: Date.now() + budget,
+          ...(readback ? { readOnly: true } : {}),
+        }),
+      );
       if (result.status === 'verified') outcome = 'verified';
     } catch {
       // A failed response cannot justify sending another pause or resume.
     }
     if (readback) {
-      if (outcome === 'verified') await context.api.dreameControlIntent(device, active.runId, 'confirm_readback', request, action);
+      if (outcome === 'verified')
+        await context.api.dreameControlIntent(device, active.runId, 'confirm_readback', request, action);
     } else if (durable) await context.api.dreameControlIntent(device, active.runId, 'finish', request, outcome);
     else await context.api.dreameRunningControl(device, 'finish', request, outcome);
   }
@@ -74,14 +95,24 @@ export class RunControls {
     });
     if (raw === null) return;
     const { permit: committed, stage: committedStage, expiresAt, serverNow } = jsonObject(raw);
-    if (committed !== permit || committedStage !== stage || typeof expiresAt !== 'string' || typeof serverNow !== 'string') return;
+    if (
+      committed !== permit ||
+      committedStage !== stage ||
+      typeof expiresAt !== 'string' ||
+      typeof serverNow !== 'string'
+    )
+      return;
     const budget = Math.floor(Date.parse(expiresAt) - Date.parse(serverNow) - (performance.now() - started) - 1000);
     if (budget < 1500 || budget > 24000 || !Number.isFinite(budget) || this.#closed()) return;
-    const result = jsonObject(await context.bridge.backupStop(recovery.snapshot, selected, generation, { permit, expires: Date.now() + budget }));
+    const result = jsonObject(
+      await context.bridge.backupStop(recovery.snapshot, selected, generation, {
+        permit,
+        expires: Date.now() + budget,
+      }),
+    );
     if (result.state === 'verified' || result.state === 'idle')
       await context.api.dreameStopDispatch(device, fence, generation, 'finish', permit);
     else if (result.state === 'targetUnconfirmed')
       await context.api.dreameStopDispatch(device, fence, generation, 'release_unsent', permit);
   }
-
 }

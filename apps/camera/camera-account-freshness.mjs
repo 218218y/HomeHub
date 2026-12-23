@@ -8,7 +8,7 @@ export function nextXiaomiAccount(accounts, now = Date.now()) {
     const retryAt = account.retryAt ?? 0;
     if (!Number.isSafeInteger(retryAt)) continue;
     if (retryAt > now && retryAt - now < clockDiscontinuity) continue;
-    const attempt = account.lastAttempt > now ? 0 : account.lastAttempt ?? 0;
+    const attempt = account.lastAttempt > now ? 0 : (account.lastAttempt ?? 0);
     if (!oldestDue || attempt < oldestDue.attempt) oldestDue = { id: account.id, attempt };
   }
   return oldestDue?.id ?? null;

@@ -11,7 +11,9 @@ export function parseShortcuts(value) {
     const ids = JSON.parse(decodeURIComponent(value));
     if (!Array.isArray(ids) || ids.length > shortcutLimit || !ids.every(validShortcutId)) return [];
     return [...new Set(ids)];
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 // Gateway applications share a port and origin. Use a separate per-app storage key;
 // the loopback HTTP cookie contract remains unchanged.
@@ -25,25 +27,40 @@ function gatewayKey(scope) {
   if (location.pathname !== '/' && mountedApp() !== scope) return undefined;
   return 'homehub.gateway.shortcuts.v1.' + scope;
 }
-function scopeOf(port) { return port === undefined || String(port) === location.port ? mountedApp() ?? (port ?? location.port) : port; }
+function scopeOf(port) {
+  return port === undefined || String(port) === location.port ? (mountedApp() ?? port ?? location.port) : port;
+}
 export function readShortcuts(port) {
   port = scopeOf(port);
   const key = gatewayKey(port);
   if (key) {
-    try { return parseShortcuts(localStorage.getItem(key)); } catch { return []; }
+    try {
+      return parseShortcuts(localStorage.getItem(key));
+    } catch {
+      return [];
+    }
   }
   if (!validPort(port)) return [];
   try {
     const prefix = cookieKey(port) + '=';
-    return parseShortcuts(document.cookie.split(';').map(item => item.trim()).find(item => item.startsWith(prefix))?.slice(prefix.length));
-  } catch { return []; }
+    return parseShortcuts(
+      document.cookie
+        .split(';')
+        .map(item => item.trim())
+        .find(item => item.startsWith(prefix))
+        ?.slice(prefix.length),
+    );
+  } catch {
+    return [];
+  }
 }
 // Same-document changes do not emit a native StorageEvent. Other documents
 // on the HTTPS origin do; loopback cookie changes still need a polling fallback.
 const shortcutChangeEvent = 'homehub:shortcuts-changed';
 export function subscribeShortcutChanges(listener) {
   const storage = event => {
-    if (event.key === null || (typeof event.key === 'string' && event.key.startsWith('homehub.gateway.shortcuts.v1.'))) listener();
+    if (event.key === null || (typeof event.key === 'string' && event.key.startsWith('homehub.gateway.shortcuts.v1.')))
+      listener();
   };
   window.addEventListener(shortcutChangeEvent, listener);
   window.addEventListener('storage', storage);
@@ -55,26 +72,41 @@ export function subscribeShortcutChanges(listener) {
 export function setShortcut(port, id, selected) {
   port = scopeOf(port);
   const key = gatewayKey(port);
-  if ((!key && (!validPort(port) || location.hostname !== '127.0.0.1')) || !validShortcutId(id) || typeof selected !== 'boolean') return false;
+  if (
+    (!key && (!validPort(port) || location.hostname !== '127.0.0.1')) ||
+    !validShortcutId(id) ||
+    typeof selected !== 'boolean'
+  )
+    return false;
   try {
     const current = readShortcuts(port);
     const ids = selected ? [...new Set([...current, id])] : current.filter(item => item !== id);
     if (ids.length > shortcutLimit) return false;
     if (key) localStorage.setItem(key, encodeURIComponent(JSON.stringify(ids)));
-    else document.cookie = `${cookieKey(port)}=${encodeURIComponent(JSON.stringify(ids))}; Path=/; Max-Age=34560000; SameSite=Strict`;
+    else
+      document.cookie = `${cookieKey(port)}=${encodeURIComponent(JSON.stringify(ids))}; Path=/; Max-Age=34560000; SameSite=Strict`;
     const saved = readShortcuts(port).join('\n') === ids.join('\n');
-    if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event(shortcutChangeEvent));
+    if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+      window.dispatchEvent(new Event(shortcutChangeEvent));
     return saved;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 export function shortcutMode() {
   if (typeof window === 'undefined' || window.parent === window) return undefined;
   if (mountedApp()) {
     // Only a real nested device card, not the cloud site's outer application frame.
     try {
-      if (window.parent.location.origin !== location.origin || window.parent.location.pathname !== '/' ||
-          new URLSearchParams(location.search).get('shortcutParent') !== location.origin) return undefined;
-    } catch { return undefined; }
+      if (
+        window.parent.location.origin !== location.origin ||
+        window.parent.location.pathname !== '/' ||
+        new URLSearchParams(location.search).get('shortcutParent') !== location.origin
+      )
+        return undefined;
+    } catch {
+      return undefined;
+    }
   } else if (location.hostname !== '127.0.0.1' || location.pathname.startsWith('/apps/')) return undefined;
   const params = new URLSearchParams(location.search);
   const id = params.get('homeShortcut');
@@ -95,8 +127,15 @@ export function shortcutParentOrigin(value) {
   return validPort(port) ? new URL(value).origin : undefined;
 }
 export function readShortcutHeight(data, id) {
-  if (!data || data.type !== shortcutSizeMessage || data.id !== id ||
-      !Number.isInteger(data.height) || data.height < 40 || data.height > 1600) return undefined;
+  if (
+    !data ||
+    data.type !== shortcutSizeMessage ||
+    data.id !== id ||
+    !Number.isInteger(data.height) ||
+    data.height < 40 ||
+    data.height > 1600
+  )
+    return undefined;
   return data.height;
 }
 export function readShortcutFrameHeight(event, source, origin, id) {

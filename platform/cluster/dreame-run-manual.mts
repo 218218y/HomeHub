@@ -20,7 +20,9 @@ export class ManualAdmission {
     this.#submitPlan = submitPlan;
   }
 
-  times() { return this.#admissionTimes.toSorted((a, b) => a - b); }
+  times() {
+    return this.#admissionTimes.toSorted((a, b) => a - b);
+  }
 
   async authorize(context: Context) {
     const device = context.access.scope.device;
@@ -30,8 +32,10 @@ export class ManualAdmission {
         if (completed != null && !this.#closed()) {
           const { request, shortcutNotDispatched, shortcutStopVerified } = jsonObject(completed);
           if (isUuid(request)) {
-            if (shortcutNotDispatched === true) await context.api.dreameHistoryRun(device, { operation: 'shortcut_not_dispatched', permit: request });
-            if (shortcutStopVerified === true) await context.api.dreameHistoryRun(device, { operation: 'shortcut_stop_verified', permit: request });
+            if (shortcutNotDispatched === true)
+              await context.api.dreameHistoryRun(device, { operation: 'shortcut_not_dispatched', permit: request });
+            if (shortcutStopVerified === true)
+              await context.api.dreameHistoryRun(device, { operation: 'shortcut_stop_verified', permit: request });
             await context.api.dreameFinishManualControl(device, request);
             await context.bridge.acknowledgeManual(request);
           }
@@ -42,7 +46,10 @@ export class ManualAdmission {
       }
     }
     const pending = await context.bridge.pendingManual();
-    if (pending === null || this.#closed()) { this.#waiting = null; return; }
+    if (pending === null || this.#closed()) {
+      this.#waiting = null;
+      return;
+    }
     const { request, action, floor, plan: draft, run, command, remainingMs } = jsonObject(pending);
     if (!isUuid(request)) return;
     if (action === 'submit') {
@@ -50,16 +57,33 @@ export class ManualAdmission {
       await context.bridge.decideManual(request, null, outcome);
       return;
     }
-    if (action === 'coordinatedPause' || action === 'coordinatedResume' || action === 'coordinatedStop' || action === 'removeMapHold' || action === 'finishMapHold') {
+    if (
+      action === 'coordinatedPause' ||
+      action === 'coordinatedResume' ||
+      action === 'coordinatedStop' ||
+      action === 'removeMapHold' ||
+      action === 'finishMapHold'
+    ) {
       if (!isUuid(run)) return;
-      const desired = action === 'coordinatedPause' ? 'pause' : action === 'coordinatedResume' ? 'resume' :
-        action === 'removeMapHold' || action === 'finishMapHold' ? 'remove_hold' : 'stop';
+      const desired =
+        action === 'coordinatedPause'
+          ? 'pause'
+          : action === 'coordinatedResume'
+            ? 'resume'
+            : action === 'removeMapHold' || action === 'finishMapHold'
+              ? 'remove_hold'
+              : 'stop';
       const state = await context.api.dreameControlIntent(device, run, 'enqueue', request, desired);
-      await context.bridge.decideManual(request, null, state === 'verified' || state === 'accepted' || state === 'runChanged' ? state : null);
+      await context.bridge.decideManual(
+        request,
+        null,
+        state === 'verified' || state === 'accepted' || state === 'runChanged' ? state : null,
+      );
       return;
     }
     if (typeof command === 'string' && context.api.dreameAdmitManual && performance.now() >= this.#admissionRetryAt) {
-      if (await this.#admitNative(context, request, command, typeof remainingMs === 'number' ? remainingMs : undefined)) return;
+      if (await this.#admitNative(context, request, command, typeof remainingMs === 'number' ? remainingMs : undefined))
+        return;
     }
     if ((action === 'pause' || action === 'resume' || action === 'stop') && this.#waiting !== request) {
       const state = await context.api.dreameRunningControl(device, 'enqueue', request, action);
@@ -69,8 +93,14 @@ export class ManualAdmission {
       }
       if (state === 'queued' || state === 'claimed') return;
       if (state !== 'idle') {
-        const outcome = state === 'verified' || state === 'runChanged' ? state :
-          state === 'unknown' ? (action === 'stop' ? 'stopUnconfirmed' : 'unknown') : null;
+        const outcome =
+          state === 'verified' || state === 'runChanged'
+            ? state
+            : state === 'unknown'
+              ? action === 'stop'
+                ? 'stopUnconfirmed'
+                : 'unknown'
+              : null;
         await context.bridge.decideManual(request, null, outcome);
         return;
       }
@@ -83,12 +113,14 @@ export class ManualAdmission {
       // A live permit is contention, not a rejection. Keep the same request
       // ID and respect its engine-side deadline. A new run must not receive
       // a control that was submitted against idle/manual work.
-      if (await context.api.dreameActiveRun(device) === null) return;
+      if ((await context.api.dreameActiveRun(device)) === null) return;
     }
     if (receipt !== null && !this.#closed()) {
       const row = jsonObject(receipt);
       if (row.request === request && typeof row.expiresAt === 'string' && typeof row.serverNow === 'string') {
-        const remaining = Math.floor(Date.parse(row.expiresAt) - Date.parse(row.serverNow) - (performance.now() - started) - 1000);
+        const remaining = Math.floor(
+          Date.parse(row.expiresAt) - Date.parse(row.serverNow) - (performance.now() - started) - 1000,
+        );
         if (remaining >= 1500) expires = Date.now() + Math.min(18000, remaining);
       }
     }
@@ -116,7 +148,10 @@ export class ManualAdmission {
           await context.bridge.decideManual(request, null, null, { reason: 'admissionBusy' });
         return true; // Wait within the engine's original deadline.
       }
-      if (typeof row.reason === 'string' && ['activeRunConflict', 'mapRestorePending', 'mapHoldConflict', 'requestExpired'].includes(row.reason)) {
+      if (
+        typeof row.reason === 'string' &&
+        ['activeRunConflict', 'mapRestorePending', 'mapHoldConflict', 'requestExpired'].includes(row.reason)
+      ) {
         await context.bridge.decideManual(request, null, null, { reason: row.reason });
         return true;
       }
@@ -131,7 +166,14 @@ export class ManualAdmission {
         await context.bridge.decideManual(request, null, null, { reason: 'requestExpired' });
         return true;
       }
-      let hold: { snapshot: Record<string, unknown>; deviceProof: string; release?: true; native?: import('./dreame-run-protocol.mts').ShortcutIntent } | undefined;
+      let hold:
+        | {
+            snapshot: Record<string, unknown>;
+            deviceProof: string;
+            release?: true;
+            native?: import('./dreame-run-protocol.mts').ShortcutIntent;
+          }
+        | undefined;
       if (row.hold != null) {
         const { run, recovery, checkpoint } = jsonObject(row.hold);
         if (!isUuid(run)) throw new Error('Invalid Dreame map hold');
@@ -142,27 +184,43 @@ export class ManualAdmission {
         // A zone the person added on its own is not this shortcut's to end.
         guardedShortcut &&= plan.plan.native !== undefined;
         // Sent only when true, so an engine that predates it still understands the proof.
-        hold = { snapshot: proof.snapshot, deviceProof: plan.deviceProof, ...(plan.plan.release === true ? { release: true } : {}), ...(plan.plan.native ? { native: plan.plan.native } : {}) };
+        hold = {
+          snapshot: proof.snapshot,
+          deviceProof: plan.deviceProof,
+          ...(plan.plan.release === true ? { release: true } : {}),
+          ...(plan.plan.native ? { native: plan.plan.native } : {}),
+        };
       }
       // A lost engine reply is uncertain. Do not release the cloud permit
       // unless the engine explicitly rejected delivery.
       granted = false;
-      const delivered = await context.bridge.decideManual(request, Date.now() + Math.min(18000, remaining), null,
-        hold ? { hold } : undefined);
+      const delivered = await context.bridge.decideManual(
+        request,
+        Date.now() + Math.min(18000, remaining),
+        null,
+        hold ? { hold } : undefined,
+      );
       if (delivered && jsonObject(delivered).delivered === false) await releaseUndelivered();
       else {
         this.#admissionTimes.push(Math.round(elapsed));
         if (this.#admissionTimes.length > 128) this.#admissionTimes.shift();
       }
     } catch (error) {
-      if (!admissionReceived && typeof error === 'object' && error !== null && 'status' in error && error.status === 404) {
+      if (
+        !admissionReceived &&
+        typeof error === 'object' &&
+        error !== null &&
+        'status' in error &&
+        error.status === 404
+      ) {
         this.#admissionRetryAt = performance.now() + 30_000;
         return false;
       }
       if (granted) await releaseUndelivered().catch(() => {});
-      await context.bridge.decideManual(request, null, null, { reason: granted ? 'mapHoldConflict' : 'coordinationUnknown' }).catch(() => {});
+      await context.bridge
+        .decideManual(request, null, null, { reason: granted ? 'mapHoldConflict' : 'coordinationUnknown' })
+        .catch(() => {});
     }
     return true;
   }
-
 }

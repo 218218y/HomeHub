@@ -15,13 +15,25 @@ const home = randomUUID();
 const actor = randomUUID();
 const device = randomUUID();
 const group = randomUUID();
-const access = 'fixture.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: actor })).toString('base64url') + '.signature';
+const access =
+  'fixture.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: actor })).toString('base64url') + '.signature';
 const known = { catalog: 1, climate: 1, lighting: 0 };
 const snapshot = {
-  catalog: { kind: 'snapshot', cursor: 1, items: [{ id: device, revision: 1,
-    value: { adapter: 'climate', vendorRef: '112233445566', name: 'Cooling', room: '' } }] },
-  climate: { kind: 'snapshot', adapter: 'climate', cursor: 1, items: [{ id: group, kind: 'group', revision: 1,
-    value: { name: 'Every room', actions: { [device]: { power: 0 } } } }] },
+  catalog: {
+    kind: 'snapshot',
+    cursor: 1,
+    items: [
+      { id: device, revision: 1, value: { adapter: 'climate', vendorRef: '112233445566', name: 'Cooling', room: '' } },
+    ],
+  },
+  climate: {
+    kind: 'snapshot',
+    adapter: 'climate',
+    cursor: 1,
+    items: [
+      { id: group, kind: 'group', revision: 1, value: { name: 'Every room', actions: { [device]: { power: 0 } } } },
+    ],
+  },
   lighting: { kind: 'snapshot', adapter: 'lighting', cursor: 0, items: [] },
 };
 
@@ -39,7 +51,8 @@ test('an installed schedule preview uses an explicit bounded UTC window', () => 
   const now = previewWindow();
   assert.equal(Date.parse(now.throughUtc) - Date.parse(now.afterUtc), 2 * 86400000);
   assert.deepEqual(previewWindow('2026-12-06T00:00:00Z', '2026-12-07T00:00:00.100Z'), {
-    afterUtc: '2026-12-06T00:00:00.000Z', throughUtc: '2026-12-07T00:00:00.100Z',
+    afterUtc: '2026-12-06T00:00:00.000Z',
+    throughUtc: '2026-12-07T00:00:00.100Z',
   });
   assert.throws(() => previewWindow('2026-12-06T00:00:00Z'), /timestamps/);
   assert.throws(() => previewWindow('2026-11-31T00:00:00Z', '2026-12-06T00:00:00Z'), /valid UTC/);
@@ -85,7 +98,9 @@ test('a paused installation sends no cloud request, stays paused across a restar
   await Promise.all([fs.mkdir(installed), fs.mkdir(state)]);
   const config = shadowConfiguration('http://127.0.0.1:54321', home, 'sb_publishable_fixture', 'Test Node');
   await fs.writeFile(join(state, 'cluster-shadow.json'), JSON.stringify(config));
-  const requests = t.mock.method(globalThis, 'fetch', async () => { throw new Error('A paused installation must not call the cloud'); });
+  const requests = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('A paused installation must not call the cloud');
+  });
   const agent = new ShadowAgent(state, installed);
   await agent.load();
   assert.equal(agent.status().paused, undefined);
@@ -107,220 +122,285 @@ test('a paused installation sends no cloud request, stays paused across a restar
   assert.equal(again.status().paused, undefined);
 });
 
-test('the Windows shadow agent persists only protected refresh state and resumes the approved node after restart', {
-  skip: process.platform !== 'win32', timeout: 90000,
-}, async t => {
-  const root = await testWorkspace(t, 'shadow-agent');
-  const installed = join(root, 'installed');
-  await fs.mkdir(installed);
-  let approved = false;
-  let revoked = false;
-  let pairing;
-  let refreshes = 0;
-  const failures = [];
-  const server = createServer(async (req, res) => {
-    try {
+test(
+  'the Windows shadow agent persists only protected refresh state and resumes the approved node after restart',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 90000,
+  },
+  async t => {
+    const root = await testWorkspace(t, 'shadow-agent');
+    const installed = join(root, 'installed');
+    await fs.mkdir(installed);
+    let approved = false;
+    let revoked = false;
+    let pairing;
+    let refreshes = 0;
+    const failures = [];
+    const server = createServer(async (req, res) => {
+      try {
+        const parts = [];
+        for await (const chunk of req) parts.push(chunk);
+        const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        res.setHeader('content-type', 'application/json');
+        if (req.url === '/auth/v1/token?grant_type=password') {
+          assert.deepEqual(body, { email: 'node@example.test', password: 'fixture password' });
+          res.end(JSON.stringify({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 }));
+        } else if (req.url === '/auth/v1/token?grant_type=refresh_token') {
+          assert.equal(body.refresh_token, `refresh_fixture_${refreshes}`);
+          refreshes++;
+          res.end(
+            JSON.stringify({ access_token: access, refresh_token: `refresh_fixture_${refreshes}`, expires_in: 3600 }),
+          );
+        } else if (req.url === '/rest/v1/rpc/homehub_request_pairing') {
+          pairing = body;
+          res.writeHead(204).end();
+        } else if (req.url === '/rest/v1/rpc/homehub_shadow_snapshot') {
+          assert.equal(body.p_node, pairing.p_node);
+          if (revoked) res.writeHead(403).end('{}');
+          else
+            res.end(
+              JSON.stringify(
+                approved
+                  ? { state: 'approved', revisions: known, snapshot: body.p_known ? null : snapshot }
+                  : { state: 'pending' },
+              ),
+            );
+        } else if (req.url === '/rest/v1/rpc/homehub_sync_heads') {
+          res.writeHead(404).end('{}'); // an older server: the agent keeps polling the snapshot
+        } else {
+          assert.fail('Unexpected shadow endpoint');
+        }
+      } catch (error) {
+        failures.push(error);
+        res.writeHead(500).end('{}');
+      }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    let agent = new ShadowAgent(root, installed);
+    await agent.load();
+    assert.equal(agent.status().mode, 'standalone');
+    await agent.configure(shadowConfiguration(origin, home, 'sb_publishable_fixture', 'כחול'));
+    const proof = await agent.pair('node@example.test', 'fixture password');
+    assert.equal(proof.nodeId, pairing.p_node);
+    await agent.tick();
+    assert.equal(agent.status().state, 'pending');
+    assert.equal(agent.configuration(), null);
+    assert.equal(agent.planInput('climate'), null);
+    const session = await fs.readFile(join(root, 'cluster', 'session.json'), 'utf8');
+    for (const secret of ['fixture password', 'refresh_fixture', access]) assert.ok(!session.includes(secret));
+    approved = true;
+    await agent.close();
+    agent = new ShadowAgent(root, installed);
+    await agent.load();
+    await agent.tick();
+    assert.equal(refreshes, 1);
+    assert.equal(agent.status().nodeId, proof.nodeId);
+    assert.equal(agent.status().state, 'synced');
+    assert.equal(agent.status().writeReady, false);
+    assert.deepEqual(agent.configuration(), {
+      revisions: known,
+      devices: [{ id: device, adapter: 'climate', name: 'Cooling', room: '' }],
+      climate: [{ id: group, kind: 'group', name: 'Every room', enabled: null }],
+      lighting: [],
+    });
+    assert.deepEqual(agent.planInput('climate'), {
+      catalog: { cursor: 1, items: snapshot.catalog.items },
+      definitions: { adapter: 'climate', cursor: 1, items: snapshot.climate.items },
+    });
+    assert.deepEqual(agent.planInput('lighting'), {
+      catalog: { cursor: 1, items: [] },
+      definitions: { adapter: 'lighting', cursor: 0, items: [] },
+    });
+    const cached = JSON.parse(await fs.readFile(join(root, 'cluster', 'shadow-snapshot.json'), 'utf8'));
+    assert.deepEqual(cached.revisions, known);
+    assert.equal(cached.climate[0].id, group);
+    revoked = true;
+    await agent.tick(performance.now() + 3500);
+    assert.equal(agent.status().state, 'denied');
+    assert.equal(agent.configuration(), null);
+    assert.equal(agent.planInput('climate'), null);
+    await assert.rejects(fs.stat(join(root, 'cluster', 'shadow-snapshot.json')), { code: 'ENOENT' });
+    await agent.signOut();
+    assert.equal(agent.status().mode, 'shadow');
+    await agent.close();
+    assert.deepEqual(failures, []);
+  },
+);
+
+test(
+  'a transient catalogue failure leaves the separately authorized Dreame ledger reachable',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 30000,
+  },
+  async t => {
+    const root = await testWorkspace(t, 'replica-ledger-connection');
+    const installed = join(root, 'installed');
+    await fs.mkdir(installed);
+    // This fixture uses the hosted project's address, so its bell must not open a real connection.
+    const bells = [];
+    const agent = new ShadowAgent(root, installed, async address => {
+      bells.push(new URL(address).hostname);
+      throw new Error('No network in tests');
+    });
+    t.after(() => agent.close());
+    let status = 504;
+    let refreshStatus = 200;
+    t.mock.method(globalThis, 'fetch', async (uri, request) => {
+      const url = new URL(uri);
+      assert.equal(url.origin, productionDreamePilotOrigin);
+      if (url.pathname === '/auth/v1/token') {
+        if (url.searchParams.get('grant_type') === 'refresh_token' && refreshStatus !== 200)
+          return Response.json({}, { status: refreshStatus });
+        return Response.json({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 });
+      }
+      if (url.pathname.endsWith('/homehub_request_pairing')) return new Response(null, { status: 204 });
+      assert.ok(url.pathname.endsWith('/homehub_shadow_snapshot'));
+      const knownRevision = JSON.parse(request.body).p_known;
+      return Response.json(
+        status === 200 ? { state: 'approved', revisions: known, snapshot: knownRevision ? null : snapshot } : {},
+        { status },
+      );
+    });
+    await agent.configureReplica(
+      shadowConfiguration(productionDreamePilotOrigin, home, 'sb_publishable_fixture', 'Replica'),
+    );
+    await agent.pair('node@example.test', 'fixture password');
+    assert.equal(agent.dreameHistoryContext(), null);
+    await agent.tick();
+    assert.equal(agent.status().state, 'offline');
+    assert.equal(agent.status().connectionPhase, 'catalogue');
+    assert.equal(agent.replicaApi(), null);
+    assert.ok(agent.dreameHistoryContext());
+    status = 200;
+    await agent.tick(performance.now() + 6000);
+    assert.equal(agent.status().state, 'synced');
+    assert.ok(agent.dreameHistoryContext());
+    status = 504;
+    await agent.tick(performance.now() + 3000);
+    assert.equal(agent.status().state, 'offline');
+    assert.equal(agent.status().connectionIssue, 'timeout');
+    assert.equal(agent.replicaApi(), null);
+    assert.ok(agent.dreameHistoryContext());
+    refreshStatus = 504;
+    await agent.tick(performance.now() + 3_550_000);
+    assert.equal(agent.status().connectionPhase, 'auth');
+    assert.equal(agent.status().connectionIssue, 'timeout');
+    assert.ok(agent.dreameHistoryContext());
+    status = 403;
+    await agent.tick(performance.now() + 12000);
+    assert.equal(agent.status().state, 'denied');
+    assert.equal(agent.dreameHistoryContext(), null);
+    assert.ok(bells.length > 0, 'the bell was attempted through the fixture transport');
+  },
+);
+
+const headsFixture = (overrides = {}) => ({
+  catalog: '1',
+  climate: '1:a',
+  lighting: '0:b',
+  camera: 'c1',
+  'dreame-default': 'd1',
+  'dreame-cleaning': 'e1',
+  'dreame-alias': 'f1',
+  'dreame-shortcuts': 'g1',
+  aircare: 'h1',
+  'dreame-run': 'i1',
+  ...overrides,
+});
+
+test(
+  'with heads the agent asks one cheap question, reads the catalogue only when it changed and exposes what changed',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 90000,
+  },
+  async t => {
+    const root = await testWorkspace(t, 'shadow-agent-heads');
+    const installed = join(root, 'installed');
+    await fs.mkdir(installed);
+    const calls = { snapshot: 0, heads: 0 };
+    let heads = headsFixture();
+    let failing = false;
+    let pairing;
+    const server = createServer(async (req, res) => {
       const parts = [];
       for await (const chunk of req) parts.push(chunk);
       const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
       res.setHeader('content-type', 'application/json');
       if (req.url === '/auth/v1/token?grant_type=password') {
-        assert.deepEqual(body, { email: 'node@example.test', password: 'fixture password' });
         res.end(JSON.stringify({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 }));
-      } else if (req.url === '/auth/v1/token?grant_type=refresh_token') {
-        assert.equal(body.refresh_token, `refresh_fixture_${refreshes}`);
-        refreshes++;
-        res.end(JSON.stringify({ access_token: access, refresh_token: `refresh_fixture_${refreshes}`, expires_in: 3600 }));
       } else if (req.url === '/rest/v1/rpc/homehub_request_pairing') {
         pairing = body;
         res.writeHead(204).end();
       } else if (req.url === '/rest/v1/rpc/homehub_shadow_snapshot') {
-        assert.equal(body.p_node, pairing.p_node);
-        if (revoked) res.writeHead(403).end('{}');
-        else res.end(JSON.stringify(approved ? { state: 'approved', revisions: known, snapshot: body.p_known ? null : snapshot } : { state: 'pending' }));
+        calls.snapshot++;
+        res.end(JSON.stringify({ state: 'approved', revisions: known, snapshot: body.p_known ? null : snapshot }));
       } else if (req.url === '/rest/v1/rpc/homehub_sync_heads') {
-        res.writeHead(404).end('{}'); // an older server: the agent keeps polling the snapshot
-      } else { assert.fail('Unexpected shadow endpoint'); }
-    } catch (error) { failures.push(error); res.writeHead(500).end('{}'); }
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  let agent = new ShadowAgent(root, installed);
-  await agent.load();
-  assert.equal(agent.status().mode, 'standalone');
-  await agent.configure(shadowConfiguration(origin, home, 'sb_publishable_fixture', 'כחול'));
-  const proof = await agent.pair('node@example.test', 'fixture password');
-  assert.equal(proof.nodeId, pairing.p_node);
-  await agent.tick();
-  assert.equal(agent.status().state, 'pending');
-  assert.equal(agent.configuration(), null);
-  assert.equal(agent.planInput('climate'), null);
-  const session = await fs.readFile(join(root, 'cluster', 'session.json'), 'utf8');
-  for (const secret of ['fixture password', 'refresh_fixture', access]) assert.ok(!session.includes(secret));
-  approved = true;
-  await agent.close();
-  agent = new ShadowAgent(root, installed);
-  await agent.load();
-  await agent.tick();
-  assert.equal(refreshes, 1);
-  assert.equal(agent.status().nodeId, proof.nodeId);
-  assert.equal(agent.status().state, 'synced');
-  assert.equal(agent.status().writeReady, false);
-  assert.deepEqual(agent.configuration(), { revisions: known,
-    devices: [{ id: device, adapter: 'climate', name: 'Cooling', room: '' }],
-    climate: [{ id: group, kind: 'group', name: 'Every room', enabled: null }], lighting: [] });
-  assert.deepEqual(agent.planInput('climate'), { catalog: { cursor: 1, items: snapshot.catalog.items },
-    definitions: { adapter: 'climate', cursor: 1, items: snapshot.climate.items } });
-  assert.deepEqual(agent.planInput('lighting'), { catalog: { cursor: 1, items: [] },
-    definitions: { adapter: 'lighting', cursor: 0, items: [] } });
-  const cached = JSON.parse(await fs.readFile(join(root, 'cluster', 'shadow-snapshot.json'), 'utf8'));
-  assert.deepEqual(cached.revisions, known);
-  assert.equal(cached.climate[0].id, group);
-  revoked = true;
-  await agent.tick(performance.now() + 3500);
-  assert.equal(agent.status().state, 'denied');
-  assert.equal(agent.configuration(), null);
-  assert.equal(agent.planInput('climate'), null);
-  await assert.rejects(fs.stat(join(root, 'cluster', 'shadow-snapshot.json')), { code: 'ENOENT' });
-  await agent.signOut();
-  assert.equal(agent.status().mode, 'shadow');
-  await agent.close();
-  assert.deepEqual(failures, []);
-});
+        calls.heads++;
+        assert.equal(body.p_node, pairing.p_node);
+        if (failing) {
+          res.writeHead(503).end('{}');
+          return;
+        }
+        res.end(JSON.stringify({ state: 'approved', heads }));
+      } else res.writeHead(500).end('{}');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const agent = new ShadowAgent(root, installed);
+    await agent.load();
+    await agent.configure(
+      shadowConfiguration(`http://127.0.0.1:${server.address().port}`, home, 'sb_publishable_fixture', 'כחול'),
+    );
+    await agent.pair('node@example.test', 'fixture password');
+    let wakes = 0;
+    agent.onWake(() => {
+      wakes++;
+    });
+    const start = performance.now();
+    await agent.tick(start);
+    assert.deepEqual(calls, { snapshot: 1, heads: 1 }, 'the first turn reads the catalogue and the heads once');
+    assert.equal(agent.status().state, 'synced');
+    assert.equal(agent.gate.due('camera'), true, 'a replica that has read nothing yet is due');
+    agent.gate.started('camera');
+    assert.equal(agent.gate.due('camera'), false, 'unchanged heads leave a recently read scope idle');
 
-test('a transient catalogue failure leaves the separately authorized Dreame ledger reachable', {
-  skip: process.platform !== 'win32', timeout: 30000,
-}, async t => {
-  const root = await testWorkspace(t, 'replica-ledger-connection');
-  const installed = join(root, 'installed');
-  await fs.mkdir(installed);
-  // This fixture uses the hosted project's address, so its bell must not open a real connection.
-  const bells = [];
-  const agent = new ShadowAgent(root, installed, async address => {
-    bells.push(new URL(address).hostname);
-    throw new Error('No network in tests');
-  });
-  t.after(() => agent.close());
-  let status = 504;
-  let refreshStatus = 200;
-  t.mock.method(globalThis, 'fetch', async (uri, request) => {
-    const url = new URL(uri);
-    assert.equal(url.origin, productionDreamePilotOrigin);
-    if (url.pathname === '/auth/v1/token') {
-      if (url.searchParams.get('grant_type') === 'refresh_token' && refreshStatus !== 200)
-        return Response.json({}, { status: refreshStatus });
-      return Response.json({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 });
-    }
-    if (url.pathname.endsWith('/homehub_request_pairing')) return new Response(null, { status: 204 });
-    assert.ok(url.pathname.endsWith('/homehub_shadow_snapshot'));
-    const knownRevision = JSON.parse(request.body).p_known;
-    return Response.json(status === 200 ? { state: 'approved', revisions: known, snapshot: knownRevision ? null : snapshot } : {}, { status });
-  });
-  await agent.configureReplica(shadowConfiguration(productionDreamePilotOrigin, home, 'sb_publishable_fixture', 'Replica'));
-  await agent.pair('node@example.test', 'fixture password');
-  assert.equal(agent.dreameHistoryContext(), null);
-  await agent.tick();
-  assert.equal(agent.status().state, 'offline');
-  assert.equal(agent.status().connectionPhase, 'catalogue');
-  assert.equal(agent.replicaApi(), null);
-  assert.ok(agent.dreameHistoryContext());
-  status = 200;
-  await agent.tick(performance.now() + 6000);
-  assert.equal(agent.status().state, 'synced');
-  assert.ok(agent.dreameHistoryContext());
-  status = 504;
-  await agent.tick(performance.now() + 3000);
-  assert.equal(agent.status().state, 'offline');
-  assert.equal(agent.status().connectionIssue, 'timeout');
-  assert.equal(agent.replicaApi(), null);
-  assert.ok(agent.dreameHistoryContext());
-  refreshStatus = 504;
-  await agent.tick(performance.now() + 3_550_000);
-  assert.equal(agent.status().connectionPhase, 'auth');
-  assert.equal(agent.status().connectionIssue, 'timeout');
-  assert.ok(agent.dreameHistoryContext());
-  status = 403;
-  await agent.tick(performance.now() + 12000);
-  assert.equal(agent.status().state, 'denied');
-  assert.equal(agent.dreameHistoryContext(), null);
-  assert.ok(bells.length > 0, 'the bell was attempted through the fixture transport');
-});
+    await agent.tick(start + 5000);
+    assert.deepEqual(calls, { snapshot: 1, heads: 2 }, 'a quiet turn asks only for the heads');
+    assert.ok(agent.configuration(), 'contact stays current while the heads are unchanged');
+    assert.equal(agent.gate.due('camera'), false);
 
-const headsFixture = (overrides = {}) => ({ catalog: '1', climate: '1:a', lighting: '0:b', camera: 'c1', 'dreame-default': 'd1',
-  'dreame-cleaning': 'e1', 'dreame-alias': 'f1', 'dreame-shortcuts': 'g1', aircare: 'h1', 'dreame-run': 'i1', ...overrides });
+    heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2' });
+    await agent.tick(start + 10000);
+    assert.deepEqual(calls, { snapshot: 1, heads: 3 });
+    assert.equal(agent.gate.due('camera'), true, 'a changed head makes exactly that scope due');
+    assert.equal(agent.gate.due('dreame-run'), true);
+    assert.equal(agent.gate.due('aircare'), true, 'a scope never read is still due');
+    agent.gate.started('aircare');
+    assert.equal(agent.gate.due('aircare'), false, 'an unchanged scope stays quiet');
+    assert.ok(wakes > 0, 'a changed head wakes the supervisor loop');
 
-test('with heads the agent asks one cheap question, reads the catalogue only when it changed and exposes what changed', {
-  skip: process.platform !== 'win32', timeout: 90000,
-}, async t => {
-  const root = await testWorkspace(t, 'shadow-agent-heads');
-  const installed = join(root, 'installed');
-  await fs.mkdir(installed);
-  const calls = { snapshot: 0, heads: 0 };
-  let heads = headsFixture();
-  let failing = false;
-  let pairing;
-  const server = createServer(async (req, res) => {
-    const parts = [];
-    for await (const chunk of req) parts.push(chunk);
-    const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
-    res.setHeader('content-type', 'application/json');
-    if (req.url === '/auth/v1/token?grant_type=password') {
-      res.end(JSON.stringify({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 }));
-    } else if (req.url === '/rest/v1/rpc/homehub_request_pairing') { pairing = body; res.writeHead(204).end();
-    } else if (req.url === '/rest/v1/rpc/homehub_shadow_snapshot') {
-      calls.snapshot++;
-      res.end(JSON.stringify({ state: 'approved', revisions: known, snapshot: body.p_known ? null : snapshot }));
-    } else if (req.url === '/rest/v1/rpc/homehub_sync_heads') {
-      calls.heads++;
-      assert.equal(body.p_node, pairing.p_node);
-      if (failing) { res.writeHead(503).end('{}'); return; }
-      res.end(JSON.stringify({ state: 'approved', heads }));
-    } else res.writeHead(500).end('{}');
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const agent = new ShadowAgent(root, installed);
-  await agent.load();
-  await agent.configure(shadowConfiguration(`http://127.0.0.1:${server.address().port}`, home, 'sb_publishable_fixture', 'כחול'));
-  await agent.pair('node@example.test', 'fixture password');
-  let wakes = 0;
-  agent.onWake(() => { wakes++; });
-  const start = performance.now();
-  await agent.tick(start);
-  assert.deepEqual(calls, { snapshot: 1, heads: 1 }, 'the first turn reads the catalogue and the heads once');
-  assert.equal(agent.status().state, 'synced');
-  assert.equal(agent.gate.due('camera'), true, 'a replica that has read nothing yet is due');
-  agent.gate.started('camera');
-  assert.equal(agent.gate.due('camera'), false, 'unchanged heads leave a recently read scope idle');
+    heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2', catalog: '2' });
+    await agent.tick(start + 15000);
+    assert.equal(calls.snapshot, 1);
+    await agent.tick(start + 15500);
+    assert.equal(calls.snapshot, 2, 'a changed catalogue head triggers a snapshot read at once');
 
-  await agent.tick(start + 5000);
-  assert.deepEqual(calls, { snapshot: 1, heads: 2 }, 'a quiet turn asks only for the heads');
-  assert.ok(agent.configuration(), 'contact stays current while the heads are unchanged');
-  assert.equal(agent.gate.due('camera'), false);
-
-  heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2' });
-  await agent.tick(start + 10000);
-  assert.deepEqual(calls, { snapshot: 1, heads: 3 });
-  assert.equal(agent.gate.due('camera'), true, 'a changed head makes exactly that scope due');
-  assert.equal(agent.gate.due('dreame-run'), true);
-  assert.equal(agent.gate.due('aircare'), true, 'a scope never read is still due');
-  agent.gate.started('aircare');
-  assert.equal(agent.gate.due('aircare'), false, 'an unchanged scope stays quiet');
-  assert.ok(wakes > 0, 'a changed head wakes the supervisor loop');
-
-  heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2', catalog: '2' });
-  await agent.tick(start + 15000);
-  assert.equal(calls.snapshot, 1);
-  await agent.tick(start + 15500);
-  assert.equal(calls.snapshot, 2, 'a changed catalogue head triggers a snapshot read at once');
-
-  for (const scope of scopes) agent.gate.started(scope);
-  failing = true;
-  const asked = calls.heads;
-  await agent.tick(performance.now() + 6000);
-  assert.equal(calls.heads, asked + 1);
-  assert.deepEqual(scopes.filter(scope => agent.gate.due(scope)), [], 'one failed question does not make the computer read everything');
-  assert.ok(agent.configuration(), 'one failed question does not end the contact');
-  await agent.close();
-});
+    for (const scope of scopes) agent.gate.started(scope);
+    failing = true;
+    const asked = calls.heads;
+    await agent.tick(performance.now() + 6000);
+    assert.equal(calls.heads, asked + 1);
+    assert.deepEqual(
+      scopes.filter(scope => agent.gate.due(scope)),
+      [],
+      'one failed question does not make the computer read everything',
+    );
+    assert.ok(agent.configuration(), 'one failed question does not end the contact');
+    await agent.close();
+  },
+);

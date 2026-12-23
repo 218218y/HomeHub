@@ -22,21 +22,36 @@ export type Handlers = {
 
 type Options = { headers?: Record<string, string>; ca?: string[]; timeout?: number };
 
-export function connectWebSocket(address: string, handlers: Handlers, { headers = {}, ca, timeout = 10_000 }: Options = {}): Promise<Connection> {
+export function connectWebSocket(
+  address: string,
+  handlers: Handlers,
+  { headers = {}, ca, timeout = 10_000 }: Options = {},
+): Promise<Connection> {
   const url = new URL(address);
   const secure = url.protocol === 'wss:';
   if (!secure && url.protocol !== 'ws:') throw new Error('Invalid WebSocket address');
   url.protocol = secure ? 'https:' : 'http:';
   const key = randomBytes(16).toString('base64');
-  const expected = createHash('sha1').update(key + magic).digest('base64');
+  const expected = createHash('sha1')
+    .update(key + magic)
+    .digest('base64');
   return new Promise((resolve, reject) => {
     const request = (secure ? https : http).request(url, {
-      agent: false, timeout,
-      headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': key, 'sec-websocket-version': '13' },
+      agent: false,
+      timeout,
+      headers: {
+        ...headers,
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-key': key,
+        'sec-websocket-version': '13',
+      },
       ...(secure && ca && { ca, rejectUnauthorized: true }),
     });
     request.once('error', reject);
-    request.once('timeout', () => request.destroy(Object.assign(new Error('WebSocket handshake timed out'), { name: 'TimeoutError' })));
+    request.once('timeout', () =>
+      request.destroy(Object.assign(new Error('WebSocket handshake timed out'), { name: 'TimeoutError' })),
+    );
     request.once('response', reply => {
       reply.resume();
       reject(Object.assign(new Error(`WebSocket upgrade refused (${reply.statusCode})`), { status: reply.statusCode }));
@@ -74,9 +89,18 @@ function attach(socket: Duplex, head: Buffer, handlers: Handlers): Connection {
   const frame = (opcode: number, payload: Buffer) => {
     const mask = randomBytes(4);
     const length = payload.length;
-    const header = length < 126 ? Buffer.from([0x80 | opcode, 0x80 | length])
-      : length < 65536 ? Buffer.from([0x80 | opcode, 0x80 | 126, length >> 8, length & 255])
-        : (() => { const big = Buffer.alloc(10); big[0] = 0x80 | opcode; big[1] = 0x80 | 127; big.writeBigUInt64BE(BigInt(length), 2); return big; })();
+    const header =
+      length < 126
+        ? Buffer.from([0x80 | opcode, 0x80 | length])
+        : length < 65536
+          ? Buffer.from([0x80 | opcode, 0x80 | 126, length >> 8, length & 255])
+          : (() => {
+              const big = Buffer.alloc(10);
+              big[0] = 0x80 | opcode;
+              big[1] = 0x80 | 127;
+              big.writeBigUInt64BE(BigInt(length), 2);
+              return big;
+            })();
     const body = Buffer.from(payload);
     for (let index = 0; index < body.length; index++) body[index] = body[index]! ^ mask[index & 3]!;
     return Buffer.concat([header, mask, body]);
@@ -114,7 +138,10 @@ function attach(socket: Duplex, head: Buffer, handlers: Handlers): Connection {
       buffered = buffered.subarray(offset + length);
       if (opcode >= 8) {
         if (!fin || length > 125) return finish('protocol');
-        if (opcode === 8) { write(8, payload.subarray(0, 2)); return finish('closed'); }
+        if (opcode === 8) {
+          write(8, payload.subarray(0, 2));
+          return finish('closed');
+        }
         if (opcode === 9) write(10, payload);
         continue;
       }
@@ -128,20 +155,34 @@ function attach(socket: Duplex, head: Buffer, handlers: Handlers): Connection {
       const message = Buffer.concat(fragments).toString('utf8');
       fragments = [];
       fragmentBytes = 0;
-      try { handlers.message(message); } catch { /* a bad handler must not break the framing */ }
+      try {
+        handlers.message(message);
+      } catch {
+        /* a bad handler must not break the framing */
+      }
       if (closed) return;
     }
   };
 
-  socket.on('data', (chunk: Buffer) => { buffered = Buffer.concat([buffered, chunk]); consume(); });
+  socket.on('data', (chunk: Buffer) => {
+    buffered = Buffer.concat([buffered, chunk]);
+    consume();
+  });
   socket.once('error', () => finish('error'));
   socket.once('close', () => finish('closed'));
   socket.once('end', () => finish('closed'));
-  if (head.length) { buffered = Buffer.from(head); consume(); }
+  if (head.length) {
+    buffered = Buffer.from(head);
+    consume();
+  }
 
   return {
-    get open() { return open; },
-    send(text: string) { write(1, Buffer.from(text)); },
+    get open() {
+      return open;
+    },
+    send(text: string) {
+      write(1, Buffer.from(text));
+    },
     close() {
       if (!open) return;
       write(8, Buffer.from([0x03, 0xe8]));

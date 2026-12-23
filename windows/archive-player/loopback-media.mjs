@@ -10,14 +10,21 @@ export async function loopbackMedia({ type, length, signal, write }) {
   let claimed = false;
   let expectedHost;
   const server = createServer({ maxHeaderSize: 4096 }, (req, res) => {
-    if (claimed || req.method !== 'GET' || req.headers.host !== expectedHost ||
-        req.headers.origin !== undefined || req.url !== route ||
-        (req.headers.range !== undefined && req.headers.range !== 'bytes=0-')) {
+    if (
+      claimed ||
+      req.method !== 'GET' ||
+      req.headers.host !== expectedHost ||
+      req.headers.origin !== undefined ||
+      req.url !== route ||
+      (req.headers.range !== undefined && req.headers.range !== 'bytes=0-')
+    ) {
       res.writeHead(404, { Connection: 'close' }).end();
       return;
     }
     claimed = true;
-    res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+    res.once('close', () => {
+      if (!res.writableFinished) abort.abort();
+    });
     res.writeHead(length !== undefined && req.headers.range ? 206 : 200, {
       'Content-Type': type,
       'Cache-Control': 'no-store',
@@ -30,8 +37,12 @@ export async function loopbackMedia({ type, length, signal, write }) {
     void write(res, active).catch(() => res.destroy());
   });
   server.listen(0, '127.0.0.1');
-  try { await once(server, 'listening', { signal }); }
-  catch (error) { server.close(); throw error; }
+  try {
+    await once(server, 'listening', { signal });
+  } catch (error) {
+    server.close();
+    throw error;
+  }
   expectedHost = '127.0.0.1:' + server.address().port;
   return {
     url: 'http://' + expectedHost + route,

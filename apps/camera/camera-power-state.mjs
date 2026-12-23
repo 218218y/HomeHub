@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
 
 export function cameraPowerKey({ did, model, xiaomiAccount }) {
-  return createHash('sha256').update(JSON.stringify([did, model, xiaomiAccount ?? null])).digest('hex');
+  return createHash('sha256')
+    .update(JSON.stringify([did, model, xiaomiAccount ?? null]))
+    .digest('hex');
 }
 
 const isKey = key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key);
@@ -17,15 +19,22 @@ export function cameraPowerState(directory) {
   let invalid = false;
 
   function load() {
-    loading ??= Promise.all([readSettings(file), readSettings(unverifiedFile)]).then(([value, restored]) => {
-      if (Object.entries(value).some(([key, state]) => !isKey(key) ||
-          !['off', 'verify'].includes(state))) throw new Error('Invalid camera power state');
-      const fields = Object.keys(restored);
-      if (fields.length && (fields.length !== 1 || !Array.isArray(restored.observed) ||
-          !restored.observed.every(isKey))) throw new Error('Invalid camera power state');
-      records = value;
-      observed = fields.length ? new Set(restored.observed) : null;
-    }).catch(() => { invalid = true; });
+    loading ??= Promise.all([readSettings(file), readSettings(unverifiedFile)])
+      .then(([value, restored]) => {
+        if (Object.entries(value).some(([key, state]) => !isKey(key) || !['off', 'verify'].includes(state)))
+          throw new Error('Invalid camera power state');
+        const fields = Object.keys(restored);
+        if (
+          fields.length &&
+          (fields.length !== 1 || !Array.isArray(restored.observed) || !restored.observed.every(isKey))
+        )
+          throw new Error('Invalid camera power state');
+        records = value;
+        observed = fields.length ? new Set(restored.observed) : null;
+      })
+      .catch(() => {
+        invalid = true;
+      });
     return loading;
   }
 

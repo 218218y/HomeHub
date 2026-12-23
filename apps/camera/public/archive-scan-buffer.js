@@ -38,5 +38,5 @@ export function archiveSeekOffset(offset, duration) {
 // Keep the existing minimum, and cap early reads to limit resource usage.
 export function archivePrefetchLead(firstMediaMs) {
   if (!Number.isFinite(firstMediaMs) || firstMediaMs < 0) return 20;
-  return Math.min(60, Math.max(20, firstMediaMs / 1000 * 2 + 5));
+  return Math.min(60, Math.max(20, (firstMediaMs / 1000) * 2 + 5));
 }

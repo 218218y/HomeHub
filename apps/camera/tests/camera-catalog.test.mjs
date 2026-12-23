@@ -28,15 +28,20 @@ test('partial and restarted catalogs retain names and layout identities without 
   const cached = await restarted.cached();
   assert.deepEqual(cached.cameras.get(id('native-only')).membership, ['xiaomi']);
   assert.equal(cached.cameras.get(id('native-only')).features, undefined);
-  const html = catalogShell('<section id="camera-grid"></section>', cached,
-    new Map([[identity, { alias: '"><img src="/secret">', room: 'A & B' }]]));
+  const html = catalogShell(
+    '<section id="camera-grid"></section>',
+    cached,
+    new Map([[identity, { alias: '"><img src="/secret">', room: 'A & B' }]]),
+  );
   assert.match(html, /data-cached-catalog=.*&lt;img/);
   assert.doesNotMatch(html, /<img|internal-secret|ephemeral-group|features|producers/);
   const scoped = catalogShell('<section id="camera-grid"></section>', cached, new Map(), identity);
   assert.match(scoped, /native-only/);
   assert.doesNotMatch(scoped, /engine-only/);
-  assert.equal(catalogShell('<section id="camera-grid"></section>', cached, new Map(), 'device-' + id('absent')),
-    '<section id="camera-grid"></section>');
+  assert.equal(
+    catalogShell('<section id="camera-grid"></section>', cached, new Map(), 'device-' + id('absent')),
+    '<section id="camera-grid"></section>',
+  );
   const stale = await restarted.update({ streams: null, identities: null });
   assert.deepEqual(stale.sources, { go2rtc: 'stale', xiaomi: 'stale' });
   assert.equal(stale.cameras.size, 2);
@@ -46,7 +51,9 @@ test('partial and restarted catalogs retain names and layout identities without 
   assert.notEqual(stale.revision, fresh.revision);
 
   const duplicate = await restarted.update({
-    streams, identities: new Map([...identities, ['duplicate', identity]]), features,
+    streams,
+    identities: new Map([...identities, ['duplicate', identity]]),
+    features,
   });
   assert.equal(duplicate.cameras.get(id('native-only')).layoutId, identity);
   assert.equal(duplicate.cameras.get(id('duplicate')).layoutId, id('duplicate'));
@@ -56,15 +63,21 @@ test('partial and restarted catalogs retain names and layout identities without 
   assert.equal(empty.cameras.size, 0);
 });
 
-
 test('invalid cached native identities never become camera layout identities', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'homehub-camera-catalog-invalid-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const directory = pathToFileURL(folder + sep);
   const identity = 'device-' + id('lens');
   const row = { name: 'first', identity, layoutId: identity };
-  for (const native of [[{ ...row, identity: [identity] }], [row, { ...row, name: 'second' }], [row, { ...row, layoutId: id('second') }]]) {
-    await writeFile(new URL('camera-catalog-cache.json', directory), JSON.stringify({ engine: [{ name: 'engine' }], native }));
+  for (const native of [
+    [{ ...row, identity: [identity] }],
+    [row, { ...row, name: 'second' }],
+    [row, { ...row, layoutId: id('second') }],
+  ]) {
+    await writeFile(
+      new URL('camera-catalog-cache.json', directory),
+      JSON.stringify({ engine: [{ name: 'engine' }], native }),
+    );
     const catalog = await cameraCatalog(directory, id).cached();
     assert.equal(catalog.sources.xiaomi, 'unavailable');
     assert.deepEqual([...catalog.cameras.keys()], [id('engine')]);
@@ -75,7 +88,10 @@ test('invalid cached engine names cannot be reported as a complete stale source'
   const folder = await mkdtemp(join(tmpdir(), 'homehub-camera-catalog-duplicate-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const directory = pathToFileURL(folder + sep);
-  await writeFile(new URL('camera-catalog-cache.json', directory), JSON.stringify({ engine: [{ name: 'engine' }, { name: 'engine' }], native: [] }));
+  await writeFile(
+    new URL('camera-catalog-cache.json', directory),
+    JSON.stringify({ engine: [{ name: 'engine' }, { name: 'engine' }], native: [] }),
+  );
   const catalog = await cameraCatalog(directory, id).cached();
   assert.equal(catalog.sources.go2rtc, 'unavailable');
   assert.equal(catalog.sources.xiaomi, 'stale');

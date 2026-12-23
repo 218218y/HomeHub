@@ -5,7 +5,7 @@ export async function clickCameraControl(card, name) {
   await card.locator('.tile-screen').hover();
   if (['size', 'settings', 'record'].includes(name)) {
     const more = card.locator('[data-action=more]');
-    if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+    if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
   }
   await card.locator(`[data-action="${name}"]`).click();
 }
@@ -17,7 +17,7 @@ export async function assertRecoveredPlaybackControls(tile) {
   for (const name of ['sound', 'more', 'fullscreen', 'size']) {
     if (name === 'size') {
       const more = tile.locator('[data-action=more]');
-      if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+      if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
     }
     const button = tile.locator(`[data-action="${name}"]`);
     await button.waitFor({ state: 'visible' }).catch(error => {
@@ -25,19 +25,30 @@ export async function assertRecoveredPlaybackControls(tile) {
     });
     assert.equal(await button.isVisible(), true, `${name} is visible`);
     assert.ok((await button.boundingBox()).width >= 28, `${name} has a usable width`);
-    assert.equal(await button.evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      const card = el.closest('.camera-card').getBoundingClientRect();
-      return rect.left >= card.left && rect.right <= card.right;
-    }), true, `${name} stays within the camera tile`);
+    assert.equal(
+      await button.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const card = el.closest('.camera-card').getBoundingClientRect();
+        return rect.left >= card.left && rect.right <= card.right;
+      }),
+      true,
+      `${name} stays within the camera tile`,
+    );
   }
   await tile.locator('[data-action=more]').click();
 }
 
 export async function installMockLiveTransport(page, mount = '', recordingSource, sourceModule = false) {
-  await page.route(url => !url.search && (sourceModule ? url.pathname.endsWith('/apps/camera/public/mse-player.js')
-    : url.pathname === `${mount}/assets/mse-player.js`), route => route.fulfill({
-    contentType: 'text/javascript', body: `
+  await page.route(
+    url =>
+      !url.search &&
+      (sourceModule
+        ? url.pathname.endsWith('/apps/camera/public/mse-player.js')
+        : url.pathname === `${mount}/assets/mse-player.js`),
+    route =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: `
       export { observeLiveFrames } from './mse-player.js?real=1';
       export function createMsePlayer(Source, layer, path, visible, failed, direct, initialSound = false) {
         const video = document.createElement('video');
@@ -61,36 +72,49 @@ export async function installMockLiveTransport(page, mount = '', recordingSource
           video.pause(); video.srcObject = null; video.remove();
         } };
       }`,
-  }));
+      }),
+  );
 }
 
 // Real browser/video DOM and frame callbacks, but no physical camera or network
 // decoder. The transport factory is the only replaced module export.
 export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sharedIds) {
-  await page.route(url => url.pathname === `${mount}/api/devices/${id}/control`, route => {
-    const { tab, owner, release } = route.request().postDataJSON();
-    assert.match(tab, /^[a-f0-9-]{36}$/);
-    assert.match(owner, /^[a-f0-9-]{36}$/);
-    assert.equal(route.request().headers()['x-camera-action'], 'control');
-    return route.fulfill({ json: release ? {} : { ticket: 'a'.repeat(48) } });
-  });
+  await page.route(
+    url => url.pathname === `${mount}/api/devices/${id}/control`,
+    route => {
+      const { tab, owner, release } = route.request().postDataJSON();
+      assert.match(tab, /^[a-f0-9-]{36}$/);
+      assert.match(owner, /^[a-f0-9-]{36}$/);
+      assert.equal(route.request().headers()['x-camera-action'], 'control');
+      return route.fulfill({ json: release ? {} : { ticket: 'a'.repeat(48) } });
+    },
+  );
   await installMockLiveTransport(page, mount);
   const moves = [];
-  await page.route(url => url.pathname === `${mount}/api/devices/${id}/step`, async route => {
-    moves.push(route.request().postDataJSON().direction);
-    assert.ok(new URL(route.request().url()).searchParams.get('view'));
-    await route.fulfill({ json: { sent: true } });
-  });
+  await page.route(
+    url => url.pathname === `${mount}/api/devices/${id}/step`,
+    async route => {
+      moves.push(route.request().postDataJSON().direction);
+      assert.ok(new URL(route.request().url()).searchParams.get('view'));
+      await route.fulfill({ json: { sent: true } });
+    },
+  );
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.reload();
   const card = key => page.locator(`.camera-card[data-id="${key}"]`);
-  const tile = card(id), peer = card(peerId);
+  const tile = card(id),
+    peer = card(peerId);
   const action = (item, name) => item.locator(`[data-action="${name}"]`);
-  const live = (key, engine) => page.waitForFunction(({ key, engine }) => {
-    const el = document.querySelector(`.camera-card[data-id="${key}"]`);
-    return el?.dataset.state === 'live' && el.dataset.engine === engine;
-  }, { key, engine });
-  const same = (item, original) => item.locator('.video-layer video').evaluate((video, prior) => video === prior, original);
+  const live = (key, engine) =>
+    page.waitForFunction(
+      ({ key, engine }) => {
+        const el = document.querySelector(`.camera-card[data-id="${key}"]`);
+        return el?.dataset.state === 'live' && el.dataset.engine === engine;
+      },
+      { key, engine },
+    );
+  const same = (item, original) =>
+    item.locator('.video-layer video').evaluate((video, prior) => video === prior, original);
   const choose = async engine => {
     await page.locator('.view-settings > summary').click();
     await page.locator('#live-engine').selectOption(engine);
@@ -102,8 +126,12 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
     const offset = await screen.evaluate(picture => {
       const p = picture.getBoundingClientRect();
       const b = picture.querySelector('[data-action="play"]').getBoundingClientRect();
-      return { x: b.x + b.width / 2 - p.x - p.width / 2,
-        y: b.y + b.height / 2 - p.y - p.height / 2, width: b.width, height: b.height };
+      return {
+        x: b.x + b.width / 2 - p.x - p.width / 2,
+        y: b.y + b.height / 2 - p.y - p.height / 2,
+        width: b.width,
+        height: b.height,
+      };
     });
     assert.ok(offset.width > 0 && offset.height > 0, 'The playback button has a layout box');
     assert.ok(Math.abs(offset.x) <= 1, 'Playback stays horizontally centred in the picture');
@@ -127,15 +155,24 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   const priorOrder = await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id));
   const tileBounds = await screen.boundingBox();
   const peerBounds = await peer.locator('.tile-screen').boundingBox();
-  await page.mouse.move(tileBounds.x + tileBounds.width * .34, tileBounds.y + tileBounds.height * .34);
+  await page.mouse.move(tileBounds.x + tileBounds.width * 0.34, tileBounds.y + tileBounds.height * 0.34);
   await page.mouse.down();
   await page.locator('.camera-drag-preview canvas').waitFor();
   await page.mouse.move(peerBounds.x + peerBounds.width / 2, peerBounds.y + peerBounds.height / 2);
-  await page.waitForFunction(peerId => document.querySelector('.camera-card.reorder-target')?.dataset.id === peerId, peerId);
-  assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), priorOrder);
+  await page.waitForFunction(
+    peerId => document.querySelector('.camera-card.reorder-target')?.dataset.id === peerId,
+    peerId,
+  );
+  assert.deepEqual(
+    await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)),
+    priorOrder,
+  );
   await page.keyboard.press('Escape');
   await page.mouse.up();
-  assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), priorOrder);
+  assert.deepEqual(
+    await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)),
+    priorOrder,
+  );
   assert.equal(await same(tile, original), true);
   assert.equal(await same(peer, peerVideo), true);
   const playback = tile.locator('.playback');
@@ -143,11 +180,17 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
     // Move to two different points so a stationary pointer cannot satisfy this check.
     await screen.hover({ position: { x: 85, y: 65 } });
     await screen.hover({ position: { x: 130, y: 100 } });
-    await page.waitForFunction(el => {
-      const style = getComputedStyle(el);
-      return Number(style.opacity) > .9 && style.pointerEvents === 'auto' &&
-        getComputedStyle(el.querySelector('button')).pointerEvents === 'auto';
-    }, await playback.elementHandle());
+    await page.waitForFunction(
+      el => {
+        const style = getComputedStyle(el);
+        return (
+          Number(style.opacity) > 0.9 &&
+          style.pointerEvents === 'auto' &&
+          getComputedStyle(el.querySelector('button')).pointerEvents === 'auto'
+        );
+      },
+      await playback.elementHandle(),
+    );
   };
   await revealPlayback();
   for (let i = 0; i < 3; i++) {
@@ -157,11 +200,18 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
     assert.equal(await same(tile, original), true);
     if (!i) {
       await revealPlayback();
-      await page.waitForFunction(el => {
-        const style = getComputedStyle(el);
-        return Number(style.opacity) < .05 && style.pointerEvents === 'none' &&
-          getComputedStyle(el.querySelector('button')).pointerEvents === 'none';
-      }, await playback.elementHandle(), { timeout: 5000 });
+      await page.waitForFunction(
+        el => {
+          const style = getComputedStyle(el);
+          return (
+            Number(style.opacity) < 0.05 &&
+            style.pointerEvents === 'none' &&
+            getComputedStyle(el.querySelector('button')).pointerEvents === 'none'
+          );
+        },
+        await playback.elementHandle(),
+        { timeout: 5000 },
+      );
       await revealPlayback();
     }
     await full(false);
@@ -179,21 +229,39 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   const pad = tile.locator('.ptz-arrows');
   const restingPad = await pad.evaluate(node => {
     const style = getComputedStyle(node);
-    return { image: style.backgroundImage, alpha: Number(style.backgroundColor.split(',').at(-1)?.trim().replace(')', '')) };
+    return {
+      image: style.backgroundImage,
+      alpha: Number(style.backgroundColor.split(',').at(-1)?.trim().replace(')', '')),
+    };
   });
   assert.equal(restingPad.image, 'none');
-  assert.ok(restingPad.alpha > 0 && restingPad.alpha < .45);
+  assert.ok(restingPad.alpha > 0 && restingPad.alpha < 0.45);
   const { x, y, width, height } = await pad.boundingBox();
-  for (const [direction, dx, dy] of [['up', .68, .14], ['left', .14, .68], ['right', .86, .32], ['down', .32, .86]]) {
+  for (const [direction, dx, dy] of [
+    ['up', 0.68, 0.14],
+    ['left', 0.14, 0.68],
+    ['right', 0.86, 0.32],
+    ['down', 0.32, 0.86],
+  ]) {
     const point = { x: x + width * dx, y: y + height * dy };
     await page.mouse.move(point.x, point.y);
-    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.dataset.direction, point), direction);
+    assert.equal(
+      await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.dataset.direction, point),
+      direction,
+    );
     const sector = pad.locator(`[data-direction="${direction}"]`);
     assert.notEqual(await sector.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)');
-    assert.ok(await pad.locator(`button:not([data-direction="${direction}"])`).evaluateAll(buttons =>
-      buttons.every(button => getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)')));
-    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
-      page.mouse.click(point.x, point.y)]);
+    assert.ok(
+      await pad
+        .locator(`button:not([data-direction="${direction}"])`)
+        .evaluateAll(buttons =>
+          buttons.every(button => getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)'),
+        ),
+    );
+    await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
+      page.mouse.click(point.x, point.y),
+    ]);
     await tile.locator('.ptz-controls:not([aria-busy])').waitFor();
   }
   assert.deepEqual(moves, ['up', 'left', 'right', 'down']);
@@ -208,8 +276,14 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   // Movement controls are a React portal, not part of the synchronous card state.
   await tile.locator('.ptz-controls').waitFor({ state: 'visible' });
   assert.equal(await action(tile, 'focus').isVisible(), false);
-  const currentSession = key => page.evaluateHandle(key => window.fixtureSessions.find(session =>
-    !session.closed && new URL(session.path, location.href).searchParams.get('id') === key), key);
+  const currentSession = key =>
+    page.evaluateHandle(
+      key =>
+        window.fixtureSessions.find(
+          session => !session.closed && new URL(session.path, location.href).searchParams.get('id') === key,
+        ),
+      key,
+    );
   const temporary = await currentSession(id);
   const lostVideo = await tile.locator('.video-layer video').elementHandle();
   const beforeRetry = await count();
@@ -234,7 +308,9 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   }, id);
   assert.equal(stateOnReturn, 'loading');
   assert.equal(await same(tile, returningVideo), true);
-  await returning.evaluate(session => { session.freeze = false; });
+  await returning.evaluate(session => {
+    session.freeze = false;
+  });
   await live(id, 'xiaomi');
   await assertRecoveredPlaybackControls(tile);
   const smallWidth = (await tile.locator('[data-direction="up"]').boundingBox()).width;
@@ -282,8 +358,11 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(await lowest.evaluate(card => card.getBoundingClientRect().top >= innerHeight), true);
   await page.locator('#start-all').click();
   await page.waitForFunction(ids => {
-    const opened = new Set(window.fixtureSessions?.filter(session => !session.closed)
-      .map(session => new URL(session.path, location.href).searchParams.get('id')));
+    const opened = new Set(
+      window.fixtureSessions
+        ?.filter(session => !session.closed)
+        .map(session => new URL(session.path, location.href).searchParams.get('id')),
+    );
     return ids.every(id => opened.has(id));
   }, allIds);
   await page.waitForFunction(id => {
@@ -298,8 +377,11 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await page.setViewportSize({ width: 1560, height: 1650 });
   await page.locator('#columns').selectOption('4');
   await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
-  assert.ok(await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length) > 5);
-  await page.route(url => url.pathname === mount + '/health', route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }));
+  assert.ok((await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length)) > 5);
+  await page.route(
+    url => url.pathname === mount + '/health',
+    route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }),
+  );
   await page.locator('.view-settings > summary').click();
   const download = page.waitForEvent('download');
   await page.locator('#save-playback-report').click();
@@ -314,13 +396,17 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.ok(report.channels.every(channel => !('id' in channel || 'name' in channel || 'url' in channel)));
   await page.locator('.view-settings > summary').click();
   await screen.hover();
-  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
-    tile.locator('[data-direction="up"]').press('ArrowUp')]);
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
+    tile.locator('[data-direction="up"]').press('ArrowUp'),
+  ]);
   assert.deepEqual(moves, ['up', 'left', 'right', 'down', 'up']);
   const steady = await tile.locator('.video-layer video').elementHandle();
   const frozen = await peer.locator('.video-layer video').elementHandle();
   await page.evaluate(peerId => {
-    const session = window.fixtureSessions.find(entry => !entry.closed && new URL(entry.path, location.href).searchParams.get('id') === peerId);
+    const session = window.fixtureSessions.find(
+      entry => !entry.closed && new URL(entry.path, location.href).searchParams.get('id') === peerId,
+    );
     session.freeze = true;
   }, peerId);
   await peer.getByText('ממתין לחידוש הווידאו…', { exact: true }).waitFor({ timeout: 7000 });
@@ -352,7 +438,10 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await audioDefault.uncheck();
   assert.equal(await steady.evaluate(video => video.muted), true);
   assert.equal(await playingSound.evaluate(video => video.muted), true);
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.layout.v1')).audioByDefault), false);
+  assert.equal(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.layout.v1')).audioByDefault),
+    false,
+  );
   await audioDefault.check();
   assert.equal(await steady.evaluate(video => video.muted), false);
   assert.equal(await playingSound.evaluate(video => video.muted), false);
@@ -365,5 +454,4 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
   assert.equal(await peer.locator('.video-layer video').evaluate(video => video.muted), false);
   // Leave the streams active: the caller tests the recordings navigation.
-
 }

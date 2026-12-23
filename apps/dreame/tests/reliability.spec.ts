@@ -15,13 +15,24 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, engineVe
     window.EventSource = class {
       onmessage?: (event: MessageEvent) => void;
       forward = (event: Event) => this.onmessage?.(event as MessageEvent);
-      constructor() { window.addEventListener('mock-drive-snapshot', this.forward); }
-      close() { window.removeEventListener('mock-drive-snapshot', this.forward); }
+      constructor() {
+        window.addEventListener('mock-drive-snapshot', this.forward);
+      }
+      close() {
+        window.removeEventListener('mock-drive-snapshot', this.forward);
+      }
     } as unknown as typeof EventSource;
   });
-  await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test', engineVersion, devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot },
-  } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'test',
+        engineVersion,
+        devices: [device],
+        snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot },
+      },
+    }),
+  );
 }
 
 // The full shortcut screen is opened from the cleaning shortcuts section.
@@ -47,34 +58,60 @@ async function expandRobotSettings(page: Page) {
   const panel = page.getByRole('region', { name: 'Robot settings', exact: true });
   await expect(panel).toHaveCount(1);
   const expand = panel.getByRole('button', { name: 'Expand all settings', exact: true });
-  if (await expand.isVisible() && await expand.isEnabled()) await expand.click();
+  if ((await expand.isVisible()) && (await expand.isEnabled())) await expand.click();
 }
 
 test('native shortcuts display the cloud sequence and refresh app-side edits without dispatching', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor] });
-  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
-    ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id,
-  } }));
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({
+      json: {
+        ...demoMaps.main,
+        id: floor.id,
+        revision: floor.revision,
+        deviceId: device.id,
+      },
+    }),
+  );
   let detail: NativeShortcutDetail = {
-    shortcut: { id: 32, name: 'TRY', activity: 'idle' }, mapId: '7', revision: 'a'.repeat(64), trialStart: false,
+    shortcut: { id: 32, name: 'TRY', activity: 'idle' },
+    mapId: '7',
+    revision: 'a'.repeat(64),
+    trialStart: false,
     tasks: [
       [{ roomId: 1, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null }],
       [{ roomId: 2, mode: 'mop', passes: 2, suction: 'standard', wetness: 32, route: 'slow' }],
     ],
   };
   const writes: string[] = [];
-  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()); });
+  page.on('request', request => {
+    if (request.method() !== 'GET') writes.push(request.method());
+  });
   let startBlocked = false;
-  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
-    status: 'online', shortcuts: [detail.shortcut], startBlocked,
-  } }));
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route =>
+    route.fulfill({
+      json: {
+        status: 'online',
+        shortcuts: [detail.shortcut],
+        startBlocked,
+      },
+    }),
+  );
   let detailUnavailable = false;
   let conflictingDetail = false;
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route =>
-    detailUnavailable ? route.fulfill({ status: 503 }) : route.fulfill({ json: conflictingDetail
-      ? { ...detail, shortcut: { ...detail.shortcut, name: 'Changed between reads' } } : detail }));
-  const preload = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/test-robot/native-shortcuts'));
+    detailUnavailable
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({
+          json: conflictingDetail
+            ? { ...detail, shortcut: { ...detail.shortcut, name: 'Changed between reads' } }
+            : detail,
+        }),
+  );
+  const preload = page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith('/test-robot/native-shortcuts'),
+  );
   await page.goto('/');
   expect((await preload).ok()).toBe(true);
   const dialog = await openShortcutEditor(page);
@@ -100,8 +137,13 @@ test('native shortcuts display the cloud sequence and refresh app-side edits wit
   await expect(secondStage.locator('[data-room-shape][data-selected="true"]')).toHaveCount(1);
   await expect(secondStage.locator('[data-room-shape="2"]')).toHaveAttribute('data-selected', 'true');
   await expect(dialog.getByRole('button', { name: 'Start shortcut' })).toHaveCount(0);
-  detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' }, startSupported: true,
-    tasks: [[{ roomId: 3, mode: 'sweepThenMop', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }]], revision: 'b'.repeat(64) };
+  detail = {
+    ...detail,
+    shortcut: { ...detail.shortcut, name: 'Edited in app' },
+    startSupported: true,
+    tasks: [[{ roomId: 3, mode: 'sweepThenMop', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }]],
+    revision: 'b'.repeat(64),
+  };
   await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
   await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
   await expect(secondStage).toHaveCount(0);
@@ -146,24 +188,56 @@ for (const rotation of [0, 90, 180, 270]) {
   test(`native shortcut map is shown at the angle chosen for the main map (${rotation}°)`, async ({ page }) => {
     const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
     await mockBridge(page, { activeMap: floor.id, maps: [floor] });
-    await page.addInitScript(angle => localStorage.setItem('dreame.mapView.test-robot.7',
-      JSON.stringify({ zoom: 1, offset: [0, 0], rotation: angle })), rotation);
-    await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
-      ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id,
-    } }));
+    await page.addInitScript(
+      angle =>
+        localStorage.setItem(
+          'dreame.mapView.test-robot.7',
+          JSON.stringify({ zoom: 1, offset: [0, 0], rotation: angle }),
+        ),
+      rotation,
+    );
+    await page.route('**/api/v1/maps/7?*', route =>
+      route.fulfill({
+        json: {
+          ...demoMaps.main,
+          id: floor.id,
+          revision: floor.revision,
+          deviceId: device.id,
+        },
+      }),
+    );
     const detail: NativeShortcutDetail = {
-      shortcut: { id: 32, name: 'TRY', activity: 'idle' }, mapId: '7', revision: 'a'.repeat(64), trialStart: false,
-      tasks: [[{ roomId: 1, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null },
-        { roomId: 2, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null }]],
+      shortcut: { id: 32, name: 'TRY', activity: 'idle' },
+      mapId: '7',
+      revision: 'a'.repeat(64),
+      trialStart: false,
+      tasks: [
+        [
+          { roomId: 1, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null },
+          { roomId: 2, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null },
+        ],
+      ],
     };
-    await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
-      status: 'online', shortcuts: [detail.shortcut], startBlocked: false,
-    } }));
+    await page.route('**/api/v1/devices/test-robot/native-shortcuts', route =>
+      route.fulfill({
+        json: {
+          status: 'online',
+          shortcuts: [detail.shortcut],
+          startBlocked: false,
+        },
+      }),
+    );
     await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
     await page.goto('/');
     const rooms = [1, 2, 3, 4];
-    const center = (scope: ReturnType<Page['locator']>, id: number) => scope.locator(`[data-room-shape="${id}"]`).first()
-      .evaluate(element => { const box = element.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; });
+    const center = (scope: ReturnType<Page['locator']>, id: number) =>
+      scope
+        .locator(`[data-room-shape="${id}"]`)
+        .first()
+        .evaluate(element => {
+          const box = element.getBoundingClientRect();
+          return [box.x + box.width / 2, box.y + box.height / 2];
+        });
     const mainMap = page.locator('.map-stage');
     await expect(mainMap.locator('[data-room-shape="4"]')).toBeVisible();
     const main = await Promise.all(rooms.map(id => center(mainMap, id)));
@@ -175,34 +249,52 @@ for (const rotation of [0, 90, 180, 270]) {
     // Same angle means the same direction between any two rooms. A mirrored or
     // turned preview reverses at least one of these.
     let compared = 0;
-    for (const a of rooms.keys()) for (const b of rooms.keys()) {
-      if (a >= b) continue;
-      for (const axis of [0, 1]) {
-        const expected = main[b][axis] - main[a][axis];
-        if (Math.abs(expected) < 12) continue;
-        compared++;
-        expect(Math.sign(shown[b][axis] - shown[a][axis]), `rooms ${rooms[a]}→${rooms[b]} axis ${axis}`).toBe(Math.sign(expected));
+    for (const a of rooms.keys())
+      for (const b of rooms.keys()) {
+        if (a >= b) continue;
+        for (const axis of [0, 1]) {
+          const expected = main[b][axis] - main[a][axis];
+          if (Math.abs(expected) < 12) continue;
+          compared++;
+          expect(Math.sign(shown[b][axis] - shown[a][axis]), `rooms ${rooms[a]}→${rooms[b]} axis ${axis}`).toBe(
+            Math.sign(expected),
+          );
+        }
       }
-    }
     expect(compared).toBeGreaterThanOrEqual(4);
     // Every room is named, not only the rooms of the stage.
     await expect(preview.locator('.room-name')).toHaveCount(demoMaps.main.rooms.length);
   });
 }
 
-test('native shortcut starts a combined room program without a trial toggle and can start again after refresh', async ({ page }) => {
+test('native shortcut starts a combined room program without a trial toggle and can start again after refresh', async ({
+  page,
+}) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor] });
-  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }));
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }),
+  );
   const detail: NativeShortcutDetail = {
-    shortcut: { id: 32, name: 'Kitchen', activity: 'idle' }, mapId: floor.id, revision: 'a'.repeat(64), startSupported: true,
+    shortcut: { id: 32, name: 'Kitchen', activity: 'idle' },
+    mapId: floor.id,
+    revision: 'a'.repeat(64),
+    startSupported: true,
     tasks: [[{ roomId: 2, mode: 'both', passes: 2, suction: 'turbo', wetness: 22, route: 'standard' }]],
   };
   const sent: unknown[] = [];
   let blocked = false;
-  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
-    status: 'online', shortcuts: [detail.shortcut], startBlocked: blocked, writeSupported: true, catalogueRevision: 'b'.repeat(64),
-  } }));
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route =>
+    route.fulfill({
+      json: {
+        status: 'online',
+        shortcuts: [detail.shortcut],
+        startBlocked: blocked,
+        writeSupported: true,
+        catalogueRevision: 'b'.repeat(64),
+      },
+    }),
+  );
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
   await page.route('**/api/v1/commands', route => {
     const { id, command } = route.request().postDataJSON();
@@ -222,7 +314,13 @@ test('native shortcut starts a combined room program without a trial toggle and 
   await dialog.getByRole('button', { name: 'Stop and check', exact: true }).click();
   await expect(start).toBeEnabled();
   await expect(dialog.getByRole('button', { name: 'Create shortcut' })).toBeEnabled();
-  const requested = { kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision };
+  const requested = {
+    kind: 'startNativeShortcut',
+    shortcutId: 32,
+    mapId: floor.id,
+    mapRevision: floor.revision,
+    revision: detail.revision,
+  };
   expect(sent).toEqual([requested, { kind: 'stop' }]);
   await startShortcut(page);
   await expect(dialog.getByRole('button', { name: 'Stop and check', exact: true })).toBeVisible();
@@ -231,10 +329,17 @@ test('native shortcut starts a combined room program without a trial toggle and 
 
 test('deleting a native shortcut requires confirmation and refreshes the verified catalogue', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
-  const detail = { shortcut: { id: 32, name: 'Kitchen', activity: 'idle' }, mapId: floor.id, revision: 'a'.repeat(64),
-    tasks: null, startSupported: false };
+  const detail = {
+    shortcut: { id: 32, name: 'Kitchen', activity: 'idle' },
+    mapId: floor.id,
+    revision: 'a'.repeat(64),
+    tasks: null,
+    startSupported: false,
+  };
   await mockBridge(page, { phase: 'docked', activeMap: floor.id, maps: [floor] });
-  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, ...floor, deviceId: device.id } }));
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, ...floor, deviceId: device.id } }),
+  );
   let deleted = false;
   const edits: unknown[] = [];
   await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => {
@@ -243,8 +348,15 @@ test('deleting a native shortcut requires confirmation and refreshes the verifie
       deleted = true;
       return route.fulfill({ json: { id: 32, status: 'verified', deleted: true } });
     }
-    return route.fulfill({ json: { status: 'online', shortcuts: deleted ? [] : [detail.shortcut],
-      writeSupported: true, deleteSupported: true, catalogueRevision: 'b'.repeat(64) } });
+    return route.fulfill({
+      json: {
+        status: 'online',
+        shortcuts: deleted ? [] : [detail.shortcut],
+        writeSupported: true,
+        deleteSupported: true,
+        catalogueRevision: 'b'.repeat(64),
+      },
+    });
   });
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
   await page.goto('/');
@@ -258,32 +370,97 @@ test('deleting a native shortcut requires confirmation and refreshes the verifie
   await remove.click();
   await expect(panel.getByText('The shortcut was deleted from the robot.')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Kitchen', exact: true })).toHaveCount(0);
-  expect(edits).toEqual([{ operation: 'delete', id: 32, revision: detail.revision, mapId: floor.id, mapRevision: floor.revision }]);
+  expect(edits).toEqual([
+    { operation: 'delete', id: 32, revision: detail.revision, mapId: floor.id, mapRevision: floor.revision },
+  ]);
 });
 
 // The private shortcut whose exclusion zone a cloud shortcut can clean around.
-async function zoneFixture(page: Page, options: { supported?: boolean; rejectStart?: boolean; failedPreparation?: boolean; lostStart?: boolean; noGo?: [number, number, number, number][];
-  plans?: 'error' | 'none'; remembered?: { enabled: boolean; plan?: string }; snapshot?: Partial<Snapshot> } = {}) {
+async function zoneFixture(
+  page: Page,
+  options: {
+    supported?: boolean;
+    rejectStart?: boolean;
+    failedPreparation?: boolean;
+    lostStart?: boolean;
+    noGo?: [number, number, number, number][];
+    plans?: 'error' | 'none';
+    remembered?: { enabled: boolean; plan?: string };
+    snapshot?: Partial<Snapshot>;
+  } = {},
+) {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   let revision = floor.revision;
-  const base: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id, maps: [floor],
-    coordinationArmed: true, mapHoldReady: true, ...(options.supported === false ? {} : { mapHoldRelease: true, shortcutProtocol: 2 }),
-    coordinationUpdatedAt: Date.now(), ...options.snapshot };
+  const base: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    activeMap: floor.id,
+    maps: [floor],
+    coordinationArmed: true,
+    mapHoldReady: true,
+    ...(options.supported === false ? {} : { mapHoldRelease: true, shortcutProtocol: 2 }),
+    coordinationUpdatedAt: Date.now(),
+    ...options.snapshot,
+  };
   await mockBridge(page, base);
-  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
-    ...demoMaps.main, id: floor.id, revision, deviceId: device.id, noGo: options.noGo ?? [] } }));
-  const zone: SavedLivingKitchen = { format: 2, id: 'zone-table', name: 'Table', mode: 'mop', sweepPasses: 1, settings: { route: 'slow' },
-    baseSignature: 'fixture-map', strategy: null,
-    calibration: { revision: floor.revision, roomIds: [2], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 } };
-  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-plans', route => options.plans === 'error'
-    ? route.fulfill({ status: 500, json: { error: 'unavailable' } }) : route.fulfill({ json: options.plans === 'none' ? [] : [zone] }));
-  if (options.remembered) await page.addInitScript(value => localStorage.setItem('dreame.nativeZone.test-robot', JSON.stringify(value)), options.remembered);
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({
+      json: {
+        ...demoMaps.main,
+        id: floor.id,
+        revision,
+        deviceId: device.id,
+        noGo: options.noGo ?? [],
+      },
+    }),
+  );
+  const zone: SavedLivingKitchen = {
+    format: 2,
+    id: 'zone-table',
+    name: 'Table',
+    mode: 'mop',
+    sweepPasses: 1,
+    settings: { route: 'slow' },
+    baseSignature: 'fixture-map',
+    strategy: null,
+    calibration: {
+      revision: floor.revision,
+      roomIds: [2],
+      tableExclusion: [130, 100, 430, 400],
+      marginMm: 20,
+      mopPasses: 2,
+    },
+  };
+  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-plans', route =>
+    options.plans === 'error'
+      ? route.fulfill({ status: 500, json: { error: 'unavailable' } })
+      : route.fulfill({ json: options.plans === 'none' ? [] : [zone] }),
+  );
+  if (options.remembered)
+    await page.addInitScript(
+      value => localStorage.setItem('dreame.nativeZone.test-robot', JSON.stringify(value)),
+      options.remembered,
+    );
   const detail: NativeShortcutDetail = {
-    shortcut: { id: 32, name: 'Kitchen', activity: 'idle' }, mapId: floor.id, revision: 'a'.repeat(64), startSupported: true,
+    shortcut: { id: 32, name: 'Kitchen', activity: 'idle' },
+    mapId: floor.id,
+    revision: 'a'.repeat(64),
+    startSupported: true,
     tasks: [[{ roomId: 2, mode: 'both', passes: 1, suction: 'turbo', wetness: 22, route: 'standard' }]],
   };
-  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
-    status: 'online', shortcuts: [detail.shortcut], startBlocked: false, writeSupported: true, catalogueRevision: 'b'.repeat(64) } }));
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route =>
+    route.fulfill({
+      json: {
+        status: 'online',
+        shortcuts: [detail.shortcut],
+        startBlocked: false,
+        writeSupported: true,
+        catalogueRevision: 'b'.repeat(64),
+      },
+    }),
+  );
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
   const sent: Record<string, unknown>[] = [];
   const ids: string[] = [];
@@ -292,35 +469,85 @@ async function zoneFixture(page: Page, options: { supported?: boolean; rejectSta
     sent.push(command);
     ids.push(id);
     if (options.lostStart && command.kind === 'startNativeShortcut') return route.abort('connectionreset');
-    if (options.rejectStart && command.kind === 'startNativeShortcut') return route.fulfill({ status: 409, headers: { 'X-HomeHub-Dispatch': 'none' }, json: { reason: 'mapHoldConflict' } });
-    if (options.failedPreparation && command.kind === 'startNativeShortcut') return route.fulfill({ status: 422, json: { reason: 'nativeStartCheckFailed' } });
+    if (options.rejectStart && command.kind === 'startNativeShortcut')
+      return route.fulfill({
+        status: 409,
+        headers: { 'X-HomeHub-Dispatch': 'none' },
+        json: { reason: 'mapHoldConflict' },
+      });
+    if (options.failedPreparation && command.kind === 'startNativeShortcut')
+      return route.fulfill({ status: 422, json: { reason: 'nativeStartCheckFailed' } });
     return route.fulfill({ json: { id, status: command.mapOnly ? 'submitted' : 'accepted' } });
   });
   // The hold is published under the id of the request that made it, unless a test says otherwise.
-  const publishHeld = (held: boolean, run = ids[0], hold: Partial<NonNullable<Snapshot['sharedRun']>> = { forShortcut: true }, patch: Partial<Snapshot> = {}) => {
+  const publishHeld = (
+    held: boolean,
+    run = ids[0],
+    hold: Partial<NonNullable<Snapshot['sharedRun']>> = { forShortcut: true },
+    patch: Partial<Snapshot> = {},
+  ) => {
     revision = held ? 'native-map-held' : floor.revision;
-    return page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-      data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }) })), {
-      ...base, ...patch, maps: [{ ...floor, revision }], exclusionBusy: false, workActive: false,
-      sharedRun: { id: run, state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held',
-        nativeHoldControl: true, mapHeld: true, ...hold } } satisfies Snapshot);
+    return page.evaluate(
+      next =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
+          }),
+        ),
+      {
+        ...base,
+        ...patch,
+        maps: [{ ...floor, revision }],
+        exclusionBusy: false,
+        workActive: false,
+        sharedRun: {
+          id: run,
+          state: 'review',
+          stage: 0,
+          total: 1,
+          controlPaused: false,
+          mapHold: 'held',
+          nativeHoldControl: true,
+          mapHeld: true,
+          ...hold,
+        },
+      } satisfies Snapshot,
+    );
   };
-  const publishFree = () => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }) })), { ...base, sharedRun: null });
+  const publishFree = () =>
+    page.evaluate(
+      next =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
+          }),
+        ),
+      { ...base, sharedRun: null },
+    );
   const open = async () => {
     await page.goto('/');
     const dialog = await openShortcutEditor(page);
     await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
     return dialog;
   };
-  const publish = (patch: Partial<Snapshot>) => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }) })), { ...base, ...patch });
+  const publish = (patch: Partial<Snapshot>) =>
+    page.evaluate(
+      next =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
+          }),
+        ),
+      { ...base, ...patch },
+    );
   return { detail, floor, sent, ids, publishHeld, publishFree, publish, open, zone };
 }
 
 test('a saved native shortcut retains its map and zone while active-floor verification recovers', async ({ page }) => {
   const { floor, sent } = await zoneFixture(page, { snapshot: { activeMap: null, charging: true } });
-  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }));
+  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-run', route =>
+    route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }),
+  );
   await page.goto('/');
   const area = page.getByRole('region', { name: 'Temporary no-go area' });
   await area.getByRole('button', { name: 'Temporary area options: Table' }).click();
@@ -328,13 +555,31 @@ test('a saved native shortcut retains its map and zone while active-floor verifi
   await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
   await page.locator('.shortcut-run').filter({ hasText: 'Kitchen' }).click();
   const dialog = approval(page);
-  await expect(dialog.getByText('The linked map is shown. Waiting to verify it is active before starting.')).toBeVisible();
+  await expect(
+    dialog.getByText('The linked map is shown. Waiting to verify it is active before starting.'),
+  ).toBeVisible();
   await expect(dialog.locator('.shortcut-map-preview:not(.shortcut-map-preview-empty)')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeDisabled();
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: floor.id,
-    activeMapSource: 'savedCatalogue', navigationMap: floor.id, maps: [floor], charging: true, coordinationArmed: true,
-    mapHoldReady: true, mapHoldRelease: true, shortcutProtocol: 2, coordinationUpdatedAt: Date.now() };
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })), snapshot);
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    activeMap: floor.id,
+    activeMapSource: 'savedCatalogue',
+    navigationMap: floor.id,
+    maps: [floor],
+    charging: true,
+    coordinationArmed: true,
+    mapHoldReady: true,
+    mapHoldRelease: true,
+    shortcutProtocol: 2,
+    coordinationUpdatedAt: Date.now(),
+  };
+  await page.evaluate(
+    value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+    snapshot,
+  );
   await expect(dialog.locator('.native-zone-preview')).toHaveCount(1);
   await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -353,23 +598,43 @@ test('a cloud shortcut adds the private shortcut zone first and starts only on t
   await expect(approval(page)).toContainText(zone.name);
   await expect(approval(page).locator('.native-zone-preview')).toHaveCount(1);
   await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
-    overrides: {}, mapOnly: true, releaseAfterCleaning: true,
-    native: { request: expect.any(String), shortcutId: 32, stages: 1, revision: detail.revision } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'coordinatedShortcut',
+        floor: floor.id,
+        revision: floor.revision,
+        shortcut: zone,
+        overrides: {},
+        mapOnly: true,
+        releaseAfterCleaning: true,
+        native: { request: expect.any(String), shortcutId: 32, stages: 1, revision: detail.revision },
+      },
+    ]);
   // The shortcut is not started while the zone is still being added.
   await page.waitForTimeout(1200);
   expect(sent).toHaveLength(1);
   await publishHeld(true);
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1]).toEqual({ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: 'native-map-held', revision: detail.revision,
-    holdRun: ids[0], stages: 1 });
+  expect(sent[1]).toEqual({
+    kind: 'startNativeShortcut',
+    shortcutId: 32,
+    mapId: floor.id,
+    mapRevision: 'native-map-held',
+    revision: detail.revision,
+    holdRun: ids[0],
+    stages: 1,
+  });
   expect(ids[1]).toBe((sent[0].native as { request: string }).request);
   // Removal is the engine's job once the cleaning ends; this page asks for none.
   await page.waitForTimeout(800);
   expect(sent).toHaveLength(2);
 });
 
-test('lost start reply under a temporary zone never requests removal or repeats the start while idle', async ({ page }) => {
+test('lost start reply under a temporary zone never requests removal or repeats the start while idle', async ({
+  page,
+}) => {
   const { sent, ids, publishHeld, open } = await zoneFixture(page, { lostStart: true });
   await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 503, json: {} }));
   const dialog = await open();
@@ -378,21 +643,34 @@ test('lost start reply under a temporary zone never requests removal or repeats 
   await publishHeld(true);
   await expect(dialog.getByText('The shortcut start was not confirmed', { exact: false })).toBeVisible();
   await publishHeld(true);
-  expect(sent.map(c => [c.kind, c.run ?? ids[0]])).toEqual([['coordinatedShortcut', ids[0]], ['startNativeShortcut', ids[0]]]);
+  expect(sent.map(c => [c.kind, c.run ?? ids[0]])).toEqual([
+    ['coordinatedShortcut', ids[0]],
+    ['startNativeShortcut', ids[0]],
+  ]);
 });
 
 test('local execution submits the full native shortcut once without a cloud-ready executor', async ({ page }) => {
   const { detail, floor, open, sent, zone } = await zoneFixture(page, {
-    supported: false, snapshot: { coordinationArmed: false, mapHoldReady: false, localExecution: true },
+    supported: false,
+    snapshot: { coordinationArmed: false, mapHoldReady: false, localExecution: true },
   });
   const dialog = await open();
   await dialog.getByRole('button', { name: 'Start shortcut', exact: true }).click();
   await expect(approval(page).locator('.native-zone-preview')).toHaveCount(1);
   await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
   await expect(dialog.getByText('This computer has accepted the cleaning plan.', { exact: true })).toBeVisible();
-  expect(sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone,
-    overrides: {}, mapOnly: true, releaseAfterCleaning: true,
-    native: { request: expect.any(String), shortcutId: 32, stages: 1, revision: detail.revision } }]);
+  expect(sent).toEqual([
+    {
+      kind: 'coordinatedShortcut',
+      floor: floor.id,
+      revision: floor.revision,
+      shortcut: zone,
+      overrides: {},
+      mapOnly: true,
+      releaseAfterCleaning: true,
+      native: { request: expect.any(String), shortcutId: 32, stages: 1, revision: detail.revision },
+    },
+  ]);
 });
 
 test('a proven refusal after applying the zone requests cleanup of that exact hold', async ({ page }) => {
@@ -402,7 +680,9 @@ test('a proven refusal after applying the zone requests cleanup of that exact ho
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true);
   await expect(dialog.getByText('The shortcut was not sent', { exact: false })).toBeVisible();
-  await expect(dialog.getByText('This action is unavailable under the temporary no-go', { exact: false })).toBeVisible();
+  await expect(
+    dialog.getByText('This action is unavailable under the temporary no-go', { exact: false }),
+  ).toBeVisible();
   expect(sent.map(command => command.kind)).toEqual(['coordinatedShortcut', 'startNativeShortcut', 'removeMapHold']);
   expect(sent[1].holdRun).toBe(ids[0]);
   expect(sent[2].run).toBe(ids[0]);
@@ -410,14 +690,22 @@ test('a proven refusal after applying the zone requests cleanup of that exact ho
 
 test('a native preparation failure retains its reason after the unsent receipt and cleanup', async ({ page }) => {
   const { sent, ids, publishHeld, open } = await zoneFixture(page, { failedPreparation: true });
-  await page.route('**/api/v1/commands/*', route => route.fulfill({ json: {
-    id: ids[1], status: 'notDispatched', kind: 'startNativeShortcut',
-  } }));
+  await page.route('**/api/v1/commands/*', route =>
+    route.fulfill({
+      json: {
+        id: ids[1],
+        status: 'notDispatched',
+        kind: 'startNativeShortcut',
+      },
+    }),
+  );
   const dialog = await open();
   await startShortcut(page);
   await expect.poll(() => sent.length).toBe(1);
   await publishHeld(true);
-  await expect(dialog.getByText('The shortcut, map or robot state could not be verified', { exact: false })).toBeVisible();
+  await expect(
+    dialog.getByText('The shortcut, map or robot state could not be verified', { exact: false }),
+  ).toBeVisible();
   expect(sent.map(command => command.kind)).toEqual(['coordinatedShortcut', 'startNativeShortcut', 'removeMapHold']);
   expect(sent[2].run).toBe(ids[0]);
 });
@@ -444,13 +732,33 @@ test('the zone can be turned off for a start and the choice is remembered', asyn
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(dialog.getByText('The shortcut starts on the map as it is.')).toBeVisible();
   await startShortcut(page);
-  await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'startNativeShortcut',
+        shortcutId: 32,
+        mapId: floor.id,
+        mapRevision: floor.revision,
+        revision: detail.revision,
+      },
+    ]);
   const reopened = await open();
-  await expect(reopened.getByRole('button', { name: 'Temporary exclusion zone', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(reopened.getByRole('button', { name: 'Temporary exclusion zone', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
 });
 
-const plainStart = (detail: NativeShortcutDetail, floor: { id: string; revision: string }) =>
-  [{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }];
+const plainStart = (detail: NativeShortcutDetail, floor: { id: string; revision: string }) => [
+  {
+    kind: 'startNativeShortcut',
+    shortcutId: 32,
+    mapId: floor.id,
+    mapRevision: floor.revision,
+    revision: detail.revision,
+  },
+];
 
 test('another hold is never taken for the one this start asked for', async ({ page }) => {
   const { sent, publishHeld, open } = await zoneFixture(page);
@@ -474,10 +782,30 @@ test('without a computer that can release the zone, a start asks before going on
 });
 
 // While the pads dry the robot is not free, so no computer offers to add a zone.
-const dryingRobot: Partial<Snapshot> = { phase: 'stationBusy', stationStatus: 'stationDrying', station: ['stopDry'], workActive: true,
-  canCancel: true, cleaningJob: false, mapHoldReady: false, mapHoldRelease: false, shortcutProtocol: 0, coordinatedPlansAvailable: true, coordinatedPlansReady: false };
-const freeRobot: Partial<Snapshot> = { phase: 'docked', stationStatus: 'stationIdle', station: [], workActive: false, canCancel: false,
-  mapHoldReady: true, mapHoldRelease: true, shortcutProtocol: 2, coordinatedPlansReady: true };
+const dryingRobot: Partial<Snapshot> = {
+  phase: 'stationBusy',
+  stationStatus: 'stationDrying',
+  station: ['stopDry'],
+  workActive: true,
+  canCancel: true,
+  cleaningJob: false,
+  mapHoldReady: false,
+  mapHoldRelease: false,
+  shortcutProtocol: 0,
+  coordinatedPlansAvailable: true,
+  coordinatedPlansReady: false,
+};
+const freeRobot: Partial<Snapshot> = {
+  phase: 'docked',
+  stationStatus: 'stationIdle',
+  station: [],
+  workActive: false,
+  canCancel: false,
+  mapHoldReady: true,
+  mapHoldRelease: true,
+  shortcutProtocol: 2,
+  coordinatedPlansReady: true,
+};
 
 async function askWhileDrying(page: Page) {
   await page.goto('/');
@@ -501,15 +829,30 @@ test('a shortcut approved while the pads dry stops the drying, adds the zone and
   expect(sent).toHaveLength(1);
   await publish(freeRobot);
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1]).toMatchObject({ kind: 'coordinatedShortcut', mapOnly: true, releaseAfterCleaning: true, native: { shortcutId: 32, stages: 1 } });
+  expect(sent[1]).toMatchObject({
+    kind: 'coordinatedShortcut',
+    mapOnly: true,
+    releaseAfterCleaning: true,
+    native: { shortcutId: 32, stages: 1 },
+  });
   await publishHeld(true, ids[1], { forShortcut: true }, freeRobot);
   await expect.poll(() => sent.length, { timeout: 15_000 }).toBe(3);
-  expect(sent[2]).toEqual({ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: 'native-map-held',
-    revision: detail.revision, holdRun: ids[1], stages: 1 });
+  expect(sent[2]).toEqual({
+    kind: 'startNativeShortcut',
+    shortcutId: 32,
+    mapId: floor.id,
+    mapRevision: 'native-map-held',
+    revision: detail.revision,
+    holdRun: ids[1],
+    stages: 1,
+  });
 });
 
 test('a shortcut without a zone also stops the drying before it starts', async ({ page }) => {
-  const { detail, floor, sent, publish } = await zoneFixture(page, { snapshot: dryingRobot, remembered: { enabled: false } });
+  const { detail, floor, sent, publish } = await zoneFixture(page, {
+    snapshot: dryingRobot,
+    remembered: { enabled: false },
+  });
   await (await askWhileDrying(page)).getByRole('button', { name: 'Stop drying and start', exact: true }).click();
   await expect.poll(() => sent).toEqual([{ kind: 'stopDry' }]);
   await publish(freeRobot);
@@ -518,15 +861,21 @@ test('a shortcut without a zone also stops the drying before it starts', async (
 
 test('drying that does not stop starts nothing', async ({ page }) => {
   const { sent } = await zoneFixture(page, { snapshot: dryingRobot });
-  await page.route('**/api/v1/commands', route => { sent.push(route.request().postDataJSON().command);
-    return route.fulfill({ status: 409, headers: { 'X-HomeHub-Dispatch': 'none' }, json: { reason: 'admissionBusy' } }); });
+  await page.route('**/api/v1/commands', route => {
+    sent.push(route.request().postDataJSON().command);
+    return route.fulfill({ status: 409, headers: { 'X-HomeHub-Dispatch': 'none' }, json: { reason: 'admissionBusy' } });
+  });
   await (await askWhileDrying(page)).getByRole('button', { name: 'Stop drying and start', exact: true }).click();
-  await expect(page.getByText('The drying was not confirmed as stopped, so the shortcut was not started.', { exact: false })).toBeVisible();
+  await expect(
+    page.getByText('The drying was not confirmed as stopped, so the shortcut was not started.', { exact: false }),
+  ).toBeVisible();
   expect(sent).toEqual([{ kind: 'stopDry' }]);
 });
 
 test('other work of the robot is named as the reason, not a missing update', async ({ page }) => {
-  const { sent } = await zoneFixture(page, { snapshot: { ...dryingRobot, stationStatus: 'stationWashing', station: ['stopWash'], canCancel: false } });
+  const { sent } = await zoneFixture(page, {
+    snapshot: { ...dryingRobot, stationStatus: 'stationWashing', station: ['stopWash'], canCancel: false },
+  });
   const dialog = await askWhileDrying(page);
   await expect(dialog).toContainText('The robot is doing something else.');
   await expect(dialog).not.toContainText('Update Platform');
@@ -536,7 +885,9 @@ test('other work of the robot is named as the reason, not a missing update', asy
 
 test('adding the temporary area while the pads dry asks first and then stops the drying', async ({ page }) => {
   const { floor, sent, publish, zone } = await zoneFixture(page, { snapshot: dryingRobot });
-  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }));
+  await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-run', route =>
+    route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }),
+  );
   await page.goto('/');
   const add = page.getByRole('button', { name: 'Add temporary no-go', exact: true });
   await expect(add).toBeEnabled();
@@ -549,21 +900,43 @@ test('adding the temporary area while the pads dry asks first and then stops the
   await question.getByRole('button', { name: 'Stop drying and add the area', exact: true }).click();
   await expect.poll(() => sent).toEqual([{ kind: 'stopDry' }]);
   await publish(freeRobot);
-  await expect.poll(() => sent).toEqual([{ kind: 'stopDry' },
-    { kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision, shortcut: zone, overrides: {}, mapOnly: true }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { kind: 'stopDry' },
+      {
+        kind: 'coordinatedShortcut',
+        floor: floor.id,
+        revision: floor.revision,
+        shortcut: zone,
+        overrides: {},
+        mapOnly: true,
+      },
+    ]);
 });
 
 test('separate passes chosen while the pads dry start after the drying was stopped', async ({ page }) => {
-  const passes: Partial<Snapshot> = { mode: 'sweepThenMop', modes: ['sweep', 'mop', 'sweepThenMop'], deviceSettings: { customizedCleaning: false } };
+  const passes: Partial<Snapshot> = {
+    mode: 'sweepThenMop',
+    modes: ['sweep', 'mop', 'sweepThenMop'],
+    deviceSettings: { customizedCleaning: false },
+  };
   const { sent, publish } = await zoneFixture(page, { snapshot: { ...dryingRobot, ...passes } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Separate vacuum and mop passes', exact: true }).click();
   await page.locator('.action-group .primary-button').click();
-  await page.getByRole('dialog', { name: 'Stop drying the mop pads?' }).getByRole('button', { name: 'Stop drying and start cleaning', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Stop drying the mop pads?' })
+    .getByRole('button', { name: 'Stop drying and start cleaning', exact: true })
+    .click();
   await expect.poll(() => sent).toEqual([{ kind: 'stopDry' }]);
   await publish({ ...freeRobot, ...passes });
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1]).toMatchObject({ kind: 'coordinatedClean', floor: '7', plan: { mode: 'sweepThenMop', target: { scope: 'all' } } });
+  expect(sent[1]).toMatchObject({
+    kind: 'coordinatedClean',
+    floor: '7',
+    plan: { mode: 'sweepThenMop', target: { scope: 'all' } },
+  });
 });
 
 test('declining the question about going on without the zone sends nothing', async ({ page }) => {
@@ -617,14 +990,39 @@ test('a zone that a permanent no-go already covers changes nothing on the map', 
   const dialog = await open();
   await expect(dialog.getByText('already a no-go zone on the map', { exact: false })).toBeVisible();
   await startShortcut(page);
-  await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision, revision: detail.revision }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'startNativeShortcut',
+        shortcutId: 32,
+        mapId: floor.id,
+        mapRevision: floor.revision,
+        revision: detail.revision,
+      },
+    ]);
 });
 
 // The zone the person added by hand: on the map, and not made for any shortcut.
-const heldByPerson = { snapshot: { sharedRun: { id: 'my-zone', state: 'review', stage: 0, total: 1, controlPaused: false,
-  mapHold: 'held', nativeHoldControl: true, mapHeld: true } } satisfies Partial<Snapshot>, noGo: [[110, 80, 450, 420]] as [number, number, number, number][] };
+const heldByPerson = {
+  snapshot: {
+    sharedRun: {
+      id: 'my-zone',
+      state: 'review',
+      stage: 0,
+      total: 1,
+      controlPaused: false,
+      mapHold: 'held',
+      nativeHoldControl: true,
+      mapHeld: true,
+    },
+  } satisfies Partial<Snapshot>,
+  noGo: [[110, 80, 450, 420]] as [number, number, number, number][],
+};
 
-test('a temporary zone that is already on the map lets the shortcut start at once and stays afterwards', async ({ page }) => {
+test('a temporary zone that is already on the map lets the shortcut start at once and stays afterwards', async ({
+  page,
+}) => {
   const { detail, floor, sent } = await zoneFixture(page, heldByPerson);
   await page.goto('/');
   await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
@@ -633,8 +1031,19 @@ test('a temporary zone that is already on the map lets the shortcut start at onc
   await expect(approval(page).locator('.native-zone-preview')).toHaveCount(1);
   await expect(approval(page).getByRole('button', { name: 'Remove temporary no-go' })).toHaveCount(0);
   await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'startNativeShortcut', shortcutId: 32, mapId: floor.id, mapRevision: floor.revision,
-    revision: detail.revision, holdRun: 'my-zone', stages: 1 }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'startNativeShortcut',
+        shortcutId: 32,
+        mapId: floor.id,
+        mapRevision: floor.revision,
+        revision: detail.revision,
+        holdRun: 'my-zone',
+        stages: 1,
+      },
+    ]);
   await page.waitForTimeout(800);
   expect(sent).toHaveLength(1);
 });
@@ -645,7 +1054,9 @@ test('a refused start under a zone the person added does not touch that zone', a
   await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
   await page.getByRole('button', { name: 'Kitchen', exact: true }).click();
   await approval(page).getByRole('button', { name: 'Start', exact: true }).click();
-  await expect(page.getByText('The shortcut was not sent. The temporary zone stays on the map.', { exact: false })).toBeVisible();
+  await expect(
+    page.getByText('The shortcut was not sent. The temporary zone stays on the map.', { exact: false }),
+  ).toBeVisible();
   expect(sent.map(command => command.kind)).toEqual(['startNativeShortcut']);
 });
 
@@ -721,13 +1132,27 @@ test('the shortcut list starts a shortcut after approval, with its own zone swit
 test('no card of the control column is squashed when the column is taller than the screen', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 650 });
   // The choices a real robot reports, which fill the column beyond the screen.
-  await zoneFixture(page, { snapshot: { mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], suction: 'standard',
-    suctionLevels: ['quiet', 'standard', 'strong', 'turbo'], water: 'medium', waterLevels: ['low', 'medium', 'high'], wetness: 16,
-    route: 'standard', routes: ['quick', 'standard', 'intensive', 'slow'] } });
+  await zoneFixture(page, {
+    snapshot: {
+      mode: 'both',
+      modes: ['sweep', 'mop', 'both', 'sweepThenMop'],
+      suction: 'standard',
+      suctionLevels: ['quiet', 'standard', 'strong', 'turbo'],
+      water: 'medium',
+      waterLevels: ['low', 'medium', 'high'],
+      wetness: 16,
+      route: 'standard',
+      routes: ['quick', 'standard', 'intensive', 'slow'],
+    },
+  });
   await page.goto('/');
   const column = page.locator('.control-body');
-  const squashed = () => column.evaluate(element => [...element.children]
-    .filter(child => child.getBoundingClientRect().height + 1 < child.scrollHeight).map(child => child.className));
+  const squashed = () =>
+    column.evaluate(element =>
+      [...element.children]
+        .filter(child => child.getBoundingClientRect().height + 1 < child.scrollHeight)
+        .map(child => child.className),
+    );
   const toggle = page.getByRole('button', { name: 'Cleaning shortcuts' });
   await expect(toggle).toBeAttached();
   await expect.poll(() => column.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
@@ -785,8 +1210,20 @@ test('icons with a number of passes can mark a shortcut, with or without a nickn
   await dialog.getByRole('button', { name: 'Vacuum & mop ×3', exact: true }).click();
   await dialog.getByRole('button', { name: 'Vacuum & mop ×3', exact: true }).click();
   await dialog.getByRole('button', { name: 'Save nickname' }).click();
-  await expect.poll(() => writes).toEqual([{ id: 32, name: 'Kitchen', alias: null,
-    marks: [{ mode: 'sweep', passes: 1 }, { mode: 'mop', passes: 2 }], expected: { value: null } }]);
+  await expect
+    .poll(() => writes)
+    .toEqual([
+      {
+        id: 32,
+        name: 'Kitchen',
+        alias: null,
+        marks: [
+          { mode: 'sweep', passes: 1 },
+          { mode: 'mop', passes: 2 },
+        ],
+        expected: { value: null },
+      },
+    ]);
   await dialog.getByRole('button', { name: 'Close' }).click();
   const row = page.locator('.shortcut-run');
   await expect(row).toContainText('Kitchen');
@@ -813,11 +1250,24 @@ test('the stage details stay beside the map when the temporary zone is drawn on 
 async function refusedShortcutSave(page: Page, headers: Record<string, string>) {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor] });
-  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }));
-  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.request().method() === 'POST'
-    ? route.fulfill({ status: 409, headers, json: { reason: 'conflict' } })
-    : route.fulfill({ json: { status: 'online', shortcuts: [], startBlocked: false, writeSupported: true, trialEnabled: false,
-      writePending: false, catalogueRevision: 'b'.repeat(64) } }));
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }),
+  );
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 409, headers, json: { reason: 'conflict' } })
+      : route.fulfill({
+          json: {
+            status: 'online',
+            shortcuts: [],
+            startBlocked: false,
+            writeSupported: true,
+            trialEnabled: false,
+            writePending: false,
+            catalogueRevision: 'b'.repeat(64),
+          },
+        }),
+  );
   await page.goto('/');
   const dialog = await openShortcutEditor(page);
   await dialog.getByRole('button', { name: 'Create shortcut' }).click();
@@ -841,19 +1291,39 @@ test('a refused shortcut save without that proof is not claimed as a rejection',
 test('native shortcut studio creates and edits ordered room stages only after explicit save', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor] });
-  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }));
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }),
+  );
   let detail: NativeShortcutDetail | undefined;
   const writes: NativeShortcutEdit[] = [];
   await page.route('**/api/v1/devices/test-robot/native-shortcuts', async route => {
     if (route.request().method() === 'POST') {
-      const body = route.request().postDataJSON() as Extract<NativeShortcutEdit, { operation: 'create' | 'content' }>; writes.push(body);
-      detail = { shortcut: { id: 32, name: body.operation === 'create' ? body.name : detail?.shortcut.name ?? '', activity: 'idle' }, mapId: '7',
-        revision: (writes.length === 1 ? 'c' : 'd').repeat(64), trialStart: false,
-        tasks: body.stages.map(stage => stage.rooms) };
+      const body = route.request().postDataJSON() as Extract<NativeShortcutEdit, { operation: 'create' | 'content' }>;
+      writes.push(body);
+      detail = {
+        shortcut: {
+          id: 32,
+          name: body.operation === 'create' ? body.name : (detail?.shortcut.name ?? ''),
+          activity: 'idle',
+        },
+        mapId: '7',
+        revision: (writes.length === 1 ? 'c' : 'd').repeat(64),
+        trialStart: false,
+        tasks: body.stages.map(stage => stage.rooms),
+      };
       return route.fulfill({ json: { status: 'verified', id: 32 } });
     }
-    return route.fulfill({ json: { status: 'online', shortcuts: detail ? [detail.shortcut] : [], startBlocked: false,
-      writeSupported: true, trialEnabled: false, writePending: false, catalogueRevision: 'b'.repeat(64) } });
+    return route.fulfill({
+      json: {
+        status: 'online',
+        shortcuts: detail ? [detail.shortcut] : [],
+        startBlocked: false,
+        writeSupported: true,
+        trialEnabled: false,
+        writePending: false,
+        catalogueRevision: 'b'.repeat(64),
+      },
+    });
   });
   await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route => route.fulfill({ json: detail }));
   await page.goto('/');
@@ -895,27 +1365,66 @@ test('native shortcut studio creates and edits ordered room stages only after ex
   expect(writes).toEqual([]);
   await dialog.getByRole('button', { name: 'Save to robot' }).click();
   await expect(dialog.getByRole('heading', { name: 'Kitchen plan' })).toBeVisible();
-  expect(writes).toEqual([{ operation: 'create', name: 'Kitchen plan', catalogueRevision: 'b'.repeat(64), mapId: '7', mapRevision: 'native-map', stages: [
-    { rooms: [{ roomId: 2, mode: 'sweep', suction: 'strong', passes: 1, wetness: null, route: null }, { roomId: 1, mode: 'sweep', suction: 'strong', passes: 1, wetness: null, route: null }] },
-    { rooms: [{ roomId: 2, mode: 'mop', suction: 'strong', passes: 2, wetness: 16, route: 'slow' }, { roomId: 1, mode: 'mop', suction: 'strong', passes: 3, wetness: 16, route: 'slow' }] },
-  ] }]);
+  expect(writes).toEqual([
+    {
+      operation: 'create',
+      name: 'Kitchen plan',
+      catalogueRevision: 'b'.repeat(64),
+      mapId: '7',
+      mapRevision: 'native-map',
+      stages: [
+        {
+          rooms: [
+            { roomId: 2, mode: 'sweep', suction: 'strong', passes: 1, wetness: null, route: null },
+            { roomId: 1, mode: 'sweep', suction: 'strong', passes: 1, wetness: null, route: null },
+          ],
+        },
+        {
+          rooms: [
+            { roomId: 2, mode: 'mop', suction: 'strong', passes: 2, wetness: 16, route: 'slow' },
+            { roomId: 1, mode: 'mop', suction: 'strong', passes: 3, wetness: 16, route: 'slow' },
+          ],
+        },
+      ],
+    },
+  ]);
   await dialog.getByRole('button', { name: 'Edit stages' }).click();
   await expect(dialog.getByRole('button', { name: 'Save to robot' })).toBeDisabled();
   await dialog.locator('.native-editor-stage').nth(1).getByRole('button', { name: 'Move up Stage 2' }).click();
   await dialog.getByRole('button', { name: 'Save to robot' }).click();
   await expect.poll(() => writes.length).toBe(2);
-  expect(writes[1]).toMatchObject({ operation: 'content', id: 32, revision: 'c'.repeat(64), stages: [{ source: 1 }, { source: 0 }] });
+  expect(writes[1]).toMatchObject({
+    operation: 'content',
+    id: 32,
+    revision: 'c'.repeat(64),
+    stages: [{ source: 1 }, { source: 0 }],
+  });
 });
 
 test('a saved area has no private cleaning controls and uses the shared map ledger', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v2' };
-  await mockBridge(page, { activeMap: floor.id, maps: [floor], coordinationArmed: true,
-    mapHoldReady: true, coordinationUpdatedAt: Date.now() });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }));
+  await mockBridge(page, {
+    activeMap: floor.id,
+    maps: [floor],
+    coordinationArmed: true,
+    mapHoldReady: true,
+    coordinationUpdatedAt: Date.now(),
+  });
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  const area: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
-    settings: { route: 'slow', wetness: 22 }, baseSignature: 'fixture-map', strategy: null,
-    calibration: { revision: 'v1', roomIds: [63], tableExclusion: [130,100,430,400], marginMm: 20, mopPasses: 2 } };
+  const area: SavedLivingKitchen = {
+    format: 2,
+    id: 'fixture',
+    name: 'Table',
+    mode: 'mop',
+    sweepPasses: 1,
+    settings: { route: 'slow', wetness: 22 },
+    baseSignature: 'fixture-map',
+    strategy: null,
+    calibration: { revision: 'v1', roomIds: [63], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 },
+  };
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [area] }));
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
     expect(route.request().method()).toBe('GET');
@@ -937,20 +1446,50 @@ test('a saved area has no private cleaning controls and uses the shared map ledg
   await expect(panel.getByRole('button', { name: 'Start cleaning' })).toHaveCount(0);
   await expect(panel.getByRole('combobox')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Add temporary no-go' }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: 'main', revision: 'v2', shortcut: area, overrides: {}, mapOnly: true }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { kind: 'coordinatedShortcut', floor: 'main', revision: 'v2', shortcut: area, overrides: {}, mapOnly: true },
+    ]);
 });
 
 test('the saved area remains visible while the active floor is being reverified', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'live-map' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: null,
-    maps: [floor], modes: ['sweep'], mode: 'sweep' };
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    activeMap: null,
+    maps: [floor],
+    modes: ['sweep'],
+    mode: 'sweep',
+  };
   await mockBridge(page, snapshot);
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }));
-  const area: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
-    settings: { route: 'slow', wetness: 22 }, baseSignature: 'fixture-map', strategy: null,
-    calibration: { revision: 'live-map', roomIds: [1], tableExclusion: [130,100,430,400], marginMm: 20, mopPasses: 2 } };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route =>
+    route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }),
+  );
+  const area: SavedLivingKitchen = {
+    format: 2,
+    id: 'fixture',
+    name: 'Table',
+    mode: 'mop',
+    sweepPasses: 1,
+    settings: { route: 'slow', wetness: 22 },
+    baseSignature: 'fixture-map',
+    strategy: null,
+    calibration: {
+      revision: 'live-map',
+      roomIds: [1],
+      tableExclusion: [130, 100, 430, 400],
+      marginMm: 20,
+      mopPasses: 2,
+    },
+  };
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [area] }));
   let confirmMap = false;
   await page.route('**/api/v1/devices/test-robot/map-refresh', route => {
@@ -962,15 +1501,24 @@ test('the saved area remains visible while the active floor is being reverified'
   const panel = page.getByRole('region', { name: 'Temporary no-go area' });
   const options = panel.getByRole('button', { name: 'Temporary area options: Table' });
   await options.click();
-  const publish = (next: Snapshot) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify(value),
-  })), next);
+  const publish = (next: Snapshot) =>
+    page.evaluate(
+      value =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify(value),
+          }),
+        ),
+      next,
+    );
   const refresh = page.getByRole('button', { name: 'Refresh map from robot', exact: true });
   await expect(refresh).toBeVisible();
   await expect(options).toHaveAttribute('aria-expanded', 'true');
   await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
   await refresh.click();
-  await expect(page.getByText('Saved maps are available. The robot has not yet confirmed which map is active.', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Saved maps are available. The robot has not yet confirmed which map is active.', { exact: true }),
+  ).toBeVisible();
   await expect(options).toHaveAttribute('aria-expanded', 'true');
   await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
   confirmMap = true;
@@ -984,32 +1532,80 @@ test('the saved area remains visible while the active floor is being reverified'
   await expect(panel.getByRole('button', { name: 'Add temporary no-go' })).toBeDisabled();
 });
 
-test('paused cleaning retains its map and dock evidence while important alerts await acknowledgement', async ({ page, context }) => {
+test('paused cleaning retains its map and dock evidence while important alerts await acknowledgement', async ({
+  page,
+  context,
+}) => {
   const now = Date.now();
   const floor = { id: 'main', name: 'Main floor', revision: 'floor-geometry' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'paused', device,
-    maps: [floor], activeMap: floor.id, workActive: true, cleaningJob: true, cleaningScope: 'all',
-    mode: 'both', modes: ['both'], coordinationArmed: true, mapHoldReady: false,
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'paused',
+    device,
+    maps: [floor],
+    activeMap: floor.id,
+    workActive: true,
+    cleaningJob: true,
+    cleaningScope: 'all',
+    mode: 'both',
+    modes: ['both'],
+    coordinationArmed: true,
+    mapHoldReady: false,
     freshness: { http: 'online', mqtt: 'online', geometryAt: now - 15_000, progressAt: now - 150_000 },
-    live: { id: floor.id, activeRooms: [] }, attention: [] };
-  const area: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
-    settings: { route: 'slow' }, baseSignature: 'fixture-map', strategy: null,
-    calibration: { revision: 'prior-revision', roomIds: [1], tableExclusion: [130,100,430,400], marginMm: 20, mopPasses: 2 } };
+    live: { id: floor.id, activeRooms: [] },
+    attention: [],
+  };
+  const area: SavedLivingKitchen = {
+    format: 2,
+    id: 'fixture',
+    name: 'Table',
+    mode: 'mop',
+    sweepPasses: 1,
+    settings: { route: 'slow' },
+    baseSignature: 'fixture-map',
+    strategy: null,
+    calibration: {
+      revision: 'prior-revision',
+      roomIds: [1],
+      tableExclusion: [130, 100, 430, 400],
+      marginMm: 20,
+      mopPasses: 2,
+    },
+  };
   const warning = { id: 'warning-one', since: now, kind: 'dockingInterrupted' } as const;
   const message = 'Return to the dock was interrupted. Charging has not been confirmed.';
   let rejectAck = true;
   let commandWrites = 0;
-  const publish = (client: Page) => client.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify(value),
-  })), snapshot);
+  const publish = (client: Page) =>
+    client.evaluate(
+      value =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify(value),
+          }),
+        ),
+      snapshot,
+    );
   async function open(client: Page) {
     await mockBridge(client, snapshot);
-    await client.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
-      ...demoMaps.main, revision: floor.revision, deviceId: device.id, dock: { x: 200, y: 200, angle: 0 },
-    } }));
+    await client.route('**/api/v1/maps/main?*', route =>
+      route.fulfill({
+        json: {
+          ...demoMaps.main,
+          revision: floor.revision,
+          deviceId: device.id,
+          dock: { x: 200, y: 200, angle: 0 },
+        },
+      }),
+    );
     await client.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-    await client.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [area] }));
-    await client.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }));
+    await client.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route =>
+      route.fulfill({ json: [area] }),
+    );
+    await client.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route =>
+      route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }),
+    );
     await client.route('**/api/v1/devices/test-robot/map-refresh', route => {
       snapshot.freshness!.geometryAt = Date.now();
       return route.fulfill({ json: { status: 'confirmed', floor: floor.id } });
@@ -1032,14 +1628,16 @@ test('paused cleaning retains its map and dock evidence while important alerts a
   const savedPosition = await marker.getAttribute('transform');
   const panel = page.getByRole('region', { name: 'Temporary no-go area' });
   await expect(panel.getByRole('button', { name: 'Temporary area options: Table' })).toBeVisible();
-  await expect(panel.getByText('You can apply the temporary area after the robot finishes its current activity.')).toBeVisible();
+  await expect(
+    panel.getByText('You can apply the temporary area after the robot finishes its current activity.'),
+  ).toBeVisible();
   await expect(panel.getByText('Setup and start require the current active map.')).toHaveCount(0);
   await expect(page.getByText('Cleaning is paused. The robot did not report the reason.')).toBeVisible();
   await page.getByRole('button', { name: 'Refresh map from robot', exact: true }).click();
   await expect(page.getByText('The active map was confirmed.', { exact: true })).toBeVisible();
   await expect(page.getByText('Last reported cleaning path. The robot has not sent a newer path.')).toBeVisible();
 
-  snapshot.liveDock = { id: floor.id, revision: 'obsolete-map', pose: {x: 600, y: 300, angle: 180}, observedAt: now };
+  snapshot.liveDock = { id: floor.id, revision: 'obsolete-map', pose: { x: 600, y: 300, angle: 180 }, observedAt: now };
   await publish(page);
   await expect(marker).toHaveAttribute('data-source', 'saved');
   snapshot.liveDock.revision = floor.revision;
@@ -1070,17 +1668,43 @@ test('paused cleaning retains its map and dock evidence while important alerts a
 
 test('a verified map hold separates native Start and Stop from removal', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    activeMap: floor.id, maps: [floor], coordinationArmed: true, mapHoldReady: true, coordinationUpdatedAt: Date.now() };
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    activeMap: floor.id,
+    maps: [floor],
+    coordinationArmed: true,
+    mapHoldReady: true,
+    coordinationUpdatedAt: Date.now(),
+  };
   await mockBridge(page, snapshot);
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
-    ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
-  } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({
+      json: {
+        ...demoMaps.main,
+        revision: floor.revision,
+        deviceId: device.id,
+        noGo: [],
+      },
+    }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  const shortcut: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
-    settings: { route: 'slow' }, baseSignature: 'fixture-map', strategy: null,
-    calibration: { revision: 'v1', roomIds: [1], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 } };
-  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [shortcut] }));
+  const shortcut: SavedLivingKitchen = {
+    format: 2,
+    id: 'fixture',
+    name: 'Table',
+    mode: 'mop',
+    sweepPasses: 1,
+    settings: { route: 'slow' },
+    baseSignature: 'fixture-map',
+    strategy: null,
+    calibration: { revision: 'v1', roomIds: [1], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 },
+  };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route =>
+    route.fulfill({ json: [shortcut] }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
     expect(route.request().method()).toBe('GET');
     return route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true } });
@@ -1096,15 +1720,43 @@ test('a verified map hold separates native Start and Stop from removal', async (
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Add temporary no-go' }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'coordinatedShortcut', floor: floor.id, revision: floor.revision,
-    shortcut, overrides: {}, mapOnly: true }]);
-  const held: Snapshot = { ...snapshot, exclusionBusy: true, workActive: false, sharedRun: {
-    id: 'shared-hold', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held',
-    nativeHoldControl: true, mapHeld: true,
-  } };
-  const publish = (value: Snapshot) => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
-  })), value);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'coordinatedShortcut',
+        floor: floor.id,
+        revision: floor.revision,
+        shortcut,
+        overrides: {},
+        mapOnly: true,
+      },
+    ]);
+  const held: Snapshot = {
+    ...snapshot,
+    exclusionBusy: true,
+    workActive: false,
+    sharedRun: {
+      id: 'shared-hold',
+      state: 'review',
+      stage: 0,
+      total: 1,
+      controlPaused: false,
+      mapHold: 'held',
+      nativeHoldControl: true,
+      mapHeld: true,
+    },
+  };
+  const publish = (value: Snapshot) =>
+    page.evaluate(
+      next =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
+          }),
+        ),
+      value,
+    );
   await publish(held);
   await expect(page.getByText('You can clean around it', { exact: false })).toBeVisible();
   await page.locator('.action-group').getByRole('button', { name: 'Start cleaning', exact: true }).click();
@@ -1114,47 +1766,100 @@ test('a verified map hold separates native Start and Stop from removal', async (
   await expect.poll(() => sent[2]).toEqual({ kind: 'stop' });
   await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
   await expect.poll(() => sent[3]).toEqual({ kind: 'removeMapHold', run: 'shared-hold' });
-  await publish({ ...held, shortcutReview:true, sharedRun:{ ...held.sharedRun!, state:'cancel_review', mapHold:'removing' } });
+  await publish({
+    ...held,
+    shortcutReview: true,
+    sharedRun: { ...held.sharedRun!, state: 'cancel_review', mapHold: 'removing' },
+  });
   page.once('dialog', dialog => void dialog.accept());
-  await page.getByRole('button', { name:'Verify Stop and restore map' }).click();
+  await page.getByRole('button', { name: 'Verify Stop and restore map' }).click();
   await expect.poll(() => recoveryTargets).toEqual(['shared-hold']);
-  expect(sent[4]).toEqual({ kind:'stop' });
+  expect(sent[4]).toEqual({ kind: 'stop' });
 });
 
 test('temporary no-go progress leaves by itself while a refusal waits to be acknowledged', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    activeMap: floor.id, maps: [floor], coordinationArmed: true, mapHoldReady: true, coordinationUpdatedAt: Date.now() };
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    activeMap: floor.id,
+    maps: [floor],
+    coordinationArmed: true,
+    mapHoldReady: true,
+    coordinationUpdatedAt: Date.now(),
+  };
   await page.clock.install();
   await mockBridge(page, snapshot);
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
-    ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
-  } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({
+      json: {
+        ...demoMaps.main,
+        revision: floor.revision,
+        deviceId: device.id,
+        noGo: [],
+      },
+    }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  const shortcut: SavedLivingKitchen = { format: 2, id: 'fixture', name: 'Table', mode: 'mop', sweepPasses: 1,
-    settings: { route: 'slow' }, baseSignature: 'fixture-map', strategy: null,
-    calibration: { revision: 'v1', roomIds: [1], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 } };
-  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [shortcut] }));
-  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true } }));
+  const shortcut: SavedLivingKitchen = {
+    format: 2,
+    id: 'fixture',
+    name: 'Table',
+    mode: 'mop',
+    sweepPasses: 1,
+    settings: { route: 'slow' },
+    baseSignature: 'fixture-map',
+    strategy: null,
+    calibration: { revision: 'v1', roomIds: [1], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 },
+  };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route =>
+    route.fulfill({ json: [shortcut] }),
+  );
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route =>
+    route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true } }),
+  );
   let refuse = false;
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
     const body = route.request().postDataJSON();
-    return route.fulfill(refuse ? { status: 422 } : { json: { id: body.id, status: body.command.mapOnly ? 'submitted' : 'accepted' } });
+    return route.fulfill(
+      refuse ? { status: 422 } : { json: { id: body.id, status: body.command.mapOnly ? 'submitted' : 'accepted' } },
+    );
   });
   await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 404 }));
-  const publish = (value: Snapshot) => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
-  })), value);
+  const publish = (value: Snapshot) =>
+    page.evaluate(
+      next =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify({ ...next, coordinationUpdatedAt: Date.now() }),
+          }),
+        ),
+      value,
+    );
   const notice = page.locator('.dreame-notices .operation-toast');
   await page.goto('/');
   await page.getByRole('button', { name: 'Add temporary no-go' }).click();
   await expect(notice).toHaveCount(1);
   await page.clock.fastForward(5500);
   await expect(notice).toHaveCount(0);
-  const held: Snapshot = { ...snapshot, exclusionBusy: true, workActive: false, sharedRun: {
-    id: 'shared-hold', state: 'review', stage: 0, total: 1, controlPaused: false, mapHold: 'held', nativeHoldControl: true, mapHeld: true,
-  } };
+  const held: Snapshot = {
+    ...snapshot,
+    exclusionBusy: true,
+    workActive: false,
+    sharedRun: {
+      id: 'shared-hold',
+      state: 'review',
+      stage: 0,
+      total: 1,
+      controlPaused: false,
+      mapHold: 'held',
+      nativeHoldControl: true,
+      mapHeld: true,
+    },
+  };
   await publish(held);
   await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
   await expect(notice).toHaveCount(1);
@@ -1168,51 +1873,107 @@ test('temporary no-go progress leaves by itself while a refusal waits to be ackn
   await expect(notice).toHaveCount(1);
 });
 
-test('a saved area can be included in normal independent passes without private cleaning settings', async ({ page }) => {
-  const floor = { id:'main', name:'Main floor', revision:'v1' };
-  await mockBridge(page, { activeMap:floor.id, maps:[floor], phase:'docked', mode:'sweepThenMop',
-    modes:['sweep','mop','sweepThenMop'], coordinationArmed:true, coordinationUpdatedAt:Date.now(),
-    coordinatedPlansAvailable:true, coordinatedPlansReady:true, regularAreaReady:true, mapHoldReady:true,
-    deviceSettings:{customizedCleaning:false}, workActive:false });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({json:{...demoMaps.main, revision:floor.revision, deviceId:device.id, noGo:[]}}));
-  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({json:null}));
-  const area: SavedLivingKitchen = { format:2, id:'table-area', name:'Table', mode:'mop', sweepPasses:2,
-    settings:{route:'slow'}, baseSignature:'fixture', strategy:null,
-    calibration:{revision:'older',roomIds:[63],tableExclusion:[130,100,430,400],marginMm:20,mopPasses:2} };
-  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans',route=>route.fulfill({json:[area]}));
-  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run',route=>route.fulfill({json:{phase:'idle',restriction:'inactive'}}));
+test('a saved area can be included in normal independent passes without private cleaning settings', async ({
+  page,
+}) => {
+  const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
+  await mockBridge(page, {
+    activeMap: floor.id,
+    maps: [floor],
+    phase: 'docked',
+    mode: 'sweepThenMop',
+    modes: ['sweep', 'mop', 'sweepThenMop'],
+    coordinationArmed: true,
+    coordinationUpdatedAt: Date.now(),
+    coordinatedPlansAvailable: true,
+    coordinatedPlansReady: true,
+    regularAreaReady: true,
+    mapHoldReady: true,
+    deviceSettings: { customizedCleaning: false },
+    workActive: false,
+  });
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }),
+  );
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  const area: SavedLivingKitchen = {
+    format: 2,
+    id: 'table-area',
+    name: 'Table',
+    mode: 'mop',
+    sweepPasses: 2,
+    settings: { route: 'slow' },
+    baseSignature: 'fixture',
+    strategy: null,
+    calibration: { revision: 'older', roomIds: [63], tableExclusion: [130, 100, 430, 400], marginMm: 20, mopPasses: 2 },
+  };
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [area] }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route =>
+    route.fulfill({ json: { phase: 'idle', restriction: 'inactive' } }),
+  );
   const sent: Record<string, unknown>[] = [];
-  await page.route('**/api/v1/commands',route=>{
-    const body=route.request().postDataJSON(); sent.push(body.command);
-    return route.fulfill({json:{id:body.id,status:'submitted'}});
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'submitted' } });
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Separate vacuum and mop passes',exact:true}).click();
-  await page.getByRole('button',{name:'Temporary area options'}).click();
-  const choose=page.getByRole('button',{name:'Include in next coordinated cleaning'});
+  await page.getByRole('button', { name: 'Separate vacuum and mop passes', exact: true }).click();
+  await page.getByRole('button', { name: 'Temporary area options' }).click();
+  const choose = page.getByRole('button', { name: 'Include in next coordinated cleaning' });
   await choose.click();
-  await expect(choose).toHaveAttribute('aria-pressed','true');
-  await page.locator('.action-group').getByRole('button',{name:'Start cleaning',exact:true}).click();
-  await expect.poll(()=>sent.length).toBe(1);
-  expect(sent[0]).toMatchObject({kind:'coordinatedClean',floor:floor.id,plan:{area,mode:'sweepThenMop',sweepPasses:1,mopPasses:2,target:{scope:'all'}}});
+  await expect(choose).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.action-group').getByRole('button', { name: 'Start cleaning', exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({
+    kind: 'coordinatedClean',
+    floor: floor.id,
+    plan: { area, mode: 'sweepThenMop', sweepPasses: 1, mopPasses: 2, target: { scope: 'all' } },
+  });
 });
 
 test('area editor draws and saves geometry, then applies and removes only the area', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor], phase: 'idle', workActive: false });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   let saved: SavedLivingKitchen[] = [];
   const writes: unknown[] = [];
   const starts: unknown[] = [];
-  let phase = 'idle', restriction = 'inactive';
+  let phase = 'idle',
+    restriction = 'inactive';
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: saved });
     const body = route.request().postDataJSON();
     writes.push(body);
-    expect(body).toEqual({ action: 'saveZone', revision: 'v1', bounds: expect.any(Array), marginMm: 20, previous: null, name: 'Table' });
-    saved = [{ id: 'saved-plan', format: 2, name: body.name, mode: 'sweep', settings: {}, strategy: null, baseSignature: 'sig',
-      calibration: { revision: body.revision, roomIds: [1], tableExclusion: body.bounds, marginMm: body.marginMm, mopPasses: 1 } }];
+    expect(body).toEqual({
+      action: 'saveZone',
+      revision: 'v1',
+      bounds: expect.any(Array),
+      marginMm: 20,
+      previous: null,
+      name: 'Table',
+    });
+    saved = [
+      {
+        id: 'saved-plan',
+        format: 2,
+        name: body.name,
+        mode: 'sweep',
+        settings: {},
+        strategy: null,
+        baseSignature: 'sig',
+        calibration: {
+          revision: body.revision,
+          roomIds: [1],
+          tableExclusion: body.bounds,
+          marginMm: body.marginMm,
+          mopPasses: 1,
+        },
+      },
+    ];
     return route.fulfill({ json: { preview: null, saved } });
   });
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
@@ -1232,9 +1993,9 @@ test('area editor draws and saves geometry, then applies and removes only the ar
   await dialog.getByLabel('Extra clearance around exclusion (mm)').fill('20');
   await expect(dialog.getByLabel('Vacuum passes')).toHaveCount(0);
   const surface = (await dialog.locator('.map-canvas').boundingBox())!;
-  await page.mouse.move(surface.x+surface.width*.35,surface.y+surface.height*.3);
+  await page.mouse.move(surface.x + surface.width * 0.35, surface.y + surface.height * 0.3);
   await page.mouse.down();
-  await page.mouse.move(surface.x+surface.width*.65,surface.y+surface.height*.6,{steps:5});
+  await page.mouse.move(surface.x + surface.width * 0.65, surface.y + surface.height * 0.6, { steps: 5 });
   await page.mouse.up();
   const save = dialog.getByRole('button', { name: 'Save area' });
   await expect(save).toBeEnabled();
@@ -1252,53 +2013,95 @@ test('area editor draws and saves geometry, then applies and removes only the ar
   await expect(tile).toContainText('Temporary exclusion active');
   await page.getByRole('button', { name: 'Remove temporary no-go' }).click();
   await expect(tile).toContainText('Temporary exclusion inactive');
-  expect(starts).toEqual([{ id:'saved-plan', action:'apply', expected:saved[0] }, { id:'saved-plan', action:'remove' }]);
+  expect(starts).toEqual([
+    { id: 'saved-plan', action: 'apply', expected: saved[0] },
+    { id: 'saved-plan', action: 'remove' },
+  ]);
 });
 
-test('verified shortcut cancellation unlocks controls after restoration without docking or reloading', async ({ page }) => {
+test('verified shortcut cancellation unlocks controls after restoration without docking or reloading', async ({
+  page,
+}) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
-  const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], phase: 'idle', workActive: false,
-    mode: 'sweep', modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet','standard','strong','turbo'] };
+  const snapshot: Partial<Snapshot> = {
+    activeMap: floor.id,
+    maps: [floor],
+    phase: 'idle',
+    workActive: false,
+    mode: 'sweep',
+    modes: ['sweep', 'mop'],
+    suction: 'standard',
+    suctionLevels: ['quiet', 'standard', 'strong', 'turbo'],
+  };
   await mockBridge(page, snapshot, '0.2.7');
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [] } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  const entry: SavedLivingKitchen = { id: 'saved-plan', format: 2, name: 'Rooms minus table', mode: 'mop', sweepPasses: 1,
-    settings: { suction: 'strong', route: 'slow' }, strategy: null, baseSignature: 'sig',
-    calibration: { revision: floor.revision, roomIds: [1,5], tableExclusion: [100,100,300,300], marginMm: 0, mopPasses: 2 } };
+  const entry: SavedLivingKitchen = {
+    id: 'saved-plan',
+    format: 2,
+    name: 'Rooms minus table',
+    mode: 'mop',
+    sweepPasses: 1,
+    settings: { suction: 'strong', route: 'slow' },
+    strategy: null,
+    baseSignature: 'sig',
+    calibration: {
+      revision: floor.revision,
+      roomIds: [1, 5],
+      tableExclusion: [100, 100, 300, 300],
+      marginMm: 0,
+      mopPasses: 2,
+    },
+  };
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => route.fulfill({ json: [entry] }));
-  let phase = 'sweeping'; let restriction = 'active';
+  let phase = 'sweeping';
+  let restriction = 'active';
   const commands: unknown[] = [];
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
-    if (route.request().method() === 'POST') { phase = 'sweeping'; restriction = 'active'; }
-    return route.fulfill({ json: { phase, restriction, floor:'main', plan:entry.id, levelOverrides:true } });
+    if (route.request().method() === 'POST') {
+      phase = 'sweeping';
+      restriction = 'active';
+    }
+    return route.fulfill({ json: { phase, restriction, floor: 'main', plan: entry.id, levelOverrides: true } });
   });
   await page.route('**/api/v1/commands', route => {
-    const body = route.request().postDataJSON(); commands.push(body.command);
-    phase = 'restoring'; restriction = 'unknown';
-    return route.fulfill({ json: { id: body.id, status:'verified' } });
+    const body = route.request().postDataJSON();
+    commands.push(body.command);
+    phase = 'restoring';
+    restriction = 'unknown';
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
-  const publishLock = (exclusionBusy: boolean) => page.evaluate(value => {
-    window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) }));
-  }, { ...emptySnapshot, connection: 'online', device, ...snapshot, exclusionBusy });
+  const publishLock = (exclusionBusy: boolean) =>
+    page.evaluate(
+      value => {
+        window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) }));
+      },
+      { ...emptySnapshot, connection: 'online', device, ...snapshot, exclusionBusy },
+    );
   await page.goto('/');
   const tile = page.locator('.plan-shortcut-tile');
-  const start = page.getByRole('button', {name:'Add temporary no-go', exact:true});
+  const start = page.getByRole('button', { name: 'Add temporary no-go', exact: true });
   await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
   await publishLock(true);
-  await expect(page.getByText('A cleaning shortcut is running or its map is being restored.', {exact:false})).toBeVisible();
+  await expect(
+    page.getByText('A cleaning shortcut is running or its map is being restored.', { exact: false }),
+  ).toBeVisible();
   await expect(page.locator('.action-group .primary-button')).toBeDisabled();
   await page.locator('.plan-card').getByRole('button', { name: 'Stop and cancel', exact: true }).click();
-  await expect.poll(() => commands).toEqual([{kind:'stop'}]);
+  await expect.poll(() => commands).toEqual([{ kind: 'stop' }]);
   await expect(page.locator('.plan-run-status')).toContainText('Restoring original map restrictions');
   await expect(start).toBeDisabled();
-  phase = 'interrupted'; restriction = 'inactive';
+  phase = 'interrupted';
+  restriction = 'inactive';
   await publishLock(false);
   await expect(page.locator('.plan-run-status')).toContainText('Plan interrupted; original restrictions verified');
   await expect(start).toBeEnabled();
-  await page.getByRole('button', {name:'Temporary area options'}).click();
-  await expect(tile.getByRole('button', {name:'Edit area Rooms minus table', exact:true})).toBeEnabled();
+  await page.getByRole('button', { name: 'Temporary area options' }).click();
+  await expect(tile.getByRole('button', { name: 'Edit area Rooms minus table', exact: true })).toBeEnabled();
   await expect(page.locator('.action-group .primary-button')).toBeEnabled();
-  expect(commands).toEqual([{kind:'stop'}]);
+  expect(commands).toEqual([{ kind: 'stop' }]);
 });
 
 test('the sign-in dialog explains why the saved Dreame account could not be restored', async ({ page }) => {
@@ -1324,8 +2127,14 @@ test('manual drive starts on a held key only and terminates when the document lo
       expect(command.direction).toBe('left');
       expect(command.sequence).toBeGreaterThan(0);
     }
-    return route.fulfill({ json: command.action === 'arm' ? { lease: 'fixture' }
-      : command.action === 'stop' ? { state: 'uncertain' } : { accepted: true } });
+    return route.fulfill({
+      json:
+        command.action === 'arm'
+          ? { lease: 'fixture' }
+          : command.action === 'stop'
+            ? { state: 'uncertain' }
+            : { accepted: true },
+    });
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -1390,8 +2199,14 @@ test('qualified reverse uses the down arrow and the pointer, then sends stop on 
     const command = route.request().postDataJSON();
     actions.push(command.action);
     if (command.action === 'hold') expect(command.direction).toBe('reverse');
-    return route.fulfill({ json: command.action === 'arm' ? { lease: 'fixture' }
-      : command.action === 'stop' ? { state: 'stopAcknowledged' } : { accepted: true } });
+    return route.fulfill({
+      json:
+        command.action === 'arm'
+          ? { lease: 'fixture' }
+          : command.action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -1416,7 +2231,8 @@ test('reverse is disabled by default and never sends a turn-around command', asy
   await mockBridge(page, { phase: 'idle' });
   const actions: string[] = [];
   await page.route('**/api/v1/drive', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, reverseAvailable: false, stopUncertain: false } });
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { available: true, reverseAvailable: false, stopUncertain: false } });
     actions.push(route.request().postDataJSON().action);
     return route.fulfill({ json: { accepted: true } });
   });
@@ -1435,10 +2251,13 @@ test('direction switches on one lease even while the previous heartbeat is in fl
   await mockBridge(page, { phase: 'idle' });
   const actions: string[] = [];
   let unblock!: () => void;
-  const first = new Promise<void>(resolve => { unblock = resolve; });
+  const first = new Promise<void>(resolve => {
+    unblock = resolve;
+  });
   let lastSequence = 0;
   await page.route('**/api/v1/drive', async route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
     const command = route.request().postDataJSON();
     if (command.action === 'hold') {
       expect(command.lease).toBe('fixture');
@@ -1446,8 +2265,14 @@ test('direction switches on one lease even while the previous heartbeat is in fl
       actions.push(`hold:${command.direction}`);
       if (lastSequence === 1) await first;
     } else actions.push(command.action);
-    return route.fulfill({ json: command.action === 'arm' ? { lease: 'fixture' }
-      : command.action === 'stop' ? { state: 'stopAcknowledged' } : { accepted: true } });
+    return route.fulfill({
+      json:
+        command.action === 'arm'
+          ? { lease: 'fixture' }
+          : command.action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
   });
   try {
     await page.goto('/');
@@ -1473,7 +2298,9 @@ test('direction switches on one lease even while the previous heartbeat is in fl
     await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
     expect(actions.filter(action => action === 'stop')).toHaveLength(1);
     expect(actions.at(-1)).toBe('stop');
-  } finally { unblock(); }
+  } finally {
+    unblock();
+  }
 });
 
 for (const stopState of ['stopAcknowledged', 'uncertain']) {
@@ -1484,7 +2311,9 @@ for (const stopState of ['stopAcknowledged', 'uncertain']) {
     let stopReplied = false;
     let rightHeld = false;
     let reply!: () => void;
-    const stopping = new Promise<void>(resolve => { reply = resolve; });
+    const stopping = new Promise<void>(resolve => {
+      reply = resolve;
+    });
     await page.route('**/api/v1/drive', async route => {
       if (route.request().method() === 'GET') {
         return route.fulfill({ json: { available: true, stopUncertain: false } });
@@ -1531,8 +2360,12 @@ test('releasing during arm serializes cleanup before a new direction, even acros
   const actions: string[] = [];
   let armReply!: () => void;
   let stopReply!: () => void;
-  const firstArm = new Promise<void>(resolve => { armReply = resolve; });
-  const firstStop = new Promise<void>(resolve => { stopReply = resolve; });
+  const firstArm = new Promise<void>(resolve => {
+    armReply = resolve;
+  });
+  const firstStop = new Promise<void>(resolve => {
+    stopReply = resolve;
+  });
   let arms = 0;
   await page.route('**/api/v1/drive', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
@@ -1570,15 +2403,29 @@ test('releasing during arm serializes cleanup before a new direction, even acros
     expect(actions).not.toContain('hold:forward');
     await page.keyboard.up('ArrowRight');
     await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
-  } finally { armReply(); stopReply(); }
+  } finally {
+    armReply();
+    stopReply();
+  }
 });
 
 test('driving map uses the active floor and shows reported position above the controls', async ({ page }) => {
-  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }, { id: 'upper', name: 'Upper floor', revision: 'v1' }],
+  await mockBridge(page, {
+    phase: 'idle',
+    activeMap: 'main',
+    maps: [
+      { id: 'main', name: 'Main floor', revision: 'v1' },
+      { id: 'upper', name: 'Upper floor', revision: 'v1' },
+    ],
     live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] },
-    freshness: { http: 'online', mqtt: 'online', progressAt: Date.now() } });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
-  await page.route('**/api/v1/maps/upper?*', route => route.fulfill({ json: { ...demoMaps.upper, deviceId: device.id, revision: 'v1' } }));
+    freshness: { http: 'online', mqtt: 'online', progressAt: Date.now() },
+  });
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }),
+  );
+  await page.route('**/api/v1/maps/upper?*', route =>
+    route.fulfill({ json: { ...demoMaps.upper, deviceId: device.id, revision: 'v1' } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     expect(route.request().method()).toBe('GET');
@@ -1589,8 +2436,15 @@ test('driving map uses the active floor and shows reported position above the co
   const launcher = page.getByRole('button', { name: 'Manual drive' });
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   const root = page.locator('html');
-  const sizes = [{ width: 1920, height: 1080 }, { width: 1440, height: 930 }, { width: 800, height: 600 },
-    { width: 390, height: 844 }, { width: 360, height: 640 }, { width: 390, height: 844 }, { width: 1440, height: 930 }];
+  const sizes = [
+    { width: 1920, height: 1080 },
+    { width: 1440, height: 930 },
+    { width: 800, height: 600 },
+    { width: 390, height: 844 },
+    { width: 360, height: 640 },
+    { width: 390, height: 844 },
+    { width: 1440, height: 930 },
+  ];
 
   async function checkLayout(size: { width: number; height: number }) {
     await page.setViewportSize(size);
@@ -1600,10 +2454,14 @@ test('driving map uses the active floor and shows reported position above the co
     await expect(root).toHaveCSS('overflow-y', 'hidden');
     await expect(root).toHaveCSS('scrollbar-gutter', 'auto');
     await expect.poll(() => page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)).toBe(0);
-    await expect.poll(() => dialog.evaluate(node => {
-      const { width } = node.getBoundingClientRect();
-      return Math.abs(width - Math.min(1440, document.documentElement.clientWidth - 16));
-    })).toBeLessThanOrEqual(1);
+    await expect
+      .poll(() =>
+        dialog.evaluate(node => {
+          const { width } = node.getBoundingClientRect();
+          return Math.abs(width - Math.min(1440, document.documentElement.clientWidth - 16));
+        }),
+      )
+      .toBeLessThanOrEqual(1);
     const bounds = (await dialog.boundingBox())!;
     const map = (await dialog.locator('.drive-map').boundingBox())!;
     const pad = (await dialog.locator('.manual-drive-pad').boundingBox())!;
@@ -1618,16 +2476,22 @@ test('driving map uses the active floor and shows reported position above the co
     expect(pad.x + pad.width).toBeLessThanOrEqual(size.width);
     expect(Math.abs(pad.x + pad.width / 2 - map.x - map.width / 2)).toBeLessThan(2);
     expect(pad.y + pad.height).toBeLessThanOrEqual(size.height);
-    expect(stage.height).toBeGreaterThan(size.height * .45);
-    expect(stage.width).toBeGreaterThan(Math.min(size.width, 1440) * .8);
+    expect(stage.height).toBeGreaterThan(size.height * 0.45);
+    expect(stage.width).toBeGreaterThan(Math.min(size.width, 1440) * 0.8);
     expect(pad.width).toBeLessThanOrEqual(180);
-    expect(await dialog.evaluate(node => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    expect(
+      await dialog.evaluate(
+        node => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1,
+      ),
+    ).toBe(true);
     // In addition to its bounds, verify that the stop control is not covered
     // by another element at any of the tested viewport sizes.
-    expect(await dialog.getByRole('button', { name: 'Stop', exact: true }).evaluate(node => {
-      const rect = node.getBoundingClientRect();
-      return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    })).toBe(true);
+    expect(
+      await dialog.getByRole('button', { name: 'Stop', exact: true }).evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+    ).toBe(true);
   }
 
   // Preserve the real page case, then explicitly force a classic background
@@ -1684,10 +2548,22 @@ test('drive map selection distinguishes display fallback from a verified navigat
   expect(selectMaps({ activeMap: 'missing', maps: [] }, '').drive).toBeUndefined();
 });
 
-test('driving map reuses the loaded saved floor while active floor is unknown, then enables navigation when confirmed', async ({ page }) => {
+test('driving map reuses the loaded saved floor while active floor is unknown, then enables navigation when confirmed', async ({
+  page,
+}) => {
   const revision = 'map-v1';
-  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'idle', battery: 80,
-    activeMap: null, maps: [{ id: 'main', name: 'Main floor', revision }, { id: 'upper', name: 'Upper floor', revision }] };
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    phase: 'idle',
+    battery: 80,
+    activeMap: null,
+    maps: [
+      { id: 'main', name: 'Main floor', revision },
+      { id: 'upper', name: 'Upper floor', revision },
+    ],
+  };
   await mockBridge(page, snapshot);
   const mapReads: string[] = [];
   await page.route('**/api/v1/maps/*?*', route => {
@@ -1701,16 +2577,22 @@ test('driving map reuses the loaded saved floor while active floor is unknown, t
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: { available: true, reverseAvailable: true, goToAvailable: true, stopUncertain: false } });
+    return route.fulfill({
+      json: { available: true, reverseAvailable: true, goToAvailable: true, stopUncertain: false },
+    });
   });
   const commands: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     commands.push(route.request().postDataJSON());
     return route.fulfill({ status: 409 });
   });
-  const publish = (next: Partial<Snapshot>) => page.evaluate(value => {
-    window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) }));
-  }, { ...snapshot, ...next });
+  const publish = (next: Partial<Snapshot>) =>
+    page.evaluate(
+      value => {
+        window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) }));
+      },
+      { ...snapshot, ...next },
+    );
   await page.goto('/');
   const dashboard = page.locator('.dashboard > .map-card');
   await expect(dashboard.locator('.map-canvas')).toBeVisible();
@@ -1758,14 +2640,26 @@ test('driving map reuses the loaded saved floor while active floor is unknown, t
   expect(commands).toEqual([]);
 });
 
-test('driving preview keeps the last geometry of the same floor during revision failure without authorizing a destination', async ({ page }) => {
-  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'idle', battery: 80,
-    activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] };
+test('driving preview keeps the last geometry of the same floor during revision failure without authorizing a destination', async ({
+  page,
+}) => {
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    phase: 'idle',
+    battery: 80,
+    activeMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }],
+  };
   await mockBridge(page, snapshot);
   let revision = 'v1';
   let fail = false;
-  await page.route('**/api/v1/maps/main?*', route => fail ? route.fulfill({ status: 503 })
-    : route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    fail
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     expect(route.request().method()).toBe('GET');
@@ -1778,89 +2672,123 @@ test('driving preview keeps the last geometry of the same floor during revision 
   const target = dialog.getByRole('button', { name: 'Go to point', exact: true });
   await expect(target).toBeEnabled();
   fail = true;
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
-    { ...snapshot, maps: [{ id: 'main', name: 'Main floor', revision: 'v2' }] });
+  await page.evaluate(
+    value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+    { ...snapshot, maps: [{ id: 'main', name: 'Main floor', revision: 'v2' }] },
+  );
   await expect(dialog.locator('.map-canvas')).toBeVisible();
   await expect(dialog.locator('.drive-position')).toContainText('Last saved map');
   await expect(target).toBeDisabled();
   const retry = dialog.locator('.drive-position').getByRole('button');
   await expect(retry).toBeVisible();
-  revision = 'v2'; fail = false;
+  revision = 'v2';
+  fail = false;
   await retry.click();
   await expect(target).toBeEnabled();
   await expect(dialog.locator('.drive-position')).not.toContainText('Last saved map');
   await expect(dialog.locator('.map-canvas')).toBeVisible();
 });
 
-for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [false, true]) {
-  test(`native point navigation from ${phase} (${singleFloor ? 'single saved floor without live pose' : 'active floor'}) waits for explicit send and verified stop`, async ({ page }) => {
-    const revision = 'fixture-map-revision';
-    await mockBridge(page, { phase, battery: 80, activeMap: singleFloor ? null : 'main', navigationMap: 'main',
-      maps: [{ id: 'main', name: 'Main floor', revision }] });
-    await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision, noGo: [[125, 100, 175, 150]] } }));
-    await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-    let pending = false;
-    const commands: { kind: string; mapId?: string; revision?: string; point?: number[] }[] = [];
-    await page.route('**/api/v1/drive', route => {
-      expect(route.request().method()).toBe('GET');
-      return route.fulfill({ json: { available: true, goToAvailable: true, navigationPending: pending, stopUncertain: false } });
+for (const phase of ['idle', 'docked'] as const)
+  for (const singleFloor of [false, true]) {
+    test(`native point navigation from ${phase} (${singleFloor ? 'single saved floor without live pose' : 'active floor'}) waits for explicit send and verified stop`, async ({
+      page,
+    }) => {
+      const revision = 'fixture-map-revision';
+      await mockBridge(page, {
+        phase,
+        battery: 80,
+        activeMap: singleFloor ? null : 'main',
+        navigationMap: 'main',
+        maps: [{ id: 'main', name: 'Main floor', revision }],
+      });
+      await page.route('**/api/v1/maps/main?*', route =>
+        route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision, noGo: [[125, 100, 175, 150]] } }),
+      );
+      await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+      let pending = false;
+      const commands: { kind: string; mapId?: string; revision?: string; point?: number[] }[] = [];
+      await page.route('**/api/v1/drive', route => {
+        expect(route.request().method()).toBe('GET');
+        return route.fulfill({
+          json: { available: true, goToAvailable: true, navigationPending: pending, stopUncertain: false },
+        });
+      });
+      await page.route('**/api/v1/commands', route => {
+        const body = route.request().postDataJSON();
+        commands.push(body.command);
+        pending = body.command.kind === 'goTo';
+        return route.fulfill({ json: { id: body.id, status: pending ? 'accepted' : 'verified' } });
+      });
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+      const tool = dialog.getByRole('button', { name: 'Go to point', exact: true });
+      await expect(tool).toBeEnabled();
+      if (singleFloor) {
+        await expect(dialog.locator('.drive-position')).toContainText('Single saved floor identified');
+        await expect(dialog.locator('.robot-marker')).toHaveCount(0);
+      }
+      const dock = dialog.getByRole('button', { name: 'Return to charging dock', exact: true });
+      // The home tool is for a robot that is away from its dock; a docked robot is already home.
+      if (phase === 'idle') await expect(dock).toBeEnabled();
+      else await expect(dock).toHaveCount(0);
+      await tool.click();
+      const room = dialog.locator('[data-room-shape="1"]');
+      async function pick(x: number, y: number) {
+        const screen = await room.evaluate(
+          (element, point) => {
+            const p = new DOMPoint(point[0], point[1]).matrixTransform((element as SVGGraphicsElement).getScreenCTM()!);
+            return { x: p.x, y: p.y };
+          },
+          [x, y],
+        );
+        await page.mouse.click(screen.x, screen.y);
+      }
+      // Inside the map bounds, but outside every room polygon.
+      await pick(200, 40);
+      await expect(dialog.locator('.drive-target-marker')).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
+      expect(commands).toEqual([]);
+      await pick(150, 125);
+      await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
+      await pick(277, 224);
+      await expect(dialog.locator('.drive-target-marker')).toBeVisible();
+      expect(commands).toEqual([]);
+      await dialog.getByRole('button', { name: 'Send to point' }).click();
+      await expect.poll(() => commands.length).toBe(1);
+      expect(commands[0]).toMatchObject({ kind: 'goTo', mapId: 'main', revision });
+      expect(Math.abs(commands[0].point![0] - 277)).toBeLessThanOrEqual(3);
+      expect(Math.abs(commands[0].point![1] - 224)).toBeLessThanOrEqual(3);
+      await expect(dialog.locator('.drive-target-status')).toContainText('arrival is not verified');
+      if (phase === 'idle') await expect(dock).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+      await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+      await expect.poll(() => commands.map(c => c.kind)).toEqual(['goTo', 'stop']);
+      await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
     });
-    await page.route('**/api/v1/commands', route => {
-      const body = route.request().postDataJSON();
-      commands.push(body.command);
-      pending = body.command.kind === 'goTo';
-      return route.fulfill({ json: { id: body.id, status: pending ? 'accepted' : 'verified' } });
-    });
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Manual drive' });
-    const tool = dialog.getByRole('button', { name: 'Go to point', exact: true });
-    await expect(tool).toBeEnabled();
-    if (singleFloor) {
-      await expect(dialog.locator('.drive-position')).toContainText('Single saved floor identified');
-      await expect(dialog.locator('.robot-marker')).toHaveCount(0);
-    }
-    const dock = dialog.getByRole('button', { name: 'Return to charging dock', exact: true });
-    // The home tool is for a robot that is away from its dock; a docked robot is already home.
-    if (phase === 'idle') await expect(dock).toBeEnabled();
-    else await expect(dock).toHaveCount(0);
-    await tool.click();
-    const room = dialog.locator('[data-room-shape="1"]');
-    async function pick(x: number, y: number) {
-      const screen = await room.evaluate((element, point) => {
-        const p = new DOMPoint(point[0], point[1]).matrixTransform((element as SVGGraphicsElement).getScreenCTM()!);
-        return { x: p.x, y: p.y };
-      }, [x, y]);
-      await page.mouse.click(screen.x, screen.y);
-    }
-    // Inside the map bounds, but outside every room polygon.
-    await pick(200, 40);
-    await expect(dialog.locator('.drive-target-marker')).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
-    expect(commands).toEqual([]);
-    await pick(150, 125);
-    await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
-    await pick(277, 224);
-    await expect(dialog.locator('.drive-target-marker')).toBeVisible();
-    expect(commands).toEqual([]);
-    await dialog.getByRole('button', { name: 'Send to point' }).click();
-    await expect.poll(() => commands.length).toBe(1);
-    expect(commands[0]).toMatchObject({ kind: 'goTo', mapId: 'main', revision });
-    expect(Math.abs(commands[0].point![0] - 277)).toBeLessThanOrEqual(3);
-    expect(Math.abs(commands[0].point![1] - 224)).toBeLessThanOrEqual(3);
-    await expect(dialog.locator('.drive-target-status')).toContainText('arrival is not verified');
-    if (phase === 'idle') await expect(dock).toBeDisabled();
-    await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
-    await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
-    await expect.poll(() => commands.map(c => c.kind)).toEqual(['goTo', 'stop']);
-    await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
-  });
-}
+  }
 
-async function dockedRobot(page: Page, drive: { post: (body: unknown) => { status?: number; json: unknown }; stopUncertain?: () => boolean; coordinationArmed?: boolean }) {
-  const snapshot = { phase: 'docked' as const, battery: 80, coordinationArmed: drive.coordinationArmed === true, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] };
+async function dockedRobot(
+  page: Page,
+  drive: {
+    post: (body: unknown) => { status?: number; json: unknown };
+    stopUncertain?: () => boolean;
+    coordinationArmed?: boolean;
+  },
+) {
+  const snapshot = {
+    phase: 'docked' as const,
+    battery: 80,
+    coordinationArmed: drive.coordinationArmed === true,
+    activeMap: 'main',
+    navigationMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }],
+  };
   await mockBridge(page, snapshot);
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   const commands: string[] = [];
   const posts: unknown[] = [];
@@ -1870,28 +2798,53 @@ async function dockedRobot(page: Page, drive: { post: (body: unknown) => { statu
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.route('**/api/v1/drive', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: {
-      available: true, goToAvailable: true, leaveDockAvailable: true, stopUncertain: drive.stopUncertain?.() ?? false } });
+    if (route.request().method() === 'GET')
+      return route.fulfill({
+        json: {
+          available: true,
+          goToAvailable: true,
+          leaveDockAvailable: true,
+          stopUncertain: drive.stopUncertain?.() ?? false,
+        },
+      });
     const body = route.request().postDataJSON();
     posts.push(body);
     return route.fulfill(drive.post(body));
   });
-  const publish = (next: Partial<Snapshot>) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify(value) })), { ...emptySnapshot, connection: 'online', device, ...snapshot, ...next });
+  const publish = (next: Partial<Snapshot>) =>
+    page.evaluate(
+      value =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify(value),
+          }),
+        ),
+      { ...emptySnapshot, connection: 'online', device, ...snapshot, ...next },
+    );
   return { commands, posts, publish };
 }
 
-test('leaving the dock is one direct request without a point, and the home tool is hidden while docked', async ({ page }) => {
-  const { commands, posts, publish } = await dockedRobot(page, { post: () => ({ json: { state: 'leaveDockAcknowledged' } }) });
+test('leaving the dock is one direct request without a point, and the home tool is hidden while docked', async ({
+  page,
+}) => {
+  const { commands, posts, publish } = await dockedRobot(page, {
+    post: () => ({ json: { state: 'leaveDockAcknowledged' } }),
+  });
   await page.goto('/');
   await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
-  const exit = page.locator('.dashboard .drive-header-actions').getByRole('button', { name: 'Leave the dock', exact: true });
+  const exit = page
+    .locator('.dashboard .drive-header-actions')
+    .getByRole('button', { name: 'Leave the dock', exact: true });
   const home = page.getByRole('button', { name: 'Return to charging dock', exact: true });
   await expect(exit).toBeEnabled();
   await expect(home).toHaveCount(0);
   await exit.click();
   await expect.poll(() => posts).toEqual([{ action: 'leaveDock', device: device.id }]);
-  await expect(page.getByText('The robot is leaving the dock and will stop in front of it. It may announce remote control and run its fan.')).toBeVisible();
+  await expect(
+    page.getByText(
+      'The robot is leaving the dock and will stop in front of it. It may announce remote control and run its fan.',
+    ),
+  ).toBeVisible();
   await expect(exit).toBeDisabled();
   expect(commands).toEqual([]);
   // Off the dock and at rest: the notice ends, the exit tool goes and the home tool takes its place.
@@ -1917,12 +2870,16 @@ test('manual drive offers the same direct exit from the dock and no point picker
   expect(commands).toEqual([]);
 });
 
-test('a refused exit names the cause when the service knows it, and an unconfirmed stop keeps the interlock message', async ({ page }) => {
+test('a refused exit names the cause when the service knows it, and an unconfirmed stop keeps the interlock message', async ({
+  page,
+}) => {
   let uncertain = false;
   let reply: { status?: number; json: unknown } = { status: 409, json: { reason: 'robotNotReady' } };
   const { posts } = await dockedRobot(page, { post: () => reply, stopUncertain: () => uncertain });
   await page.goto('/');
-  const exit = page.locator('.dashboard .drive-header-actions').getByRole('button', { name: 'Leave the dock', exact: true });
+  const exit = page
+    .locator('.dashboard .drive-header-actions')
+    .getByRole('button', { name: 'Leave the dock', exact: true });
   await expect(exit).toBeEnabled();
   await exit.click();
   await expect(page.getByRole('alert').filter({ hasText: 'The robot is not ready to leave' })).toBeVisible();
@@ -1941,12 +2898,19 @@ test('a refused exit names the cause when the service knows it, and an unconfirm
   expect(posts).toHaveLength(4);
 });
 
-test('a robot coordinated across computers can still leave its dock, while arrow steering stays blocked', async ({ page }) => {
-  const { posts } = await dockedRobot(page, { post: () => ({ json: { state: 'leaveDockAcknowledged' } }), coordinationArmed: true });
+test('a robot coordinated across computers can still leave its dock, while arrow steering stays blocked', async ({
+  page,
+}) => {
+  const { posts } = await dockedRobot(page, {
+    post: () => ({ json: { state: 'leaveDockAcknowledged' } }),
+    coordinationArmed: true,
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
-  await expect(dialog.getByText('Arrow-key driving is unavailable while this robot is coordinated across computers.')).toBeVisible();
+  await expect(
+    dialog.getByText('Arrow-key driving is unavailable while this robot is coordinated across computers.'),
+  ).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
   const exit = dialog.getByRole('button', { name: 'Leave the dock', exact: true });
   await expect(exit).toBeEnabled();
@@ -1981,14 +2945,26 @@ test('manual-drive home tool sends the existing dock command without a map and c
 
 test('the new driving console follows the selected palette, including held and stop controls', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
-  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
+  await mockBridge(page, {
+    phase: 'idle',
+    activeMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }],
+  });
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
     const { action } = route.request().postDataJSON();
-    return route.fulfill({ json: action === 'arm' ? { lease: 'fixture' }
-      : action === 'stop' ? { state: 'stopAcknowledged' } : { accepted: true } });
+    return route.fulfill({
+      json:
+        action === 'arm'
+          ? { lease: 'fixture' }
+          : action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
   });
   await page.goto('/');
   const root = page.locator('html');
@@ -1997,18 +2973,28 @@ test('the new driving console follows the selected palette, including held and s
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   const forward = dialog.getByRole('button', { name: 'Forward', exact: true });
   const stop = dialog.getByRole('button', { name: 'Stop', exact: true });
-  for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 }, { width: 390, height: 844 }]) {
+  for (const viewport of [
+    { width: 1440, height: 930 },
+    { width: 850, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
     await page.setViewportSize(viewport);
     for (const mode of ['light', 'dark'] as const) {
-      if (await root.getAttribute('data-theme') !== mode) await toggle.click();
+      if ((await root.getAttribute('data-theme')) !== mode) await toggle.click();
       await expect(root).toHaveAttribute('data-theme', mode);
       const dark = mode === 'dark';
       await expect(launcher).toHaveCSS('background-color', dark ? 'rgb(41, 74, 59)' : 'rgb(230, 243, 233)');
       await launcher.click();
       await page.mouse.move(0, 0);
       await expect(dialog).toBeVisible();
-      await expect(dialog.locator('.drive-preview-map .map-stage')).toHaveCSS('background-color', dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)');
-      await expect(dialog.locator('.drive-console')).toHaveCSS('background-color', dark ? 'rgb(25, 39, 35)' : 'rgb(251, 252, 250)');
+      await expect(dialog.locator('.drive-preview-map .map-stage')).toHaveCSS(
+        'background-color',
+        dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)',
+      );
+      await expect(dialog.locator('.drive-console')).toHaveCSS(
+        'background-color',
+        dark ? 'rgb(25, 39, 35)' : 'rgb(251, 252, 250)',
+      );
       await expect(forward).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
       await expect(stop).toHaveCSS('background-color', dark ? 'rgb(72, 44, 42)' : 'rgb(250, 240, 237)');
       await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
@@ -2018,7 +3004,9 @@ test('the new driving console follows the selected palette, including held and s
         await expect(forward).toHaveCSS('background-color', dark ? 'rgb(139, 212, 174)' : 'rgb(36, 102, 76)');
         await expect(forward).toHaveCSS('color', dark ? 'rgb(20, 32, 29)' : 'rgb(255, 255, 255)');
         await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
-      } finally { await page.keyboard.up('ArrowUp'); }
+      } finally {
+        await page.keyboard.up('ArrowUp');
+      }
       await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
       await expect(forward).not.toHaveAttribute('data-held', 'true');
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -2032,12 +3020,25 @@ test('the new driving console follows the selected palette, including held and s
 test('a charging robot is drawn at the verified dock on the active floor only', async ({ page }) => {
   const main = { id: 'main', name: 'Main floor', revision: 'v1' };
   const upper = { id: 'upper', name: 'Upper floor', revision: 'v1' };
-  const snapshot: Snapshot = { ...emptySnapshot, connection: 'online', device, phase: 'docked', charging: true,
-    activeMap: main.id, maps: [main, upper],
-    live: { id: main.id, robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] } };
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    device,
+    phase: 'docked',
+    charging: true,
+    activeMap: main.id,
+    maps: [main, upper],
+    live: { id: main.id, robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] },
+  };
   await mockBridge(page, snapshot);
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: main.revision } }));
-  await page.route('**/api/v1/maps/upper?*', route => route.fulfill({ json: { ...demoMaps.upper, deviceId: device.id, revision: upper.revision, dock: { x: 500, y: 100, angle: 90 } } }));
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: main.revision } }),
+  );
+  await page.route('**/api/v1/maps/upper?*', route =>
+    route.fulfill({
+      json: { ...demoMaps.upper, deviceId: device.id, revision: upper.revision, dock: { x: 500, y: 100, angle: 90 } },
+    }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.goto('/');
   const dock = page.locator('.dock-marker');
@@ -2048,10 +3049,21 @@ test('a charging robot is drawn at the verified dock on the active floor only', 
   const reportedPosition = (await robot.getAttribute('transform'))!;
   expect(reportedPosition).not.toBe(savedPosition);
 
-  snapshot.liveDock = { id: main.id, revision: main.revision, pose: { x: 410, y: 140, angle: 90 }, observedAt: Date.now() };
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify(value),
-  })), snapshot);
+  snapshot.liveDock = {
+    id: main.id,
+    revision: main.revision,
+    pose: { x: 410, y: 140, angle: 90 },
+    observedAt: Date.now(),
+  };
+  await page.evaluate(
+    value =>
+      window.dispatchEvent(
+        new MessageEvent('mock-drive-snapshot', {
+          data: JSON.stringify(value),
+        }),
+      ),
+    snapshot,
+  );
   await expect(dock).toHaveAttribute('data-source', 'live');
   const confirmedPosition = (await dock.getAttribute('transform'))!;
   expect(confirmedPosition).not.toBe(savedPosition);
@@ -2064,8 +3076,16 @@ test('a charging robot is drawn at the verified dock on the active floor only', 
 });
 
 test('a saved position is not presented as a live robot location in the drive preview', async ({ page }) => {
-  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] });
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1', savedRobot: { x: 378, y: 115, angle: 90 } } }));
+  await mockBridge(page, {
+    phase: 'idle',
+    activeMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }],
+  });
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({
+      json: { ...demoMaps.main, deviceId: device.id, revision: 'v1', savedRobot: { x: 378, y: 115, angle: 90 } },
+    }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => route.fulfill({ json: { available: true, stopUncertain: false } }));
   await page.goto('/');
@@ -2076,13 +3096,26 @@ test('a saved position is not presented as a live robot location in the drive pr
   await expect(dialog.locator('.drive-position')).toContainText('No reported robot position yet');
 });
 
-const pushSnapshot = (page: Page, snapshot: Snapshot) => page.evaluate(value =>
-  window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })), snapshot);
+const pushSnapshot = (page: Page, snapshot: Snapshot) =>
+  page.evaluate(
+    value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+    snapshot,
+  );
 
-test('mop after vacuuming shows the running stage, its percentage and an estimate of the whole program', async ({ page }) => {
+test('mop after vacuuming shows the running stage, its percentage and an estimate of the whole program', async ({
+  page,
+}) => {
   const vacuum = { program: 'sweepThenMop', activity: 'sweep', stage: 1, stages: 2, stageDone: false } as const;
-  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'cleaning', cleaningJob: true,
-    mode: 'sweepThenMop', cleaningProgress: 94, cleaningTask: vacuum };
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    phase: 'cleaning',
+    cleaningJob: true,
+    mode: 'sweepThenMop',
+    cleaningProgress: 94,
+    cleaningTask: vacuum,
+  };
   await mockBridge(page, snapshot);
   await page.goto('/');
   const card = page.getByRole('region', { name: 'Cleaning progress' });
@@ -2095,26 +3128,51 @@ test('mop after vacuuming shows the running stage, its percentage and an estimat
   await expect(card.getByText('Estimate, each stage weighted equally')).toBeVisible();
 
   // The robot ends the vacuum task at the station, then starts mopping by itself.
-  await pushSnapshot(page, { ...snapshot, phase: 'docked', cleaningJob: false, cleaningProgress: null,
-    cleaningTask: { ...vacuum, activity: null, stageDone: true } });
+  await pushSnapshot(page, {
+    ...snapshot,
+    phase: 'docked',
+    cleaningJob: false,
+    cleaningProgress: null,
+    cleaningTask: { ...vacuum, activity: null, stageDone: true },
+  });
   await expect(card.getByText('Waiting for the next stage')).toBeVisible();
   await expect(program).toHaveAttribute('aria-valuenow', '50');
-  await pushSnapshot(page, { ...snapshot, phase: 'stationBusy', stationStatus: 'stationWashing', cleaningProgress: null,
-    cleaningTask: { ...vacuum, activity: 'mop', stage: 2 } });
+  await pushSnapshot(page, {
+    ...snapshot,
+    phase: 'stationBusy',
+    stationStatus: 'stationWashing',
+    cleaningProgress: null,
+    cleaningTask: { ...vacuum, activity: 'mop', stage: 2 },
+  });
   await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 2 of 2 · Mop');
   await expect(card.getByText('Washing pads')).toBeVisible();
   await expect(card.getByRole('progressbar')).toHaveCount(0);
-  await pushSnapshot(page, { ...snapshot, cleaningProgress: 2, cleaningTask: { ...vacuum, activity: 'mop', stage: 2 } });
+  await pushSnapshot(page, {
+    ...snapshot,
+    cleaningProgress: 2,
+    cleaningTask: { ...vacuum, activity: 'mop', stage: 2 },
+  });
   await expect(stage).toHaveAttribute('aria-valuenow', '2');
   await expect(program).toHaveAttribute('aria-valuenow', '51');
-  await pushSnapshot(page, { ...snapshot, phase: 'docked', cleaningJob: false, cleaningProgress: null, cleaningTask: null });
+  await pushSnapshot(page, {
+    ...snapshot,
+    phase: 'docked',
+    cleaningJob: false,
+    cleaningProgress: null,
+    cleaningTask: null,
+  });
   await expect(card).toHaveCount(0);
 });
 
 test('the progress card fits a phone and stays readable in Hebrew', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 760 });
-  await mockBridge(page, { phase: 'paused', cleaningJob: true, mode: 'sweepThenMop', cleaningProgress: 94,
-    cleaningTask: { program: 'sweepThenMop', activity: 'sweep', stage: 1, stages: 2, stageDone: false } });
+  await mockBridge(page, {
+    phase: 'paused',
+    cleaningJob: true,
+    mode: 'sweepThenMop',
+    cleaningProgress: 94,
+    cleaningTask: { program: 'sweepThenMop', activity: 'sweep', stage: 1, stages: 2, stageDone: false },
+  });
   await page.addInitScript(() => localStorage.setItem('dreame.lang', 'he'));
   await page.goto('/');
   const card = page.getByRole('region', { name: 'התקדמות הניקיון' });
@@ -2126,15 +3184,27 @@ test('the progress card fits a phone and stays readable in Hebrew', async ({ pag
 });
 
 test('separate passes show the verified stage of the run', async ({ page }) => {
-  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'cleaning', cleaningJob: true,
-    mode: 'mop', cleaningProgress: 42, coordinationArmed: true, coordinationUpdatedAt: Date.now(),
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    phase: 'cleaning',
+    cleaningJob: true,
+    mode: 'mop',
+    cleaningProgress: 42,
+    coordinationArmed: true,
+    coordinationUpdatedAt: Date.now(),
     cleaningTask: { program: 'mop', activity: 'mop', stage: 1, stages: 1, stageDone: false },
-    sharedRun: { id: 'run', state: 'dispatching', stage: 1, total: 3, controlPaused: false, program: 'sweepThenMop' } };
+    sharedRun: { id: 'run', state: 'dispatching', stage: 1, total: 3, controlPaused: false, program: 'sweepThenMop' },
+  };
   await mockBridge(page, snapshot);
   await page.goto('/');
   const card = page.getByRole('region', { name: 'Cleaning progress' });
   await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 2 of 3 · Mop');
-  await expect(card.getByRole('progressbar', { name: 'Current stage progress' })).toHaveAttribute('aria-valuenow', '42');
+  await expect(card.getByRole('progressbar', { name: 'Current stage progress' })).toHaveAttribute(
+    'aria-valuenow',
+    '42',
+  );
   await pushSnapshot(page, { ...snapshot, cleaningProgress: null });
   await expect(card.getByRole('progressbar')).toHaveCount(0);
   await expect(card.getByText('The percentage appears with the robot’s next report')).toBeVisible();
@@ -2144,7 +3214,9 @@ test('separate passes show the verified stage of the run', async ({ page }) => {
 test('stop stays available with stale robot data and waits for verification', async ({ page }) => {
   await mockBridge(page, { connection: 'stale', phase: 'cleaning', canCancel: true });
   let reply!: () => void;
-  const waiting = new Promise<void>(resolve => { reply = resolve; });
+  const waiting = new Promise<void>(resolve => {
+    reply = resolve;
+  });
   await page.route('**/api/v1/commands', async route => {
     const body = route.request().postDataJSON();
     expect(body).toMatchObject({ deviceId: device.id, command: { kind: 'stop' } });
@@ -2188,7 +3260,9 @@ test('dock recovery is available without manual drive and requires a verified re
   await expect(check).toBeDisabled();
   await confirm.check();
   await check.click();
-  await expect(page.getByText('The robot could not be verified at rest on its dock. The interlock remains active.')).toBeVisible();
+  await expect(
+    page.getByText('The robot could not be verified at rest on its dock. The interlock remains active.'),
+  ).toBeVisible();
   await expect(verify).toBeVisible();
   await verify.click();
   await confirm.check();
@@ -2211,9 +3285,11 @@ test('unverified receipts are available after reloading and can be checked', asy
   await mockBridge(page);
   const record = { id: 'existing-command', status: 'unknown', kind: 'scheduleAdd', issuedAt: Date.now() };
   await page.route('**/api/v1/commands', route => route.fulfill({ json: [record] }));
-  await page.route('**/api/v1/commands/existing-command', route => route.fulfill({
-    json: route.request().method() === 'POST' ? { ...record, reviewed: true } : { ...record, observation: 'matches' },
-  }));
+  await page.route('**/api/v1/commands/existing-command', route =>
+    route.fulfill({
+      json: route.request().method() === 'POST' ? { ...record, reviewed: true } : { ...record, observation: 'matches' },
+    }),
+  );
   await page.goto('/');
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -2229,40 +3305,79 @@ test('unverified receipts are available after reloading and can be checked', asy
   await expect(journal.locator('details.journal-history').getByText('Reviewed manually')).toBeVisible();
 });
 
-for (const language of ['he', 'en'] as const) for (const phase of ['docked', 'idle'] as const) test(`status leads the map header, the dock action shares its row and manual drive stays by map editing (${language}, ${phase})`, async ({ page }) => {
-  await mockBridge(page, { phase, battery: 80, activeMap: 'main', navigationMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'layout' }] });
-  await page.addInitScript(value => localStorage.setItem('dreame.lang', value), language);
-  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'layout' } }));
-  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  await page.route('**/api/v1/drive', route => route.fulfill({ json: { available: true, goToAvailable: true, leaveDockAvailable: true, navigationPending: false, stopUncertain: false } }));
-  await page.goto('/');
-  const map = page.locator('.dashboard .map-canvas');
-  await expect(map).toBeVisible();
-  const status = page.locator('.dashboard .map-status');
-  const chip = status.locator('.control-state');
-  const tools = page.locator('.dashboard .drive-header-actions .icon-button');
-  // Docked: only the exit tool. Away from the dock: only the home tool.
-  await expect(tools).toHaveCount(1);
-  await expect(tools).toHaveAccessibleName(phase === 'docked' ? (language === 'he' ? 'יציאה מהתחנה' : 'Leave the dock') : (language === 'he' ? 'חזרה לעמדת הטעינה' : 'Return to charging dock'));
-  const tool = tools.first();
-  const launcher = page.locator('.dashboard .drive-launcher');
-  const edit = page.locator('.dashboard .edit-map-button');
-  await expect(launcher).toBeVisible();
-  await expect(edit).toBeVisible();
-  const box = async (locator: typeof status) => (await locator.boundingBox())!;
-  const [mapBox, statusBox, chipBox, toolBox, launcherBox, editBox] = [await box(map), await box(status), await box(chip), await box(tool), await box(launcher), await box(edit)];
-  // Above the map: the status on the left, the tool to its right, in either language.
-  for (const item of [statusBox, toolBox]) expect(item.y + item.height).toBeLessThanOrEqual(mapBox.y + 1);
-  expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(toolBox.x + 1);
-  // The tool sits on the chip's row, not on the caption's: same vertical centre and same height.
-  expect(Math.abs((toolBox.y + toolBox.height / 2) - (chipBox.y + chipBox.height / 2))).toBeLessThanOrEqual(1.5);
-  expect(Math.abs(toolBox.height - chipBox.height)).toBeLessThanOrEqual(1.5);
-  // Below the map: manual drive stays beside map editing, never in the header.
-  for (const item of [launcherBox, editBox]) expect(item.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
-  expect(Math.abs((launcherBox.y + launcherBox.height / 2) - (editBox.y + editBox.height / 2))).toBeLessThan(editBox.height);
-  if (language === 'he') expect(launcherBox.x).toBeGreaterThan(editBox.x);
-  else expect(launcherBox.x).toBeLessThan(editBox.x);
-});
+for (const language of ['he', 'en'] as const)
+  for (const phase of ['docked', 'idle'] as const)
+    test(`status leads the map header, the dock action shares its row and manual drive stays by map editing (${language}, ${phase})`, async ({
+      page,
+    }) => {
+      await mockBridge(page, {
+        phase,
+        battery: 80,
+        activeMap: 'main',
+        navigationMap: 'main',
+        maps: [{ id: 'main', name: 'Main floor', revision: 'layout' }],
+      });
+      await page.addInitScript(value => localStorage.setItem('dreame.lang', value), language);
+      await page.route('**/api/v1/maps/main?*', route =>
+        route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'layout' } }),
+      );
+      await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+      await page.route('**/api/v1/drive', route =>
+        route.fulfill({
+          json: {
+            available: true,
+            goToAvailable: true,
+            leaveDockAvailable: true,
+            navigationPending: false,
+            stopUncertain: false,
+          },
+        }),
+      );
+      await page.goto('/');
+      const map = page.locator('.dashboard .map-canvas');
+      await expect(map).toBeVisible();
+      const status = page.locator('.dashboard .map-status');
+      const chip = status.locator('.control-state');
+      const tools = page.locator('.dashboard .drive-header-actions .icon-button');
+      // Docked: only the exit tool. Away from the dock: only the home tool.
+      await expect(tools).toHaveCount(1);
+      await expect(tools).toHaveAccessibleName(
+        phase === 'docked'
+          ? language === 'he'
+            ? 'יציאה מהתחנה'
+            : 'Leave the dock'
+          : language === 'he'
+            ? 'חזרה לעמדת הטעינה'
+            : 'Return to charging dock',
+      );
+      const tool = tools.first();
+      const launcher = page.locator('.dashboard .drive-launcher');
+      const edit = page.locator('.dashboard .edit-map-button');
+      await expect(launcher).toBeVisible();
+      await expect(edit).toBeVisible();
+      const box = async (locator: typeof status) => (await locator.boundingBox())!;
+      const [mapBox, statusBox, chipBox, toolBox, launcherBox, editBox] = [
+        await box(map),
+        await box(status),
+        await box(chip),
+        await box(tool),
+        await box(launcher),
+        await box(edit),
+      ];
+      // Above the map: the status on the left, the tool to its right, in either language.
+      for (const item of [statusBox, toolBox]) expect(item.y + item.height).toBeLessThanOrEqual(mapBox.y + 1);
+      expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(toolBox.x + 1);
+      // The tool sits on the chip's row, not on the caption's: same vertical centre and same height.
+      expect(Math.abs(toolBox.y + toolBox.height / 2 - (chipBox.y + chipBox.height / 2))).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(toolBox.height - chipBox.height)).toBeLessThanOrEqual(1.5);
+      // Below the map: manual drive stays beside map editing, never in the header.
+      for (const item of [launcherBox, editBox]) expect(item.y).toBeGreaterThanOrEqual(mapBox.y + mapBox.height - 1);
+      expect(Math.abs(launcherBox.y + launcherBox.height / 2 - (editBox.y + editBox.height / 2))).toBeLessThan(
+        editBox.height,
+      );
+      if (language === 'he') expect(launcherBox.x).toBeGreaterThan(editBox.x);
+      else expect(launcherBox.x).toBeLessThan(editBox.x);
+    });
 
 test('acknowledged and refused commands are history, not a list of operations to verify', async ({ page }) => {
   await mockBridge(page);
@@ -2292,7 +3407,9 @@ test('acknowledged and refused commands are history, not a list of operations to
 
 test('failed map preference saves survive a reload and retry the newer rotation', async ({ page }) => {
   await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
-  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
+  await page.route('**/api/v1/maps/1?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }),
+  );
   let fail = true;
   let remote = { zoom: 1, rotation: 0, offset: [0, 0] };
   await page.route('**/api/v1/devices/test-robot/maps/1/view', route => {
@@ -2316,15 +3433,24 @@ test('failed map preference saves survive a reload and retry the newer rotation'
 
 test('a map view confirmation that is oversized or not JSON is not taken as saved', async ({ page }) => {
   await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
-  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
+  await page.route('**/api/v1/maps/1?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }),
+  );
   let reply: 'oversized' | 'text' | 'echo' = 'oversized';
   let remote = { zoom: 1, rotation: 0, offset: [0, 0] };
   await page.route('**/api/v1/devices/test-robot/maps/1/view', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: remote });
     const saved = route.request().postDataJSON();
-    if (reply === 'echo') { remote = saved; return route.fulfill({ json: saved }); }
+    if (reply === 'echo') {
+      remote = saved;
+      return route.fulfill({ json: saved });
+    }
     if (reply === 'text') return route.fulfill({ status: 200, contentType: 'text/plain', body: 'saved' });
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...saved, padding: 'x'.repeat(70 * 1024) }) });
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ...saved, padding: 'x'.repeat(70 * 1024) }),
+    });
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Rotate clockwise' }).click();
@@ -2342,10 +3468,15 @@ test('a map view confirmation that is oversized or not JSON is not taken as save
 test('a delayed remote view keeps a measured warm map fixed until explicitly applied', async ({ page }) => {
   await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
   await page.addInitScript(() => {
-    localStorage.setItem('dreame.mapView.test-robot.1', JSON.stringify({ rotation: 90, zoom: 1, offset: [0, 0], changedAt: 10 }));
+    localStorage.setItem(
+      'dreame.mapView.test-robot.1',
+      JSON.stringify({ rotation: 90, zoom: 1, offset: [0, 0], changedAt: 10 }),
+    );
   });
-  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
-  const remote = { zoom: 1.4, rotation: 180, offset: [.1, .1], changedAt: 20 };
+  await page.route('**/api/v1/maps/1?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }),
+  );
+  const remote = { zoom: 1.4, rotation: 180, offset: [0.1, 0.1], changedAt: 20 };
   const delayed = Promise.withResolvers<void>();
   await page.route('**/api/v1/devices/test-robot/maps/1/view', async route => {
     await delayed.promise;
@@ -2361,7 +3492,9 @@ test('a delayed remote view keeps a measured warm map fixed until explicitly app
     await expect(projection).toHaveAttribute('transform', /^translate\([\d.]+ 319\) rotate\(90\)/);
     const original = await projection.getAttribute('transform');
     delayed.resolve();
-    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.test-robot.1')!).changedAt)).toBe(20);
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.test-robot.1')!).changedAt))
+      .toBe(20);
     await expect(page.locator('.orientation')).toContainText('90°');
     await expect(projection).toHaveAttribute('transform', original!);
     await page.getByRole('button', { name: 'Apply newer map view' }).click();
@@ -2377,10 +3510,14 @@ test('a concurrent save keeps the local view visible and offers the server view'
   const snapshot = { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] };
   await mockBridge(page, snapshot);
   await mockBridge(second, snapshot);
-  await context.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
+  await context.route('**/api/v1/maps/1?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }),
+  );
   let remote = { zoom: 1, rotation: 0, offset: [0, 0], changedAt: 0 };
   let release!: () => void;
-  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const delayed = new Promise<void>(resolve => {
+    release = resolve;
+  });
   await context.route('**/api/v1/devices/test-robot/maps/1/view', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: remote });
     const next = route.request().postDataJSON();
@@ -2405,8 +3542,24 @@ test('hardware validation captures separate read-only comparisons and exports ob
   let reads = 0;
   await page.route('**/api/v1/diagnostics/hardware', route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: { model: 'L20', firmware: 'test', phase: 'docked', engineVersion: 'test', observedAt: 1700000000000, readMillis: 5,
-      routeProbe: { cleanRoute: ++reads, wetness: 24, suctionMax: reads - 1, backWashType: 2, washInterval: 15, aiObstacleMask: reads === 1 ? 8 : 2056 } } });
+    return route.fulfill({
+      json: {
+        model: 'L20',
+        firmware: 'test',
+        phase: 'docked',
+        engineVersion: 'test',
+        observedAt: 1700000000000,
+        readMillis: 5,
+        routeProbe: {
+          cleanRoute: ++reads,
+          wetness: 24,
+          suctionMax: reads - 1,
+          backWashType: 2,
+          washInterval: 15,
+          aiObstacleMask: reads === 1 ? 8 : 2056,
+        },
+      },
+    });
   });
   await page.route('**/api/v1/commands', route => {
     expect(route.request().method()).toBe('GET');
@@ -2474,11 +3627,12 @@ test('a saved room group restores selection and passes before a separate start a
 
 test('a service-backed shortcut survives a room rename and is blocked when its room disappears', async ({ page }) => {
   const floor = { id: '1', name: 'Main floor', revision: 'a' };
-  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    activeMap: '1', maps: [floor] };
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, activeMap: '1', maps: [floor] };
   const map = { ...demoMaps.main, id: '1', revision: 'a', rooms: [...demoMaps.main.rooms] };
   await mockBridge(page);
-  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'test', devices: [device], snapshot } }));
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({ json: { csrf: 'test', devices: [device], snapshot } }),
+  );
   await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...map, deviceId: device.id } }));
   let shortcuts: unknown[] = [];
   await page.route('**/api/v1/devices/test-robot/maps/1/shortcuts', route => {
@@ -2489,7 +3643,9 @@ test('a service-backed shortcut survives a room rename and is blocked when its r
     }
     return route.fulfill({ json: shortcuts });
   });
-  await page.route('**/api/v1/commands', () => { throw new Error('A shortcut must not send a robot command'); });
+  await page.route('**/api/v1/commands', () => {
+    throw new Error('A shortcut must not send a robot command');
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Rooms', exact: true }).click();
   await page.locator('[data-room-shape="1"]').click();
@@ -2556,15 +3712,22 @@ test('new robot settings show only reported switches and issue typed commands', 
 // A busy job without a supported cancellation path must keep the observed
 // route visible but read-only, including the selected-state palette.
 test('reported vacuum route stays selected and disabled during non-cancellable work', async ({ page }) => {
-  await mockBridge(page, { mode: 'sweep', modes: ['sweep', 'mop'], route: 'quick', routes: ['standard', 'quick'],
-    phase: 'stationBusy', workActive: true, canCancel: false });
+  await mockBridge(page, {
+    mode: 'sweep',
+    modes: ['sweep', 'mop'],
+    route: 'quick',
+    routes: ['standard', 'quick'],
+    phase: 'stationBusy',
+    workActive: true,
+    canCancel: false,
+  });
   await page.goto('/');
   const group = page.getByRole('group', { name: 'Vacuum route' });
   const quick = group.getByRole('button', { name: 'Quick', exact: true });
   const root = page.locator('html');
   const toggle = page.locator('.dreame-theme-toggle:visible');
   for (const theme of ['light', 'dark'] as const) {
-    if (await root.getAttribute('data-theme') !== theme) await toggle.click();
+    if ((await root.getAttribute('data-theme')) !== theme) await toggle.click();
     await expect(root).toHaveAttribute('data-theme', theme);
     await page.mouse.move(0, 0);
     await expect(quick).toBeDisabled();
@@ -2612,8 +3775,12 @@ for (const [kind, label] of extendedSettings) {
 }
 
 test('extended robot settings remain read-only while the robot is working', async ({ page }) => {
-  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
-    deviceSettings: { ...Object.fromEntries(extendedSettings.map(([kind]) => [kind, false])), childLock: false } });
+  await mockBridge(page, {
+    phase: 'cleaning',
+    workActive: true,
+    canCancel: true,
+    deviceSettings: { ...Object.fromEntries(extendedSettings.map(([kind]) => [kind, false])), childLock: false },
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
@@ -2626,8 +3793,13 @@ test('extended robot settings remain read-only while the robot is working', asyn
 });
 
 test('mop extension frequency sends a semantic value only when supported and idle', async ({ page }) => {
-  const state: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    deviceSettings: { mopExtend: true, mopExtendFrequency: 'standard' } };
+  const state: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    deviceSettings: { mopExtend: true, mopExtendFrequency: 'standard' },
+  };
   await mockBridge(page, state);
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
@@ -2649,8 +3821,16 @@ test('mop extension frequency sends a semantic value only when supported and idl
 for (const [name, partial, visible] of [
   ['disabled extension', { deviceSettings: { mopExtend: false, mopExtendFrequency: 'high' } }, false],
   ['unreported frequency', { deviceSettings: { mopExtend: true } }, false],
-  ['active cleaning', { phase: 'cleaning', workActive: true, canCancel: true,
-    deviceSettings: { mopExtend: true, mopExtendFrequency: 'intelligent' } }, true],
+  [
+    'active cleaning',
+    {
+      phase: 'cleaning',
+      workActive: true,
+      canCancel: true,
+      deviceSettings: { mopExtend: true, mopExtendFrequency: 'intelligent' },
+    },
+    true,
+  ],
 ] as const) {
   test(`mop extension frequency respects ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
@@ -2709,17 +3889,37 @@ for (const [kind, label, dependencies] of [
 
 for (const [name, partial, visible] of [
   ['unreported properties', { deviceSettings: { carpetBoost: true, selfClean: true } }, false],
-  ['disabled prerequisites', { deviceSettings: { carpetBoost: false, carpetSensitivity: 'medium', selfClean: false, smartMopWashing: true } }, false],
-  ['busy station', { phase: 'stationBusy', workActive: true, deviceSettings: { carpetBoost: true, carpetSensitivity: 'low', selfClean: true, smartMopWashing: false, silentDrying: true } }, true],
+  [
+    'disabled prerequisites',
+    { deviceSettings: { carpetBoost: false, carpetSensitivity: 'medium', selfClean: false, smartMopWashing: true } },
+    false,
+  ],
+  [
+    'busy station',
+    {
+      phase: 'stationBusy',
+      workActive: true,
+      deviceSettings: {
+        carpetBoost: true,
+        carpetSensitivity: 'low',
+        selfClean: true,
+        smartMopWashing: false,
+        silentDrying: true,
+      },
+    },
+    true,
+  ],
 ] as const) {
   test(`advanced robot settings respect ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expandRobotSettings(page);
-    const controls = [page.getByRole('combobox', { name: 'Carpet detection sensitivity', exact: true }),
+    const controls = [
+      page.getByRole('combobox', { name: 'Carpet detection sensitivity', exact: true }),
       page.getByRole('switch', { name: 'Smart mop washing', exact: true }),
-      page.getByRole('switch', { name: 'Quiet pad drying', exact: true })];
+      page.getByRole('switch', { name: 'Quiet pad drying', exact: true }),
+    ];
     for (const control of controls) {
       if (visible) await expect(control).toBeDisabled();
       else await expect(control).toHaveCount(0);
@@ -2752,8 +3952,16 @@ for (const [kind, label] of [
 
 for (const [name, partial, visible] of [
   ['unreported or unavailable', { deviceSettings: { cleanCarpetsFirst: null } }, false],
-  ['busy cleaning', { phase: 'cleaning', workActive: true, canCancel: true,
-    deviceSettings: { cleanCarpetsFirst: true, sideBrushCarpetRotate: false } }, true],
+  [
+    'busy cleaning',
+    {
+      phase: 'cleaning',
+      workActive: true,
+      canCancel: true,
+      deviceSettings: { cleanCarpetsFirst: true, sideBrushCarpetRotate: false },
+    },
+    true,
+  ],
 ] as const) {
   test(`advanced carpet switches respect ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
@@ -2797,7 +4005,8 @@ test('separate detergent controls distinguish the station and floor settings', a
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON(); sent.push(body.command);
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
@@ -2821,7 +4030,8 @@ for (const [kind, label, initial, selected, value, options] of [
     const sent: unknown[] = [];
     await page.route('**/api/v1/commands', route => {
       if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-      const body = route.request().postDataJSON(); sent.push(body.command);
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
       return route.fulfill({ json: { id: body.id, status: 'verified' } });
     });
     await page.goto('/');
@@ -2829,15 +4039,21 @@ for (const [kind, label, initial, selected, value, options] of [
     await expandRobotSettings(page);
     const control = page.getByRole('combobox', { name: label, exact: true });
     await expect(control).toHaveValue(String(initial));
-    expect(await control.locator('option').evaluateAll(nodes => nodes.map(node => (node as HTMLOptionElement).value))).toEqual([...options]);
+    expect(
+      await control.locator('option').evaluateAll(nodes => nodes.map(node => (node as HTMLOptionElement).value)),
+    ).toEqual([...options]);
     await control.selectOption(selected);
     await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind, value } }]);
   });
 }
 
 test('advanced levels are hidden when unreported and disabled while cleaning', async ({ page }) => {
-  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
-    deviceSettings: { mopPressure: 'normal', mopTemperature: null, batteryChargeLimit: 90 } });
+  await mockBridge(page, {
+    phase: 'cleaning',
+    workActive: true,
+    canCancel: true,
+    deviceSettings: { mopPressure: 'normal', mopTemperature: null, batteryChargeLimit: 90 },
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
@@ -2862,7 +4078,9 @@ test('carpet strategy sends a single semantic choice and locks mounting during r
   await expect(strategy).toHaveValue('removeMop');
   await expect(strategy.locator('option')).toHaveCount(3);
   await expect(page.getByRole('switch', { name: 'Automatic mop mounting', exact: true })).toBeDisabled();
-  await expect(page.getByText('Choose a carpet strategy that does not remove pads before disabling automatic mounting.')).toBeVisible();
+  await expect(
+    page.getByText('Choose a carpet strategy that does not remove pads before disabling automatic mounting.'),
+  ).toBeVisible();
   await strategy.selectOption('adaptive');
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'carpetStrategy', value: 'adaptive' } }]);
 });
@@ -2880,18 +4098,32 @@ test('carpet strategy does not offer pad removal with automatic mounting disable
 });
 
 for (const [name, partial, visible] of [
-  ['unreported settings', { deviceSettings: { carpetStrategy: null, autoMountMop: null, autoAddDetergent: null } }, false],
-  ['busy robot', { phase: 'cleaning', workActive: true, canCancel: true,
-    deviceSettings: { carpetStrategy: 'adaptive', autoMountMop: true, autoAddDetergent: true } }, true],
+  [
+    'unreported settings',
+    { deviceSettings: { carpetStrategy: null, autoMountMop: null, autoAddDetergent: null } },
+    false,
+  ],
+  [
+    'busy robot',
+    {
+      phase: 'cleaning',
+      workActive: true,
+      canCancel: true,
+      deviceSettings: { carpetStrategy: 'adaptive', autoMountMop: true, autoAddDetergent: true },
+    },
+    true,
+  ],
 ] as const) {
   test(`carpet and detergent settings respect ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expandRobotSettings(page);
-    for (const control of [page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true }),
+    for (const control of [
+      page.getByRole('combobox', { name: 'Carpet cleaning strategy', exact: true }),
       page.getByRole('switch', { name: 'Automatic mop mounting', exact: true }),
-      page.getByRole('switch', { name: 'Automatic detergent addition', exact: true })]) {
+      page.getByRole('switch', { name: 'Automatic detergent addition', exact: true }),
+    ]) {
       if (visible) await expect(control).toBeDisabled();
       else await expect(control).toHaveCount(0);
     }
@@ -2899,7 +4131,12 @@ for (const [name, partial, visible] of [
 }
 
 for (const [kind, label, settings, value] of [
-  ['waterTemperature', 'Mop wash water temperature', { selfClean: true, smartMopWashing: false, waterTemperature: 'warm' }, 'hot'],
+  [
+    'waterTemperature',
+    'Mop wash water temperature',
+    { selfClean: true, smartMopWashing: false, waterTemperature: 'warm' },
+    'hot',
+  ],
   ['mopWashLevel', 'Station mop wash level', { selfClean: true, mopWashLevel: 'daily' }, 'deep'],
 ] as const) {
   test(`${kind} sends only the selected station setting`, async ({ page }) => {
@@ -2922,9 +4159,25 @@ for (const [kind, label, settings, value] of [
 }
 
 for (const [name, partial, busy] of [
-  ['smart washing enabled', { deviceSettings: { selfClean: true, smartMopWashing: true, waterTemperature: 'warm', mopWashLevel: 'daily' } }, false],
-  ['station busy', { phase: 'stationBusy', workActive: true, deviceSettings: { selfClean: true, smartMopWashing: false, waterTemperature: 'warm' } }, true],
-  ['no wash capability', { deviceSettings: { selfClean: false, waterTemperature: 'warm', mopWashLevel: 'daily' } }, false],
+  [
+    'smart washing enabled',
+    { deviceSettings: { selfClean: true, smartMopWashing: true, waterTemperature: 'warm', mopWashLevel: 'daily' } },
+    false,
+  ],
+  [
+    'station busy',
+    {
+      phase: 'stationBusy',
+      workActive: true,
+      deviceSettings: { selfClean: true, smartMopWashing: false, waterTemperature: 'warm' },
+    },
+    true,
+  ],
+  [
+    'no wash capability',
+    { deviceSettings: { selfClean: false, waterTemperature: 'warm', mopWashLevel: 'daily' } },
+    false,
+  ],
 ] as const) {
   test(`station wash selectors respect ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
@@ -2976,8 +4229,11 @@ for (const [name, settings] of [
   });
 }
 test('liquid avoidance and legacy hot washing remain read-only during work', async ({ page }) => {
-  await mockBridge(page, { phase: 'stationBusy', workActive: true,
-    deviceSettings: { selfClean: true, hotWashing: true, stainAvoidance: true } });
+  await mockBridge(page, {
+    phase: 'stationBusy',
+    workActive: true,
+    deviceSettings: { selfClean: true, hotWashing: true, stainAvoidance: true },
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
@@ -2996,11 +4252,21 @@ const repeatCleaningFloor = { id: 'main', name: 'Main floor', revision: 'repeat-
 
 for (const [key, label] of secondCleaningSettings) {
   test(`${key} submits a semantic mode without changing the other setting`, async ({ page }) => {
-    await mockBridge(page, { activeMap: repeatCleaningFloor.id, navigationMap: repeatCleaningFloor.id,
-      maps: [repeatCleaningFloor], deviceSettings: { [key]: 'deepMode' } });
-    await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
-      ...demoMaps.main, revision: repeatCleaningFloor.revision, deviceId: device.id,
-    } }));
+    await mockBridge(page, {
+      activeMap: repeatCleaningFloor.id,
+      navigationMap: repeatCleaningFloor.id,
+      maps: [repeatCleaningFloor],
+      deviceSettings: { [key]: 'deepMode' },
+    });
+    await page.route('**/api/v1/maps/main?*', route =>
+      route.fulfill({
+        json: {
+          ...demoMaps.main,
+          revision: repeatCleaningFloor.revision,
+          deviceId: device.id,
+        },
+      }),
+    );
     const sent: unknown[] = [];
     await page.route('**/api/v1/commands', route => {
       if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -3024,17 +4290,41 @@ for (const [key, label] of secondCleaningSettings) {
 
 for (const [name, partial, visible] of [
   ['unreported settings', { deviceSettings: { autoRecleaning: null } }, false],
-  ['unidentified map', { activeMap: repeatCleaningFloor.id, navigationMap: null, maps: [repeatCleaningFloor],
-    deviceSettings: { autoRecleaning: 'off', autoRewashing: 'allModes' } }, true],
-  ['active cleaning', { phase: 'cleaning', workActive: true, canCancel: true, activeMap: repeatCleaningFloor.id,
-    navigationMap: repeatCleaningFloor.id, maps: [repeatCleaningFloor],
-    deviceSettings: { autoRecleaning: 'off', autoRewashing: 'allModes' } }, true],
+  [
+    'unidentified map',
+    {
+      activeMap: repeatCleaningFloor.id,
+      navigationMap: null,
+      maps: [repeatCleaningFloor],
+      deviceSettings: { autoRecleaning: 'off', autoRewashing: 'allModes' },
+    },
+    true,
+  ],
+  [
+    'active cleaning',
+    {
+      phase: 'cleaning',
+      workActive: true,
+      canCancel: true,
+      activeMap: repeatCleaningFloor.id,
+      navigationMap: repeatCleaningFloor.id,
+      maps: [repeatCleaningFloor],
+      deviceSettings: { autoRecleaning: 'off', autoRewashing: 'allModes' },
+    },
+    true,
+  ],
 ] as const) {
   test(`repeat cleaning settings respect ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
-    await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
-      ...demoMaps.main, revision: repeatCleaningFloor.revision, deviceId: device.id,
-    } }));
+    await page.route('**/api/v1/maps/main?*', route =>
+      route.fulfill({
+        json: {
+          ...demoMaps.main,
+          revision: repeatCleaningFloor.revision,
+          deviceId: device.id,
+        },
+      }),
+    );
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expandRobotSettings(page);
@@ -3043,7 +4333,8 @@ for (const [name, partial, visible] of [
       if (visible) await expect(control).toBeDisabled();
       else await expect(control).toHaveCount(0);
     }
-    if (name === 'unidentified map') await expect(page.getByText('An active saved map is required to change repeat-cleaning settings.')).toBeVisible();
+    if (name === 'unidentified map')
+      await expect(page.getByText('An active saved map is required to change repeat-cleaning settings.')).toBeVisible();
   });
 }
 
@@ -3057,9 +4348,11 @@ test('vacuum route does not manufacture unsupported options', async ({ page }) =
 test('SettingsChanged is displayed as an action-required warning', async ({ page }) => {
   await page.clock.install();
   await mockBridge(page, { mode: 'mop', route: 'standard', routes: ['standard', 'intensive'] });
-  await page.route('**/api/v1/commands', route => route.fulfill({
-    json: { id: route.request().postDataJSON().id, status: 'settingsChanged' },
-  }));
+  await page.route('**/api/v1/commands', route =>
+    route.fulfill({
+      json: { id: route.request().postDataJSON().id, status: 'settingsChanged' },
+    }),
+  );
   await page.goto('/');
   await page.getByRole('button', { name: 'Intensive', exact: true }).click();
   const warning = page.getByText(/another setting also changed|another change|other setting/i);
@@ -3067,7 +4360,6 @@ test('SettingsChanged is displayed as an action-required warning', async ({ page
   await page.clock.fastForward(6000);
   await expect(warning).toBeVisible();
 });
-
 
 for (const [kind, label, model, firmware, other] of [
   ['drainRobotWater', 'Empty robot water tank', 'dreame.vacuum.r2253w', '4.3.6_1639', 'Clean base station'],
@@ -3100,14 +4392,22 @@ for (const [kind, label, model, firmware, other] of [
     await expect.poll(() => sent).toEqual([{ kind }]);
     await expect(dialog).toHaveCount(0);
     await page.getByRole('button', { name: 'Dock station', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Water system and dock maintenance' })
-      .getByRole('button', { name: label, exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByRole('region', { name: 'Water system and dock maintenance' })
+        .getByRole('button', { name: label, exact: true }),
+    ).toBeVisible();
   });
 }
 
 test('station maintenance is unavailable while busy or not reported by the engine', async ({ page }) => {
-  await mockBridge(page, { phase: 'stationBusy', workActive: true, canCancel: false,
-    stationStatus: 'stationDrainingWater', stationMaintenance: [{ kind: 'drainRobotWater', available: false }] });
+  await mockBridge(page, {
+    phase: 'stationBusy',
+    workActive: true,
+    canCancel: false,
+    stationStatus: 'stationDrainingWater',
+    stationMaintenance: [{ kind: 'drainRobotWater', available: false }],
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Water system and dock maintenance' });
@@ -3116,14 +4416,21 @@ test('station maintenance is unavailable while busy or not reported by the engin
   await page.getByRole('button', { name: 'Dock station', exact: true }).click();
   await expect(panel.getByRole('status')).toHaveText('Draining water');
   await expect(panel.getByRole('button', { name: 'Empty robot water tank' })).toBeDisabled();
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
-    { ...emptySnapshot, connection: 'online', phase: 'docked', device, stationMaintenance: [] });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    { ...emptySnapshot, connection: 'online', phase: 'docked', device, stationMaintenance: [] },
+  );
   await expect(panel).toHaveCount(0);
 });
 
 test('station service during cleaning never sends a task replacement', async ({ page }) => {
-  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
-    station: ['wash', 'empty'], stationAfterCancel: ['wash', 'empty', 'dry'] });
+  await mockBridge(page, {
+    phase: 'cleaning',
+    workActive: true,
+    canCancel: true,
+    station: ['wash', 'empty'],
+    stationAfterCancel: ['wash', 'empty', 'dry'],
+  });
   const sent: string[] = [];
   await page.route('**/api/v1/commands', async route => {
     const body = route.request().postDataJSON();
@@ -3141,16 +4448,22 @@ test('station service during cleaning never sends a task replacement', async ({ 
 });
 
 test('a legacy bridge offering station service only after cancellation cannot cancel cleaning', async ({ page }) => {
-  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
-    station: [], stationAfterCancel: ['wash', 'empty'] });
+  await mockBridge(page, {
+    phase: 'cleaning',
+    workActive: true,
+    canCancel: true,
+    station: [],
+    stationAfterCancel: ['wash', 'empty'],
+  });
   await page.goto('/');
   await expect(page.getByRole('button', { name: /Wash pads|Empty dust/ })).toHaveCount(0);
 });
 
-
 test('live area selection sends all retained rectangles in one request', async ({ page }) => {
   await mockBridge(page, { phase: 'idle', activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'r1' }] });
-  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, id: '1', deviceId: device.id, revision: 'r1' } }));
+  await page.route('**/api/v1/maps/1?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, id: '1', deviceId: device.id, revision: 'r1' } }),
+  );
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
@@ -3164,22 +4477,24 @@ test('live area selection sends all retained rectangles in one request', async (
   const zones = page.locator('.selected-zone');
   async function draw(x: number, y: number) {
     const box = (await page.locator('.map-canvas').boundingBox())!;
-    await page.mouse.move(box.x + box.width*x, box.y + box.height*y);
+    await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width*(x+.11), box.y + box.height*(y+.13), { steps: 5 });
+    await page.mouse.move(box.x + box.width * (x + 0.11), box.y + box.height * (y + 0.13), { steps: 5 });
     await page.mouse.up();
   }
-  await draw(.34,.34);
-  await draw(.53,.34);
-  await draw(.42,.55);
+  await draw(0.34, 0.34);
+  await draw(0.53, 0.34);
+  await draw(0.42, 0.55);
   await expect(zones).toHaveCount(3);
   await page.getByRole('button', { name: 'Remove area 2', exact: true }).click();
   await expect(zones).toHaveCount(2);
   expect(sent).toEqual([]);
-  const bounds = await zones.evaluateAll(rects => rects.map(rect => {
-    const [x,y,w,h] = ['x','y','width','height'].map(attr => Number(rect.getAttribute(attr)));
-    return [x,y,x+w,y+h];
-  }));
+  const bounds = await zones.evaluateAll(rects =>
+    rects.map(rect => {
+      const [x, y, w, h] = ['x', 'y', 'width', 'height'].map(attr => Number(rect.getAttribute(attr)));
+      return [x, y, x + w, y + h];
+    }),
+  );
   await page.getByRole('button', { name: 'Start cleaning', exact: true }).click();
   await expect.poll(() => sent.length).toBe(1);
   const command = sent[0] as { kind: string; mapId: string; revision: string; passes: number; zones: number[][] };
@@ -3187,7 +4502,6 @@ test('live area selection sends all retained rectangles in one request', async (
   expect(command.zones).toHaveLength(2);
   command.zones.forEach((zone, i) => zone.forEach((value, j) => expect(value).toBeCloseTo(bounds[i][j], 7)));
 });
-
 
 test('legacy intensive washing sends a single typed setting from the regular wash state', async ({ page }) => {
   await mockBridge(page, { deviceSettings: { selfClean: true, ultraCleanMode: false, mopWashLevel: 'daily' } });
@@ -3208,10 +4522,25 @@ test('legacy intensive washing sends a single typed setting from the regular was
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'ultraCleanMode', value: true } }]);
 });
 for (const [name, partial, hidden, busy] of [
-  ['active intensive mode', { deviceSettings: { selfClean: true, ultraCleanMode: true, mopWashLevel: 'daily' } }, false, false],
-  ['modern station', { deviceSettings: { selfClean: true, ultraCleanMode: true, smartMopWashing: false } }, true, false],
+  [
+    'active intensive mode',
+    { deviceSettings: { selfClean: true, ultraCleanMode: true, mopWashLevel: 'daily' } },
+    false,
+    false,
+  ],
+  [
+    'modern station',
+    { deviceSettings: { selfClean: true, ultraCleanMode: true, smartMopWashing: false } },
+    true,
+    false,
+  ],
   ['no reported support', { deviceSettings: { selfClean: true } }, true, false],
-  ['busy station', { phase: 'stationBusy', workActive: true, deviceSettings: { selfClean: true, ultraCleanMode: false } }, false, true],
+  [
+    'busy station',
+    { phase: 'stationBusy', workActive: true, deviceSettings: { selfClean: true, ultraCleanMode: false } },
+    false,
+    true,
+  ],
 ] as const) {
   test(`intensive washing respects ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
@@ -3257,7 +4586,6 @@ for (const [name, partial, hidden] of [
     else await expect(control).toBeDisabled();
   });
 }
-
 
 test('legacy mop swing sends exactly one semantic selection', async ({ page }) => {
   await mockBridge(page, { deviceSettings: { mopPadSwing: 'daily' } });
@@ -3326,10 +4654,16 @@ test('charging schedule saves one complete overnight window without intermediate
   await expect(page.getByText('The charging window ends the next day.', { exact: true })).toBeVisible();
   expect(sent).toEqual([]);
   await save.click();
-  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'offPeakCharging', value: { enabled: true, start: '23:30', end: '06:15' } } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { kind: 'setting', setting: { kind: 'offPeakCharging', value: { enabled: true, start: '23:30', end: '06:15' } } },
+    ]);
 });
 
-test('charging schedule rejects an empty enabled interval and discards stale drafts on new observation', async ({ page }) => {
+test('charging schedule rejects an empty enabled interval and discards stale drafts on new observation', async ({
+  page,
+}) => {
   await mockBridge(page, { deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -3339,10 +4673,16 @@ test('charging schedule rejects an empty enabled interval and discards stale dra
   await end.fill('22:00');
   await expect(save).toBeDisabled();
   await expect(page.getByText('Choose valid, different times when the schedule is enabled.')).toBeVisible();
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
-    ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    deviceSettings: { offPeakCharging: { enabled: false, start: '21:00', end: '07:00' } },
-  });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      connection: 'online',
+      phase: 'docked',
+      device,
+      deviceSettings: { offPeakCharging: { enabled: false, start: '21:00', end: '07:00' } },
+    },
+  );
   await expect(end).toHaveValue('07:00');
   await expect(page.getByRole('switch', { name: 'Enable charging schedule' })).toHaveAttribute('aria-checked', 'false');
   await expect(save).toBeDisabled();
@@ -3350,8 +4690,20 @@ test('charging schedule rejects an empty enabled interval and discards stale dra
 
 for (const [name, partial, visible] of [
   ['unsupported', { deviceSettings: { offPeakCharging: null } }, false],
-  ['busy', { phase: 'cleaning', workActive: true, deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } }, true],
-  ['coordination lock', { exclusionBusy: true, deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } }, true],
+  [
+    'busy',
+    {
+      phase: 'cleaning',
+      workActive: true,
+      deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } },
+    },
+    true,
+  ],
+  [
+    'coordination lock',
+    { exclusionBusy: true, deviceSettings: { offPeakCharging: { enabled: true, start: '22:00', end: '08:00' } } },
+    true,
+  ],
 ] as const) {
   test(`charging schedule respects ${name}`, async ({ page }) => {
     await mockBridge(page, partial);
@@ -3371,7 +4723,9 @@ for (const [name, partial, visible] of [
 // Quiet hours have two different write models. The legacy editor never
 // issues a hidden multi-write and a task-list save carries only API fields.
 test('daily DND task saves a complete window without leaking its source field', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'task', enabled: false, start: '22:00', end: '08:00' } } });
+  await mockBridge(page, {
+    deviceSettings: { dndSchedule: { source: 'task', enabled: false, start: '22:00', end: '08:00' } },
+  });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -3387,18 +4741,25 @@ test('daily DND task saves a complete window without leaking its source field', 
   await page.getByLabel('Quiet hours end', { exact: true }).fill('06:15');
   expect(sent).toEqual([]);
   await page.getByRole('button', { name: 'Save quiet hours', exact: true }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskWindow', value: { enabled: true, start: '23:30', end: '06:15' } } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { kind: 'setting', setting: { kind: 'dndTaskWindow', value: { enabled: true, start: '23:30', end: '06:15' } } },
+    ]);
 });
 
 test('existing quiet windows edit only the selected task and carry the current list revision', async ({ page }) => {
   const revision = '12345678-1234-5678-9abc-123456789abc';
-  const tasks = [{ id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 },
-    { id: 2, enabled: false, start: '14:00', end: '16:00', weekdays: 127 }];
+  const tasks = [
+    { id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 },
+    { id: 2, enabled: false, start: '14:00', end: '16:00', weekdays: 127 },
+  ];
   await mockBridge(page, { deviceSettings: { dndTaskList: { revision, tasks } } });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON(); sent.push(body.command);
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
@@ -3413,8 +4774,21 @@ test('existing quiet windows edit only the selected task and carry the current l
   await expect(first.getByRole('button', { name: 'Save quiet hours' })).toBeDisabled();
   expect(sent).toEqual([]);
   await second.getByRole('button', { name: 'Save quiet hours' }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskEdit', value: {
-    id: 2, revision, window: { enabled: true, start: '13:30', end: '16:00' } } } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'setting',
+        setting: {
+          kind: 'dndTaskEdit',
+          value: {
+            id: 2,
+            revision,
+            window: { enabled: true, start: '13:30', end: '16:00' },
+          },
+        },
+      },
+    ]);
 });
 
 test('a changed quiet-window list resets stale drafts and coordination locks the editor', async ({ page }) => {
@@ -3427,10 +4801,19 @@ test('a changed quiet-window list resets stale drafts and coordination locks the
   const group = page.getByRole('group', { name: 'Quiet window 1', exact: true });
   await group.getByLabel('Quiet hours start', { exact: true }).fill('23:30');
   await expect(group.getByRole('button', { name: 'Save quiet hours' })).toBeEnabled();
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
-    ...emptySnapshot, device, connection: 'online', phase: 'docked', exclusionBusy: true,
-    deviceSettings: { dndTaskList: { revision: '12345678-1234-5678-9abc-123456789abd', tasks: [{ ...task, start: '21:30' }] } },
-  });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      device,
+      connection: 'online',
+      phase: 'docked',
+      exclusionBusy: true,
+      deviceSettings: {
+        dndTaskList: { revision: '12345678-1234-5678-9abc-123456789abd', tasks: [{ ...task, start: '21:30' }] },
+      },
+    },
+  );
   await expect(group.getByLabel('Quiet hours start', { exact: true })).toHaveValue('21:30');
   await expect(group.getByLabel('Quiet hours start', { exact: true })).toBeDisabled();
   await expect(group.getByRole('button', { name: 'Save quiet hours' })).toBeDisabled();
@@ -3442,7 +4825,8 @@ test('a fresh empty quiet-window list permits creation with an explicit revision
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON(); sent.push(body.command);
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
@@ -3457,8 +4841,20 @@ test('a fresh empty quiet-window list permits creation with an explicit revision
   await group.getByLabel('Quiet hours end', { exact: true }).fill('16:00');
   expect(sent).toEqual([]);
   await group.getByRole('button', { name: 'Add quiet window' }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskAdd', value: {
-    revision, window: { enabled: true, start: '14:00', end: '16:00' } } } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'setting',
+        setting: {
+          kind: 'dndTaskAdd',
+          value: {
+            revision,
+            window: { enabled: true, start: '14:00', end: '16:00' },
+          },
+        },
+      },
+    ]);
 });
 
 test('quiet-window deletion is explicit and a changed list invalidates the confirmation', async ({ page }) => {
@@ -3469,7 +4865,8 @@ test('quiet-window deletion is explicit and a changed list invalidates the confi
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON(); sent.push(body.command);
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
@@ -3478,18 +4875,30 @@ test('quiet-window deletion is explicit and a changed list invalidates the confi
   await page.getByRole('button', { name: 'Delete window 9', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Confirm deletion' })).toBeVisible();
   expect(sent).toEqual([]);
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
-    ...emptySnapshot, device, connection: 'online', phase: 'docked',
-    deviceSettings: { dndTaskList: { revision: newer, tasks: [{ ...task, start: '21:00' }], managementSupported: true } },
-  });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      device,
+      connection: 'online',
+      phase: 'docked',
+      deviceSettings: {
+        dndTaskList: { revision: newer, tasks: [{ ...task, start: '21:00' }], managementSupported: true },
+      },
+    },
+  );
   await expect(page.getByRole('button', { name: 'Confirm deletion' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Delete window 9', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm deletion' }).click();
-  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndTaskDelete', value: { id: 9, revision: newer } } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([{ kind: 'setting', setting: { kind: 'dndTaskDelete', value: { id: 9, revision: newer } } }]);
 });
 
 test('legacy DND saves one field explicitly and rejects an equal active interval', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' } } });
+  await mockBridge(page, {
+    deviceSettings: { dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' } },
+  });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -3513,7 +4922,10 @@ test('legacy DND saves one field explicitly and rejects an equal active interval
 
 for (const source of ['legacy', 'task'] as const) {
   test(`quiet hours ${source} cannot be edited during coordinated work`, async ({ page }) => {
-    await mockBridge(page, { exclusionBusy: true, deviceSettings: { dndSchedule: { source, enabled: true, start: '22:00', end: '08:00' } } });
+    await mockBridge(page, {
+      exclusionBusy: true,
+      deviceSettings: { dndSchedule: { source, enabled: true, start: '22:00', end: '08:00' } },
+    });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expandRobotSettings(page);
@@ -3528,7 +4940,12 @@ for (const [field, label] of [
   ['dndReduceVolume', 'Reduce volume during quiet hours'],
 ] as const) {
   test(`quiet hours policy ${field} writes only its own switch`, async ({ page }) => {
-    await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' }, [field]: false } });
+    await mockBridge(page, {
+      deviceSettings: {
+        dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' },
+        [field]: false,
+      },
+    });
     const sent: unknown[] = [];
     await page.route('**/api/v1/commands', route => {
       if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -3546,14 +4963,17 @@ for (const [field, label] of [
 
 test('quiet hour policies remain available with multiple weekly windows', async ({ page }) => {
   const revision = '12345678-1234-5678-9abc-123456789abc';
-  const tasks = [{ id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 },
-    { id: 2, enabled: false, start: '14:00', end: '16:00', weekdays: 127 }];
+  const tasks = [
+    { id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 },
+    { id: 2, enabled: false, start: '14:00', end: '16:00', weekdays: 127 },
+  ];
   const deviceSettings = { dndTaskList: { revision, tasks }, dndSchedule: null, dndDisableAutoEmpty: false };
   await mockBridge(page, { deviceSettings });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON(); sent.push(body.command);
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
@@ -3563,14 +4983,25 @@ test('quiet hour policies remain available with multiple weekly windows', async 
   await expect(policy).toBeVisible();
   await policy.click();
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dndDisableAutoEmpty', value: true } }]);
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
-    ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    deviceSettings: { ...deviceSettings, dndTaskList: { revision, tasks: tasks.map(task => ({ ...task, enabled: false })) } },
-  });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      connection: 'online',
+      phase: 'docked',
+      device,
+      deviceSettings: {
+        ...deviceSettings,
+        dndTaskList: { revision, tasks: tasks.map(task => ({ ...task, enabled: false })) },
+      },
+    },
+  );
   await expect(policy).toHaveCount(0);
 });
 
-test('settings disclose a different bridge release rather than silently blaming missing robot capabilities', async ({ page }) => {
+test('settings disclose a different bridge release rather than silently blaming missing robot capabilities', async ({
+  page,
+}) => {
   await mockBridge(page, { deviceSettings: { volume: 55 } }, '0.0.1');
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -3582,8 +5013,16 @@ test('settings disclose a different bridge release rather than silently blaming 
 });
 
 test('a matching release exposes reported legacy quiet hours without a version warning', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: { dndReadUnavailable: false,
-    dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' } } }, releaseManifest.version);
+  await mockBridge(
+    page,
+    {
+      deviceSettings: {
+        dndReadUnavailable: false,
+        dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' },
+      },
+    },
+    releaseManifest.version,
+  );
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
@@ -3591,23 +5030,42 @@ test('a matching release exposes reported legacy quiet hours without a version w
   await expect(page.getByRole('alert', { name: 'Dreame versions do not match' })).toHaveCount(0);
 });
 
-test('unavailable quiet-hours observation explains the missing controls and recovers without a command', async ({ page }) => {
+test('unavailable quiet-hours observation explains the missing controls and recovers without a command', async ({
+  page,
+}) => {
   await mockBridge(page, { deviceSettings: { volume: 55, dndReadUnavailable: true } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
   await expect(page.getByText(/No valid quiet-hours data was received/)).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toHaveCount(0);
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
-    ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    deviceSettings: { volume: 55, dndReadUnavailable: false, dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' } },
-  });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      connection: 'online',
+      phase: 'docked',
+      device,
+      deviceSettings: {
+        volume: 55,
+        dndReadUnavailable: false,
+        dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' },
+      },
+    },
+  );
   await expect(page.getByText(/No valid quiet-hours data was received/)).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeVisible();
 });
 
 test('quiet hours policies are hidden when the observed daily window is disabled', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: { dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' }, dndDisableAutoEmpty: true, dndDisableResumeCleaning: true, dndReduceVolume: true } });
+  await mockBridge(page, {
+    deviceSettings: {
+      dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' },
+      dndDisableAutoEmpty: true,
+      dndDisableResumeCleaning: true,
+      dndReduceVolume: true,
+    },
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
@@ -3620,20 +5078,29 @@ test('quiet hours policies are hidden when the observed daily window is disabled
 // robot, not a sibling key. Exercise live updates and conditional siblings with
 // the matching release (no warning) and mismatched release (warning present).
 for (const matching of [true, false]) {
-  test(`settings panels remain unique through live updates (${matching ? 'matching' : 'different'} release)`, async ({ page }) => {
-    const initial: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-      deviceSettings: { volume: 55, dndReadUnavailable: true } };
+  test(`settings panels remain unique through live updates (${matching ? 'matching' : 'different'} release)`, async ({
+    page,
+  }) => {
+    const initial: Snapshot = {
+      ...emptySnapshot,
+      connection: 'online',
+      phase: 'docked',
+      device,
+      deviceSettings: { volume: 55, dndReadUnavailable: true },
+    };
     await mockBridge(page, initial, matching ? releaseManifest.version : '0.0.1');
     await page.route('**/health', route => route.fulfill({ json: { service: 'dreame-bridge', supervised: true } }));
     const sent: unknown[] = [];
     await page.route('**/api/v1/commands', route => {
       if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-      const body = route.request().postDataJSON(); sent.push(body.command);
+      const body = route.request().postDataJSON();
+      sent.push(body.command);
       return route.fulfill({ json: { id: body.id, status: 'verified' } });
     });
     const duplicateKeys: string[] = [];
     page.on('console', message => {
-      if (/two children with the same key|encountered two children/i.test(message.text())) duplicateKeys.push(message.text());
+      if (/two children with the same key|encountered two children/i.test(message.text()))
+        duplicateKeys.push(message.text());
     });
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -3652,15 +5119,28 @@ for (const matching of [true, false]) {
       await expect(panel.getByRole('button', { name: 'Expand all settings', exact: true })).toHaveCount(1);
       await expect(warning).toHaveCount(matching ? 0 : 1);
     }
-    const publish = (next: Snapshot) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-      data: JSON.stringify(value),
-    })), next);
+    const publish = (next: Snapshot) =>
+      page.evaluate(
+        value =>
+          window.dispatchEvent(
+            new MessageEvent('mock-drive-snapshot', {
+              data: JSON.stringify(value),
+            }),
+          ),
+        next,
+      );
     await expect(voice).toBeVisible();
     await unique();
     await quiet.click();
     await expect(panel.getByText(/No valid quiet-hours data was received/)).toBeVisible();
-    const recovered: Snapshot = { ...initial, deviceSettings: { volume: 56, dndReadUnavailable: false,
-      dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' } } };
+    const recovered: Snapshot = {
+      ...initial,
+      deviceSettings: {
+        volume: 56,
+        dndReadUnavailable: false,
+        dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' },
+      },
+    };
     await publish(recovered);
     await expect(start).toHaveValue('22:00');
     await unique();
@@ -3684,7 +5164,11 @@ for (const matching of [true, false]) {
     await unique();
     // The same workspace must not retain the old robot's controls or draft.
     const other = { ...device, id: 'other-robot', name: 'Other robot' };
-    await publish({ ...initial, device: other, deviceSettings: { dndSchedule: { source: 'legacy', enabled: false, start: '21:00', end: '07:00' } } });
+    await publish({
+      ...initial,
+      device: other,
+      deviceSettings: { dndSchedule: { source: 'legacy', enabled: false, start: '21:00', end: '07:00' } },
+    });
     await expect(start).toHaveValue('21:00');
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await unique();
@@ -3694,12 +5178,22 @@ for (const matching of [true, false]) {
 }
 
 test('settings groups are capability-driven, searchable and keep the previous expansion state', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: { volume: 55, childLock: false, carpetBoost: true,
-    autoDry: true, smartDrying: false, silentDrying: false, dryingTime: 3 } });
+  await mockBridge(page, {
+    deviceSettings: {
+      volume: 55,
+      childLock: false,
+      carpetBoost: true,
+      autoDry: true,
+      smartDrying: false,
+      silentDrying: false,
+      dryingTime: 3,
+    },
+  });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON(); sent.push(body.command);
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
@@ -3738,11 +5232,14 @@ test('settings groups are capability-driven, searchable and keep the previous ex
 test('folding and filtering keep a quiet-window draft but a newer revision discards it', async ({ page }) => {
   const revision = '12345678-1234-5678-9abc-123456789abc';
   const task = { id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 127 };
-  await mockBridge(page, { deviceSettings: { volume: 55, dndTaskList: { revision, tasks: [task], managementSupported: true } } });
+  await mockBridge(page, {
+    deviceSettings: { volume: 55, dndTaskList: { revision, tasks: [task], managementSupported: true } },
+  });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON(); sent.push(body.command);
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
@@ -3764,10 +5261,23 @@ test('folding and filtering keep a quiet-window draft but a newer revision disca
   await search.press('Escape');
   await expect(start).toHaveValue('23:30');
   await quiet.click();
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
-    ...emptySnapshot, device, connection: 'online', phase: 'docked',
-    deviceSettings: { volume: 55, dndTaskList: { revision: '12345678-1234-5678-9abc-123456789abd', tasks: [{ ...task, start: '21:30' }], managementSupported: true } },
-  });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      device,
+      connection: 'online',
+      phase: 'docked',
+      deviceSettings: {
+        volume: 55,
+        dndTaskList: {
+          revision: '12345678-1234-5678-9abc-123456789abd',
+          tasks: [{ ...task, start: '21:30' }],
+          managementSupported: true,
+        },
+      },
+    },
+  );
   await quiet.click();
   await expect(start).toHaveValue('21:30');
   await expect(save).toBeDisabled();
@@ -3778,15 +5288,36 @@ test('folding and filtering keep a quiet-window draft but a newer revision disca
 // The workspace must scroll, not the whole page, and neither column may be clipped.
 test('expanded robot settings scroll inside the desktop workspace and remain reachable on mobile', async ({ page }) => {
   const deviceSettings: Snapshot['deviceSettings'] = {
-    volume: 55, childLock: false, carpetBoost: true, carpetStrategy: 'adaptive', autoMountMop: true,
-    cleanCarpetsFirst: true, sideBrushCarpetRotate: true, resumeCleaning: true, customizedCleaning: false,
-    selfClean: true, smartMopWashing: false, waterTemperature: 'warm', autoAddDetergent: true,
-    autoDry: true, silentDrying: false, mopExtend: true, mopExtendFrequency: 'standard', sideReach: true,
-    collisionAvoidance: true, intensiveCarpet: true, floorDirection: true, gapCleaning: true,
-    mopUnderFurniture: true, fillLight: true, petFocusedCleaning: false,
+    volume: 55,
+    childLock: false,
+    carpetBoost: true,
+    carpetStrategy: 'adaptive',
+    autoMountMop: true,
+    cleanCarpetsFirst: true,
+    sideBrushCarpetRotate: true,
+    resumeCleaning: true,
+    customizedCleaning: false,
+    selfClean: true,
+    smartMopWashing: false,
+    waterTemperature: 'warm',
+    autoAddDetergent: true,
+    autoDry: true,
+    silentDrying: false,
+    mopExtend: true,
+    mopExtendFrequency: 'standard',
+    sideReach: true,
+    collisionAvoidance: true,
+    intensiveCarpet: true,
+    floorDirection: true,
+    gapCleaning: true,
+    mopUnderFurniture: true,
+    fillLight: true,
+    petFocusedCleaning: false,
     offPeakCharging: { enabled: false, start: '22:00', end: '08:00' },
     dndSchedule: { source: 'task', enabled: true, start: '23:00', end: '07:00' },
-    dndDisableResumeCleaning: true, dndDisableAutoEmpty: true, dndReduceVolume: false,
+    dndDisableResumeCleaning: true,
+    dndDisableAutoEmpty: true,
+    dndReduceVolume: false,
   };
   await mockBridge(page, { deviceSettings });
   await page.setViewportSize({ width: 1024, height: 600 });
@@ -3797,13 +5328,21 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
   const volume = workspace.getByRole('slider', { name: /Voice volume/ });
   const last = workspace.getByRole('switch', { name: 'Reduce volume during quiet hours', exact: true });
   await expect(volume).toBeInViewport({ ratio: 1 });
-  for (const viewport of [{ width: 1024, height: 600 }, { width: 1440, height: 930 }, { width: 800, height: 600 }]) {
+  for (const viewport of [
+    { width: 1024, height: 600 },
+    { width: 1440, height: 930 },
+    { width: 800, height: 600 },
+  ]) {
     await page.setViewportSize(viewport);
-    await expect.poll(() => workspace.evaluate(element => ({
-      fits: document.documentElement.scrollHeight <= innerHeight,
-      scrollable: element.scrollHeight > element.clientHeight,
-      widthFits: element.scrollWidth <= element.clientWidth,
-    }))).toEqual({ fits: true, scrollable: true, widthFits: true });
+    await expect
+      .poll(() =>
+        workspace.evaluate(element => ({
+          fits: document.documentElement.scrollHeight <= innerHeight,
+          scrollable: element.scrollHeight > element.clientHeight,
+          widthFits: element.scrollWidth <= element.clientWidth,
+        })),
+      )
+      .toEqual({ fits: true, scrollable: true, widthFits: true });
     await volume.focus();
     await expect(volume).toBeInViewport({ ratio: 1 });
     await last.focus();
@@ -3813,10 +5352,16 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
     await expect(page.locator('.sidebar')).toBeInViewport({ ratio: 1 });
   }
   // Live updates in the same workspace must not send the user back to the top.
-  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })), {
-    ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    deviceSettings: { ...deviceSettings, volume: 56 },
-  });
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      connection: 'online',
+      phase: 'docked',
+      device,
+      deviceSettings: { ...deviceSettings, volume: 56 },
+    },
+  );
   await expect(volume).toHaveValue('56');
   await expect(last).toBeInViewport({ ratio: 1 });
   expect(await workspace.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
@@ -3839,12 +5384,19 @@ test('expanded robot settings scroll inside the desktop workspace and remain rea
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
 });
 
-test('blocked schedules navigate directly to the command journal without changing ordinary settings entry', async ({ page }) => {
+test('blocked schedules navigate directly to the command journal without changing ordinary settings entry', async ({
+  page,
+}) => {
   await mockBridge(page, { deviceSettings: { volume: 55, childLock: false } });
-  await page.route('**/api/v1/schedules', route => route.fulfill({ json: { supported: true, blocked: true, revision: 'blocked', items: [] } }));
-  await page.route('**/api/v1/commands', route => route.fulfill({ json: route.request().method() === 'POST'
-    ? { id: route.request().postDataJSON().id, status: 'settingsChanged' }
-    : [] }));
+  await page.route('**/api/v1/schedules', route =>
+    route.fulfill({ json: { supported: true, blocked: true, revision: 'blocked', items: [] } }),
+  );
+  await page.route('**/api/v1/commands', route =>
+    route.fulfill({
+      json:
+        route.request().method() === 'POST' ? { id: route.request().postDataJSON().id, status: 'settingsChanged' } : [],
+    }),
+  );
   await page.setViewportSize({ width: 1024, height: 600 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Schedules', exact: true }).click();
@@ -3857,18 +5409,26 @@ test('blocked schedules navigate directly to the command journal without changin
   await expandRobotSettings(page);
   await expect(page.getByRole('slider', { name: /Voice volume/ })).toBeInViewport({ ratio: 1 });
   await expect(journal).not.toBeFocused();
-  await expect.poll(() => page.locator('.content[data-page="settings"]').evaluate(element => element.scrollTop)).toBe(0);
+  await expect
+    .poll(() => page.locator('.content[data-page="settings"]').evaluate(element => element.scrollTop))
+    .toBe(0);
   await page.getByRole('switch', { name: 'Child lock', exact: true }).click();
   await page.getByRole('button', { name: 'Operations awaiting verification', exact: true }).click();
   await expect(journal).toBeFocused();
   await expect(journal.getByRole('heading')).toBeInViewport({ ratio: 1 });
 });
 
-
 test('schedule timing edits use the captured revision and preserve the existing recurrence type', async ({ page }) => {
   await mockBridge(page);
-  const first = { id: 4, time: '09:00', days: [true, false, false, false, false, false, false], weekly: true,
-    enabled: false, rooms: [1, 2], timingEditable: true };
+  const first = {
+    id: 4,
+    time: '09:00',
+    days: [true, false, false, false, false, false, false],
+    weekly: true,
+    enabled: false,
+    rooms: [1, 2],
+    timingEditable: true,
+  };
   const second = { ...first, id: 6, time: '18:00', timingEditable: false };
   let list = { supported: true, revision: 'v1', items: [first, second] };
   const sent: unknown[] = [];
@@ -3877,7 +5437,11 @@ test('schedule timing edits use the captured revision and preserve the existing 
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
     const body = route.request().postDataJSON();
     sent.push(body.command);
-    list = { ...list, revision: 'v2', items: [{ ...first, time: '10:15', days: [true, true, false, false, false, false, false] }, second] };
+    list = {
+      ...list,
+      revision: 'v2',
+      items: [{ ...first, time: '10:15', days: [true, true, false, false, false, false, false] }, second],
+    };
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.setViewportSize({ width: 1024, height: 600 });
@@ -3892,16 +5456,37 @@ test('schedule timing edits use the captured revision and preserve the existing 
   await dialog.getByRole('button', { name: 'Tue', exact: true }).click();
   expect(sent).toEqual([]);
   await save.click();
-  await expect.poll(() => sent).toEqual([{ kind: 'schedule', revision: 'v1', change: {
-    kind: 'editTiming', id: 4, time: '10:15', days: [true, true, false, false, false, false, false] } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'schedule',
+        revision: 'v1',
+        change: {
+          kind: 'editTiming',
+          id: 4,
+          time: '10:15',
+          days: [true, true, false, false, false, false, false],
+        },
+      },
+    ]);
   await expect(page.getByRole('button', { name: 'Edit schedule timing 10:15' })).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Enable schedule 10:15' })).toHaveAttribute('aria-checked', 'false');
 });
 
 test('special maximum suction is distinct from the stored regular fan level', async ({ page }) => {
-  const reported: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'docked',
-    mode: 'sweep', modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet', 'standard', 'strong', 'turbo'],
-    maximumSuctionActive: true, maximumSuctionAvailable: true };
+  const reported: Snapshot = {
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    phase: 'docked',
+    mode: 'sweep',
+    modes: ['sweep', 'mop'],
+    suction: 'standard',
+    suctionLevels: ['quiet', 'standard', 'strong', 'turbo'],
+    maximumSuctionActive: true,
+    maximumSuctionAvailable: true,
+  };
   await mockBridge(page, reported);
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
@@ -3918,19 +5503,40 @@ test('special maximum suction is distinct from the stored regular fan level', as
   await expect(normal).toHaveAttribute('aria-pressed', 'false');
   await normal.click();
   await expect.poll(() => sent).toEqual([{ kind: 'suction', value: 'standard' }]);
-  const publish = (value: Snapshot) => page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify(next) })), value);
+  const publish = (value: Snapshot) =>
+    page.evaluate(
+      next =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify(next),
+          }),
+        ),
+      value,
+    );
   await publish({ ...reported, maximumSuctionActive: false });
   await expect(normal).toHaveAttribute('aria-pressed', 'true');
   await maximum.click();
-  await expect.poll(() => sent).toEqual([{ kind: 'suction', value: 'standard' }, { kind: 'suction', value: 'maximum' }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { kind: 'suction', value: 'standard' },
+      { kind: 'suction', value: 'maximum' },
+    ]);
   await publish({ ...reported, maximumSuctionActive: null, maximumSuctionAvailable: false });
   await expect(maximum).toHaveCount(0);
 });
 
-
 test('manual drying duration sends a single setting and wash frequency is read-only', async ({ page }) => {
-  await mockBridge(page, { deviceSettings: { autoDry: true, smartDrying: false, silentDrying: false, dryingTime: 3, selfClean: true, washFrequency: { method: 'area', interval: 15 } } });
+  await mockBridge(page, {
+    deviceSettings: {
+      autoDry: true,
+      smartDrying: false,
+      silentDrying: false,
+      dryingTime: 3,
+      selfClean: true,
+      washFrequency: { method: 'area', interval: 15 },
+    },
+  });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -3955,19 +5561,33 @@ test('pad drying fills a bar by its reported percentage on the main and station 
   const card = page.getByRole('region', { name: 'Drying pads', exact: true });
   const bar = card.getByRole('progressbar', { name: 'Drying progress' });
   // The part that is still to come must be visibly empty, not only named by the number.
-  const share = () => bar.evaluate(track => {
-    const fill = track.firstElementChild!;
-    return { filled: Math.round(fill.getBoundingClientRect().width / track.getBoundingClientRect().width * 100), height: fill.getBoundingClientRect().height,
-      distinct: getComputedStyle(fill).backgroundColor !== getComputedStyle(track).backgroundColor };
-  });
+  const share = () =>
+    bar.evaluate(track => {
+      const fill = track.firstElementChild!;
+      return {
+        filled: Math.round((fill.getBoundingClientRect().width / track.getBoundingClientRect().width) * 100),
+        height: fill.getBoundingClientRect().height,
+        distinct: getComputedStyle(fill).backgroundColor !== getComputedStyle(track).backgroundColor,
+      };
+    });
   for (const open of [async () => {}, () => page.getByRole('button', { name: 'Dock station', exact: true }).click()]) {
     await open();
     await expect(card).toContainText('42%');
     await expect(bar).toHaveAttribute('aria-valuenow', '42');
     await expect.poll(share).toEqual({ filled: 42, height: 10, distinct: true });
   }
-  const publish = (patch: Partial<Snapshot>) => page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
-    { ...emptySnapshot, connection: 'online', device, phase: 'stationBusy', stationStatus: 'stationDrying', ...patch } satisfies Snapshot);
+  const publish = (patch: Partial<Snapshot>) =>
+    page.evaluate(
+      value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+      {
+        ...emptySnapshot,
+        connection: 'online',
+        device,
+        phase: 'stationBusy',
+        stationStatus: 'stationDrying',
+        ...patch,
+      } satisfies Snapshot,
+    );
   await publish({ dryingProgress: null });
   await expect(card).toContainText('The percentage appears with the robot’s next report');
   await expect(bar).not.toHaveAttribute('aria-valuenow');
@@ -3976,11 +5596,21 @@ test('pad drying fills a bar by its reported percentage on the main and station 
   await expect(card).toHaveCount(0);
 });
 
-
 test('schedule room options edit independently and use the captured revision', async ({ page }) => {
   await mockBridge(page, { ...emptySnapshot, device, connection: 'online', phase: 'docked', wetness: 16 });
-  const tasks = [{ room: 2, passes: 1, suction: 1, mode: 2, wetness: 16 }, { room: 4, passes: 1, suction: 1, mode: 2, wetness: 16 }];
-  const item = { id: 1, time: '22:00', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2, 4], roomTasks: tasks };
+  const tasks = [
+    { room: 2, passes: 1, suction: 1, mode: 2, wetness: 16 },
+    { room: 4, passes: 1, suction: 1, mode: 2, wetness: 16 },
+  ];
+  const item = {
+    id: 1,
+    time: '22:00',
+    days: Array(7).fill(true),
+    weekly: true,
+    enabled: true,
+    rooms: [2, 4],
+    roomTasks: tasks,
+  };
   let list = { supported: true, revision: 'v1', items: [item] };
   const sent: unknown[] = [];
   await page.route('**/api/v1/schedules', route => route.fulfill({ json: list }));
@@ -4002,22 +5632,45 @@ test('schedule room options edit independently and use the captured revision', a
   await dialog.locator('fieldset').nth(1).locator('input[type=number]').fill('24');
   expect(sent).toEqual([]);
   await save.click();
-  await expect.poll(() => sent).toEqual([{ kind: 'schedule', revision: 'v1', change: { kind: 'editRooms', id: 1,
-    tasks: [{ ...tasks[0], passes: 3 }, { ...tasks[1], wetness: 24 }] } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'schedule',
+        revision: 'v1',
+        change: {
+          kind: 'editRooms',
+          id: 1,
+          tasks: [
+            { ...tasks[0], passes: 3 },
+            { ...tasks[1], wetness: 24 },
+          ],
+        },
+      },
+    ]);
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit cleaning settings 22:00' }).click();
   await expect(dialog.locator('fieldset').nth(0).locator('select').nth(1)).toHaveValue('3');
   await expect(dialog.locator('fieldset').nth(1).locator('input[type=number]')).toHaveValue('24');
 });
 
-
 test('creates a native schedule with individual settings in the selected room order', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'schedule-map' };
   await mockBridge(page, { activeMap: floor.id, maps: [floor], wetness: 16, mode: 'both', suction: 'standard' });
-  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
-    ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id,
-    rooms: [{ id: 2, name: 'Room A', center: [50,50] }, { id: 4, name: 'Room B', center: [90,90] }],
-  } }));
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({
+      json: {
+        ...demoMaps.main,
+        id: floor.id,
+        revision: floor.revision,
+        deviceId: device.id,
+        rooms: [
+          { id: 2, name: 'Room A', center: [50, 50] },
+          { id: 4, name: 'Room B', center: [90, 90] },
+        ],
+      },
+    }),
+  );
   let list = { supported: true, revision: 'v1', roomCreationSettings: true, items: [] as unknown[] };
   const sent: unknown[] = [];
   await page.route('**/api/v1/schedules', route => route.fulfill({ json: list }));
@@ -4026,8 +5679,21 @@ test('creates a native schedule with individual settings in the selected room or
     const body = route.request().postDataJSON();
     sent.push(body.command);
     const draft = body.command.change.draft;
-    list = { ...list, revision: 'v2', items: [{ id: 1, time: draft.time, days: draft.days, weekly: true,
-      enabled: true, rooms: draft.rooms, roomTasks: draft.roomTasks }] };
+    list = {
+      ...list,
+      revision: 'v2',
+      items: [
+        {
+          id: 1,
+          time: draft.time,
+          days: draft.days,
+          weekly: true,
+          enabled: true,
+          rooms: draft.rooms,
+          roomTasks: draft.roomTasks,
+        },
+      ],
+    };
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -4051,12 +5717,33 @@ test('creates a native schedule with individual settings in the selected room or
   await rooms.nth(0).locator('input[type=number]').fill('24');
   expect(sent).toEqual([]);
   await save.click();
-  await expect.poll(() => sent).toEqual([{ kind: 'schedule', revision: 'v1', change: { kind: 'add', draft: {
-    floor: '7', mapRevision: 'schedule-map', rooms: [4,2], time: '09:00', days: Array(7).fill(true), weekly: true,
-    passes: 1, suction: 1, mode: 2, wetness: 16, roomTasks: [
-      { room: 4, passes: 1, suction: 1, mode: 2, wetness: 24 }, { room: 2, passes: 3, suction: 1, mode: 2, wetness: 16 },
-    ],
-  } } }]);
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      {
+        kind: 'schedule',
+        revision: 'v1',
+        change: {
+          kind: 'add',
+          draft: {
+            floor: '7',
+            mapRevision: 'schedule-map',
+            rooms: [4, 2],
+            time: '09:00',
+            days: Array(7).fill(true),
+            weekly: true,
+            passes: 1,
+            suction: 1,
+            mode: 2,
+            wetness: 16,
+            roomTasks: [
+              { room: 4, passes: 1, suction: 1, mode: 2, wetness: 24 },
+              { room: 2, passes: 3, suction: 1, mode: 2, wetness: 16 },
+            ],
+          },
+        },
+      },
+    ]);
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('.schedule-list')).toContainText('09:00');
 });

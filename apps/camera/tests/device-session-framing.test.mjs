@@ -18,7 +18,12 @@ function decode(chunks, receive) {
 test('worker pipe preserves zero-length messages and fragmented media in wire order', async () => {
   const media = Buffer.alloc(4 * 1024 * 1024);
   for (let i = 0; i < media.length; i++) media[i] = i % 251;
-  const bytes = Buffer.concat([packet('F', 17, Buffer.from('format')), packet('M', 17, media), packet('X', 17, Buffer.alloc(0)), packet('R', 0, Buffer.alloc(0))]);
+  const bytes = Buffer.concat([
+    packet('F', 17, Buffer.from('format')),
+    packet('M', 17, media),
+    packet('X', 17, Buffer.alloc(0)),
+    packet('R', 0, Buffer.alloc(0)),
+  ]);
   async function* pieces() {
     for (let offset = 0; offset < bytes.length;) {
       const length = offset < 24 ? 1 : 997;
@@ -27,15 +32,34 @@ test('worker pipe preserves zero-length messages and fragmented media in wire or
     }
   }
   const got = [];
-  await decode(pieces(), async (kind, id, data) => { await Promise.resolve(); got.push([kind, id, data]); });
-  assert.deepEqual(got, [['F',17,Buffer.from('format')], ['M',17,media], ['X',17,Buffer.alloc(0)], ['R',0,Buffer.alloc(0)]]);
+  await decode(pieces(), async (kind, id, data) => {
+    await Promise.resolve();
+    got.push([kind, id, data]);
+  });
+  assert.deepEqual(got, [
+    ['F', 17, Buffer.from('format')],
+    ['M', 17, media],
+    ['X', 17, Buffer.alloc(0)],
+    ['R', 0, Buffer.alloc(0)],
+  ]);
 });
 
 test('worker pipe rejects oversized and truncated packets without publishing partial data', async () => {
-  const large = Buffer.alloc(9); large[0] = 77; large.writeUInt32BE(4 * 1024 * 1024 + 1, 5);
+  const large = Buffer.alloc(9);
+  large[0] = 77;
+  large.writeUInt32BE(4 * 1024 * 1024 + 1, 5);
   const valid = packet('M', 9, Buffer.from('payload'));
-  for (const chunks of [[large], [valid.subarray(0, 8)], [valid.subarray(0, 9)], [valid.subarray(0, 13)], [valid.subarray(0, 9), valid.subarray(9, 15)]]) {
-    await assert.rejects(decode(chunks, () => assert.fail('incomplete payload published')), /cameraUnavailable/);
+  for (const chunks of [
+    [large],
+    [valid.subarray(0, 8)],
+    [valid.subarray(0, 9)],
+    [valid.subarray(0, 13)],
+    [valid.subarray(0, 9), valid.subarray(9, 15)],
+  ]) {
+    await assert.rejects(
+      decode(chunks, () => assert.fail('incomplete payload published')),
+      /cameraUnavailable/,
+    );
   }
 });
 
@@ -50,9 +74,8 @@ test('worker pipe awaits consumer backpressure before delivering the next packet
   assert.deepEqual(got, ['F']);
   gate.resolve();
   await drained;
-  assert.deepEqual(got, ['F','X']);
+  assert.deepEqual(got, ['F', 'X']);
 });
-
 
 test('native shutdown allows all graceful close phases and still kills a stuck worker', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -61,7 +84,11 @@ test('native shutdown allows all graceful close phases and still kills a stuck w
     worker.stdout = [];
     worker.ended = 0;
     worker.killed = 0;
-    worker.stdin = { end() { worker.ended++; } };
+    worker.stdin = {
+      end() {
+        worker.ended++;
+      },
+    };
     worker.kill = () => worker.killed++;
     return worker;
   }

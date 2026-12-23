@@ -4,7 +4,7 @@
 import type { ComponentId } from './runtime-contract.mts';
 
 const levels = ['info', 'warn', 'error'] as const;
-type Level = typeof levels[number];
+type Level = (typeof levels)[number];
 export type Source = ComponentId | 'platform' | 'gateway' | 'go2rtc';
 
 export interface Activity {
@@ -44,22 +44,36 @@ const pendingLimit = 500;
 const burst = 20;
 const burstWindow = 10_000;
 
-const id = (value: unknown) => typeof value === 'string' ? value.toLowerCase().replaceAll('-', '') : '';
+const id = (value: unknown) => (typeof value === 'string' ? value.toLowerCase().replaceAll('-', '') : '');
 
 export function parseActivity(value: unknown): Activity | null {
   if (!value || typeof value !== 'object') return null;
   const { level, action, code, request, run, ms } = value as Record<string, unknown>;
-  if (!levels.includes(level as Level) || typeof action !== 'string' || !actionName.test(action) ||
-      typeof code !== 'string' || !codeName.test(code)) return null;
-  return { level: level as Level, action, code,
-    ...(identifier.test(id(request)) && { request: id(request) }), ...(identifier.test(id(run)) && { run: id(run) }),
-    ...(typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && { ms }) };
+  if (
+    !levels.includes(level as Level) ||
+    typeof action !== 'string' ||
+    !actionName.test(action) ||
+    typeof code !== 'string' ||
+    !codeName.test(code)
+  )
+    return null;
+  return {
+    level: level as Level,
+    action,
+    code,
+    ...(identifier.test(id(request)) && { request: id(request) }),
+    ...(identifier.test(id(run)) && { run: id(run) }),
+    ...(typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && { ms }),
+  };
 }
 
 export function parseActivityLine(line: string): Activity | null {
   if (line.length > lineLimit) return null;
-  try { return parseActivity(JSON.parse(line)); }
-  catch { return null; }
+  try {
+    return parseActivity(JSON.parse(line));
+  } catch {
+    return null;
+  }
 }
 
 export class ActivityLog {
@@ -99,13 +113,16 @@ export class ActivityLog {
   }
 
   async entries(): Promise<ActivityEntry[]> {
-    const stored = (await this.#storage.read()).flatMap(text => text.split('\n')).flatMap(line => {
-      const activity = parseActivityLine(line);
-      if (!activity) return [];
-      const { at, component, skipped } = JSON.parse(line);
-      return typeof at === 'string' && typeof component === 'string'
-        ? [{ at, component: component as Source, ...activity, ...(typeof skipped === 'number' && { skipped }) }] : [];
-    });
+    const stored = (await this.#storage.read())
+      .flatMap(text => text.split('\n'))
+      .flatMap(line => {
+        const activity = parseActivityLine(line);
+        if (!activity) return [];
+        const { at, component, skipped } = JSON.parse(line);
+        return typeof at === 'string' && typeof component === 'string'
+          ? [{ at, component: component as Source, ...activity, ...(typeof skipped === 'number' && { skipped }) }]
+          : [];
+      });
     return [...stored, ...this.#pending];
   }
 

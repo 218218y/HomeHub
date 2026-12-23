@@ -20,17 +20,23 @@ import { releaseSigner } from './release-signature-fixture.mjs';
 const source = fileURLToPath(new URL('..', import.meta.url));
 const distribution = resolve(process.env.HOMEHUB_TEST_DISTRIBUTION || source);
 const exec = promisify(execFile);
-const artifact = async id => join(distribution, 'artifacts', (await fs.readFile(join(distribution, 'artifacts', id + '.latest'), 'utf8')).trim());
+const artifact = async id =>
+  join(distribution, 'artifacts', (await fs.readFile(join(distribution, 'artifacts', id + '.latest'), 'utf8')).trim());
 const id = () => crypto.randomUUID().replaceAll('-', '');
 const visualReport = process.env.HOMEHUB_PACKAGED_DISPLAY_REPORT;
 
 async function recordDisplay(page, name, selector) {
-  const result = await page.locator(selector).first().evaluate(element => ({
-    rect: element.getBoundingClientRect().toJSON(), viewport: innerWidth,
-    scrollWidth: document.documentElement.scrollWidth, theme: document.documentElement.dataset.theme,
-    root: getComputedStyle(document.documentElement).backgroundColor,
-    body: getComputedStyle(document.body).backgroundColor,
-  }));
+  const result = await page
+    .locator(selector)
+    .first()
+    .evaluate(element => ({
+      rect: element.getBoundingClientRect().toJSON(),
+      viewport: innerWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      theme: document.documentElement.dataset.theme,
+      root: getComputedStyle(document.documentElement).backgroundColor,
+      body: getComputedStyle(document.body).backgroundColor,
+    }));
   if (visualReport) {
     await fs.mkdir(visualReport, { recursive: true });
     await fs.writeFile(join(visualReport, name + '.json'), JSON.stringify(result, null, 2));
@@ -45,25 +51,38 @@ async function assertNoHorizontalOverflow(page) {
     scrollWidth: root.scrollWidth,
   }));
   // The root's layout box excludes the reserved vertical scrollbar gutter.
-  assert.ok(scrollWidth <= Math.ceil(layoutWidth),
-    `Horizontal overflow at ${new URL(page.url()).pathname}: ${scrollWidth}px in a ${layoutWidth}px layout`);
+  assert.ok(
+    scrollWidth <= Math.ceil(layoutWidth),
+    `Horizontal overflow at ${new URL(page.url()).pathname}: ${scrollWidth}px in a ${layoutWidth}px layout`,
+  );
 }
 
 async function windowsPortOwners(platform) {
-  const { stdout } = await exec(join(platform, 'HomeHub-Job.exe'), ['--ports'],
-    { windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await exec(join(platform, 'HomeHub-Job.exe'), ['--ports'], {
+    windowsHide: true,
+    timeout: 5000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
   return JSON.parse(stdout);
 }
 
 async function reserve(keys) {
   // Port zero selects the Windows dynamic client range. Use available service
   // ports so test reservations do not compete with outbound connections after release.
-  const dynamic = await Promise.all(['ipv4', 'ipv6'].flatMap(family => ['tcp', 'udp'].map(async protocol => {
-    const { stdout } = await exec('netsh.exe', ['int', family, 'show', 'dynamicport', protocol], { windowsHide: true });
-    const [start, count] = [...stdout.matchAll(/:\s*(\d+)[ \t]*\r?$/gm)].map(match => Number(match[1]));
-    assert.ok(Number.isInteger(start) && Number.isInteger(count) && start >= 1 && count >= 1 && start + count <= 65536);
-    return { start, end: start + count };
-  })));
+  const dynamic = await Promise.all(
+    ['ipv4', 'ipv6'].flatMap(family =>
+      ['tcp', 'udp'].map(async protocol => {
+        const { stdout } = await exec('netsh.exe', ['int', family, 'show', 'dynamicport', protocol], {
+          windowsHide: true,
+        });
+        const [start, count] = [...stdout.matchAll(/:\s*(\d+)[ \t]*\r?$/gm)].map(match => Number(match[1]));
+        assert.ok(
+          Number.isInteger(start) && Number.isInteger(count) && start >= 1 && count >= 1 && start + count <= 65536,
+        );
+        return { start, end: start + count };
+      }),
+    ),
+  );
   const occupied = new Set((await windowsPortOwners(await artifact('platform'))).map(row => row.port));
   const close = [];
   const ports = {};
@@ -98,7 +117,9 @@ async function reserve(keys) {
       }
       assert.ok(ports[key], `Could not reserve an available ${key} service port`);
     }
-  } finally { await Promise.all(close.map(releasePort => releasePort())); }
+  } finally {
+    await Promise.all(close.map(releasePort => releasePort()));
+  }
   return ports;
 }
 
@@ -123,99 +144,140 @@ async function verifyWindowsPortOwners(platform) {
     for (const rows of [await windowsPortOwners(platform), await persistent.read(), await persistent.read()]) {
       for (const { protocol, address, socket } of endpoints) {
         const port = socket.address().port;
-        assert.ok(rows.some(row => row.protocol === protocol && row.port === port && row.pid === process.pid &&
-          row.loopback === (address === '127.0.0.1')), `${protocol} ${address} on port ${port}`);
+        assert.ok(
+          rows.some(
+            row =>
+              row.protocol === protocol &&
+              row.port === port &&
+              row.pid === process.pid &&
+              row.loopback === (address === '127.0.0.1'),
+          ),
+          `${protocol} ${address} on port ${port}`,
+        );
       }
     }
     const closed = endpoints[0].socket;
     const port = closed.address().port;
     await new Promise(resolve => closed.close(resolve));
     open.splice(open.indexOf(closed), 1);
-    assert.ok(!(await persistent.read()).some(row => row.protocol === 'TCP' && row.port === port && row.pid === process.pid),
-      'The persistent Windows helper must observe a closed listener on its next request');
+    assert.ok(
+      !(await persistent.read()).some(row => row.protocol === 'TCP' && row.port === port && row.pid === process.pid),
+      'The persistent Windows helper must observe a closed listener on its next request',
+    );
   } finally {
     persistent.close();
     await Promise.all(open.map(socket => new Promise(resolve => socket.close(resolve))));
   }
 }
 
-test('packaged publisher policy covers install, update, repair, rollback and portable restore', { timeout: 180000 }, async t => {
-  let close;
-  const workspace = await testWorkspace(t, 'lifecycle', () => close?.());
-  const bundle = join(workspace, 'distribution');
-  const packages = join(bundle, 'artifacts');
-  const data = join(workspace, 'data');
-  const install = join(workspace, 'install');
-  const env = { ...process.env, HOMEHUB_DATA: data, HOMEHUB_INSTALL: install, HOMEHUB_TEST_LOCAL_ONLY: '1' };
-  const options = { cwd: workspace, env, windowsHide: true };
-  const signer = await releaseSigner(workspace);
-  await fs.mkdir(packages, { recursive: true });
-  await fs.mkdir(data);
-  await fs.writeFile(join(data, 'release-publisher.sha256'), signer.pin);
-  await fs.writeFile(join(data, 'homehub.json'), JSON.stringify({ ports: await reserve(['hub']) }));
-  await fs.cp(join(distribution, 'scripts'), join(bundle, 'scripts'), { recursive: true });
-  await fs.copyFile(join(source, 'windows', 'DistributionTrust.cs'), join(bundle, 'scripts', 'DistributionTrust.cs'));
-  const namedPackages = {};
-  for (const component of ['platform', 'hub']) {
-    const original = await artifact(component);
-    const record = await release(original, component);
-    const name = component + '-' + record.buildId;
-    const folder = join(packages, name);
-    await fs.cp(original, folder, { recursive: true });
-    await signer.sign(join(folder, 'release.json'));
-    await fs.writeFile(join(packages, component + '.latest'), name);
-    namedPackages[component] = { name, folder, record };
-  }
-  const ps = (script, ...args) => exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', join(bundle, 'scripts', script + '.ps1'), ...args, '-PackagesOnly'], options);
-  const platform = join(install, 'runtime', namedPackages.platform.record.buildId);
-  const cli = async (command, ...args) => JSON.parse((await exec(join(platform, 'node.exe'), ['--no-warnings',
-    join(platform, 'cli.mjs'), command, ...args], options)).stdout);
-  close = async () => {
-    await cli('shutdown').catch(() => {});
-    await cli('wait-exit').catch(() => {});
-  };
-  await ps('Install', 'hub');
-  await fs.access(join(data, 'release-production'));
-  assert.equal((await cli('status')).apps[0].status, 'ready');
+test(
+  'packaged publisher policy covers install, update, repair, rollback and portable restore',
+  { timeout: 180000 },
+  async t => {
+    let close;
+    const workspace = await testWorkspace(t, 'lifecycle', () => close?.());
+    const bundle = join(workspace, 'distribution');
+    const packages = join(bundle, 'artifacts');
+    const data = join(workspace, 'data');
+    const install = join(workspace, 'install');
+    const env = { ...process.env, HOMEHUB_DATA: data, HOMEHUB_INSTALL: install, HOMEHUB_TEST_LOCAL_ONLY: '1' };
+    const options = { cwd: workspace, env, windowsHide: true };
+    const signer = await releaseSigner(workspace);
+    await fs.mkdir(packages, { recursive: true });
+    await fs.mkdir(data);
+    await fs.writeFile(join(data, 'release-publisher.sha256'), signer.pin);
+    await fs.writeFile(join(data, 'homehub.json'), JSON.stringify({ ports: await reserve(['hub']) }));
+    await fs.cp(join(distribution, 'scripts'), join(bundle, 'scripts'), { recursive: true });
+    await fs.copyFile(join(source, 'windows', 'DistributionTrust.cs'), join(bundle, 'scripts', 'DistributionTrust.cs'));
+    const namedPackages = {};
+    for (const component of ['platform', 'hub']) {
+      const original = await artifact(component);
+      const record = await release(original, component);
+      const name = component + '-' + record.buildId;
+      const folder = join(packages, name);
+      await fs.cp(original, folder, { recursive: true });
+      await signer.sign(join(folder, 'release.json'));
+      await fs.writeFile(join(packages, component + '.latest'), name);
+      namedPackages[component] = { name, folder, record };
+    }
+    const ps = (script, ...args) =>
+      exec(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-File',
+          join(bundle, 'scripts', script + '.ps1'),
+          ...args,
+          '-PackagesOnly',
+        ],
+        options,
+      );
+    const platform = join(install, 'runtime', namedPackages.platform.record.buildId);
+    const cli = async (command, ...args) =>
+      JSON.parse(
+        (
+          await exec(
+            join(platform, 'node.exe'),
+            ['--no-warnings', join(platform, 'cli.mjs'), command, ...args],
+            options,
+          )
+        ).stdout,
+      );
+    close = async () => {
+      await cli('shutdown').catch(() => {});
+      await cli('wait-exit').catch(() => {});
+    };
+    await ps('Install', 'hub');
+    await fs.access(join(data, 'release-production'));
+    assert.equal((await cli('status')).apps[0].status, 'ready');
 
-  const unsigned = await artifact('hub');
-  for (const command of ['install', 'update', 'repair']) {
-    await assert.rejects(cli(command, 'hub', unsigned), /publisher verification/);
-  }
-  const unsignedPlatform = join(packages, 'platform-' + id());
-  await fs.cp(namedPackages.platform.folder, unsignedPlatform, { recursive: true });
-  await fs.unlink(join(unsignedPlatform, 'release.json.p7s'));
-  await fs.writeFile(join(packages, 'platform.latest'), 'platform-' + unsignedPlatform.split('platform-').at(-1));
-  await assert.rejects(ps('Update', 'platform'), /signature is missing/);
-  await fs.writeFile(join(packages, 'platform.latest'), namedPackages.platform.name);
+    const unsigned = await artifact('hub');
+    for (const command of ['install', 'update', 'repair']) {
+      await assert.rejects(cli(command, 'hub', unsigned), /publisher verification/);
+    }
+    const unsignedPlatform = join(packages, 'platform-' + id());
+    await fs.cp(namedPackages.platform.folder, unsignedPlatform, { recursive: true });
+    await fs.unlink(join(unsignedPlatform, 'release.json.p7s'));
+    await fs.writeFile(join(packages, 'platform.latest'), 'platform-' + unsignedPlatform.split('platform-').at(-1));
+    await assert.rejects(ps('Update', 'platform'), /signature is missing/);
+    await fs.writeFile(join(packages, 'platform.latest'), namedPackages.platform.name);
 
-  const next = join(workspace, 'signed-hub');
-  await fs.cp(namedPackages.hub.folder, next, { recursive: true });
-  await seal(next, { ...namedPackages.hub.record, buildId: id() });
-  await signer.sign(join(next, 'release.json'));
-  const updated = await cli('update', 'hub', next);
-  const original = await cli('rollback', 'hub');
-  assert.equal(original.buildId, namedPackages.hub.record.buildId);
-  const previousSignature = join(install, 'releases', 'hub', updated.buildId, 'release.json.p7s');
-  const previousBytes = await fs.readFile(previousSignature);
-  await fs.unlink(previousSignature);
-  try { await assert.rejects(cli('rollback', 'hub'), /publisher verification/); }
-  finally { await fs.writeFile(previousSignature, previousBytes); }
+    const next = join(workspace, 'signed-hub');
+    await fs.cp(namedPackages.hub.folder, next, { recursive: true });
+    await seal(next, { ...namedPackages.hub.record, buildId: id() });
+    await signer.sign(join(next, 'release.json'));
+    const updated = await cli('update', 'hub', next);
+    const original = await cli('rollback', 'hub');
+    assert.equal(original.buildId, namedPackages.hub.record.buildId);
+    const previousSignature = join(install, 'releases', 'hub', updated.buildId, 'release.json.p7s');
+    const previousBytes = await fs.readFile(previousSignature);
+    await fs.unlink(previousSignature);
+    try {
+      await assert.rejects(cli('rollback', 'hub'), /publisher verification/);
+    } finally {
+      await fs.writeFile(previousSignature, previousBytes);
+    }
 
-  const { id: backup } = await cli('backup-portable', 'hub');
-  const backupFolder = join(data, 'backups', backup);
-  assert.deepEqual((await cli('restore-portable', 'hub', backup)).restored, ['hub']);
-  await fs.unlink(join(backupFolder, 'releases', 'hub', 'release.json.p7s'));
-  const backupManifest = JSON.parse(await fs.readFile(join(backupFolder, 'backup.json'), 'utf8'));
-  await seal(backupFolder, backupManifest, 'backup.json');
-  await assert.rejects(cli('restore-portable', 'hub', backup), /publisher verification/);
+    const { id: backup } = await cli('backup-portable', 'hub');
+    const backupFolder = join(data, 'backups', backup);
+    assert.deepEqual((await cli('restore-portable', 'hub', backup)).restored, ['hub']);
+    await fs.unlink(join(backupFolder, 'releases', 'hub', 'release.json.p7s'));
+    const backupManifest = JSON.parse(await fs.readFile(join(backupFolder, 'backup.json'), 'utf8'));
+    await seal(backupFolder, backupManifest, 'backup.json');
+    await assert.rejects(cli('restore-portable', 'hub', backup), /publisher verification/);
 
-  const policy = join(data, 'release-publisher.sha256');
-  await fs.unlink(policy);
-  try { await assert.rejects(cli('update', 'hub', unsigned), /publisher verification/); }
-  finally { await fs.writeFile(policy, signer.pin); }
-});
+    const policy = join(data, 'release-publisher.sha256');
+    await fs.unlink(policy);
+    try {
+      await assert.rejects(cli('update', 'hub', unsigned), /publisher verification/);
+    } finally {
+      await fs.writeFile(policy, signer.pin);
+    }
+  },
+);
 
 test('Windows release lifecycle in an isolated installation', { timeout: 1200000 }, async t => {
   await t.test('resolve TCP and UDP port owners for IPv4 and IPv6 with Windows IP Helper', async () => {
@@ -226,9 +288,15 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   const data = join(workspace, 'data');
   const install = join(workspace, 'install');
   const legacy = join(workspace, 'legacy');
-  const env = { ...process.env, HOMEHUB_DATA: data, HOMEHUB_INSTALL: install,
-    HOMEHUB_TEST_LOCAL_ONLY: '1', HOMEHUB_LIGHTING_TEST_SCOPE: id(),
-    LOCALAPPDATA: legacy, ProgramData: join(workspace, 'legacy-system') };
+  const env = {
+    ...process.env,
+    HOMEHUB_DATA: data,
+    HOMEHUB_INSTALL: install,
+    HOMEHUB_TEST_LOCAL_ONLY: '1',
+    HOMEHUB_LIGHTING_TEST_SCOPE: id(),
+    LOCALAPPDATA: legacy,
+    ProgramData: join(workspace, 'legacy-system'),
+  };
   // Use the source registry as the expected contract, not the installed runtime's response.
   // Registration, default installation, Home cards and LAN exposure are distinct policies.
   const registry = JSON.parse(await fs.readFile(join(source, 'config', 'apps.json'), 'utf8'));
@@ -245,50 +313,92 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   await fs.writeFile(join(data, 'homehub.json'), JSON.stringify({ ports }));
 
   const psArgs = (script, args, from) => [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', join(from, 'scripts', script + '.ps1'), ...args,
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    join(from, 'scripts', script + '.ps1'),
+    ...args,
   ];
   const ps = (script, args = [], from = distribution) =>
     exec('powershell.exe', psArgs(script, args, from), { cwd: from, env, windowsHide: true });
-  const platform = async () => join(install, 'runtime', (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim());
+  const platform = async () =>
+    join(install, 'runtime', (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim());
   const cli = async (command, ...args) => {
     const runtime = await platform();
-    const { stdout } = await exec(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), command, ...args], {
-      cwd: workspace, env, windowsHide: true,
-    });
+    const { stdout } = await exec(
+      join(runtime, 'node.exe'),
+      ['--no-warnings', join(runtime, 'cli.mjs'), command, ...args],
+      {
+        cwd: workspace,
+        env,
+        windowsHide: true,
+      },
+    );
     return JSON.parse(stdout);
   };
-  const archiveCli = (runtime, passphrase, command, ...args) => new Promise((resolve, reject) => {
-    const child = spawn(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), command, ...args],
-      { cwd: workspace, env, windowsHide: true });
-    let stdout = '', stderr = '';
-    child.stdout.on('data', bytes => { stdout += bytes; });
-    child.stderr.on('data', bytes => { stderr += bytes; });
-    child.on('error', reject);
-    child.stdin.on('error', reject);
-    child.on('close', code => {
-      if (code) reject(new Error(command + ': ' + stderr.trim()));
-      else { try { resolve(JSON.parse(stdout)); } catch (error) { reject(error); } }
+  const archiveCli = (runtime, passphrase, command, ...args) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), command, ...args], {
+        cwd: workspace,
+        env,
+        windowsHide: true,
+      });
+      let stdout = '',
+        stderr = '';
+      child.stdout.on('data', bytes => {
+        stdout += bytes;
+      });
+      child.stderr.on('data', bytes => {
+        stderr += bytes;
+      });
+      child.on('error', reject);
+      child.stdin.on('error', reject);
+      child.on('close', code => {
+        if (code) reject(new Error(command + ': ' + stderr.trim()));
+        else {
+          try {
+            resolve(JSON.parse(stdout));
+          } catch (error) {
+            reject(error);
+          }
+        }
+      });
+      child.stdin.end(passphrase);
     });
-    child.stdin.end(passphrase);
-  });
   const status = async name => (await cli('status')).apps.find(app => app.id === name);
   const usesSwitcherExecutable = async expected => {
     const { processId } = await status('switcher');
     assert.ok(Number.isInteger(processId));
-    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "(Get-CimInstance Win32_Process -Filter 'ProcessId = " + processId +
-      "').ExecutablePath -eq $env:HOMEHUB_EXPECTED_EXE"], {
-      env: { ...env, HOMEHUB_EXPECTED_EXE: expected }, windowsHide: true,
-    });
+    const { stdout } = await exec(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "(Get-CimInstance Win32_Process -Filter 'ProcessId = " +
+          processId +
+          "').ExecutablePath -eq $env:HOMEHUB_EXPECTED_EXE",
+      ],
+      {
+        env: { ...env, HOMEHUB_EXPECTED_EXE: expected },
+        windowsHide: true,
+      },
+    );
     return stdout.trim() === 'True';
   };
   const state = async name => JSON.parse(await fs.readFile(join(data, 'state', name + '.json'), 'utf8'));
   const database = async (statement, write = false) => {
     const pointer = await state('switcher');
-    const db = new DatabaseSync(join(data, 'apps', 'switcher', pointer.active.generation, 'switcher.sqlite3'), { timeout: 4000 });
-    try { return write ? db.exec(statement) : db.prepare(statement).get()?.value; }
-    finally { db.close(); }
+    const db = new DatabaseSync(join(data, 'apps', 'switcher', pointer.active.generation, 'switcher.sqlite3'), {
+      timeout: 4000,
+    });
+    try {
+      return write ? db.exec(statement) : db.prepare(statement).get()?.value;
+    } finally {
+      db.close();
+    }
   };
   const variant = async (name, change) => {
     const base = await artifact(name);
@@ -318,13 +428,19 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await ps('Install', ['hub', '-PackagesOnly']);
     const { stdout } = await ps('Update', ['all', '-PackagesOnly']);
     const summary = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
-    assert.deepEqual(summary.components.map(({ id, result }) => [id, result]), [
-      ['platform', 'unchanged'], ...registered.map(name => [name, name === 'hub' ? 'unchanged' : 'notInstalled']),
-    ]);
+    assert.deepEqual(
+      summary.components.map(({ id, result }) => [id, result]),
+      [['platform', 'unchanged'], ...registered.map(name => [name, name === 'hub' ? 'unchanged' : 'notInstalled'])],
+    );
     const apps = (await cli('status')).apps;
-    assert.deepEqual(apps.map(app => [app.id, app.status]),
-      registered.map(name => [name, name === 'hub' ? 'ready' : 'missing']));
-    assert.deepEqual(apps.filter(app => app.active).map(app => app.id), ['hub']);
+    assert.deepEqual(
+      apps.map(app => [app.id, app.status]),
+      registered.map(name => [name, name === 'hub' ? 'ready' : 'missing']),
+    );
+    assert.deepEqual(
+      apps.filter(app => app.active).map(app => app.id),
+      ['hub'],
+    );
   });
   await t.test('install default components and identify all registered components', async test => {
     // The workspace is removed after the suite. Keep bounded, classified
@@ -332,12 +448,19 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const startupDiagnostics = async () => {
       const current = await cli('status').catch(() => null);
       const events = await cli('process-events').catch(() => []);
-      test.diagnostic(JSON.stringify({ apps: current?.apps.map(({ id, status, reason }) => ({ id, status, reason })),
-        processEvents: events.filter(event => event.id === 'lighting').slice(-16) }));
+      test.diagnostic(
+        JSON.stringify({
+          apps: current?.apps.map(({ id, status, reason }) => ({ id, status, reason })),
+          processEvents: events.filter(event => event.id === 'lighting').slice(-16),
+        }),
+      );
     };
-    try { await ps('Install', ['all', '-PackagesOnly']); }
-    catch (error) {
-      const listeners = await platform().then(windowsPortOwners).catch(() => []);
+    try {
+      await ps('Install', ['all', '-PackagesOnly']);
+    } catch (error) {
+      const listeners = await platform()
+        .then(windowsPortOwners)
+        .catch(() => []);
       const configuredPorts = new Set(Object.values(ports));
       test.diagnostic(JSON.stringify({ ports, listeners: listeners.filter(row => configuredPorts.has(row.port)) }));
       await startupDiagnostics();
@@ -346,9 +469,14 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     installed = true;
     const { apps } = await cli('status');
     if (apps.some(app => defaultInstalled.includes(app.id) && app.status !== 'ready')) await startupDiagnostics();
-    assert.deepEqual(apps.map(app => [app.id, app.status]),
-      registered.map(name => [name, defaultInstalled.includes(name) ? 'ready' : 'missing']));
-    assert.deepEqual(apps.filter(app => app.active).map(app => app.id), defaultInstalled);
+    assert.deepEqual(
+      apps.map(app => [app.id, app.status]),
+      registered.map(name => [name, defaultInstalled.includes(name) ? 'ready' : 'missing']),
+    );
+    assert.deepEqual(
+      apps.filter(app => app.active).map(app => app.id),
+      defaultInstalled,
+    );
     // Check the packaged server and direct worker share the same test scope.
     // A test worker must not be able to reserve hardware while that server runs.
     const { openLightingWorker } = await import(pathToFileURL(join(await platform(), 'cluster', 'lighting-wire.mts')));
@@ -370,11 +498,17 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal(redirect.headers.get('location'), cameraUrl + '/cameras/recordings/?age=2');
     const endpoints = await fetch(url + '/api/v1/system/apps').then(response => response.json());
     assert.equal(endpoints.apiVersion, 1);
-    assert.deepEqual(endpoints.apps, entries.map(([name, spec]) => ({
-      id: name, label: spec.label, url: 'http://127.0.0.1:' + ports[name] + spec.page,
-    })));
+    assert.deepEqual(
+      endpoints.apps,
+      entries.map(([name, spec]) => ({
+        id: name,
+        label: spec.label,
+        url: 'http://127.0.0.1:' + ports[name] + spec.page,
+      })),
+    );
     const rejected = await fetch(url + '/api/v1/system/apps/camera/stop', {
-      method: 'POST', headers: { Origin: 'https://example.invalid', 'X-HomeHub-Client': 'management' },
+      method: 'POST',
+      headers: { Origin: 'https://example.invalid', 'X-HomeHub-Client': 'management' },
     });
     assert.equal(rejected.status, 403);
   });
@@ -389,7 +523,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(url);
       await page.getByRole('heading', { name: 'מצלמות' }).waitFor();
-      assert.deepEqual(await page.locator('.app-card').evaluateAll(cards => cards.map(card => card.dataset.app)), homeCards);
+      assert.deepEqual(
+        await page.locator('.app-card').evaluateAll(cards => cards.map(card => card.dataset.app)),
+        homeCards,
+      );
       for (const name of homeCards.filter(name => optional.includes(name))) {
         await page.locator(`.app-card[data-app="${name}"] .home-status`).getByText('טרם הותקן').waitFor();
       }
@@ -401,18 +538,26 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
       await page.getByRole('link', { name: 'ניהול מערכת' }).click();
       await page.locator('#services [data-app="camera"]').waitFor();
-      assert.deepEqual(await page.locator('#services [data-app]').evaluateAll(rows => rows.map(row => row.dataset.app)), registered);
+      assert.deepEqual(
+        await page.locator('#services [data-app]').evaluateAll(rows => rows.map(row => row.dataset.app)),
+        registered,
+      );
       for (const name of optional) {
         await page.locator(`#services [data-app="${name}"][data-state="missing"]`).waitFor();
       }
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
       await assertNoHorizontalOverflow(page);
       let invalid = true;
-      await page.route('**/api/v1/system/status', route => invalid
-        ? route.fulfill({ json: { apiVersion: 1, apps: [{ id: 'camera', status: 'ready' }] } })
-        : route.continue());
+      await page.route('**/api/v1/system/status', route =>
+        invalid
+          ? route.fulfill({ json: { apiVersion: 1, apps: [{ id: 'camera', status: 'ready' }] } })
+          : route.continue(),
+      );
       await page.locator('#services [data-app="camera"][data-state="stale"]').waitFor();
-      assert.equal(await page.locator('#services [data-app="camera"]').getByRole('button', { name: 'הפעל מחדש' }).isDisabled(), true);
+      assert.equal(
+        await page.locator('#services [data-app="camera"]').getByRole('button', { name: 'הפעל מחדש' }).isDisabled(),
+        true,
+      );
       invalid = false;
       await page.locator('#services [data-app="camera"][data-state="ready"]').waitFor();
 
@@ -427,9 +572,9 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         // The server accepted the request, but the browser never received the response.
         await route.abort();
       });
-      await page.route(/\/api\/v1\/system\/operations\/[a-f0-9]{32}$/, route => disconnected && operationId
-        ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
-        : route.continue());
+      await page.route(/\/api\/v1\/system\/operations\/[a-f0-9]{32}$/, route =>
+        disconnected && operationId ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.continue(),
+      );
       await page.getByRole('button', { name: 'גבה את המערכת' }).click();
       await page.locator('#feedback').getByText('המעקב מנותק', { exact: false }).waitFor();
       assert.match(operationId, /^ff[a-f0-9]{30}$/);
@@ -443,14 +588,33 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const initial = await fetch(url + '/api/v1/system/status').then(result => result.json());
       let shadowState = 'synced';
       await page.unroute('**/api/v1/system/status');
-      await page.route('**/api/v1/system/status', route => route.fulfill({ json: { ...initial, cluster: {
-        mode: 'shadow', state: shadowState, name: 'מחשב בדיקה', lastSync: new Date().toISOString(), writeReady: false,
-      } } }));
-      await page.route('**/api/v1/system/cluster/configuration', route => route.fulfill({ json: { apiVersion: 1,
-        data: { revisions: { catalog: 1, climate: 1, lighting: 0 },
-          devices: [{ id: crypto.randomUUID(), adapter: 'climate', name: 'מזגן בדיקה', room: 'סלון בדיקה' }],
-          climate: [{ id: crypto.randomUUID(), kind: 'group', name: 'קבוצת בדיקה', enabled: null }], lighting: [] },
-      } }));
+      await page.route('**/api/v1/system/status', route =>
+        route.fulfill({
+          json: {
+            ...initial,
+            cluster: {
+              mode: 'shadow',
+              state: shadowState,
+              name: 'מחשב בדיקה',
+              lastSync: new Date().toISOString(),
+              writeReady: false,
+            },
+          },
+        }),
+      );
+      await page.route('**/api/v1/system/cluster/configuration', route =>
+        route.fulfill({
+          json: {
+            apiVersion: 1,
+            data: {
+              revisions: { catalog: 1, climate: 1, lighting: 0 },
+              devices: [{ id: crypto.randomUUID(), adapter: 'climate', name: 'מזגן בדיקה', room: 'סלון בדיקה' }],
+              climate: [{ id: crypto.randomUUID(), kind: 'group', name: 'קבוצת בדיקה', enabled: null }],
+              lighting: [],
+            },
+          },
+        }),
+      );
       await page.getByText('מכשירים מסונכרנים (1)').click();
       await page.getByText('מזגן בדיקה', { exact: true }).waitFor();
       await assertNoHorizontalOverflow(page);
@@ -470,7 +634,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       assert.equal(redirect.headers.get('location'), url + '/', name);
     }
     const failed = await fetch(url + '/api/v1/system/backups/' + id() + '/switcher/restore', {
-      method: 'POST', headers: { Origin: url, 'X-HomeHub-Client': 'management' },
+      method: 'POST',
+      headers: { Origin: url, 'X-HomeHub-Client': 'management' },
     });
     assert.equal(failed.status, 409);
     const issue = await failed.json();
@@ -484,7 +649,11 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const account = await cli('lan-account', 'set', 'local-operator-test', 'view', 'camera');
     assert.match(account.accessKey, /^[A-Za-z0-9_-]{43}$/);
     assert.deepEqual(await cli('lan-account', 'list'), [{ name: account.name, role: 'view', apps: ['camera'] }]);
-    assert.deepEqual(await cli('lan-account', 'grant', account.name, 'aircare'), { name: account.name, role: 'view', apps: ['camera','aircare'] });
+    assert.deepEqual(await cli('lan-account', 'grant', account.name, 'aircare'), {
+      name: account.name,
+      role: 'view',
+      apps: ['camera', 'aircare'],
+    });
     assert.deepEqual(await cli('lan-account', 'revoke', account.name), { revoked: account.name });
     const tls = join(workspace, 'test-lan');
     await testCertificate(tls);
@@ -494,11 +663,24 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const { lanPage } = await import(pathToFileURL(join(running, 'gateway-policy.mts')));
     const access = await gatewayAccess(tls);
     const credentials = await access.update('set', 'test-view', 'view', 'all');
-    const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: url,
-      accepts: address => address === '127.0.0.1' };
+    const settings = {
+      address: '127.0.0.1',
+      hostname: 'localhost',
+      port: 0,
+      origin: '',
+      homeOrigin: url,
+      accepts: address => address === '127.0.0.1',
+    };
     const gateway = await listenGateway(settings, tls, access, {
-      target: name => optional.includes(name) ? null : 'http://127.0.0.1:' + ports[name],
-      status: async names => names.map(name => ({ id: name, label: name, status: optional.includes(name) ? 'missing' : 'ready', available: !optional.includes(name), url: lanPage(name) })),
+      target: name => (optional.includes(name) ? null : 'http://127.0.0.1:' + ports[name]),
+      status: async names =>
+        names.map(name => ({
+          id: name,
+          label: name,
+          status: optional.includes(name) ? 'missing' : 'ready',
+          available: !optional.includes(name),
+          url: lanPage(name),
+        })),
     });
     settings.origin = 'https://localhost:' + gateway.address().port;
     let browser;
@@ -524,22 +706,45 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const bundle = await page.request.get(settings.origin + '/assets/gateway-home.js');
       assert.equal(bundle.status(), 200);
       assert.match(bundle.headers()['content-type'], /^text\/javascript/);
-      const nativeRead = page.waitForResponse(response => response.url() === settings.origin + '/apps/climate/api/overview' && response.ok());
-      await page.evaluate(() => { localStorage.setItem('homehub.gateway.shortcuts.v1.climate', encodeURIComponent(JSON.stringify(['test-shortcut']))); window.dispatchEvent(new Event('homehub:shortcuts-changed')); });
+      const nativeRead = page.waitForResponse(
+        response => response.url() === settings.origin + '/apps/climate/api/overview' && response.ok(),
+      );
+      await page.evaluate(() => {
+        localStorage.setItem(
+          'homehub.gateway.shortcuts.v1.climate',
+          encodeURIComponent(JSON.stringify(['test-shortcut'])),
+        );
+        window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+      });
       const shortcut = page.locator('#home-shortcuts .home-shortcut[data-app="climate"]');
       await shortcut.waitFor();
       await nativeRead;
       await shortcut.getByText('המכשיר אינו זמין', { exact: true }).waitFor();
       assert.equal(await shortcut.locator('iframe').count(), 0);
       assert.equal(await shortcut.locator('.native-shortcut-actions').count(), 0);
-      await page.evaluate(() => { localStorage.removeItem('homehub.gateway.shortcuts.v1.climate'); window.dispatchEvent(new Event('homehub:shortcuts-changed')); });
-      await shortcut.waitFor({state:'detached'});
+      await page.evaluate(() => {
+        localStorage.removeItem('homehub.gateway.shortcuts.v1.climate');
+        window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+      });
+      await shortcut.waitFor({ state: 'detached' });
       if (!optional.includes('camera')) {
         const cameraId = '1'.repeat(24);
         const catalog = url => url.href === settings.origin + '/apps/camera/api/cameras?homeShortcut=' + cameraId;
-        await page.route(catalog, route => route.fulfill({ json: { inventoryAvailable: true, cameras: [
-          { id: cameraId, layoutId: cameraId, name: 'Mounted camera fixture', features: { direct: true, move: true, liveQuality: true } },
-        ] } }));
+        await page.route(catalog, route =>
+          route.fulfill({
+            json: {
+              inventoryAvailable: true,
+              cameras: [
+                {
+                  id: cameraId,
+                  layoutId: cameraId,
+                  name: 'Mounted camera fixture',
+                  features: { direct: true, move: true, liveQuality: true },
+                },
+              ],
+            },
+          }),
+        );
         // Observe the browser opening WSS through the packaged portal without contacting a camera.
         const opened = Promise.withResolvers();
         await page.routeWebSocket('**/apps/camera/stream?*', socket => opened.resolve(new URL(socket.url())));
@@ -553,10 +758,13 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         assert.equal(await camera.getByRole('group', { name: 'כיוון המצלמה' }).count(), 0);
         assert.equal(await camera.getByRole('combobox', { name: 'איכות וידאו' }).count(), 0);
         await camera.getByRole('button', { name: 'נגן', exact: true }).click();
-        const stream = await Promise.race([opened.promise, new Promise((_, reject) => {
-          const deadline = setTimeout(() => reject(new Error('Mounted Camera shortcut did not initiate WSS')), 8000);
-          void opened.promise.then(() => clearTimeout(deadline));
-        })]);
+        const stream = await Promise.race([
+          opened.promise,
+          new Promise((_, reject) => {
+            const deadline = setTimeout(() => reject(new Error('Mounted Camera shortcut did not initiate WSS')), 8000);
+            void opened.promise.then(() => clearTimeout(deadline));
+          }),
+        ]);
         assert.equal(stream.protocol, 'wss:');
         assert.equal(stream.searchParams.get('id'), cameraId);
         assert.equal(stream.searchParams.get('engine'), 'xiaomi');
@@ -571,29 +779,45 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       }
       const authorizedGeometry = await recordDisplay(page, 'portal-view', 'header');
       assert.deepEqual(authorizedGeometry.rect, loginGeometry.rect);
-      assert.deepEqual(await page.locator('#apps a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
-        gatewayApps.map(name => optional.includes(name) ? null : lanPage(name)));
+      assert.deepEqual(
+        await page.locator('#apps a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
+        gatewayApps.map(name => (optional.includes(name) ? null : lanPage(name))),
+      );
       for (const name of gatewayApps.filter(name => optional.includes(name))) {
         assert.equal(await page.locator(`#apps .app-card[data-app="${name}"]`).getAttribute('aria-disabled'), 'true');
-        assert.equal((await page.request.get(settings.origin + lanPage(name), { failOnStatusCode: false })).status(), 503);
+        assert.equal(
+          (await page.request.get(settings.origin + lanPage(name), { failOnStatusCode: false })).status(),
+          503,
+        );
       }
       for (const [name, spec] of entries.filter(([name, spec]) => name !== 'hub' && spec.gateway !== true)) {
-        const denied = await page.request.get(settings.origin + '/apps/' + name + spec.page, { failOnStatusCode: false });
+        const denied = await page.request.get(settings.origin + '/apps/' + name + spec.page, {
+          failOnStatusCode: false,
+        });
         assert.equal(denied.status(), 403, name);
       }
       const endpoints = {
-        camera: '/api/cameras', dreame: '/api/v1/session', climate: '/api/overview',
-        lighting: '/api/lighting/overview', switcher: '/api/events', aircare: '/api/devices',
+        camera: '/api/cameras',
+        dreame: '/api/v1/session',
+        climate: '/api/overview',
+        lighting: '/api/lighting/overview',
+        switcher: '/api/events',
+        aircare: '/api/devices',
       };
       // A new LAN application needs a real application-specific browser probe as well.
       assert.deepEqual(Object.keys(endpoints).sort(), [...gatewayApps].sort());
       for (const [name, endpoint] of Object.entries(endpoints)) {
         // Optional AirCare is exercised with its real fixture in its own browser suite.
         if (optional.includes(name)) continue;
-        const seen = page.waitForResponse(response => response.url() === settings.origin + '/apps/' + name + endpoint &&
-          response.ok(), { timeout: 15000 });
-        await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })])
-          .catch(error => { throw new Error('LAN application did not load: ' + name + ' ' + endpoint, { cause: error }); });
+        const seen = page.waitForResponse(
+          response => response.url() === settings.origin + '/apps/' + name + endpoint && response.ok(),
+          { timeout: 15000 },
+        );
+        await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })]).catch(
+          error => {
+            throw new Error('LAN application did not load: ' + name + ' ' + endpoint, { cause: error });
+          },
+        );
         assert.equal(new URL(page.url()).origin, settings.origin);
         const mountedCss = await page.request.get(settings.origin + '/apps/' + name + '/assets/presentation.css');
         assert.match(mountedCss.headers()['content-type'], /^text\/css\b/, name);
@@ -614,9 +838,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
           assert.equal(await homeLink.getAttribute('href'), '/', name);
         }
       }
-      const blocked = await page.evaluate(async () => (await fetch('/apps/switcher/api/devices/test/power', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
-      })).status);
+      const blocked = await page.evaluate(
+        async () =>
+          (
+            await fetch('/apps/switcher/api/devices/test/power', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: '{}',
+            })
+          ).status,
+      );
       assert.equal(blocked, 403);
       await access.update('revoke', credentials.name);
       const revoked = await page.request.get(settings.origin + '/api/v1/status', { failOnStatusCode: false });
@@ -630,8 +861,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   });
 
   await t.test('queue a backup over HTTP and retrieve its durable result independently', async () => {
-    const accepted = await fetch(url + '/api/v1/system/backups', { method: 'POST',
-      headers: { Origin: url, 'X-HomeHub-Client': 'management', Prefer: 'respond-async' } });
+    const accepted = await fetch(url + '/api/v1/system/backups', {
+      method: 'POST',
+      headers: { Origin: url, 'X-HomeHub-Client': 'management', Prefer: 'respond-async' },
+    });
     assert.equal(accepted.status, 202);
     const job = await accepted.json();
     assert.equal(accepted.headers.get('location'), '/api/v1/system/operations/' + job.id);
@@ -643,7 +876,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.ok(backup, 'Completed backup must be independently listed');
     assert.deepEqual(backup.apps, defaultInstalled);
     const support = await fetch(url + '/api/v1/system/support').then(response => response.json());
-    assert.deepEqual(support.apps.map(app => app.id), registered);
+    assert.deepEqual(
+      support.apps.map(app => app.id),
+      registered,
+    );
     assert.ok(support.processes.some(process => process.id === 'camera' && process.kind === 'start'));
     assert.equal(JSON.stringify(support).includes(workspace), false);
     // One ID leads from the request in the Hub to the work that Platform did for it.
@@ -651,13 +887,22 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     let trace;
     await waitFor(async () => (trace = await cli('trace', request)).some(entry => entry.code === 'completed'));
     const run = job.id.replaceAll('-', '');
-    assert.deepEqual(trace.map(({ component, action, code }) => [component, action, code]).sort(), [
-      ['hub', 'POST /api/v1/system/backups', 'http202'], ['hub', 'operation', 'queued'],
-      ['platform', 'backup', 'completed'], ['platform', 'backup', 'started'],
-    ].sort());
+    assert.deepEqual(
+      trace.map(({ component, action, code }) => [component, action, code]).sort(),
+      [
+        ['hub', 'POST /api/v1/system/backups', 'http202'],
+        ['hub', 'operation', 'queued'],
+        ['platform', 'backup', 'completed'],
+        ['platform', 'backup', 'started'],
+      ].sort(),
+    );
     assert.deepEqual([...new Set(trace.flatMap(entry => entry.run ?? []))], [run]);
     assert.deepEqual(await cli('trace', job.id), trace);
-    assert.ok(support.activity.some(entry => entry.component === 'camera' && entry.action === 'process' && entry.code === 'start'));
+    assert.ok(
+      support.activity.some(
+        entry => entry.component === 'camera' && entry.action === 'process' && entry.code === 'start',
+      ),
+    );
   });
 
   await t.test('copy existing browser preferences across camera origins', async () => {
@@ -677,10 +922,15 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await assertNoHorizontalOverflow(page);
       await page.goto(url + '/');
       const cameraLink = page.locator('#home-apps [data-app="camera"]');
-      await page.waitForFunction(() => document.querySelector('#home-apps [data-app="camera"]').hash === '#homehub-theme=light');
+      await page.waitForFunction(
+        () => document.querySelector('#home-apps [data-app="camera"]').hash === '#homehub-theme=light',
+      );
       const held = Promise.withResolvers();
       const module = /\/assets\/(cameras|camera-shell)\.js$/;
-      await page.route(module, async route => { await held.promise; await route.continue().catch(() => {}); });
+      await page.route(module, async route => {
+        await held.promise;
+        await route.continue().catch(() => {});
+      });
       try {
         await cameraLink.click({ noWaitAfter: true });
         await page.waitForURL(cameraUrl + '/cameras/', { waitUntil: 'commit' });
@@ -688,14 +938,22 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         const first = await recordDisplay(page, 'local-camera-early', '.sitebar');
         assert.equal(first.theme, 'light');
         assert.equal(first.root, 'rgb(245, 243, 238)');
-      } finally { held.resolve(); }
+      } finally {
+        held.resolve();
+      }
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
       await page.waitForFunction(() => localStorage.getItem('camera-hub.layout.v1') === '{"columns":"3"}');
-    } finally { await browser.close(); }
+    } finally {
+      await browser.close();
+    }
   });
 
   await t.test('check the GUI launcher against the running installation', async () => {
-    const { stdout, stderr } = await exec(join(install, 'HomeHub.exe'), ['--check'], { cwd: workspace, env, windowsHide: true });
+    const { stdout, stderr } = await exec(join(install, 'HomeHub.exe'), ['--check'], {
+      cwd: workspace,
+      env,
+      windowsHide: true,
+    });
     assert.equal(stdout, '');
     assert.equal(stderr, '');
     // The Platform launcher behind the entry program names what the shortcut would open.
@@ -707,12 +965,24 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
 
   await t.test('the default site is checked without a gateway, and its pin is kept per computer', async () => {
     const site = 'https://home.bargig-furniture.com/';
-    const home = { hub: 'ready', pin: 'auto', target: 'site', url: site, local: url + '/', site, check: true, reason: 'sitePreferred' };
+    const home = {
+      hub: 'ready',
+      pin: 'auto',
+      target: 'site',
+      url: site,
+      local: url + '/',
+      site,
+      check: true,
+      reason: 'sitePreferred',
+    };
     assert.deepEqual(await cli('open-target'), home);
     await ps('Manage', ['open-target', 'site']);
     assert.deepEqual(await state('open-target'), { pin: 'site' });
     assert.deepEqual(await cli('open-target'), { ...home, pin: 'site', check: false, reason: 'pinnedSite' });
-    await assert.rejects(ps('Manage', ['open-target', 'remote']), /Use open-target, or open-target local, site or auto/);
+    await assert.rejects(
+      ps('Manage', ['open-target', 'remote']),
+      /Use open-target, or open-target local, site or auto/,
+    );
     await assert.rejects(cli('open-target-pin', 'Site'), /Use open-target local, site or auto/);
     assert.deepEqual(JSON.parse((await ps('Manage', ['open-target', 'auto'])).stdout), home);
     await assert.rejects(fs.access(join(data, 'state', 'open-target.json')), { code: 'ENOENT' });
@@ -739,11 +1009,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     });
     try {
       assert.equal((await status('camera')).status, 'conflict');
-      assert.equal((await cli('doctor')).components.find(item => item.id === 'camera').listeners[0].processId, process.pid);
+      assert.equal(
+        (await cli('doctor')).components.find(item => item.id === 'camera').listeners[0].processId,
+        process.pid,
+      );
       await assert.rejects(cli('start', 'camera'), /Port conflict/);
       assert.equal(other.listening, true);
       await cli('stop', 'camera');
-    } finally { await new Promise(resolve => other.close(resolve)); }
+    } finally {
+      await new Promise(resolve => other.close(resolve));
+    }
     await cli('shutdown');
     await cli('wait-exit');
     await ps('Manage', ['status']);
@@ -758,8 +1033,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const hub = await status('hub');
     const stableExecutable = join(install, 'tools', 'switcher', 'current', 'SwitcherLocal.exe');
     assert.equal(await usesSwitcherExecutable(stableExecutable), true);
-    assert.equal(await fetch('http://127.0.0.1:' + ports.switcher + '/health')
-      .then(response => response.json()).then(health => health.discovery), 'disabled');
+    assert.equal(
+      await fetch('http://127.0.0.1:' + ports.switcher + '/health')
+        .then(response => response.json())
+        .then(health => health.discovery),
+      'disabled',
+    );
     const fixture = 'CREATE TABLE IF NOT EXISTS homehub_acceptance (value TEXT); ';
     await database(fixture + "INSERT INTO homehub_acceptance VALUES ('before-update');", true);
     const candidate = await variant('switcher');
@@ -786,7 +1065,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
 
   await t.test('device transfer applies to the installed release and keeps imported components stopped', async () => {
     await waitFor(async () => (await status('switcher')).status === 'ready');
-    await database("CREATE TABLE IF NOT EXISTS transfer_fixture (value TEXT); DELETE FROM transfer_fixture; INSERT INTO transfer_fixture VALUES ('source');", true);
+    await database(
+      "CREATE TABLE IF NOT EXISTS transfer_fixture (value TEXT); DELETE FROM transfer_fixture; INSERT INTO transfer_fixture VALUES ('source');",
+      true,
+    );
     const snapshot = await cli('transfer-create', 'switcher');
     assert.equal(snapshot.transfer, true);
     assert.deepEqual(snapshot.apps, ['switcher']);
@@ -830,11 +1112,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     try {
       const message = await Promise.race([
         once(holder.stdout, 'data').then(([output]) => output.toString().trim()),
-        closed.then(([code]) => { throw new Error('The backup lock fixture exited with ' + code); }),
+        closed.then(([code]) => {
+          throw new Error('The backup lock fixture exited with ' + code);
+        }),
       ]);
       assert.equal(message, 'ready');
       await assert.rejects(cli('backup', 'hub'), /Another backup operation is in progress/);
-    } finally { holder.stdin.end(); await closed; }
+    } finally {
+      holder.stdin.end();
+      await closed;
+    }
     assert.ok((await cli('backup', 'hub')).id);
   });
 
@@ -854,31 +1141,40 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     }
   });
 
-  await t.test('disaster restore accepts valid backup data while retaining the corrupt or missing active generation', async () => {
-    const { id: backupId } = await cli('backup', 'switcher');
-    await cli('stop', 'switcher');
-    const first = (await state('switcher')).active;
-    const sqlite = active => join(data, 'apps', 'switcher', active.generation, 'switcher.sqlite3');
-    const invalid = Buffer.from('corrupt existing database fixture');
-    await fs.writeFile(sqlite(first), invalid);
-    await assert.rejects(cli('restore', 'switcher', backupId));
-    await assert.rejects(cli('restore-disaster', 'switcher', backupId), /preserve-original/);
-    const replaced = await cli('restore-disaster', 'switcher', backupId, 'preserve-original');
-    assert.deepEqual(replaced.restored, ['switcher']);
-    assert.equal(replaced.safetyBackupId, null);
-    assert.deepEqual(await fs.readFile(sqlite(first)), invalid);
-    const second = (await state('switcher')).active;
-    assert.notEqual(second.generation, first.generation);
-    await fs.unlink(sqlite(second));
-    await assert.rejects(cli('restore', 'switcher', backupId), /required component database/);
-    const repaired = await cli('restore-disaster', 'switcher', backupId, 'preserve-original');
-    const preserved = await cli('recovery-copies');
-    assert.equal(preserved.find(item => item.id === replaced.recoveryCopyId).components[0].generation, first.generation);
-    assert.equal(preserved.find(item => item.id === repaired.recoveryCopyId).components[0].generation, second.generation);
-    await assert.rejects(fs.access(sqlite(second)), { code: 'ENOENT' });
-    await cli('start', 'switcher');
-    assert.equal((await status('switcher')).status, 'ready');
-  });
+  await t.test(
+    'disaster restore accepts valid backup data while retaining the corrupt or missing active generation',
+    async () => {
+      const { id: backupId } = await cli('backup', 'switcher');
+      await cli('stop', 'switcher');
+      const first = (await state('switcher')).active;
+      const sqlite = active => join(data, 'apps', 'switcher', active.generation, 'switcher.sqlite3');
+      const invalid = Buffer.from('corrupt existing database fixture');
+      await fs.writeFile(sqlite(first), invalid);
+      await assert.rejects(cli('restore', 'switcher', backupId));
+      await assert.rejects(cli('restore-disaster', 'switcher', backupId), /preserve-original/);
+      const replaced = await cli('restore-disaster', 'switcher', backupId, 'preserve-original');
+      assert.deepEqual(replaced.restored, ['switcher']);
+      assert.equal(replaced.safetyBackupId, null);
+      assert.deepEqual(await fs.readFile(sqlite(first)), invalid);
+      const second = (await state('switcher')).active;
+      assert.notEqual(second.generation, first.generation);
+      await fs.unlink(sqlite(second));
+      await assert.rejects(cli('restore', 'switcher', backupId), /required component database/);
+      const repaired = await cli('restore-disaster', 'switcher', backupId, 'preserve-original');
+      const preserved = await cli('recovery-copies');
+      assert.equal(
+        preserved.find(item => item.id === replaced.recoveryCopyId).components[0].generation,
+        first.generation,
+      );
+      assert.equal(
+        preserved.find(item => item.id === repaired.recoveryCopyId).components[0].generation,
+        second.generation,
+      );
+      await assert.rejects(fs.access(sqlite(second)), { code: 'ENOENT' });
+      await cli('start', 'switcher');
+      assert.equal((await status('switcher')).status, 'ready');
+    },
+  );
 
   await t.test('Switcher resumes an interrupted verified directory replacement on its fixed path', async () => {
     await cli('stop', 'switcher');
@@ -900,7 +1196,11 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await fs.cp(join(data, 'backups', sourceBackup), fixture, { recursive: true });
     const { files, ...manifest } = JSON.parse(await fs.readFile(join(fixture, 'backup.json'), 'utf8'));
     await fs.writeFile(join(fixture, 'switcher', 'switcher.sqlite3'), 'invalid sqlite fixture');
-    await seal(fixture, { ...manifest, id: idValue, apps: names.map(name => manifest.apps.find(app => app.id === name)) }, 'backup.json');
+    await seal(
+      fixture,
+      { ...manifest, id: idValue, apps: names.map(name => manifest.apps.find(app => app.id === name)) },
+      'backup.json',
+    );
     await assert.rejects(cli('restore', 'all', idValue), /Activation failed/);
     assert.deepEqual(await Promise.all(names.map(state)), original);
     assert.equal((await status('hub')).status, 'ready');
@@ -930,7 +1230,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal((await cli('dreame-shortcuts')).find(item => item.id === prior.active.generation).files, 1);
     assert.deepEqual(await cli('dreame-shortcuts', prior.active.generation), { recovered: 1 });
     const restored = await state('dreame');
-    assert.equal(await fs.readFile(join(data, 'apps', 'dreame', restored.active.generation, 'room-shortcuts', name), 'utf8'), bytes);
+    assert.equal(
+      await fs.readFile(join(data, 'apps', 'dreame', restored.active.generation, 'room-shortcuts', name), 'utf8'),
+      bytes,
+    );
 
     const currentData = join(data, 'apps', 'dreame', restored.active.generation);
     assert.equal(await fs.readFile(join(currentData, 'session.dpapi'), 'utf8'), 'historical credential fixture');
@@ -960,13 +1263,20 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const source = await fs.readFile(file, 'utf8');
       const anchor = "if (get && path === '/health') {";
       assert.ok(source.includes(anchor));
-      await fs.writeFile(file, source.replace(anchor, anchor + String.raw`
+      await fs.writeFile(
+        file,
+        source.replace(
+          anchor,
+          anchor +
+            String.raw`
         const { pid, mode } = await readFile(${JSON.stringify(control)}, 'utf8').then(JSON.parse).catch(() => ({}));
         if (pid === process.pid && mode === 'hang') return;
         if (pid === process.pid && mode === 'unready') {
           return json(res, 503, { service: 'homehub', processId: process.pid, version: process.env.HOMEHUB_RELEASE_VERSION });
         }
-      `));
+      `,
+        ),
+      );
     });
     await cli('update', 'hub', candidate.folder);
     const hub = await status('hub');
@@ -996,7 +1306,9 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const badActivation = await variant('hub', async folder => {
       const entry = join(folder, 'server.mjs');
       const script = await fs.readFile(entry, 'utf8');
-      await fs.writeFile(entry, `if (!process.env.HOMEHUB_PREFLIGHT) {
+      await fs.writeFile(
+        entry,
+        `if (!process.env.HOMEHUB_PREFLIGHT) {
         const { readFile, access } = await import('node:fs/promises');
         const active = JSON.parse(await readFile(${JSON.stringify(join(data, 'state', 'hub.json'))}, 'utf8'));
         if (active.active.buildId === ${JSON.stringify(old.active.buildId)}) process.exit(6);
@@ -1005,14 +1317,17 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         const restoring = await readFile(${JSON.stringify(join(data, 'state', 'system-restore.json'))}, 'utf8').then(JSON.parse, () => null);
         if (restoring && restoring.phase !== 'committed') process.exit(9);
         if (!await access(${JSON.stringify(allowStartup)}).then(() => true, () => false)) process.exit(7);
-      }\n` + script);
+      }\n` + script,
+      );
     });
     try {
       const committed = await cli('update', 'hub', badActivation.folder);
       assert.equal(committed.restartPending, true);
       assert.equal((await state('hub')).active.buildId, badActivation.buildId);
       assert.equal((await state('hub')).previous.buildId, old.active.buildId);
-    } finally { await fs.writeFile(allowStartup, 'ready'); }
+    } finally {
+      await fs.writeFile(allowStartup, 'ready');
+    }
     await waitFor(async () => (await status('hub')).status === 'ready');
     assert.equal((await fetch(url + '/')).status, 200);
   });
@@ -1056,8 +1371,11 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       for (const name of await fs.readdir(join(install, 'releases'))) {
         const current = await state(name).catch(() => null);
         if (!current) continue;
-        const kept = [...new Set([current.active.buildId, ...(current.previous ? [current.previous.buildId] : [])])].sort();
-        if (JSON.stringify((await fs.readdir(join(install, 'releases', name))).sort()) !== JSON.stringify(kept)) return false;
+        const kept = [
+          ...new Set([current.active.buildId, ...(current.previous ? [current.previous.buildId] : [])]),
+        ].sort();
+        if (JSON.stringify((await fs.readdir(join(install, 'releases', name))).sort()) !== JSON.stringify(kept))
+          return false;
       }
       return true;
     }, 120000);
@@ -1067,55 +1385,90 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     }
   });
 
-  await t.test('keep and restart the committed Platform when the update owner is terminated during a live trial', async () => {
-    const prior = await cli('status');
-    const committed = prior.platformBuildId;
-    const trace = join(data, 'trial-seen');
-    const candidate = await variant('platform', async folder => {
-      const path = join(folder, 'supervisor.mjs');
-      const script = await fs.readFile(path, 'utf8');
-      await fs.writeFile(path, script.replace('await init();',
-        "await fs.writeFile(join(data, 'trial-seen'), String(process.pid)); await delay(20000);\nawait init();"));
-    });
-    const update = await platformUpdate(candidate);
-    const process = spawn('powershell.exe', psArgs('Update', ['platform', '-PackagesOnly'], update),
-      { cwd: update, env, windowsHide: true, stdio: 'ignore' });
-    const exited = new Promise((resolve, reject) => {
-      process.once('error', reject);
-      process.once('exit', resolve);
-    });
-    try {
-      await waitFor(async () => fs.access(trace).then(() => true, () => false));
-      assert.equal((await fs.readFile(join(install, 'platform.active'), 'utf8')).trim(), committed);
-      assert.equal(JSON.parse(await fs.readFile(join(install, 'platform.transaction'), 'utf8')).candidate, candidate.buildId);
-    } finally { process.kill(); await exited; }
-    await waitFor(async () => {
-      const restored = await cli('status').catch(() => null);
-      return restored?.platformBuildId === committed && restored.supervisorProcessId !== prior.supervisorProcessId &&
-        restored.apps.find(app => app.id === 'hub')?.status === 'ready';
-    });
-    await assert.rejects(fs.access(join(install, 'platform.transaction')), { code: 'ENOENT' });
-  });
+  await t.test(
+    'keep and restart the committed Platform when the update owner is terminated during a live trial',
+    async () => {
+      const prior = await cli('status');
+      const committed = prior.platformBuildId;
+      const trace = join(data, 'trial-seen');
+      const candidate = await variant('platform', async folder => {
+        const path = join(folder, 'supervisor.mjs');
+        const script = await fs.readFile(path, 'utf8');
+        await fs.writeFile(
+          path,
+          script.replace(
+            'await init();',
+            "await fs.writeFile(join(data, 'trial-seen'), String(process.pid)); await delay(20000);\nawait init();",
+          ),
+        );
+      });
+      const update = await platformUpdate(candidate);
+      const process = spawn('powershell.exe', psArgs('Update', ['platform', '-PackagesOnly'], update), {
+        cwd: update,
+        env,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      const exited = new Promise((resolve, reject) => {
+        process.once('error', reject);
+        process.once('exit', resolve);
+      });
+      try {
+        await waitFor(async () =>
+          fs.access(trace).then(
+            () => true,
+            () => false,
+          ),
+        );
+        assert.equal((await fs.readFile(join(install, 'platform.active'), 'utf8')).trim(), committed);
+        assert.equal(
+          JSON.parse(await fs.readFile(join(install, 'platform.transaction'), 'utf8')).candidate,
+          candidate.buildId,
+        );
+      } finally {
+        process.kill();
+        await exited;
+      }
+      await waitFor(async () => {
+        const restored = await cli('status').catch(() => null);
+        return (
+          restored?.platformBuildId === committed &&
+          restored.supervisorProcessId !== prior.supervisorProcessId &&
+          restored.apps.find(app => app.id === 'hub')?.status === 'ready'
+        );
+      });
+      await assert.rejects(fs.access(join(install, 'platform.transaction')), { code: 'ENOENT' });
+    },
+  );
 
   await t.test('recover an interrupted update after the supervisor is terminated', async () => {
     const prior = await state('hub');
     const journal = join(data, 'state', 'hub.transaction.json');
-    await fs.writeFile(journal, JSON.stringify({
-      from: prior.active,
-      candidate: { buildId: id(), generation: id() },
-      at: new Date().toISOString(),
-    }));
+    await fs.writeFile(
+      journal,
+      JSON.stringify({
+        from: prior.active,
+        candidate: { buildId: id(), generation: id() },
+        at: new Date().toISOString(),
+      }),
+    );
     const before = await cli('status');
     process.kill(before.supervisorProcessId);
     await waitFor(async () => {
       const next = await cli('status').catch(() => null);
-      return next && before.supervisorProcessId !== next.supervisorProcessId &&
-        next.apps.find(app => app.id === 'hub').status === 'ready';
+      return (
+        next &&
+        before.supervisorProcessId !== next.supervisorProcessId &&
+        next.apps.find(app => app.id === 'hub').status === 'ready'
+      );
     });
     assert.deepEqual(await state('hub'), prior);
     await assert.rejects(fs.access(journal), { code: 'ENOENT' });
-    assert.ok((await cli('events')).some(item => item.id === 'hub' &&
-      item.action === 'recovery' && item.outcome === 'previousStateKept'));
+    assert.ok(
+      (await cli('events')).some(
+        item => item.id === 'hub' && item.action === 'recovery' && item.outcome === 'previousStateKept',
+      ),
+    );
   });
 
   await t.test('a damaged component journal keeps the supervisor and all unrelated components available', async () => {
@@ -1126,81 +1479,118 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     process.kill(before.supervisorProcessId);
     await waitFor(async () => {
       const next = await cli('status').catch(() => null);
-      return next?.versionRecovery.some(item => item.id === 'lighting' && item.status === 'journalUnavailable') &&
-        next.apps.find(app => app.id === 'switcher').status === 'ready';
+      return (
+        next?.versionRecovery.some(item => item.id === 'lighting' && item.status === 'journalUnavailable') &&
+        next.apps.find(app => app.id === 'switcher').status === 'ready'
+      );
     });
     assert.equal((await status('lighting')).reason, 'versionRecoveryRequired');
     assert.equal((await status('lighting')).routable, false);
     await assert.rejects(cli('start', 'lighting'), /Version transaction recovery is required/);
     assert.equal(await fs.readFile(journal, 'utf8'), '{damaged version transaction');
     const running = (await cli('status')).supervisorProcessId;
-    await fs.writeFile(journal, JSON.stringify({ from: prior.active, candidate: { buildId: id(), generation: id() },
-      at: new Date().toISOString() }));
+    await fs.writeFile(
+      journal,
+      JSON.stringify({
+        from: prior.active,
+        candidate: { buildId: id(), generation: id() },
+        at: new Date().toISOString(),
+      }),
+    );
     await waitFor(async () => (await status('lighting')).status === 'ready');
     assert.equal((await cli('status')).supervisorProcessId, running);
     assert.deepEqual(await state('lighting'), prior);
     await assert.rejects(fs.access(journal), { code: 'ENOENT' });
   });
 
-  await t.test('committed updates and backups succeed through a locked version journal and a damaged event journal', async () => {
-    const gate = join(workspace, 'allow-hub-activation');
-    const journal = join(data, 'state', 'hub.transaction.json');
-    const eventFile = join(data, 'events.json');
-    const retained = await fs.readFile(eventFile);
-    const candidate = await variant('hub', async folder => {
-      const path = join(folder, 'server.mjs');
-      const script = await fs.readFile(path, 'utf8');
-      await fs.writeFile(path, `if (process.env.HOMEHUB_PREFLIGHT) {
+  await t.test(
+    'committed updates and backups succeed through a locked version journal and a damaged event journal',
+    async () => {
+      const gate = join(workspace, 'allow-hub-activation');
+      const journal = join(data, 'state', 'hub.transaction.json');
+      const eventFile = join(data, 'events.json');
+      const retained = await fs.readFile(eventFile);
+      const candidate = await variant('hub', async folder => {
+        const path = join(folder, 'server.mjs');
+        const script = await fs.readFile(path, 'utf8');
+        await fs.writeFile(
+          path,
+          `if (process.env.HOMEHUB_PREFLIGHT) {
         const { access } = await import('node:fs/promises');
         const { setTimeout } = await import('node:timers/promises');
         if (await access(${JSON.stringify(journal)}).then(() => true, () => false)) {
           for (let count = 0; count < 400 && !await access(${JSON.stringify(gate)}).then(() => true, () => false); count++) await setTimeout(50);
         }
-      }\n` + script);
-    });
-    let locker, released, update;
-    try {
-      await fs.writeFile(eventFile, '{damaged events');
-      update = cli('update', 'hub', candidate.folder);
-      void update.catch(() => {});
-      await waitFor(() => fs.access(journal).then(() => true, () => false));
-      locker = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        "$f=[IO.File]::Open($env:HOMEHUB_TEST_JOURNAL,'Open','Read','ReadWrite'); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }"],
-      { env: { ...env, HOMEHUB_TEST_JOURNAL: journal }, windowsHide: true });
-      released = once(locker, 'close');
-      await Promise.race([once(locker.stdout, 'data').then(([value]) => assert.equal(value.toString().trim(), 'locked')),
-        released.then(() => assert.fail('The journal holder exited early'))]);
-      await fs.writeFile(gate, 'ready');
-      assert.equal((await update).buildId, candidate.buildId);
-      assert.equal((await state('hub')).active.buildId, candidate.buildId);
-      assert.equal((await cli('status')).versionRecovery.find(item => item.id === 'hub').status, 'cleanupPending');
-      assert.equal((await cli('status')).eventJournal.status, 'journalUnavailable');
-      const point = await cli('backup', 'lighting');
-      await fs.access(join(data, 'backups', point.id, 'backup.json'));
-      assert.equal(await fs.readFile(eventFile, 'utf8'), '{damaged events');
-      await assert.rejects(cli('backup', 'hub'), /Version transaction recovery is required/);
-    } finally {
-      if (locker) { locker.stdin.end(); await released; }
-      await fs.writeFile(gate, 'ready');
-      await update?.catch(() => {});
-      await fs.writeFile(eventFile, retained);
-    }
-    const supervisor = (await cli('status')).supervisorProcessId;
-    await waitFor(async () => {
-      const next = await cli('status');
-      return next.eventJournal.status === 'ready' && !next.versionRecovery.some(item => item.id === 'hub');
-    });
-    assert.equal((await cli('status')).supervisorProcessId, supervisor);
-    assert.ok((await cli('events')).some(entry => entry.id === 'hub' && entry.action === 'update' && entry.outcome === 'ready'));
-    await fs.access(join(data, 'backups', (await cli('backup', 'hub')).id, 'backup.json'));
-  });
+      }\n` + script,
+        );
+      });
+      let locker, released, update;
+      try {
+        await fs.writeFile(eventFile, '{damaged events');
+        update = cli('update', 'hub', candidate.folder);
+        void update.catch(() => {});
+        await waitFor(() =>
+          fs.access(journal).then(
+            () => true,
+            () => false,
+          ),
+        );
+        locker = spawn(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            "$f=[IO.File]::Open($env:HOMEHUB_TEST_JOURNAL,'Open','Read','ReadWrite'); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }",
+          ],
+          { env: { ...env, HOMEHUB_TEST_JOURNAL: journal }, windowsHide: true },
+        );
+        released = once(locker, 'close');
+        await Promise.race([
+          once(locker.stdout, 'data').then(([value]) => assert.equal(value.toString().trim(), 'locked')),
+          released.then(() => assert.fail('The journal holder exited early')),
+        ]);
+        await fs.writeFile(gate, 'ready');
+        assert.equal((await update).buildId, candidate.buildId);
+        assert.equal((await state('hub')).active.buildId, candidate.buildId);
+        assert.equal((await cli('status')).versionRecovery.find(item => item.id === 'hub').status, 'cleanupPending');
+        assert.equal((await cli('status')).eventJournal.status, 'journalUnavailable');
+        const point = await cli('backup', 'lighting');
+        await fs.access(join(data, 'backups', point.id, 'backup.json'));
+        assert.equal(await fs.readFile(eventFile, 'utf8'), '{damaged events');
+        await assert.rejects(cli('backup', 'hub'), /Version transaction recovery is required/);
+      } finally {
+        if (locker) {
+          locker.stdin.end();
+          await released;
+        }
+        await fs.writeFile(gate, 'ready');
+        await update?.catch(() => {});
+        await fs.writeFile(eventFile, retained);
+      }
+      const supervisor = (await cli('status')).supervisorProcessId;
+      await waitFor(async () => {
+        const next = await cli('status');
+        return next.eventJournal.status === 'ready' && !next.versionRecovery.some(item => item.id === 'hub');
+      });
+      assert.equal((await cli('status')).supervisorProcessId, supervisor);
+      assert.ok(
+        (await cli('events')).some(
+          entry => entry.id === 'hub' && entry.action === 'update' && entry.outcome === 'ready',
+        ),
+      );
+      await fs.access(join(data, 'backups', (await cli('backup', 'hub')).id, 'backup.json'));
+    },
+  );
 
   await t.test('a damaged component state is one event in the journal, however many turns meet it', async () => {
     const file = join(data, 'state', 'lighting.json');
     const retained = await fs.readFile(file);
     const { processId } = await status('lighting');
-    const failures = async () => (await cli('events')).filter(entry => entry.id === 'lighting' && entry.action === 'reconcile')
-      .map(entry => entry.outcome);
+    const failures = async () =>
+      (await cli('events'))
+        .filter(entry => entry.id === 'lighting' && entry.action === 'reconcile')
+        .map(entry => entry.outcome);
     assert.deepEqual(await failures(), []);
     try {
       await fs.writeFile(file, '{"damaged":true}');
@@ -1208,49 +1598,80 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await delay(6000); // At least two more turns.
       assert.deepEqual(await failures(), ['operationFailed']);
       assert.equal((await status('lighting')).reason, 'stateCheckFailed');
-    } finally { await fs.writeFile(file, retained); }
+    } finally {
+      await fs.writeFile(file, retained);
+    }
     await waitFor(async () => (await status('lighting')).status === 'ready');
     assert.equal((await status('lighting')).processId, processId);
   });
 
-  await t.test('a new supervisor holds affected components during a failed rollback and retries after the state file is released', async () => {
-    const prior = await Promise.all(['hub', 'lighting'].map(state));
-    const entries = ['hub', 'lighting'].map((name, index) => ({ id: name, before: prior[index],
-      candidate: { buildId: prior[index].active.buildId, generation: id() } }));
-    const journal = join(data, 'state', 'system-restore.json');
-    const before = await cli('status');
-    await fs.writeFile(journal, JSON.stringify({ format: 1, entries }));
-    const stateFile = join(data, 'state', 'hub.json');
-    await fs.writeFile(stateFile, JSON.stringify({
-      ...prior[0], active: entries[0].candidate, previous: prior[0].active,
-    }));
-    const locker = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "$f=[IO.File]::Open($env:HOMEHUB_TEST_STATE,'Open','Read','ReadWrite'); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }"],
-    { env: { ...env, HOMEHUB_TEST_STATE: stateFile }, windowsHide: true });
-    const released = once(locker, 'close');
-    try {
-      await Promise.race([
-        once(locker.stdout, 'data').then(([value]) => assert.equal(value.toString().trim(), 'locked')),
-        released.then(() => { throw new Error('State holder exited early'); }),
-      ]);
-      process.kill(before.supervisorProcessId);
+  await t.test(
+    'a new supervisor holds affected components during a failed rollback and retries after the state file is released',
+    async () => {
+      const prior = await Promise.all(['hub', 'lighting'].map(state));
+      const entries = ['hub', 'lighting'].map((name, index) => ({
+        id: name,
+        before: prior[index],
+        candidate: { buildId: prior[index].active.buildId, generation: id() },
+      }));
+      const journal = join(data, 'state', 'system-restore.json');
+      const before = await cli('status');
+      await fs.writeFile(journal, JSON.stringify({ format: 1, entries }));
+      const stateFile = join(data, 'state', 'hub.json');
+      await fs.writeFile(
+        stateFile,
+        JSON.stringify({
+          ...prior[0],
+          active: entries[0].candidate,
+          previous: prior[0].active,
+        }),
+      );
+      const locker = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "$f=[IO.File]::Open($env:HOMEHUB_TEST_STATE,'Open','Read','ReadWrite'); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }",
+        ],
+        { env: { ...env, HOMEHUB_TEST_STATE: stateFile }, windowsHide: true },
+      );
+      const released = once(locker, 'close');
+      try {
+        await Promise.race([
+          once(locker.stdout, 'data').then(([value]) => assert.equal(value.toString().trim(), 'locked')),
+          released.then(() => {
+            throw new Error('State holder exited early');
+          }),
+        ]);
+        process.kill(before.supervisorProcessId);
+        await waitFor(async () => {
+          const current = await cli('status').catch(() => null);
+          return (
+            current?.restoreRecovery.status === 'recoveryRequired' &&
+            current.apps.find(app => app.id === 'switcher').status === 'ready'
+          );
+        });
+        assert.equal((await status('hub')).reason, 'restoreRecoveryRequired');
+        await assert.rejects(cli('restart', 'lighting'), /Restore recovery is required/);
+        await fs.access(journal);
+      } finally {
+        locker.stdin.end();
+        await released;
+      }
       await waitFor(async () => {
-        const current = await cli('status').catch(() => null);
-        return current?.restoreRecovery.status === 'recoveryRequired' && current.apps.find(app => app.id === 'switcher').status === 'ready';
+        const next = await cli('status').catch(() => null);
+        return (
+          next &&
+          before.supervisorProcessId !== next.supervisorProcessId &&
+          next.apps.find(app => app.id === 'hub').status === 'ready'
+        );
       });
-      assert.equal((await status('hub')).reason, 'restoreRecoveryRequired');
-      await assert.rejects(cli('restart', 'lighting'), /Restore recovery is required/);
-      await fs.access(journal);
-    } finally { locker.stdin.end(); await released; }
-    await waitFor(async () => {
-      const next = await cli('status').catch(() => null);
-      return next && before.supervisorProcessId !== next.supervisorProcessId &&
-        next.apps.find(app => app.id === 'hub').status === 'ready';
-    });
-    assert.deepEqual(await Promise.all(['hub', 'lighting'].map(state)), prior);
-    await assert.rejects(fs.access(journal), { code: 'ENOENT' });
-    assert.ok((await cli('events')).some(item => item.id === 'hub' && item.outcome === 'restoreReverted'));
-  });
+      assert.deepEqual(await Promise.all(['hub', 'lighting'].map(state)), prior);
+      await assert.rejects(fs.access(journal), { code: 'ENOENT' });
+      assert.ok((await cli('events')).some(item => item.id === 'hub' && item.outcome === 'restoreReverted'));
+    },
+  );
 
   await t.test('a damaged restore journal preserves diagnostic access and blocks conflicting actions', async () => {
     const journal = join(data, 'state', 'system-restore.json');
@@ -1261,8 +1682,13 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await waitFor(async () => (await cli('status').catch(() => null))?.restoreRecovery.status === 'journalUnavailable');
     await assert.rejects(cli('start', 'hub'), /Restore recovery is required/);
     assert.equal(await fs.readFile(journal, 'utf8'), '{damaged fixture');
-    await fs.writeFile(journal, JSON.stringify({ format: 1, entries: [{ id: 'hub', before: prior,
-      candidate: { buildId: id(), generation: id() } }] }));
+    await fs.writeFile(
+      journal,
+      JSON.stringify({
+        format: 1,
+        entries: [{ id: 'hub', before: prior, candidate: { buildId: id(), generation: id() } }],
+      }),
+    );
     assert.equal((await cli('restore-recovery')).status, 'clear');
     await waitFor(async () => (await status('hub')).status === 'ready');
   });
@@ -1272,11 +1698,17 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   t.after(() => passphrase.fill(0));
   await t.test('create and encrypt a portable backup containing independently verifiable code and data', async () => {
     await waitFor(async () => (await status('switcher')).status === 'ready');
-    await database("CREATE TABLE homehub_portable_marker (value TEXT); INSERT INTO homehub_portable_marker VALUES ('portable');", true);
+    await database(
+      "CREATE TABLE homehub_portable_marker (value TEXT); INSERT INTO homehub_portable_marker VALUES ('portable');",
+      true,
+    );
     portable = await cli('backup-portable', 'switcher');
     const directory = join(data, 'backups', portable.id);
     assert.equal((await release(join(directory, 'platform'), 'platform')).id, 'platform');
-    assert.equal((await release(join(directory, 'releases/switcher'), 'switcher')).buildId, (await state('switcher')).active.buildId);
+    assert.equal(
+      (await release(join(directory, 'releases/switcher'), 'switcher')).buildId,
+      (await state('switcher')).active.buildId,
+    );
     const settings = JSON.parse(await fs.readFile(join(directory, 'system-settings.json'), 'utf8'));
     assert.equal(settings.format, 1);
     assert.ok(settings.reconfigure.includes('lanCertificate'));
@@ -1298,10 +1730,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const runtime = await variant('platform', async folder => {
       const config = join(folder, 'apps.json');
       const spec = JSON.parse(await fs.readFile(config, 'utf8'));
-      Object.assign(spec.apps.hub, { dataSchema: 2, persistent: ['settings-v2.json'], requiredPersistent: ['settings-v2.json'],
-        historicalData: { 1: { persistent: ['settings-v1.json'], requiredPersistent: ['settings-v1.json'] } } });
+      Object.assign(spec.apps.hub, {
+        dataSchema: 2,
+        persistent: ['settings-v2.json'],
+        requiredPersistent: ['settings-v2.json'],
+        historicalData: { 1: { persistent: ['settings-v1.json'], requiredPersistent: ['settings-v1.json'] } },
+      });
       await fs.writeFile(config, JSON.stringify(spec));
-      await fs.appendFile(join(folder, 'data-migrations.mts'), `
+      await fs.appendFile(
+        join(folder, 'data-migrations.mts'),
+        `
         {
           const { readFile, rename } = await import('node:fs/promises');
           const { join } = await import('node:path');
@@ -1309,7 +1747,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
           dataValidators.set('hub', new Map([[2, async folder => {
             if (JSON.parse(await readFile(join(folder, 'settings-v2.json'), 'utf8')).theme !== 'dark') throw new Error('Invalid theme');
           }]]));
-        }`);
+        }`,
+      );
     });
     await ps('Update', ['platform', '-PackagesOnly'], await platformUpdate(runtime));
     const v1 = await cli('backup', 'hub');
@@ -1319,7 +1758,9 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const damaged = await variant('hub', async folder => {
       const server = join(folder, 'server.mjs');
       const original = await fs.readFile(server, 'utf8');
-      await fs.writeFile(server, `
+      await fs.writeFile(
+        server,
+        `
         if (process.env.HOMEHUB_PREFLIGHT === '1') {
           const { dirname, join } = await import('node:path');
           const { access, writeFile } = await import('node:fs/promises');
@@ -1328,7 +1769,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
             await writeFile(path, '{"theme":"broken"}');
           }
         }
-      ` + original);
+      ` + original,
+      );
     });
     const { files: damagedFiles, ...damagedManifest } = await release(damaged.folder, 'hub');
     await seal(damaged.folder, { ...damagedManifest, dataSchema: 2 });
@@ -1340,128 +1782,217 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const v2File = join(layout(current.active.generation), 'settings-v2.json');
     assert.equal(await fs.readFile(v2File, 'utf8'), '{"theme":"dark"}');
     assert.equal(await fs.readFile(original, 'utf8'), '{"theme":"dark"}');
-    assert.equal(JSON.parse(await fs.readFile(join(layout(current.active.generation), '.homehub-data.json'))).version, 2);
+    assert.equal(
+      JSON.parse(await fs.readFile(join(layout(current.active.generation), '.homehub-data.json'))).version,
+      2,
+    );
     const saved = await cli('backup', 'all');
-    assert.equal(await fs.readFile(join(data, 'backups', saved.id, 'hub', 'settings-v2.json'), 'utf8'), '{"theme":"dark"}');
+    assert.equal(
+      await fs.readFile(join(data, 'backups', saved.id, 'hub', 'settings-v2.json'), 'utf8'),
+      '{"theme":"dark"}',
+    );
     await cli('rollback', 'hub');
     current = await state('hub');
     assert.equal(current.active.buildId, originalHub.active.buildId);
-    assert.equal(await fs.readFile(join(layout(current.active.generation), 'settings-v1.json'), 'utf8'), '{"theme":"dark"}');
+    assert.equal(
+      await fs.readFile(join(layout(current.active.generation), 'settings-v1.json'), 'utf8'),
+      '{"theme":"dark"}',
+    );
     await cli('update', 'hub', newer.folder);
     await cli('restore', 'hub', v1.id);
     current = await state('hub');
     assert.equal(current.active.buildId, originalHub.active.buildId);
-    assert.equal(JSON.parse(await fs.readFile(join(layout(current.active.generation), '.homehub-data.json'))).version, 1);
-    assert.equal(await fs.readFile(join(layout(current.active.generation), 'settings-v1.json'), 'utf8'), '{"theme":"dark"}');
+    assert.equal(
+      JSON.parse(await fs.readFile(join(layout(current.active.generation), '.homehub-data.json'))).version,
+      1,
+    );
+    assert.equal(
+      await fs.readFile(join(layout(current.active.generation), 'settings-v1.json'), 'utf8'),
+      '{"theme":"dark"}',
+    );
     assert.deepEqual(await state('switcher'), other);
   });
 
-  await t.test('the sealed Platform starts the shadow agent and keeps device engines stopped after restart', async () => {
-    const runtime = await platform();
-    const manifest = await release(runtime, 'platform');
-    assert.equal(manifest.clusterShadow, 1);
-    assert.equal(manifest.clusterEnrollmentGuard, 1);
-    const files = await fs.readdir(join(runtime, 'cluster'));
-    assert.ok(files.includes('agent.mts'));
-    assert.ok(!files.includes('lab.mts'));
-    assert.ok(!files.includes('lighting-dispatch.mts'));
-    assert.equal((await cli('cluster-status')).mode, 'standalone');
-    const config = ['http://127.0.0.1:54321', crypto.randomUUID(), 'sb_publishable_fixture', 'Shadow fixture'];
-    await assert.rejects(cli('cluster-shadow', ...config), /Stop all managed hardware components/);
-    for (const app of (await cli('status')).apps) {
-      if (app.id !== 'hub' && app.desired === 'running') await cli('stop', app.id);
-    }
-    assert.equal((await cli('cluster-shadow', ...config)).state, 'signInRequired');
-    assert.equal((await cli('cluster-status')).lightingPilot.state, 'disabled');
-    await assert.rejects(cli('cluster-lighting-pilot', 'enable', crypto.randomUUID(), '192.168.0.112'),
-      /Lighting pilot readiness failed/);
-    await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
-    await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
-    await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
-    await assert.rejects(cli('cluster-power-preflight', 'lighting', crypto.randomUUID(), '192.168.0.112'),
-      /Synchronize an approved shadow installation/);
-    const lighting = await artifact('lighting');
-    const lightingManifest = await release(lighting, 'lighting');
-    assert.equal(lightingManifest.clusterPowerPreflight, 1);
-    assert.equal(lightingManifest.clusterPowerWorker, 4);
-    await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
-      ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
-    /Lighting identity or main channel readback was not verified/);
-    const { openLightingWorker } = await import(pathToFileURL(join(runtime, 'cluster', 'lighting-wire.mts')));
-    const lightingEntry = join(lighting, registry.apps.lighting.entry);
-    const worker = await openLightingWorker(lightingEntry, AbortSignal.timeout(45000), env);
-    try {
-      assert.equal(worker.active, true);
-      await assert.rejects(async () => {
-        const unexpected = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
-        await unexpected.close();
-      }, /Lighting worker was unavailable/);
-      // An independent offline run can reserve its own namespace without
-      // releasing the first worker or acquiring the production reservation.
-      const independent = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000),
-        { ...env, HOMEHUB_LIGHTING_TEST_SCOPE: id() });
+  await t.test(
+    'the sealed Platform starts the shadow agent and keeps device engines stopped after restart',
+    async () => {
+      const runtime = await platform();
+      const manifest = await release(runtime, 'platform');
+      assert.equal(manifest.clusterShadow, 1);
+      assert.equal(manifest.clusterEnrollmentGuard, 1);
+      const files = await fs.readdir(join(runtime, 'cluster'));
+      assert.ok(files.includes('agent.mts'));
+      assert.ok(!files.includes('lab.mts'));
+      assert.ok(!files.includes('lighting-dispatch.mts'));
+      assert.equal((await cli('cluster-status')).mode, 'standalone');
+      const config = ['http://127.0.0.1:54321', crypto.randomUUID(), 'sb_publishable_fixture', 'Shadow fixture'];
+      await assert.rejects(cli('cluster-shadow', ...config), /Stop all managed hardware components/);
+      for (const app of (await cli('status')).apps) {
+        if (app.id !== 'hub' && app.desired === 'running') await cli('stop', app.id);
+      }
+      assert.equal((await cli('cluster-shadow', ...config)).state, 'signInRequired');
+      assert.equal((await cli('cluster-status')).lightingPilot.state, 'disabled');
+      await assert.rejects(
+        cli('cluster-lighting-pilot', 'enable', crypto.randomUUID(), '192.168.0.112'),
+        /Lighting pilot readiness failed/,
+      );
+      await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
+      await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
+      await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
+      await assert.rejects(
+        cli('cluster-power-preflight', 'lighting', crypto.randomUUID(), '192.168.0.112'),
+        /Synchronize an approved shadow installation/,
+      );
+      const lighting = await artifact('lighting');
+      const lightingManifest = await release(lighting, 'lighting');
+      assert.equal(lightingManifest.clusterPowerPreflight, 1);
+      assert.equal(lightingManifest.clusterPowerWorker, 4);
+      await assert.rejects(
+        exec(join(lighting, registry.apps.lighting.entry), ['--homehub-power-preflight', '0x23', '127.0.0.1'], {
+          cwd: workspace,
+          env,
+          windowsHide: true,
+          timeout: 12000,
+        }),
+        /Lighting identity or main channel readback was not verified/,
+      );
+      const { openLightingWorker } = await import(pathToFileURL(join(runtime, 'cluster', 'lighting-wire.mts')));
+      const lightingEntry = join(lighting, registry.apps.lighting.entry);
+      const worker = await openLightingWorker(lightingEntry, AbortSignal.timeout(45000), env);
       try {
-        assert.equal(independent.active, true);
-        await assert.rejects(independent.inspect({ deviceId: crypto.randomUUID(), vendorRef: '0x23',
-          address: '192.168.0.112' }), /Lighting target or coordinator was unavailable/);
         assert.equal(worker.active, true);
-      } finally { await independent.close(); }
-      await assert.rejects(worker.dispatch({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }, {
-        origin: config[0], home: config[1], node: crypto.randomUUID(), publishableKey: config[2], accessToken: 'invalid',
-      }, { occurrenceUtc: new Date().toISOString(), power: true, deviceRevision: 1, definitionRevision: 1 }),
-      /Lighting target or coordinator was unavailable/);
-      assert.equal(worker.active, true);
-    } finally { await worker.close(); }
-    const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
-    await replacement.close();
-    const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
-    for (const adapter of ['climate', 'lighting']) {
-      const bundle = await artifact(adapter);
-      assert.equal((await release(bundle, adapter)).clusterSchedulePreview, 1);
-      const device = crypto.randomUUID();
-      const schedule = crypto.randomUUID();
-      const input = {
-        afterUtc: '2026-12-06T18:50:00Z', throughUtc: '2026-12-06T19:10:00Z',
-        catalog: { cursor: 1, items: [{ id: device, revision: 1, value: {
-          adapter, name: 'Schedule fixture', room: '', vendorRef: adapter === 'climate' ? '112233445566' : '0x23',
-        } }] },
-        definitions: { adapter, cursor: 1, items: [{ id: schedule, revision: 1, kind: 'schedule', value: {
-          name: 'Schedule fixture', cadence: 'weekly', days: [6], time: '21:00', end: null, at: null,
-          enabled: true, devices: [device], profile: null, skipUtc: null, pausedUntil: null,
-          action: adapter === 'climate' ? { power: 1 } : { main_power: true },
-        } }] },
-      };
-      const plan = await schedulePreview(join(bundle, registry.apps[adapter].entry), input);
-      assert.equal(plan.adapter, adapter);
-      assert.equal(plan.writeReady, false);
-      assert.equal(plan.operations.length, 1);
-      assert.equal(plan.operations[0].occurrenceUtc, '2026-12-06T19:00:00.000000Z');
-      assert.equal(plan.operations[0].members[0].scheduleId, schedule);
-    }
-    await cli('shutdown');
-    await cli('wait-exit');
-    const launcher = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], { cwd: runtime, env, windowsHide: true, stdio: 'ignore' });
-    launcher.unref();
-    await waitFor(async () => (await status('hub').catch(() => null))?.status === 'ready');
-    const after = await cli('status');
-    assert.equal(after.cluster.mode, 'shadow');
-    assert.equal(after.cluster.writeReady, false);
-    assert.equal(after.lan.listening, false);
-    assert.ok(after.apps.every(app => app.id === 'hub' || (app.processId === null && app.desired !== 'running')));
-    await assert.rejects(cli('start', 'climate'), /unavailable in shadow mode/);
-    await cli('shutdown');
-    await cli('wait-exit');
-    await fs.unlink(join(data, 'state', 'cluster-shadow.json'));
-    const recovered = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], { cwd: runtime, env, windowsHide: true, stdio: 'ignore' });
-    recovered.unref();
-    await waitFor(async () => (await status('hub').catch(() => null))?.status === 'ready');
-    const protectedStatus = await cli('status');
-    assert.equal(protectedStatus.cluster.state, 'configurationError');
-    assert.equal(protectedStatus.cluster.mode, 'shadow');
-    assert.equal(protectedStatus.lan.listening, false);
-    assert.ok(protectedStatus.apps.every(app => app.id === 'hub' || app.processId === null));
-    await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
-  });
+        await assert.rejects(async () => {
+          const unexpected = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
+          await unexpected.close();
+        }, /Lighting worker was unavailable/);
+        // An independent offline run can reserve its own namespace without
+        // releasing the first worker or acquiring the production reservation.
+        const independent = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), {
+          ...env,
+          HOMEHUB_LIGHTING_TEST_SCOPE: id(),
+        });
+        try {
+          assert.equal(independent.active, true);
+          await assert.rejects(
+            independent.inspect({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }),
+            /Lighting target or coordinator was unavailable/,
+          );
+          assert.equal(worker.active, true);
+        } finally {
+          await independent.close();
+        }
+        await assert.rejects(
+          worker.dispatch(
+            { deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' },
+            {
+              origin: config[0],
+              home: config[1],
+              node: crypto.randomUUID(),
+              publishableKey: config[2],
+              accessToken: 'invalid',
+            },
+            { occurrenceUtc: new Date().toISOString(), power: true, deviceRevision: 1, definitionRevision: 1 },
+          ),
+          /Lighting target or coordinator was unavailable/,
+        );
+        assert.equal(worker.active, true);
+      } finally {
+        await worker.close();
+      }
+      const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
+      await replacement.close();
+      const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
+      for (const adapter of ['climate', 'lighting']) {
+        const bundle = await artifact(adapter);
+        assert.equal((await release(bundle, adapter)).clusterSchedulePreview, 1);
+        const device = crypto.randomUUID();
+        const schedule = crypto.randomUUID();
+        const input = {
+          afterUtc: '2026-12-06T18:50:00Z',
+          throughUtc: '2026-12-06T19:10:00Z',
+          catalog: {
+            cursor: 1,
+            items: [
+              {
+                id: device,
+                revision: 1,
+                value: {
+                  adapter,
+                  name: 'Schedule fixture',
+                  room: '',
+                  vendorRef: adapter === 'climate' ? '112233445566' : '0x23',
+                },
+              },
+            ],
+          },
+          definitions: {
+            adapter,
+            cursor: 1,
+            items: [
+              {
+                id: schedule,
+                revision: 1,
+                kind: 'schedule',
+                value: {
+                  name: 'Schedule fixture',
+                  cadence: 'weekly',
+                  days: [6],
+                  time: '21:00',
+                  end: null,
+                  at: null,
+                  enabled: true,
+                  devices: [device],
+                  profile: null,
+                  skipUtc: null,
+                  pausedUntil: null,
+                  action: adapter === 'climate' ? { power: 1 } : { main_power: true },
+                },
+              },
+            ],
+          },
+        };
+        const plan = await schedulePreview(join(bundle, registry.apps[adapter].entry), input);
+        assert.equal(plan.adapter, adapter);
+        assert.equal(plan.writeReady, false);
+        assert.equal(plan.operations.length, 1);
+        assert.equal(plan.operations[0].occurrenceUtc, '2026-12-06T19:00:00.000000Z');
+        assert.equal(plan.operations[0].members[0].scheduleId, schedule);
+      }
+      await cli('shutdown');
+      await cli('wait-exit');
+      const launcher = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], {
+        cwd: runtime,
+        env,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      launcher.unref();
+      await waitFor(async () => (await status('hub').catch(() => null))?.status === 'ready');
+      const after = await cli('status');
+      assert.equal(after.cluster.mode, 'shadow');
+      assert.equal(after.cluster.writeReady, false);
+      assert.equal(after.lan.listening, false);
+      assert.ok(after.apps.every(app => app.id === 'hub' || (app.processId === null && app.desired !== 'running')));
+      await assert.rejects(cli('start', 'climate'), /unavailable in shadow mode/);
+      await cli('shutdown');
+      await cli('wait-exit');
+      await fs.unlink(join(data, 'state', 'cluster-shadow.json'));
+      const recovered = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], {
+        cwd: runtime,
+        env,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      recovered.unref();
+      await waitFor(async () => (await status('hub').catch(() => null))?.status === 'ready');
+      const protectedStatus = await cli('status');
+      assert.equal(protectedStatus.cluster.state, 'configurationError');
+      assert.equal(protectedStatus.cluster.mode, 'shadow');
+      assert.equal(protectedStatus.lan.listening, false);
+      assert.ok(protectedStatus.apps.every(app => app.id === 'hub' || app.processId === null));
+      await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
+    },
+  );
 
   await t.test('migrate a legacy SQLite database without modifying the source', async migration => {
     const oldData = join(legacy, 'SwitcherLocal');
@@ -1469,7 +2000,9 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await fs.mkdir(oldData, { recursive: true });
     const seed = new DatabaseSync(oldDb);
     try {
-      seed.exec("PRAGMA journal_mode=WAL; CREATE TABLE homehub_acceptance (value TEXT); INSERT INTO homehub_acceptance VALUES ('legacy');");
+      seed.exec(
+        "PRAGMA journal_mode=WAL; CREATE TABLE homehub_acceptance (value TEXT); INSERT INTO homehub_acceptance VALUES ('legacy');",
+      );
       await cli('shutdown');
       await cli('wait-exit');
       const newWorkspace = await testWorkspace(migration, 'migration');
@@ -1478,9 +2011,15 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const readNode = async (cmd, ...args) => {
         const key = (await fs.readFile(join(env.HOMEHUB_INSTALL, 'platform.active'), 'utf8')).trim();
         const runtime = join(env.HOMEHUB_INSTALL, 'runtime', key);
-        const { stdout } = await exec(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), cmd, ...args], {
-          cwd: newWorkspace, env, windowsHide: true,
-        });
+        const { stdout } = await exec(
+          join(runtime, 'node.exe'),
+          ['--no-warnings', join(runtime, 'cli.mjs'), cmd, ...args],
+          {
+            cwd: newWorkspace,
+            env,
+            windowsHide: true,
+          },
+        );
         return JSON.parse(stdout);
       };
       await fs.mkdir(env.HOMEHUB_DATA, { recursive: true });
@@ -1488,31 +2027,47 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       try {
         await ps('Manage', ['migrate', 'switcher', oldData]);
         const next = JSON.parse(await fs.readFile(join(env.HOMEHUB_DATA, 'state/switcher.json'), 'utf8'));
-        const db = new DatabaseSync(join(env.HOMEHUB_DATA, 'apps', 'switcher', next.active.generation, 'switcher.sqlite3'));
+        const db = new DatabaseSync(
+          join(env.HOMEHUB_DATA, 'apps', 'switcher', next.active.generation, 'switcher.sqlite3'),
+        );
         try {
           assert.equal(db.prepare('SELECT value FROM homehub_acceptance').get().value, 'legacy');
           db.exec("UPDATE homehub_acceptance SET value='new';");
           assert.equal(seed.prepare('SELECT value FROM homehub_acceptance').get().value, 'legacy');
-        } finally { db.close(); }
+        } finally {
+          db.close();
+        }
         if (portable) {
           // Remove only the synthetic installation pointer and retain its data to test a missing component.
           await readNode('stop', 'switcher');
           await fs.unlink(join(env.HOMEHUB_DATA, 'state/switcher.json'));
           const build = (await fs.readFile(join(env.HOMEHUB_INSTALL, 'platform.active'), 'utf8')).trim();
-          const imported = await archiveCli(join(env.HOMEHUB_INSTALL, 'runtime', build), passphrase, 'backup-import', encryptedBackup);
+          const imported = await archiveCli(
+            join(env.HOMEHUB_INSTALL, 'runtime', build),
+            passphrase,
+            'backup-import',
+            encryptedBackup,
+          );
           assert.deepEqual(imported, { id: portable.id, portable: true, verified: true });
           const restored = await readNode('restore-portable', 'all', portable.id);
           assert.deepEqual(restored.restored, ['switcher']);
           const pointer = JSON.parse(await fs.readFile(join(env.HOMEHUB_DATA, 'state/switcher.json'), 'utf8'));
           assert.equal(pointer.desired, 'stopped');
-          const restoredDb = new DatabaseSync(join(env.HOMEHUB_DATA, 'apps', 'switcher', pointer.active.generation, 'switcher.sqlite3'));
-          try { assert.equal(restoredDb.prepare('SELECT value FROM homehub_portable_marker').get().value, 'portable'); }
-          finally { restoredDb.close(); }
+          const restoredDb = new DatabaseSync(
+            join(env.HOMEHUB_DATA, 'apps', 'switcher', pointer.active.generation, 'switcher.sqlite3'),
+          );
+          try {
+            assert.equal(restoredDb.prepare('SELECT value FROM homehub_portable_marker').get().value, 'portable');
+          } finally {
+            restoredDb.close();
+          }
         }
       } finally {
         await readNode('shutdown').catch(() => {});
         await readNode('wait-exit').catch(() => {});
       }
-    } finally { seed.close(); }
+    } finally {
+      seed.close();
+    }
   });
 });

@@ -1,8 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addressLookupGate, backgroundConnectionRecovery } from '../connection-recovery.mjs';
-import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, repairedEnginePeers, groupLocationInProgress,
-  shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs } from '../public/live-policy.js';
+import {
+  canAutoLocate,
+  canVerifyRejectedAddress,
+  verifiedAddressRetry,
+  repairedEnginePeers,
+  groupLocationInProgress,
+  shouldLocateAfterTransport,
+  reserveAddressLookup,
+  reserveCatalogConnectionRetry,
+  nativeStablePlaybackMs,
+} from '../public/live-policy.js';
 
 test('background authentication cooldown covers both lenses but not other cameras or accounts', () => {
   let time = 1000;
@@ -48,7 +57,6 @@ test('automatic address discovery never competes with an active or opening sibli
   assert.equal(canAutoLocate(camera, [camera, { features: { group: 'other' }, wanted: true }]), true);
 });
 
-
 test('a rejected camera can verify its address once without reopening an unchanged address or active sibling', () => {
   const camera = { features: { group: 'dual' }, authAddressBlocked: true, wanted: true };
   const peer = { features: { group: 'dual' }, authAddressBlocked: true, wanted: true };
@@ -60,9 +68,10 @@ test('a rejected camera can verify its address once without reopening an unchang
   assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], false), []);
   assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], undefined), []);
   assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], true), [camera, peer]);
-  assert.deepEqual(verifiedAddressRetry(camera, [camera, { ...peer, authAddressBlocked: false }, other], true), [camera]);
+  assert.deepEqual(verifiedAddressRetry(camera, [camera, { ...peer, authAddressBlocked: false }, other], true), [
+    camera,
+  ]);
 });
-
 
 test('short successful pictures do not qualify as a stable native connection and do not justify address discovery', () => {
   assert.ok(nativeStablePlaybackMs > 25000);
@@ -106,7 +115,8 @@ test('server locate gate reserves once per physical group and returns the remain
 test('a native media failure or failed shared/warming operation fences background opens for both lenses', () => {
   let now = 1000;
   const recovery = backgroundConnectionRecovery({ now: () => now });
-  const left = { group: 'dual', lens: '0' }, right = { group: 'dual', lens: '1' };
+  const left = { group: 'dual', lens: '0' },
+    right = { group: 'dual', lens: '1' };
   recovery.failed(left, 'cameraUnavailable', 'sharedLive');
   assert.equal(recovery.retryAt(right), 61000);
   now = 2000;

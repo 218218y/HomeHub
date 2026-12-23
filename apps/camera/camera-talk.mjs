@@ -23,8 +23,9 @@ export function talkActive(session) {
 // Keep unrelated clients independent; a tab may not open a second camera
 // until the previous speaker has completed its stop/recovery.
 export function otherTalkActive(sessions, session) {
-  return Boolean(session && [...sessions].some(other => other !== session &&
-    other.tab === session.tab && talkActive(other)));
+  return Boolean(
+    session && [...sessions].some(other => other !== session && other.tab === session.tab && talkActive(other)),
+  );
 }
 
 export function supportsTalk(target) {
@@ -33,22 +34,44 @@ export function supportsTalk(target) {
 
 export async function talkCommand(session, id, value, signal) {
   const { action, view, lease, generation, packets, probe, frameMs, codec } = value ?? {};
-  if (!Object.hasOwn(commands, action) || typeof view !== 'string' || !uuid.test(view) ||
-      typeof lease !== 'string' || !uuid.test(lease) ||
-      !Number.isSafeInteger(generation) || generation < 1 ||
-      Object.keys(value).some(key => !['action', 'view', 'lease', 'generation', 'packets', 'probe', 'frameMs', 'codec'].includes(key)) ||
-      (codec !== undefined && (action !== 'start' || codec !== 'pcma'))) {
+  if (
+    !Object.hasOwn(commands, action) ||
+    typeof view !== 'string' ||
+    !uuid.test(view) ||
+    typeof lease !== 'string' ||
+    !uuid.test(lease) ||
+    !Number.isSafeInteger(generation) ||
+    generation < 1 ||
+    Object.keys(value).some(
+      key => !['action', 'view', 'lease', 'generation', 'packets', 'probe', 'frameMs', 'codec'].includes(key),
+    ) ||
+    (codec !== undefined && (action !== 'start' || codec !== 'pcma'))
+  ) {
     throw new DeviceError('invalidRequest', 400);
   }
-  if (action === 'frames' ? !Array.isArray(packets) || packets.length < 1 || packets.length > 12 ||
-    packets.some(packet => typeof packet !== 'string' || packet.length === 0 || packet.length > 856 ||
-      !base64.test(packet) || Buffer.from(packet, 'base64').byteLength > 640) : packets !== undefined) {
+  if (
+    action === 'frames'
+      ? !Array.isArray(packets) ||
+        packets.length < 1 ||
+        packets.length > 12 ||
+        packets.some(
+          packet =>
+            typeof packet !== 'string' ||
+            packet.length === 0 ||
+            packet.length > 856 ||
+            !base64.test(packet) ||
+            Buffer.from(packet, 'base64').byteLength > 640,
+        )
+      : packets !== undefined
+  ) {
     throw new DeviceError('invalidRequest', 400);
   }
   // frameMs is a lab override. The standard packet duration comes from the camera profile.
-  const invalidProbe = action === 'start'
-    ? (probe !== undefined && probe !== true) || (frameMs !== undefined && (probe !== true || ![20, 40].includes(frameMs)))
-    : probe !== undefined || frameMs !== undefined;
+  const invalidProbe =
+    action === 'start'
+      ? (probe !== undefined && probe !== true) ||
+        (frameMs !== undefined && (probe !== true || ![20, 40].includes(frameMs)))
+      : probe !== undefined || frameMs !== undefined;
   if (invalidProbe) {
     throw new DeviceError('invalidRequest', 400);
   }
@@ -60,9 +83,13 @@ export async function talkCommand(session, id, value, signal) {
   if (!current || !session.talk || session.closing) {
     throw new DeviceError('sessionExpired', 410);
   }
-  if ((action === 'start' && (codec === 'pcma') !== (session.talkPCMA === true)) ||
-      (session.talkPCMA && (frameMs === 20 ||
-        (action === 'frames' && (packets.length > 6 || packets.some(packet => Buffer.from(packet, 'base64').length !== 320)))))) {
+  if (
+    (action === 'start' && (codec === 'pcma') !== (session.talkPCMA === true)) ||
+    (session.talkPCMA &&
+      (frameMs === 20 ||
+        (action === 'frames' &&
+          (packets.length > 6 || packets.some(packet => Buffer.from(packet, 'base64').length !== 320)))))
+  ) {
     throw new DeviceError('invalidRequest', 400);
   }
   let turn = session.talkTurn;
@@ -78,8 +105,16 @@ export async function talkCommand(session, id, value, signal) {
     // A stop can arrive first if the browser cancels an in-flight start.
     if (!newTurn) throw new DeviceError('sessionExpired', 410);
     try {
-      const result = requireReceipt(await session.command(commands.start, { talkLease: lease,
-        ...(probe === true && { talkProbe: true, talkFrameMs: frameMs ?? (session.talkPCMA ? 40 : 20) }) }, signal));
+      const result = requireReceipt(
+        await session.command(
+          commands.start,
+          {
+            talkLease: lease,
+            ...(probe === true && { talkProbe: true, talkFrameMs: frameMs ?? (session.talkPCMA ? 40 : 20) }),
+          },
+          signal,
+        ),
+      );
       if (turn.state !== 'opening') throw new DeviceError('sessionExpired', 410);
       turn.state = 'open';
       return withoutProbe(result);
@@ -115,7 +150,9 @@ export async function talkCommand(session, id, value, signal) {
   if (turn.sending) throw new DeviceError('cameraBusy', 409);
   turn.sending = true;
   try {
-    return withoutProbe(requireReceipt(await session.command(commands.frames, { talkLease: lease, talkFrames: packets }, signal)));
+    return withoutProbe(
+      requireReceipt(await session.command(commands.frames, { talkLease: lease, talkFrames: packets }, signal)),
+    );
   } finally {
     turn.sending = false;
   }

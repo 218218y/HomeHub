@@ -7,7 +7,7 @@ import { isComponentId } from './runtime-contract.mts';
 
 const location = join(data, 'process-events.json');
 const component = (/** @type {unknown} */ value) => value === 'go2rtc' || isComponentId(value);
-const kinds = ['start','exit','output','spawnError'];
+const kinds = ['start', 'exit', 'output', 'spawnError'];
 const knownErrors = ['EACCES', 'ENOENT', 'EPERM', 'EBUSY', 'EINVAL', 'EMFILE', 'UNKNOWN'];
 const signals = ['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGABRT'];
 /** @type {readonly (readonly [RegExp, string])[]} */
@@ -26,13 +26,21 @@ let lastWrite = Promise.resolve();
 
 /** @param {Record<string, any>} entry */
 function summarize(entry) {
-  const integer = (/** @type {unknown} */ value) => Number.isSafeInteger(value) ? value : null;
-  return { id: entry.id, buildId: entry.buildId, date: Number.isFinite(Date.parse(entry.date)) ? entry.date : null,
-    kind: kinds.includes(entry.kind) ? entry.kind : null, pid: integer(entry.pid), exitCode: integer(entry.exitCode),
+  const integer = (/** @type {unknown} */ value) => (Number.isSafeInteger(value) ? value : null);
+  return {
+    id: entry.id,
+    buildId: entry.buildId,
+    date: Number.isFinite(Date.parse(entry.date)) ? entry.date : null,
+    kind: kinds.includes(entry.kind) ? entry.kind : null,
+    pid: integer(entry.pid),
+    exitCode: integer(entry.exitCode),
     signal: signals.includes(entry.signal) ? entry.signal : null,
     errorCode: knownErrors.includes(entry.errorCode) ? entry.errorCode : null,
-    stdoutBytes: integer(entry.stdoutBytes), stderrBytes: integer(entry.stderrBytes),
-    messages: Array.isArray(entry.messages) ? entry.messages.filter((/** @type {unknown} */ name) => lineTypes.some(([, label]) => name === label)) : [],
+    stdoutBytes: integer(entry.stdoutBytes),
+    stderrBytes: integer(entry.stderrBytes),
+    messages: Array.isArray(entry.messages)
+      ? entry.messages.filter((/** @type {unknown} */ name) => lineTypes.some(([, label]) => name === label))
+      : [],
   };
 }
 
@@ -66,7 +74,7 @@ export function observeProcess(child, id, buildId, preflight, activity) {
   }
   const counts = { stdoutBytes: 0, stderrBytes: 0 };
   const messages = new Set();
-  for (const stream of /** @type {const} */ (['stdout','stderr'])) {
+  for (const stream of /** @type {const} */ (['stdout', 'stderr'])) {
     let fragment = '';
     let examined = 0;
     child[stream]?.on('data', (/** @type {Buffer} */ bytes) => {
@@ -96,7 +104,9 @@ export function observeProcess(child, id, buildId, preflight, activity) {
     processEvent(id, buildId, 'start', { pid: child.pid });
     activity?.({ level: 'info', action: 'process', code: 'start' });
   });
-  child.once('error', (/** @type {NodeJS.ErrnoException} */ error) => processEvent(id, buildId, 'spawnError', { errorCode: error.code }));
+  child.once('error', (/** @type {NodeJS.ErrnoException} */ error) =>
+    processEvent(id, buildId, 'spawnError', { errorCode: error.code }),
+  );
   child.once('close', (exitCode, signal) => {
     processEvent(id, buildId, 'exit', { pid: child.pid, exitCode, signal, ...counts, messages: [...messages] });
     activity?.({ level: exitCode === 0 ? 'info' : 'error', action: 'process', code: 'exit' });
@@ -105,6 +115,10 @@ export function observeProcess(child, id, buildId, preflight, activity) {
 
 export async function processEvents() {
   const list = await optional(location, []);
-  return Array.isArray(list) ? list.filter(entry => entry && component(entry.id) && safeId(entry.buildId))
-    .slice(-120).map(summarize) : [];
+  return Array.isArray(list)
+    ? list
+        .filter(entry => entry && component(entry.id) && safeId(entry.buildId))
+        .slice(-120)
+        .map(summarize)
+    : [];
 }

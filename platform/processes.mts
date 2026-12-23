@@ -27,13 +27,17 @@ let portReader: PortReader | undefined;
 // operator commands retain the existing one-shot executable contract.
 let reportActivity: (id: ComponentId | 'go2rtc', entry: Activity) => void = () => {};
 /** Where the lines that the applications write about their actions go. */
-export function onActivity(report: typeof reportActivity) { reportActivity = report; }
+export function onActivity(report: typeof reportActivity) {
+  reportActivity = report;
+}
 
 export function enablePortReader() {
   portReader ??= new PortReader(join(runtime, 'HomeHub-Job.exe'));
 }
 
-export function closePortReader() { portReader?.close(); }
+export function closePortReader() {
+  portReader?.close();
+}
 
 type ManagedProcess = ChildProcess & { launchError?: string };
 type Group = {
@@ -54,15 +58,24 @@ type Group = {
 export function listeners() {
   if (portReader) return portReader.read();
   readingPorts ??= exec(join(runtime, 'HomeHub-Job.exe'), ['--ports'], {
-    windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024,
-  }).then(({ stdout }) => parsePortListeners(stdout)).finally(() => { readingPorts = null; });
+    windowsHide: true,
+    timeout: 5000,
+    maxBuffer: 8 * 1024 * 1024,
+  })
+    .then(({ stdout }) => parsePortListeners(stdout))
+    .finally(() => {
+      readingPorts = null;
+    });
   return readingPorts;
 }
 
 function usedPorts(id: ComponentId, ports: Registry['ports'], rows: readonly PortListener[]) {
-  return rows.filter(row => (row.protocol === 'TCP' && row.port === ports[id]) ||
-    (id === 'camera' && ((row.protocol === 'TCP' && [ports.go2rtc, ports.rtsp].includes(row.port)) ||
-      row.port === ports.webrtc)));
+  return rows.filter(
+    row =>
+      (row.protocol === 'TCP' && row.port === ports[id]) ||
+      (id === 'camera' &&
+        ((row.protocol === 'TCP' && [ports.go2rtc, ports.rtsp].includes(row.port)) || row.port === ports.webrtc)),
+  );
 }
 
 export async function assertFree(id: ComponentId, ports: Registry['ports']) {
@@ -81,10 +94,24 @@ export async function probe(port: number, route: string) {
 
 export const alive = (child: ManagedProcess | undefined): child is ManagedProcess =>
   Boolean(child?.pid && child.exitCode === null && child.signalCode === null);
-function launch(executable: string, args: readonly string[], env: NodeJS.ProcessEnv, cwd: string,
-  id: ComponentId | 'go2rtc', buildId: string, preflight: boolean) {
-  const child: ManagedProcess = spawn(executable, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  child.on('error', (error: NodeJS.ErrnoException) => { if (error.code) child.launchError = error.code; });
+function launch(
+  executable: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  id: ComponentId | 'go2rtc',
+  buildId: string,
+  preflight: boolean,
+) {
+  const child: ManagedProcess = spawn(executable, args, {
+    env,
+    cwd,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code) child.launchError = error.code;
+  });
   observeProcess(child, id, buildId, preflight, entry => reportActivity(id, entry));
   return child;
 }
@@ -97,27 +124,34 @@ async function engineExecutable(spec: Engine, releaseDir: string) {
     if (override.sha256 === pin.sha256) return { path: spec.executable, pin };
   }
   const managed = join(install, 'tools', 'go2rtc', pin.sha256, spec.entry);
-  if (!await exists(managed)) {
+  if (!(await exists(managed))) {
     const temporary = managed + '.' + crypto.randomUUID() + '.tmp';
     await fs.mkdir(dirname(managed), { recursive: true });
     try {
       await fs.copyFile(source, temporary);
-      if (await sha256(temporary) !== pin.sha256) throw new Error('Engine digest differs from the pinned release');
+      if ((await sha256(temporary)) !== pin.sha256) throw new Error('Engine digest differs from the pinned release');
       await fs.rename(temporary, managed);
-    } finally { await fs.rm(temporary, { force: true }); }
+    } finally {
+      await fs.rm(temporary, { force: true });
+    }
   }
-  if (await sha256(managed) !== pin.sha256) throw new Error('Engine digest differs from the pinned release');
+  if ((await sha256(managed)) !== pin.sha256) throw new Error('Engine digest differs from the pinned release');
   return { path: managed, pin };
 }
 
-export async function attemptCameraEngine(group: Pick<Group, 'startEngine' | 'engineRetryAt' | 'engineStartFailure'>, strict: boolean) {
+export async function attemptCameraEngine(
+  group: Pick<Group, 'startEngine' | 'engineRetryAt' | 'engineStartFailure'>,
+  strict: boolean,
+) {
   try {
     await group.startEngine?.();
     delete group.engineStartFailure;
   } catch (error) {
     if (strict) throw error;
-    group.engineStartFailure = error instanceof Error && 'code' in error && error.code === 'ENOENT'
-      ? 'engineBinaryMissing' : 'engineStartFailed';
+    group.engineStartFailure =
+      error instanceof Error && 'code' in error && error.code === 'ENOENT'
+        ? 'engineBinaryMissing'
+        : 'engineStartFailed';
     group.engineRetryAt = Date.now() + 30000;
   }
 }
@@ -144,8 +178,15 @@ export async function stopGroup(id: ComponentId, group: Group | undefined) {
   return { forced };
 }
 
-export async function startGroup(id: ComponentId, registry: Registry, release: ReleaseIdentity, directory: string,
-  dataDir: string, hubToken: string, preflight: boolean): Promise<Group> {
+export async function startGroup(
+  id: ComponentId,
+  registry: Registry,
+  release: ReleaseIdentity,
+  directory: string,
+  dataDir: string,
+  hubToken: string,
+  preflight: boolean,
+): Promise<Group> {
   const { ports, go2rtc } = registry;
   await assertFree(id, ports);
   const spec = componentSpec(registry, id);
@@ -178,8 +219,11 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   if (id === 'camera') {
     const { config, localConfig } = await ensureCameraConfig(dataDir, ports);
     Object.assign(env, {
-      CAMERA_DATA_DIR: dataDir, CAMERA_HUB_PORT: port, CAMERA_GO2RTC_CONFIG: config,
-      CAMERA_GO2RTC_PORT: String(ports.go2rtc), HOMEHUB_PORT: String(ports.hub),
+      CAMERA_DATA_DIR: dataDir,
+      CAMERA_HUB_PORT: port,
+      CAMERA_GO2RTC_CONFIG: config,
+      CAMERA_GO2RTC_PORT: String(ports.go2rtc),
+      HOMEHUB_PORT: String(ports.hub),
       CAMERA_FFPROBE: await ffprobePath(),
       CAMERA_LIVE_RECORDING_DIRECTORY: env.CAMERA_LIVE_RECORDING_DIRECTORY || join(data, 'media', 'camera'),
     });
@@ -203,8 +247,11 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
     }
   } else if (id === 'hub') {
     Object.assign(env, {
-      HOMEHUB_PORT: port, HOMEHUB_CAMERA_PORT: String(ports.camera), HOMEHUB_PIPE: pipe,
-      HOMEHUB_WEB_TOKEN: preflight ? '' : hubToken, HOMEHUB_APP_PORTS: JSON.stringify(ports),
+      HOMEHUB_PORT: port,
+      HOMEHUB_CAMERA_PORT: String(ports.camera),
+      HOMEHUB_PIPE: pipe,
+      HOMEHUB_WEB_TOKEN: preflight ? '' : hubToken,
+      HOMEHUB_APP_PORTS: JSON.stringify(ports),
     });
   } else {
     if ((id === 'climate' || id === 'lighting') && !preflight) env.HOMEHUB_CLUSTER_STATE = join(data, 'state');
@@ -218,12 +265,24 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
     if (id === 'switcher' && preflight) args.push('--homehub-preflight');
   }
   env.HOMEHUB_RELEASE_VERSION = release.version;
-  const app = launch(spec.adapter === 'node' ? process.execPath : entry, args, env, directory, id, release.buildId, preflight);
+  const app = launch(
+    spec.adapter === 'node' ? process.execPath : entry,
+    args,
+    env,
+    directory,
+    id,
+    release.buildId,
+    preflight,
+  );
   return Object.assign(group, { app });
 }
 
-export async function recoverCameraEngine(registry: Registry, group: Group, rows: readonly PortListener[],
-  observation: HealthObservation) {
+export async function recoverCameraEngine(
+  registry: Registry,
+  group: Group,
+  rows: readonly PortListener[],
+  observation: HealthObservation,
+) {
   if (!group.startEngine || observation.engine == null) return;
   group.engineMisses = observation.engine ? 0 : (group.engineMisses ?? 0) + 1;
   const bindings = usedPorts('camera', registry.ports, rows).filter(row => row.port !== registry.ports.camera);
@@ -238,11 +297,17 @@ export async function recoverCameraEngine(registry: Registry, group: Group, rows
   await attemptCameraEngine(group, false);
 }
 
-export async function health(id: ComponentId, registry: Registry, group: Group, rows: readonly PortListener[]): Promise<HealthObservation> {
+export async function health(
+  id: ComponentId,
+  registry: Registry,
+  group: Group,
+  rows: readonly PortListener[],
+): Promise<HealthObservation> {
   const { ports } = registry;
   const spec = componentSpec(registry, id);
   const port = componentPort(registry, id);
-  if (portOwnership(rows, port, group.app.pid ?? null) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
+  if (portOwnership(rows, port, group.app.pid ?? null) !== 'owned')
+    return { live: false, ready: false, reason: 'listenerNotOwned' };
   let engine: boolean | null = null;
   let engineFailure = 'engineListenerNotOwned';
   let foreignEngineBinding = false;
@@ -251,8 +316,11 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
     foreignEngineBinding = engineBindings.some(row => row.pid !== group.engine?.pid || !row.loopback);
     if (!foreignEngineBinding && engineBindings.some(row => row.protocol === 'TCP' && row.port === ports.go2rtc)) {
       const result = await probe(ports.go2rtc, '/api').catch(() => null);
-      engine = Boolean(result?.ok && typeof result.json.version === 'string' &&
-        result.json.version.replace(/^v/, '') === group.engineVersion);
+      engine = Boolean(
+        result?.ok &&
+        typeof result.json.version === 'string' &&
+        result.json.version.replace(/^v/, '') === group.engineVersion,
+      );
       engineFailure = 'engineUnresponsive';
     } else {
       engine = false;
@@ -271,15 +339,35 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
   const result = await probe(port, spec.health).catch(() => null);
   if (!result) return { live: Boolean(spec.liveness), ready: false, reason: 'healthUnavailable', engine };
   const catalog = result.json.go2rtc;
-  if (engine === true && catalog && typeof catalog === 'object' && 'streamsReadable' in catalog &&
-      catalog.streamsReadable === false) {
+  if (
+    engine === true &&
+    catalog &&
+    typeof catalog === 'object' &&
+    'streamsReadable' in catalog &&
+    catalog.streamsReadable === false
+  ) {
     engine = false;
     engineFailure = 'engineCatalogUnavailable';
   }
-  const app = applicationHealth(id, { service: spec.service, version: group.release.version, processId: group.app.pid,
-    offline: group.offline === true, readyField: spec.ready }, result, engine);
-  if (engine === false && app.live) return { ...app, ready: !foreignEngineBinding && app.ready && result.json.independentNative === true,
-    degraded: true, reason: engineFailure };
+  const app = applicationHealth(
+    id,
+    {
+      service: spec.service,
+      version: group.release.version,
+      processId: group.app.pid,
+      offline: group.offline === true,
+      readyField: spec.ready,
+    },
+    result,
+    engine,
+  );
+  if (engine === false && app.live)
+    return {
+      ...app,
+      ready: !foreignEngineBinding && app.ready && result.json.independentNative === true,
+      degraded: true,
+      reason: engineFailure,
+    };
   return app;
 }
 
@@ -306,7 +394,7 @@ export async function verifyStable(id: ComponentId, registry: Registry, group: G
 
 export async function isolatedRegistry(registry: Registry, id: ComponentId): Promise<Registry> {
   const ports = { ...registry.ports };
-  const keys = id === 'camera' ? ['camera', 'go2rtc', 'rtsp', 'webrtc'] as const : [id];
+  const keys = id === 'camera' ? (['camera', 'go2rtc', 'rtsp', 'webrtc'] as const) : [id];
   const servers = [];
   try {
     for (const key of keys) {

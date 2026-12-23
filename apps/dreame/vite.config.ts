@@ -8,23 +8,36 @@ export default defineConfig({
   base: './', // Keep generated JS, CSS and font URLs inside the gateway mount as well as standalone.
   resolve: { dedupe: ['react', 'react-dom'] },
   build: {
-    outDir: '../../dist', emptyOutDir: true,
+    outDir: '../../dist',
+    emptyOutDir: true,
     // React changes far less often than the app. A separate, content-hashed file
     // stays in the browser cache across releases; screens split in the sources.
-    rolldownOptions: { output: { codeSplitting: { groups: [
-      { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
-    ] } } },
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: [{ name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ }] },
+      },
+    },
   },
   server: {
-    host: '127.0.0.1', strictPort: true,
+    host: '127.0.0.1',
+    strictPort: true,
     fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../shared/ui/', import.meta.url))] },
   },
-  plugins: [presentationAssets({ versioned: true, relative: true }), {
-    name: 'dreame-release-manifest',
-    generateBundle(_, bundle) {
-      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({
-        version: manifest.version, apiVersion: 1, files: Object.keys(bundle).sort(),
-      }) });
+  plugins: [
+    presentationAssets({ versioned: true, relative: true }),
+    {
+      name: 'dreame-release-manifest',
+      generateBundle(_, bundle) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'version.json',
+          source: JSON.stringify({
+            version: manifest.version,
+            apiVersion: 1,
+            files: Object.keys(bundle).sort(),
+          }),
+        });
+      },
     },
-  }],
+  ],
 });

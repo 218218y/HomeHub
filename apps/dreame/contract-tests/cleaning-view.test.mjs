@@ -12,29 +12,56 @@ const view = (change, fresh = true) => cleaningView(decodeSnapshot({ ...base, ..
 
 test('mop after vacuuming at 94% of the vacuum stage names the stage and does not claim 94% of the program', () => {
   assert.deepEqual(view({ cleaningTask: vacuum, cleaningProgress: 94 }), {
-    title: 'sweepThenMop', tone: 'active', note: undefined, activity: 'sweep', stage: 1, stages: 2, percent: 94, overall: 47,
-    steps: [{ state: 'current', activity: 'sweep' }, { state: 'next', activity: 'mop' }],
+    title: 'sweepThenMop',
+    tone: 'active',
+    note: undefined,
+    activity: 'sweep',
+    stage: 1,
+    stages: 2,
+    percent: 94,
+    overall: 47,
+    steps: [
+      { state: 'current', activity: 'sweep' },
+      { state: 'next', activity: 'mop' },
+    ],
   });
 });
 
 test('the two stages, the wait between them and the end follow the robot', () => {
   assert.equal(view({ cleaningTask: vacuum, cleaningProgress: 100 }).note, 'cleaningStageEnding');
-  const between = view({ phase: 'docked', cleaningJob: false, cleaningTask: { ...vacuum, activity: null, stageDone: true } });
+  const between = view({
+    phase: 'docked',
+    cleaningJob: false,
+    cleaningTask: { ...vacuum, activity: null, stageDone: true },
+  });
   assert.equal(between.note, 'cleaningNextStage');
   assert.equal(between.overall, 50);
-  assert.deepEqual(between.steps.map(step => step.state), ['done', 'next']);
-  const washing = view({ phase: 'stationBusy', stationStatus: 'stationWashing', cleaningTask: mop, cleaningProgress: null });
+  assert.deepEqual(
+    between.steps.map(step => step.state),
+    ['done', 'next'],
+  );
+  const washing = view({
+    phase: 'stationBusy',
+    stationStatus: 'stationWashing',
+    cleaningTask: mop,
+    cleaningProgress: null,
+  });
   assert.equal(washing.note, 'stationWashing');
   assert.equal(washing.overall, undefined);
   const second = view({ cleaningTask: mop, cleaningProgress: 2 });
   assert.deepEqual([second.stage, second.percent, second.overall], [2, 2, 51]);
-  assert.deepEqual(second.steps.map(step => step.state), ['done', 'current']);
+  assert.deepEqual(
+    second.steps.map(step => step.state),
+    ['done', 'current'],
+  );
   assert.equal(view({ phase: 'docked', cleaningJob: false, cleaningTask: null }), undefined);
 });
 
 test('pauses, faults and station trips keep the stage and its percentage', () => {
   for (const [change, note, tone] of [
-    [{ phase: 'paused' }, 'paused', 'paused'], [{ phase: 'error' }, 'error', 'alert'], [{ phase: 'returning' }, 'returning', 'active'],
+    [{ phase: 'paused' }, 'paused', 'paused'],
+    [{ phase: 'error' }, 'error', 'alert'],
+    [{ phase: 'returning' }, 'returning', 'active'],
     [{ phase: 'stationBusy', stationStatus: 'stationIdle' }, 'stationBusy', 'active'],
   ]) {
     const shown = view({ ...change, cleaningTask: vacuum, cleaningProgress: 40 });
@@ -44,35 +71,71 @@ test('pauses, faults and station trips keep the stage and its percentage', () =>
 
 test('what was not reported is left out', () => {
   const unknown = view({ cleaningTask: { ...vacuum, activity: null, stage: null }, cleaningProgress: 30 });
-  assert.deepEqual([unknown.stage, unknown.stages, unknown.percent, unknown.overall, unknown.steps], [undefined, 2, 30, undefined, []]);
+  assert.deepEqual(
+    [unknown.stage, unknown.stages, unknown.percent, unknown.overall, unknown.steps],
+    [undefined, 2, 30, undefined, []],
+  );
   assert.equal(view({ cleaningTask: vacuum }).note, 'cleaningPercentPending');
   const stale = view({ connection: 'stale', cleaningTask: null, cleaningProgress: 94 });
-  assert.deepEqual([stale.title, stale.stage, stale.percent, stale.note], ['cleaningProgramUnknown', undefined, undefined, 'cleaningProgressUnavailable']);
-  const shortcut = view({ cleaningTask: { program: 'shortcut', activity: 'mop', stage: null, stages: null, stageDone: false }, cleaningProgress: 30 });
-  assert.deepEqual([shortcut.title, shortcut.activity, shortcut.stage, shortcut.overall], ['cleaningProgramShortcut', 'mop', undefined, undefined]);
+  assert.deepEqual(
+    [stale.title, stale.stage, stale.percent, stale.note],
+    ['cleaningProgramUnknown', undefined, undefined, 'cleaningProgressUnavailable'],
+  );
+  const shortcut = view({
+    cleaningTask: { program: 'shortcut', activity: 'mop', stage: null, stages: null, stageDone: false },
+    cleaningProgress: 30,
+  });
+  assert.deepEqual(
+    [shortcut.title, shortcut.activity, shortcut.stage, shortcut.overall],
+    ['cleaningProgramShortcut', 'mop', undefined, undefined],
+  );
   assert.throws(() => decodeSnapshot({ ...base, cleaningTask: { ...vacuum, stage: 3 } }));
 });
 
 test('a program of one stage has no program estimate', () => {
-  const shown = view({ mode: 'mop', cleaningTask: { program: 'mop', activity: 'mop', stage: 1, stages: 1, stageDone: false }, cleaningProgress: 63 });
+  const shown = view({
+    mode: 'mop',
+    cleaningTask: { program: 'mop', activity: 'mop', stage: 1, stages: 1, stageDone: false },
+    cleaningProgress: 63,
+  });
   assert.deepEqual([shown.title, shown.percent, shown.overall, shown.steps], ['mop', 63, undefined, []]);
 });
 
 test('separate passes use the stages of the run, not the mode the robot has for one of them', () => {
-  const sharedRun = { id: 'run', state: 'dispatching', stage: 1, total: 3, controlPaused: false, program: 'sweepThenMop' };
+  const sharedRun = {
+    id: 'run',
+    state: 'dispatching',
+    stage: 1,
+    total: 3,
+    controlPaused: false,
+    program: 'sweepThenMop',
+  };
   const single = { program: 'mop', activity: 'mop', stage: 1, stages: 1, stageDone: false };
   const running = { mode: 'mop', cleaningTask: single, cleaningProgress: 42, sharedRun };
   const shown = view(running);
-  assert.deepEqual([shown.title, shown.activity, shown.stage, shown.stages, shown.percent, shown.overall], ['sweepThenMop', 'mop', 2, 3, 42, 47]);
-  assert.deepEqual(shown.steps.map(step => step.state), ['done', 'current', 'next']);
+  assert.deepEqual(
+    [shown.title, shown.activity, shown.stage, shown.stages, shown.percent, shown.overall],
+    ['sweepThenMop', 'mop', 2, 3, 42, 47],
+  );
+  assert.deepEqual(
+    shown.steps.map(step => step.state),
+    ['done', 'current', 'next'],
+  );
   for (const change of [{ state: 'ready' }, { stationPending: true }, { startUnconfirmed: true }]) {
     const waiting = view({ ...running, sharedRun: { ...sharedRun, ...change } });
     assert.deepEqual([waiting.percent, waiting.activity, waiting.note], [undefined, undefined, 'cleaningNextStage']);
   }
   const unverified = view(running, false);
-  assert.deepEqual([unverified.stage, unverified.percent, unverified.note], [undefined, undefined, 'cleaningProgressUnavailable']);
-  const local = view({ ...running, sharedRun: null, localRun: { stage: 0, total: 2, program: 'sweepThenMop' },
-    cleaningTask: { ...single, program: 'sweep', activity: 'sweep' } });
+  assert.deepEqual(
+    [unverified.stage, unverified.percent, unverified.note],
+    [undefined, undefined, 'cleaningProgressUnavailable'],
+  );
+  const local = view({
+    ...running,
+    sharedRun: null,
+    localRun: { stage: 0, total: 2, program: 'sweepThenMop' },
+    cleaningTask: { ...single, program: 'sweep', activity: 'sweep' },
+  });
   assert.deepEqual([local.title, local.stage, local.stages, local.overall], ['sweepThenMop', 1, 2, 21]);
   // A map restriction held for a person is not a cleaning program.
   assert.equal(view({ ...running, sharedRun: { ...sharedRun, stage: 0, total: 1, mapHold: 'held' } }).title, 'mop');

@@ -139,6 +139,9 @@ jobs:
           for directory in . apps/camera apps/climate apps/dreame; do
             npm --prefix "$directory" ci --ignore-scripts --no-audit --no-fund
           done
+      - name: Formatting
+        shell: bash
+        run: npm run format:check 2>&1 | tee "$RUNNER_TEMP/homehub-lint.log"
       - name: Rules
         shell: bash
         run: npm run lint 2>&1 | tee -a "$RUNNER_TEMP/homehub-lint.log"

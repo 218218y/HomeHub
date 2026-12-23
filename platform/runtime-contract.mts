@@ -43,7 +43,9 @@ export interface Registry {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 export const isComponentId = (value: unknown): value is ComponentId =>
-  typeof value === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(value) && !reserved.has(value) &&
+  typeof value === 'string' &&
+  /^[a-z][a-z0-9-]{0,31}$/.test(value) &&
+  !reserved.has(value) &&
   !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(value);
 
 export function componentSpec(registry: Registry, id: ComponentId): RuntimeComponent {
@@ -68,21 +70,40 @@ const route = (value: unknown) => typeof value === 'string' && /^\/(?!\/)[a-zA-Z
 const text = (value: unknown) => typeof value === 'string' && value.length > 0;
 const filename = (value: unknown): value is string => typeof value === 'string' && /^[\w-][\w.-]*$/.test(value);
 const tool = (value: unknown): value is Registry['node'] & Record<string, unknown> =>
-  isObject(value) && typeof value.version === 'string' && /^\d+\.\d+\.\d+$/.test(value.version) &&
-  typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256);
+  isObject(value) &&
+  typeof value.version === 'string' &&
+  /^\d+\.\d+\.\d+$/.test(value.version) &&
+  typeof value.sha256 === 'string' &&
+  /^[a-f0-9]{64}$/.test(value.sha256);
 
 function component(value: unknown): value is RuntimeComponent {
-  return isObject(value) && validComponentSchema(value) && text(value.label) &&
-    ['node', 'rust', 'python'].some(adapter => value.adapter === adapter) && filename(value.entry) &&
-    route(value.page) && route(value.health) && text(value.service) &&
-    (value.liveness === undefined || route(value.liveness)) && (value.ready === undefined || text(value.ready)) &&
+  return (
+    isObject(value) &&
+    validComponentSchema(value) &&
+    text(value.label) &&
+    ['node', 'rust', 'python'].some(adapter => value.adapter === adapter) &&
+    filename(value.entry) &&
+    route(value.page) &&
+    route(value.health) &&
+    text(value.service) &&
+    (value.liveness === undefined || route(value.liveness)) &&
+    (value.ready === undefined || text(value.ready)) &&
     (value.gateway === undefined || typeof value.gateway === 'boolean') &&
     (value.installDefault === undefined || typeof value.installDefault === 'boolean') &&
-    (value.home === undefined || (isObject(value.home) && text(value.home.summary) && token(value.home.icon) &&
-      (value.home.art === undefined || token(value.home.art)) && (value.home.ltr === undefined || typeof value.home.ltr === 'boolean'))) &&
-    (value.build === undefined || (value.adapter === 'python' && isObject(value.build) && typeof value.build.script === 'string' &&
-      /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.ps1$/.test(value.build.script) && typeof value.build.versionModule === 'string' &&
-      /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(value.build.versionModule)));
+    (value.home === undefined ||
+      (isObject(value.home) &&
+        text(value.home.summary) &&
+        token(value.home.icon) &&
+        (value.home.art === undefined || token(value.home.art)) &&
+        (value.home.ltr === undefined || typeof value.home.ltr === 'boolean'))) &&
+    (value.build === undefined ||
+      (value.adapter === 'python' &&
+        isObject(value.build) &&
+        typeof value.build.script === 'string' &&
+        /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.ps1$/.test(value.build.script) &&
+        typeof value.build.versionModule === 'string' &&
+        /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(value.build.versionModule)))
+  );
 }
 
 const token = (value: unknown) => typeof value === 'string' && /^[a-z][a-z0-9-]*$/.test(value);
@@ -92,35 +113,60 @@ function port(value: unknown): value is number {
 }
 
 export function runtimeRegistry(defaults: unknown, settings: unknown): Registry {
-  if (!isObject(defaults) || defaults.apiVersion !== 1 || !tool(defaults.node) ||
-      !tool(defaults.go2rtc)) throw new Error('Invalid runtime manifest');
+  if (!isObject(defaults) || defaults.apiVersion !== 1 || !tool(defaults.node) || !tool(defaults.go2rtc))
+    throw new Error('Invalid runtime manifest');
   const { apps, go2rtc } = defaults;
   const entry = go2rtc.entry;
   if (!filename(entry)) throw new Error('Invalid runtime manifest');
   const compatible = go2rtc.compatible === undefined ? [] : go2rtc.compatible;
-  if (!Array.isArray(compatible) || compatible.length > 8 || !compatible.every(tool) ||
-      new Set([go2rtc.sha256, ...compatible.map(item => item.sha256)]).size !== compatible.length + 1 ||
-      new Set([go2rtc.version, ...compatible.map(item => item.version)]).size !== compatible.length + 1) {
+  if (
+    !Array.isArray(compatible) ||
+    compatible.length > 8 ||
+    !compatible.every(tool) ||
+    new Set([go2rtc.sha256, ...compatible.map(item => item.sha256)]).size !== compatible.length + 1 ||
+    new Set([go2rtc.version, ...compatible.map(item => item.version)]).size !== compatible.length + 1
+  ) {
     throw new Error('Invalid go2rtc compatibility pins');
   }
-  if (!isObject(apps) || !component(apps.hub) || !component(apps.camera) ||
-      Object.entries(apps).some(([id, spec]) => !isComponentId(id) || !component(spec))) throw new Error('Invalid component data manifest');
+  if (
+    !isObject(apps) ||
+    !component(apps.hub) ||
+    !component(apps.camera) ||
+    Object.entries(apps).some(([id, spec]) => !isComponentId(id) || !component(spec))
+  )
+    throw new Error('Invalid component data manifest');
   if (!isObject(settings) || Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable')) {
     throw new Error('Invalid or conflicting HomeHub ports');
   }
   const overrides = settings.ports === undefined ? {} : settings.ports;
   const executable = settings.go2rtcExecutable;
-  if (!isObject(defaults.ports) || !isObject(overrides) ||
-      (executable !== undefined && (typeof executable !== 'string' || !isAbsolute(executable)))) {
+  if (
+    !isObject(defaults.ports) ||
+    !isObject(overrides) ||
+    (executable !== undefined && (typeof executable !== 'string' || !isAbsolute(executable)))
+  ) {
     throw new Error('Invalid or conflicting HomeHub ports');
   }
   const ports = { ...defaults.ports, ...overrides };
   const portNames = [...Object.keys(apps), ...enginePorts];
-  if (Object.keys(ports).length !== portNames.length || !portNames.every(name => port(ports[name])) ||
-      new Set(Object.values(ports)).size !== portNames.length) throw new Error('Invalid or conflicting HomeHub ports');
+  if (
+    Object.keys(ports).length !== portNames.length ||
+    !portNames.every(name => port(ports[name])) ||
+    new Set(Object.values(ports)).size !== portNames.length
+  )
+    throw new Error('Invalid or conflicting HomeHub ports');
   // Both maps have been checked for every key in the runtime contract.
-  return { apiVersion: 1, node: defaults.node, ports: ports as Registry['ports'],
-    apps: apps as Registry['apps'], go2rtc: { version: go2rtc.version, sha256: go2rtc.sha256, entry,
+  return {
+    apiVersion: 1,
+    node: defaults.node,
+    ports: ports as Registry['ports'],
+    apps: apps as Registry['apps'],
+    go2rtc: {
+      version: go2rtc.version,
+      sha256: go2rtc.sha256,
+      entry,
       ...(compatible.length && { compatible }),
-      ...(executable && { executable }) } };
+      ...(executable && { executable }),
+    },
+  };
 }

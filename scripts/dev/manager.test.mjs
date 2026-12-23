@@ -14,18 +14,29 @@ import { testWorkspace } from '../../tests/workspace.mjs';
 import { windowsChildHost } from './child-host.mjs';
 
 const run = promisify(execFile);
-const args = [...(process.versions.node.startsWith('22.') ? ['--experimental-strip-types'] : []), 'scripts/dev/main.mjs'];
+const args = [
+  ...(process.versions.node.startsWith('22.') ? ['--experimental-strip-types'] : []),
+  'scripts/dev/main.mjs',
+];
 const options = { cwd: root, windowsHide: true, timeout: 15000 };
 const cli = (...extra) => run(process.execPath, [...args, ...extra], options);
 const status = async () => JSON.parse((await cli('status', '--json')).stdout);
-const waitForExit = child => new Promise((resolve, reject) => {
-  child.once('exit', (code, signal) => resolve({ code, signal }));
-  child.once('error', reject);
-});
+const waitForExit = child =>
+  new Promise((resolve, reject) => {
+    child.once('exit', (code, signal) => resolve({ code, signal }));
+    child.once('error', reject);
+  });
 function start(...extra) {
-  const child = spawn(process.execPath, [...args, ...extra], { ...options, timeout: undefined, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [...args, ...extra], {
+    ...options,
+    timeout: undefined,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   let log = '';
-  for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log += chunk; });
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', chunk => {
+      log += chunk;
+    });
   return { child, exit: waitForExit(child), log: () => log };
 }
 async function getPort() {
@@ -34,8 +45,9 @@ async function getPort() {
   for (let attempt = 0; attempt < 32; attempt++) {
     const offset = randomInt(1, 65536 - newest);
     let port;
-    try { port = describeComponents(undefined, { offset, installedPorts }).hub.port; }
-    catch (error) {
+    try {
+      port = describeComponents(undefined, { offset, installedPorts }).hub.port;
+    } catch (error) {
       if (!error.message.includes('overlaps a reserved port')) throw error;
       continue;
     }
@@ -78,22 +90,31 @@ test('Manager excludes duplicate launches and reports only its own listeners', {
   await assert.rejects(cli('hub', '--no-browser'), /already owns this workspace/);
   assert.equal((await status()).sessionId, running.sessionId);
   assert.equal((await fetch(running.components[0].url)).status, 200);
-  assert.equal((await fetch(running.components[0].url + '__homehub_dev/status')).headers.get('content-type')?.includes('application/json'), false);
+  assert.equal(
+    (await fetch(running.components[0].url + '__homehub_dev/status')).headers
+      .get('content-type')
+      ?.includes('application/json'),
+    false,
+  );
   assert.match((await cli('stop')).stdout, /DEV stopped/);
   assert.equal((await manager.exit).code, 0, manager.log());
   assert.equal((await status()).phase, 'stopped');
   await assert.rejects(fetch(running.components[0].url));
 });
 
-test('A port collision leaves the existing listener untouched and releases the manager', { timeout: 45000 }, async t => {
-  const probe = await getPort();
-  t.after(() => probe.close());
-  const offset = String(probe.port - components.hub.port);
-  const manager = start('hub', '--port-offset', offset, '--no-browser');
-  assert.equal((await manager.exit).code, 1);
-  assert.match(manager.log(), /already in use/);
-  assert.equal((await status()).phase, 'stopped');
-});
+test(
+  'A port collision leaves the existing listener untouched and releases the manager',
+  { timeout: 45000 },
+  async t => {
+    const probe = await getPort();
+    t.after(() => probe.close());
+    const offset = String(probe.port - components.hub.port);
+    const manager = start('hub', '--port-offset', offset, '--no-browser');
+    assert.equal((await manager.exit).code, 1);
+    assert.match(manager.log(), /already in use/);
+    assert.equal((await status()).phase, 'stopped');
+  },
+);
 
 test('Recover clears a disconnected session without signalling arbitrary processes', { timeout: 45000 }, async t => {
   const probe = await getPort();
@@ -127,11 +148,17 @@ test('Recover clears a disconnected session without signalling arbitrary process
 test('Shutdown retries only the resources that failed to confirm closure', async () => {
   const resources = ownedResources();
   const calls = [];
-  resources.add('frontend', { async close() { calls.push('frontend'); } });
-  resources.add('backend', { async close() {
-    calls.push('backend');
-    if (calls.filter(label => label === 'backend').length === 1) throw new Error('Child did not exit');
-  } });
+  resources.add('frontend', {
+    async close() {
+      calls.push('frontend');
+    },
+  });
+  resources.add('backend', {
+    async close() {
+      calls.push('backend');
+      if (calls.filter(label => label === 'backend').length === 1) throw new Error('Child did not exit');
+    },
+  });
   await assert.rejects(resources.close(), /shutdown incomplete/);
   assert.deepEqual(resources.pending(), ['backend']);
   await resources.close();
@@ -139,49 +166,94 @@ test('Shutdown retries only the resources that failed to confirm closure', async
   assert.deepEqual(calls, ['frontend', 'backend', 'backend']);
 });
 
-test('Windows PowerShell 5.1 decodes launcher paths on the Hebrew console code page', { skip: process.platform !== 'win32', timeout: 45000 }, async t => {
-  const scratch = await testWorkspace(t, 'dev-codepage');
-  const workspace = join(scratch, 'בית-חכם');
-  const profile = join(workspace, 'נתוני-מפתח');
-  await mkdir(profile, { recursive: true });
-  const files = ['config/apps.json', 'scripts/dev/main.mjs', 'scripts/dev/config.mjs', 'scripts/dev/control.mjs',
-    'scripts/dev/resources.mjs', 'scripts/dev/workspaces.json', 'platform/runtime-contract.mts', 'platform/schema-contract.mts',
-    'apps/lighting/requirements.txt', 'shared/python/local_home/pyproject.toml'];
-  await Promise.all(files.map(file => cp(join(root, file), join(workspace, file))));
-  const script = join(workspace, 'probe.ps1');
-  await writeFile(script, [
-    "$ErrorActionPreference = 'Stop'",
-    '[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(862)',
-    "$launcher = Join-Path $PSScriptRoot 'scripts/dev/main.mjs'",
-    "$flags = @(if ($env:DEV_NODE_VERSION.StartsWith('22.')) { '--experimental-strip-types' })",
-    '$plan = & $env:DEV_NODE @flags $launcher plan lighting --mode sandbox',
-    "if ($LASTEXITCODE -or ($plan | ConvertFrom-Json).packages[0] -cne $PSScriptRoot) { throw 'Wrong package path' }",
-    '$devProfile = & $env:DEV_NODE @flags $launcher python-home 3.14.10 $env:DEV_NODE',
-    "$directory = ($devProfile | ConvertFrom-Json).directory",
-    "if ($LASTEXITCODE -or !$directory.StartsWith($env:LOCALAPPDATA) -or ![IO.Directory]::Exists($directory)) { throw 'Wrong sandbox path' }",
-  ].join('\r\n'));
-  const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  await run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
-    ...options, env: { ...process.env, LOCALAPPDATA: profile, HOMEHUB_DATA: '', HOMEHUB_INSTALL: '', HOMEHUB_REGISTRY: '',
-      DEV_NODE: process.execPath, DEV_NODE_VERSION: process.versions.node },
-  });
-});
+test(
+  'Windows PowerShell 5.1 decodes launcher paths on the Hebrew console code page',
+  { skip: process.platform !== 'win32', timeout: 45000 },
+  async t => {
+    const scratch = await testWorkspace(t, 'dev-codepage');
+    const workspace = join(scratch, 'בית-חכם');
+    const profile = join(workspace, 'נתוני-מפתח');
+    await mkdir(profile, { recursive: true });
+    const files = [
+      'config/apps.json',
+      'scripts/dev/main.mjs',
+      'scripts/dev/config.mjs',
+      'scripts/dev/control.mjs',
+      'scripts/dev/resources.mjs',
+      'scripts/dev/workspaces.json',
+      'platform/runtime-contract.mts',
+      'platform/schema-contract.mts',
+      'apps/lighting/requirements.txt',
+      'shared/python/local_home/pyproject.toml',
+    ];
+    await Promise.all(files.map(file => cp(join(root, file), join(workspace, file))));
+    const script = join(workspace, 'probe.ps1');
+    await writeFile(
+      script,
+      [
+        "$ErrorActionPreference = 'Stop'",
+        '[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(862)',
+        "$launcher = Join-Path $PSScriptRoot 'scripts/dev/main.mjs'",
+        "$flags = @(if ($env:DEV_NODE_VERSION.StartsWith('22.')) { '--experimental-strip-types' })",
+        '$plan = & $env:DEV_NODE @flags $launcher plan lighting --mode sandbox',
+        "if ($LASTEXITCODE -or ($plan | ConvertFrom-Json).packages[0] -cne $PSScriptRoot) { throw 'Wrong package path' }",
+        '$devProfile = & $env:DEV_NODE @flags $launcher python-home 3.14.10 $env:DEV_NODE',
+        '$directory = ($devProfile | ConvertFrom-Json).directory',
+        "if ($LASTEXITCODE -or !$directory.StartsWith($env:LOCALAPPDATA) -or ![IO.Directory]::Exists($directory)) { throw 'Wrong sandbox path' }",
+      ].join('\r\n'),
+    );
+    const shell = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    await run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
+      ...options,
+      env: {
+        ...process.env,
+        LOCALAPPDATA: profile,
+        HOMEHUB_DATA: '',
+        HOMEHUB_INSTALL: '',
+        HOMEHUB_REGISTRY: '',
+        DEV_NODE: process.execPath,
+        DEV_NODE_VERSION: process.versions.node,
+      },
+    });
+  },
+);
 
-test('The Windows DEV job closes a stubborn child and grandchild after manager EOF', { skip: process.platform !== 'win32', timeout: 45000 }, async t => {
-  const scratch = await testWorkspace(t, 'dev-job');
-  const parent = join(scratch, 'parent script.cjs');
-  const worker = join(scratch, 'worker script.cjs');
-  await writeFile(worker, "require('node:http').createServer((_, res) => res.end('owned')).listen(0,'127.0.0.1',function(){console.log(this.address().port)})");
-  await writeFile(parent, "require('node:child_process').spawn(process.execPath, [process.argv[2]], {stdio:['ignore','inherit','inherit']}); setInterval(()=>{},2000);");
-  const child = spawn(await windowsChildHost(), [process.execPath, parent, worker], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  const done = once(child, 'close');
-  t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await done; });
-  const [bytes] = await Promise.race([once(child.stdout, 'data'), done.then(([code]) => { throw new Error('DEV child host exited: ' + code); })]);
-  const port = Number(bytes.toString().trim());
-  assert.ok(Number.isInteger(port) && port >= 1024);
-  const origin = 'http://127.0.0.1:' + port;
-  assert.equal(await fetch(origin).then(res => res.text()), 'owned');
-  child.stdin.end();
-  assert.deepEqual(await done, [124, null]);
-  await assert.rejects(fetch(origin));
-});
+test(
+  'The Windows DEV job closes a stubborn child and grandchild after manager EOF',
+  { skip: process.platform !== 'win32', timeout: 45000 },
+  async t => {
+    const scratch = await testWorkspace(t, 'dev-job');
+    const parent = join(scratch, 'parent script.cjs');
+    const worker = join(scratch, 'worker script.cjs');
+    await writeFile(
+      worker,
+      "require('node:http').createServer((_, res) => res.end('owned')).listen(0,'127.0.0.1',function(){console.log(this.address().port)})",
+    );
+    await writeFile(
+      parent,
+      "require('node:child_process').spawn(process.execPath, [process.argv[2]], {stdio:['ignore','inherit','inherit']}); setInterval(()=>{},2000);",
+    );
+    const child = spawn(await windowsChildHost(), [process.execPath, parent, worker], {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const done = once(child, 'close');
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await done;
+    });
+    const [bytes] = await Promise.race([
+      once(child.stdout, 'data'),
+      done.then(([code]) => {
+        throw new Error('DEV child host exited: ' + code);
+      }),
+    ]);
+    const port = Number(bytes.toString().trim());
+    assert.ok(Number.isInteger(port) && port >= 1024);
+    const origin = 'http://127.0.0.1:' + port;
+    assert.equal(await fetch(origin).then(res => res.text()), 'owned');
+    child.stdin.end();
+    assert.deepEqual(await done, [124, null]);
+    await assert.rejects(fetch(origin));
+  },
+);

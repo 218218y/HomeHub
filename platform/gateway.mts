@@ -33,7 +33,14 @@ interface Settings {
 type Session = { id: string; epoch: number; account: Account & { apps: readonly LanApp[] } };
 interface Access {
   current(req: IncomingMessage, binding: string): Session | null;
-  login(name: string | undefined, key: string | undefined, peer: string | undefined, binding: string, remember: boolean, replace?: string): Promise<string | null>;
+  login(
+    name: string | undefined,
+    key: string | undefined,
+    peer: string | undefined,
+    binding: string,
+    remember: boolean,
+    replace?: string,
+  ): Promise<string | null>;
   end(id: string | undefined): Promise<void>;
   track(session: Session, stream: ServerResponse | Duplex, close: () => void): boolean;
 }
@@ -47,10 +54,22 @@ interface Resources {
   activity?: (activity: Activity) => void;
 }
 
-const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const errors = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large',
-  429: 'Too Many Requests', 502: 'Bad Gateway', 503: 'Service Unavailable' };
-const assets = new Map<string, [string, string]>([['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
+const portalPolicy =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const errors = {
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  413: 'Payload Too Large',
+  429: 'Too Many Requests',
+  502: 'Bad Gateway',
+  503: 'Service Unavailable',
+};
+const assets = new Map<string, [string, string]>([
+  ['/portal.css', ['text/css', style]],
+  ['/portal.js', ['text/javascript', script]],
+]);
 const dashboardAssets = new Map<string, [string, string, string?]>([
   ['/assets/gateway-home.js', ['gateway-home.js', 'text/javascript']],
   ['/assets/base.css', ['gateway-base.css', 'text/css', '../shared/ui/base.css']],
@@ -62,8 +81,13 @@ const versionedAssets = new Map([...dashboardAssets.values()].map(([name, type])
 const safe = (method: IncomingMessage['method']) => method === 'GET' || method === 'HEAD';
 
 type FailureCode = keyof typeof errors;
-function send(res: ServerResponse, code: number, type = 'application/json',
-  body = JSON.stringify({ error: errors[code as FailureCode] }), extra: OutgoingHttpHeaders = {}) {
+function send(
+  res: ServerResponse,
+  code: number,
+  type = 'application/json',
+  body = JSON.stringify({ error: errors[code as FailureCode] }),
+  extra: OutgoingHttpHeaders = {},
+) {
   if (res.destroyed) return;
   if (res.headersSent) return res.destroy();
   res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', ...extra }).end(body);
@@ -76,15 +100,31 @@ function send(res: ServerResponse, code: number, type = 'application/json',
 const probePath = '/homehub-probe';
 function probe(req: IncomingMessage, res: ServerResponse, settings: Settings) {
   const preflight = req.method === 'OPTIONS';
-  if ((req.method !== 'GET' && !preflight) || !settings.cloudOrigin || req.headers.origin !== settings.cloudOrigin ||
-      !settings.accepts(req.socket.remoteAddress) || req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
-      Number(req.headers['content-length'] || 0) !== 0 || req.headers['transfer-encoding'] ||
-      (preflight && (req.headers['access-control-request-method'] !== 'GET' || req.headers['access-control-request-headers']))) return false;
+  if (
+    (req.method !== 'GET' && !preflight) ||
+    !settings.cloudOrigin ||
+    req.headers.origin !== settings.cloudOrigin ||
+    !settings.accepts(req.socket.remoteAddress) ||
+    req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
+    Number(req.headers['content-length'] || 0) !== 0 ||
+    req.headers['transfer-encoding'] ||
+    (preflight &&
+      (req.headers['access-control-request-method'] !== 'GET' || req.headers['access-control-request-headers']))
+  )
+    return false;
   const cors = { 'Access-Control-Allow-Origin': settings.cloudOrigin, Vary: 'Origin' };
   if (preflight) {
     // Browsers that still send a Private Network Access preflight require the explicit opt-in.
-    res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Max-Age': '600',
-      ...(req.headers['access-control-request-private-network'] === 'true' && { 'Access-Control-Allow-Private-Network': 'true' }) }).end();
+    res
+      .writeHead(204, {
+        ...cors,
+        'Access-Control-Allow-Methods': 'GET',
+        'Access-Control-Max-Age': '600',
+        ...(req.headers['access-control-request-private-network'] === 'true' && {
+          'Access-Control-Allow-Private-Network': 'true',
+        }),
+      })
+      .end();
   } else send(res, 200, 'application/json', JSON.stringify({ homehub: 1, path: gatewayPath(settings.scope) }), cors);
   return true;
 }
@@ -92,14 +132,24 @@ function probe(req: IncomingMessage, res: ServerResponse, settings: Settings) {
 function route(req: IncomingMessage, settings: Settings, requireOrigin = false) {
   // Only the initial, read-only frame or direct navigation may cross from the configured cloud site.
   // API requests, mutations and WebSockets still require the original same-origin checks.
-  const cloudEntry = !requireOrigin && req.method === 'GET' && req.url === '/' &&
-    settings.cloudOrigin && req.headers['sec-fetch-site'] === 'same-site' &&
-    req.headers['sec-fetch-mode'] === 'navigate' && ['iframe', 'document'].includes(String(req.headers['sec-fetch-dest'] ?? '')) &&
-    req.headers.referer === settings.cloudOrigin + '/' && !req.headers.origin;
-  if (!settings.accepts(req.socket.remoteAddress) || req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
-      (req.headers.origin && req.headers.origin !== settings.origin) ||
-      ((requireOrigin || !safe(req.method)) && req.headers.origin !== settings.origin) ||
-      (!cloudEntry && ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site'] ?? '')))) return null;
+  const cloudEntry =
+    !requireOrigin &&
+    req.method === 'GET' &&
+    req.url === '/' &&
+    settings.cloudOrigin &&
+    req.headers['sec-fetch-site'] === 'same-site' &&
+    req.headers['sec-fetch-mode'] === 'navigate' &&
+    ['iframe', 'document'].includes(String(req.headers['sec-fetch-dest'] ?? '')) &&
+    req.headers.referer === settings.cloudOrigin + '/' &&
+    !req.headers.origin;
+  if (
+    !settings.accepts(req.socket.remoteAddress) ||
+    req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
+    (req.headers.origin && req.headers.origin !== settings.origin) ||
+    ((requireOrigin || !safe(req.method)) && req.headers.origin !== settings.origin) ||
+    (!cloudEntry && ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site'] ?? '')))
+  )
+    return null;
   const request = req.url;
   const raw = request?.split('?', 1)[0];
   if (!request || !raw || !/^\/(?!\/)/.test(raw) || raw.length > 1024 || request.length > 4096) return null;
@@ -114,26 +164,51 @@ function route(req: IncomingMessage, settings: Settings, requireOrigin = false) 
 
 async function loginBody(req: IncomingMessage) {
   const size = Number(req.headers['content-length']);
-  if (!Number.isInteger(size) || size < 2 || size > 512 || req.headers['transfer-encoding'] ||
-      req.headers['content-type'] !== 'application/json') throw new Error('Invalid login request');
+  if (
+    !Number.isInteger(size) ||
+    size < 2 ||
+    size > 512 ||
+    req.headers['transfer-encoding'] ||
+    req.headers['content-type'] !== 'application/json'
+  )
+    throw new Error('Invalid login request');
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk);
   const input: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  if (input === null || typeof input !== 'object' || !('name' in input) || typeof input.name !== 'string' ||
-      input.name.length > 32 || !('key' in input) || typeof input.key !== 'string' || input.key.length !== 43 || ('remember' in input && typeof input.remember !== 'boolean')) {
+  if (
+    input === null ||
+    typeof input !== 'object' ||
+    !('name' in input) ||
+    typeof input.name !== 'string' ||
+    input.name.length > 32 ||
+    !('key' in input) ||
+    typeof input.key !== 'string' ||
+    input.key.length !== 43 ||
+    ('remember' in input && typeof input.remember !== 'boolean')
+  ) {
     throw new Error('Invalid login request');
   }
   return { name: input.name, key: input.key, remember: 'remember' in input && input.remember === true };
 }
 
-export async function listenGateway(settings: Settings, directory: string, access: Access, resources: Resources, tls?: ServerOptions) {
+export async function listenGateway(
+  settings: Settings,
+  directory: string,
+  access: Access,
+  resources: Resources,
+  tls?: ServerOptions,
+) {
   tls ??= (await gatewayTls(directory, settings.hostname, settings.tlsSource)).options;
   const favicon = await readFile(new URL('./favicon.svg', import.meta.url), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return readFile(new URL('../shared/ui/favicon.svg', import.meta.url), 'utf8');
   });
   const installAssets = new Map<string, { type: string; body: Buffer }>();
-  for (const [name, type] of [['homehub.webmanifest', 'application/manifest+json'], ['homehub-192.png', 'image/png'], ['homehub-512.png', 'image/png']] as const) {
+  for (const [name, type] of [
+    ['homehub.webmanifest', 'application/manifest+json'],
+    ['homehub-192.png', 'image/png'],
+    ['homehub-512.png', 'image/png'],
+  ] as const) {
     const body = await readFile(new URL('./' + name, import.meta.url)).catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return readFile(new URL('../shared/ui/' + name, import.meta.url));
@@ -156,123 +231,177 @@ export async function listenGateway(settings: Settings, directory: string, acces
     return current?.id === session.id && current.epoch === session.epoch;
   };
   const attempts = new Map<string | undefined, { count: number; until: number }>();
-  const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
-    maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
-    // Until a request is handed to an application, every refusal here also says
-    // that nothing was sent to one. After that, only the application may say it.
-    let forwarding = false;
-    const refusal = () => (forwarding ? {} : { 'X-HomeHub-Dispatch': 'none' });
-    const fail = (code: FailureCode) => send(res, code, undefined, undefined, refusal());
-    // The ID is always issued here: a remote page cannot choose what the applications will log.
-    const request = safe(req.method) || req.method === 'OPTIONS' ? undefined : newRequestId();
-    if (request) {
-      const started = performance.now();
-      res.setHeader('X-HomeHub-Request', request);
-      res.once('close', () => resources.activity?.({ request, action: req.method + ' ' + routeName(req.url ?? ''),
-        ms: Math.round(performance.now() - started),
-        ...(res.writableFinished ? { level: statusLevel(res.statusCode), code: 'http' + res.statusCode } : { level: 'warn', code: 'aborted' }) }));
-    }
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('Content-Security-Policy', cloudFramePolicy(portalPolicy, settings.cloudOrigin));
-    if (!settings.cloudOrigin) res.setHeader('X-Frame-Options', 'DENY');
-    try {
-      if (req.url === probePath) return probe(req, res, settings) ? undefined : fail(403);
-      const url = route(req, settings);
-      if (!url) return fail(403);
-      if (safe(req.method) && url.pathname === '/') {
-        const id = await resources.webUi?.selection().catch(() => undefined);
-        return send(res, 200, 'text/html', req.method === 'HEAD' ? '' : portalPage(settings.cloudOrigin, id, settings.scope));
+  const server = createServer(
+    {
+      ...tls,
+      requestTimeout: 15000,
+      headersTimeout: 10000,
+      handshakeTimeout: 10000,
+      maxHeaderSize: 8192,
+      keepAliveTimeout: 5000,
+    },
+    async (req, res) => {
+      // Until a request is handed to an application, every refusal here also says
+      // that nothing was sent to one. After that, only the application may say it.
+      let forwarding = false;
+      const refusal = () => (forwarding ? {} : { 'X-HomeHub-Dispatch': 'none' });
+      const fail = (code: FailureCode) => send(res, code, undefined, undefined, refusal());
+      // The ID is always issued here: a remote page cannot choose what the applications will log.
+      const request = safe(req.method) || req.method === 'OPTIONS' ? undefined : newRequestId();
+      if (request) {
+        const started = performance.now();
+        res.setHeader('X-HomeHub-Request', request);
+        res.once('close', () =>
+          resources.activity?.({
+            request,
+            action: req.method + ' ' + routeName(req.url ?? ''),
+            ms: Math.round(performance.now() - started),
+            ...(res.writableFinished
+              ? { level: statusLevel(res.statusCode), code: 'http' + res.statusCode }
+              : { level: 'warn', code: 'aborted' }),
+          }),
+        );
       }
-      const asset = assets.get(url.pathname);
-      if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
-      if (safe(req.method) && url.pathname === '/portal-json.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : reader);
-      if (safe(req.method) && url.pathname === '/portal-session.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : portalSession);
-      if (safe(req.method) && url.pathname === '/portal-presentation.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
-      if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
-      const installAsset = installAssets.get(url.pathname);
-      if (safe(req.method) && installAsset) {
-        res.writeHead(200, { 'Content-Type': installAsset.type, 'Content-Length': installAsset.body.length });
-        return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
-      }
-      const session = access.current(req, binding());
-      if (url.pathname.startsWith('/ui/')) {
-        const match = /^\/ui\/([a-f0-9]{64})\/([a-z.-]+)$/.exec(url.pathname);
-        const name = match?.[2];
-        const type = name && versionedAssets.get(name);
-        if (!safe(req.method) || url.search || !match?.[1] || !name || !type || !resources.webUi) return fail(404);
-        if (name === 'gateway-home.js' && !session) return fail(401);
-        const body = await resources.webUi.asset(match[1], name).catch(() => undefined);
-        if (name === 'gateway-home.js' && session && !stillCurrent(req, session)) return fail(401);
-        if (!body) return fail(404);
-        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length });
-        return res.end(req.method === 'HEAD' ? undefined : body);
-      }
-      const dashboard = dashboardAssets.get(url.pathname);
-      if (safe(req.method) && dashboard) {
-        const [name, type, source] = dashboard;
-        if (name === 'gateway-home.js' && !session) return fail(401);
-        const body = await readFile(new URL('./' + name, import.meta.url)).catch(error => {
-          if (error.code !== 'ENOENT' || !source) throw error;
-          return readFile(new URL(source, import.meta.url));
-        }).catch(() => null);
-        if (!body) return fail(503);
-        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length });
-        return res.end(req.method === 'HEAD' ? undefined : body);
-      }
-      if (req.method === 'POST' && url.pathname === '/session' && req.headers['x-homehub-lan'] === 'portal') {
-        const peer = req.socket.remoteAddress;
-        const now = Date.now();
-        for (const [address, value] of attempts) if (value.until <= now) attempts.delete(address);
-        const entry = attempts.get(peer) || { count: 0, until: now + 60000 };
-        if (entry.count >= 10 || (!attempts.has(peer) && attempts.size >= 512)) return fail(429);
-        entry.count++;
-        attempts.set(peer, entry);
-        const credentials = await loginBody(req).catch(() => undefined);
-        const id = await access.login(credentials?.name, credentials?.key, peer, binding(), credentials?.remember === true, session?.id).catch(() => undefined);
-        if (id === undefined) return fail(503);
-        if (!id) return fail(401);
-        return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie(id, sessionAge(credentials?.remember === true)) });
-      }
-      if (!session) return fail(401);
-      if (req.method === 'POST' && url.pathname === '/logout' && req.headers['x-homehub-lan'] === 'portal') {
-        try { await access.end(session.id); } catch { return fail(503); }
-        return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie('', 0) });
-      }
-      if (safe(req.method) && url.pathname === '/api/v1/status') {
-        const apps = await resources.status(session.account.apps);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('Content-Security-Policy', cloudFramePolicy(portalPolicy, settings.cloudOrigin));
+      if (!settings.cloudOrigin) res.setHeader('X-Frame-Options', 'DENY');
+      try {
+        if (req.url === probePath) return probe(req, res, settings) ? undefined : fail(403);
+        const url = route(req, settings);
+        if (!url) return fail(403);
+        if (safe(req.method) && url.pathname === '/') {
+          const id = await resources.webUi?.selection().catch(() => undefined);
+          return send(
+            res,
+            200,
+            'text/html',
+            req.method === 'HEAD' ? '' : portalPage(settings.cloudOrigin, id, settings.scope),
+          );
+        }
+        const asset = assets.get(url.pathname);
+        if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
+        if (safe(req.method) && url.pathname === '/portal-json.js')
+          return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : reader);
+        if (safe(req.method) && url.pathname === '/portal-session.js')
+          return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : portalSession);
+        if (safe(req.method) && url.pathname === '/portal-presentation.js')
+          return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
+        if (safe(req.method) && url.pathname === '/favicon.svg')
+          return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
+        const installAsset = installAssets.get(url.pathname);
+        if (safe(req.method) && installAsset) {
+          res.writeHead(200, { 'Content-Type': installAsset.type, 'Content-Length': installAsset.body.length });
+          return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
+        }
+        const session = access.current(req, binding());
+        if (url.pathname.startsWith('/ui/')) {
+          const match = /^\/ui\/([a-f0-9]{64})\/([a-z.-]+)$/.exec(url.pathname);
+          const name = match?.[2];
+          const type = name && versionedAssets.get(name);
+          if (!safe(req.method) || url.search || !match?.[1] || !name || !type || !resources.webUi) return fail(404);
+          if (name === 'gateway-home.js' && !session) return fail(401);
+          const body = await resources.webUi.asset(match[1], name).catch(() => undefined);
+          if (name === 'gateway-home.js' && session && !stillCurrent(req, session)) return fail(401);
+          if (!body) return fail(404);
+          res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length });
+          return res.end(req.method === 'HEAD' ? undefined : body);
+        }
+        const dashboard = dashboardAssets.get(url.pathname);
+        if (safe(req.method) && dashboard) {
+          const [name, type, source] = dashboard;
+          if (name === 'gateway-home.js' && !session) return fail(401);
+          const body = await readFile(new URL('./' + name, import.meta.url))
+            .catch(error => {
+              if (error.code !== 'ENOENT' || !source) throw error;
+              return readFile(new URL(source, import.meta.url));
+            })
+            .catch(() => null);
+          if (!body) return fail(503);
+          res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length });
+          return res.end(req.method === 'HEAD' ? undefined : body);
+        }
+        if (req.method === 'POST' && url.pathname === '/session' && req.headers['x-homehub-lan'] === 'portal') {
+          const peer = req.socket.remoteAddress;
+          const now = Date.now();
+          for (const [address, value] of attempts) if (value.until <= now) attempts.delete(address);
+          const entry = attempts.get(peer) || { count: 0, until: now + 60000 };
+          if (entry.count >= 10 || (!attempts.has(peer) && attempts.size >= 512)) return fail(429);
+          entry.count++;
+          attempts.set(peer, entry);
+          const credentials = await loginBody(req).catch(() => undefined);
+          const id = await access
+            .login(credentials?.name, credentials?.key, peer, binding(), credentials?.remember === true, session?.id)
+            .catch(() => undefined);
+          if (id === undefined) return fail(503);
+          if (!id) return fail(401);
+          return send(res, 200, 'application/json', '{"ok":true}', {
+            'Set-Cookie': sessionCookie(id, sessionAge(credentials?.remember === true)),
+          });
+        }
+        if (!session) return fail(401);
+        if (req.method === 'POST' && url.pathname === '/logout' && req.headers['x-homehub-lan'] === 'portal') {
+          try {
+            await access.end(session.id);
+          } catch {
+            return fail(503);
+          }
+          return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie('', 0) });
+        }
+        if (safe(req.method) && url.pathname === '/api/v1/status') {
+          const apps = await resources.status(session.account.apps);
+          if (!stillCurrent(req, session)) return fail(401);
+          const body = JSON.stringify({ apiVersion: gatewayDashboardApi, role: session.account.role, apps });
+          return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);
+        }
+        const canonical = safe(req.method) ? canonicalAppPage(url.pathname, session.account) : null;
+        if (canonical) return send(res, 302, 'text/plain', '', { Location: canonical + url.search });
+        const match = appPolicy(url.pathname, req.method, session.account);
+        if (!match) {
+          const reason = refusalReason(url.pathname, req.method, session.account);
+          return reason
+            ? send(res, 403, 'application/json', JSON.stringify({ error: errors[403], reason }), refusal())
+            : fail(403);
+        }
+        const length = Number(req.headers['content-length'] || 0);
+        if (
+          req.headers['transfer-encoding'] ||
+          !Number.isSafeInteger(length) ||
+          length < 0 ||
+          length > 512 * 1024 ||
+          (safe(req.method) && length)
+        )
+          return fail(413);
+        // Reserve the request before any asynchronous target lookup. Revocation
+        // and listener shutdown must own pending work as well as active streams.
+        if (!access.track(session, res, () => res.destroy())) return fail(429);
+        const origin = await resources.target(match.id);
+        if (res.destroyed) return;
         if (!stillCurrent(req, session)) return fail(401);
-        const body = JSON.stringify({ apiVersion: gatewayDashboardApi, role: session.account.role, apps });
-        return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);
+        if (!origin) return fail(503);
+        forwarding = true;
+        await forwardHttp(
+          req,
+          res,
+          { ...match, origin, search: url.search, ...(request && { request }) },
+          settings,
+          session,
+          fail,
+          () => stillCurrent(req, session),
+        );
+      } catch {
+        fail(400);
       }
-      const canonical = safe(req.method) ? canonicalAppPage(url.pathname, session.account) : null;
-      if (canonical) return send(res, 302, 'text/plain', '', { Location: canonical + url.search });
-      const match = appPolicy(url.pathname, req.method, session.account);
-      if (!match) {
-        const reason = refusalReason(url.pathname, req.method, session.account);
-        return reason ? send(res, 403, 'application/json', JSON.stringify({ error: errors[403], reason }), refusal()) : fail(403);
-      }
-      const length = Number(req.headers['content-length'] || 0);
-      if (req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 0 || length > 512 * 1024 ||
-          (safe(req.method) && length)) return fail(413);
-      // Reserve the request before any asynchronous target lookup. Revocation
-      // and listener shutdown must own pending work as well as active streams.
-      if (!access.track(session, res, () => res.destroy())) return fail(429);
-      const origin = await resources.target(match.id);
-      if (res.destroyed) return;
-      if (!stillCurrent(req, session)) return fail(401);
-      if (!origin) return fail(503);
-      forwarding = true;
-      await forwardHttp(req, res, { ...match, origin, search: url.search, ...(request && { request }) }, settings, session, fail, () => stillCurrent(req, session));
-    } catch { fail(400); }
-  });
+    },
+  );
   server.maxConnections = 160;
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     const fail = (code: FailureCode) => {
-      if (!socket.destroyed) socket.end('HTTP/1.1 ' + code + ' ' + errors[code] + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      if (!socket.destroyed)
+        socket.end('HTTP/1.1 ' + code + ' ' + errors[code] + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     };
     try {
       const url = route(req, settings, true);
@@ -289,7 +418,9 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (!stillCurrent(req, session)) return fail(401);
       if (!origin) return fail(503);
       forwardSocket(req, socket, head, { ...match, origin, search: url.search }, fail);
-    } catch { fail(400); }
+    } catch {
+      fail(400);
+    }
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

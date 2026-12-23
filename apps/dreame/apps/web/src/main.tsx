@@ -9,5 +9,10 @@ import './styles.css';
 
 // The shared presentation script has already set the document language. Load its
 // table first so another language does not flash Hebrew; Hebrew resolves at once.
-const render = () => createRoot(document.getElementById('root')!).render(<StrictMode><App/></StrictMode>);
+const render = () =>
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
 void Promise.allSettled([preloadTranslations(documentLanguage()), establishPageRole()]).then(render);

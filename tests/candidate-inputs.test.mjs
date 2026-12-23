@@ -7,18 +7,23 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const workflow = readFileSync(new URL('../.github/workflows/windows-candidate.yml', import.meta.url), 'utf8')
-  .replaceAll('\r\n', '\n');
+const workflow = readFileSync(
+  new URL('../.github/workflows/windows-candidate.yml', import.meta.url),
+  'utf8',
+).replaceAll('\r\n', '\n');
 
 function pathsFor(event) {
-  const block = workflow.match(new RegExp(`\\n  ${event}:\\n(?:    .*\\n|      .*\\n)*?    paths:\\n((?:      .*\\n)+)`));
+  const block = workflow.match(
+    new RegExp(`\\n  ${event}:\\n(?:    .*\\n|      .*\\n)*?    paths:\\n((?:      .*\\n)+)`),
+  );
   assert.ok(block, event + ' has a path filter');
   return [...block[1].matchAll(/^ {6}- '([^']+)'$/gm)].map(match => match[1]);
 }
 
 function expression(glob) {
-  const source = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*\/|\*\*|\*/g, token => token === '**/' ? '(?:.*/)?' : token === '**' ? '.*' : '[^/]*');
+  const source = glob
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*\/|\*\*|\*/g, token => (token === '**/' ? '(?:.*/)?' : token === '**' ? '.*' : '[^/]*'));
   return new RegExp(`^${source}$`);
 }
 
@@ -55,7 +60,8 @@ test('a change to any shipped component builds the installer', () => {
     'scripts/Build.ps1',
     'Install.cmd',
     'package-lock.json',
-  ]) assert.ok(triggers(patterns, path), path);
+  ])
+    assert.ok(triggers(patterns, path), path);
 });
 
 test('documentation, research and separately tested sources do not', () => {
@@ -70,13 +76,21 @@ test('documentation, research and separately tested sources do not', () => {
     'supabase/migrations/20261216003800_cluster_dst_range_end.sql',
     'cloud-web/index.html',
     'Dev.cmd',
-  ]) assert.ok(!triggers(patterns, path), path);
+  ])
+    assert.ok(!triggers(patterns, path), path);
 });
 
 test('every tracked file that does not build the installer is excluded for a known reason', t => {
   let files;
-  try { files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
-  catch { return t.skip('not a Git checkout'); }
+  try {
+    files = execFileSync('git', ['ls-files', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return t.skip('not a Git checkout');
+  }
   // Kept apart from the workflow on purpose: a new negation there that drops a
   // shipped file has to be justified here as well.
   const reasons = [
@@ -88,24 +102,73 @@ test('every tracked file that does not build the installer is excluded for a kno
     /^apps\/dreame\/(?:contract-tests|research)\//,
     /^shared\/python\/local_home\/tests\//,
     /^scripts\/dev\//,
-    /^(?:eslint\.config\.mjs|tsconfig\.lint\.json)$/,
+    /^(?:\.prettierrc\.json|eslint\.config\.mjs|tsconfig\.lint\.json)$/,
   ];
-  const unexplained = files.split('\0').filter(Boolean)
+  const unexplained = files
+    .split('\0')
+    .filter(Boolean)
     .filter(path => !triggers(patterns, path) && !reasons.some(reason => reason.test(path)));
   assert.deepEqual(unexplained, [], 'These files would ship without an installer build');
 });
 
 test('every tracked top-level entry has been classified', t => {
   let files;
-  try { files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
-  catch { return t.skip('not a Git checkout'); }
-  const shipped = new Set(['.gitattributes', 'package.json', 'package-lock.json', 'tsconfig.platform.json',
-    'apps', 'config', 'hub', 'platform', 'scripts', 'shared', 'windows',
-    'Install.cmd', 'Manage.cmd', 'Start.cmd', 'Update.cmd', 'Build-HomeHub.cmd', 'Start-AirCare.cmd']);
-  const separate = new Set(['.github', '.gitignore', 'README.md', 'docs', 'supabase', 'tests', 'cloud-web', 'Dev.cmd', 'eslint.config.mjs', 'tsconfig.lint.json',
-    'Build-CloudWeb.bat', 'Deploy-CloudWeb.bat', 'Configure-CloudLan.bat', 'Configure-Tailnet.bat', 'Setup-Tailnet.bat',
-    'Prepare-CloudCertificate.bat', 'Setup-CloudLocal.bat', 'Test-CloudGateways.bat']);
-  const unknown = [...new Set(files.split('\0').filter(Boolean).map(path => path.split('/')[0]))]
-    .filter(entry => !shipped.has(entry) && !separate.has(entry));
+  try {
+    files = execFileSync('git', ['ls-files', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return t.skip('not a Git checkout');
+  }
+  const shipped = new Set([
+    '.gitattributes',
+    'package.json',
+    'package-lock.json',
+    'tsconfig.platform.json',
+    'apps',
+    'config',
+    'hub',
+    'platform',
+    'scripts',
+    'shared',
+    'windows',
+    'Install.cmd',
+    'Manage.cmd',
+    'Start.cmd',
+    'Update.cmd',
+    'Build-HomeHub.cmd',
+    'Start-AirCare.cmd',
+  ]);
+  const separate = new Set([
+    '.github',
+    '.gitignore',
+    'README.md',
+    'docs',
+    'supabase',
+    'tests',
+    'cloud-web',
+    'Dev.cmd',
+    '.prettierrc.json',
+    'eslint.config.mjs',
+    'tsconfig.lint.json',
+    'Build-CloudWeb.bat',
+    'Deploy-CloudWeb.bat',
+    'Configure-CloudLan.bat',
+    'Configure-Tailnet.bat',
+    'Setup-Tailnet.bat',
+    'Prepare-CloudCertificate.bat',
+    'Setup-CloudLocal.bat',
+    'Test-CloudGateways.bat',
+  ]);
+  const unknown = [
+    ...new Set(
+      files
+        .split('\0')
+        .filter(Boolean)
+        .map(path => path.split('/')[0]),
+    ),
+  ].filter(entry => !shipped.has(entry) && !separate.has(entry));
   assert.deepEqual(unknown, [], 'Decide whether these entries change the installer and update windows-candidate.yml');
 });

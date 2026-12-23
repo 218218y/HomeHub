@@ -24,8 +24,13 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
     worker.stdout.end();
     ended.resolve(null);
   };
-  const group = createSharedLive(async () => ({ worker, done: ended.promise }), () => closes++);
-  const a = new AbortController(), b = new AbortController(), c = new AbortController();
+  const group = createSharedLive(
+    async () => ({ worker, done: ended.promise }),
+    () => closes++,
+  );
+  const a = new AbortController(),
+    b = new AbortController(),
+    c = new AbortController();
   const frames = [[], [], []];
   const open = (lens, owner, signal, index, tab, quality) =>
     group.watch({ lens }, owner, signal, (kind, bytes) => frames[index].push(bytes.toString()), tab, quality);
@@ -35,7 +40,13 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   assert.equal(group.ownedByTab('tab-a'), true);
   const second = open('1', 'b', b.signal, 1, 'tab-b', 'low');
   await setImmediate();
-  assert.deepEqual(commands.map(({ operation, lens }) => [operation, lens]), [['attach', '0'], ['attach', '1']]);
+  assert.deepEqual(
+    commands.map(({ operation, lens }) => [operation, lens]),
+    [
+      ['attach', '0'],
+      ['attach', '1'],
+    ],
+  );
   const [left, right] = commands;
   assert.equal(left.liveQuality, 'high');
   assert.equal(right.liveQuality, 'low');
@@ -81,24 +92,33 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   packet(worker.stdout, 'M', right.id, 'right continued');
   packet(worker.stdout, 'F', fresh.id, 'left returned');
   await setImmediate();
-  assert.deepEqual(frames, [['left', '0000ftyp', '0000moof'], ['right', '0000moof', 'right continued'], ['left returned']]);
+  assert.deepEqual(frames, [
+    ['left', '0000ftyp', '0000moof'],
+    ['right', '0000moof', 'right continued'],
+    ['left returned'],
+  ]);
   b.abort();
   c.abort();
   await Promise.all([resumed, second, group.closed]);
   assert.equal(closes, 1);
 });
 
-
 test('shared authentication failure reaches both lenses and the physical release observer', async () => {
   const worker = { stdin: new PassThrough(), stdout: new PassThrough() };
   const ended = Promise.withResolvers();
   worker.stopCameraTool = () => worker.stdin.end();
   const errors = [];
-  const group = createSharedLive(async () => ({ worker, done: ended.promise }), error => errors.push(error));
+  const group = createSharedLive(
+    async () => ({ worker, done: ended.promise }),
+    error => errors.push(error),
+  );
   const signal = new AbortController().signal;
   const first = group.watch({ lens: '0' }, 'motor', signal, () => {});
   const second = group.watch({ lens: '1' }, 'fixed', signal, () => {});
-  const rejection = Promise.all([assert.rejects(first, /deviceAuthentication/), assert.rejects(second, /deviceAuthentication/)]);
+  const rejection = Promise.all([
+    assert.rejects(first, /deviceAuthentication/),
+    assert.rejects(second, /deviceAuthentication/),
+  ]);
   const failure = new DeviceError('deviceAuthentication');
   ended.resolve(failure);
   worker.stdout.end();
@@ -106,20 +126,27 @@ test('shared authentication failure reaches both lenses and the physical release
   assert.deepEqual(errors, [failure]);
 });
 
-
 test('established dual-lens read failure reaches both views and the physical release observer without exposing raw data', async () => {
   const worker = { stdin: new PassThrough(), stdout: new PassThrough() };
   const ended = Promise.withResolvers();
   const commands = [];
   const releases = [];
   worker.stdin.on('data', bytes => commands.push(JSON.parse(bytes.toString())));
-  worker.stopCameraTool = () => { worker.stdout.end(); ended.resolve(null); };
-  const group = createSharedLive(async () => ({ worker, done: ended.promise }), error => releases.push(error));
+  worker.stopCameraTool = () => {
+    worker.stdout.end();
+    ended.resolve(null);
+  };
+  const group = createSharedLive(
+    async () => ({ worker, done: ended.promise }),
+    error => releases.push(error),
+  );
   const signal = new AbortController().signal;
   const first = group.watch({ lens: '0' }, 'motor', signal, () => {});
   const second = group.watch({ lens: '1' }, 'fixed', signal, () => {});
-  const rejected = Promise.all([assert.rejects(first, { message: 'livePeerClosed' }),
-    assert.rejects(second, { message: 'livePeerClosed' })]);
+  const rejected = Promise.all([
+    assert.rejects(first, { message: 'livePeerClosed' }),
+    assert.rejects(second, { message: 'livePeerClosed' }),
+  ]);
   packet(worker.stdout, 'J', 0, '1');
   await setImmediate();
   const [left, right] = commands;
@@ -137,8 +164,14 @@ test('unknown worker error text is redacted rather than sent to a shared live cl
   const ended = Promise.withResolvers();
   const commands = [];
   worker.stdin.on('data', bytes => commands.push(JSON.parse(bytes.toString())));
-  worker.stopCameraTool = () => { worker.stdout.end(); ended.resolve(null); };
-  const group = createSharedLive(async () => ({ worker, done: ended.promise }), () => {});
+  worker.stopCameraTool = () => {
+    worker.stdout.end();
+    ended.resolve(null);
+  };
+  const group = createSharedLive(
+    async () => ({ worker, done: ended.promise }),
+    () => {},
+  );
   const promise = group.watch({ lens: '0' }, 'motor', new AbortController().signal, () => {});
   const rejected = assert.rejects(promise, { message: 'cameraUnavailable' });
   packet(worker.stdout, 'J', 0, '1');

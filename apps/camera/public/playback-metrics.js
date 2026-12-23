@@ -7,14 +7,25 @@ export function playbackMetrics(camera) {
   const edge = ranges?.length ? ranges.end(ranges.length - 1) : null;
   const quality = video?.getVideoPlaybackQuality?.();
   const now = performance.now();
-  const elapsed = since => since === null ? 0 : Math.round(Math.max(0, now - since));
+  const elapsed = since => (since === null ? 0 : Math.round(Math.max(0, now - since)));
   const { path, queueMs, firstFrameMs, freezeCount, freezeMs, watchMs, reason, attempts } = attempt;
-  return { path, queueMs, firstFrameMs, freezeCount, freezeMs: freezeMs + elapsed(attempt.stalledSince), reason, attempts,
-    watchMs: watchMs + elapsed(attempt.playingSince), stalledMedia: attempt.stalledMedia,
-    ...player?.metrics, bufferedWindowMs: edge === null ? null : Math.round((edge - ranges.start(0)) * 1000),
+  return {
+    path,
+    queueMs,
+    firstFrameMs,
+    freezeCount,
+    freezeMs: freezeMs + elapsed(attempt.stalledSince),
+    reason,
+    attempts,
+    watchMs: watchMs + elapsed(attempt.playingSince),
+    stalledMedia: attempt.stalledMedia,
+    ...player?.metrics,
+    bufferedWindowMs: edge === null ? null : Math.round((edge - ranges.start(0)) * 1000),
     bufferLagMs: edge === null ? null : Math.max(0, Math.round((edge - video.currentTime) * 1000)),
-    decodedDimensions: video?.videoWidth && video.videoHeight ? { width: video.videoWidth, height: video.videoHeight } : null,
-    droppedFrames: quality?.droppedVideoFrames ?? null };
+    decodedDimensions:
+      video?.videoWidth && video.videoHeight ? { width: video.videoWidth, height: video.videoHeight } : null,
+    droppedFrames: quality?.droppedVideoFrames ?? null,
+  };
 }
 
 export function finishWatching(attempt, now) {

@@ -10,17 +10,19 @@ export function cameraMovement(camera, allowed, update) {
 
   async function move(direction) {
     if (moving || !allowed() || !['up', 'down', 'left', 'right'].includes(direction)) return;
-    const request = moving = new AbortController();
+    const request = (moving = new AbortController());
     update({ busy: true, status: 'שולח פקודת תנועה…' });
     let status = '';
     try {
       const query = '?view=' + camera.owner;
-      await checked(fetch(mount + '/api/devices/' + camera.id + '/step' + query, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'step' },
-        body: JSON.stringify({ direction }),
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(13000)]),
-      }));
+      await checked(
+        fetch(mount + '/api/devices/' + camera.id + '/step' + query, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'step' },
+          body: JSON.stringify({ direction }),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(13000)]),
+        }),
+      );
     } catch (error) {
       if (!request.signal.aborted) status = error.name === 'TimeoutError' ? errors.timedOut : error.message;
     } finally {
@@ -68,10 +70,16 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     active: false,
     blocked: () => native.active(),
     claim: group => setArchiveCamera(group ? camera : undefined),
-    liveOwner: target => target.archivePaused ? target.owner : undefined,
+    liveOwner: target => (target.archivePaused ? target.owner : undefined),
     releaseLive: releaseArchiveLive,
     onCatalog(data, at) {
-      time = new Intl.DateTimeFormat('en-GB', { timeZone: data.timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      time = new Intl.DateTimeFormat('en-GB', {
+        timeZone: data.timeZone,
+        hourCycle: 'h23',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
       days = data.days;
       currentDay = data.date;
       eventDays = new Set(data.eventDays ?? []);
@@ -112,29 +120,33 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     monthOlder.disabled = !days.length || key <= days.at(-1).slice(0, 7);
     monthNewer.disabled = !days.length || key >= days[0].slice(0, 7);
     const available = new Set(days);
-    monthGrid.replaceChildren(...Array.from({ length: last }, (_, i) => {
-      const day = key + '-' + String(i + 1).padStart(2, '0');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = i + 1;
-      button.dataset.date = day;
-      button.disabled = !available.has(day);
-      button.setAttribute('aria-label', dateLabel.format(new Date(day + 'T12:00:00Z')));
-      button.setAttribute('aria-pressed', String(day === currentDay));
-      if (eventDays.has(day)) button.dataset.event = '';
-      button.addEventListener('click', () => {
-        closeCalendar();
-        date.focus();
-        if (day !== currentDay) void loadDay(day);
-      });
-      return button;
-    }));
+    monthGrid.replaceChildren(
+      ...Array.from({ length: last }, (_, i) => {
+        const day = key + '-' + String(i + 1).padStart(2, '0');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = i + 1;
+        button.dataset.date = day;
+        button.disabled = !available.has(day);
+        button.setAttribute('aria-label', dateLabel.format(new Date(day + 'T12:00:00Z')));
+        button.setAttribute('aria-pressed', String(day === currentDay));
+        if (eventDays.has(day)) button.dataset.event = '';
+        button.addEventListener('click', () => {
+          closeCalendar();
+          date.focus();
+          if (day !== currentDay) void loadDay(day);
+        });
+        return button;
+      }),
+    );
     monthGrid.firstElementChild.dataset.weekday = monthStart.getUTCDay();
   }
 
   function setDayControls(busy) {
     const index = days.indexOf(currentDay);
-    date.querySelector('span').textContent = currentDay ? dateLabel.format(new Date(currentDay + 'T12:00:00Z')) : 'תאריך';
+    date.querySelector('span').textContent = currentDay
+      ? dateLabel.format(new Date(currentDay + 'T12:00:00Z'))
+      : 'תאריך';
     date.disabled = busy || index < 0;
     older.disabled = busy || index < 0 || index >= days.length - 1;
     newer.disabled = busy || index < 1;
@@ -143,7 +155,9 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
 
   function adjacentEvent(direction) {
     const ordered = direction > 0 ? dayClips : [...dayClips].reverse();
-    const sameDay = ordered.find(clip => clip.event && (selected === undefined || direction * (clip.start - selected) > 0));
+    const sameDay = ordered.find(
+      clip => clip.event && (selected === undefined || direction * (clip.start - selected) > 0),
+    );
     if (sameDay) return { clip: sameDay };
     const daysNearby = direction > 0 ? [...days].reverse() : days;
     const day = daysNearby.find(day => eventDays.has(day) && (direction > 0 ? day > currentDay : day < currentDay));
@@ -191,7 +205,8 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
         selected = clip.start;
         archive.selectClip(clip, coveredAt);
         syncEventNavigation();
-        for (const entry of list.querySelectorAll('button')) entry.setAttribute('aria-pressed', String(entry === button));
+        for (const entry of list.querySelectorAll('button'))
+          entry.setAttribute('aria-pressed', String(entry === button));
       });
       item.append(button);
       return item;
@@ -204,23 +219,26 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     const hours = currentDay ? archiveHours(currentDay, dayClips) : [];
     const filtered = eventsOnly.getAttribute('aria-pressed') === 'true';
     const available = hours.map(hour => ({
-      hour, entries: filtered ? hour.clips.filter(entry => entry.clip.event) : hour.clips,
+      hour,
+      entries: filtered ? hour.clips.filter(entry => entry.clip.event) : hour.clips,
     }));
     timePanel.hidden = !dayClips.length;
     eventsOnly.hidden = !dayClips.some(clip => clip.event);
-    timeline.replaceChildren(...available.map(({ hour, entries }) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.hour = hour.start;
-      button.textContent = hour.label;
-      button.setAttribute('aria-label', 'הקלטות משעה ' + hour.label);
-      button.disabled = !entries.length;
-      if (hour.clips.some(entry => entry.clip.event)) button.dataset.event = '';
-      button.addEventListener('click', () => chooseHour(hour, entries));
-      return button;
-    }));
-    const selected = available.find(({ hour, entries }) =>
-      entries.length && preferredAt >= hour.start && preferredAt < hour.end) ??
+    timeline.replaceChildren(
+      ...available.map(({ hour, entries }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.hour = hour.start;
+        button.textContent = hour.label;
+        button.setAttribute('aria-label', 'הקלטות משעה ' + hour.label);
+        button.disabled = !entries.length;
+        if (hour.clips.some(entry => entry.clip.event)) button.dataset.event = '';
+        button.addEventListener('click', () => chooseHour(hour, entries));
+        return button;
+      }),
+    );
+    const selected =
+      available.find(({ hour, entries }) => entries.length && preferredAt >= hour.start && preferredAt < hour.end) ??
       available.findLast(({ entries }) => entries.length);
     listHeading.hidden = !selected;
     if (selected) chooseHour(selected.hour, selected.entries);
@@ -281,13 +299,20 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     event.preventDefault();
     if (archive.presentation.fullscreen) archive.presentation.exitFullscreen();
     else if (calendar.hidden) close();
-    else { closeCalendar(); date.focus(); }
+    else {
+      closeCalendar();
+      date.focus();
+    }
   });
   window.addEventListener('pagehide', close);
 
   return {
-    get active() { return dialog.open; },
-    closeCamera(target) { if (camera === target) close(); },
+    get active() {
+      return dialog.open;
+    },
+    closeCamera(target) {
+      if (camera === target) close();
+    },
     async open(next, allowed) {
       if (camera || !allowed()) return;
       if (document.fullscreenElement) await document.exitFullscreen();

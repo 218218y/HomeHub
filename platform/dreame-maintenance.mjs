@@ -15,12 +15,20 @@ async function shortcutSources() {
     throw error;
   });
   const current = (await state('dreame'))?.active.generation;
-  const sources = generations.filter(entry => entry.isDirectory() && safeId(entry.name))
+  const sources = generations
+    .filter(entry => entry.isDirectory() && safeId(entry.name))
     .map(entry => ({ id: entry.name, directory: join(directory, entry.name) }));
   const [legacy] = await legacySource('dreame');
   if (legacy) sources.push({ id: 'legacy', directory: legacy });
-  return (await Promise.all(sources.map(async source => ({ ...source, files: await shortcutFiles(source.directory),
-    active: source.id === current })))).filter(source => source.files.length);
+  return (
+    await Promise.all(
+      sources.map(async source => ({
+        ...source,
+        files: await shortcutFiles(source.directory),
+        active: source.id === current,
+      })),
+    )
+  ).filter(source => source.files.length);
 }
 
 /**
@@ -37,13 +45,19 @@ export async function dreameShortcuts(sourceId, runMaintenance, transition) {
     if (!source || !current) throw rejected('Select an older Dreame generation containing shortcuts');
     const verified = await verifyRelease(codeDir('dreame', current.active.buildId), 'dreame');
     let recovered = 0;
-    const { restartPending } = await transition('dreame', current, { ...current.active, generation: crypto.randomUUID().replaceAll('-', '') }, verified,
-      generation('dreame', current.active.generation), {
+    const { restartPending } = await transition(
+      'dreame',
+      current,
+      { ...current.active, generation: crypto.randomUUID().replaceAll('-', '') },
+      verified,
+      generation('dreame', current.active.generation),
+      {
         prepare: async target => {
           recovered = await recoverShortcuts(source.directory, target, source.files);
           if (!recovered) throw rejected('The current generation already contains every map in the selected source');
         },
-      });
+      },
+    );
     await event('dreame', 'shortcuts', 'recovered');
     return { recovered, ...(restartPending && { restartPending }) };
   });

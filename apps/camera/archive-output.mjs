@@ -19,8 +19,11 @@ function writeFrame(res, bytes, signal) {
       else resolve();
     }
     res.once('close', close);
-    try { res.write(bytes, finish); }
-    catch (error) { finish(error); }
+    try {
+      res.write(bytes, finish);
+    } catch (error) {
+      finish(error);
+    }
   });
 }
 
@@ -36,8 +39,12 @@ export function archiveOutput(res, headers, framed, receipt) {
   }
   return {
     response: res,
-    get offset() { return offset; },
-    get type() { return format; },
+    get offset() {
+      return offset;
+    },
+    get type() {
+      return format;
+    },
     format(line, { run, openMs, planWindow, trace, recordingGeneration, clientRate = false } = {}) {
       const fields = line.split('\t');
       const scanFour = fields.at(-1) === 'scan-four';
@@ -53,20 +60,37 @@ export function archiveOutput(res, headers, framed, receipt) {
       format = type;
       offset = /^\d{1,6}$/.test(firstFrame) ? firstFrame : '0';
       const declared = Number(declaredEnd);
-      const endType = declaredEnd === undefined ? 'absent'
-        : /^\d{1,10}$/.test(declaredEnd) && run && declared >= run.clipEnd && declared <= run.end ? 'valid' : 'invalid';
+      const endType =
+        declaredEnd === undefined
+          ? 'absent'
+          : /^\d{1,10}$/.test(declaredEnd) && run && declared >= run.clipEnd && declared <= run.end
+            ? 'valid'
+            : 'invalid';
       const runEnd = endType === 'valid' ? declared : null;
-      const nativeBorders = trace && framed && nativeWindow && run && runEnd > run.clipEnd
-        ? run.following.filter(clip => clip.start < runEnd).map(clip => clip.start - run.clip.start) : [];
-      const decision = !framed ? { reason: 'unframed' }
-        : type === 'video/mp4' ? { reason: 'whole-file' }
-          : planWindow?.(runEnd, endType) ?? { reason: 'not-requested' };
+      const nativeBorders =
+        trace && framed && nativeWindow && run && runEnd > run.clipEnd
+          ? run.following.filter(clip => clip.start < runEnd).map(clip => clip.start - run.clip.start)
+          : [];
+      const decision = !framed
+        ? { reason: 'unframed' }
+        : type === 'video/mp4'
+          ? { reason: 'whole-file' }
+          : (planWindow?.(runEnd, endType) ?? { reason: 'not-requested' });
       const window = decision.next;
-      const diagnostic = trace && JSON.stringify({
-        id: randomUUID(), reason: decision.reason, catalogue: decision.catalogue, boundaryMs: decision.boundaryMs,
-        declaredEnd: endType, queuedMs: trace.queuedMs, formatMs: Math.round(performance.now() - trace.started),
-      });
-      const timing = { ...headers, 'X-Camera-Start-Offset': offset,
+      const diagnostic =
+        trace &&
+        JSON.stringify({
+          id: randomUUID(),
+          reason: decision.reason,
+          catalogue: decision.catalogue,
+          boundaryMs: decision.boundaryMs,
+          declaredEnd: endType,
+          queuedMs: trace.queuedMs,
+          formatMs: Math.round(performance.now() - trace.started),
+        });
+      const timing = {
+        ...headers,
+        'X-Camera-Start-Offset': offset,
         ...(recordingGeneration ? { 'X-Camera-Recording-Source': recordingGeneration } : {}),
         ...(Number.isFinite(openMs) ? { 'Server-Timing': 'camera-open;dur=' + Math.round(openMs) } : {}),
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
@@ -78,9 +102,16 @@ export function archiveOutput(res, headers, framed, receipt) {
         ...(nativeBorders.length ? { 'X-Camera-Native-Borders': nativeBorders.join(',') } : {}),
         ...(diagnostic ? { 'X-Camera-Archive-Decision': diagnostic } : {}),
         ...(diagnostic && framed ? { 'X-Camera-Archive-Receipt-Version': '2' } : {}),
-        ...(window ? { 'X-Camera-Next-Window': (window.provisional ? '2:' : '1:') + window.start + ':' + window.duration } : {}) };
-      res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
-        : { ...timing, 'Content-Type': type });
+        ...(window
+          ? { 'X-Camera-Next-Window': (window.provisional ? '2:' : '1:') + window.start + ':' + window.duration }
+          : {}),
+      };
+      res.writeHead(
+        200,
+        framed
+          ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
+          : { ...timing, 'Content-Type': type },
+      );
       res.flushHeaders();
     },
     media(bytes, signal) {
@@ -88,7 +119,8 @@ export function archiveOutput(res, headers, framed, receipt) {
       return writeFrame(res, framed ? packet('M', bytes) : bytes, signal);
     },
     report(value) {
-      if (framed && value && res.headersSent && !res.destroyed) res.write(packet('A', Buffer.from(JSON.stringify(value))));
+      if (framed && value && res.headersSent && !res.destroyed)
+        res.write(packet('A', Buffer.from(JSON.stringify(value))));
     },
     end(error, next, downloadable) {
       if (res.destroyed || res.writableEnded) return;
@@ -130,21 +162,30 @@ export function planArchiveWindow(index, run, { rolling, speed, declaredEnd, end
   if (speed !== 1) return { reason: 'scan', catalogue };
   if (endType === 'invalid') return { reason: 'invalid-end', catalogue };
   const end = declaredEnd ?? run.clipEnd;
-  const last = end === run.clipEnd ? run.clip
-    : run.following.find(clip => clip.start + clip.duration === end);
+  const last = end === run.clipEnd ? run.clip : run.following.find(clip => clip.start + clip.duration === end);
   const position = index.ordered.indexOf(last);
   if (position < 0) return { reason: 'predecessor-missing', catalogue };
   const next = index.ordered[position + 1];
   if (!next) return { reason: 'last-indexed-clip', catalogue };
   const boundaryMs = (next.start - end) * 1000;
   if (last.start + last.duration !== end) return { reason: 'predecessor-end', catalogue, boundaryMs };
-  if (boundaryMs !== 0) return {
-    reason: boundaryMs === 1000 ? 'one-second-gap' : boundaryMs === -1000 ? 'one-second-overlap'
-      : boundaryMs > 0 ? 'catalogue-gap' : 'catalogue-overlap', catalogue, boundaryMs,
-  };
+  if (boundaryMs !== 0)
+    return {
+      reason:
+        boundaryMs === 1000
+          ? 'one-second-gap'
+          : boundaryMs === -1000
+            ? 'one-second-overlap'
+            : boundaryMs > 0
+              ? 'catalogue-gap'
+              : 'catalogue-overlap',
+      catalogue,
+      boundaryMs,
+    };
   // A damaged row elsewhere in the card does not prove or disprove this
   // boundary. Require a complete, verified read on each side of it.
-  if (index.partial) return { reason: 'partial-candidate', catalogue, boundaryMs, next: { ...next, provisional: true } };
+  if (index.partial)
+    return { reason: 'partial-candidate', catalogue, boundaryMs, next: { ...next, provisional: true } };
   return { reason: 'offered', catalogue, boundaryMs, next };
 }
 
@@ -166,15 +207,21 @@ export async function writeMedia(res, req, files, entry, start, name, headers, d
     }
   }
   const stamp = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'medium' })
-    .format(new Date(start * 1000)).replaceAll(':', '-').replace(' ', '_');
-  const title = Array.from(name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')).slice(0, 80).join('').toWellFormed();
+    .format(new Date(start * 1000))
+    .replaceAll(':', '-')
+    .replace(' ', '_');
+  const title = Array.from(name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_'))
+    .slice(0, 80)
+    .join('')
+    .toWellFormed();
   const filename = encodeURIComponent(title + '_' + stamp + '.mp4').replaceAll("'", '%27');
   res.writeHead(range ? 206 : 200, {
     ...headers,
     'Content-Type': download ? 'video/mp4' : entry.type,
     'Accept-Ranges': 'bytes',
     'Content-Length': to - from + 1,
-    'Content-Disposition': (download ? 'attachment' : 'inline') + '; filename="camera-' + start + '.mp4"; filename*=UTF-8\'\'' + filename,
+    'Content-Disposition':
+      (download ? 'attachment' : 'inline') + '; filename="camera-' + start + ".mp4\"; filename*=UTF-8''" + filename,
     'X-Camera-Start-Offset': entry.offset,
     'X-Camera-Download': '1',
     ...(range && { 'Content-Range': 'bytes ' + from + '-' + to + '/' + entry.bytes }),

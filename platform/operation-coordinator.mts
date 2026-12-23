@@ -26,7 +26,9 @@ export class OperationCoordinator {
     }
   }
 
-  get closing(): boolean { return this.#closing; }
+  get closing(): boolean {
+    return this.#closing;
+  }
 
   get hasMaintenance(): boolean {
     return [...this.#owners.values()].some(action => action !== 'reconcile');
@@ -48,38 +50,62 @@ export class OperationCoordinator {
   }
 
   canReconcile(component: string): boolean {
-    return !this.#closing && !this.#held(component) && !this.#devHeld(component) && !this.#waiting.has(component) && !this.#owners.has(component);
+    return (
+      !this.#closing &&
+      !this.#held(component) &&
+      !this.#devHeld(component) &&
+      !this.#waiting.has(component) &&
+      !this.#owners.has(component)
+    );
   }
 
   // A background reconcile is not a reason to disconnect work that only needs the component to be
   // running; maintenance, a waiting operation or a held component is.
   isServing(component: string): boolean {
     const owner = this.#owners.get(component);
-    return !this.#closing && !this.#held(component) && !this.#devHeld(component) && !this.#waiting.has(component) &&
-      (owner === undefined || owner === 'reconcile');
+    return (
+      !this.#closing &&
+      !this.#held(component) &&
+      !this.#devHeld(component) &&
+      !this.#waiting.has(component) &&
+      (owner === undefined || owner === 'reconcile')
+    );
   }
 
   async run<T>(components: readonly string[], action: string, task: () => Promise<T>): Promise<T> {
     this.#requireAvailable(components, action);
-    if (this.#closing || components.some(component => this.#waiting.has(component) ||
-        (this.#owners.has(component) && (action === 'reconcile' || this.#owners.get(component) !== 'reconcile')))) {
+    if (
+      this.#closing ||
+      components.some(
+        component =>
+          this.#waiting.has(component) ||
+          (this.#owners.has(component) && (action === 'reconcile' || this.#owners.get(component) !== 'reconcile')),
+      )
+    ) {
       throw rejected('Component is busy');
     }
     if (components.some(component => this.#owners.has(component))) {
       for (const component of components) this.#waiting.add(component);
       try {
         const deadline = performance.now() + 32000;
-        while (!this.#closing && !components.some(this.#held) && performance.now() < deadline &&
-            components.some(component => this.#owners.has(component))) await delay(100);
+        while (
+          !this.#closing &&
+          !components.some(this.#held) &&
+          performance.now() < deadline &&
+          components.some(component => this.#owners.has(component))
+        )
+          await delay(100);
       } finally {
         for (const component of components) this.#waiting.delete(component);
       }
       this.#requireAvailable(components, action);
-      if (this.#closing || components.some(component => this.#owners.has(component))) throw rejected('Component is busy');
+      if (this.#closing || components.some(component => this.#owners.has(component)))
+        throw rejected('Component is busy');
     }
     for (const component of components) this.#owners.set(component, action);
-    try { return await task(); }
-    finally {
+    try {
+      return await task();
+    } finally {
       for (const component of components) this.#owners.delete(component);
     }
   }
@@ -89,11 +115,14 @@ export class OperationCoordinator {
     this.#closing = true;
   }
 
-  cancelShutdown(): void { this.#closing = false; }
+  cancelShutdown(): void {
+    this.#closing = false;
+  }
 
   async waitForIdle(timeout = 45000): Promise<void> {
     const deadline = performance.now() + timeout;
     while ((this.#owners.size || this.#waiting.size) && performance.now() < deadline) await delay(100);
-    if (this.#owners.size || this.#waiting.size) throw rejected('Timed out waiting for component operations to finish.');
+    if (this.#owners.size || this.#waiting.size)
+      throw rejected('Timed out waiting for component operations to finish.');
   }
 }

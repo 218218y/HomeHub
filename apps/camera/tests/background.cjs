@@ -21,14 +21,20 @@ async function browserPort(profile) {
 }
 
 async function sample(page, ids) {
-  return page.evaluate(ids => ids.map(id => {
-    const tile = document.querySelector('.camera-card[data-id="' + id + '"]');
-    const video = tile.querySelector('video');
-    return {
-      frames: video.getVideoPlaybackQuality().totalVideoFrames,
-      time: video.currentTime, rate: video.playbackRate, state: tile.dataset.state,
-    };
-  }), ids);
+  return page.evaluate(
+    ids =>
+      ids.map(id => {
+        const tile = document.querySelector('.camera-card[data-id="' + id + '"]');
+        const video = tile.querySelector('video');
+        return {
+          frames: video.getVideoPlaybackQuality().totalVideoFrames,
+          time: video.currentTime,
+          rate: video.playbackRate,
+          state: tile.dataset.state,
+        };
+      }),
+    ids,
+  );
 }
 
 async function assertContinuous(page, ids) {
@@ -37,9 +43,14 @@ async function assertContinuous(page, ids) {
   for (let interval = 0; interval < 2; interval++) {
     await sleep(1000);
     const now = await sample(page, ids);
-    assert.ok(now.every(frame => frame.rate === 1), JSON.stringify(now));
-    assert.ok(now.every((frame, i) => frame.frames - before[i].frames > 5),
-      'Only a still frame appeared after returning: ' + JSON.stringify(now));
+    assert.ok(
+      now.every(frame => frame.rate === 1),
+      JSON.stringify(now),
+    );
+    assert.ok(
+      now.every((frame, i) => frame.frames - before[i].frames > 5),
+      'Only a still frame appeared after returning: ' + JSON.stringify(now),
+    );
     before = now;
   }
 }
@@ -47,19 +58,23 @@ async function assertContinuous(page, ids) {
 (async () => {
   const temp = await fs.realpath(os.tmpdir());
   const profile = await fs.mkdtemp(path.join(temp, 'camera-background-test-'));
-  const chrome = spawn(executable, [
-    '--headless', '--no-first-run', '--remote-debugging-port=0',
-    '--user-data-dir=' + profile, 'about:blank',
-  ], { windowsHide: true, stdio: 'ignore' });
+  const chrome = spawn(
+    executable,
+    ['--headless', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'],
+    { windowsHide: true, stdio: 'ignore' },
+  );
   let browser, session;
   try {
-    browser = await chromium.connectOverCDP('http://127.0.0.1:' + await browserPort(profile), { noDefaults: true });
+    browser = await chromium.connectOverCDP('http://127.0.0.1:' + (await browserPort(profile)), { noDefaults: true });
     const context = browser.contexts()[0];
     const page = context.pages()[0];
     session = await context.newCDPSession(page);
     const { cameras } = await (await fetch(origin + '/api/cameras')).json();
     const streams = await (await fetch('http://127.0.0.1:38736/api/streams')).json();
-    const ids = cameras.filter(camera => !streams[camera.name]?.consumers?.length).slice(0, 3).map(camera => camera.id);
+    const ids = cameras
+      .filter(camera => !streams[camera.name]?.consumers?.length)
+      .slice(0, 3)
+      .map(camera => camera.id);
     assert.ok(ids.length, 'No idle camera available for a background playback check');
     let connections = 0;
     let closed = 0;
@@ -75,13 +90,20 @@ async function assertContinuous(page, ids) {
     for (const id of ids) {
       await page.locator('.camera-card[data-id="' + id + '"] [data-action="play"]').click();
     }
-    await page.waitForFunction(ids => ids.every(id => {
-      const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
-      return video?.getVideoPlaybackQuality().totalVideoFrames > 5;
-    }), ids, { timeout: 26000 });
+    await page.waitForFunction(
+      ids =>
+        ids.every(id => {
+          const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
+          return video?.getVideoPlaybackQuality().totalVideoFrames > 5;
+        }),
+      ids,
+      { timeout: 26000 },
+    );
 
     const newTab = context.waitForEvent('page');
-    await page.evaluate(() => { window.open('about:blank', '_blank'); });
+    await page.evaluate(() => {
+      window.open('about:blank', '_blank');
+    });
     const other = await newTab;
     await other.bringToFront();
     await page.waitForFunction(() => document.hidden, null, { polling: 200 });
@@ -102,7 +124,10 @@ async function assertContinuous(page, ids) {
     assert.deepEqual(errors, []);
     await other.close();
     await page.goto(origin + '/');
-    console.log(ids.length + ' cameras showed continuous frames after backgrounding and minimizing; original connections remained open.');
+    console.log(
+      ids.length +
+        ' cameras showed continuous frames after backgrounding and minimizing; original connections remained open.',
+    );
   } finally {
     await session?.send('Browser.close').catch(() => {});
     await browser?.close().catch(() => {});

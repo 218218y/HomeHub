@@ -3,8 +3,19 @@ import type { ComponentState, VersionPointer } from './component-state.mts';
 import { rejected } from './operation-coordinator.mts';
 
 type Phase = 'preparing' | 'quiesced';
-type Hold = Readonly<{ schema: 1; id: string; phase: Phase; active: VersionPointer; desired: ComponentState['desired'] }>;
-type Report = Readonly<{ supported: 1; status: 'clear' | Phase | 'recovery-required'; id?: string; desired?: ComponentState['desired'] }>;
+type Hold = Readonly<{
+  schema: 1;
+  id: string;
+  phase: Phase;
+  active: VersionPointer;
+  desired: ComponentState['desired'];
+}>;
+type Report = Readonly<{
+  supported: 1;
+  status: 'clear' | Phase | 'recovery-required';
+  id?: string;
+  desired?: ComponentState['desired'];
+}>;
 
 interface Dependencies {
   read(): Promise<unknown>;
@@ -16,11 +27,20 @@ interface Dependencies {
 }
 
 function isHold(value: unknown): value is Hold {
-  return typeof value === 'object' && value !== null && 'schema' in value && value.schema === 1 &&
-    'id' in value && stateId(value.id) && 'phase' in value &&
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'schema' in value &&
+    value.schema === 1 &&
+    'id' in value &&
+    stateId(value.id) &&
+    'phase' in value &&
     (value.phase === 'preparing' || value.phase === 'quiesced') &&
-    'active' in value && isVersionPointer(value.active) && 'desired' in value &&
-    (value.desired === 'running' || value.desired === 'stopped');
+    'active' in value &&
+    isVersionPointer(value.active) &&
+    'desired' in value &&
+    (value.desired === 'running' || value.desired === 'stopped')
+  );
 }
 
 // Invoked under the supervisor's existing Lighting reservation. The journal
@@ -32,9 +52,13 @@ export class LightingPreparation {
   #verified = false;
   #unreadable = false;
 
-  constructor(actions: Dependencies) { this.#actions = actions; }
+  constructor(actions: Dependencies) {
+    this.#actions = actions;
+  }
 
-  get held(): boolean { return this.#unreadable || this.#record !== null; }
+  get held(): boolean {
+    return this.#unreadable || this.#record !== null;
+  }
 
   get report(): Report {
     if (this.#unreadable) return { supported: 1, status: 'recovery-required' };
@@ -50,7 +74,9 @@ export class LightingPreparation {
       if (saved !== null && !isHold(saved)) throw new Error('Invalid Lighting preparation journal.');
       this.#record = saved;
       this.#unreadable = false;
-    } catch { this.#unreadable = true; }
+    } catch {
+      this.#unreadable = true;
+    }
   }
 
   async #sameInstalledVersion(record: Hold): Promise<void> {
@@ -86,7 +112,8 @@ export class LightingPreparation {
   }
 
   async release(id: string): Promise<Report> {
-    if (this.#unreadable || !this.#record || this.#record.id !== id) throw rejected('Lighting preparation ID does not match.');
+    if (this.#unreadable || !this.#record || this.#record.id !== id)
+      throw rejected('Lighting preparation ID does not match.');
     this.#verified = false;
     await this.#sameInstalledVersion(this.#record);
     await this.#actions.assertFree();

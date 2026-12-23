@@ -2,54 +2,95 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compareCaptures } from '../scripts/compare-native-shortcut-captures.mjs';
 
-const baseline = () => ({schemaVersion: 1, capturedAtUnixMs: 100, model: 'test-model', firmware: 'test-firmware',
-  localDeviceId: 'test-device', targetName: 'HH-RESEARCH', targetId: null, catalogue: [], bindings: [], detail: null});
-const created = () => ({...baseline(), capturedAtUnixMs: 200, targetId: 32,
-  catalogue: [{id:32, name:'private-test-name'}], bindings: [{id:32,mapId:1}], detail: [[[1,1,3,1,0,33]]]});
+const baseline = () => ({
+  schemaVersion: 1,
+  capturedAtUnixMs: 100,
+  model: 'test-model',
+  firmware: 'test-firmware',
+  localDeviceId: 'test-device',
+  targetName: 'HH-RESEARCH',
+  targetId: null,
+  catalogue: [],
+  bindings: [],
+  detail: null,
+});
+const created = () => ({
+  ...baseline(),
+  capturedAtUnixMs: 200,
+  targetId: 32,
+  catalogue: [{ id: 32, name: 'private-test-name' }],
+  bindings: [{ id: 32, mapId: 1 }],
+  detail: [[[1, 1, 3, 1, 0, 33]]],
+});
 
 test('research comparison identifies creation without exposing the name or payload', () => {
   const diff = compareCaptures(baseline(), created());
   assert.equal(diff.targetChange, 'createdOrNamed');
-  assert.deepEqual(diff.changes.map(c => c.path), ['/catalogueById/32', '/bindingsById/32', '/detail']);
+  assert.deepEqual(
+    diff.changes.map(c => c.path),
+    ['/catalogueById/32', '/bindingsById/32', '/detail'],
+  );
   assert.ok(!JSON.stringify(diff).includes('private-test-name'));
 });
 
 test('research comparison preserves room and stage order and distinguishes null from absent', () => {
   const before = created();
-  const after = structuredClone(before); after.capturedAtUnixMs++;
+  const after = structuredClone(before);
+  after.capturedAtUnixMs++;
   after.detail[0][0][3] = 2;
   after.catalogue[0].state = null;
   assert.deepEqual(compareCaptures(before, after).changes, [
-    {path:'/catalogueById/32/state',change:'added'}, {path:'/detail/0/0/3',change:'changed'},
+    { path: '/catalogueById/32/state', change: 'added' },
+    { path: '/detail/0/0/3', change: 'changed' },
   ]);
-  after.detail = [[[2,1,3,1,0,33]], [[1,1,3,1,0,33]]];
+  after.detail = [[[2, 1, 3, 1, 0, 33]], [[1, 1, 3, 1, 0, 33]]];
   assert.ok(compareCaptures(before, after).changes.some(c => c.path === '/detail/1'));
 });
 
 test('research comparison refuses ambiguous or cross-device evidence', () => {
   const before = created();
-  const later = {...before,capturedAtUnixMs: 300};
-  for (const changes of [{firmware:'other'}, {localDeviceId:'other'}, {capturedAtUnixMs:100},
-    {catalogue:[before.catalogue[0],before.catalogue[0]]}, {targetId:99}, {targetId:null}]) {
-    assert.throws(() => compareCaptures(before,{...later,...changes}));
+  const later = { ...before, capturedAtUnixMs: 300 };
+  for (const changes of [
+    { firmware: 'other' },
+    { localDeviceId: 'other' },
+    { capturedAtUnixMs: 100 },
+    { catalogue: [before.catalogue[0], before.catalogue[0]] },
+    { targetId: 99 },
+    { targetId: null },
+  ]) {
+    assert.throws(() => compareCaptures(before, { ...later, ...changes }));
   }
 });
 
 test('research comparison distinguishes catalogue reorder from field changes', () => {
-  const before = created(); before.catalogue.push({id:33,name:'other'});
-  const after = structuredClone(before); after.capturedAtUnixMs++; after.catalogue.reverse();
-  assert.deepEqual(compareCaptures(before,after).changes,[{path:'/catalogueOrder',change:'changed'}]);
+  const before = created();
+  before.catalogue.push({ id: 33, name: 'other' });
+  const after = structuredClone(before);
+  after.capturedAtUnixMs++;
+  after.catalogue.reverse();
+  assert.deepEqual(compareCaptures(before, after).changes, [{ path: '/catalogueOrder', change: 'changed' }]);
 });
 
 // Editor contracts: mixed values remain UI-only, source identities survive
 // reordering, and copying a stage creates a new canonical stage.
-import { appendNativeRooms, changeNativeMode, commonNativeValue, defaultNativeRoom, duplicateNativeStage,
-  nativeRoomEncodable, nativeStagesValid, sameNativeStages } from '../apps/web/src/nativeShortcutDraft.ts';
+import {
+  appendNativeRooms,
+  changeNativeMode,
+  commonNativeValue,
+  defaultNativeRoom,
+  duplicateNativeStage,
+  nativeRoomEncodable,
+  nativeStagesValid,
+  sameNativeStages,
+} from '../apps/web/src/nativeShortcutDraft.ts';
 
 test('bulk room selection retains order and settings without duplicate IDs', () => {
   const selected = [{ ...defaultNativeRoom(2), suction: 'strong', passes: 2 }];
   const all = appendNativeRooms(selected, [1, 2, 3, 1]);
-  assert.deepEqual(all.map(room => room.roomId), [2, 1, 3]);
+  assert.deepEqual(
+    all.map(room => room.roomId),
+    [2, 1, 3],
+  );
   assert.ok(all.every(room => room.suction === 'strong' && room.passes === 2));
   assert.equal(selected.length, 1);
   const mixed = [{ ...all[0], passes: 1 }, all[1]];

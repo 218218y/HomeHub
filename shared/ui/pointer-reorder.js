@@ -2,7 +2,19 @@ const holdMs = 380;
 const moveTolerance = 9;
 const interactive = 'button, input, select, textarea, summary, a, [contenteditable], [data-no-reorder]';
 
-export function bindPointerReorder(grid, { cardSelector, enabled, floatingPreview, previewOrder, commit, restore, sameGroup = () => true, deferPreview = false }) {
+export function bindPointerReorder(
+  grid,
+  {
+    cardSelector,
+    enabled,
+    floatingPreview,
+    previewOrder,
+    commit,
+    restore,
+    sameGroup = () => true,
+    deferPreview = false,
+  },
+) {
   const bindings = new AbortController();
   const options = { signal: bindings.signal };
   let gesture;
@@ -29,17 +41,25 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
 
   function inside(x, y) {
     const bounds = grid.getBoundingClientRect();
-    return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom &&
-      x >= 0 && x < innerWidth && y >= 0 && y < innerHeight;
+    return (
+      x >= bounds.left &&
+      x <= bounds.right &&
+      y >= bounds.top &&
+      y <= bounds.bottom &&
+      x >= 0 &&
+      x < innerWidth &&
+      y >= 0 &&
+      y < innerHeight
+    );
   }
 
   function proposal(current, target) {
     const id = current.card.dataset.id;
-    const ids = deferPreview ? current.start : current.order ?? current.start;
+    const ids = deferPreview ? current.start : (current.order ?? current.start);
     const next = ids.filter(other => other !== id);
     next.splice(ids.indexOf(target.dataset.id), 0, id);
     const changed = next.some((other, index) => other !== current.start[index]);
-    const grouped = !changed || (deferPreview || current.grouped) && sameGroup(current.card, target);
+    const grouped = !changed || ((deferPreview || current.grouped) && sameGroup(current.card, target));
     current.order = changed ? next : undefined;
     current.grouped = grouped;
     if (!deferPreview) previewOrder(next, grouped);
@@ -51,10 +71,15 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
   function deferredTarget(current, target, x, y) {
     if (target) {
       const bounds = target.getBoundingClientRect();
-      const insetX = target === current.target ? 0 : Math.min(24, bounds.width * .12);
-      const insetY = target === current.target ? 0 : Math.min(24, bounds.height * .12);
-      if (x < bounds.left + insetX || x > bounds.right - insetX ||
-          y < bounds.top + insetY || y > bounds.bottom - insetY) target = undefined;
+      const insetX = target === current.target ? 0 : Math.min(24, bounds.width * 0.12);
+      const insetY = target === current.target ? 0 : Math.min(24, bounds.height * 0.12);
+      if (
+        x < bounds.left + insetX ||
+        x > bounds.right - insetX ||
+        y < bounds.top + insetY ||
+        y > bounds.bottom - insetY
+      )
+        target = undefined;
     }
     if (target === current.target) return;
     current.target?.classList.remove('reorder-target');
@@ -112,73 +137,123 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     current.frame ??= requestAnimationFrame(() => paint(current));
   }
 
-  grid.addEventListener('pointerdown', event => {
-    if (gesture) {
-      if (event.pointerId !== gesture.pointer) finish();
-      return;
-    }
-    suppressUntil = 0;
-    if (!event.isPrimary || event.button !== 0 || event.target.closest(interactive)) return;
-    const origin = event.target;
-    const card = origin.closest(cardSelector);
-    if (!card || card.parentElement !== grid || !enabled(card, origin)) return;
-    const { pointerId: pointer, clientX: x, clientY: y } = event;
-    const listeners = new AbortController();
-    const { signal } = listeners;
-    const current = gesture = { pointer, card, x, y, listeners, grouped: true };
-    current.timer = setTimeout(() => {
-      if (card.parentElement !== grid || !enabled(card, origin)) { finish(); return; }
-      current.start = [...grid.children].filter(item => !item.hidden && item.dataset.id).map(item => item.dataset.id);
-      const { preview, bounds, targetIndicator } = floatingPreview(card);
-      Object.assign(current, { preview, targetIndicator, dx: x - bounds.left, dy: y - bounds.top });
-      grid.setPointerCapture(pointer);
-      card.classList.add('dragging');
-      grid.classList.add('is-dragging');
-      schedule(current);
-    }, holdMs);
-    window.addEventListener('pointermove', move => {
-      if (move.pointerId !== pointer) return;
-      current.x = move.clientX;
-      current.y = move.clientY;
-      if (current.preview) schedule(current);
-      else if (Math.hypot(current.x - x, current.y - y) > moveTolerance) finish();
-    }, { signal });
-    window.addEventListener('scroll', () => {
-      if (current.preview && current.targetIndicator) schedule(current);
-    }, { signal, passive: true });
-    window.addEventListener('pointerup', up => {
-      if (up.pointerId !== pointer) return;
-      if (current.preview) {
-        cancelAnimationFrame(current.frame);
-        current.x = up.clientX;
-        current.y = up.clientY;
-        paint(current, false);
+  grid.addEventListener(
+    'pointerdown',
+    event => {
+      if (gesture) {
+        if (event.pointerId !== gesture.pointer) finish();
+        return;
       }
-      finish(inside(up.clientX, up.clientY));
-    }, { signal });
-    for (const type of ['pointercancel', 'lostpointercapture']) window.addEventListener(type, cancel => {
-      if (cancel.pointerId === pointer && (type !== 'lostpointercapture' || cancel.target === grid)) finish();
-    }, { signal });
-    window.addEventListener('keydown', key => {
-      if (key.key === 'Escape') { key.preventDefault(); finish(); }
-    }, { capture: true, signal });
-    for (const type of ['blur', 'resize', 'pagehide']) window.addEventListener(type, () => finish(), { signal });
-  }, options);
+      suppressUntil = 0;
+      if (!event.isPrimary || event.button !== 0 || event.target.closest(interactive)) return;
+      const origin = event.target;
+      const card = origin.closest(cardSelector);
+      if (!card || card.parentElement !== grid || !enabled(card, origin)) return;
+      const { pointerId: pointer, clientX: x, clientY: y } = event;
+      const listeners = new AbortController();
+      const { signal } = listeners;
+      const current = (gesture = { pointer, card, x, y, listeners, grouped: true });
+      current.timer = setTimeout(() => {
+        if (card.parentElement !== grid || !enabled(card, origin)) {
+          finish();
+          return;
+        }
+        current.start = [...grid.children].filter(item => !item.hidden && item.dataset.id).map(item => item.dataset.id);
+        const { preview, bounds, targetIndicator } = floatingPreview(card);
+        Object.assign(current, { preview, targetIndicator, dx: x - bounds.left, dy: y - bounds.top });
+        grid.setPointerCapture(pointer);
+        card.classList.add('dragging');
+        grid.classList.add('is-dragging');
+        schedule(current);
+      }, holdMs);
+      window.addEventListener(
+        'pointermove',
+        move => {
+          if (move.pointerId !== pointer) return;
+          current.x = move.clientX;
+          current.y = move.clientY;
+          if (current.preview) schedule(current);
+          else if (Math.hypot(current.x - x, current.y - y) > moveTolerance) finish();
+        },
+        { signal },
+      );
+      window.addEventListener(
+        'scroll',
+        () => {
+          if (current.preview && current.targetIndicator) schedule(current);
+        },
+        { signal, passive: true },
+      );
+      window.addEventListener(
+        'pointerup',
+        up => {
+          if (up.pointerId !== pointer) return;
+          if (current.preview) {
+            cancelAnimationFrame(current.frame);
+            current.x = up.clientX;
+            current.y = up.clientY;
+            paint(current, false);
+          }
+          finish(inside(up.clientX, up.clientY));
+        },
+        { signal },
+      );
+      for (const type of ['pointercancel', 'lostpointercapture'])
+        window.addEventListener(
+          type,
+          cancel => {
+            if (cancel.pointerId === pointer && (type !== 'lostpointercapture' || cancel.target === grid)) finish();
+          },
+          { signal },
+        );
+      window.addEventListener(
+        'keydown',
+        key => {
+          if (key.key === 'Escape') {
+            key.preventDefault();
+            finish();
+          }
+        },
+        { capture: true, signal },
+      );
+      for (const type of ['blur', 'resize', 'pagehide']) window.addEventListener(type, () => finish(), { signal });
+    },
+    options,
+  );
 
   // Before a hold, a vertical touch move scrolls normally. After a hold, keep
   // the browser from starting a pan and cancelling the captured pointer.
-  grid.addEventListener('touchmove', event => {
-    if (gesture?.preview && event.cancelable) event.preventDefault();
-  }, { ...options, passive: false });
-  grid.addEventListener('contextmenu', event => {
-    if (gesture && event.pointerType !== 'mouse') event.preventDefault();
-  }, options);
-  for (const type of ['click', 'dblclick']) grid.addEventListener(type, event => {
-    if (event.detail && performance.now() < suppressUntil) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }, { ...options, capture: true });
+  grid.addEventListener(
+    'touchmove',
+    event => {
+      if (gesture?.preview && event.cancelable) event.preventDefault();
+    },
+    { ...options, passive: false },
+  );
+  grid.addEventListener(
+    'contextmenu',
+    event => {
+      if (gesture && event.pointerType !== 'mouse') event.preventDefault();
+    },
+    options,
+  );
+  for (const type of ['click', 'dblclick'])
+    grid.addEventListener(
+      type,
+      event => {
+        if (event.detail && performance.now() < suppressUntil) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      },
+      { ...options, capture: true },
+    );
 
-  return { cancel: () => finish(), dispose() { bindings.abort(); finish(); } };
+  return {
+    cancel: () => finish(),
+    dispose() {
+      bindings.abort();
+      finish();
+    },
+  };
 }

@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exclusiveLens, liveEngine, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
+import {
+  exclusiveLens,
+  liveEngine,
+  recoverNative,
+  savedDualView,
+  savedLiveEngine,
+  savedStreamPolicy,
+  suspendLive,
+} from '../public/live-policy.js';
 
 const camera = { preference: 'go2rtc', control: false, supported: true, go2rtcAvailable: true };
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {
@@ -11,10 +19,22 @@ test('enlargement does not request a new engine; only the explicit control or gr
 });
 test('Xiaomi keeps its engine intent and reports unavailable or unknown support', () => {
   const selected = { ...camera, preference: 'xiaomi' };
-  assert.deepEqual(liveEngine({ ...selected, supported: false }), { engine: 'xiaomi', available: false, reason: 'unsupported' });
-  assert.deepEqual(liveEngine({ ...selected, supported: undefined }), { engine: 'xiaomi', available: false, reason: 'inventory' });
+  assert.deepEqual(liveEngine({ ...selected, supported: false }), {
+    engine: 'xiaomi',
+    available: false,
+    reason: 'unsupported',
+  });
+  assert.deepEqual(liveEngine({ ...selected, supported: undefined }), {
+    engine: 'xiaomi',
+    available: false,
+    reason: 'inventory',
+  });
   assert.deepEqual(liveEngine({ ...selected, go2rtcAvailable: false }), { engine: 'xiaomi', available: true });
-  assert.deepEqual(liveEngine({ ...selected, useGroupGo2rtc: true }), { engine: 'go2rtc', available: true, reason: 'shared' });
+  assert.deepEqual(liveEngine({ ...selected, useGroupGo2rtc: true }), {
+    engine: 'go2rtc',
+    available: true,
+    reason: 'shared',
+  });
   assert.equal(liveEngine({ ...selected, useGroupGo2rtc: true, control: true }).engine, 'xiaomi');
 });
 test('a cloud-only channel can display directly with either engine preference', () => {
@@ -33,7 +53,11 @@ test('a partial go2rtc group keeps the configured channel and blocks the other u
   assert.deepEqual(liveEngine(cloud), { engine: 'go2rtc', available: false, reason: 'groupGo2rtc' });
   assert.deepEqual(liveEngine({ ...cloud, control: true }), { engine: 'xiaomi', available: true });
   assert.deepEqual(liveEngine({ ...cloud, groupGo2rtcConfigured: false }), { engine: 'xiaomi', available: true });
-  assert.deepEqual(liveEngine({ ...cloud, groupGo2rtcConfigured: null }), { engine: 'go2rtc', available: false, reason: 'groupGo2rtc' });
+  assert.deepEqual(liveEngine({ ...cloud, groupGo2rtcConfigured: null }), {
+    engine: 'go2rtc',
+    available: false,
+    reason: 'groupGo2rtc',
+  });
 });
 
 test('exclusive viewing keeps one wanted lens and honors an explicit switch and focus', () => {
@@ -53,14 +77,30 @@ test('shared Xiaomi is the default and saved single-lens viewing remains selecte
   assert.equal(savedDualView({ dualView: false }), false);
 });
 test('legacy engine preferences migrate once and a new explicit choice survives', () => {
-  for (const layout of [null, {}, { engine: 'go2rtc' }, { engine: 'go2rtc', enginePreferenceVersion: 0 },
-    { engine: 'xiaomi' }, { engine: 'invalid', enginePreferenceVersion: 1 }]) assert.equal(savedLiveEngine(layout), 'xiaomi');
+  for (const layout of [
+    null,
+    {},
+    { engine: 'go2rtc' },
+    { engine: 'go2rtc', enginePreferenceVersion: 0 },
+    { engine: 'xiaomi' },
+    { engine: 'invalid', enginePreferenceVersion: 1 },
+  ])
+    assert.equal(savedLiveEngine(layout), 'xiaomi');
   assert.equal(savedLiveEngine({ engine: 'go2rtc', enginePreferenceVersion: 1 }), 'go2rtc');
 });
 
 test('Xiaomi retries temporary failures in place and stops retrying busy or permanent failures', () => {
-  for (const failure of ['connectionClosed', 'mediaBuffer', 'playbackStalled', 'decodeError',
-    'addressConflict', 'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']) {
+  for (const failure of [
+    'connectionClosed',
+    'mediaBuffer',
+    'playbackStalled',
+    'decodeError',
+    'addressConflict',
+    'livePeerClosed',
+    'liveReadTimeout',
+    'liveReadEOF',
+    'liveReadFailed',
+  ]) {
     for (const retries of [0, 1, 2]) assert.equal(recoverNative(failure, retries), 'retry');
     assert.equal(recoverNative(failure, 3), 'backoff');
   }
@@ -87,7 +127,9 @@ test('balanced and keep preserve existing peers during enlargement and control f
 });
 
 test('keep is the default for new and legacy layouts but explicit newer choices persist', () => {
-  for (const layout of [null, {}, { policy: 'balanced' }, { policy: 'invalid' }]) assert.equal(savedStreamPolicy(layout), 'keep');
-  for (const policy of ['keep', 'balanced', 'economy']) assert.equal(savedStreamPolicy({ policy, policyVersion: 1 }), policy);
+  for (const layout of [null, {}, { policy: 'balanced' }, { policy: 'invalid' }])
+    assert.equal(savedStreamPolicy(layout), 'keep');
+  for (const policy of ['keep', 'balanced', 'economy'])
+    assert.equal(savedStreamPolicy({ policy, policyVersion: 1 }), policy);
   assert.equal(savedStreamPolicy({ policy: 'economy' }), 'economy');
 });

@@ -25,10 +25,16 @@ export async function publishGatewayWebUi(bundle, output, options) {
 
 async function main() {
   const [output, sequence, min, max, key, ...extra] = process.argv.slice(2);
-  if (!isAbsolute(output ?? '') || !isAbsolute(key ?? '') || extra.length ||
-      ![sequence, min, max].every(value => /^[1-9]\d{0,15}$/.test(value ?? '') && Number.isSafeInteger(Number(value))) ||
-      Number(min) > Number(max)) {
-    throw new Error('Use node scripts/publish-web-ui.mjs ABSOLUTE_NEW_OUTPUT SEQUENCE MIN_API MAX_API ABSOLUTE_PRIVATE_KEY');
+  if (
+    !isAbsolute(output ?? '') ||
+    !isAbsolute(key ?? '') ||
+    extra.length ||
+    ![sequence, min, max].every(value => /^[1-9]\d{0,15}$/.test(value ?? '') && Number.isSafeInteger(Number(value))) ||
+    Number(min) > Number(max)
+  ) {
+    throw new Error(
+      'Use node scripts/publish-web-ui.mjs ABSOLUTE_NEW_OUTPUT SEQUENCE MIN_API MAX_API ABSOLUTE_PRIVATE_KEY',
+    );
   }
   const cwd = fileURLToPath(new URL('..', import.meta.url));
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
@@ -39,15 +45,24 @@ async function main() {
   try {
     const bundle = join(stage, 'bundle');
     execFileSync(process.execPath, ['hub/build-gateway.mjs', bundle], { cwd, stdio: 'inherit', windowsHide: true });
-    if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain')) throw new Error('Checkout changed while building');
+    if (git('rev-parse', 'HEAD') !== source || git('status', '--porcelain'))
+      throw new Error('Checkout changed while building');
     const destination = join(await realpath(dirname(resolve(output))), basename(resolve(output)));
     const id = await publishGatewayWebUi(bundle, destination, {
-      source, sequence: Number(sequence), connectorApi: { min: Number(min), max: Number(max) }, privateKey,
+      source,
+      sequence: Number(sequence),
+      connectorApi: { min: Number(min), max: Number(max) },
+      privateKey,
     });
     console.log(id);
-  } finally { await rm(stage, { recursive: true, force: true }); }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main().catch(error => { console.error(error.message); process.exitCode = 1; });
+  await main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

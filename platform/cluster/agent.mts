@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { optional, write } from '../paths.mjs';
-import { clientKey, ControlPlane, isUuid, jsonObject, productionDreamePilotOrigin, projectOrigin } from './control-plane.mts';
+import {
+  clientKey,
+  ControlPlane,
+  isUuid,
+  jsonObject,
+  productionDreamePilotOrigin,
+  projectOrigin,
+} from './control-plane.mts';
 import { protect, readNodeIdentity } from './identity.mts';
 import { AuthRejected, NodeAuth, refreshCredential } from './node-auth.mts';
 import { shadowSnapshot } from './shadow-snapshot.mts';
@@ -20,7 +27,14 @@ type Snapshot = NonNullable<Extract<ReturnType<typeof shadowSnapshot>, { state: 
 
 function config(input: unknown): Config {
   const { format, origin, home, publishableKey, name } = jsonObject(input);
-  if (format !== 1 || !isUuid(home) || typeof name !== 'string' || !name.trim() || name.length > 80 || /[\x00-\x1f\x7f]/u.test(name)) {
+  if (
+    format !== 1 ||
+    !isUuid(home) ||
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > 80 ||
+    /[\x00-\x1f\x7f]/u.test(name)
+  ) {
     throw new Error('Invalid shadow installation configuration');
   }
   return { format, origin: projectOrigin(origin), home, publishableKey: clientKey(publishableKey), name: name.trim() };
@@ -72,29 +86,54 @@ export class ShadowAgent {
     this.#folder = join(stateDirectory, 'cluster');
     this.#marker = join(stateDirectory, 'cluster-shadow.json');
     this.#replicaMarker = join(stateDirectory, 'cluster-replica.json');
-    this.#enrollment = [join(stateDirectory, 'cluster-enrollment.json'), join(installDirectory, 'cluster-enrollment.json')];
+    this.#enrollment = [
+      join(stateDirectory, 'cluster-enrollment.json'),
+      join(installDirectory, 'cluster-enrollment.json'),
+    ];
   }
 
-  get shadow() { return this.#state !== 'standalone' && !this.#replicaOnly; }
-  get configured() { return this.#settings !== null; }
+  get shadow() {
+    return this.#state !== 'standalone' && !this.#replicaOnly;
+  }
+  get configured() {
+    return this.#settings !== null;
+  }
 
   status() {
-    return { mode: this.shadow ? 'shadow' : this.#replicaOnly ? 'replica' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
-      nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions,
+    return {
+      mode: this.shadow ? 'shadow' : this.#replicaOnly ? 'replica' : 'standalone',
+      state: this.#state,
+      name: this.#settings?.name ?? null,
+      nodeId: this.#identity?.nodeId ?? null,
+      lastSync: this.#lastSync,
+      revisions: this.#revisions,
       ...(this.#paused && { paused: true }),
-      ...(this.#connectionIssue && { connectionIssue: this.#connectionIssue, connectionPhase: this.#connectionPhase }), writeReady: false };
+      ...(this.#connectionIssue && { connectionIssue: this.#connectionIssue, connectionPhase: this.#connectionPhase }),
+      writeReady: false,
+    };
   }
 
-  get paused() { return this.#paused; }
-  get gate() { return this.#gate; }
-  get bell() { return this.#bell?.status() ?? null; }
+  get paused() {
+    return this.#paused;
+  }
+  get gate() {
+    return this.#gate;
+  }
+  get bell() {
+    return this.#bell?.status() ?? null;
+  }
 
   // The supervisor loop sleeps between turns; a bell or a changed head wakes it at once.
-  onWake(wake: (() => void) | null) { this.#wake = wake; this.#gate.onWake(wake); }
+  onWake(wake: (() => void) | null) {
+    this.#wake = wake;
+    this.#gate.onWake(wake);
+  }
 
   // Contact is current while the bell is connected (it announces changes) or while recent
   // heads show nothing changed; without either, the old short window applies.
-  #contactWindow() { return this.#bell?.healthy ? 90_000 : 15_000; }
+  #contactWindow() {
+    return this.#bell?.healthy ? 90_000 : 15_000;
+  }
 
   #ring(scope: string) {
     this.#wakeHeads = true;
@@ -106,8 +145,16 @@ export class ShadowAgent {
   // Realtime is a hint. It is used only against a hosted project; a local test project polls.
   #ensureBell(settings: Config) {
     if (this.#bell || this.#paused || this.#closing || !settings.origin.startsWith('https://')) return;
-    this.#bell = new RealtimeBell({ origin: settings.origin, publishableKey: settings.publishableKey, home: settings.home,
-      token: () => this.#session?.accessToken ?? null }, scope => this.#ring(scope), this.#connect);
+    this.#bell = new RealtimeBell(
+      {
+        origin: settings.origin,
+        publishableKey: settings.publishableKey,
+        home: settings.home,
+        token: () => this.#session?.accessToken ?? null,
+      },
+      scope => this.#ring(scope),
+      this.#connect,
+    );
     this.#bell.start();
   }
 
@@ -133,22 +180,45 @@ export class ShadowAgent {
   }
 
   #freshSnapshot() {
-    return !this.#paused && this.#state === 'synced' && performance.now() - this.#lastContact <= this.#contactWindow() ? this.#snapshot : null;
+    return !this.#paused && this.#state === 'synced' && performance.now() - this.#lastContact <= this.#contactWindow()
+      ? this.#snapshot
+      : null;
   }
 
   configuration() {
     const snapshot = this.#freshSnapshot();
     if (!snapshot || !this.#revisions) return null;
     function definitions(rows: Snapshot['climate']) {
-      return rows.flatMap(row => row.value ? [{
-        id: row.id, kind: row.kind, name: row.value.name, enabled: row.kind === 'schedule' ? row.value.enabled : null,
-      }] : []);
+      return rows.flatMap(row =>
+        row.value
+          ? [
+              {
+                id: row.id,
+                kind: row.kind,
+                name: row.value.name,
+                enabled: row.kind === 'schedule' ? row.value.enabled : null,
+              },
+            ]
+          : [],
+      );
     }
-    return { revisions: this.#revisions,
-      devices: snapshot.devices.flatMap(row => row.value ? [{
-        id: row.id, adapter: row.value.adapter, name: row.value.name, room: row.value.room,
-      }] : []),
-      climate: definitions(snapshot.climate), lighting: definitions(snapshot.lighting) };
+    return {
+      revisions: this.#revisions,
+      devices: snapshot.devices.flatMap(row =>
+        row.value
+          ? [
+              {
+                id: row.id,
+                adapter: row.value.adapter,
+                name: row.value.name,
+                room: row.value.room,
+              },
+            ]
+          : [],
+      ),
+      climate: definitions(snapshot.climate),
+      lighting: definitions(snapshot.lighting),
+    };
   }
 
   shadowDevice(adapter: string, id: string) {
@@ -162,25 +232,57 @@ export class ShadowAgent {
     const node = this.#identity?.nodeId;
     const device = this.shadowDevice('lighting', deviceId);
     const plan = this.planInput('lighting');
-    if (!settings?.origin.startsWith('https://') || !session || !node || !device || !plan || this.#closing ||
-        performance.now() >= session.refreshAt) return null;
-    return { device, plan, credentials: { origin: settings.origin, home: settings.home, node,
-      publishableKey: settings.publishableKey, accessToken: session.accessToken } };
+    if (
+      !settings?.origin.startsWith('https://') ||
+      !session ||
+      !node ||
+      !device ||
+      !plan ||
+      this.#closing ||
+      performance.now() >= session.refreshAt
+    )
+      return null;
+    return {
+      device,
+      plan,
+      credentials: {
+        origin: settings.origin,
+        home: settings.home,
+        node,
+        publishableKey: settings.publishableKey,
+        accessToken: session.accessToken,
+      },
+    };
   }
 
   replicaApi(scope?: Pick<DreameScope, 'origin' | 'home'>) {
     const settings = this.#settings;
     const session = this.#session;
-    if (!settings || !session || !this.#freshSnapshot() || this.#closing ||
-        performance.now() >= session.refreshAt || scope && (settings.origin !== scope.origin || settings.home !== scope.home)) return null;
+    if (
+      !settings ||
+      !session ||
+      !this.#freshSnapshot() ||
+      this.#closing ||
+      performance.now() >= session.refreshAt ||
+      (scope && (settings.origin !== scope.origin || settings.home !== scope.home))
+    )
+      return null;
     return new ControlPlane({ ...settings, accessToken: session.accessToken });
   }
 
   dreameLanApi() {
     const settings = this.#settings;
     const session = this.#session;
-    if (!this.shadow || !settings || !session || !this.#freshSnapshot() || this.#closing ||
-        performance.now() >= session.refreshAt || !localAuthorityHost.test(new URL(settings.origin).hostname)) return null;
+    if (
+      !this.shadow ||
+      !settings ||
+      !session ||
+      !this.#freshSnapshot() ||
+      this.#closing ||
+      performance.now() >= session.refreshAt ||
+      !localAuthorityHost.test(new URL(settings.origin).hostname)
+    )
+      return null;
     return new ControlPlane({ ...settings, accessToken: session.accessToken });
   }
 
@@ -188,8 +290,15 @@ export class ShadowAgent {
     const settings = this.#settings;
     const session = this.#session;
     const node = this.#identity?.nodeId;
-    if (!node || settings?.origin !== productionDreamePilotOrigin || !session || !this.#freshSnapshot() ||
-        this.#closing || performance.now() >= session.refreshAt) return null;
+    if (
+      !node ||
+      settings?.origin !== productionDreamePilotOrigin ||
+      !session ||
+      !this.#freshSnapshot() ||
+      this.#closing ||
+      performance.now() >= session.refreshAt
+    )
+      return null;
     return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
   }
 
@@ -199,9 +308,17 @@ export class ShadowAgent {
     const node = this.#identity?.nodeId;
     // The Dreame ledger verifies the approved node and device on each RPC.
     // A failed catalogue poll must not interrupt an available run ledger.
-    if (this.#paused || !this.#replicaOnly || !node || settings?.origin !== productionDreamePilotOrigin || !session ||
-        !['synced', 'offline'].includes(this.#state) ||
-        this.#closing || performance.now() >= session.expiresAt) return null;
+    if (
+      this.#paused ||
+      !this.#replicaOnly ||
+      !node ||
+      settings?.origin !== productionDreamePilotOrigin ||
+      !session ||
+      !['synced', 'offline'].includes(this.#state) ||
+      this.#closing ||
+      performance.now() >= session.expiresAt
+    )
+      return null;
     return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
   }
 
@@ -217,13 +334,16 @@ export class ShadowAgent {
 
   async load() {
     try {
-      this.#paused = await optional(join(this.#folder, 'paused.json'), undefined) !== undefined;
+      this.#paused = (await optional(join(this.#folder, 'paused.json'), undefined)) !== undefined;
       const data = await optional(this.#marker, undefined);
       const guards = await Promise.all(this.#enrollment.map(path => optional(path, undefined)));
       if (data === undefined && guards.every(guard => guard === undefined)) {
         this.#replicaOnly = true;
         const replica = await optional(this.#replicaMarker, undefined);
-        if (replica === undefined) { this.#replicaOnly = false; return; }
+        if (replica === undefined) {
+          this.#replicaOnly = false;
+          return;
+        }
         this.#settings = config(replica);
         this.#state = 'signInRequired';
         return;
@@ -232,7 +352,9 @@ export class ShadowAgent {
       await this.#recordEnrollment(settings, guards);
       this.#settings = settings;
       this.#state = 'signInRequired';
-    } catch { this.#state = 'configurationError'; }
+    } catch {
+      this.#state = 'configurationError';
+    }
   }
 
   async #recordEnrollment(settings: Config, guards: unknown[]) {
@@ -260,8 +382,12 @@ export class ShadowAgent {
 
   async configureReplica(settings: Config) {
     if (this.#settings) {
-      if (this.#settings.origin !== settings.origin || this.#settings.home !== settings.home ||
-          this.#settings.publishableKey !== settings.publishableKey) throw new Error('Dreame replica must use the enrolled project and home');
+      if (
+        this.#settings.origin !== settings.origin ||
+        this.#settings.home !== settings.home ||
+        this.#settings.publishableKey !== settings.publishableKey
+      )
+        throw new Error('Dreame replica must use the enrolled project and home');
       return;
     }
     if (this.shadow || this.#closing) throw new Error('Cluster enrollment is unavailable');
@@ -276,29 +402,49 @@ export class ShadowAgent {
     if (file === undefined) return null;
     if (typeof file !== 'string' || file.length > 4096 || !/^[A-Za-z0-9+/=]+$/.test(file)) throw new AuthRejected();
     let open;
-    try { open = await protect('Unprotect', Buffer.from(file, 'base64')); }
-    catch { throw new AuthRejected(); }
+    try {
+      open = await protect('Unprotect', Buffer.from(file, 'base64'));
+    } catch {
+      throw new AuthRejected();
+    }
     try {
       const stored = jsonObject(JSON.parse(open.toString('utf8')));
-      if (stored.origin !== settings.origin || stored.home !== settings.home || !isUuid(stored.actor) ||
-          !refreshCredential(stored.refreshToken)) throw new AuthRejected();
+      if (
+        stored.origin !== settings.origin ||
+        stored.home !== settings.home ||
+        !isUuid(stored.actor) ||
+        !refreshCredential(stored.refreshToken)
+      )
+        throw new AuthRejected();
       return { actor: stored.actor, refreshToken: stored.refreshToken };
-    } finally { open.fill(0); }
+    } finally {
+      open.fill(0);
+    }
   }
 
   async #writeVault(settings: Config, session: Session) {
-    const clear = Buffer.from(JSON.stringify({ origin: settings.origin, home: settings.home,
-      actor: session.actor, refreshToken: session.refreshToken }));
+    const clear = Buffer.from(
+      JSON.stringify({
+        origin: settings.origin,
+        home: settings.home,
+        actor: session.actor,
+        refreshToken: session.refreshToken,
+      }),
+    );
     try {
       const ciphertext = await protect('Protect', clear);
       await fs.mkdir(this.#folder, { recursive: true });
       await write(join(this.#folder, 'session.json'), ciphertext.toString('base64'));
-    } finally { clear.fill(0); }
+    } finally {
+      clear.fill(0);
+    }
   }
 
   #one<T>(task: () => Promise<T>): Promise<T> {
     if (this.#work || this.#closing) throw new Error('Shadow agent is busy');
-    const work = task().finally(() => { this.#work = null; });
+    const work = task().finally(() => {
+      this.#work = null;
+    });
     this.#work = work;
     return work;
   }
@@ -308,7 +454,10 @@ export class ShadowAgent {
     if (!settings) throw new Error('Shadow installation is not configured');
     return this.#one(async () => {
       const session = await new NodeAuth(settings.origin, settings.publishableKey).signIn(email, password);
-      const proof = { ...await readNodeIdentity(join(this.#folder, 'identity.dpapi'), settings, true), code: randomUUID() };
+      const proof = {
+        ...(await readNodeIdentity(join(this.#folder, 'identity.dpapi'), settings, true)),
+        code: randomUUID(),
+      };
       const api = new ControlPlane({ ...settings, accessToken: session.accessToken });
       await api.pair(proof);
       await this.#writeVault(settings, session);
@@ -349,7 +498,8 @@ export class ShadowAgent {
   tick(now = performance.now()) {
     const settings = this.#settings;
     if (!settings || this.#paused || this.#work || this.#closing || this.#state === 'denied') return;
-    const snapshotDue = now >= this.#next || this.#wakeSnapshot || (this.#session !== null && now >= this.#session.refreshAt);
+    const snapshotDue =
+      now >= this.#next || this.#wakeSnapshot || (this.#session !== null && now >= this.#session.refreshAt);
     // Losing the bell ends its long-lived evidence, so the heads are asked at once instead of at
     // the end of the slow interval that the bell had allowed.
     const heard = this.#bell?.healthy === true;
@@ -361,8 +511,14 @@ export class ShadowAgent {
       this.#wakeSnapshot = false;
       this.#wakeHeads = false;
       if (snapshotDue) await this.#snapshotPass(settings, now);
-      if (this.#state === 'synced' && this.#session && this.#identity && !this.#closing &&
-          (now >= this.#headsAfter || headsDue) && performance.now() >= this.#headsUnsupportedUntil) {
+      if (
+        this.#state === 'synced' &&
+        this.#session &&
+        this.#identity &&
+        !this.#closing &&
+        (now >= this.#headsAfter || headsDue) &&
+        performance.now() >= this.#headsUnsupportedUntil
+      ) {
         await this.#headsPass(settings, this.#session, this.#identity.nodeId);
       }
     });
@@ -373,7 +529,11 @@ export class ShadowAgent {
     try {
       if (!this.#session || now >= this.#session.refreshAt) {
         const stored = await this.#readVault(settings);
-        if (!stored) { this.#session = null; this.#state = 'signInRequired'; return; }
+        if (!stored) {
+          this.#session = null;
+          this.#state = 'signInRequired';
+          return;
+        }
         const session = await new NodeAuth(settings.origin, settings.publishableKey).refresh(stored.refreshToken);
         if (session.actor !== stored.actor) throw new AuthRejected();
         await this.#writeVault(settings, session);
@@ -392,9 +552,14 @@ export class ShadowAgent {
         this.#lastSync = null;
         return;
       }
-      if (update.snapshot) await write(join(this.#folder, 'shadow-snapshot.json'), {
-        format: 1, home: settings.home, nodeId: this.#identity.nodeId, revisions: update.revisions, ...update.snapshot,
-      });
+      if (update.snapshot)
+        await write(join(this.#folder, 'shadow-snapshot.json'), {
+          format: 1,
+          home: settings.home,
+          nodeId: this.#identity.nodeId,
+          revisions: update.revisions,
+          ...update.snapshot,
+        });
       if (update.snapshot) this.#snapshot = update.snapshot;
       this.#revisions = update.revisions;
       this.#lastContact = performance.now();
@@ -420,16 +585,25 @@ export class ShadowAgent {
       } else {
         this.#state = 'offline';
         this.#connectionPhase = phase;
-        this.#connectionIssue = error instanceof Error && error.name === 'TimeoutError' || status === 504
-          ? 'timeout' : typeof status === 'number' && status >= 500 ? 'service' : 'transport';
+        this.#connectionIssue =
+          (error instanceof Error && error.name === 'TimeoutError') || status === 504
+            ? 'timeout'
+            : typeof status === 'number' && status >= 500
+              ? 'service'
+              : 'transport';
       }
       this.#failures++;
     } finally {
-      this.#next = performance.now() + (this.#failures ? Math.min(60000, 2500 * 2 ** Math.min(this.#failures, 5))
-        : this.#gate.known ? 25_000 : 2_500) + Math.random() * 250;
+      this.#next =
+        performance.now() +
+        (this.#failures
+          ? Math.min(60000, 2500 * 2 ** Math.min(this.#failures, 5))
+          : this.#gate.known
+            ? 25_000
+            : 2_500) +
+        Math.random() * 250;
       if (this.#state === 'signInRequired') this.#next = performance.now() + 30000;
     }
-
   }
 
   // One cheap question replaces every per-scope poll: what changed since the last answer?
@@ -437,9 +611,14 @@ export class ShadowAgent {
     const bell = this.#bell?.healthy === true;
     this.#headsAfter = performance.now() + (bell ? 60_000 : 4_000) + Math.random() * 250;
     try {
-      const reply = jsonObject(await new ControlPlane({ ...settings, accessToken: session.accessToken }).syncHeads(node));
+      const reply = jsonObject(
+        await new ControlPlane({ ...settings, accessToken: session.accessToken }).syncHeads(node),
+      );
       const heads = reply.state === 'approved' ? parseHeads(reply.heads) : null;
-      if (!heads) { this.#gate.forget(); return; }
+      if (!heads) {
+        this.#gate.forget();
+        return;
+      }
       this.#headsFailures = 0;
       this.#gate.setPace(10_000);
       const changed = this.#gate.observe(heads);
@@ -464,7 +643,8 @@ export class ShadowAgent {
         this.#headsUnsupportedUntil = performance.now() + 600_000;
       } else {
         this.#headsFailures++;
-        this.#headsAfter = performance.now() + Math.min(60_000, 2_000 * 2 ** Math.min(this.#headsFailures, 5)) + Math.random() * 250;
+        this.#headsAfter =
+          performance.now() + Math.min(60_000, 2_000 * 2 ** Math.min(this.#headsFailures, 5)) + Math.random() * 250;
       }
     }
   }

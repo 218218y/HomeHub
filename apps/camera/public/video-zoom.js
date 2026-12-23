@@ -6,7 +6,8 @@ export function wheelZoomFactor(deltaY, deltaMode = 0, ctrlKey = false) {
 }
 
 export const maxVideoZoom = 10;
-const interactive = 'button, input, select, textarea, summary, [popover], .ptz-controls, .tile-quality, .live-recording';
+const interactive =
+  'button, input, select, textarea, summary, [popover], .ptz-controls, .tile-quality, .live-recording';
 
 // The presentation owns the gesture policy, independently of media readiness.
 // Grid tiles leave all gestures to the browser, including page pinch/pan.
@@ -28,14 +29,25 @@ export function attachZoom(surface, picture, ready, signal) {
   // Translation is expressed as a fraction of the unscaled picture size.
   // The selected point survives viewport changes, including a temporarily
   // zero-sized/hidden player. CSS resolves the percentages against the unscaled picture.
-  let scale = 1, x = 0, y = 0, mode = 'page', enabled = false;
-  let frame, bounds, size, paintedScale = 1, paintedX = 0, paintedY = 0;
+  let scale = 1,
+    x = 0,
+    y = 0,
+    mode = 'page',
+    enabled = false;
+  let frame,
+    bounds,
+    size,
+    paintedScale = 1,
+    paintedX = 0,
+    paintedY = 0;
   const viewport = window.visualViewport;
-  const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, { ...options, signal });
+  const listen = (target, type, handler, options = {}) =>
+    target.addEventListener(type, handler, { ...options, signal });
 
   function dimensions() {
     if (size) return size;
-    const width = surface.clientWidth, height = surface.clientHeight;
+    const width = surface.clientWidth,
+      height = surface.clientHeight;
     if (width && height) size = { width, height };
     return size;
   }
@@ -69,15 +81,23 @@ export function attachZoom(surface, picture, ready, signal) {
         resetButton.setAttribute('aria-label', 'איפוס זום, ' + label);
       }
     }
-    if ((paintedScale > 1) !== (scale > 1)) {
+    if (paintedScale > 1 !== scale > 1) {
       resetButton.hidden = scale === 1;
       surface.classList.toggle('is-zoomed', scale > 1);
     }
-    paintedScale = scale; paintedX = x; paintedY = y;
+    paintedScale = scale;
+    paintedX = x;
+    paintedY = y;
   }
-  function schedule() { if (frame === undefined) frame = requestAnimationFrame(paint); }
-  function invalidateOrigin() { bounds = undefined; }
-  function invalidate() { bounds = size = undefined; }
+  function schedule() {
+    if (frame === undefined) frame = requestAnimationFrame(paint);
+  }
+  function invalidateOrigin() {
+    bounds = undefined;
+  }
+  function invalidate() {
+    bounds = size = undefined;
+  }
   // Keep the ordinary overflow:hidden video path, but never let focus or
   // browser scroll anchoring become a second, independent pan mechanism.
   function restoreOrigin() {
@@ -91,7 +111,9 @@ export function attachZoom(surface, picture, ready, signal) {
     for (const id of pointers.keys()) if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
     pointers.clear();
     if (frame !== undefined) cancelAnimationFrame(frame);
-    scale = 1; x = y = 0; invalidate();
+    scale = 1;
+    x = y = 0;
+    invalidate();
     paint();
     restoreOrigin();
   }
@@ -100,8 +122,14 @@ export function attachZoom(surface, picture, ready, signal) {
     if (next === enabled) return;
     enabled = next;
     surface.classList.toggle('zoom-enabled', enabled);
-    if (!enabled) { observer.disconnect(); reset(); }
-    else { restoreOrigin(); observer.observe(surface); invalidate(); }
+    if (!enabled) {
+      observer.disconnect();
+      reset();
+    } else {
+      restoreOrigin();
+      observer.observe(surface);
+      invalidate();
+    }
   }
   /** @param {'page' | 'focus' | 'fullscreen'} next */
   function setMode(next) {
@@ -116,16 +144,17 @@ export function attachZoom(surface, picture, ready, signal) {
     if (next === scale && !dx && !dy) return;
     if (next === 1) {
       if (scale === 1) return;
-      scale = 1; x = y = 0;
+      scale = 1;
+      x = y = 0;
       schedule();
       return;
     }
     const box = geometry();
     if (!box) return;
-    const cx = (at.clientX - box.left) / box.width - .5;
-    const cy = (at.clientY - box.top) / box.height - .5;
-    x = cx - (cx - x) * next / scale + dx / box.width;
-    y = cy - (cy - y) * next / scale + dy / box.height;
+    const cx = (at.clientX - box.left) / box.width - 0.5;
+    const cy = (at.clientY - box.top) / box.height - 0.5;
+    x = cx - ((cx - x) * next) / scale + dx / box.width;
+    y = cy - ((cy - y) * next) / scale + dy / box.height;
     scale = next;
     clamp();
   }
@@ -133,21 +162,37 @@ export function attachZoom(surface, picture, ready, signal) {
     const [a, b] = pointers.values();
     if (!a) return;
     if (!b) return { clientX: a.clientX, clientY: a.clientY };
-    return { clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2,
-      distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+    return {
+      clientX: (a.clientX + b.clientX) / 2,
+      clientY: (a.clientY + b.clientY) / 2,
+      distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+    };
   }
   // An embedded archive is nested in the live surface. Only its own player
   // may consume gestures; never zoom both layers from the same event.
-  const owns = event => event.target.closest('[data-video-zoom-surface]') === surface && !event.target.closest(interactive);
-  listen(surface, 'wheel', event => {
-    if (!enabled || !ready() || !event.deltaY || !owns(event) || (scale === 1 && event.deltaY > 0 && !event.ctrlKey)) return;
-    if (!event.cancelable) return;
-    event.preventDefault();
-    zoomBy(wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey), event);
-  }, { passive: false });
+  const owns = event =>
+    event.target.closest('[data-video-zoom-surface]') === surface && !event.target.closest(interactive);
+  listen(
+    surface,
+    'wheel',
+    event => {
+      if (!enabled || !ready() || !event.deltaY || !owns(event) || (scale === 1 && event.deltaY > 0 && !event.ctrlKey))
+        return;
+      if (!event.cancelable) return;
+      event.preventDefault();
+      zoomBy(wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey), event);
+    },
+    { passive: false },
+  );
   listen(surface, 'pointerdown', event => {
-    if (!enabled || !ready() || !owns(event) || pointers.size >= 2 ||
-        (event.pointerType === 'mouse' && (event.button !== 0 || scale === 1))) return;
+    if (
+      !enabled ||
+      !ready() ||
+      !owns(event) ||
+      pointers.size >= 2 ||
+      (event.pointerType === 'mouse' && (event.button !== 0 || scale === 1))
+    )
+      return;
     if (!pointers.size) invalidate();
     pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
     surface.setPointerCapture(event.pointerId);
@@ -163,13 +208,15 @@ export function attachZoom(surface, picture, ready, signal) {
     if (before.distance > 0 && after.distance > 0) {
       zoomBy(after.distance / before.distance, before, after.clientX - before.clientX, after.clientY - before.clientY);
     } else if (scale > 1) {
-      const dx = after.clientX - before.clientX, dy = after.clientY - before.clientY;
+      const dx = after.clientX - before.clientX,
+        dy = after.clientY - before.clientY;
       if (!dx && !dy) return;
       // A drag only needs the inner size, not the viewport origin. Reuse the
       // size across frames until ResizeObserver invalidates it.
       const box = dimensions();
       if (!box) return;
-      const oldX = x, oldY = y;
+      const oldX = x,
+        oldY = y;
       x += dx / box.width;
       y += dy / box.height;
       clamp();
@@ -182,21 +229,35 @@ export function attachZoom(surface, picture, ready, signal) {
   listen(resetButton, 'click', reset);
   listen(resetButton, 'dblclick', event => event.stopPropagation());
   const observer = new ResizeObserver(invalidate);
-  listen(surface, 'scroll', () => { if (enabled) restoreOrigin(); }, { passive: true });
+  listen(
+    surface,
+    'scroll',
+    () => {
+      if (enabled) restoreOrigin();
+    },
+    { passive: true },
+  );
   listen(window, 'scroll', invalidateOrigin, { capture: true, passive: true });
   listen(window, 'resize', invalidate, { passive: true });
   if (viewport) {
-    listen(viewport, 'resize', () => { syncMode(); invalidate(); });
+    listen(viewport, 'resize', () => {
+      syncMode();
+      invalidate();
+    });
     listen(viewport, 'scroll', invalidateOrigin, { passive: true });
   }
-  signal?.addEventListener('abort', () => {
-    observer.disconnect();
-    enabled = false;
-    surface.classList.remove('zoom-enabled');
-    surface.removeAttribute('data-video-zoom-surface');
-    picture.removeAttribute('data-video-zoom-picture');
-    reset();
-    resetButton.remove();
-  }, { once: true });
+  signal?.addEventListener(
+    'abort',
+    () => {
+      observer.disconnect();
+      enabled = false;
+      surface.classList.remove('zoom-enabled');
+      surface.removeAttribute('data-video-zoom-surface');
+      picture.removeAttribute('data-video-zoom-picture');
+      reset();
+      resetButton.remove();
+    },
+    { once: true },
+  );
   return { reset, setMode };
 }

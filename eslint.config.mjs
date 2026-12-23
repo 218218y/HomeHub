@@ -11,8 +11,13 @@ import tseslint from 'typescript-eslint';
 const here = (/** @type {string} */ path) => fileURLToPath(new URL(path, import.meta.url));
 
 // A project never holds a source that has its own hand-written declaration beside it.
-const declared = ['hub/frontend/home-shortcut-order.mjs', 'shared/ui/bounded-json.js', 'shared/ui/home-shortcuts.js',
-  'shared/ui/pointer-reorder.js', 'shared/ui/vite-presentation.mjs'];
+const declared = [
+  'hub/frontend/home-shortcut-order.mjs',
+  'shared/ui/bounded-json.js',
+  'shared/ui/home-shortcuts.js',
+  'shared/ui/pointer-reorder.js',
+  'shared/ui/vite-presentation.mjs',
+];
 
 export default defineConfig(
   includeIgnoreFile(here('.gitignore')),
@@ -28,13 +33,24 @@ export default defineConfig(
       'no-undef': 'off',
       // Names, paths and patches are refused by their control characters on purpose.
       'no-control-regex': 'off',
-      '@typescript-eslint/no-unused-vars': ['error', {
-        ignoreRestSiblings: true, varsIgnorePattern: '^_', argsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_',
-      }],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          ignoreRestSiblings: true,
+          varsIgnorePattern: '^_',
+          argsIgnorePattern: '^_',
+          destructuredArrayIgnorePattern: '^_',
+        },
+      ],
       // A rejection that nobody handles ends a Node process.
-      '@typescript-eslint/no-floating-promises': ['error', {
-        allowForKnownSafeCalls: [{ from: 'package', package: 'node:test', name: ['test', 'it', 'describe', 'suite'] }],
-      }],
+      '@typescript-eslint/no-floating-promises': [
+        'error',
+        {
+          allowForKnownSafeCalls: [
+            { from: 'package', package: 'node:test', name: ['test', 'it', 'describe', 'suite'] },
+          ],
+        },
+      ],
       // A promise as a condition is always true. Asynchronous event handlers are allowed: they
       // handle their own failures.
       '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }],
@@ -42,6 +58,9 @@ export default defineConfig(
       'react-hooks/exhaustive-deps': 'error',
     },
   },
-  { files: declared, languageOptions: { parserOptions: { project: null, projectService: { allowDefaultProject: declared } } } },
+  {
+    files: declared,
+    languageOptions: { parserOptions: { project: null, projectService: { allowDefaultProject: declared } } },
+  },
   { files: ['**/*.cjs'], rules: { '@typescript-eslint/no-require-imports': 'off' } },
 );

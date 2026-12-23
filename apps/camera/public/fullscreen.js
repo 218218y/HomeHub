@@ -46,39 +46,71 @@ export function bindFullscreen(host, button, onChange) {
     current.closing = true;
     current.restore = restore;
     if (document.fullscreenElement === host) {
-      try { await document.exitFullscreen(); }
-      catch { current.closing = false; return; }
+      try {
+        await document.exitFullscreen();
+      } catch {
+        current.closing = false;
+        return;
+      }
     }
     if (session === current && !current.pending) reset(current);
   }
 
   async function toggle() {
-    if (session) { await close(); return; }
+    if (session) {
+      await close();
+      return;
+    }
     if (fullscreenOwner || document.fullscreenElement || !host.isConnected) return;
-    const current = session = fullscreenOwner = {
-      listeners: new AbortController(), pending: true, restore: true, inert: [],
-    };
+    const current =
+      (session =
+      fullscreenOwner =
+        {
+          listeners: new AbortController(),
+          pending: true,
+          restore: true,
+          inert: [],
+        });
     const { signal } = current.listeners;
-    document.addEventListener('fullscreenchange', () => {
-      if (document.fullscreenElement === host) {
-        if (!current.closing) activate(current, false);
-      } else if (current.active && !current.fallback) {
-        reset(current);
-      }
-    }, { signal });
-    document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || !current.fallback) return;
-      event.preventDefault();
-      void close();
-    }, { signal });
+    document.addEventListener(
+      'fullscreenchange',
+      () => {
+        if (document.fullscreenElement === host) {
+          if (!current.closing) activate(current, false);
+        } else if (current.active && !current.fallback) {
+          reset(current);
+        }
+      },
+      { signal },
+    );
+    document.addEventListener(
+      'keydown',
+      event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !current.fallback) return;
+        event.preventDefault();
+        void close();
+      },
+      { signal },
+    );
     try {
       if (document.fullscreenEnabled && host.requestFullscreen) await host.requestFullscreen();
-    } catch { /* Use the viewport presentation if the native request is denied. */ }
+    } catch {
+      /* Use the viewport presentation if the native request is denied. */
+    }
     current.pending = false;
     if (session !== current) return;
-    if (current.closing || !host.isConnected) { await close(current.restore); return; }
+    if (current.closing || !host.isConnected) {
+      await close(current.restore);
+      return;
+    }
     activate(current, document.fullscreenElement !== host);
   }
 
-  return { toggle, close, get active() { return Boolean(session?.active); } };
+  return {
+    toggle,
+    close,
+    get active() {
+      return Boolean(session?.active);
+    },
+  };
 }

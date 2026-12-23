@@ -25,8 +25,17 @@ import { createArchiveRoutes } from './device-archive-routes.mjs';
 import { createCatalogRefresh } from './device-catalog-refresh.mjs';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 import { createRecordingRoutes } from './device-recording-routes.mjs';
-import { channelAllowlist, directions, groupKey, input, motorStepGate, nativeWindowAuthorized, supportsDirect,
-  targetFor, viewId } from './device-request.mjs';
+import {
+  channelAllowlist,
+  directions,
+  groupKey,
+  input,
+  motorStepGate,
+  nativeWindowAuthorized,
+  supportsDirect,
+  targetFor,
+  viewId,
+} from './device-request.mjs';
 import { leaseCheckMs } from './live-socket.mjs';
 import { requireArchiveSession } from './archive-request.mts';
 import { nativeCameraLeases, waitForNativeRelease } from './native-camera-leases.mts';
@@ -40,19 +49,41 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const shared = new Map();
   const power = createCameraPower({ journal: cameraPowerState(dataDirectory), runTool });
   const settingWrites = new Set();
-  const cameraSettingNames = new Set(['surveillance', 'motionTracking', 'humanTracking', 'indicatorLight', 'timeWatermark', 'wideDynamicRange', 'lowLightColor', 'distortionCorrection', 'aiFrame']);
-  const numericCameraSettings = new Map([['nightShot', [0, 1, 2]], ['imageRollover', [0, 180]], ['hdrMode', [0, 1, 2]]]);
-  const validSettingValue = (key, value) => numericCameraSettings.has(key)
-    ? numericCameraSettings.get(key).includes(value) : cameraSettingNames.has(key) && typeof value === 'boolean';
+  const cameraSettingNames = new Set([
+    'surveillance',
+    'motionTracking',
+    'humanTracking',
+    'indicatorLight',
+    'timeWatermark',
+    'wideDynamicRange',
+    'lowLightColor',
+    'distortionCorrection',
+    'aiFrame',
+  ]);
+  const numericCameraSettings = new Map([
+    ['nightShot', [0, 1, 2]],
+    ['imageRollover', [0, 180]],
+    ['hdrMode', [0, 1, 2]],
+  ]);
+  const validSettingValue = (key, value) =>
+    numericCameraSettings.has(key)
+      ? numericCameraSettings.get(key).includes(value)
+      : cameraSettingNames.has(key) && typeof value === 'boolean';
   const knownSetting = key => cameraSettingNames.has(key) || numericCameraSettings.has(key);
   async function changeSetting(target, work) {
     if (settingWrites.has(target.group)) throw new DeviceError('cameraBusy', 409);
     settingWrites.add(target.group);
-    try { return await work(); }
-    finally { settingWrites.delete(target.group); }
+    try {
+      return await work();
+    } finally {
+      settingWrites.delete(target.group);
+    }
   }
-  const events = createCameraEvents({ secret: groupKey, runTool,
-    currentRevision: async () => (await cameraInventory({ cachedOnly: true })).revision });
+  const events = createCameraEvents({
+    secret: groupKey,
+    runTool,
+    currentRevision: async () => (await cameraInventory({ cachedOnly: true })).revision,
+  });
   function liveFor(did, configured) {
     for (const interests of live.values()) {
       if (interests.did === did || (!interests.did && configured.get(interests.name)?.did === did)) return true;
@@ -73,24 +104,66 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const idleReads = idleCatalog();
   const recordingPath = process.env.CAMERA_LIVE_RECORDING_DIRECTORY;
   const recordingBudget = Number(process.env.CAMERA_LIVE_RECORDING_MAX_MIB ?? 10240);
-  const recordings = (!recordingPath || isAbsolute(recordingPath)) && Number.isSafeInteger(recordingBudget) &&
-    recordingBudget >= 16 && recordingBudget <= 102400 ? liveRecordings(recordingPath || fileURLToPath(new URL('live-recordings/', dataDirectory)),
-      { maxBytes: recordingBudget * 1024 * 1024 }) : undefined;
+  const recordings =
+    (!recordingPath || isAbsolute(recordingPath)) &&
+    Number.isSafeInteger(recordingBudget) &&
+    recordingBudget >= 16 &&
+    recordingBudget <= 102400
+      ? liveRecordings(recordingPath || fileURLToPath(new URL('live-recordings/', dataDirectory)), {
+          maxBytes: recordingBudget * 1024 * 1024,
+        })
+      : undefined;
   const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
-  const recordingRoutes = createRecordingRoutes({ recordings, archives, cameraId, send, headers, origin, allowlists: {
-    recordingIds: channelAllowlist(process.env.CAMERA_LIVE_RECORDING_IDS),
-    engineRecordingIds: channelAllowlist(process.env.CAMERA_GO2RTC_RECORDING_IDS ?? ''),
-    archiveRecordingIds: channelAllowlist(process.env.CAMERA_ARCHIVE_RECORDING_IDS),
-  } });
-  const catalogRefresh = createCatalogRefresh({ busy, controls, archives, sessions, catalogs, idleReads,
-    backgroundRecovery, recovery, recordings, liveFor, engineUsesCamera, readEngineStreams, prepareTarget, exclusive,
-    addressProjecting: group => addressProjection.has(group), allowlists: {
+  const recordingRoutes = createRecordingRoutes({
+    recordings,
+    archives,
+    cameraId,
+    send,
+    headers,
+    origin,
+    allowlists: {
+      recordingIds: channelAllowlist(process.env.CAMERA_LIVE_RECORDING_IDS),
+      engineRecordingIds: channelAllowlist(process.env.CAMERA_GO2RTC_RECORDING_IDS ?? ''),
+      archiveRecordingIds: channelAllowlist(process.env.CAMERA_ARCHIVE_RECORDING_IDS),
+    },
+  });
+  const catalogRefresh = createCatalogRefresh({
+    busy,
+    controls,
+    archives,
+    sessions,
+    catalogs,
+    idleReads,
+    backgroundRecovery,
+    recovery,
+    recordings,
+    liveFor,
+    engineUsesCamera,
+    readEngineStreams,
+    prepareTarget,
+    exclusive,
+    addressProjecting: group => addressProjection.has(group),
+    allowlists: {
       idleCatalogIds: channelAllowlist(process.env.CAMERA_CATALOG_IDLE_IDS),
       liveCatalogIds: channelAllowlist(process.env.CAMERA_CATALOG_LIVE_IDS),
-    } });
-  const serveArchive = createArchiveRoutes({ sessions, catalogs, idleReads, archives, files, recordings,
-    recordingRoutes, backgroundRecovery, exclusive, waitCamera, headers, origin, send });
+    },
+  });
+  const serveArchive = createArchiveRoutes({
+    sessions,
+    catalogs,
+    idleReads,
+    archives,
+    files,
+    recordings,
+    recordingRoutes,
+    backgroundRecovery,
+    exclusive,
+    waitCamera,
+    headers,
+    origin,
+    send,
+  });
 
   async function preparePowerChange(target, configured, request, signal) {
     await idleReads.preempt(target.group);
@@ -100,8 +173,12 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (current?.signal.aborted || sessions.get(target.group)?.closing || shared.get(target.group)?.stopping) {
         await waitForNativeRelease(current, true, signal);
       }
-      const occupied = () => busy.has(target.group) || controls.has(target.group) || archives.has(target.group) ||
-        addressProjection.has(target.group) || liveFor(target.did, configured);
+      const occupied = () =>
+        busy.has(target.group) ||
+        controls.has(target.group) ||
+        archives.has(target.group) ||
+        addressProjection.has(target.group) ||
+        liveFor(target.did, configured);
       if (occupied()) throw new DeviceError('cameraInUse', 409);
       const streams = await readEngineStreams({ signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
       signal.throwIfAborted();
@@ -117,7 +194,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     handoffs.push(flow);
     if (handoffs.length > 20) handoffs.shift();
     return (stage, counts) => {
-      if (flow.events.length < 16) flow.events.push({ stage, elapsedMs: Math.round(performance.now() - now), ...counts });
+      if (flow.events.length < 16)
+        flow.events.push({ stage, elapsedMs: Math.round(performance.now() - now), ...counts });
     };
   }
 
@@ -139,67 +217,103 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
   }
 
-  async function startSession(target, configured, id, owner, signal, review, onLive, onReady, { ticket, tab, revision, recordingSource, liveQuality } = {}) {
-    await exclusive(target, signal, async trace => {
-      await waitCamera(target.did, configured, signal, trace);
-      signal.throwIfAborted();
-      const talk = !review && supportsTalk(target);
-      const catalogueSource = !review && tab && catalogRefresh.liveCatalogAllowed(target, id) ? { firstMediaAt: undefined } : undefined;
-      let seenMedia = false;
-      const observe = onLive && (trace || catalogueSource) ? (kind, bytes) => {
-        if (kind === 'F') trace?.('nativeFormat');
-        if (!seenMedia && kind === 'M' && bytes.toString('ascii', 4, 8) === 'moof') {
-          seenMedia = true;
-          trace?.('nativeFragment');
-          if (catalogueSource) catalogueSource.firstMediaAt = performance.now();
+  async function startSession(
+    target,
+    configured,
+    id,
+    owner,
+    signal,
+    review,
+    onLive,
+    onReady,
+    { ticket, tab, revision, recordingSource, liveQuality } = {},
+  ) {
+    await exclusive(
+      target,
+      signal,
+      async trace => {
+        await waitCamera(target.did, configured, signal, trace);
+        signal.throwIfAborted();
+        const talk = !review && supportsTalk(target);
+        const catalogueSource =
+          !review && tab && catalogRefresh.liveCatalogAllowed(target, id) ? { firstMediaAt: undefined } : undefined;
+        let seenMedia = false;
+        const observe =
+          onLive && (trace || catalogueSource)
+            ? (kind, bytes) => {
+                if (kind === 'F') trace?.('nativeFormat');
+                if (!seenMedia && kind === 'M' && bytes.toString('ascii', 4, 8) === 'moof') {
+                  seenMedia = true;
+                  trace?.('nativeFragment');
+                  if (catalogueSource) catalogueSource.firstMediaAt = performance.now();
+                }
+                return onLive(kind, bytes);
+              }
+            : onLive;
+        const run = async () => {
+          const session = bindDeviceSession(
+            await startTool(target, 'session', { review, liveQuality, ...(talk && { talk }) }, signal),
+            { signal, review, onLive: observe },
+          );
+          trace?.('nativeWorkerStarted');
+          Object.assign(session, {
+            id,
+            owner,
+            talk,
+            talkPCMA: talk && target.model === 'isa.camera.hlc7',
+            tab,
+            revision,
+            recordingSource,
+            catalogueSource,
+          });
+          sessions.set(target.group, session);
+          let opened = false;
+          try {
+            await session.ready;
+            opened = true;
+            backgroundRecovery.authenticated(target);
+            if (review && !signal.aborted) onReady();
+            const error = await session.closed;
+            if (error) throw error;
+            if (!signal.aborted) throw new DeviceError('cameraUnavailable');
+          } catch (error) {
+            if (
+              opened ||
+              seenMedia ||
+              signal.aborted ||
+              (!['transport', 'addressConflict'].includes(error?.message) &&
+                !(review && error?.message === 'sessionExpired'))
+            )
+              throw error;
+            return error;
+          } finally {
+            await session.stop();
+            sessions.delete(target.group);
+            trace?.('nativeWorkerReleased');
+          }
+        };
+        // Nothing answered at the saved address. A router may have moved the
+        // camera, and a page on another computer has no way to ask for a lookup.
+        let unreachable = await run();
+        // These cameras accept two or three viewers from all computers and phones
+        // together and hang up on the next one. A place often frees up at once,
+        // for example when the same person moves from one computer to another.
+        for (let attempt = 0; unreachable?.message === 'sessionExpired'; attempt++) {
+          if (attempt === 2) throw new DeviceError('cameraFull', 409);
+          await delay(1200, undefined, { signal });
+          unreachable = await run();
         }
-        return onLive(kind, bytes);
-      } : onLive;
-      const run = async () => {
-        const session = bindDeviceSession(await startTool(target, 'session', { review, liveQuality, ...(talk && { talk }) }, signal),
-          { signal, review, onLive: observe });
-        trace?.('nativeWorkerStarted');
-        Object.assign(session, { id, owner, talk, talkPCMA: talk && target.model === 'isa.camera.hlc7', tab, revision, recordingSource, catalogueSource });
-        sessions.set(target.group, session);
-        let opened = false;
-        try {
-          await session.ready;
-          opened = true;
-          backgroundRecovery.authenticated(target);
-          if (review && !signal.aborted) onReady();
-          const error = await session.closed;
-          if (error) throw error;
-          if (!signal.aborted) throw new DeviceError('cameraUnavailable');
-        } catch (error) {
-          if (opened || seenMedia || signal.aborted ||
-              !['transport', 'addressConflict'].includes(error?.message) && !(review && error?.message === 'sessionExpired')) throw error;
-          return error;
-        } finally {
-          await session.stop();
-          sessions.delete(target.group);
-          trace?.('nativeWorkerReleased');
-        }
-      };
-      // Nothing answered at the saved address. A router may have moved the
-      // camera, and a page on another computer has no way to ask for a lookup.
-      let unreachable = await run();
-      // These cameras accept two or three viewers from all computers and phones
-      // together and hang up on the next one. A place often frees up at once,
-      // for example when the same person moves from one computer to another.
-      for (let attempt = 0; unreachable?.message === 'sessionExpired'; attempt++) {
-        if (attempt === 2) throw new DeviceError('cameraFull', 409);
-        await delay(1200, undefined, { signal });
-        unreachable = await run();
-      }
-      if (!unreachable) return;
-      // Without a new address a recording still gets one more try: a camera with a
-      // weak wireless link disappears for a few seconds and then answers again.
-      // A second device at the same address is not a move, so nothing is searched.
-      const moved = unreachable.message !== 'addressConflict' && await relocate(target, configured, signal);
-      if (!moved && !review) throw unreachable;
-      const again = await run();
-      if (again) throw again.message === 'sessionExpired' ? new DeviceError('cameraFull', 409) : again;
-    }, { owner, review, ticket, id, tab });
+        if (!unreachable) return;
+        // Without a new address a recording still gets one more try: a camera with a
+        // weak wireless link disappears for a few seconds and then answers again.
+        // A second device at the same address is not a move, so nothing is searched.
+        const moved = unreachable.message !== 'addressConflict' && (await relocate(target, configured, signal));
+        if (!moved && !review) throw unreachable;
+        const again = await run();
+        if (again) throw again.message === 'sessionExpired' ? new DeviceError('cameraFull', 409) : again;
+      },
+      { owner, review, ticket, id, tab },
+    );
   }
 
   // One lookup for a camera whose lease the caller already holds. It reports
@@ -234,12 +348,23 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       return { changed: moved, addressChanged: moved };
     }
     try {
-      const updated = await applyCameraAddress(configured, currentSources, target, host, previous, updateSource, streams,
+      const updated = await applyCameraAddress(
+        configured,
+        currentSources,
+        target,
+        host,
+        previous,
+        updateSource,
+        streams,
         moved ? () => addresses.save(target, host) : undefined,
-        recovery.transaction(target, host, previous ?? target.host), repair);
+        recovery.transaction(target, host, previous ?? target.host),
+        repair,
+      );
       target.connect = host;
       return { changed: moved || updated, addressChanged: moved };
-    } catch { throw await addressFailure(target); }
+    } catch {
+      throw await addressFailure(target);
+    }
   }
 
   async function exclusive(target, signal, task, session, warming = false) {
@@ -247,29 +372,40 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     power.assertPowered(target);
     if (!warming) void idleReads.preempt(target.group);
     let reservation;
-    const lease = await busy.acquire(target.group, signal, session, () => Boolean(sessions.get(target.group)?.closing), () => {
-      power.assertPowered(target);
-      reservation = controls.get(target.group);
-      if (reservation || session?.ticket) {
-        if (!reservation || reservation.ticket !== session?.ticket || reservation.owner !== session.owner ||
-            reservation.id !== session.id || (session.tab && reservation.tab !== session.tab) ||
-            session.review) throw new DeviceError('cameraInUse', 409);
-        clearTimeout(reservation.timer);
-        controls.delete(target.group);
-        reservation.trace?.('ticketConsumed');
-      }
-    });
+    const lease = await busy.acquire(
+      target.group,
+      signal,
+      session,
+      () => Boolean(sessions.get(target.group)?.closing),
+      () => {
+        power.assertPowered(target);
+        reservation = controls.get(target.group);
+        if (reservation || session?.ticket) {
+          if (
+            !reservation ||
+            reservation.ticket !== session?.ticket ||
+            reservation.owner !== session.owner ||
+            reservation.id !== session.id ||
+            (session.tab && reservation.tab !== session.tab) ||
+            session.review
+          )
+            throw new DeviceError('cameraInUse', 409);
+          clearTimeout(reservation.timer);
+          controls.delete(target.group);
+          reservation.trace?.('ticketConsumed');
+        }
+      },
+    );
     try {
       signal.throwIfAborted();
       return await task(reservation?.trace);
-    }
-    catch (error) {
-      const code = error instanceof DeviceError && /^[A-Za-z]{1,32}$/.test(error.message) ? error.message : 'cameraUnavailable';
+    } catch (error) {
+      const code =
+        error instanceof DeviceError && /^[A-Za-z]{1,32}$/.test(error.message) ? error.message : 'cameraUnavailable';
       if (!signal.aborted) backgroundRecovery.failed(target, code);
       reservation?.trace?.(signal.aborted ? 'cancelled' : 'nativeOpenOrStreamFailed', { code });
       throw error;
-    }
-    finally {
+    } finally {
       lease.release();
     }
   }
@@ -283,19 +419,29 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const { group, did } = target;
     const recent = recoveryAttempts.get(key);
     if (recent?.running) return recent.running;
-    if (busy.has(group) || controls.has(group) || addressProjection.has(group) ||
-        liveFor(did, configured) || performance.now() < (recent?.retryAt ?? 0)) return false;
-    const attempt = { running: (async () => {
-      if (await addresses.issue()) return false;
-      const selected = (await addresses.get(target)) ?? target.host;
-      if (!await reconcileAddress(entry, target, selected, configured, streams, updateSource)) return false;
-      await recovery.finish(key);
-      return true;
-    })().catch(() => false).then(restored => {
-      if (restored) recoveryAttempts.delete(key);
-      else recoveryAttempts.set(key, { retryAt: performance.now() + 5000 });
-      return restored;
-    }) };
+    if (
+      busy.has(group) ||
+      controls.has(group) ||
+      addressProjection.has(group) ||
+      liveFor(did, configured) ||
+      performance.now() < (recent?.retryAt ?? 0)
+    )
+      return false;
+    const attempt = {
+      running: (async () => {
+        if (await addresses.issue()) return false;
+        const selected = (await addresses.get(target)) ?? target.host;
+        if (!(await reconcileAddress(entry, target, selected, configured, streams, updateSource))) return false;
+        await recovery.finish(key);
+        return true;
+      })()
+        .catch(() => false)
+        .then(restored => {
+          if (restored) recoveryAttempts.delete(key);
+          else recoveryAttempts.set(key, { retryAt: performance.now() + 5000 });
+          return restored;
+        }),
+    };
     recoveryAttempts.set(key, attempt);
     return attempt.running;
   }
@@ -303,7 +449,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   async function addressFailure(target) {
     const records = await recovery.load().catch(() => null);
     return !records || records[addressKey(target)]
-      ? new DeviceError('addressRecoveryPending', 503) : new DeviceError('addressLookupFailed');
+      ? new DeviceError('addressRecoveryPending', 503)
+      : new DeviceError('addressLookupFailed');
   }
 
   async function holdLive(name, tab, close, signal) {
@@ -318,12 +465,13 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (controls.has(target.group)) return null;
       const native = busy.get(target.group);
       const group = shared.get(target.group);
-      const sameLiveTab = Boolean(tab && !native?.session?.review &&
-        (native?.session?.tab === tab || group?.ownedByTab(tab)));
+      const sameLiveTab = Boolean(
+        tab && !native?.session?.review && (native?.session?.tab === tab || group?.ownedByTab(tab)),
+      );
       if (native) {
         trace = beginHandoff(target, 'xiaomiToGo2rtc');
         trace?.('nativeReleaseRequested');
-        if (!await waitForNativeRelease(native, sameLiveTab || group?.stopping || native.signal.aborted, signal)) {
+        if (!(await waitForNativeRelease(native, sameLiveTab || group?.stopping || native.signal.aborted, signal))) {
           trace?.(signal.aborted ? 'cancelled' : 'nativeReleaseUnconfirmed');
           return null;
         }
@@ -331,10 +479,12 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
     }
     signal.throwIfAborted();
-    const host = source?.singleSource && await addresses.get(source);
-    if (target && !addressProjection.has(target.group) && !await settleAddress(target, configured)) throw new DeviceError('addressRecoveryPending', 503);
+    const host = source?.singleSource && (await addresses.get(source));
+    if (target && !addressProjection.has(target.group) && !(await settleAddress(target, configured)))
+      throw new DeviceError('addressRecoveryPending', 503);
     signal.throwIfAborted();
-    if (target ? busy.has(target.group) || controls.has(target.group) : issue && (busy.size > 0 || controls.size > 0)) return null;
+    if (target ? busy.has(target.group) || controls.has(target.group) : issue && (busy.size > 0 || controls.size > 0))
+      return null;
     if (target) power.assertPowered(target);
     const lease = Symbol();
     live.set(lease, { name, did: target?.did, tab, close });
@@ -343,9 +493,23 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (host) {
         let update = addressProjection.get(target.group);
         if (!update) {
-          update = streams().then(state => applyCameraAddress(configured, state, target, host, source.host, updateSource, streams,
-            undefined, recovery.transaction(target, host, host)))
-            .catch(async () => { throw await addressFailure(target); })
+          update = streams()
+            .then(state =>
+              applyCameraAddress(
+                configured,
+                state,
+                target,
+                host,
+                source.host,
+                updateSource,
+                streams,
+                undefined,
+                recovery.transaction(target, host, host),
+              ),
+            )
+            .catch(async () => {
+              throw await addressFailure(target);
+            })
             .finally(() => addressProjection.delete(target.group));
           addressProjection.set(target.group, update);
         }
@@ -374,19 +538,30 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const ticket = randomBytes(24).toString('hex');
     const trace = beginHandoff(target, 'go2rtcToXiaomi');
     trace?.('ticketIssued', { viewers: viewers.length });
-    const entry = { ticket, owner, tab, id, trace, timer: setTimeout(() => {
-      if (controls.get(target.group) !== entry) return;
-      controls.delete(target.group);
-      trace?.('ticketExpired');
-    }, 8000).unref() };
+    const entry = {
+      ticket,
+      owner,
+      tab,
+      id,
+      trace,
+      timer: setTimeout(() => {
+        if (controls.get(target.group) !== entry) return;
+        controls.delete(target.group);
+        trace?.('ticketExpired');
+      }, 8000).unref(),
+    };
     controls.set(target.group, entry);
     for (const item of viewers) item.close();
     return ticket;
   }
 
   function engineUsesCamera(did, configured, state) {
-    return Object.entries(state ?? {}).some(([name, stream]) => configured.get(name)?.did === did &&
-      (stream.consumers?.length || stream.producers?.some(producer => Object.keys(producer).some(key => key !== 'url'))));
+    return Object.entries(state ?? {}).some(
+      ([name, stream]) =>
+        configured.get(name)?.did === did &&
+        (stream.consumers?.length ||
+          stream.producers?.some(producer => Object.keys(producer).some(key => key !== 'url'))),
+    );
   }
 
   async function waitCamera(did, configured, signal, trace) {
@@ -414,10 +589,19 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   function sharedPair(configured, target) {
     if (target.model !== 'mxiang.camera.c500os' || !target.sharedPeer) return false;
-    const pair = [...configured].filter(([, item]) => item.did === target.did && item.model === target.model &&
-      item.host === target.host && item.xiaomiAccount === target.xiaomiAccount);
-    return pair.length === 2 && pair.every(([, item]) => item.sharedPeer) && pair.some(([, item]) => item.lens === '0') &&
-      pair.some(([, item]) => item.lens === '1');
+    const pair = [...configured].filter(
+      ([, item]) =>
+        item.did === target.did &&
+        item.model === target.model &&
+        item.host === target.host &&
+        item.xiaomiAccount === target.xiaomiAccount,
+    );
+    return (
+      pair.length === 2 &&
+      pair.every(([, item]) => item.sharedPeer) &&
+      pair.some(([, item]) => item.lens === '0') &&
+      pair.some(([, item]) => item.lens === '1')
+    );
   }
 
   async function sharedStream(target, configured, owner, tab, signal, onLive, liveQuality) {
@@ -443,45 +627,67 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       power.assertPowered(target);
       if (busy.has(target.group) || controls.has(target.group)) throw new DeviceError('cameraInUse', 409);
       const lease = busy.reserve(target.group, new AbortController().signal);
-      group = createSharedLive(async ownerSignal => {
-        await waitCamera(target.did, configured, ownerSignal);
-        return startTool(target, 'sharedLive', { liveQuality }, ownerSignal);
-      }, error => {
-        if (error instanceof DeviceError) backgroundRecovery.failed(target, error.message, 'sharedLive');
-        shared.delete(target.group);
-        lease.release();
-      });
+      group = createSharedLive(
+        async ownerSignal => {
+          await waitCamera(target.did, configured, ownerSignal);
+          return startTool(target, 'sharedLive', { liveQuality }, ownerSignal);
+        },
+        error => {
+          if (error instanceof DeviceError) backgroundRecovery.failed(target, error.message, 'sharedLive');
+          shared.delete(target.group);
+          lease.release();
+        },
+      );
       group.physicalHost = target.connect || target.host;
       shared.set(target.group, group);
     }
-    return group.watch(target, owner, signal, (kind, bytes) => {
-      if (kind === 'F') backgroundRecovery.authenticated(target);
-      return onLive(kind, bytes);
-    }, tab, liveQuality);
+    return group.watch(
+      target,
+      owner,
+      signal,
+      (kind, bytes) => {
+        if (kind === 'F') backgroundRecovery.authenticated(target);
+        return onLive(kind, bytes);
+      },
+      tab,
+      liveQuality,
+    );
   }
 
   async function prepareTarget(target, configured) {
     if (!target.singleSource) return;
     const [records, { host: selected, issue: settingsIssue }] = await Promise.all([
-      recovery.load().catch(() => null), addresses.committed(target),
+      recovery.load().catch(() => null),
+      addresses.committed(target),
     ]);
     if (settingsIssue) throw new DeviceError(settingsIssue, 409);
     const entry = records?.[addressKey(target)];
-    if (!records || (entry && (
-      ![entry.desired, entry.previous].includes(selected ?? target.host) ||
-      entry.channels.some(name => !configured.has(name) || addressKey(configured.get(name)) !== addressKey(target))
-    ))) throw new DeviceError('addressRecoveryPending', 503);
+    if (
+      !records ||
+      (entry &&
+        (![entry.desired, entry.previous].includes(selected ?? target.host) ||
+          entry.channels.some(
+            name => !configured.has(name) || addressKey(configured.get(name)) !== addressKey(target),
+          )))
+    )
+      throw new DeviceError('addressRecoveryPending', 503);
     // Native workers use the committed address. The go2rtc projection is
     // reconciled separately, and waitCamera still enforces exclusive ownership.
     target.connect = selected;
   }
 
   function rememberError(error, signal, target, operation, id, media) {
-    if (signal.aborted || (error.status ?? 502) < 500 && !(operation === 'locate' && error.status === 409)) return;
+    if (signal.aborted || ((error.status ?? 502) < 500 && !(operation === 'locate' && error.status === 409))) return;
     const code = error instanceof DeviceError ? error.message : 'cameraUnavailable';
     backgroundRecovery.failed(target, code, operation);
-    recentErrors.push({ code, at: new Date().toISOString(), ...(operation && { operation }),
-      ...(id && { camera: id }), ...(target?.model && { model: target.model, lens: target.lens }), ...(media && { media }) });
+    recentErrors.push({
+      code,
+      at: new Date().toISOString(),
+      ...(operation && { operation }),
+      ...(id && { camera: id }),
+      ...(target?.model && { model: target.model, lens: target.lens }),
+      ...(media && { media }),
+    });
     if (recentErrors.length > 12) recentErrors.shift();
   }
 
@@ -490,33 +696,50 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const pending = await recovery.load().catch(() => null);
     const targets = [...configured].map(([name, source]) => [name, targetFor(source)]);
     power.observeBlocked(targets.map(([, target]) => target));
-    return new Map(targets.map(([name, target]) => {
-      const { group, recordings, move, direct, singleSource } = target;
-      const id = cameraId(name);
-      const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
-      return [name, { id, group, recordings, move, direct, locate: singleSource === true, addressStatus,
-        ...power.capability(target),
-        ...(recordings && !target.missing && { eventMetadata: true }),
-        ...(hasLiveQuality(target) && { liveQuality: true }),
-        ...(target.model === 'isa.camera.hlc7' && { originalHighProfile: true }),
-        ...(catalogRefresh.catalogWarmupAllowed(target, id) && { catalogWarmup: true }),
-        ...(catalogRefresh.liveCatalogAllowed(target, id) && { catalogLiveTrial: true }),
-        ...(recordingRoutes.liveRecordingAllowed(target, id) && { liveRecording: true }),
-        ...(recordingRoutes.engineRecordingAllowed(id) && { go2rtcRecording: true }),
-        ...(recordingRoutes.archiveRecordingAllowed(target, id) && { archiveRecording: true }),
-        ...(sharedPair(configured, target) && { sharedLive: true }),
-        ...(supportsTalk(target) && { talk: true,
-          ...(target.model === 'mxiang.camera.c500os' && { talkWideband: true }),
-          ...(target.model === 'isa.camera.hlc7' && { talkPCMA: true }) }),
-        ...(target.label && { displayName: target.label }),
-        ...(target.missing && { missingFromAccount: true }),
-        archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
-    }));
+    return new Map(
+      targets.map(([name, target]) => {
+        const { group, recordings, move, direct, singleSource } = target;
+        const id = cameraId(name);
+        const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
+        return [
+          name,
+          {
+            id,
+            group,
+            recordings,
+            move,
+            direct,
+            locate: singleSource === true,
+            addressStatus,
+            ...power.capability(target),
+            ...(recordings && !target.missing && { eventMetadata: true }),
+            ...(hasLiveQuality(target) && { liveQuality: true }),
+            ...(target.model === 'isa.camera.hlc7' && { originalHighProfile: true }),
+            ...(catalogRefresh.catalogWarmupAllowed(target, id) && { catalogWarmup: true }),
+            ...(catalogRefresh.liveCatalogAllowed(target, id) && { catalogLiveTrial: true }),
+            ...(recordingRoutes.liveRecordingAllowed(target, id) && { liveRecording: true }),
+            ...(recordingRoutes.engineRecordingAllowed(id) && { go2rtcRecording: true }),
+            ...(recordingRoutes.archiveRecordingAllowed(target, id) && { archiveRecording: true }),
+            ...(sharedPair(configured, target) && { sharedLive: true }),
+            ...(supportsTalk(target) && {
+              talk: true,
+              ...(target.model === 'mxiang.camera.c500os' && { talkWideband: true }),
+              ...(target.model === 'isa.camera.hlc7' && { talkPCMA: true }),
+            }),
+            ...(target.label && { displayName: target.label }),
+            ...(target.missing && { missingFromAccount: true }),
+            archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0',
+          },
+        ];
+      }),
+    );
   }
 
   async function handle(req, res, url) {
     if (await recordingRoutes.handle(req, res, url)) return true;
-    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|settings|events|event-image|catalog-warmup|catalog-live|quality)(?:\/(\d{1,10}))?)$/);
+    const handler = url.pathname.match(
+      /^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|settings|events|event-image|catalog-warmup|catalog-live|quality)(?:\/(\d{1,10}))?)$/,
+    );
     if (!handler) return false;
     const abort = new AbortController();
     res.once('close', () => abort.abort());
@@ -528,23 +751,45 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const download = action === 'archive' && startText !== undefined && url.searchParams.get('download') === '1';
       const prepare = download && req.method === 'POST';
       const exportDuration = download ? url.searchParams.get('duration') : null;
-      if (exportDuration !== null && (!/^[1-9]\d{0,2}$/.test(exportDuration) ||
-          Number(exportDuration) > 900 || url.searchParams.getAll('duration').length !== 1)) {
+      if (
+        exportDuration !== null &&
+        (!/^[1-9]\d{0,2}$/.test(exportDuration) ||
+          Number(exportDuration) > 900 ||
+          url.searchParams.getAll('duration').length !== 1)
+      ) {
         throw new DeviceError('invalidRequest', 400);
       }
       const nativeToken = req.headers['x-camera-archive-long-native'];
       const longNative = nativeToken !== undefined;
       const scanToken = req.headers['x-camera-archive-scan-four'];
       const scanFour = scanToken !== undefined;
-      if (scanFour && (longNative || action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
-          process.env.CAMERA_ARCHIVE_HLC7_SCAN_FOUR !== '1' || !nativeWindowAuthorized(scanToken))) {
+      if (
+        scanFour &&
+        (longNative ||
+          action !== 'archive' ||
+          startText === undefined ||
+          download ||
+          req.method !== 'GET' ||
+          process.env.CAMERA_ARCHIVE_HLC7_SCAN_FOUR !== '1' ||
+          !nativeWindowAuthorized(scanToken))
+      ) {
         throw new DeviceError('unsupported', 403);
       }
-      if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
-          !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
-      if (['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live', 'quality'].includes(action) || ['power', 'settings'].includes(action) && req.method === 'POST') {
-        if (req.method !== 'POST' || req.headers.origin !== origin ||
-            req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
+      if (
+        longNative &&
+        (action !== 'archive' ||
+          startText === undefined ||
+          download ||
+          req.method !== 'GET' ||
+          !nativeWindowAuthorized(nativeToken))
+      )
+        throw new DeviceError('unsupported', 403);
+      if (
+        ['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live', 'quality'].includes(action) ||
+        (['power', 'settings'].includes(action) && req.method === 'POST')
+      ) {
+        if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-camera-action'] !== action)
+          throw new DeviceError('invalidRequest', 403);
       } else if (prepare) {
         if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'download') {
           throw new DeviceError('invalidRequest', 403);
@@ -559,8 +804,19 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (cacheOnly && (action !== 'archive' || startText !== undefined || req.method !== 'GET')) {
         throw new DeviceError('invalidRequest', 400);
       }
-      const { sources: configured, issue, revision } = await cameraInventory({ cachedOnly: cacheOnly || action === 'catalog-warmup' ||
-        action === 'catalog-live' || action === 'quality' || url.searchParams.has('cached') || (download && !prepare) });
+      const {
+        sources: configured,
+        issue,
+        revision,
+      } = await cameraInventory({
+        cachedOnly:
+          cacheOnly ||
+          action === 'catalog-warmup' ||
+          action === 'catalog-live' ||
+          action === 'quality' ||
+          url.searchParams.has('cached') ||
+          (download && !prepare),
+      });
       if (!id) {
         const devices = [...(await capabilities(configured)).values()];
         json({ devices, inventoryAvailable: !issue });
@@ -587,10 +843,20 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (req.method === 'GET') json(await power.readPower(target, abort.signal));
         else if (req.method === 'POST') {
           const request = await input(req);
-          if (!request || Object.keys(request).length !== 2 || typeof request.on !== 'boolean' ||
-              typeof request.expected !== 'boolean') throw new DeviceError('invalidRequest', 400);
-          json(await changeSetting(target, () => power.changePower(target, request, abort.signal,
-            (device, change, signal) => preparePowerChange(device, configured, change, signal))));
+          if (
+            !request ||
+            Object.keys(request).length !== 2 ||
+            typeof request.on !== 'boolean' ||
+            typeof request.expected !== 'boolean'
+          )
+            throw new DeviceError('invalidRequest', 400);
+          json(
+            await changeSetting(target, () =>
+              power.changePower(target, request, abort.signal, (device, change, signal) =>
+                preparePowerChange(device, configured, change, signal),
+              ),
+            ),
+          );
         } else throw new DeviceError('invalidRequest', 405);
         return true;
       }
@@ -599,17 +865,36 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const read = async (settings, signal) => {
           const result = JSON.parse(await runTool(target, 'cameraSettings', settings ? { settings } : {}, signal));
-          if (!result?.values || typeof result.values !== 'object' || Array.isArray(result.values) ||
-              Object.entries(result.values).some(([key, value]) => !validSettingValue(key, value)) ||
-              Object.keys(result.values).some(key => numericCameraSettings.has(key) && !result.options?.[key]) ||
-              !Array.isArray(result.writable) || result.writable.some(key => !knownSetting(key) || !Object.hasOwn(result.values, key)) ||
-              (result.options !== undefined && (!result.options || typeof result.options !== 'object' || Array.isArray(result.options) ||
-                Object.entries(result.options).some(([key, options]) => !numericCameraSettings.has(key) || !Object.hasOwn(result.values, key) ||
-                  !Array.isArray(options) || !options.length || options.length > 5 ||
-                  options.some(option => !option || !validSettingValue(key, option.value) || typeof option.label !== 'string' ||
-                    !/^(on|off|automatic|(?:0|180)°)$/.test(option.label)) ||
-                  new Set(options.map(option => option.value)).size !== options.length ||
-                  !options.some(option => option.value === result.values[key]))))) {
+          if (
+            !result?.values ||
+            typeof result.values !== 'object' ||
+            Array.isArray(result.values) ||
+            Object.entries(result.values).some(([key, value]) => !validSettingValue(key, value)) ||
+            Object.keys(result.values).some(key => numericCameraSettings.has(key) && !result.options?.[key]) ||
+            !Array.isArray(result.writable) ||
+            result.writable.some(key => !knownSetting(key) || !Object.hasOwn(result.values, key)) ||
+            (result.options !== undefined &&
+              (!result.options ||
+                typeof result.options !== 'object' ||
+                Array.isArray(result.options) ||
+                Object.entries(result.options).some(
+                  ([key, options]) =>
+                    !numericCameraSettings.has(key) ||
+                    !Object.hasOwn(result.values, key) ||
+                    !Array.isArray(options) ||
+                    !options.length ||
+                    options.length > 5 ||
+                    options.some(
+                      option =>
+                        !option ||
+                        !validSettingValue(key, option.value) ||
+                        typeof option.label !== 'string' ||
+                        !/^(on|off|automatic|(?:0|180)°)$/.test(option.label),
+                    ) ||
+                    new Set(options.map(option => option.value)).size !== options.length ||
+                    !options.some(option => option.value === result.values[key]),
+                )))
+          ) {
             throw new DeviceError('cameraSettingsUnverified', 502);
           }
           return result;
@@ -617,9 +902,13 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (req.method === 'GET') json(await read(undefined, abort.signal));
         else if (req.method === 'POST') {
           const request = await input(req);
-          if (!request || Object.keys(request).length !== 3 || !knownSetting(request.setting) ||
-              !validSettingValue(request.setting, request.expected) ||
-              !validSettingValue(request.setting, numericCameraSettings.has(request.setting) ? request.value : request.on)) {
+          if (
+            !request ||
+            Object.keys(request).length !== 3 ||
+            !knownSetting(request.setting) ||
+            !validSettingValue(request.setting, request.expected) ||
+            !validSettingValue(request.setting, numericCameraSettings.has(request.setting) ? request.value : request.on)
+          ) {
             throw new DeviceError('invalidRequest', 400);
           }
           abort.signal.throwIfAborted();
@@ -632,15 +921,28 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (!target || !hasLiveQuality(target)) throw new DeviceError('unsupported', 404);
         if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const body = await input(req);
-        if (!body || Object.keys(body).length !== 3 || ![body.view, body.tab].every(value => typeof value === 'string' && viewId.test(value)) ||
-            !['low', 'high'].includes(body.quality)) throw new DeviceError('invalidRequest', 400);
+        if (
+          !body ||
+          Object.keys(body).length !== 3 ||
+          ![body.view, body.tab].every(value => typeof value === 'string' && viewId.test(value)) ||
+          !['low', 'high'].includes(body.quality)
+        )
+          throw new DeviceError('invalidRequest', 400);
         const { view, tab, quality } = body;
         const session = sessions.get(target.group);
         const group = shared.get(target.group);
-        if (archives.has(target.group) || recordingRoutes.recordingView(id, view, tab)) throw new DeviceError('cameraBusy', 409);
+        if (archives.has(target.group) || recordingRoutes.recordingView(id, view, tab))
+          throw new DeviceError('cameraBusy', 409);
         if (group) await group.quality(target, view, tab, abort.signal, quality);
         else {
-          if (!session || session.id !== id || session.owner !== view || session.tab !== tab || session.closing || session.revision !== revision) {
+          if (
+            !session ||
+            session.id !== id ||
+            session.owner !== view ||
+            session.tab !== tab ||
+            session.closing ||
+            session.revision !== revision
+          ) {
             throw new DeviceError('sessionExpired', 410);
           }
           if (catalogRefresh.reading(session)) throw new DeviceError('cameraBusy', 409);
@@ -651,14 +953,20 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
       if (action === 'catalog-live') {
         if (!target || startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
-        const { view, tab } = await input(req) ?? {};
-        if (![view, tab].every(value => typeof value === 'string' && viewId.test(value))) throw new DeviceError('invalidRequest', 400);
+        const { view, tab } = (await input(req)) ?? {};
+        if (![view, tab].every(value => typeof value === 'string' && viewId.test(value)))
+          throw new DeviceError('invalidRequest', 400);
         const result = await catalogRefresh.refreshLiveCatalogue(target, id, revision, view, tab, abort.signal);
         if (!abort.signal.aborted) json(result);
         return true;
       }
       if (action === 'catalog-warmup') {
-        if (startText !== undefined || url.search || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
+        if (
+          startText !== undefined ||
+          url.search ||
+          req.headers['transfer-encoding'] ||
+          Number(req.headers['content-length'] || 0) !== 0
+        ) {
           throw new DeviceError('invalidRequest', 400);
         }
         if (!target) throw new DeviceError('unsupported', 404);
@@ -670,13 +978,32 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           const code = error instanceof DeviceError ? error.message : undefined;
           // A background failure is an advisory result, not a successful
           // refresh. Preserve it in health and advertise the real cooldown.
-          if (!['deviceAuthentication', 'deviceAuthResponse', 'profileSignIn', 'profileUnavailable',
-            'transport', 'addressConflict', 'cameraUnavailable'].includes(code)) throw error;
+          if (
+            ![
+              'deviceAuthentication',
+              'deviceAuthResponse',
+              'profileSignIn',
+              'profileUnavailable',
+              'transport',
+              'addressConflict',
+              'cameraUnavailable',
+            ].includes(code)
+          )
+            throw error;
           rememberError(error, abort.signal, target, action, id);
           const key = recordingIndexKey(target, revision);
-          const retryAt = Math.max(Date.now() + 15000, backgroundRecovery.retryAt(target), Date.parse(catalogs.state(key).retryAt) || 0);
+          const retryAt = Math.max(
+            Date.now() + 15000,
+            backgroundRecovery.retryAt(target),
+            Date.parse(catalogs.state(key).retryAt) || 0,
+          );
           const current = await catalogs.current(key);
-          if (!abort.signal.aborted) json({ ...catalogs.attempt(key, current, 'deferred', retryAt), reason: 'connectionCooldown', failure: code });
+          if (!abort.signal.aborted)
+            json({
+              ...catalogs.attempt(key, current, 'deferred', retryAt),
+              reason: 'connectionCooldown',
+              failure: code,
+            });
         }
         return true;
       }
@@ -686,20 +1013,35 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const session = sessions.get(target.group);
         const value = await input(req, talkRequestLimit);
-        if (session && value?.action === 'start' && (catalogRefresh.reading(session) ||
-            otherTalkActive(sessions.values(), session))) {
+        if (
+          session &&
+          value?.action === 'start' &&
+          (catalogRefresh.reading(session) || otherTalkActive(sessions.values(), session))
+        ) {
           throw new DeviceError('cameraBusy', 409);
         }
         json(await talkCommand(session, id, value, abort.signal));
         return true;
       }
-      if (!target || !(action === 'step' || action === 'control' ? target.move : action === 'session' ? (review ? target.recordings : target.direct)
-        : action === 'locate' ? target.singleSource : target.recordings)) {
+      if (
+        !target ||
+        !(action === 'step' || action === 'control'
+          ? target.move
+          : action === 'session'
+            ? review
+              ? target.recordings
+              : target.direct
+            : action === 'locate'
+              ? target.singleSource
+              : target.recordings)
+      ) {
         throw new DeviceError('unsupported', 404);
       }
       const indexKey = recordingIndexKey(target, revision);
-      const catalogState = () => ({ ...catalogs.state(indexKey),
-        catalogScope: createHmac('sha256', groupKey).update(indexKey).digest('hex') });
+      const catalogState = () => ({
+        ...catalogs.state(indexKey),
+        catalogScope: createHmac('sha256', groupKey).update(indexKey).digest('hex'),
+      });
       // Cache lookups must not run address recovery or acquire a camera lease.
       if (cacheOnly) {
         // Validate this endpoint before reading the disk fallback.
@@ -715,14 +1057,18 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         return true;
       }
       const cachedExport = url.searchParams.has('cached');
-      if (cachedExport && (!prepare || url.searchParams.size !== (exportDuration === null ? 2 : 3) ||
-          url.searchParams.get('cached') !== '1')) {
+      if (
+        cachedExport &&
+        (!prepare ||
+          url.searchParams.size !== (exportDuration === null ? 2 : 3) ||
+          url.searchParams.get('cached') !== '1')
+      ) {
         throw new DeviceError('invalidRequest', 400);
       }
       if (!cachedExport && !(download && !prepare)) await prepareTarget(target, configured);
       if (action === 'control') {
         if (startText !== undefined || url.search || !target.direct) throw new DeviceError('invalidRequest', 400);
-        const { tab, owner, release } = await input(req) ?? {};
+        const { tab, owner, release } = (await input(req)) ?? {};
         abort.signal.throwIfAborted();
         if (release !== undefined) {
           const entry = controls.get(target.group);
@@ -746,12 +1092,19 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (repair && !target.engineSource) throw new DeviceError('unsupported', 404);
         const issue = await addresses.issue();
         if (issue) throw new DeviceError(issue, 409);
-        if (startText !== undefined || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
+        if (
+          startText !== undefined ||
+          req.headers['transfer-encoding'] ||
+          Number(req.headers['content-length'] || 0) !== 0
+        ) {
           throw new DeviceError('invalidRequest', 400);
         }
         const deferred = retryInMs => ({ status: 'deferred', changed: false, addressChanged: false, retryInMs });
         const remaining = addressAttempts.remaining(target.group);
-        if (remaining) { json(deferred(remaining)); return true; }
+        if (remaining) {
+          json(deferred(remaining));
+          return true;
+        }
         const result = await exclusive(target, abort.signal, async () => {
           const retryInMs = addressAttempts.reserve(target.group);
           if (retryInMs) return deferred(retryInMs);
@@ -767,18 +1120,30 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (req.method !== 'GET' || startText !== undefined || !owner) throw new DeviceError('invalidRequest', 405);
         let alive;
         res.once('close', () => clearInterval(alive));
-        await startSession(target, configured, id, owner, abort.signal, review,
-          (kind, bytes) => writeVideo(res, kind, bytes), () => {
+        await startSession(
+          target,
+          configured,
+          id,
+          owner,
+          abort.signal,
+          review,
+          (kind, bytes) => writeVideo(res, kind, bytes),
+          () => {
             res.writeHead(200, { ...headers, 'Content-Type': 'text/plain' });
             res.flushHeaders();
             // The gateway ends an answer that stays silent for 65 seconds, and a
             // write is also what reveals a reader that vanished from the network.
             alive = setInterval(() => res.write('\n'), leaseCheckMs).unref();
-          });
+          },
+        );
         return true;
       }
       let active = sessions.get(target.group);
-      for (let attempt = 0; action === 'step' && owner && !active && !shared.has(target.group) && attempt < 10; attempt++) {
+      for (
+        let attempt = 0;
+        action === 'step' && owner && !active && !shared.has(target.group) && attempt < 10;
+        attempt++
+      ) {
         await delay(150, undefined, { signal: abort.signal });
         active = sessions.get(target.group);
       }
@@ -793,25 +1158,53 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (owner && !session && !sharedSession) throw new DeviceError('cameraBusy', 409);
         if (!motorSteps.reserve(target.group)) throw new DeviceError('cameraBusy', 429);
         if (sharedSession) await sharedSession.step(target, owner, abort.signal, body.direction);
-        else if (owner) await requireArchiveSession(sessions.get(target.group), session, id, owner)
-          .command('step', { direction: body.direction }, abort.signal);
-        else await exclusive(target, abort.signal, async () => {
-          await waitCamera(target.did, configured, abort.signal);
-          await runTool(target, 'step', { direction: body.direction }, abort.signal);
-        });
+        else if (owner)
+          await requireArchiveSession(sessions.get(target.group), session, id, owner).command(
+            'step',
+            { direction: body.direction },
+            abort.signal,
+          );
+        else
+          await exclusive(target, abort.signal, async () => {
+            await waitCamera(target.did, configured, abort.signal);
+            await runTool(target, 'step', { direction: body.direction }, abort.signal);
+          });
         json({ sent: true });
         return true;
       }
 
-      await serveArchive({ req, res, url, abort, id, name, target, configured, revision, owner, session, startText,
-        download, prepare, exportDuration, cachedExport, scanFour, longNative, indexKey }, reply);
+      await serveArchive(
+        {
+          req,
+          res,
+          url,
+          abort,
+          id,
+          name,
+          target,
+          configured,
+          revision,
+          owner,
+          session,
+          startText,
+          download,
+          prepare,
+          exportDuration,
+          cachedExport,
+          scanFour,
+          longNative,
+          indexKey,
+        },
+        reply,
+      );
     } catch (error) {
       const code = error instanceof DeviceError ? error.message : 'cameraUnavailable';
       rememberError(error, abort.signal, target, action, id);
       if (res.headersSent && !res.writableEnded && !res.destroyed) {
         if (reply.output) reply.output.end(code);
         else res.end();
-      } else if (!res.destroyed && !res.writableEnded) json({ error: code }, error instanceof DeviceError ? error.status : 502);
+      } else if (!res.destroyed && !res.writableEnded)
+        json({ error: code }, error instanceof DeviceError ? error.status : 502);
     }
     return true;
   }
@@ -835,7 +1228,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   async function streamLive(id, owner, signal, onLive, ticket, dual, tab, liveQuality) {
     let recording, target;
-    let firstFragmentAt, lastFragmentAt, fragments = 0;
+    let firstFragmentAt,
+      lastFragmentAt,
+      fragments = 0;
     const startedAt = performance.now();
     const observe = (kind, bytes) => {
       const result = onLive(kind, bytes);
@@ -867,12 +1262,23 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (dual) {
         if (ticket || !sharedPair(configured, target)) throw new DeviceError('unsupported', 404);
         await sharedStream(target, configured, owner, tab, signal, display, liveQuality);
-      } else await startSession(target, configured, id, owner, signal, false, display, undefined,
-        { ticket, tab, revision, recordingSource: recording?.source, liveQuality });
+      } else
+        await startSession(target, configured, id, owner, signal, false, display, undefined, {
+          ticket,
+          tab,
+          revision,
+          recordingSource: recording?.source,
+          liveQuality,
+        });
     } catch (error) {
-      const media = fragments ? { fragments, firstFragmentMs: Math.round(firstFragmentAt - startedAt),
-        mediaSpanMs: Math.round(lastFragmentAt - firstFragmentAt),
-        lastFragmentAgoMs: Math.round(performance.now() - lastFragmentAt) } : undefined;
+      const media = fragments
+        ? {
+            fragments,
+            firstFragmentMs: Math.round(firstFragmentAt - startedAt),
+            mediaSpanMs: Math.round(lastFragmentAt - firstFragmentAt),
+            lastFragmentAgoMs: Math.round(performance.now() - lastFragmentAt),
+          }
+        : undefined;
       rememberError(error, signal, target, dual ? 'sharedLive' : 'live', id, media);
       throw error;
     } finally {
@@ -881,29 +1287,51 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   function identities(sources) {
-    return new Map([...sources].map(([name, source]) => [name,
-      'device-' + createHash('sha256').update(JSON.stringify([source.did, source.lens])).digest('hex').slice(0, 24)]));
+    return new Map(
+      [...sources].map(([name, source]) => [
+        name,
+        'device-' +
+          createHash('sha256')
+            .update(JSON.stringify([source.did, source.lens]))
+            .digest('hex')
+            .slice(0, 24),
+      ]),
+    );
   }
 
   async function health() {
-    const [{ executable, sources, issue }, { build, verified }, addressSettingsIssue, records] =
-      await Promise.all([cameraInventory(), verifyBuild(), addresses.issue(), recovery.load().catch(() => null)]);
+    const [{ executable, sources, issue }, { build, verified }, addressSettingsIssue, records] = await Promise.all([
+      cameraInventory(),
+      verifyBuild(),
+      addresses.issue(),
+      recovery.load().catch(() => null),
+    ]);
     const recoveryState = records && !issue ? classifyAddressRecovery(records, sources) : null;
     if (recoveryState && process.env.HOMEHUB_PREFLIGHT !== '1') {
-      for (const source of recoveryState.matched.values()) void settleAddress(targetFor(source), sources).catch(() => {});
+      for (const source of recoveryState.matched.values())
+        void settleAddress(targetFor(source), sources).catch(() => {});
     }
     return {
-      available: !issue, executable, inventoryReadable: !issue, manifestVerified: verified, build,
+      available: !issue,
+      executable,
+      inventoryReadable: !issue,
+      manifestVerified: verified,
+      build,
       issue: issue ?? (verified ? null : 'unverifiedBuild'),
-      addressSettingsIssue, addressRecoveryPending: records ? Object.keys(records).length : 0,
+      addressSettingsIssue,
+      addressRecoveryPending: records ? Object.keys(records).length : 0,
       addressRecoveryIssue: records ? null : 'addressRecoveryUnreadable',
       addressRecoveryOrphans: recoveryState?.orphans ?? null,
       addressConflicts: addressConflicts.list(),
-      sessions: sessions.size + shared.size, processes: activeWorkers(), cameraLeases: busy.size, controlReservations: controls.size,
+      sessions: sessions.size + shared.size,
+      processes: activeWorkers(),
+      cameraLeases: busy.size,
+      controlReservations: controls.size,
       archiveRequests: archives.size,
       archiveCache: files.health(),
       eventCache: events.health(),
-      configuredChannels: sources.size, directChannels: [...sources.values()].filter(supportsDirect).length,
+      configuredChannels: sources.size,
+      directChannels: [...sources.values()].filter(supportsDirect).length,
       liveClients: live.size,
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,
       recentErrors: [...recentErrors],
@@ -929,6 +1357,15 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     await Promise.all([closingCatalogs, closingEvents]);
   }
 
-  return { handle, holdLive, holdArchive, streamLive, recordEngineStream: recordingRoutes.recordEngineStream, identities,
-    capabilities, health, drain };
+  return {
+    handle,
+    holdLive,
+    holdArchive,
+    streamLive,
+    recordEngineStream: recordingRoutes.recordEngineStream,
+    identities,
+    capabilities,
+    health,
+    drain,
+  };
 }

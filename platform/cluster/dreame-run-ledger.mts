@@ -4,7 +4,13 @@ import { isUuid, jsonObject } from './control-plane.mts';
 import type { Context, HistoryTransition, Run } from './dreame-run-protocol.mts';
 
 type Rpc = (context: Context, transition: HistoryTransition) => Promise<Run | null>;
-type MapHoldAvailability = { device: string; until: number; executor: string | null; supported: boolean; reachable: boolean };
+type MapHoldAvailability = {
+  device: string;
+  until: number;
+  executor: string | null;
+  supported: boolean;
+  reachable: boolean;
+};
 const missingRpc = (error: unknown) => error instanceof Error && 'status' in error && error.status === 404;
 
 export class RunLedger {
@@ -19,7 +25,9 @@ export class RunLedger {
   #mapHoldReadiness: MapHoldAvailability | null = null;
   #mapHoldLookup: { device: string; result: Promise<MapHoldAvailability> } | null = null;
 
-  constructor(rpc: Rpc) { this.#rpc = rpc; }
+  constructor(rpc: Rpc) {
+    this.#rpc = rpc;
+  }
 
   async supportsExtendedPlans(context: Context) {
     const device = context.access.scope.device;
@@ -45,7 +53,9 @@ export class RunLedger {
       const hold = await this.mapHoldAvailability(context);
       if (!hold.reachable) throw new Error('Dreame map hold availability could not be verified');
       supported = hold.supported;
-    } else supported = (await (feature === 'shortcut' ? this.shortcutCapability(context) : this.areaCapability(context))).supported;
+    } else
+      supported = (await (feature === 'shortcut' ? this.shortcutCapability(context) : this.areaCapability(context)))
+        .supported;
     if (supported) this.#support.set(feature, { device, until: performance.now() + 300_000 });
     return supported;
   }
@@ -59,9 +69,9 @@ export class RunLedger {
     });
     const result = reply === null ? {} : jsonObject(reply);
     if (result.protocol !== 2 || !(result.executor === null || isUuid(result.executor))) {
-      return this.#shortcut = { device, until: performance.now() + 15000, ready: null, supported: false };
+      return (this.#shortcut = { device, until: performance.now() + 15000, ready: null, supported: false });
     }
-    return this.#shortcut = { device, until: performance.now() + 2500, ready: result.executor, supported: true };
+    return (this.#shortcut = { device, until: performance.now() + 2500, ready: result.executor, supported: true });
   }
 
   async areaCapability(context: Context) {
@@ -73,9 +83,9 @@ export class RunLedger {
     });
     const result = reply === null ? {} : jsonObject(reply);
     if (result.protocol !== 1 || !(result.executor === null || isUuid(result.executor))) {
-      return this.#area = { device, until: performance.now() + 15000, ready: null, supported: false };
+      return (this.#area = { device, until: performance.now() + 15000, ready: null, supported: false });
     }
-    return this.#area = { device, until: performance.now() + 2500, ready: result.executor, supported: true };
+    return (this.#area = { device, until: performance.now() + 2500, ready: result.executor, supported: true });
   }
 
   async mapHoldAvailability(context: Context) {
@@ -84,18 +94,29 @@ export class RunLedger {
     if (cached?.device === device && cached.until > performance.now()) return cached;
     if (this.#mapHoldLookup?.device === device) return this.#mapHoldLookup.result;
     const result = (async () => {
-      const availability = await context.api.dreameMapHoldExecutor?.(device)
-        .then(executor => ({ executor, supported: true, reachable: true, retry: 2500 }), error => ({
-          executor: null, supported: !missingRpc(error) && cached?.device === device && cached.supported,
-          reachable: missingRpc(error), retry: missingRpc(error) ? 30_000 : 2500,
-        }));
-      return this.#mapHoldReadiness = { device, executor: availability?.executor ?? null,
-        supported: availability?.supported ?? false, reachable: availability?.reachable ?? true,
-        until: performance.now() + (availability?.retry ?? 30_000) };
+      const availability = await context.api.dreameMapHoldExecutor?.(device).then(
+        executor => ({ executor, supported: true, reachable: true, retry: 2500 }),
+        error => ({
+          executor: null,
+          supported: !missingRpc(error) && cached?.device === device && cached.supported,
+          reachable: missingRpc(error),
+          retry: missingRpc(error) ? 30_000 : 2500,
+        }),
+      );
+      return (this.#mapHoldReadiness = {
+        device,
+        executor: availability?.executor ?? null,
+        supported: availability?.supported ?? false,
+        reachable: availability?.reachable ?? true,
+        until: performance.now() + (availability?.retry ?? 30_000),
+      });
     })();
     this.#mapHoldLookup = { device, result };
-    try { return await result; }
-    finally { if (this.#mapHoldLookup?.result === result) this.#mapHoldLookup = null; }
+    try {
+      return await result;
+    } finally {
+      if (this.#mapHoldLookup?.result === result) this.#mapHoldLookup = null;
+    }
   }
 
   async read(context: Context, runId?: string) {
@@ -117,8 +138,9 @@ export class RunLedger {
       this.#stationProtocolProbeAfter = performance.now() + 30_000;
     }
     const result = await this.#rpc(context, { operation: 'read', ...target, event: 'control-intent-v1' });
-    return result && !result.controlIntentProtocol ?
-      this.#rpc(context, { operation: 'read', ...target, event: 'control-state-v1' }) : result;
+    return result && !result.controlIntentProtocol
+      ? this.#rpc(context, { operation: 'read', ...target, event: 'control-state-v1' })
+      : result;
   }
 
   readActive(context: Context) {
@@ -130,5 +152,4 @@ export class RunLedger {
     this.#activeRead = { device, pending };
     return pending;
   }
-
 }

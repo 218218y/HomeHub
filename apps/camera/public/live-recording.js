@@ -21,7 +21,8 @@ const warnings = {
 function elapsed(milliseconds) {
   const seconds = Math.floor(milliseconds / 1000);
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map(part => String(part).padStart(2, '0')).join(':');
+    .map(part => String(part).padStart(2, '0'))
+    .join(':');
 }
 
 export function bindLiveRecording(camera, tab, { source, includeAudio, unavailable, mount = '' }) {
@@ -30,29 +31,63 @@ export function bindLiveRecording(camera, tab, { source, includeAudio, unavailab
       const live = source();
       return live && { ...live, camera: camera.id, view: camera.owner };
     },
-    includeAudio, unavailable, mount, label: 'הקלט שידור חי',
+    includeAudio,
+    unavailable,
+    mount,
+    label: 'הקלט שידור חי',
   });
 }
 
-export function bindMediaRecording(button, panel, tab, { source, includeAudio = () => true, unavailable, label, signal, mount = '',
-  request: fetcher = fetch, downloadPath = ticket => mount + '/api/live-recordings/download/' + ticket, retryStart = true }) {
+export function bindMediaRecording(
+  button,
+  panel,
+  tab,
+  {
+    source,
+    includeAudio = () => true,
+    unavailable,
+    label,
+    signal,
+    mount = '',
+    request: fetcher = fetch,
+    downloadPath = ticket => mount + '/api/live-recordings/download/' + ticket,
+    retryStart = true,
+  },
+) {
   const status = panel.querySelector('.live-recording-status');
   const clock = panel.querySelector('.live-recording-time');
   const download = panel.querySelector('button');
-  let operation, snapshot, timer, pending = false, error, closed = false, automaticDownload, downloadRequest, stopping;
+  let operation,
+    snapshot,
+    timer,
+    pending = false,
+    error,
+    closed = false,
+    automaticDownload,
+    downloadRequest,
+    stopping;
 
   async function call(action, request, keepalive = false) {
     const { camera, ...body } = request;
     const signal = AbortSignal.timeout(4500);
     const response = await fetcher(mount + '/api/live-recordings/' + camera + '/' + action, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'live-recording' },
-      body: JSON.stringify(body), keepalive, signal,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'live-recording' },
+      body: JSON.stringify(body),
+      keepalive,
+      signal,
     });
     const data = await readJson(response, signal, 64 * 1024);
     if (!response.ok) throw new Error(data.error);
-    if (action !== 'ticket' && (data?.id !== request.id || (!working.has(data.state) && !['ready', 'partial', 'failed'].includes(data.state)) ||
-        (data.filename !== undefined && (!['ready', 'partial'].includes(data.state) || typeof data.filename !== 'string' ||
-          !/^[A-Za-z0-9_.-]{1,120}\.mp4$/.test(data.filename))))) {
+    if (
+      action !== 'ticket' &&
+      (data?.id !== request.id ||
+        (!working.has(data.state) && !['ready', 'partial', 'failed'].includes(data.state)) ||
+        (data.filename !== undefined &&
+          (!['ready', 'partial'].includes(data.state) ||
+            typeof data.filename !== 'string' ||
+            !/^[A-Za-z0-9_.-]{1,120}\.mp4$/.test(data.filename))))
+    ) {
       throw new Error('invalidRecordingReceipt');
     }
     return data;
@@ -60,7 +95,8 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
 
   function presented(request) {
     const available = source();
-    if (available?.generation === request.generation && available.mediaMs !== undefined) request.mediaMs = available.mediaMs;
+    if (available?.generation === request.generation && available.mediaMs !== undefined)
+      request.mediaMs = available.mediaMs;
     return request;
   }
 
@@ -71,7 +107,8 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
       const { ticket } = await call('ticket', request);
       if (closed) return;
       const link = document.createElement('a');
-      if (typeof ticket !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(ticket)) throw new Error('invalidRecordingTicket');
+      if (typeof ticket !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(ticket))
+        throw new Error('invalidRecordingTicket');
       link.href = downloadPath(ticket);
       link.download = filename;
       document.body.append(link);
@@ -111,12 +148,16 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
     button.title = description ? `${action} · ${description}` : action;
     panel.hidden = !snapshot && !error && !pending;
     const messages = {
-      arming: 'ממתין לפריים מפתח…', recording: snapshot?.audio ? 'מקליט' : 'מקליט וידאו בלבד',
-      finalizing: 'שומר הקלטה…', ready: 'ההקלטה נשמרה', partial: 'נשמרה הקלטה חלקית', failed: 'ההקלטה נכשלה',
+      arming: 'ממתין לפריים מפתח…',
+      recording: snapshot?.audio ? 'מקליט' : 'מקליט וידאו בלבד',
+      finalizing: 'שומר הקלטה…',
+      ready: 'ההקלטה נשמרה',
+      partial: 'נשמרה הקלטה חלקית',
+      failed: 'ההקלטה נכשלה',
     };
     const message = messages[snapshot?.state] ?? (pending ? 'מתחיל הקלטה…' : '');
     const issue = error || snapshot?.reason;
-    const note = issue ? warnings[issue] ?? 'אירעה תקלה בהקלטה.' : '';
+    const note = issue ? (warnings[issue] ?? 'אירעה תקלה בהקלטה.') : '';
     const text = [message, note].filter(Boolean).join(' · ');
     if (status.textContent !== text) status.textContent = text;
     clock.hidden = !snapshot?.durationMs;
@@ -128,63 +169,116 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
   function schedule() {
     clearTimeout(timer);
     if (closed || !working.has(snapshot?.state)) return;
-    timer = setTimeout(async () => {
-      const request = operation;
-      try {
-        const next = await call('status', presented(request));
-        if (operation !== request || closed || pending) return;
-        error = undefined;
-        accept(next);
-      } catch (issue) { if (operation === request && !closed) error = issue.message; }
-      if (operation === request && !closed) { render(); schedule(); }
-    }, error ? 2000 : 650);
+    timer = setTimeout(
+      async () => {
+        const request = operation;
+        try {
+          const next = await call('status', presented(request));
+          if (operation !== request || closed || pending) return;
+          error = undefined;
+          accept(next);
+        } catch (issue) {
+          if (operation === request && !closed) error = issue.message;
+        }
+        if (operation === request && !closed) {
+          render();
+          schedule();
+        }
+      },
+      error ? 2000 : 650,
+    );
   }
 
   async function stop() {
     if (!operation || (!pending && !working.has(snapshot?.state))) return;
     const request = operation;
     if (stopping?.request === request) return stopping.result;
-    const current = { request, result: call('stop', presented(request), true).then(next => {
-      if (operation === request) accept(next);
-    }).catch(issue => { if (operation === request) error = issue.message; }).finally(() => {
-      if (stopping === current) stopping = undefined;
-      if (operation === request && !closed) { render(); schedule(); }
-    }) };
+    const current = {
+      request,
+      result: call('stop', presented(request), true)
+        .then(next => {
+          if (operation === request) accept(next);
+        })
+        .catch(issue => {
+          if (operation === request) error = issue.message;
+        })
+        .finally(() => {
+          if (stopping === current) stopping = undefined;
+          if (operation === request && !closed) {
+            render();
+            schedule();
+          }
+        }),
+    };
     stopping = current;
     return current.result;
   }
 
-  button.addEventListener('click', async () => {
-    if (closed || pending) return;
-    if (working.has(snapshot?.state)) { await stop(); return; }
-    const available = source();
-    if (!available) return;
-    const request = operation = { id: crypto.randomUUID(), tab, camera: available.camera, view: available.view,
-      generation: available.generation, audio: includeAudio(), mediaMs: available.mediaMs };
-    error = snapshot = undefined;
-    pending = true;
-    render();
-    try {
-      const next = await call('start', request).catch(issue => {
-        if (!retryStart) throw issue;
-        if (closed || source()?.generation !== request.generation) throw new Error('recordingSourceChanged');
-        return call('start', request);
+  button.addEventListener(
+    'click',
+    async () => {
+      if (closed || pending) return;
+      if (working.has(snapshot?.state)) {
+        await stop();
+        return;
+      }
+      const available = source();
+      if (!available) return;
+      const request = (operation = {
+        id: crypto.randomUUID(),
+        tab,
+        camera: available.camera,
+        view: available.view,
+        generation: available.generation,
+        audio: includeAudio(),
+        mediaMs: available.mediaMs,
       });
-      if (operation === request) accept(next);
-      if (closed || source()?.generation !== request.generation) await stop();
-    } catch (issue) {
-      error = issue.message;
-      void call('stop', request, true).catch(() => {});
-    } finally {
-      pending = false;
-      if (!closed) { render(); schedule(); }
-    }
-  }, { signal });
+      error = snapshot = undefined;
+      pending = true;
+      render();
+      try {
+        const next = await call('start', request).catch(issue => {
+          if (!retryStart) throw issue;
+          if (closed || source()?.generation !== request.generation) throw new Error('recordingSourceChanged');
+          return call('start', request);
+        });
+        if (operation === request) accept(next);
+        if (closed || source()?.generation !== request.generation) await stop();
+      } catch (issue) {
+        error = issue.message;
+        void call('stop', request, true).catch(() => {});
+      } finally {
+        pending = false;
+        if (!closed) {
+          render();
+          schedule();
+        }
+      }
+    },
+    { signal },
+  );
 
-  download.addEventListener('click', () => {
-    if (closed || !snapshot?.filename || download.disabled) return;
-    void downloadFile(operation, snapshot.filename);
-  }, { signal });
+  download.addEventListener(
+    'click',
+    () => {
+      if (closed || !snapshot?.filename || download.disabled) return;
+      void downloadFile(operation, snapshot.filename);
+    },
+    { signal },
+  );
 
-  return { render, stop, suspend() { closed = true; clearTimeout(timer); void stop(); }, resume() { closed = false; render(); schedule(); } };
+  return {
+    render,
+    stop,
+    suspend() {
+      closed = true;
+      clearTimeout(timer);
+      void stop();
+    },
+    resume() {
+      closed = false;
+      render();
+      schedule();
+    },
+  };
 }

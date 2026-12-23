@@ -3,7 +3,8 @@ export function archiveEventImages(panel) {
   const list = panel?.querySelector('ul');
   const content = panel?.querySelector('.archive-event-content');
   const lifetime = new AbortController();
-  let observer, queue = [];
+  let observer,
+    queue = [];
   const active = new Set();
   function stop() {
     observer?.disconnect();
@@ -37,20 +38,31 @@ export function archiveEventImages(panel) {
   function watch() {
     stop();
     if (lifetime.signal.aborted || !panel?.open || !list || !content) return;
-    const current = new IntersectionObserver(entries => {
-      if (observer !== current) return;
-      for (const entry of entries) {
-        if (!entry.isIntersecting) {
-          queue = queue.filter(image => image !== entry.target);
-          continue;
+    const current = new IntersectionObserver(
+      entries => {
+        if (observer !== current) return;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) {
+            queue = queue.filter(image => image !== entry.target);
+            continue;
+          }
+          if (!entry.target.dataset.loaded && !active.has(entry.target) && !queue.includes(entry.target))
+            queue.push(entry.target);
         }
-        if (!entry.target.dataset.loaded && !active.has(entry.target) && !queue.includes(entry.target)) queue.push(entry.target);
-      }
-      pump();
-    }, { root: content, rootMargin: '100px' });
+        pump();
+      },
+      { root: content, rootMargin: '100px' },
+    );
     observer = current;
     for (const image of list.querySelectorAll('img[data-url]:not([data-loaded])')) observer.observe(image);
   }
   panel?.addEventListener('toggle', watch, { signal: lifetime.signal });
-  return { stop, watch, dispose() { lifetime.abort(); stop(); } };
+  return {
+    stop,
+    watch,
+    dispose() {
+      lifetime.abort();
+      stop();
+    },
+  };
 }

@@ -14,13 +14,19 @@ export function argument(args: string[], index: number): string {
   return value;
 }
 
-export function createSupervisorDispatcher(handlers: Record<Command, CommandHandler>,
-  availability: () => Promise<{ trial: boolean; shadow: boolean }>) {
+export function createSupervisorDispatcher(
+  handlers: Record<Command, CommandHandler>,
+  availability: () => Promise<{ trial: boolean; shadow: boolean }>,
+) {
   // The composition root is still JS. Check the complete wiring at startup,
   // not on the first request. No inherited or unregistered handler is callable.
   const commands = Object.keys(commandPolicies);
-  if (Object.keys(handlers).length !== commands.length || commands.some(command =>
-    !isCommand(command) || !Object.hasOwn(handlers, command) || typeof handlers[command] !== 'function')) {
+  if (
+    Object.keys(handlers).length !== commands.length ||
+    commands.some(
+      command => !isCommand(command) || !Object.hasOwn(handlers, command) || typeof handlers[command] !== 'function',
+    )
+  ) {
     throw new Error('Invalid supervisor command wiring');
   }
   const registered = Object.freeze({ ...handlers });

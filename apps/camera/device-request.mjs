@@ -7,13 +7,24 @@ export const directions = new Set(['up', 'down', 'left', 'right']);
 export const viewId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const groupKey = randomBytes(32);
 export function channelAllowlist(value) {
-  return value === undefined ? undefined : new Set(value.split(',').map(id => id.trim()).filter(id => /^[a-f0-9]{24}$/.test(id)));
+  return value === undefined
+    ? undefined
+    : new Set(
+        value
+          .split(',')
+          .map(id => id.trim())
+          .filter(id => /^[a-f0-9]{24}$/.test(id)),
+      );
 }
 
 export function nativeWindowAuthorized(header) {
   const token = process.env.CAMERA_ARCHIVE_LONG_NATIVE_TOKEN;
-  return typeof header === 'string' && /^[a-f0-9]{64}$/.test(header) &&
-    /^[a-f0-9]{64}$/.test(token ?? '') && timingSafeEqual(Buffer.from(header), Buffer.from(token));
+  return (
+    typeof header === 'string' &&
+    /^[a-f0-9]{64}$/.test(header) &&
+    /^[a-f0-9]{64}$/.test(token ?? '') &&
+    timingSafeEqual(Buffer.from(header), Buffer.from(token))
+  );
 }
 
 // A motor step is rate limited per physical camera. The interval is measured on
@@ -58,4 +69,3 @@ export async function input(req, limit = 1024) {
     throw new DeviceError('invalidRequest', 400);
   }
 }
-

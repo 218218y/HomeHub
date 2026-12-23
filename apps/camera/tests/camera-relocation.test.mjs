@@ -42,82 +42,126 @@ const fixture = data => `
     return next(url, context);
   } });`;
 
-test('opening recordings finds a camera that moved to another address, once and without the page asking', { timeout: 20000 }, async t => {
-  const data = await mkdtemp(join(tmpdir(), 'homehub-relocation-'));
-  t.after(() => rm(data, { recursive: true, force: true }));
-  const network = state => writeFile(join(data, 'network.json'), JSON.stringify(state));
-  const calls = async () => {
-    const text = await readFile(join(data, 'calls.txt'), 'utf8').catch(() => '');
-    await rm(join(data, 'calls.txt'), { force: true });
-    return text.split('\n').filter(Boolean);
-  };
-  const hook = join(data, 'fixture.mjs');
-  await writeFile(hook, fixture(data));
-  // The engine runs and has no stream of its own for this camera.
-  const engine = createServer((_, res) => res.end('{}')).listen(0, '127.0.0.1');
-  await once(engine, 'listening');
-  t.after(() => { engine.closeAllConnections(); engine.close(); });
-  const reserved = createServer().listen(0, '127.0.0.1');
-  await once(reserved, 'listening');
-  const { port } = reserved.address();
-  await new Promise(resolve => reserved.close(resolve));
+test(
+  'opening recordings finds a camera that moved to another address, once and without the page asking',
+  { timeout: 20000 },
+  async t => {
+    const data = await mkdtemp(join(tmpdir(), 'homehub-relocation-'));
+    t.after(() => rm(data, { recursive: true, force: true }));
+    const network = state => writeFile(join(data, 'network.json'), JSON.stringify(state));
+    const calls = async () => {
+      const text = await readFile(join(data, 'calls.txt'), 'utf8').catch(() => '');
+      await rm(join(data, 'calls.txt'), { force: true });
+      return text.split('\n').filter(Boolean);
+    };
+    const hook = join(data, 'fixture.mjs');
+    await writeFile(hook, fixture(data));
+    // The engine runs and has no stream of its own for this camera.
+    const engine = createServer((_, res) => res.end('{}')).listen(0, '127.0.0.1');
+    await once(engine, 'listening');
+    t.after(() => {
+      engine.closeAllConnections();
+      engine.close();
+    });
+    const reserved = createServer().listen(0, '127.0.0.1');
+    await once(reserved, 'listening');
+    const { port } = reserved.address();
+    await new Promise(resolve => reserved.close(resolve));
 
-  async function service(run) {
-    const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, fileURLToPath(new URL('../server.mjs', import.meta.url))], {
-      env: { ...process.env, CAMERA_DATA_DIR: data, CAMERA_HUB_PORT: String(port), CAMERA_GO2RTC_PORT: String(engine.address().port) },
-      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    const exited = once(child, 'exit');
-    let errors = '';
-    child.stderr.setEncoding('utf8').on('data', text => { errors += text; });
-    try {
-      assert.equal(await Promise.race([once(child.stdout, 'data').then(() => true), exited.then(() => false)]), true, errors);
-      const origin = 'http://127.0.0.1:' + port;
-      const { devices: [{ id }] } = await (await fetch(origin + '/api/device-capabilities')).json();
-      await run(async () => {
-        const controller = new AbortController();
-        const response = await fetch(origin + '/api/devices/' + id + '/session?view=' + randomUUID() + '&mode=archive', { signal: controller.signal });
-        const error = response.ok ? undefined : (await response.json()).error;
-        controller.abort();
-        for (let leases = 1; leases;) leases = (await (await fetch(origin + '/health')).json()).device.cameraLeases;
-        return { status: response.status, error };
+    async function service(run) {
+      const child = spawn(
+        process.execPath,
+        ['--import', pathToFileURL(hook).href, fileURLToPath(new URL('../server.mjs', import.meta.url))],
+        {
+          env: {
+            ...process.env,
+            CAMERA_DATA_DIR: data,
+            CAMERA_HUB_PORT: String(port),
+            CAMERA_GO2RTC_PORT: String(engine.address().port),
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        },
+      );
+      const exited = once(child, 'exit');
+      let errors = '';
+      child.stderr.setEncoding('utf8').on('data', text => {
+        errors += text;
       });
-    } finally { child.kill(); await exited; }
-  }
+      try {
+        assert.equal(
+          await Promise.race([once(child.stdout, 'data').then(() => true), exited.then(() => false)]),
+          true,
+          errors,
+        );
+        const origin = 'http://127.0.0.1:' + port;
+        const {
+          devices: [{ id }],
+        } = await (await fetch(origin + '/api/device-capabilities')).json();
+        await run(async () => {
+          const controller = new AbortController();
+          const response = await fetch(
+            origin + '/api/devices/' + id + '/session?view=' + randomUUID() + '&mode=archive',
+            { signal: controller.signal },
+          );
+          const error = response.ok ? undefined : (await response.json()).error;
+          controller.abort();
+          for (let leases = 1; leases;) leases = (await (await fetch(origin + '/health')).json()).device.cameraLeases;
+          return { status: response.status, error };
+        });
+      } finally {
+        child.kill();
+        await exited;
+      }
+    }
 
-  await network({ answers: '192.168.1.77', found: '192.168.1.77' });
-  await service(async open => {
-    assert.deepEqual(await open(), { status: 200, error: undefined });
-    assert.deepEqual(await calls(), ['session 192.168.1.5', 'locate', 'session 192.168.1.77']);
-    assert.deepEqual(await open(), { status: 200, error: undefined });
-    assert.deepEqual(await calls(), ['session 192.168.1.77'], 'the verified address is kept');
-    // Moving again within a minute does not repeat the network search.
-    await network({ answers: '192.168.1.90', found: '192.168.1.90' });
-    assert.deepEqual(await open(), { status: 502, error: 'transport' });
-    assert.deepEqual(await calls(), ['session 192.168.1.77', 'session 192.168.1.77'], 'one more try, and no second search');
-  });
-  await service(async open => {
-    await network({ answers: null, found: null });
-    assert.deepEqual(await open(), { status: 502, error: 'transport' }, 'a camera that is off keeps its own reason');
-    assert.deepEqual(await calls(), ['session 192.168.1.77', 'locate', 'session 192.168.1.77']);
-  });
-  await service(async open => {
-    await network({ answers: null, found: '192.168.1.90', failure: 'cameraUnavailable' });
-    assert.deepEqual(await open(), { status: 502, error: 'cameraUnavailable' });
-    assert.deepEqual(await calls(), ['session 192.168.1.77'], 'only an unanswered address is looked up');
-  });
-  await service(async open => {
-    await network({ answers: null, found: '192.168.1.90', failure: 'addressConflict' });
-    assert.deepEqual(await open(), { status: 502, error: 'addressConflict' }, 'a second device at the address is named');
-    assert.deepEqual(await calls(), ['session 192.168.1.77', 'session 192.168.1.77'], 'one more try without a search');
-  });
-  await service(async open => {
-    await network({ answers: '192.168.1.77', full: 2 });
-    assert.deepEqual(await open(), { status: 200, error: undefined }, 'a place that frees up in time is used');
-    assert.deepEqual(await calls(), Array(3).fill('session 192.168.1.77'));
-  });
-  await service(async open => {
-    await network({ answers: '192.168.1.77', full: 9 });
-    assert.deepEqual(await open(), { status: 409, error: 'cameraFull' }, 'a camera with all its viewers says so');
-    assert.deepEqual(await calls(), Array(3).fill('session 192.168.1.77'));
-  });
-});
+    await network({ answers: '192.168.1.77', found: '192.168.1.77' });
+    await service(async open => {
+      assert.deepEqual(await open(), { status: 200, error: undefined });
+      assert.deepEqual(await calls(), ['session 192.168.1.5', 'locate', 'session 192.168.1.77']);
+      assert.deepEqual(await open(), { status: 200, error: undefined });
+      assert.deepEqual(await calls(), ['session 192.168.1.77'], 'the verified address is kept');
+      // Moving again within a minute does not repeat the network search.
+      await network({ answers: '192.168.1.90', found: '192.168.1.90' });
+      assert.deepEqual(await open(), { status: 502, error: 'transport' });
+      assert.deepEqual(
+        await calls(),
+        ['session 192.168.1.77', 'session 192.168.1.77'],
+        'one more try, and no second search',
+      );
+    });
+    await service(async open => {
+      await network({ answers: null, found: null });
+      assert.deepEqual(await open(), { status: 502, error: 'transport' }, 'a camera that is off keeps its own reason');
+      assert.deepEqual(await calls(), ['session 192.168.1.77', 'locate', 'session 192.168.1.77']);
+    });
+    await service(async open => {
+      await network({ answers: null, found: '192.168.1.90', failure: 'cameraUnavailable' });
+      assert.deepEqual(await open(), { status: 502, error: 'cameraUnavailable' });
+      assert.deepEqual(await calls(), ['session 192.168.1.77'], 'only an unanswered address is looked up');
+    });
+    await service(async open => {
+      await network({ answers: null, found: '192.168.1.90', failure: 'addressConflict' });
+      assert.deepEqual(
+        await open(),
+        { status: 502, error: 'addressConflict' },
+        'a second device at the address is named',
+      );
+      assert.deepEqual(
+        await calls(),
+        ['session 192.168.1.77', 'session 192.168.1.77'],
+        'one more try without a search',
+      );
+    });
+    await service(async open => {
+      await network({ answers: '192.168.1.77', full: 2 });
+      assert.deepEqual(await open(), { status: 200, error: undefined }, 'a place that frees up in time is used');
+      assert.deepEqual(await calls(), Array(3).fill('session 192.168.1.77'));
+    });
+    await service(async open => {
+      await network({ answers: '192.168.1.77', full: 9 });
+      assert.deepEqual(await open(), { status: 409, error: 'cameraFull' }, 'a camera with all its viewers says so');
+      assert.deepEqual(await calls(), Array(3).fill('session 192.168.1.77'));
+    });
+  },
+);

@@ -14,12 +14,17 @@ test('camera aliases and rooms converge with offline edits, conflicts and cleare
   const id = 'device-' + 'a'.repeat(24);
   const shared = {};
   const mutations = {};
-  const api = { origin: 'https://project.supabase.co', home: 'fake-home',
-    async cameraPresentation() { return structuredClone(shared); },
+  const api = {
+    origin: 'https://project.supabase.co',
+    home: 'fake-home',
+    async cameraPresentation() {
+      return structuredClone(shared);
+    },
     async changeCameraPresentation(id, value, expected, mutation, previous) {
       const row = shared[id] ?? null;
       if (row && mutations[id] === mutation) return { row, conflict: false };
-      if ((row?.revision ?? 0) !== expected && (!previous || mutations[id] !== previous)) return { row, conflict: true };
+      if ((row?.revision ?? 0) !== expected && (!previous || mutations[id] !== previous))
+        return { row, conflict: true };
       shared[id] = { ...value, revision: expected + 1 };
       mutations[id] = mutation;
       return { row: shared[id], conflict: false };

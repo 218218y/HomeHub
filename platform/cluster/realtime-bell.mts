@@ -48,8 +48,12 @@ export class RealtimeBell {
   }
 
   // A bell that has not been heard from recently is not trusted to announce anything.
-  get healthy() { return this.#joined && performance.now() - this.#heard < heartbeatEvery + heartbeatGrace * 2; }
-  status() { return { joined: this.#joined, healthy: this.healthy, failures: this.#failures, reason: this.#lastReason }; }
+  get healthy() {
+    return this.#joined && performance.now() - this.#heard < heartbeatEvery + heartbeatGrace * 2;
+  }
+  status() {
+    return { joined: this.#joined, healthy: this.healthy, failures: this.#failures, reason: this.#lastReason };
+  }
 
   start() {
     if (!this.#stopped) return;
@@ -64,12 +68,17 @@ export class RealtimeBell {
     this.#drop('stopped');
   }
 
-  #topic() { return `realtime:home:${this.#config.home}`; }
+  #topic() {
+    return `realtime:home:${this.#config.home}`;
+  }
 
   #schedule(delay: number) {
     if (this.#stopped) return;
     if (this.#timer) clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => { this.#timer = null; void this.#open(); }, delay);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      void this.#open();
+    }, delay);
     this.#timer.unref();
   }
 
@@ -105,28 +114,52 @@ export class RealtimeBell {
   async #open() {
     if (this.#stopped || this.#connection) return;
     const token = this.#config.token();
-    if (!token) { this.#schedule(5000); return; }
+    if (!token) {
+      this.#schedule(5000);
+      return;
+    }
     let connection: Connection | null = null;
     try {
-      const ca = process.platform === 'win32' && new URL(this.#config.origin).protocol === 'https:'
-        ? [...tls.getCACertificates('default'), ...tls.getCACertificates('system')] : undefined;
-      connection = await this.#connect(socketAddress(this.#config.origin, this.#config.publishableKey), {
-        message: text => this.#receive(text, connection),
-        close: reason => { if (connection && connection === this.#connection) this.#lost(reason); },
-      }, ca ? { ca } : {});
+      const ca =
+        process.platform === 'win32' && new URL(this.#config.origin).protocol === 'https:'
+          ? [...tls.getCACertificates('default'), ...tls.getCACertificates('system')]
+          : undefined;
+      connection = await this.#connect(
+        socketAddress(this.#config.origin, this.#config.publishableKey),
+        {
+          message: text => this.#receive(text, connection),
+          close: reason => {
+            if (connection && connection === this.#connection) this.#lost(reason);
+          },
+        },
+        ca ? { ca } : {},
+      );
     } catch (error) {
       this.#lastReason = error instanceof Error ? error.message.slice(0, 80) : 'connect';
       this.#failures++;
       this.#schedule(this.#backoff());
       return;
     }
-    if (this.#stopped) { connection.close(); return; }
+    if (this.#stopped) {
+      connection.close();
+      return;
+    }
     this.#connection = connection;
     this.#sentToken = token;
-    this.#send('phx_join', this.#topic(), {
-      config: { broadcast: { self: false, ack: false }, presence: { enabled: false }, postgres_changes: [], private: true },
-      access_token: token,
-    }, String(this.#ref + 1));
+    this.#send(
+      'phx_join',
+      this.#topic(),
+      {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { enabled: false },
+          postgres_changes: [],
+          private: true,
+        },
+        access_token: token,
+      },
+      String(this.#ref + 1),
+    );
     this.#arm(15_000);
   }
 
@@ -140,15 +173,25 @@ export class RealtimeBell {
   #receive(text: string, from: Connection | null) {
     if (!from || from !== this.#connection) return;
     let message: unknown;
-    try { message = JSON.parse(text); } catch { return; }
+    try {
+      message = JSON.parse(text);
+    } catch {
+      return;
+    }
     if (!message || typeof message !== 'object') return;
     const { topic, event, payload } = message as { topic?: unknown; event?: unknown; payload?: unknown };
     this.#heard = performance.now();
-    if (event === 'phx_error' || event === 'phx_close') { this.#lost(String(event)); return; }
+    if (event === 'phx_error' || event === 'phx_close') {
+      this.#lost(String(event));
+      return;
+    }
     if (event === 'phx_reply') {
       const status = payload && typeof payload === 'object' ? (payload as { status?: unknown }).status : null;
       if (topic === this.#topic() && !this.#joined) {
-        if (status !== 'ok') { this.#lost('join-refused'); return; }
+        if (status !== 'ok') {
+          this.#lost('join-refused');
+          return;
+        }
         this.#joined = true;
         this.#joinedAt = performance.now();
         this.#lastReason = 'joined';
@@ -156,17 +199,25 @@ export class RealtimeBell {
         this.#ring('*');
         this.#beat();
       } else if (topic === 'phoenix') {
-        if (status !== 'ok') { this.#lost('heartbeat-refused'); return; }
+        if (status !== 'ok') {
+          this.#lost('heartbeat-refused');
+          return;
+        }
         this.#beat();
       }
       return;
     }
-    if (event === 'system' && payload && typeof payload === 'object' && (payload as { status?: unknown }).status === 'error') {
+    if (
+      event === 'system' &&
+      payload &&
+      typeof payload === 'object' &&
+      (payload as { status?: unknown }).status === 'error'
+    ) {
       this.#lost('system-error');
       return;
     }
     if (event === 'broadcast' && topic === this.#topic() && payload && typeof payload === 'object') {
-      const body = (payload as { event?: unknown; payload?: unknown });
+      const body = payload as { event?: unknown; payload?: unknown };
       if (body.event !== 'bell' || !body.payload || typeof body.payload !== 'object') return;
       const scope = (body.payload as { scope?: unknown }).scope;
       if (typeof scope === 'string' && scopePattern.test(scope)) this.#ring(scope);

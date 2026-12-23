@@ -33,8 +33,14 @@ test('maintenance reserves all of its components and remains independent of othe
   assert.equal(operations.onlineMaintenance('hub'), true);
   assert.equal(operations.canReconcile('lighting'), false);
   assert.equal(await operations.run(['switcher'], 'restart', async () => 'independent'), 'independent');
-  await assert.rejects(operations.run(['camera', 'switcher'], 'restore', async () => assert.fail('overlap')), /Restore recovery/);
-  await assert.rejects(operations.run(['lighting'], 'stop', async () => assert.fail('overlap')), /Component is busy/);
+  await assert.rejects(
+    operations.run(['camera', 'switcher'], 'restore', async () => assert.fail('overlap')),
+    /Restore recovery/,
+  );
+  await assert.rejects(
+    operations.run(['lighting'], 'stop', async () => assert.fail('overlap')),
+    /Component is busy/,
+  );
   assert.throws(() => operations.beginShutdown(), /Component is busy/);
   wait.resolve();
   await write;
@@ -50,7 +56,9 @@ test('a background reconcile keeps a component in service and maintenance does n
   const background = operations.run(['dreame'], 'reconcile', () => reconcile.promise);
   assert.equal(operations.canReconcile('dreame'), false);
   assert.equal(operations.isServing('dreame'), true);
-  const restart = operations.run(['dreame'], 'restart', async () => { assert.equal(operations.isServing('dreame'), false); });
+  const restart = operations.run(['dreame'], 'restart', async () => {
+    assert.equal(operations.isServing('dreame'), false);
+  });
   assert.equal(operations.isServing('dreame'), false, 'a waiting operation takes the component out of service');
   reconcile.resolve();
   await background;
@@ -62,7 +70,11 @@ test('a background reconcile keeps a component in service and maintenance does n
 
 test('Lighting preparation persists before draining, blocks reconcile and restores only existing intent', async () => {
   const id = 'a'.repeat(32);
-  let installed = { active: { buildId: 'b'.repeat(32), generation: 'c'.repeat(32) }, desired: 'running', previous: null };
+  let installed = {
+    active: { buildId: 'b'.repeat(32), generation: 'c'.repeat(32) },
+    desired: 'running',
+    previous: null,
+  };
   let record = null;
   let listener = true;
   let foreign = false;
@@ -70,12 +82,16 @@ test('Lighting preparation persists before draining, blocks reconcile and restor
   let failRemove = false;
   const actions = {
     read: async () => record,
-    async write(value) { record = structuredClone(value); },
+    async write(value) {
+      record = structuredClone(value);
+    },
     async remove() {
       if (failRemove) throw new Error('record locked');
       record = null;
     },
-    async active() { return structuredClone(installed); },
+    async active() {
+      return structuredClone(installed);
+    },
     async drain() {
       assert.ok(['preparing', 'quiesced'].includes(record?.phase), 'durable intent must precede stopping');
       if (failDrain) throw new Error('graceful shutdown unconfirmed');
@@ -86,7 +102,10 @@ test('Lighting preparation persists before draining, blocks reconcile and restor
     },
   };
   let hold = new LightingPreparation(actions);
-  const coordinator = new OperationCoordinator(() => false, component => component === 'lighting' && hold.held);
+  const coordinator = new OperationCoordinator(
+    () => false,
+    component => component === 'lighting' && hold.held,
+  );
   const prepare = candidate => coordinator.run(['lighting'], 'dev-lighting-prepare', () => hold.prepare(candidate));
   const release = candidate => coordinator.run(['lighting'], 'dev-lighting-release', () => hold.release(candidate));
   await hold.load();
@@ -95,8 +114,14 @@ test('Lighting preparation persists before draining, blocks reconcile and restor
   assert.equal(coordinator.canReconcile('lighting'), false);
   assert.equal(coordinator.blocksRouting('lighting'), true);
   assert.equal(coordinator.canReconcile('camera'), true);
-  await assert.rejects(coordinator.run(['lighting'], 'update', async () => assert.fail()), /active DEV preparation/);
-  await assert.rejects(coordinator.run(['hub', 'lighting'], 'backup', async () => assert.fail()), /active DEV preparation/);
+  await assert.rejects(
+    coordinator.run(['lighting'], 'update', async () => assert.fail()),
+    /active DEV preparation/,
+  );
+  await assert.rejects(
+    coordinator.run(['hub', 'lighting'], 'backup', async () => assert.fail()),
+    /active DEV preparation/,
+  );
   await assert.rejects(release(id), /port not released/);
   await assert.rejects(prepare('d'.repeat(32)), /Another Lighting preparation/);
   failDrain = false;
@@ -131,8 +156,16 @@ test('Lighting preparation persists before draining, blocks reconcile and restor
 
 test('an unreadable Lighting preparation journal prevents reconciliation', async () => {
   const unexpected = async () => assert.fail('Unexpected Lighting preparation side effect');
-  const hold = new LightingPreparation({ async read() { return { schema: 99 }; },
-    write: unexpected, remove: unexpected, active: unexpected, drain: unexpected, assertFree: unexpected });
+  const hold = new LightingPreparation({
+    async read() {
+      return { schema: 99 };
+    },
+    write: unexpected,
+    remove: unexpected,
+    active: unexpected,
+    drain: unexpected,
+    assertFree: unexpected,
+  });
   await hold.load();
   assert.equal(hold.held, true);
   assert.equal(hold.report.status, 'recovery-required');
@@ -150,7 +183,9 @@ test('a manual action waits for reconciliation and shutdown drains any active re
   operations.beginShutdown();
   assert.equal(operations.canReconcile('camera'), false);
   let closed = false;
-  const close = operations.waitForIdle().then(() => { closed = true; });
+  const close = operations.waitForIdle().then(() => {
+    closed = true;
+  });
   assert.equal(closed, false);
   done.resolve();
   await Promise.all([check, close, rejectedManual]);
@@ -166,21 +201,34 @@ test('waiting maintenance reserves its entire group ahead of fresh reconciliatio
   assert.equal(operations.canReconcile('switcher'), true);
   check.resolve();
   await live;
-  await assert.rejects(operations.run(['hub'], 'reconcile', async () => assert.fail()), /busy/);
+  await assert.rejects(
+    operations.run(['hub'], 'reconcile', async () => assert.fail()),
+    /busy/,
+  );
   assert.equal(await maintenance, 'completed');
 });
 
 test('shutdown drains events immediately after a repaired journal without waiting for the retry interval', async () => {
   let unavailable = true;
   let stored = [];
-  const journal = new EventJournal({ async read() { return stored; },
-    async write(entries) { if (unavailable) throw new Error('locked'); stored = entries; } });
+  const journal = new EventJournal({
+    async read() {
+      return stored;
+    },
+    async write(entries) {
+      if (unavailable) throw new Error('locked');
+      stored = entries;
+    },
+  });
   await journal.record('camera', 'update', 'ready');
   unavailable = false;
   await journal.record('camera', 'shutdown', 'forced');
   assert.equal(stored.length, 0);
   assert.equal(await journal.drain(), 0);
-  assert.deepEqual(stored.map(entry => entry.action), ['update', 'shutdown']);
+  assert.deepEqual(
+    stored.map(entry => entry.action),
+    ['update', 'shutdown'],
+  );
   unavailable = true;
   await journal.record('hub', 'shutdown', 'forced');
   assert.equal(await journal.drain(200), 1);
@@ -200,7 +248,9 @@ test('restore recovery retains known scope during an I/O failure and runs one re
       attempts++;
       if (failRecover) throw new Error('state write failed');
     },
-    async recovered(id, restart) { resumed.push([id, restart]); },
+    async recovered(id, restart) {
+      resumed.push([id, restart]);
+    },
   });
   await restore.check(true);
   assert.deepEqual(restore.report, { status: 'journalUnavailable', components: ['hub', 'camera', 'switcher'] });
@@ -224,17 +274,33 @@ test('restore recovery retains known scope during an I/O failure and runs one re
 test('health distinguishes capability degradation, old observations and unknown Windows port ownership', () => {
   const health = new HealthMonitor();
   const listener = { protocol: 'TCP', port: 38737, pid: 200, loopback: true };
-  const facts = { desired: 'running', processId: 200, portOwnership: portOwnership([listener], 38737, 200),
-    pointerMatches: true, invalid: false, recoveryReason: null, inMaintenance: false };
+  const facts = {
+    desired: 'running',
+    processId: 200,
+    portOwnership: portOwnership([listener], 38737, 200),
+    pointerMatches: true,
+    invalid: false,
+    recoveryReason: null,
+    inMaintenance: false,
+  };
   const expected = { service: 'camera-hub', version: '1.0.0', processId: 200, offline: false, readyField: 'ready' };
-  const payload = { service: expected.service, version: expected.version, processId: 200, ready: true,
-    degradation: 'addressRecoveryPending' };
+  const payload = {
+    service: expected.service,
+    version: expected.version,
+    processId: 200,
+    ready: true,
+    degradation: 'addressRecoveryPending',
+  };
   health.record('camera', applicationHealth('camera', expected, { ok: true, json: payload }, true), 1000);
   assert.equal(health.describe('camera', facts, 16000).status, 'degraded');
   assert.equal(health.describe('camera', facts, 16000).reason, 'addressRecoveryPending');
   assert.equal(health.describe('camera', facts, 16000).routable, true);
-  const cleanup = applicationHealth('camera', expected,
-    { ok: true, json: { ...payload, degradation: 'archiveCacheCleanupPending' } }, true);
+  const cleanup = applicationHealth(
+    'camera',
+    expected,
+    { ok: true, json: { ...payload, degradation: 'archiveCacheCleanupPending' } },
+    true,
+  );
   assert.equal(cleanup.reason, 'archiveCacheCleanupPending');
   assert.equal(cleanup.ready, true);
   for (const degradation of ['unverifiedBuild', 'nativeDeviceUnavailable']) {
@@ -245,26 +311,49 @@ test('health distinguishes capability degradation, old observations and unknown 
   }
   assert.equal(health.describe('camera', facts, 16001).reason, 'healthStatusExpired');
   assert.equal(health.describe('camera', { ...facts, portOwnership: 'unknown' }, 2000).readiness, null);
-  for (const [rows, expectedStatus] of [[[], 'degraded'], [[{ ...listener, pid: 201 }], 'conflict'],
-    [[listener, { ...listener, loopback: false }], 'conflict']]) {
+  for (const [rows, expectedStatus] of [
+    [[], 'degraded'],
+    [[{ ...listener, pid: 201 }], 'conflict'],
+    [[listener, { ...listener, loopback: false }], 'conflict'],
+  ]) {
     const decision = health.describe('camera', { ...facts, portOwnership: portOwnership(rows, 38737, 200) }, 2000);
     assert.equal(decision.status, expectedStatus);
     assert.equal(decision.routable, false);
   }
   assert.equal(health.describe('camera', { ...facts, pointerMatches: false }, 2000).routable, false);
-  assert.equal(health.describe('camera', { ...facts, recoveryReason: 'restoreRecoveryRequired', portOwnership: 'foreign' }, 2000).status, 'maintenance');
-  assert.equal(health.describe('camera', { ...facts, recoveryReason: 'versionRecoveryRequired' }, 2000).readiness, null);
-  assert.equal(applicationHealth('camera', expected, { ok: true, json: { ...payload, processId: 201 } }, true).live, false);
-  assert.equal(applicationHealth('camera', { ...expected, offline: true }, { ok: true, json: payload }, true).ready, false);
+  assert.equal(
+    health.describe('camera', { ...facts, recoveryReason: 'restoreRecoveryRequired', portOwnership: 'foreign' }, 2000)
+      .status,
+    'maintenance',
+  );
+  assert.equal(
+    health.describe('camera', { ...facts, recoveryReason: 'versionRecoveryRequired' }, 2000).readiness,
+    null,
+  );
+  assert.equal(
+    applicationHealth('camera', expected, { ok: true, json: { ...payload, processId: 201 } }, true).live,
+    false,
+  );
+  assert.equal(
+    applicationHealth('camera', { ...expected, offline: true }, { ok: true, json: payload }, true).ready,
+    false,
+  );
   health.fail('camera', 'processExited', 2000);
   assert.equal(health.isBackoff('camera', 3999), true);
   assert.equal(health.isBackoff('camera', 4000), false);
-  assert.equal(health.describe('camera', { ...facts, processId: null, portOwnership: 'unbound' }, 4000).status, 'retrying');
+  assert.equal(
+    health.describe('camera', { ...facts, processId: null, portOwnership: 'unbound' }, 4000).status,
+    'retrying',
+  );
 });
 
 test('cold-start engine failure is isolated during normal runtime and fatal during package verification', async () => {
   const missing = Object.assign(new Error('fixture executable is missing'), { code: 'ENOENT' });
-  const group = { startEngine: async () => { throw missing; } };
+  const group = {
+    startEngine: async () => {
+      throw missing;
+    },
+  };
   await assert.rejects(attemptCameraEngine(group, true), missing);
   await attemptCameraEngine(group, false);
   assert.equal(group.engineStartFailure, 'engineBinaryMissing');
@@ -275,19 +364,44 @@ test('cold-start engine failure is isolated during normal runtime and fatal duri
 });
 
 test('Camera remains routable and only the engine restarts when go2rtc exits', async t => {
-  const registry = runtimeRegistry(JSON.parse(await readFile(new URL('../config/apps.json', import.meta.url), 'utf8')), {});
+  const registry = runtimeRegistry(
+    JSON.parse(await readFile(new URL('../config/apps.json', import.meta.url), 'utf8')),
+    {},
+  );
   let independentNative = true;
   let started = 0;
-  const server = createServer((req, res) => res.end(JSON.stringify({ service: 'camera-hub', version: '1.0.0',
-    processId: process.pid, independentNative, ready: independentNative, degradation: 'engineUnavailable' })));
+  const server = createServer((req, res) =>
+    res.end(
+      JSON.stringify({
+        service: 'camera-hub',
+        version: '1.0.0',
+        processId: process.pid,
+        independentNative,
+        ready: independentNative,
+        degradation: 'engineUnavailable',
+      }),
+    ),
+  );
   t.after(() => server.close());
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   registry.ports.camera = server.address().port;
-  const group = { app: { pid: process.pid }, release: { version: '1.0.0' }, startEngine: async () => { started++; } };
+  const group = {
+    app: { pid: process.pid },
+    release: { version: '1.0.0' },
+    startEngine: async () => {
+      started++;
+    },
+  };
   const rows = [{ protocol: 'TCP', port: registry.ports.camera, pid: process.pid, loopback: true }];
   const result = await health('camera', registry, group, rows);
-  assert.deepEqual(result, { live: true, ready: true, degraded: true, engine: false, reason: 'engineListenerNotOwned' });
+  assert.deepEqual(result, {
+    live: true,
+    ready: true,
+    degraded: true,
+    engine: false,
+    reason: 'engineListenerNotOwned',
+  });
   assert.equal(recoveryDecision(null, result, 1000).restart, false);
   const conflict = [...rows, { protocol: 'TCP', port: registry.ports.go2rtc, pid: process.pid, loopback: true }];
   assert.equal((await health('camera', registry, group, conflict)).ready, false);
@@ -304,8 +418,15 @@ test('Camera remains routable and only the engine restarts when go2rtc exits', a
 test('event logging retains completed operations through a read or write failure', async () => {
   let stored = '{damaged';
   let blocked = true;
-  const journal = new EventJournal({ async read() { return typeof stored === 'string' ? JSON.parse(stored) : stored; },
-    async write(entries) { if (blocked) throw new Error('locked'); stored = entries; } });
+  const journal = new EventJournal({
+    async read() {
+      return typeof stored === 'string' ? JSON.parse(stored) : stored;
+    },
+    async write(entries) {
+      if (blocked) throw new Error('locked');
+      stored = entries;
+    },
+  });
   await journal.record('hub', 'update', 'ready');
   assert.equal(stored, '{damaged');
   assert.deepEqual(journal.report, { status: 'journalUnavailable', pending: 1, discarded: 0 });
@@ -315,7 +436,10 @@ test('event logging retains completed operations through a read or write failure
   blocked = false;
   await journal.flush(Infinity);
   assert.equal(journal.report.status, 'ready');
-  assert.deepEqual((await journal.entries()).map(entry => [entry.id, entry.outcome]), [['hub', 'ready']]);
+  assert.deepEqual(
+    (await journal.entries()).map(entry => [entry.id, entry.outcome]),
+    [['hub', 'ready']],
+  );
 });
 
 test('version recovery distinguishes durable commit, malformed journals and an unrelated pointer', async () => {
@@ -325,10 +449,24 @@ test('version recovery distinguishes durable commit, malformed journals and an u
   let active = from;
   let locked = true;
   const reports = [];
-  const transactions = new TransactionManager({ async read(id) { return journals.get(id) ?? null; },
-    async active() { return active; }, async write(id, entry) { journals.set(id, entry); },
-    async remove(id) { if (locked) throw new Error('locked'); journals.delete(id); },
-    async report(id, outcome) { reports.push([id, outcome]); } });
+  const transactions = new TransactionManager({
+    async read(id) {
+      return journals.get(id) ?? null;
+    },
+    async active() {
+      return active;
+    },
+    async write(id, entry) {
+      journals.set(id, entry);
+    },
+    async remove(id) {
+      if (locked) throw new Error('locked');
+      journals.delete(id);
+    },
+    async report(id, outcome) {
+      reports.push([id, outcome]);
+    },
+  });
   assert.equal(await transactions.check('camera'), 'journalUnavailable');
   assert.equal(transactions.blocksRuntime('camera'), true);
   await transactions.begin('hub', from, candidate);
@@ -349,9 +487,14 @@ test('version recovery distinguishes durable commit, malformed journals and an u
 test('restore resume failures leave the durable recovery resolved and other components resume', async () => {
   const restored = [];
   const restore = new RestoreCoordinator(['hub', 'camera'], {
-    async load() { return { entries: [{ id: 'hub' }, { id: 'camera' }] }; },
+    async load() {
+      return { entries: [{ id: 'hub' }, { id: 'camera' }] };
+    },
     async recover() {},
-    async recovered(id) { if (id === 'hub') throw new Error('startup'); restored.push(id); },
+    async recovered(id) {
+      if (id === 'hub') throw new Error('startup');
+      restored.push(id);
+    },
   });
   await restore.check(true, true);
   assert.deepEqual(restored, ['camera']);

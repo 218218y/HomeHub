@@ -8,10 +8,15 @@ const testBroker = 'http://127.0.0.1:43545';
 function bind(t, request, endpoint = { origin: testOrigin, broker: testBroker }) {
   const controls = new Map();
   const field = selector => {
-    if (!controls.has(selector)) controls.set(selector, {
-      value: 'e'.repeat(48), hidden: true, disabled: false,
-      addEventListener(_event, onClick) { this.click = onClick; },
-    });
+    if (!controls.has(selector))
+      controls.set(selector, {
+        value: 'e'.repeat(48),
+        hidden: true,
+        disabled: false,
+        addEventListener(_event, onClick) {
+          this.click = onClick;
+        },
+      });
     return controls.get(selector);
   };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -21,22 +26,31 @@ function bind(t, request, endpoint = { origin: testOrigin, broker: testBroker })
   });
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
   Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: testOrigin } });
-  t.after(() => previous ? Object.defineProperty(globalThis, 'location', previous) : Reflect.deleteProperty(globalThis, 'location'));
+  t.after(() =>
+    previous ? Object.defineProperty(globalThis, 'location', previous) : Reflect.deleteProperty(globalThis, 'location'),
+  );
   const transitions = [];
-  const binding = bindNativeArchive({ querySelector: () => ({ querySelector: field }) }, {
-    endpoint,
-    selection: () => ({ camera: 'device-' + 'a'.repeat(24), at: 1750000000 }),
-    beforeOpen: at => {
-      transitions.push(['suspended', at]);
-      return recovery => transitions.push(['restored', recovery ?? at]);
+  const binding = bindNativeArchive(
+    { querySelector: () => ({ querySelector: field }) },
+    {
+      endpoint,
+      selection: () => ({ camera: 'device-' + 'a'.repeat(24), at: 1750000000 }),
+      beforeOpen: at => {
+        transitions.push(['suspended', at]);
+        return recovery => transitions.push(['restored', recovery ?? at]);
+      },
     },
-  });
+  );
   return { binding, transitions, field };
 }
 
 test('Native playback stays unavailable without a trusted matching loopback endpoint', t => {
-  for (const endpoint of [null, { origin: 'http://127.0.0.1:38737', broker: testBroker },
-    { origin: testOrigin, broker: 'http://127.0.0.1:99999' }, { origin: testOrigin, broker: testBroker + '/extra' }]) {
+  for (const endpoint of [
+    null,
+    { origin: 'http://127.0.0.1:38737', broker: testBroker },
+    { origin: testOrigin, broker: 'http://127.0.0.1:99999' },
+    { origin: testOrigin, broker: testBroker + '/extra' },
+  ]) {
     const { binding, field } = bind(t, () => assert.fail('Unexpected broker request'), endpoint);
     binding.enable(true);
     assert.equal(binding.active(), false);
@@ -66,7 +80,10 @@ test('lost VLC open reply restores playback only after the broker releases the s
   assert.deepEqual(transitions, [['suspended', 1750000000]]);
   released.resolve();
   await clicked;
-  assert.deepEqual(transitions, [['suspended', 1750000000], ['restored', 1750000000]]);
+  assert.deepEqual(transitions, [
+    ['suspended', 1750000000],
+    ['restored', 1750000000],
+  ]);
 });
 
 test('closing a view during native open cancels even before it has a broker ID', async t => {

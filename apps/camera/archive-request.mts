@@ -14,8 +14,12 @@ export function playbackOptions(query: URLSearchParams, duration: number) {
   const receipt = query.has('receipt');
   const speedText = query.get('speed') ?? '1';
   const offsetText = query.get('offset') ?? '0';
-  if (!/^(1|4|16)$/.test(speedText) || !/^\d{1,6}$/.test(offsetText) || Number(offsetText) >= duration * 1000 ||
-      (!framed && (continuous || receipt || speedText !== '1'))) {
+  if (
+    !/^(1|4|16)$/.test(speedText) ||
+    !/^\d{1,6}$/.test(offsetText) ||
+    Number(offsetText) >= duration * 1000 ||
+    (!framed && (continuous || receipt || speedText !== '1'))
+  ) {
     throw new DeviceError('invalidRequest', 400);
   }
   return { continuous, framed, receipt, speed: Number(speedText), offset: Number(offsetText) };
@@ -36,9 +40,18 @@ interface SessionIdentity {
 }
 
 export function requireArchiveSession<T extends SessionIdentity>(
-  current: T | undefined, expected: T | undefined, id: string, owner: string,
+  current: T | undefined,
+  expected: T | undefined,
+  id: string,
+  owner: string,
 ): T {
-  if (current === undefined || current !== expected || current.closing || current.id !== id || current.owner !== owner) {
+  if (
+    current === undefined ||
+    current !== expected ||
+    current.closing ||
+    current.id !== id ||
+    current.owner !== owner
+  ) {
     throw new DeviceError('sessionExpired', 410);
   }
   return current;
