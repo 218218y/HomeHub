@@ -154,7 +154,7 @@ test('a cold failure is backed off by identity and shutdown cancels pending work
   const gate = Promise.withResolvers();
   const active = assert.rejects(refreshes.refresh('third', subscriber, { ...failure, read: () => gate.promise }), { status: 503 });
   await Promise.resolve();
-  refreshes.close();
+  void refreshes.close();
   gate.resolve({ value: 'old', partial: false });
   await active;
   assert.equal(refreshes.state('third').lastRefresh, null);

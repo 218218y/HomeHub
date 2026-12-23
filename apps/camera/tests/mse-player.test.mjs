@@ -22,6 +22,7 @@ function fixture(t, { visible = () => true, userAgent = "Chromium", direct = fal
     done() { this.updating = false; this.dispatchEvent(new Event('updateend')); },
   });
   let media, socket;
+  /* eslint-disable @typescript-eslint/no-this-alias -- The test drives the newest instance from outside. */
   class Source extends EventTarget {
     constructor() { super(); media = this; this.readyState = 'open'; }
     addSourceBuffer() { return buffer; }
@@ -35,6 +36,7 @@ function fixture(t, { visible = () => true, userAgent = "Chromium", direct = fal
     close() { this.closed = (this.closed || 0) + 1; this.dispatchEvent(new Event('close')); }
     frame(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
   }
+  /* eslint-enable @typescript-eslint/no-this-alias */
   const saved = new Map();
   for (const [key, value] of Object.entries({ document: { createElement: () => video }, window: { ManagedMediaSource: Source, navigator: { userAgent } },
     location: new URL('http://127.0.0.1/'), WebSocket: Socket })) {

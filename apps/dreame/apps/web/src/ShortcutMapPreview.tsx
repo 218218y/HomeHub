@@ -4,7 +4,6 @@ import type { TextKey } from '../../../packages/i18n';
 import { mapTransform } from '../../../packages/map-renderer/transform';
 import { BaseMap, localizedRoom, savedMapAngle } from './MapView';
 
-const noRooms: number[] = [];
 const ignore = () => undefined;
 
 /**

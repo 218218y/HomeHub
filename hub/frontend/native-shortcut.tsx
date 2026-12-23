@@ -43,6 +43,7 @@ export function NativeShortcut({ target, gateway, control }: { target: Target; g
   const read = useCallback(async (signal: AbortSignal) => {
     if (!visible) throw new Error('Page hidden');
     return decodeCard({ app, id }, await request({ app, id }, gateway, signal));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
   }, [app, id, gateway, revision, visible]);
   const state = usePolling(read, 4000, 9000, app + '/' + id);
   const card = state.value;

@@ -112,6 +112,7 @@ export function CameraShortcutMedia(props: Props) {
     if (!allowed || !source || !talk) void controls.current?.stopTalk();
     if (!allowed || !source || !recording) void controls.current?.stopRecording();
     controls.current?.refresh();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Only a new player matters, not a new description of the same one.
   }, [allowed, controls, source?.player, recording, talk, blocked]);
 
   return <>

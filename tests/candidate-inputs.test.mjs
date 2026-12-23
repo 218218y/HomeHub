@@ -13,7 +13,7 @@ const workflow = readFileSync(new URL('../.github/workflows/windows-candidate.ym
 function pathsFor(event) {
   const block = workflow.match(new RegExp(`\\n  ${event}:\\n(?:    .*\\n|      .*\\n)*?    paths:\\n((?:      .*\\n)+)`));
   assert.ok(block, event + ' has a path filter');
-  return [...block[1].matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]);
+  return [...block[1].matchAll(/^ {6}- '([^']+)'$/gm)].map(match => match[1]);
 }
 
 function expression(glob) {
@@ -101,7 +101,7 @@ test('every tracked top-level entry has been classified', t => {
   const shipped = new Set(['.gitattributes', 'package.json', 'package-lock.json', 'tsconfig.platform.json',
     'apps', 'config', 'hub', 'platform', 'scripts', 'shared', 'windows',
     'Install.cmd', 'Manage.cmd', 'Start.cmd', 'Update.cmd', 'Build-HomeHub.cmd', 'Start-AirCare.cmd']);
-  const separate = new Set(['.github', '.gitignore', 'README.md', 'docs', 'supabase', 'tests', 'cloud-web', 'Dev.cmd',
+  const separate = new Set(['.github', '.gitignore', 'README.md', 'docs', 'supabase', 'tests', 'cloud-web', 'Dev.cmd', 'eslint.config.mjs', 'tsconfig.lint.json',
     'Build-CloudWeb.bat', 'Deploy-CloudWeb.bat', 'Configure-CloudLan.bat', 'Configure-Tailnet.bat', 'Setup-Tailnet.bat',
     'Prepare-CloudCertificate.bat', 'Setup-CloudLocal.bat', 'Test-CloudGateways.bat']);
   const unknown = [...new Set(files.split('\0').filter(Boolean).map(path => path.split('/')[0]))]

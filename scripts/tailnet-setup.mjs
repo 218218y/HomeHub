@@ -287,9 +287,8 @@ export async function main(argv, directory = resolve(process.env.HOMEHUB_DATA ||
       remote: options.tls === 'acme' ? await cloudRemote() : undefined });
     log('Plan: remote listener https://' + plan.hostname + ':' + plan.port + ' on ' + plan.address + ' (adapter "' + plan.interfaceName + '"), certificate: ' + plan.tlsSource +
       '\nAllowed clients: ' + plan.peers.join(', ') + '\nThe local listener is not changed.');
-    let certificate = null;
     if (plan.tlsSource === 'acme') {
-      certificate = await gatewayTls(directory, plan.hostname, 'acme').catch(() => null);
+      const certificate = await gatewayTls(directory, plan.hostname, 'acme').catch(() => null);
       if (!certificate) throw new Error('No valid certificate for ' + plan.hostname + ' yet. Run Prepare-CloudCertificate.bat -Gateway remote as administrator, then repeat.');
       log('Certificate (win-acme) valid until ' + certificate.expiresAt);
     }

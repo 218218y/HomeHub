@@ -555,7 +555,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await camera.getByRole('button', { name: 'נגן', exact: true }).click();
         const stream = await Promise.race([opened.promise, new Promise((_, reject) => {
           const deadline = setTimeout(() => reject(new Error('Mounted Camera shortcut did not initiate WSS')), 8000);
-          opened.promise.then(() => clearTimeout(deadline));
+          void opened.promise.then(() => clearTimeout(deadline));
         })]);
         assert.equal(stream.protocol, 'wss:');
         assert.equal(stream.searchParams.get('id'), cameraId);

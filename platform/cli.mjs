@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { codeDir, data, exists, ffprobePath, generation, install, pipe, registry as loadRegistry, runtime } from './paths.mjs';
+import { codeDir, data, exists, ffprobePath, generation, pipe, registry as loadRegistry, runtime } from './paths.mjs';
 import { trustedRelease as release } from './release-trust.mjs';
 import { databaseOk, legacySource } from './data.mjs';
 import { listeners } from './processes.mts';
@@ -144,7 +144,7 @@ try {
         ? backups.export(/** @type {string} */ (args[0]), /** @type {string} */ (args[1]), passphrase)
         : backups.import(/** @type {string} */ (args[0]), passphrase, command === 'transfer-import'));
     } catch (error) {
-      if (failureDetails(error).code === 'ENOENT') throw new Error('The backup or destination path is unavailable');
+      if (failureDetails(error).code === 'ENOENT') throw new Error('The backup or destination path is unavailable', { cause: error });
       throw error;
     } finally { passphrase.fill(0); }
   } else if (command === 'cluster-pair') {

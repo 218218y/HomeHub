@@ -329,7 +329,7 @@ test('logout and map preference success require a confirmed result rather than a
 
 test('map preference reports a rejected save without repeating it and keeps exact fractional confirmation', async t => {
   const api = await import('../apps/web/src/api.ts');
-  const view = { zoom: 1.1051709180756477, rotation: 90, offset: [0.9215686321258545, -0.12345678901234567], changedAt: 1797330000123456 };
+  const view = { zoom: 1.1051709180756477, rotation: 90, offset: [0.9215686321258545, -0.12345678901234566], changedAt: 1797330000123456 };
   const responses = [new Response('', { status: 500 }), new Response(JSON.stringify(view)), new Response(JSON.stringify({ ...view, offset: [0.9215686321258544, view.offset[1]] }))];
   const fetch = t.mock.method(globalThis, 'fetch', async () => responses.shift());
   await assert.rejects(api.saveMapPreference('/view', view, 'csrf'), error => error instanceof api.ApiError && error.status === 500 && error.message === 'mapPreferenceRejected');

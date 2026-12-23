@@ -34,6 +34,7 @@ export function RoomProfiles({ map, device, disabled, selected, save, t }: {
       })
       .catch(() => { if (!controller.signal.aborted) setReport(null); });
     return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- The selection only chooses the first room to show; changing it must not read again.
   }, [open, attempt, device, map.id, map.revision]);
 
   const profile = report?.profiles.find(item => item.roomId === roomId);

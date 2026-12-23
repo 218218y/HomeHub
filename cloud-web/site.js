@@ -329,7 +329,7 @@ async function choose(current, list) {
       const prompting = states[path] === 'prompt';
       say(prompting ? 'אם הדפדפן מבקש גישה לרשת המקומית, אשרו אותה עבור אתר זה (' + named[path] + ').'
         : 'בודק את ' + candidates.filter(item => states[item] !== 'prompt').map(item => named[item]).join(' ואת ') + '…');
-      probe(path, prompting ? promptTimeout : probeTimeout[path], race.signal).then(result => {
+      void probe(path, prompting ? promptTimeout : probeTimeout[path], race.signal).then(result => {
         if (result === 'cancelled' || attempt !== current) return finish(undefined);
         outcome[path] = result !== 'ok' && states[path] === 'denied' ? 'denied' : result;
         remember(path, outcome[path]);
@@ -383,7 +383,7 @@ function open(current, path, rest) {
     if (current.initial && rest.length) {
       current.path = undefined;
       current.frame = setFrame();
-      choose(current, rest);
+      void choose(current, rest);
     } else stop(current, 'הממשק לא נטען בזמן. אפשר לנסות שוב.', current.results);
   }, readyTimeout);
 }
@@ -477,14 +477,14 @@ if (location.origin !== cloudOrigin || !paths.length) {
   });
   connect.addEventListener('click', () => {
     if (attempt && !attempt.ready) return stop(attempt, 'החיבור בוטל. אפשר לנסות שוב.');
-    start({ list: order(preference()), gesture: true, initial: !everConnected });
+    void start({ list: order(preference()), gesture: true, initial: !everConnected });
   });
   startingCancel.addEventListener('click', () => {
     if (attempt && !attempt.ready) stop(attempt, 'החיבור האוטומטי בוטל. אפשר להתחבר בלחיצה.');
   });
   tryOther.addEventListener('click', () => {
     const path = tryOther.dataset.path;
-    if (paths.includes(path)) start({ list: [path], gesture: true, initial: false });
+    if (paths.includes(path)) void start({ list: [path], gesture: true, initial: false });
   });
   badge.addEventListener('click', () => {
     if (!menu.hidden) return closeMenu(false);
@@ -514,7 +514,7 @@ if (location.origin !== cloudOrigin || !paths.length) {
   });
   const reconnect = () => {
     closeMenu(false);
-    start({ list: attempt?.path ? [attempt.path] : order(preference()), gesture: true, initial: false });
+    void start({ list: attempt?.path ? [attempt.path] : order(preference()), gesture: true, initial: false });
   };
   // A manual switch is this device's choice from now on: the other path first, with a fallback.
   const switchPath = () => {
@@ -523,7 +523,7 @@ if (location.origin !== cloudOrigin || !paths.length) {
     closeMenu(false);
     choosePreference(path + '-first');
     showNote(storageWorks ? 'נשמר למכשיר זה: ' + firstLabel[path] : 'הבחירה תחול עד סגירת הדף');
-    start({ list: [path], gesture: true, initial: false });
+    void start({ list: [path], gesture: true, initial: false });
   };
   menuSwitch.addEventListener('click', switchPath);
   menuReconnect.addEventListener('click', reconnect);
@@ -545,11 +545,11 @@ if (location.origin !== cloudOrigin || !paths.length) {
   const memory = readMemory();
   const welcomeText = 'לחצו על התחברות לבית כדי לפתוח את HomeHub.';
   if (!paths.some(path => succeeded(path, memory))) landing(welcomeText, null);
-  else (async () => {
+  else void (async () => {
     const list = order(preference());
     const states = await Promise.all(list.map(permission));
     if (attempt || everConnected) return;
-    if (list.some((path, index) => connectsWithoutClick(path, states[index], memory))) start({ list, gesture: false, initial: true });
+    if (list.some((path, index) => connectsWithoutClick(path, states[index], memory))) void start({ list, gesture: false, initial: true });
     else landing(welcomeText, null);
   })();
 }

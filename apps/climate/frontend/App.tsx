@@ -1,7 +1,7 @@
 import { HomeShortcutSettings, ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
+import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Zap } from 'lucide-react';
 import { api, clock, decodeDiagnostic, decodeOverview, decodeResult, decodeResults, decodeScan, mount, status, unreported, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { applicationSocket, jsonObject, refusedRequest, viewOnlyNotice, viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
@@ -167,6 +167,7 @@ export function App() {
       window.removeEventListener('hashchange', navigate);
       window.removeEventListener('pageshow', restore);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- One connection for the life of the page; its state is in refs.
   }, []);
 
   function navigate(next: Page) {
@@ -489,6 +490,7 @@ function Settings({ data, display, scan, scanning, edit, fail, restore, remove }
   const [host, setHost] = useState('');
   useEffect(() => {
     if (!mount) void api('/diagnostics', decodeDiagnostic).then(setDetails).catch(fail);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Read once when the settings open.
   }, []);
   function diagnostics() {
     void api('/diagnostics', jsonObject).then(body => {

@@ -125,7 +125,7 @@ export async function attemptCameraEngine(group: Pick<Group, 'startEngine' | 'en
 export async function stopGroup(id: ComponentId, group: Group | undefined) {
   if (!group) return;
   const children = [group.app, group.engine].filter(Boolean);
-  let forced = false;
+  let forced;
   try {
     if (alive(group.app) && (group.stopFile || id === 'switcher')) {
       await fs.writeFile(group.stopFile || join(group.dataDir, 'stop'), String(group.app.pid), 'ascii');
@@ -137,6 +137,7 @@ export async function stopGroup(id: ComponentId, group: Group | undefined) {
     for (const child of children) if (alive(child)) child.kill();
     const timeout = Date.now() + 7000;
     while (children.some(alive) && Date.now() < timeout) await delay(100);
+    // eslint-disable-next-line no-unsafe-finally -- A process that is still running matters more than why it was not asked to stop.
     if (children.some(alive)) throw new Error('Owned process did not exit');
     if (group.stopFile) await fs.rm(group.stopFile, { force: true });
   }

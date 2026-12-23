@@ -120,6 +120,26 @@ jobs:
           name: cluster-database-${{ github.sha }}
           path: ${{ runner.temp }}/homehub-cluster-database.log
 
+  javascript-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/*/package-lock.json
+      - name: Install every workspace, whose types the rules read
+        run: |
+          for directory in . apps/camera apps/climate apps/dreame; do
+            npm --prefix "$directory" ci --ignore-scripts --no-audit --no-fund
+          done
+      - run: npm run lint
   portable-streams:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

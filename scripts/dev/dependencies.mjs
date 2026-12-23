@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readlinkSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 // Shared DEV/build receipt. It never certifies source tests or a release package.
@@ -84,7 +84,7 @@ if (process.argv[3] === '--stamp') {
     renameSync(temporary, stamp);
   } finally {
     // The only writer holds the workspace lease.
-    try { unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    rmSync(temporary, { force: true });
   }
 } else if (stampStat) {
   try {

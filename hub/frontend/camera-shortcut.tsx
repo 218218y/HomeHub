@@ -175,6 +175,7 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   const read = useCallback((signal: AbortSignal) => {
     if (!visible) throw new Error('Camera shortcut hidden');
     return loadCamera(signal);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
   }, [loadCamera, visible, refresh]);
   const observation = usePolling(read, 6000, 9000, id);
   const camera = observation.value;
@@ -326,6 +327,7 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
     if (!restore || !current || powerBlocked) return;
     setRestore(undefined);
     if (camera?.id === restore.id && group === restore.group) startPlayback();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Runs once for a restored choice, with the values of that render.
   }, [restore, current, powerBlocked, camera, group]);
 
   async function openArchive() {

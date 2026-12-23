@@ -1097,7 +1097,7 @@ test('live room profiles and topology edits preserve device and map identity', a
     })) };
   const [a, b] = floor.rooms;
   let profileReads = 0;
-  const commands: any[] = [];
+  const commands: Record<string, unknown>[] = [];
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     window.EventSource = class { close() {} } as unknown as typeof EventSource;

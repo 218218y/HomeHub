@@ -148,6 +148,7 @@ function NativeTimer({ id, enabled, writable, operation }: { id: string; enabled
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('pageshow', resume);
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- A counter, not a node: the cleanup must raise its newest value.
       ++revision.current;
       resumeAfterWrite.current = undefined;
       request?.abort();
