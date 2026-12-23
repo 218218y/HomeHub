@@ -49,14 +49,27 @@ def main():
         handler = RotatingFileHandler(args.data / "service.log", maxBytes=512 * 1024, backupCount=2, encoding="utf-8")
         logging.basicConfig(level=logging.INFO, handlers=[handler])
         logging.getLogger("aioswitcher").setLevel(logging.WARNING)
-        app = create_app(args.data / "switcher.sqlite3", args.port, os.environ.get("SWITCHER_TOKEN"),
-                         preflight=args.homehub_preflight or os.environ.get("HOMEHUB_PREFLIGHT") == "1",
-                         discovery_enabled=os.environ.get("HOMEHUB_SWITCHER_TEST") != "1")
-        server = uvicorn.Server(uvicorn.Config(
-            app, host="127.0.0.1", port=args.port, workers=1, proxy_headers=False,
-            log_config=None, access_log=False, ws="none", timeout_graceful_shutdown=14,
-            limit_concurrency=64,
-        ))
+        app = create_app(
+            args.data / "switcher.sqlite3",
+            args.port,
+            os.environ.get("SWITCHER_TOKEN"),
+            preflight=args.homehub_preflight or os.environ.get("HOMEHUB_PREFLIGHT") == "1",
+            discovery_enabled=os.environ.get("HOMEHUB_SWITCHER_TEST") != "1",
+        )
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=args.port,
+                workers=1,
+                proxy_headers=False,
+                log_config=None,
+                access_log=False,
+                ws="none",
+                timeout_graceful_shutdown=14,
+                limit_concurrency=64,
+            )
+        )
         pid_file, stop_file = args.data / "engine.pid", args.data / "stop"
         stop_file.unlink(missing_ok=True)
         pid_file.write_text(str(os.getpid()), encoding="ascii")

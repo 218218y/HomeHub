@@ -26,6 +26,7 @@ class TaskLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_canceling_cleanup_does_not_interrupt_child_finalizer(self):
         ready, cleaning, release = (asyncio.Event() for _ in range(3))
         completed = []
+
         async def child():
             try:
                 ready.set()
@@ -34,6 +35,7 @@ class TaskLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 cleaning.set()
                 await release.wait()
                 completed.append(True)
+
         task = asyncio.create_task(child())
         await ready.wait()
         owner = asyncio.create_task(cancel_tasks((task,)))
@@ -55,63 +57,72 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         callbacks = []
         restarted = asyncio.Event()
         release = asyncio.Event()
+
         async def factory(beat):
             callbacks.append(beat)
             if len(callbacks) == 1:
                 beat()
-                raise RuntimeError('first attempt failed')
+                raise RuntimeError("first attempt failed")
             restarted.set()
             await release.wait()
             beat()
             await asyncio.Future()
-        worker = Worker('test', factory, 5, lambda: None)
+
+        worker = Worker("test", factory, 5, lambda: None)
         try:
-            with self.assertLogs('local_home.supervision', 'ERROR'):
+            with self.assertLogs("local_home.supervision", "ERROR"):
                 await asyncio.wait_for(restarted.wait(), 3)
-            self.assertEqual(worker.health()['state'], 'starting')
+            self.assertEqual(worker.health()["state"], "starting")
             deadline = worker.deadline
             callbacks[0]()
-            self.assertEqual(worker.health()['state'], 'starting')
+            self.assertEqual(worker.health()["state"], "starting")
             self.assertEqual(worker.deadline, deadline)
             release.set()
             await asyncio.sleep(0)
-            self.assertEqual(worker.health()['state'], 'running')
+            self.assertEqual(worker.health()["state"], "running")
         finally:
             await stop_workers((worker,))
 
     async def test_notification_error_does_not_stop_supervision(self):
         ready = asyncio.Event()
+
         def changed():
-            raise RuntimeError('notification failed')
+            raise RuntimeError("notification failed")
+
         async def factory(beat):
             beat()
             ready.set()
             await asyncio.Future()
-        with self.assertLogs('local_home.supervision', 'ERROR'):
-            worker = Worker('test', factory, 5, changed)
+
+        with self.assertLogs("local_home.supervision", "ERROR"):
+            worker = Worker("test", factory, 5, changed)
             try:
                 await asyncio.wait_for(ready.wait(), 1)
-                self.assertEqual(worker.health()['state'], 'running')
+                self.assertEqual(worker.health()["state"], "running")
             finally:
                 await stop_workers((worker,))
 
     async def test_sync_factory_failure_is_restarted(self):
         ready = asyncio.Event()
         attempts = []
+
         def factory(beat):
             attempts.append(beat)
             if len(attempts) == 1:
-                raise RuntimeError('factory failure')
+                raise RuntimeError("factory failure")
+
             async def run():
                 beat()
                 ready.set()
                 await asyncio.Future()
+
             return run()
-        worker = Worker('test', factory, 5, lambda: None)
+
+        worker = Worker("test", factory, 5, lambda: None)
         try:
-            with self.assertLogs('local_home.supervision', 'ERROR'):
+            with self.assertLogs("local_home.supervision", "ERROR"):
                 await asyncio.wait_for(ready.wait(), 3)
-            self.assertEqual(worker.health()['state'], 'running')
+            self.assertEqual(worker.health()["state"], "running")
             self.assertEqual(worker.failures, 1)
         finally:
             await stop_workers((worker,))
@@ -119,6 +130,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_during_timeout_cleanup_does_not_restart_or_double_cancel(self):
         cleaning, release = asyncio.Event(), asyncio.Event()
         attempts, completed = [], []
+
         async def factory(beat):
             attempts.append(beat)
             try:
@@ -127,10 +139,11 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                 cleaning.set()
                 await release.wait()
                 completed.append(True)
-        worker = Worker('test', factory, .03, lambda: None)
+
+        worker = Worker("test", factory, 0.03, lambda: None)
         shutdown = None
         try:
-            with self.assertLogs('local_home.supervision', 'ERROR'):
+            with self.assertLogs("local_home.supervision", "ERROR"):
                 await asyncio.wait_for(cleaning.wait(), 1)
             shutdown = asyncio.create_task(stop_workers((worker,)))
             await asyncio.sleep(0)

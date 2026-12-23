@@ -33,8 +33,7 @@ class CommandStateTests(unittest.IsolatedAsyncioTestCase):
             await attempt.send(write)
         self.assertEqual(attempt.state, CommandState.UNCERTAIN)
         read = AsyncMock(side_effect=[TimeoutError, "applied"])
-        observed = await verify_readback(read, lambda value: value == "applied",
-                                         delays=(0, 0), errors=(TimeoutError,))
+        observed = await verify_readback(read, lambda value: value == "applied", delays=(0, 0), errors=(TimeoutError,))
         self.assertTrue(observed.matched)
         attempt.verify()
         self.assertEqual(attempt.finish(), "verified")

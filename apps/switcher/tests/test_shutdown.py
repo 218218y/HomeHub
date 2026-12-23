@@ -19,8 +19,11 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
             async def listen():
                 raise RuntimeError("simulated listener failure")
 
-            app = create_app(database, web_directory=root,
-                             control_factory=lambda store, token: SimpleNamespace(store=store, listen=listen))
+            app = create_app(
+                database,
+                web_directory=root,
+                control_factory=lambda store, token: SimpleNamespace(store=store, listen=listen),
+            )
             write = None
             try:
                 with self.assertRaisesRegex(RuntimeError, "simulated listener failure"):
@@ -41,8 +44,9 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
                 write.result()
                 self.assertTrue(app.state.stopping)
                 with closing(sqlite3.connect(database)) as reopened:
-                    self.assertEqual(reopened.execute("SELECT result FROM events WHERE id=?", (event,)).fetchone(),
-                                     ("verified",))
+                    self.assertEqual(
+                        reopened.execute("SELECT result FROM events WHERE id=?", (event,)).fetchone(), ("verified",)
+                    )
             finally:
                 release.set()
                 if write is not None:

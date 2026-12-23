@@ -9,6 +9,7 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Area = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
 Mac = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{12}$")]
 
+
 def normalize_power(value):
     if isinstance(value, dict) and type(value.get("power")) is bool:
         return {**value, "power": int(value["power"])}
@@ -60,8 +61,9 @@ class InvalidAction(ValueError):
 
 
 def validate_action(action):
-    if not action or any(key not in FIELDS or type(value) is not int or value not in FIELDS[key][1]
-                         for key, value in action.items()):
+    if not action or any(
+        key not in FIELDS or type(value) is not int or value not in FIELDS[key][1] for key, value in action.items()
+    ):
         raise InvalidAction("פקודת מזגן או ערך אינם נתמכים")
     if action.get("power") == 0 and len(action) > 1:
         raise InvalidAction("כיבוי מתוזמן יכול לכלול פקודת כיבוי בלבד")

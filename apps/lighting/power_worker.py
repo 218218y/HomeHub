@@ -13,8 +13,12 @@ from power_execution import CONNECTION_ERRORS, UUID, PowerProject, matches, obje
 
 async def run_request(request):
     body = object_fields(request, "deviceId", "vendorRef", "address", "credentials", "plan")
-    if (not matches(UUID, body["deviceId"], 36) or not matches(lan.DEVICE_ID, body["vendorRef"], 34)
-            or not isinstance(body["address"], str) or (body["credentials"] is None) != (body["plan"] is None)):
+    if (
+        not matches(UUID, body["deviceId"], 36)
+        or not matches(lan.DEVICE_ID, body["vendorRef"], 34)
+        or not isinstance(body["address"], str)
+        or (body["credentials"] is None) != (body["plan"] is None)
+    ):
         raise ValueError("Invalid Lighting worker request.")
     project = None if body["credentials"] is None else PowerProject.configured(body["credentials"])
     preflight = perf_counter()

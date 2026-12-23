@@ -22,8 +22,9 @@ class PowerWire:
     async def _exchange(self, method, params, guard=None):
         self.request_id += 1
         request_id = self.request_id
-        frame = (json.dumps({"id": request_id, "method": method, "params": params},
-                            separators=(",", ":")) + "\r\n").encode("ascii")
+        frame = (
+            json.dumps({"id": request_id, "method": method, "params": params}, separators=(",", ":")) + "\r\n"
+        ).encode("ascii")
         async with asyncio.timeout(lan.OP_TIMEOUT):
             if self.writer.is_closing():
                 raise OSError("The verified Lighting connection is closed.")
@@ -81,7 +82,7 @@ async def verified_power_connection(address, expected, ownership=None):
 
     from hardware_ownership import hold_hardware
 
-    with (hold_hardware() if ownership is None else ownership):
+    with hold_hardware() if ownership is None else ownership:
         devices, _, _ = await lan.discover(address)
         device = lan.require_discovered_device(devices, address, expected)
         if not {"get_prop", "set_power"} <= set(device.commands):

@@ -22,8 +22,11 @@ ORIGIN = "http://127.0.0.1:38734"
 API = "/api/lighting"
 HEADERS = {"Origin": ORIGIN, "X-Lighting-Client": "web"}
 ID = "0x0000000000000001"
-DEVICE = {"id": ID, "ip": "192.168.1.10", "commands":
-          ["set_power", "bg_set_power", "set_bright", "cron_add", "cron_get", "cron_del"]}
+DEVICE = {
+    "id": ID,
+    "ip": "192.168.1.10",
+    "commands": ["set_power", "bg_set_power", "set_bright", "cron_add", "cron_get", "cron_del"],
+}
 INITIAL = {"power": "on", "main_power": "on", "bright": "50", "bg_power": "on", "bg_bright": "30"}
 
 
@@ -45,14 +48,30 @@ class StoreTransactionTests(unittest.TestCase):
 
     def test_shared_and_earlier_schedules_show_only_the_settings_they_change(self):
         nulls = {**dict.fromkeys(Action.model_fields), "main_power": False}
-        shared = {"name": "Shared", "devices": [ID], "cadence": "weekly", "days": [4], "time": "23:00", "end": None,
-                  "at": None, "action": {"main_power": False}, "profile": None, "enabled": False, "pausedUntil": None,
-                  "skipUtc": None}
+        shared = {
+            "name": "Shared",
+            "devices": [ID],
+            "cadence": "weekly",
+            "days": [4],
+            "time": "23:00",
+            "end": None,
+            "at": None,
+            "action": {"main_power": False},
+            "profile": None,
+            "enabled": False,
+            "pausedUntil": None,
+            "skipUtc": None,
+        }
         with tempfile.TemporaryDirectory() as directory:
             store = Store(Path(directory) / "store.db")
             try:
-                household = HouseholdSchedules(directory, store, None, "lighting",
-                    lambda form, devices: schedule_definition(Schedule(**form), devices[0]))
+                household = HouseholdSchedules(
+                    directory,
+                    store,
+                    None,
+                    "lighting",
+                    lambda form, devices: schedule_definition(Schedule(**form), devices[0]),
+                )
                 record = household.record(shared)
                 self.assertEqual(record["form"]["action"], {"main_power": False})
                 self.assertEqual(household.definition(record), shared)
@@ -69,9 +88,11 @@ class StoreTransactionTests(unittest.TestCase):
 class Application(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.app = create_app(data=Path(directory) / "lighting.sqlite3",
-                              web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", STATIC)),
-                              hardware_guard=nullcontext)
+        self.app = create_app(
+            data=Path(directory) / "lighting.sqlite3",
+            web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", STATIC)),
+            hardware_guard=nullcontext,
+        )
 
         async def idle(controller, beat):
             beat()
@@ -111,9 +132,18 @@ class Application(unittest.TestCase):
     def test_power_off_timer_requires_matching_duration_and_confirmed_removal(self):
         path = f"{API}/devices/{ID}/timer"
         self.ctl.send = AsyncMock()
-        with patch.object(lan, "command", AsyncMock(side_effect=[
-            [{"type": 0, "delay": 19}], [{"type": 0, "delay": 10}], [{"type": 0, "delay": 9}], [],
-        ])):
+        with patch.object(
+            lan,
+            "command",
+            AsyncMock(
+                side_effect=[
+                    [{"type": 0, "delay": 19}],
+                    [{"type": 0, "delay": 10}],
+                    [{"type": 0, "delay": 9}],
+                    [],
+                ]
+            ),
+        ):
             self.assertTrue(self.client.post(path, json={"minutes": 20}).json()["verified"])
             self.assertFalse(self.client.post(path, json={"minutes": 20}).json()["verified"])
             self.assertFalse(self.client.post(path, json={"minutes": None}).json()["verified"])
@@ -124,7 +154,9 @@ class Application(unittest.TestCase):
         saved = self.client.post(API + "/profiles", json=profile)
         self.assertEqual(saved.status_code, 201)
         identity = saved.json()["id"]
-        self.assertEqual(self.client.patch(API + "/profiles/" + identity, json={**profile, "favorite": True}).status_code, 200)
+        self.assertEqual(
+            self.client.patch(API + "/profiles/" + identity, json={**profile, "favorite": True}).status_code, 200
+        )
         spec = {"name": "Friday", "kind": "weekly", "profile": identity, "time": "18:00", "days": [4]}
         self.assertEqual(self.client.post(API + "/schedules", json=spec).status_code, 201)
         self.assertEqual(self.client.delete(API + "/profiles/" + identity).status_code, 409)
@@ -208,8 +240,9 @@ class Application(unittest.TestCase):
                 self.assertIs(result["state"]["main_power"], target)
                 self.assertIs(result["state"]["ambient_power"], target)
 
-            result = self.client.patch(f"{API}/devices/{ID}/state",
-                                       json={"main_power": False, "ambient_power": True}).json()
+            result = self.client.patch(
+                f"{API}/devices/{ID}/state", json={"main_power": False, "ambient_power": True}
+            ).json()
             self.assertEqual(result["status"], "partial")
             self.assertEqual(result["unverified_fields"], ["ambient_power"])
 
@@ -244,13 +277,27 @@ class Execution(unittest.IsolatedAsyncioTestCase):
     async def test_claimed_profile_is_frozen_until_next_occurrence(self):
         now = time()
         at = datetime.fromtimestamp(now - 1, UTC).isoformat()
-        rule = {"name": "Evening", "kind": "once", "at": at, "enabled": True, "paused_until": None,
-                "devices": [ID], "revision": "1", "cursor": now - 20, "action": {"profile": "evening"}}
+        rule = {
+            "name": "Evening",
+            "kind": "once",
+            "at": at,
+            "enabled": True,
+            "paused_until": None,
+            "devices": [ID],
+            "revision": "1",
+            "cursor": now - 20,
+            "action": {"profile": "evening"},
+        }
         with self.store.transaction():
             self.store.put("schedules", "rule", rule)
             self.store.put("profiles", "evening", {"action": OFF})
-        engine = Scheduler(self.store, self.ctl, actions_conflict, is_shutdown=lambda action: False,
-                           resolve_action=self.ctl.resolve_action)
+        engine = Scheduler(
+            self.store,
+            self.ctl,
+            actions_conflict,
+            is_shutdown=lambda action: False,
+            resolve_action=self.ctl.resolve_action,
+        )
         self.ctl.command = AsyncMock(return_value="verified")
         engine.tick(now)
         with self.store.transaction():

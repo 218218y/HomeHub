@@ -91,19 +91,36 @@ class ScheduleLibrary:
             item = rows.get(identity, {"id": identity, "value": None, "revision": 0})
             if receipt.get("editId") == edit["editId"]:
                 if receipt.get("conflict"):
-                    rows[identity] = {**item, "conflict": True, "pending": False, "editId": None,
-                                      "rejectedValue": edit["value"]}
+                    rows[identity] = {
+                        **item,
+                        "conflict": True,
+                        "pending": False,
+                        "editId": None,
+                        "rejectedValue": edit["value"],
+                    }
             else:
-                rows[identity] = {**item, "value": edit["value"], "editId": edit["editId"], "pending": True, "conflict": False}
+                rows[identity] = {
+                    **item,
+                    "value": edit["value"],
+                    "editId": edit["editId"],
+                    "pending": True,
+                    "conflict": False,
+                }
         return rows
 
     def overview(self):
         edits, cloud = self.state()
         rows = self.projected(edits, cloud)
-        return {"configured": bool(cloud.get("scope")),
-                "fresh": bool(cloud.get("scope")) and abs(time()*1000-cloud.get("readAt", 0)) < 20000,
-                "scheduleProtocol": cloud.get("scheduleProtocol", 1),
-                "schedules": [item for item in rows.values() if item["value"] is not None or item.get("pending") or item.get("conflict")]}
+        return {
+            "configured": bool(cloud.get("scope")),
+            "fresh": bool(cloud.get("scope")) and abs(time() * 1000 - cloud.get("readAt", 0)) < 20000,
+            "scheduleProtocol": cloud.get("scheduleProtocol", 1),
+            "schedules": [
+                item
+                for item in rows.values()
+                if item["value"] is not None or item.get("pending") or item.get("conflict")
+            ],
+        }
 
     def change(self, change):
         # The ASGI route has no await inside this transaction. Platform only
@@ -113,10 +130,15 @@ class ScheduleLibrary:
             raise DeviceError("scheduleNotConfigured")
         identity = str(change.id)
         current = self.projected(edits, cloud).get(identity, {"revision": 0, "editId": None})
-        if current["revision"] != change.revision or current.get("editId") != (str(change.editId) if change.editId else None):
+        if current["revision"] != change.revision or current.get("editId") != (
+            str(change.editId) if change.editId else None
+        ):
             raise DeviceError("scheduleConflict")
-        rich = (bool((current.get("value") or {}).get("settings")) or bool(change.value and change.value.settings)
-                or edits.get(identity, {}).get("editScope") == cloud["scope"] + "|aircare-settings-v2")
+        rich = (
+            bool((current.get("value") or {}).get("settings"))
+            or bool(change.value and change.value.settings)
+            or edits.get(identity, {}).get("editScope") == cloud["scope"] + "|aircare-settings-v2"
+        )
         if rich and cloud.get("scheduleProtocol") != 2:
             raise DeviceError("scheduleNotConfigured")
         if change.value is not None:
@@ -125,9 +147,13 @@ class ScheduleLibrary:
                 raise DeviceError("identityMismatch")
         if identity not in edits and len(edits) >= 512:
             raise DeviceError("scheduleLimit")
-        edits[identity] = {"value": change.value.model_dump(exclude_none=True) if change.value is not None else None,
-                           "editId": str(uuid4()), "editScope": cloud["scope"] + ("|aircare-settings-v2" if rich else ""),
-                           "baseRevision": current["revision"], "priorEdit": current.get("editId")}
+        edits[identity] = {
+            "value": change.value.model_dump(exclude_none=True) if change.value is not None else None,
+            "editId": str(uuid4()),
+            "editScope": cloud["scope"] + ("|aircare-settings-v2" if rich else ""),
+            "baseRevision": current["revision"],
+            "priorEdit": current.get("editId"),
+        }
         draft = self.dir / f"aircare-schedule-{uuid4()}.pending"
         try:
             with draft.open("x", encoding="utf-8") as output:

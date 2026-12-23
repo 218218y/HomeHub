@@ -119,7 +119,9 @@ def schedule_record(form, device_id):
 
 
 def is_shutdown(action):
-    return action.keys() <= OFF.keys() | {"transition_ms"} and all(action.get(key) is value for key, value in OFF.items())
+    return action.keys() <= OFF.keys() | {"transition_ms"} and all(
+        action.get(key) is value for key, value in OFF.items()
+    )
 
 
 def actions_conflict(first, second):
@@ -137,13 +139,19 @@ def actions_conflict(first, second):
 def normalized(state):
     fields = {
         "main_power": state.get("main_power", state.get("power") if "bg_power" not in state else None),
-        "ambient_power": state.get("bg_power"), "main_night": state.get("active_mode"),
+        "ambient_power": state.get("bg_power"),
+        "main_night": state.get("active_mode"),
         "ambient_saturation": state.get("bg_sat"),
         **{key: state.get(prop) for key, (_, prop, _) in WIRE.items()},
     }
     result = {key: value == "on" for key, value in fields.items() if key.endswith("power") and value in {"on", "off"}}
-    result.update({key: int(value) for key, value in fields.items()
-                   if not key.endswith("power") and value is not None and value.isdecimal()})
+    result.update(
+        {
+            key: int(value)
+            for key, value in fields.items()
+            if not key.endswith("power") and value is not None and value.isdecimal()
+        }
+    )
     if "main_night" in result:
         result["main_night"] = result["main_night"] == 1
         if result["main_night"] and state.get("nl_br", "").isdecimal():
@@ -161,8 +169,13 @@ def capture(state):
             result.pop("main_kelvin", None)
     if result.get("ambient_power"):
         color = {1: ("ambient_rgb",), 2: ("ambient_kelvin",), 3: ("ambient_hue", "ambient_saturation")}
-        result.update({key: state[key] for key in ("ambient_brightness", *color.get(state.get("ambient_mode"), ()))
-                       if key in state})
+        result.update(
+            {
+                key: state[key]
+                for key in ("ambient_brightness", *color.get(state.get("ambient_mode"), ()))
+                if key in state
+            }
+        )
     return Action(**result).model_dump(exclude_none=True)
 
 
@@ -175,30 +188,38 @@ def equal(action, state):
 
 class Store(SQLiteStore):
     def __init__(self, path):
-        super().__init__(path, (
-            "CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, data TEXT, PRIMARY KEY(kind,id))",
-        ), wal=True)
+        super().__init__(
+            path,
+            ("CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, data TEXT, PRIMARY KEY(kind,id))",),
+            wal=True,
+        )
 
     def all(self, table):
-        return {identity: json.loads(body) for identity, body in self.db.execute(
-            "SELECT id,data FROM records WHERE kind=? ORDER BY rowid", (table,))}
+        return {
+            identity: json.loads(body)
+            for identity, body in self.db.execute("SELECT id,data FROM records WHERE kind=? ORDER BY rowid", (table,))
+        }
 
     def get(self, table, identity):
         row = self.db.execute("SELECT data FROM records WHERE kind=? AND id=?", (table, identity)).fetchone()
         return json.loads(row[0]) if row else None
 
     def put(self, table, identity, data):
-        self.db.execute("INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",
-                        (table, identity, json.dumps(data)))
+        self.db.execute(
+            "INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",
+            (table, identity, json.dumps(data)),
+        )
 
     def remove(self, table, identity):
         self.db.execute("DELETE FROM records WHERE kind=? AND id=?", (table, identity))
 
     def record(self, identity, data):
         self.put("history", identity, data)
-        self.db.execute("DELETE FROM records WHERE kind='history' "
-                        "AND json_extract(data,'$.status') != 'sending' AND rowid NOT IN "
-                        "(SELECT rowid FROM records WHERE kind='history' ORDER BY rowid DESC LIMIT 500)")
+        self.db.execute(
+            "DELETE FROM records WHERE kind='history' "
+            "AND json_extract(data,'$.status') != 'sending' AND rowid NOT IN "
+            "(SELECT rowid FROM records WHERE kind='history' ORDER BY rowid DESC LIMIT 500)"
+        )
 
     def recover(self):
         with self.transaction():
@@ -258,7 +279,9 @@ class Controller:
         found, count, searched = await self.transport.discover(address)
         async with self.gate:
             current_id = self.device and self.device["id"]
-            candidate = found.get(current_id) if current_id else (next(iter(found.values())) if len(found) == 1 else None)
+            candidate = (
+                found.get(current_id) if current_id else (next(iter(found.values())) if len(found) == 1 else None)
+            )
             if candidate:
                 item = asdict(candidate)
                 if self.device and item["ip"] != self.device["ip"]:
@@ -269,8 +292,12 @@ class Controller:
                 with self.store.transaction():
                     self.store.put("settings", "device", item)
             self.last_scan = monotonic()
-        return {"interfaces": count, "searched": searched, "discovered": len(found),
-                "devices": [asdict(device) for device in found.values()]}
+        return {
+            "interfaces": count,
+            "searched": searched,
+            "discovered": len(found),
+            "devices": [asdict(device) for device in found.values()],
+        }
 
     def budget(self, *, writes=0, reads=0):
         now = monotonic()
@@ -334,7 +361,7 @@ class Controller:
                 with suppress(TimeoutError):
                     async with asyncio.timeout(12 if self.online else 5):
                         await self.wake.wait()
-                    await asyncio.sleep(.18)
+                    await asyncio.sleep(0.18)
         finally:
             await self.close()
 
@@ -422,7 +449,7 @@ class Controller:
                 checked.update(fields)
                 await attempt.send(functools.partial(self.send, method, params))
             if attempt.writes:
-                await asyncio.sleep(max(.12, duration / 1000 + .08))
+                await asyncio.sleep(max(0.12, duration / 1000 + 0.08))
             current = await self.refresh(external=False) if attempt.writes else before
             if report:
                 report(lambda fields: fields.keys() <= checked and equal(fields, current))
@@ -438,7 +465,7 @@ class Controller:
         except lan.ERRORS:
             if attempt.writes:
                 try:
-                    await asyncio.sleep(max(.12, duration / 1000 + .08))
+                    await asyncio.sleep(max(0.12, duration / 1000 + 0.08))
                     current = await self.refresh(external=False)
                 except (*lan.ERRORS, RateLimit):
                     await self.lost()
@@ -448,8 +475,11 @@ class Controller:
                 if action.keys() <= checked and equal(expected, current):
                     attempt.verify()
                     return attempt.finish()
-                partial = any(equal({key: value}, current) and before.get(key) != current.get(key)
-                              for key, value in expected.items() if key != "transition_ms")
+                partial = any(
+                    equal({key: value}, current) and before.get(key) != current.get(key)
+                    for key, value in expected.items()
+                    if key != "transition_ms"
+                )
                 return attempt.finish(uncertain="partial" if partial else "unverified")
             await self.lost()
             return "offline"

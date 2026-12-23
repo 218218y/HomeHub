@@ -1,4 +1,5 @@
 """Validate and prepare Lighting state from an immutable Platform backup."""
+
 import json
 import re
 import sqlite3
@@ -24,9 +25,13 @@ def device_record(value):
     if any(not isinstance(value[k], str) or len(value[k]) > size for k, size in fields.items()):
         raise ValueError("Unsupported Lighting device fields")
     commands = value["commands"]
-    if (not re.fullmatch(r"0x[0-9a-f]{1,32}", value["id"]) or local_ipv4(value["ip"]) != value["ip"]
-            or not isinstance(commands, list) or len(commands) > 256
-            or any(not isinstance(method, str) or not re.fullmatch(r"[a-zA-Z0-9_]{1,80}", method) for method in commands)):
+    if (
+        not re.fullmatch(r"0x[0-9a-f]{1,32}", value["id"])
+        or local_ipv4(value["ip"]) != value["ip"]
+        or not isinstance(commands, list)
+        or len(commands) > 256
+        or any(not isinstance(method, str) or not re.fullmatch(r"[a-zA-Z0-9_]{1,80}", method) for method in commands)
+    ):
         raise ValueError("Unsupported Lighting device capabilities")
     return value
 
@@ -34,7 +39,9 @@ def device_record(value):
 def read_source(path):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
-        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute("PRAGMA user_version").fetchone() != (0,):
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute(
+            "PRAGMA user_version"
+        ).fetchone() != (0,):
             raise ValueError("Unsupported Lighting backup database")
 
         def records(kind, limit):
@@ -45,15 +52,23 @@ def read_source(path):
 
         settings = dict(db.execute("SELECT id,data FROM records WHERE kind='settings' AND id IN ('device','name')"))
         device = device_record(json.loads(settings.get("device", "null")))
-        profile = Backup.model_validate({
-            "version": 1,
-            "name": json.loads(settings.get("name", '"My lamp"')),
-            "profiles": {identity: {key: value for key, value in item.items() if key != "updated"}
-                         for identity, item in records("profiles", 120).items()},
-            "schedules": {identity: item["form"] for identity, item in records("schedules", 150).items()},
-        })
-        if profile.schedules and (device is None or any(schedule.profile and schedule.profile not in profile.profiles
-                                                        for schedule in profile.schedules.values())):
+        profile = Backup.model_validate(
+            {
+                "version": 1,
+                "name": json.loads(settings.get("name", '"My lamp"')),
+                "profiles": {
+                    identity: {key: value for key, value in item.items() if key != "updated"}
+                    for identity, item in records("profiles", 120).items()
+                },
+                "schedules": {identity: item["form"] for identity, item in records("schedules", 150).items()},
+            }
+        )
+        if profile.schedules and (
+            device is None
+            or any(
+                schedule.profile and schedule.profile not in profile.profiles for schedule in profile.schedules.values()
+            )
+        ):
             raise ValueError("Lighting backup contains schedules with missing targets")
         return device, profile
 
@@ -82,8 +97,16 @@ def main():
     device, profile = read_source(Path(sys.argv[1]).resolve(strict=True))
     if len(sys.argv) == 3:
         write_profile(Path(sys.argv[2]), device, profile)
-    print(json.dumps({"deviceConfigured": device is not None, "profiles": len(profile.profiles),
-                      "schedules": len(profile.schedules), "enabledInBackup": sum(row.enabled for row in profile.schedules.values())}))
+    print(
+        json.dumps(
+            {
+                "deviceConfigured": device is not None,
+                "profiles": len(profile.profiles),
+                "schedules": len(profile.schedules),
+                "enabledInBackup": sum(row.enabled for row in profile.schedules.values()),
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

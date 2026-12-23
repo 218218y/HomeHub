@@ -35,11 +35,24 @@ def runtime(parent, port, server_ready=None):
                 logging.getLogger(name).handlers = []
                 logging.getLogger(name).propagate = True
             key = os.environ.get("TADIRAN_API_KEY")
-            app = create_app(parent / "climate.sqlite3", FRONTEND, port, api_key=key,
-                             preflight=os.environ.get("HOMEHUB_PREFLIGHT") == "1")
-            config = uvicorn.Config(app, host="127.0.0.1", port=port, workers=1, access_log=False,
-                                    log_config=None, proxy_headers=False, ws_max_size=4096,
-                                    timeout_graceful_shutdown=5)
+            app = create_app(
+                parent / "climate.sqlite3",
+                FRONTEND,
+                port,
+                api_key=key,
+                preflight=os.environ.get("HOMEHUB_PREFLIGHT") == "1",
+            )
+            config = uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=port,
+                workers=1,
+                access_log=False,
+                log_config=None,
+                proxy_headers=False,
+                ws_max_size=4096,
+                timeout_graceful_shutdown=5,
+            )
             server = uvicorn.Server(config)
             if server_ready:
                 server_ready(server)

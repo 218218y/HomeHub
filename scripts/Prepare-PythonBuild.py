@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prepare an isolated, content-addressed Windows build environment. Stdout is JSON path only."""
+
 import argparse
 import ensurepip
 import hashlib
@@ -27,8 +28,12 @@ from python_lock_contract import (
 
 
 def require_windows():
-    if (sys.platform != "win32" or platform.machine().lower() not in ("amd64", "x86_64")
-            or sys.maxsize <= 2**32 or platform.python_version() != PYTHON_VERSION):
+    if (
+        sys.platform != "win32"
+        or platform.machine().lower() not in ("amd64", "x86_64")
+        or sys.maxsize <= 2**32
+        or platform.python_version() != PYTHON_VERSION
+    ):
         raise ValueError(f"Use Windows x64 Python {PYTHON_VERSION} for HomeHub builds")
 
 
@@ -49,16 +54,25 @@ def fingerprint(project, root=ROOT):
 def safe_directory(path):
     if path.exists() or path.is_symlink():
         info = path.lstat()
-        if not path.is_dir() or path.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        if (
+            not path.is_dir()
+            or path.is_symlink()
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
             raise ValueError(f"Refusing linked or non-directory build cache: {path}")
 
 
 def run(python, *args):
     # Keep stdout reserved for the machine-readable path even under Windows
     # PowerShell 5.1; show subprocess diagnostics only on failure.
-    result = subprocess.run([str(python), "-I", "-X", "utf8", *args], env=pip_environment(),
-                            capture_output=True,
-                            text=True, encoding="utf-8", errors="replace")
+    result = subprocess.run(
+        [str(python), "-I", "-X", "utf8", *args],
+        env=pip_environment(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if result.returncode:
         for message in (result.stdout, result.stderr):
             if message:
@@ -73,8 +87,11 @@ def pip(python, *args):
 
 def expected_inventory(entries, root=ROOT):
     project = shared_metadata(root)["project"]
-    return {**{name: value[0] for name, value in entries.items()},
-            "pip": ensurepip.version(), canonical(project["name"]): project["version"]}
+    return {
+        **{name: value[0] for name, value in entries.items()},
+        "pip": ensurepip.version(),
+        canonical(project["name"]): project["version"],
+    }
 
 
 def check_inventory(actual, expected):
@@ -91,7 +108,11 @@ def verify(python, expected):
     if len(actual) != len(raw):
         raise ValueError("Duplicate installed distributions in build environment")
     check_inventory(actual, expected)
-    version = run(python, "-c", "import platform,sys; print(platform.python_version(),sys.maxsize>2**32,sys.prefix!=sys.base_prefix)").strip()
+    version = run(
+        python,
+        "-c",
+        "import platform,sys; print(platform.python_version(),sys.maxsize>2**32,sys.prefix!=sys.base_prefix)",
+    ).strip()
     if version != f"{PYTHON_VERSION} True True":
         raise ValueError("Build cache interpreter is not the pinned 64-bit virtual environment")
     pip(python, "check")
@@ -112,14 +133,26 @@ def prepare(app, root=ROOT):
     receipt = environment / ".homehub-lock"
     if environment.exists():
         if not receipt.is_file() or receipt.read_text(encoding="ascii").strip() != key:
-            raise ValueError(f"Build environment is incomplete or being prepared: {environment}. If no build is running, move this cache directory aside and retry.")
+            raise ValueError(
+                f"Build environment is incomplete or being prepared: {environment}. If no build is running, move this cache directory aside and retry."
+            )
         verify(python, expected)
         return python
     # Exclusive mkdir prevents two simultaneous creators; do not touch other caches or .venv.
     environment.mkdir()
     try:
         venv.EnvBuilder(with_pip=True).create(environment)
-        pip(python, "install", "--index-url", INDEX, "--ignore-installed", "--require-hashes", "--only-binary=:all:", "-r", str(lock))
+        pip(
+            python,
+            "install",
+            "--index-url",
+            INDEX,
+            "--ignore-installed",
+            "--require-hashes",
+            "--only-binary=:all:",
+            "-r",
+            str(lock),
+        )
         source = root / "shared/python/local_home"
         with tempfile.TemporaryDirectory(prefix="homehub-local-home-") as scratch:
             staging = Path(scratch) / "local-home"

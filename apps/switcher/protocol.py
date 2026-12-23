@@ -10,9 +10,7 @@ from aioswitcher.bridge import SWITCHER_UDP_BROADCAST_PORTS, SwitcherBridge
 from aioswitcher.schedule import Days
 
 ISRAEL = ZoneInfo("Asia/Jerusalem")
-UPDATE_SCHEDULE_PACKET = (
-    "fef0630002320102" + packets.REQUEST_FORMAT_TYPE1 + "{}" + packets.PAD_72_ZEROS + "00070c00{}"
-)
+UPDATE_SCHEDULE_PACKET = "fef0630002320102" + packets.REQUEST_FORMAT_TYPE1 + "{}" + packets.PAD_72_ZEROS + "00070c00{}"
 
 
 class DeviceError(Exception):
@@ -26,7 +24,7 @@ def schedule_records(response):
     if not response.successful or len(data) < 49 or (len(data) - 49) % 16:
         raise DeviceError("schedule_read", 502)
     payload = data[45:-4]
-    records = {str(payload[offset]): payload[offset:offset + 16] for offset in range(0, len(payload), 16)}
+    records = {str(payload[offset]): payload[offset : offset + 16] for offset in range(0, len(payload), 16)}
     if len(records) * 16 != len(payload) or records.keys() != {item.schedule_id for item in response.schedules}:
         raise DeviceError("schedule_read", 502)
     return records
@@ -37,12 +35,18 @@ def schedule_revision(records):
 
 
 def schedule_view(record):
-    start, end = (datetime.fromtimestamp(int.from_bytes(record[i:i + 4], "little"), ISRAEL) for i in (4, 8))
+    start, end = (datetime.fromtimestamp(int.from_bytes(record[i : i + 4], "little"), ISRAEL) for i in (4, 8))
     days = sorted(day.weekday for day in Days if record[2] & day.bit_rep)
-    return {"id": str(record[0]), "enabled": record[1] == 1, "days": days,
-            "start": start.strftime("%H:%M"), "end": end.strftime("%H:%M"),
-            "start_at": None if days else start.isoformat(), "end_at": None if days else end.isoformat(),
-            "editable": record[0] <= 15 and bool(days) and record[1] in (0, 1) and not record[2] & 1}
+    return {
+        "id": str(record[0]),
+        "enabled": record[1] == 1,
+        "days": days,
+        "start": start.strftime("%H:%M"),
+        "end": end.strftime("%H:%M"),
+        "start_at": None if days else start.isoformat(),
+        "end_at": None if days else end.isoformat(),
+        "editable": record[0] <= 15 and bool(days) and record[1] in (0, 1) and not record[2] & 1,
+    }
 
 
 def local_clock_stamp(date, clock):
@@ -57,7 +61,8 @@ def weekly_record(record, values, date):
     old = schedule_view(record)
     bits = sum(day.bit_rep for day in Days if day.weekday in values["days"])
     times = b"".join(
-        record[offset:offset + 4] if old[key] == values[key]
+        record[offset : offset + 4]
+        if old[key] == values[key]
         else local_clock_stamp(date, values[key]).to_bytes(4, "little")
         for key, offset in (("start", 4), ("end", 8))
     )

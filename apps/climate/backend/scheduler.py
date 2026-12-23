@@ -31,8 +31,11 @@ def normalize(model):
 
 
 def actions_conflict(action, other):
-    return action != other and (action.get("power") == 0 or other.get("power") == 0 or
-                                any(key in other and other[key] != value for key, value in action.items()))
+    return action != other and (
+        action.get("power") == 0
+        or other.get("power") == 0
+        or any(key in other and other[key] != value for key, value in action.items())
+    )
 
 
 def conflicting(a, b):

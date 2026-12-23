@@ -175,9 +175,7 @@ def encrypt_v2(payload: dict[str, Any], key: bytes = GENERIC_KEY_V2) -> tuple[st
     )
 
 
-def decrypt_v2(
-    pack_b64: str, tag_b64: str, key: bytes = GENERIC_KEY_V2
-) -> dict[str, Any]:
+def decrypt_v2(pack_b64: str, tag_b64: str, key: bytes = GENERIC_KEY_V2) -> dict[str, Any]:
     """V2: Decrypt a base64 AES-128 GCM (pack, tag) pair into a JSON object."""
     try:
         ciphertext = base64.b64decode(pack_b64)
@@ -231,9 +229,7 @@ class _RequestProtocol(asyncio.DatagramProtocol):
     """Datagram protocol that completes a future on the first reply."""
 
     def __init__(self) -> None:
-        self.future: asyncio.Future[tuple[bytes, tuple[str, int]]] = (
-            asyncio.get_running_loop().create_future()
-        )
+        self.future: asyncio.Future[tuple[bytes, tuple[str, int]]] = asyncio.get_running_loop().create_future()
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         if not self.future.done():
@@ -313,9 +309,7 @@ async def send_request(
     return inner
 
 
-async def unicast_scan(
-    host: str, port: int, timeout: float = DEFAULT_TIMEOUT
-) -> tuple[dict[str, Any], int]:
+async def unicast_scan(host: str, port: int, timeout: float = DEFAULT_TIMEOUT) -> tuple[dict[str, Any], int]:
     """Send a raw scan to one host and return ``(dev_reply, version)``.
 
     Both V1 and V2 devices accept the raw ``{"t":"scan"}`` JSON. The reply
@@ -325,9 +319,7 @@ async def unicast_scan(
     """
     raw = json.dumps({"t": "scan"}, separators=(",", ":")).encode("utf-8")
     _LOGGER.debug("Sending raw unicast scan to %s:%s", host, port)
-    return await _send_raw(
-        host, port, raw, reply_key=None, reply_version=None, timeout=timeout
-    )
+    return await _send_raw(host, port, raw, reply_key=None, reply_version=None, timeout=timeout)
 
 
 async def _send_raw(
@@ -341,9 +333,7 @@ async def _send_raw(
     """Open an ephemeral socket, send ``packet`` once, parse the first reply."""
     loop = asyncio.get_running_loop()
     try:
-        transport, protocol = await loop.create_datagram_endpoint(
-            _RequestProtocol, remote_addr=(host, port)
-        )
+        transport, protocol = await loop.create_datagram_endpoint(_RequestProtocol, remote_addr=(host, port))
     except OSError as err:
         raise _connection_error(host, port, err) from err
     try:
@@ -376,9 +366,7 @@ async def scan_then_bind(
     scan_packet = json.dumps({"t": "scan"}).encode("utf-8")
     loop = asyncio.get_running_loop()
     try:
-        transport, protocol = await loop.create_datagram_endpoint(
-            _SessionProtocol, remote_addr=(host, port)
-        )
+        transport, protocol = await loop.create_datagram_endpoint(_SessionProtocol, remote_addr=(host, port))
     except OSError as err:
         raise _connection_error(host, port, err) from err
 
@@ -410,9 +398,7 @@ async def scan_then_bind(
             raise EwpeProtocolError("Scan reply contains no MAC")
 
         if version is None:
-            versions_to_try = (
-                [PROTO_V2, PROTO_V1] if detected == PROTO_V2 else [PROTO_V1, PROTO_V2]
-            )
+            versions_to_try = [PROTO_V2, PROTO_V1] if detected == PROTO_V2 else [PROTO_V1, PROTO_V2]
         elif version == PROTO_V2:
             versions_to_try = [PROTO_V2, PROTO_V1]
         else:
@@ -505,15 +491,13 @@ async def scan(
         sock.setblocking(False)
         sock.bind((source, 0))
 
-        transport, protocol = await loop.create_datagram_endpoint(
-            _BroadcastProtocol, sock=sock
-        )
+        transport, protocol = await loop.create_datagram_endpoint(_BroadcastProtocol, sock=sock)
     except OSError as err:
         raise _connection_error(broadcast_addr, port, err) from err
     try:
         scan_packet = json.dumps({"t": "scan"}).encode("utf-8")
         transport.sendto(scan_packet, (broadcast_addr, port))
-        retry_delay = min(.25, timeout / 2)
+        retry_delay = min(0.25, timeout / 2)
         await asyncio.sleep(retry_delay)
         transport.sendto(scan_packet, (broadcast_addr, port))
         await asyncio.sleep(timeout - retry_delay)

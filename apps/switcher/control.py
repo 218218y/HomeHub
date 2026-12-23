@@ -84,14 +84,20 @@ class Control:
     def observe(self, device):
         if device.device_type.category not in SUPPORTED:
             return
-        uid = hashlib.sha256(f"{device.device_type.name}/{device.device_id}/{device.mac_address}".encode()).hexdigest()[:24]
+        uid = hashlib.sha256(f"{device.device_type.name}/{device.device_id}/{device.mac_address}".encode()).hexdigest()[
+            :24
+        ]
         now = time.monotonic()
         state = device.device_state.display
         if device.device_type.category is DeviceCategory.LIGHT:
             state = device.light[0].display if len(device.light) == 1 else None
-        reading = Reading(now, "udp", state,
-                          device.power_consumption if isinstance(device, SwitcherPowerBase) else None,
-                          device.remaining_time if isinstance(device, SwitcherTimedBase) else None)
+        reading = Reading(
+            now,
+            "udp",
+            state,
+            device.power_consumption if isinstance(device, SwitcherPowerBase) else None,
+            device.remaining_time if isinstance(device, SwitcherTimedBase) else None,
+        )
         live = self.live.get(uid)
         if live is None or live.device.name != device.name or uid in self.dirty_devices:
             try:
@@ -149,10 +155,24 @@ class Control:
         devices = self.store.devices()
         for view in devices:
             live = self.live.get(view["id"])
-            view.update(online=False, busy=False, state=None, watts=None, remaining=None,
-                        power=False, timer=False, schedules=False, auto_shutdown=False,
-                        auth_required=False, age=None, reading_age=None, tcp=None, source=None,
-                        auto_seconds=None, schedule_summary=None)
+            view.update(
+                online=False,
+                busy=False,
+                state=None,
+                watts=None,
+                remaining=None,
+                power=False,
+                timer=False,
+                schedules=False,
+                auto_shutdown=False,
+                auth_required=False,
+                age=None,
+                reading_age=None,
+                tcp=None,
+                source=None,
+                auto_seconds=None,
+                schedule_summary=None,
+            )
             if live is None:
                 continue
             online = now - max(live.seen, live.tcp_at if live.tcp else 0) < STALE_AFTER
@@ -162,21 +182,35 @@ class Control:
             if live.schedules is not None:
                 items = live.schedules["items"]
                 stale = not online or time.time() - live.schedules["read_at"] >= SCHEDULE_TTL
-                summary = {"active": sum(row["enabled"] for row in items), "stale": stale,
-                           "next": None if stale else next_schedule(items, datetime.now(ISRAEL))}
-            view.update(online=online, busy=live.busy, state=live.reading.state if fresh else None,
-                        watts=live.reading.watts if fresh else None,
-                        remaining=live.reading.remaining if fresh else None,
-                        power=live.controllable and not auth_required, auth_required=bool(auth_required),
-                        timer=live.category in TIMED and not auth_required,
-                        schedules=live.category in SCHEDULED and not auth_required,
-                        auto_shutdown=live.category is DeviceCategory.POWER_PLUG and not auth_required,
-                        auto_seconds=live.auto_seconds if online and now - live.auto_at < SCHEDULE_TTL else None,
-                        age=int(now - live.seen), reading_age=int(now - live.reading.at),
-                        tcp=live.tcp if online and now - live.tcp_at < SCHEDULE_TTL else None,
-                        source=live.reading.source, schedule_summary=summary)
-        return {"discovery": self.discovery, "storage_error": self.storage_error,
-                "devices": devices, "alerts": self.store.history(alerts=True)}
+                summary = {
+                    "active": sum(row["enabled"] for row in items),
+                    "stale": stale,
+                    "next": None if stale else next_schedule(items, datetime.now(ISRAEL)),
+                }
+            view.update(
+                online=online,
+                busy=live.busy,
+                state=live.reading.state if fresh else None,
+                watts=live.reading.watts if fresh else None,
+                remaining=live.reading.remaining if fresh else None,
+                power=live.controllable and not auth_required,
+                auth_required=bool(auth_required),
+                timer=live.category in TIMED and not auth_required,
+                schedules=live.category in SCHEDULED and not auth_required,
+                auto_shutdown=live.category is DeviceCategory.POWER_PLUG and not auth_required,
+                auto_seconds=live.auto_seconds if online and now - live.auto_at < SCHEDULE_TTL else None,
+                age=int(now - live.seen),
+                reading_age=int(now - live.reading.at),
+                tcp=live.tcp if online and now - live.tcp_at < SCHEDULE_TTL else None,
+                source=live.reading.source,
+                schedule_summary=summary,
+            )
+        return {
+            "discovery": self.discovery,
+            "storage_error": self.storage_error,
+            "devices": devices,
+            "alerts": self.store.history(alerts=True),
+        }
 
     def target(self, uid):
         live = self.live.get(uid)
@@ -221,9 +255,12 @@ class Control:
         device = live.device
         entered = False
         try:
-            async with asyncio.timeout(3), self.api_factory(
-                device.device_type, device.ip_address, device.device_id, device.device_key, self.token
-            ) as api:
+            async with (
+                asyncio.timeout(3),
+                self.api_factory(
+                    device.device_type, device.ip_address, device.device_id, device.device_key, self.token
+                ) as api,
+            ):
                 entered = True
                 result = await getattr(api, method)(*args)
                 if not result.successful:
@@ -244,8 +281,13 @@ class Control:
             live.category, "get_state"
         )
         state = await self.call(live, method)
-        reading = Reading(time.monotonic(), "tcp", state.state.display, getattr(state, "power_consumption", None),
-                          getattr(state, "time_left", None) if live.category in TIMED else None)
+        reading = Reading(
+            time.monotonic(),
+            "tcp",
+            state.state.display,
+            getattr(state, "power_consumption", None),
+            getattr(state, "time_left", None) if live.category in TIMED else None,
+        )
         live.reading = reading
         if live.category is DeviceCategory.POWER_PLUG:
             with suppress(ValueError, AttributeError):
@@ -276,14 +318,19 @@ class Control:
         async with self.operation(live, changes_power=True), self.journal(uid, action) as outcome:
             # Clear a pre-command value before awaiting a potentially delivered write.
             live.reading = Reading(time.monotonic(), "unknown", None, None, None)
-            method, args = ("set_light", (desired, 0)) if live.category is DeviceCategory.LIGHT else (
-                "control_device", (Command.ON if on else Command.OFF, minutes or 0)
+            method, args = (
+                ("set_light", (desired, 0))
+                if live.category is DeviceCategory.LIGHT
+                else ("control_device", (Command.ON if on else Command.OFF, minutes or 0))
             )
             await self.write_once(live, method, args, outcome)
             observed = await verify_readback(
                 lambda: self.read_state(live),
-                lambda reading: reading.state == desired.display and (not minutes or timer_matches(reading.remaining, minutes)),
-                delays=(0.2, 0.5), errors=READ_ERRORS,
+                lambda reading: (
+                    reading.state == desired.display and (not minutes or timer_matches(reading.remaining, minutes))
+                ),
+                delays=(0.2, 0.5),
+                errors=READ_ERRORS,
             )
             if observed.matched:
                 outcome.verify()
@@ -324,8 +371,9 @@ class Control:
             async with self.journal(uid, "auto_shutdown_set" if minutes else "auto_shutdown_disable") as outcome:
                 live.auto_seconds = None
                 await self.write_once(live, "set_plug_auto_shutdown", (minutes,), outcome)
-                observed = await verify_readback(read, lambda seconds: seconds == minutes * 60,
-                                                 delays=(0.2, 0.5), errors=READ_ERRORS)
+                observed = await verify_readback(
+                    read, lambda seconds: seconds == minutes * 60, delays=(0.2, 0.5), errors=READ_ERRORS
+                )
                 if observed.matched:
                     outcome.verify()
                 return {"result": outcome.finish(), "seconds": live.auto_seconds}
@@ -333,8 +381,11 @@ class Control:
     async def read_schedules(self, live):
         try:
             records = schedule_records(await self.call(live, "get_schedules"))
-            live.schedules = {"items": [schedule_view(records[slot]) for slot in sorted(records, key=int)],
-                              "revision": schedule_revision(records), "read_at": time.time()}
+            live.schedules = {
+                "items": [schedule_view(records[slot]) for slot in sorted(records, key=int)],
+                "revision": schedule_revision(records),
+                "read_at": time.time(),
+            }
             return records
         except READ_ERRORS as error:
             raise DeviceError("schedule_read", 502) from error
@@ -360,8 +411,11 @@ class Control:
                     after = await self.read_schedules(live)
                     added = [row for slot, row in after.items() if slot not in before]
                     if new is not None:
-                        verified = (len(added) == 1 and all(after.get(slot) == record for slot, record in before.items())
-                                    and added[0][1:12] == schedule_creation_fields(*args))
+                        verified = (
+                            len(added) == 1
+                            and all(after.get(slot) == record for slot, record in before.items())
+                            and added[0][1:12] == schedule_creation_fields(*args)
+                        )
                     else:
                         verified = after == wanted
                     if verified:
@@ -374,7 +428,9 @@ class Control:
     def schedule_change(before, new, delete, toggle, edit, category):
         wanted = before.copy()
         if new is not None:
-            duplicate = any(all(schedule_view(row)[key] == value for key, value in new.items()) for row in before.values())
+            duplicate = any(
+                all(schedule_view(row)[key] == value for key, value in new.items()) for row in before.values()
+            )
             if duplicate:
                 raise DeviceError("schedule_duplicate")
             today = datetime.now(ISRAEL).date()
@@ -395,9 +451,12 @@ class Control:
             if category is not DeviceCategory.POWER_PLUG or not schedule_view(record)["editable"]:
                 raise DeviceError("unsupported")
             wanted[slot] = weekly_record(record, edit[1], datetime.now(ISRAEL).date())
-            if any(row[2:3] == wanted[slot][2:3] and all(
-                schedule_view(row)[key] == edit[1][key] for key in ("start", "end")
-            ) for other, row in before.items() if other != slot):
+            if any(
+                row[2:3] == wanted[slot][2:3]
+                and all(schedule_view(row)[key] == edit[1][key] for key in ("start", "end"))
+                for other, row in before.items()
+                if other != slot
+            ):
                 raise DeviceError("schedule_duplicate")
             action = "schedule_edit"
         return action, "update_schedule", (wanted[slot],), wanted

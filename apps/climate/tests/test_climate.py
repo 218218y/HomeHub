@@ -21,10 +21,19 @@ HEADERS = {"Origin": ORIGIN, "X-Climate-Client": "web"}
 
 
 def rule(**overrides):
-    return scheduler.normalize(Schedule(**{
-        "name": "משרד", "kind": "weekly", "action": {"power": True}, "time": "08:00",
-        "devices": [DEVICE], "days": [6], **overrides,
-    }))
+    return scheduler.normalize(
+        Schedule(
+            **{
+                "name": "משרד",
+                "kind": "weekly",
+                "action": {"power": True},
+                "time": "08:00",
+                "devices": [DEVICE],
+                "days": [6],
+                **overrides,
+            }
+        )
+    )
 
 
 def saved(item, cursor):
@@ -78,8 +87,10 @@ class CommandResultTests(unittest.IsolatedAsyncioTestCase):
             store = Store(Path(folder) / "store.db")
             try:
                 controller = Controller(store)
-                with patch.object(Controller, "command", new=AsyncMock(side_effect=ValueError("after the write"))), \
-                        self.assertLogs("backend.controller", "ERROR"):
+                with (
+                    patch.object(Controller, "command", new=AsyncMock(side_effect=ValueError("after the write"))),
+                    self.assertLogs("backend.controller", "ERROR"),
+                ):
                     result = await controller.manual(DEVICE, {"power": 1})
                 self.assertEqual(result["status"], "unknown")
                 self.assertEqual(result["outcome"], {"state": "uncertain", "code": "unknown", "retryable": False})
@@ -104,8 +115,16 @@ class AddressChangeTests(unittest.IsolatedAsyncioTestCase):
         self.store = Store(Path(directory) / "store.db")
         self.addCleanup(self.store.db.close)
         self.controller = Controller(self.store)
-        self.entry = {"name": "סלון", "area": "קומה א", "favorite": True, "ip": "192.168.1.20",
-                      "version": 2, "firmware": "", "model": "", "hidden": False}
+        self.entry = {
+            "name": "סלון",
+            "area": "קומה א",
+            "favorite": True,
+            "ip": "192.168.1.20",
+            "version": 2,
+            "firmware": "",
+            "model": "",
+            "hidden": False,
+        }
         with self.store.transaction():
             self.store.put("devices", DEVICE, self.entry)
         self.stale = object()
@@ -224,7 +243,10 @@ class Execution(unittest.IsolatedAsyncioTestCase):
                 fake = AsyncMock()
                 fake.version = 2
                 fake.read.side_effect = [{**base, "AutoClean": value} for value in (0, 1, settled)]
-                with patch.object(lan.Session, "connect", return_value=fake), patch("backend.controller.CLEAN_CONFIRM_DELAY", 0):
+                with (
+                    patch.object(lan.Session, "connect", return_value=fake),
+                    patch("backend.controller.CLEAN_CONFIRM_DELAY", 0),
+                ):
                     controller = Controller(self.store)
                     result = await controller.command(DEVICE, {"clean": 1})
                 self.assertEqual(result, expected)
@@ -239,14 +261,19 @@ class ApiTests(unittest.TestCase):
             (root / "index.html").write_text("<h1>Climate</h1>")
             app = create_app(root / "test.sqlite", root, 38733)
             headers = {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Dest": "iframe"}
-            with patch.object(lan, "discover", new=AsyncMock(return_value={})), TestClient(app, base_url=ORIGIN) as client:
+            with (
+                patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                TestClient(app, base_url=ORIGIN) as client,
+            ):
                 allowed = client.get("/?homeShortcut=a%3Ab", headers=headers)
                 self.assertEqual(allowed.status_code, 200)
                 self.assertIn("frame-ancestors http://127.0.0.1:38888", allowed.headers["Content-Security-Policy"])
                 self.assertNotIn("X-Frame-Options", allowed.headers)
                 for path, request_headers in [
-                    ("/", headers), ("/?homeShortcut=a&homeShortcut=b", headers),
-                    ("/?homeShortcut=../api", headers), ("/?homeShortcut=a", {}),
+                    ("/", headers),
+                    ("/?homeShortcut=a&homeShortcut=b", headers),
+                    ("/?homeShortcut=../api", headers),
+                    ("/?homeShortcut=a", {}),
                     ("/?homeShortcut=a", {**headers, "Sec-Fetch-Site": "cross-site"}),
                     ("/?homeShortcut=a", {**headers, "Sec-Fetch-Dest": "document"}),
                     ("/api/devices?homeShortcut=a", headers),
@@ -262,18 +289,23 @@ class ApiTests(unittest.TestCase):
     def test_a_group_that_changed_after_it_was_shown_is_not_executed(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / 'index.html').write_text('<h1>Climate</h1>')
-            app = create_app(root / 'test.sqlite', root, 38733)
+            (root / "index.html").write_text("<h1>Climate</h1>")
+            app = create_app(root / "test.sqlite", root, 38733)
             device_id = "001122334455"
-            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
-                  patch.object(Controller, "device", return_value={"capabilities": ["power", "temperature"]}),
-                  patch.object(Controller, "devices", return_value=[]),
-                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})) as manual,
-                  TestClient(app, base_url=ORIGIN) as client):
+            with (
+                patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                patch.object(Controller, "device", return_value={"capabilities": ["power", "temperature"]}),
+                patch.object(Controller, "devices", return_value=[]),
+                patch.object(
+                    Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})
+                ) as manual,
+                TestClient(app, base_url=ORIGIN) as client,
+            ):
                 client.get("/")
                 headers = {**HEADERS}
-                saved = client.post("/api/groups", json={"name": "Evening", "actions": {device_id: {"power": 1}}},
-                                    headers=headers)
+                saved = client.post(
+                    "/api/groups", json={"name": "Evening", "actions": {device_id: {"power": 1}}}, headers=headers
+                )
                 self.assertEqual(saved.status_code, 200, saved.text)
                 path = f"/api/groups/{saved.json()['id']}"
                 shown = client.get("/api/groups", headers=headers).json()[0]["revision"]
@@ -281,7 +313,9 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(run.status_code, 200, run.text)
                 manual.assert_awaited_once_with(device_id, {"power": 1})
 
-                renamed = client.patch(path, json={"name": "Night", "actions": {device_id: {"power": 1}}}, headers=headers)
+                renamed = client.patch(
+                    path, json={"name": "Night", "actions": {device_id: {"power": 1}}}, headers=headers
+                )
                 self.assertEqual(renamed.status_code, 200)
                 self.assertEqual(client.get("/api/groups", headers=headers).json()[0]["revision"], shown)
 
@@ -297,15 +331,19 @@ class ApiTests(unittest.TestCase):
     def test_only_a_refusal_made_before_any_command_says_nothing_was_sent(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / 'index.html').write_text('<h1>Climate</h1>')
-            app = create_app(root / 'test.sqlite', root, 38733, api_key="fixture-key")
+            (root / "index.html").write_text("<h1>Climate</h1>")
+            app = create_app(root / "test.sqlite", root, 38733, api_key="fixture-key")
             device_id = "001122334455"
             known = {"capabilities": ["power", "temperature"]}
-            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
-                  patch.object(Controller, "device", side_effect=lambda id: known if id == device_id else None),
-                  patch.object(Controller, "devices", return_value=[]),
-                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})) as manual,
-                  TestClient(app, base_url=ORIGIN, raise_server_exceptions=False) as client):
+            with (
+                patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                patch.object(Controller, "device", side_effect=lambda id: known if id == device_id else None),
+                patch.object(Controller, "devices", return_value=[]),
+                patch.object(
+                    Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})
+                ) as manual,
+                TestClient(app, base_url=ORIGIN, raise_server_exceptions=False) as client,
+            ):
                 state = f"/api/devices/{device_id}/state"
 
                 def marked(response, status):
@@ -314,7 +352,9 @@ class ApiTests(unittest.TestCase):
 
                 marked(client.patch(state, json={"power": 1}), 401)
                 client.get("/")
-                marked(client.patch(state, json={"power": 1}, headers={**HEADERS, "Origin": "https://example.org"}), 403)
+                marked(
+                    client.patch(state, json={"power": 1}, headers={**HEADERS, "Origin": "https://example.org"}), 403
+                )
                 marked(client.patch(state, content=b" " * (512 * 1024 + 1), headers=HEADERS), 413)
                 marked(client.patch(state, json={"power": 7}, headers=HEADERS), 422)
                 marked(client.patch(state, json={"power": 0, "temperature": 24}, headers=HEADERS), 422)
@@ -334,16 +374,22 @@ class ApiTests(unittest.TestCase):
     def test_a_page_runs_only_the_scene_it_displayed(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / 'index.html').write_text('<h1>Climate</h1>')
-            app = create_app(root / 'test.sqlite', root, 38733, api_key="fixture-key")
+            (root / "index.html").write_text("<h1>Climate</h1>")
+            app = create_app(root / "test.sqlite", root, 38733, api_key="fixture-key")
             device_id = "001122334455"
-            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
-                  patch.object(Controller, "device", return_value={"capabilities": ["power"]}),
-                  patch.object(Controller, "devices", return_value=[]),
-                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})) as manual,
-                  TestClient(app, base_url=ORIGIN) as client):
+            with (
+                patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                patch.object(Controller, "device", return_value={"capabilities": ["power"]}),
+                patch.object(Controller, "devices", return_value=[]),
+                patch.object(
+                    Controller, "manual", new=AsyncMock(return_value={"device": device_id, "status": "verified"})
+                ) as manual,
+                TestClient(app, base_url=ORIGIN) as client,
+            ):
                 client.get("/")
-                saved = client.post("/api/groups", headers=HEADERS, json={"name": "Evening", "actions": {device_id: {"power": 1}}})
+                saved = client.post(
+                    "/api/groups", headers=HEADERS, json={"name": "Evening", "actions": {device_id: {"power": 1}}}
+                )
                 path = f"/api/groups/{saved.json()['id']}/execute"
 
                 unnamed = client.post(path, headers=HEADERS)
@@ -359,17 +405,24 @@ class ApiTests(unittest.TestCase):
     def test_a_scene_with_one_invalid_action_commands_no_device(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / 'index.html').write_text('<h1>Climate</h1>')
-            app = create_app(root / 'test.sqlite', root, 38733)
+            (root / "index.html").write_text("<h1>Climate</h1>")
+            app = create_app(root / "test.sqlite", root, 38733)
             valid, invalid = "001122334455", "66778899aabb"
-            with (patch.object(lan, "discover", new=AsyncMock(return_value={})),
-                  patch.object(Controller, "device", return_value={"capabilities": ["power", "temperature"]}),
-                  patch.object(Controller, "devices", return_value=[]),
-                  patch.object(Controller, "manual", new=AsyncMock(return_value={"device": valid, "status": "verified"})) as manual,
-                  TestClient(app, base_url=ORIGIN) as client):
+            with (
+                patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                patch.object(Controller, "device", return_value={"capabilities": ["power", "temperature"]}),
+                patch.object(Controller, "devices", return_value=[]),
+                patch.object(
+                    Controller, "manual", new=AsyncMock(return_value={"device": valid, "status": "verified"})
+                ) as manual,
+                TestClient(app, base_url=ORIGIN) as client,
+            ):
                 client.get("/")
-                saved = client.post("/api/groups", headers=HEADERS,
-                                    json={"name": "Evening", "actions": {valid: {"power": 1}, invalid: {"power": 0}}})
+                saved = client.post(
+                    "/api/groups",
+                    headers=HEADERS,
+                    json={"name": "Evening", "actions": {valid: {"power": 1}, invalid: {"power": 0}}},
+                )
                 self.assertEqual(saved.status_code, 200, saved.text)
 
                 def reject_one(action):
@@ -378,7 +431,9 @@ class ApiTests(unittest.TestCase):
 
                 with patch("backend.group_service.validate_action", side_effect=reject_one):
                     shown = client.get("/api/groups", headers=HEADERS).json()[0]["revision"]
-                    refused = client.post(f"/api/groups/{saved.json()['id']}/execute", params={"revision": shown}, headers=HEADERS)
+                    refused = client.post(
+                        f"/api/groups/{saved.json()['id']}/execute", params={"revision": shown}, headers=HEADERS
+                    )
                 self.assertEqual(refused.status_code, 422, refused.text)
                 manual.assert_not_awaited()
 
@@ -387,13 +442,26 @@ class ApiTests(unittest.TestCase):
             root = Path(folder)
             (root / "index.html").write_text("<h1>Climate</h1>")
             app = create_app(root / "test.sqlite", root, 38733)
-            with patch.object(lan, "discover", new=AsyncMock(return_value={})), TestClient(app, base_url=ORIGIN) as client:
+            with (
+                patch.object(lan, "discover", new=AsyncMock(return_value={})),
+                TestClient(app, base_url=ORIGIN) as client,
+            ):
                 self.assertEqual(client.get("/api/devices").status_code, 401)
                 self.assertEqual(client.get("/", headers={"Host": "another.local"}).status_code, 403)
                 self.assertEqual(client.get("/").status_code, 200)
-                self.assertEqual(client.post("/api/discovery", json={}, headers={**HEADERS, "Origin": "https://example.org"}).status_code, 403)
-                backup = {"version": 1, "display": {}, "devices": {DEVICE: {"name": "משרד"}},
-                          "schedules": [rule()], "groups": []}
+                self.assertEqual(
+                    client.post(
+                        "/api/discovery", json={}, headers={**HEADERS, "Origin": "https://example.org"}
+                    ).status_code,
+                    403,
+                )
+                backup = {
+                    "version": 1,
+                    "display": {},
+                    "devices": {DEVICE: {"name": "משרד"}},
+                    "schedules": [rule()],
+                    "groups": [],
+                }
                 self.assertEqual(client.post("/api/backup", json=backup, headers=HEADERS).status_code, 200)
                 self.assertEqual(client.get("/api/schedules").json()[0]["source"], "local")
                 self.assertTrue(client.get("/api/backup").json()["schedules"])

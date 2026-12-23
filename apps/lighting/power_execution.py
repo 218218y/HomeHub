@@ -44,8 +44,12 @@ class PowerProject:
         self.target = target
         self.connection = None
         self.parameters = {"p_home": home, "p_node": node, "p_protocol": 1, "p_version": 1}
-        self.headers = {"apikey": publishable_key, "authorization": f"Bearer {access_token}",
-                        "content-type": "application/json", "cache-control": "no-store"}
+        self.headers = {
+            "apikey": publishable_key,
+            "authorization": f"Bearer {access_token}",
+            "content-type": "application/json",
+            "cache-control": "no-store",
+        }
 
     @classmethod
     def configured(cls, value):
@@ -54,24 +58,40 @@ class PowerProject:
         if not isinstance(origin, str) or len(origin) > 81:
             raise ValueError("Invalid Lighting coordination project.")
         url = urlsplit(origin)
-        if (not url.hostname or origin != f"https://{url.hostname}"
-                or not (PROJECT.fullmatch(url.hostname) or LOCAL_AUTHORITY.fullmatch(url.hostname))):
+        if (
+            not url.hostname
+            or origin != f"https://{url.hostname}"
+            or not (PROJECT.fullmatch(url.hostname) or LOCAL_AUTHORITY.fullmatch(url.hostname))
+        ):
             raise ValueError("Invalid Lighting coordination project.")
-        if (not all(matches(UUID, config[key], 36) for key in ("home", "node"))
-                or not (matches(PUBLISHABLE_KEY, config["publishableKey"], 4096)
-                        or has_role(config["publishableKey"], "anon", 4096))
-                or not has_role(config["accessToken"], "authenticated", 8192)):
+        if (
+            not all(matches(UUID, config[key], 36) for key in ("home", "node"))
+            or not (
+                matches(PUBLISHABLE_KEY, config["publishableKey"], 4096)
+                or has_role(config["publishableKey"], "anon", 4096)
+            )
+            or not has_role(config["accessToken"], "authenticated", 8192)
+        ):
             raise ValueError("Invalid Lighting coordination credentials.")
-        return cls(lambda: http.client.HTTPSConnection(url.hostname, timeout=5), config["home"], config["node"],
-                   config["publishableKey"], config["accessToken"])
+        return cls(
+            lambda: http.client.HTTPSConnection(url.hostname, timeout=5),
+            config["home"],
+            config["node"],
+            config["publishableKey"],
+            config["accessToken"],
+        )
 
     def _post(self, operation, parameters):
         if self.connection is None:
             self.connection = self.target()
         connection = self.connection
         try:
-            connection.request("POST", f"/rest/v1/rpc/homehub_lighting_power_{operation}",
-                               json.dumps(self.parameters | parameters), self.headers)
+            connection.request(
+                "POST",
+                f"/rest/v1/rpc/homehub_lighting_power_{operation}",
+                json.dumps(self.parameters | parameters),
+                self.headers,
+            )
             response = connection.getresponse()
             if response.status != 200:
                 raise ValueError("Lighting coordination was denied.")
@@ -93,9 +113,14 @@ class PowerProject:
             raise ValueError("Invalid Lighting catalog device.")
         plan = object_fields(plan, "occurrenceUtc", "deviceRevision", "definitionRevision", "power")
         occurrence = plan["occurrenceUtc"]
-        if (not matches(UTC, occurrence, 27) or type(plan["power"]) is not bool
-                or not all(type(plan[name]) is int and 1 <= plan[name] <= 9007199254740991
-                           for name in ("deviceRevision", "definitionRevision"))):
+        if (
+            not matches(UTC, occurrence, 27)
+            or type(plan["power"]) is not bool
+            or not all(
+                type(plan[name]) is int and 1 <= plan[name] <= 9007199254740991
+                for name in ("deviceRevision", "definitionRevision")
+            )
+        ):
             raise ValueError("Invalid Lighting execution plan.")
         due = datetime.fromisoformat(occurrence)
         timings = dict.fromkeys(("claim", "begin", "wire", "finish"))
@@ -104,18 +129,29 @@ class PowerProject:
             return {"outcome": outcome, "occurrenceUtc": occurrence_utc, "evidence": evidence, "timingsMs": timings}
 
         phase = time.perf_counter()
-        claim = await asyncio.to_thread(self._post, "plan_claim", {
-            "p_version": 2, "p_device": device, "p_occurrence": occurrence, "p_device_revision": plan["deviceRevision"],
-            "p_definition_revision": plan["definitionRevision"], "p_power": plan["power"],
-        })
+        claim = await asyncio.to_thread(
+            self._post,
+            "plan_claim",
+            {
+                "p_version": 2,
+                "p_device": device,
+                "p_occurrence": occurrence,
+                "p_device_revision": plan["deviceRevision"],
+                "p_definition_revision": plan["definitionRevision"],
+                "p_power": plan["power"],
+            },
+        )
         timings["claim"] = round((time.perf_counter() - phase) * 1000)
         if claim is None:
             return receipt("notClaimed", "noClaim", None)
         claim = object_fields(claim, "id", "token", "vendorRef", "power", "occurrenceUtc")
-        if (not all(matches(UUID, claim[key], 36) for key in ("id", "token"))
-                or claim["vendorRef"] != vendor_ref or claim["power"] is not plan["power"]
-                or not matches(UTC, claim["occurrenceUtc"], 27)
-                or datetime.fromisoformat(claim["occurrenceUtc"]) != due):
+        if (
+            not all(matches(UUID, claim[key], 36) for key in ("id", "token"))
+            or claim["vendorRef"] != vendor_ref
+            or claim["power"] is not plan["power"]
+            or not matches(UTC, claim["occurrenceUtc"], 27)
+            or datetime.fromisoformat(claim["occurrenceUtc"]) != due
+        ):
             raise ValueError("Invalid Lighting dispatch claim.")
         proof = {"p_id": claim["id"], "p_token": claim["token"]}
         phase = time.perf_counter()

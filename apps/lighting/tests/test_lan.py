@@ -8,9 +8,11 @@ import lan
 
 class TestDiscovery(unittest.TestCase):
     def test_requires_matching_source_and_stable_id(self):
-        reply = (b"HTTP/1.1 200 OK\r\nLocation: yeelight://192.168.10.20:55443\r\n"
-                 b"Id: 0xABCD\r\nmodel: ceiling4\r\nfw_ver: 45\r\n"
-                 b"support: get_prop bg_set_bright set_bright\r\n\r\n")
+        reply = (
+            b"HTTP/1.1 200 OK\r\nLocation: yeelight://192.168.10.20:55443\r\n"
+            b"Id: 0xABCD\r\nmodel: ceiling4\r\nfw_ver: 45\r\n"
+            b"support: get_prop bg_set_bright set_bright\r\n\r\n"
+        )
         device = lan.parse_discovery(reply, "192.168.10.20")
         self.assertEqual((device.id, device.model, device.firmware), ("0xabcd", "ceiling4", "45"))
         self.assertIn("bg_set_bright", device.commands)
@@ -25,11 +27,13 @@ class TestIsolatedTransport(unittest.IsolatedAsyncioTestCase):
         from coordinated_power import verified_power_connection
 
         address = "192.168.10.20"
-        with (patch.object(lan.hardware_scope, "TEST_SCOPE", "a" * 32),
-              patch.object(lan.psutil, "net_if_addrs") as interfaces,
-              patch.object(lan.socket, "socket") as socket,
-              patch.object(lan, "_AsyncBulb") as bulb,
-              patch("coordinated_power.asyncio.open_connection", new_callable=AsyncMock) as connect):
+        with (
+            patch.object(lan.hardware_scope, "TEST_SCOPE", "a" * 32),
+            patch.object(lan.psutil, "net_if_addrs") as interfaces,
+            patch.object(lan.socket, "socket") as socket,
+            patch.object(lan, "_AsyncBulb") as bulb,
+            patch("coordinated_power.asyncio.open_connection", new_callable=AsyncMock) as connect,
+        ):
             self.assertEqual(lan.interfaces(), {})
             self.assertEqual(await lan.discover(), ({}, 0, 0))
             self.assertEqual(await lan.discover(address), ({}, 0, 0))
@@ -52,14 +56,22 @@ class TestIsolatedTransport(unittest.IsolatedAsyncioTestCase):
 
 class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.state = {"power": "on", "bright": "63", "flowing": "0", "active_mode": "0",
-                      "bg_power": "on", "bg_bright": "32", "bg_flowing": "0"}
+        self.state = {
+            "power": "on",
+            "bright": "63",
+            "flowing": "0",
+            "active_mode": "0",
+            "bg_power": "on",
+            "bg_bright": "32",
+            "bg_flowing": "0",
+        }
         self.writes = []
         self.methods = []
         self.connections = 0
         self.external_change = False
-        self.device = lan.Device("0x1", "127.0.0.1", "fixture", "1", "",
-                                 ("get_prop", "set_bright", "bg_set_bright", "cron_get"))
+        self.device = lan.Device(
+            "0x1", "127.0.0.1", "fixture", "1", "", ("get_prop", "set_bright", "bg_set_bright", "cron_get")
+        )
         server = await asyncio.start_server(self.serve, self.device.ip, 0)
         self.addAsyncCleanup(server.wait_closed)
         self.addCleanup(server.close)
@@ -86,7 +98,7 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
                 reply = (json.dumps({"id": request["id"], "result": values}) + "\r\n").encode()
                 writer.write(reply[:5])
                 await writer.drain()
-                await asyncio.sleep(.01)
+                await asyncio.sleep(0.01)
                 writer.write(reply[5:])
                 await writer.drain()
         finally:
@@ -110,7 +122,10 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
         lamp = lan.Device("0x1", target, "fixture", "1", "", ("get_prop", "set_power"))
         unrelated = lan.Device("0x2", other, "fixture", "1", "", ())
         search = AsyncMock(return_value={lamp.id: lamp, unrelated.id: unrelated})
-        with patch.object(lan, "interfaces", return_value={"192.168.10.10": "192.168.10.255"}), patch.object(lan, "search", search):
+        with (
+            patch.object(lan, "interfaces", return_value={"192.168.10.10": "192.168.10.255"}),
+            patch.object(lan, "search", search),
+        ):
             devices, _, _ = await lan.discover(target)
         search.assert_awaited_once_with("192.168.10.10", (target, lan.GROUP, "192.168.10.255"), 1.3, target)
         self.assertEqual(devices, {lamp.id: lamp})
@@ -130,7 +145,10 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
         other = lan.Device("0x2", self.device.ip, "fixture", "1", "", ())
         with patch.object(lan, "local_ipv4", return_value=self.device.ip):
             for found in ({}, {other.id: other}, {other.id: other, self.device.id: self.device}):
-                with self.subTest(found=found.keys()), patch.object(lan, "discover", AsyncMock(return_value=(found, 1, 1))):
+                with (
+                    self.subTest(found=found.keys()),
+                    patch.object(lan, "discover", AsyncMock(return_value=(found, 1, 1))),
+                ):
                     with self.assertRaisesRegex(ValueError, "not uniquely confirmed"):
                         await lan.diagnose(self.device.ip, expected_id=self.device.id)
         self.assertEqual(self.connections, 0)
@@ -153,10 +171,15 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
         before = self.state.copy()
         results = await lan.test_brightness(self.device)
         self.assertEqual(self.state, before)
-        self.assertTrue(all(result["channel_isolation_verified"] and result["original_state_verified"]
-                            for result in results.values()))
-        self.assertEqual(self.writes, [("set_bright", 68), ("set_bright", 63),
-                                       ("bg_set_bright", 37), ("bg_set_bright", 32)])
+        self.assertTrue(
+            all(
+                result["channel_isolation_verified"] and result["original_state_verified"]
+                for result in results.values()
+            )
+        )
+        self.assertEqual(
+            self.writes, [("set_bright", 68), ("set_bright", 63), ("bg_set_bright", 37), ("bg_set_bright", 32)]
+        )
 
     async def test_stops_on_unexpected_state_and_avoids_more_writes(self):
         self.external_change = True

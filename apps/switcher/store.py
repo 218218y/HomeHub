@@ -6,31 +6,46 @@ from local_home.storage import SQLiteStore
 
 class Store(SQLiteStore):
     def __init__(self, path):
-        super().__init__(path, ("""
+        super().__init__(
+            path,
+            (
+                """
             CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, model TEXT NOT NULL,
                 alias TEXT NOT NULL DEFAULT '', room TEXT NOT NULL DEFAULT '',
                 favorite INTEGER NOT NULL DEFAULT 0
-            )""", """
+            )""",
+                """
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, action TEXT NOT NULL,
                 result TEXT NOT NULL, at REAL NOT NULL
             )""",
-        ), timeout=0.15, rows=True, migrations=((
-            "ALTER TABLE events ADD COLUMN finished REAL",
-            "ALTER TABLE events ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0",
-            "UPDATE events SET acknowledged=1",
-        ),))
+            ),
+            timeout=0.15,
+            rows=True,
+            migrations=(
+                (
+                    "ALTER TABLE events ADD COLUMN finished REAL",
+                    "ALTER TABLE events ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0",
+                    "UPDATE events SET acknowledged=1",
+                ),
+            ),
+        )
         with self.transaction():
-            self.db.execute("UPDATE events SET result=?, finished=? WHERE result=?",
-                            (recovery_status("pending", "unverified"), time.time(), "pending"))
+            self.db.execute(
+                "UPDATE events SET result=?, finished=? WHERE result=?",
+                (recovery_status("pending", "unverified"), time.time(), "pending"),
+            )
 
     def remember(self, uid, name, model):
         with self.transaction():
-            self.db.execute("""
+            self.db.execute(
+                """
                 INSERT INTO devices (id, name, model) VALUES (?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, model=excluded.model
-            """, (uid, name, model))
+            """,
+                (uid, name, model),
+            )
 
     def preferences(self, uid, changes):
         columns = [key for key in ("alias", "room", "favorite") if key in changes]
@@ -38,15 +53,16 @@ class Store(SQLiteStore):
             return False
         fields = ", ".join(f"{column}=?" for column in columns)
         with self.transaction():
-            return self.db.execute(
-                f"UPDATE devices SET {fields} WHERE id=?",
-                (*(changes[key] for key in columns), uid),
-            ).rowcount == 1
+            return (
+                self.db.execute(
+                    f"UPDATE devices SET {fields} WHERE id=?",
+                    (*(changes[key] for key in columns), uid),
+                ).rowcount
+                == 1
+            )
 
     def devices(self):
-        return [dict(row) for row in self.db.execute(
-            "SELECT * FROM devices ORDER BY favorite DESC, room, name, id"
-        )]
+        return [dict(row) for row in self.db.execute("SELECT * FROM devices ORDER BY favorite DESC, room, name, id")]
 
     def begin(self, uid, action):
         with self.transaction():
@@ -60,38 +76,58 @@ class Store(SQLiteStore):
         with self.transaction():
             self.db.execute("UPDATE events SET result=?, finished=? WHERE id=?", (result, time.time(), event))
             if result in {"failed", "unverified"}:
-                self.db.execute("""
+                self.db.execute(
+                    """
                     UPDATE events SET acknowledged=1 WHERE id < ?
                     AND (result='unverified' OR (result='failed' AND action='off'))
                     AND (device_id, action) = (SELECT device_id, action FROM events WHERE id=?)
-                """, (event, event))
-            self.db.execute("""
+                """,
+                    (event, event),
+                )
+            self.db.execute(
+                """
                 DELETE FROM events WHERE id <= ? AND result != 'pending'
                 AND (acknowledged=1 OR (result != 'unverified' AND NOT (result='failed' AND action='off')))
-            """, (event - 500,))
+            """,
+                (event - 500,),
+            )
 
     def acknowledge(self, event):
         with self.transaction():
-            return self.db.execute(
-                """UPDATE events SET acknowledged=1 WHERE id=?
-                   AND (result='unverified' OR (result='failed' AND action='off'))""", (event,)
-            ).rowcount == 1
+            return (
+                self.db.execute(
+                    """UPDATE events SET acknowledged=1 WHERE id=?
+                   AND (result='unverified' OR (result='failed' AND action='off'))""",
+                    (event,),
+                ).rowcount
+                == 1
+            )
 
     def history(self, alerts=False):
-        condition = "WHERE (result='unverified' OR (result='failed' AND action='off')) AND acknowledged=0" if alerts else ""
-        return [dict(row) for row in self.db.execute(f"""
+        condition = (
+            "WHERE (result='unverified' OR (result='failed' AND action='off')) AND acknowledged=0" if alerts else ""
+        )
+        return [
+            dict(row)
+            for row in self.db.execute(f"""
             SELECT events.*, COALESCE(NULLIF(devices.alias, ''), devices.name) AS name
             FROM events JOIN devices ON devices.id=events.device_id
             {condition} ORDER BY events.id DESC LIMIT 500
-        """)]
+        """)
+        ]
 
     def export_preferences(self):
-        return [{"id": row["id"], "alias": row["alias"], "room": row["room"],
-                 "favorite": bool(row["favorite"])} for row in self.devices()]
+        return [
+            {"id": row["id"], "alias": row["alias"], "room": row["room"], "favorite": bool(row["favorite"])}
+            for row in self.devices()
+        ]
 
     def restore_preferences(self, rows):
         with self.transaction():
-            return sum(self.db.execute(
-                "UPDATE devices SET alias=?, room=?, favorite=? WHERE id=?",
-                (row.alias, row.room, row.favorite, row.id),
-            ).rowcount for row in rows)
+            return sum(
+                self.db.execute(
+                    "UPDATE devices SET alias=?, room=?, favorite=? WHERE id=?",
+                    (row.alias, row.room, row.favorite, row.id),
+                ).rowcount
+                for row in rows
+            )

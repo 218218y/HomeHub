@@ -24,18 +24,26 @@ class HardwareOwnershipTests(unittest.TestCase):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_owner_death_releases_exclusion_across_processes(self):
-        owner = self.enterContext(subprocess.Popen([
-            # The Windows venv launcher may use a second process. Start the
-            # interpreter directly so terminate() targets the actual owner.
-            sys._base_executable, "-c",
-            "from pathlib import Path\n"
-            "import sys, hardware_ownership as hw\n"
-            "hw.NAME = sys.argv[1]\n"
-            "with hw.hold_hardware():\n"
-            "    Path(sys.argv[2]).touch()\n"
-            "    sys.stdin.read()\n",
-            self.name, str(self.directory / "held"),
-        ], stdin=subprocess.PIPE, cwd=Path(hardware_ownership.__file__).parent))
+        owner = self.enterContext(
+            subprocess.Popen(
+                [
+                    # The Windows venv launcher may use a second process. Start the
+                    # interpreter directly so terminate() targets the actual owner.
+                    sys._base_executable,
+                    "-c",
+                    "from pathlib import Path\n"
+                    "import sys, hardware_ownership as hw\n"
+                    "hw.NAME = sys.argv[1]\n"
+                    "with hw.hold_hardware():\n"
+                    "    Path(sys.argv[2]).touch()\n"
+                    "    sys.stdin.read()\n",
+                    self.name,
+                    str(self.directory / "held"),
+                ],
+                stdin=subprocess.PIPE,
+                cwd=Path(hardware_ownership.__file__).parent,
+            )
+        )
 
         def terminate():
             if owner.poll() is None:
@@ -72,7 +80,7 @@ class HardwareOwnershipTests(unittest.TestCase):
     def wait_for_marker(self, owner, marker):
         deadline = monotonic() + 10
         while monotonic() < deadline and owner.poll() is None and not marker.exists():
-            sleep(.02)
+            sleep(0.02)
         self.assertTrue(marker.exists(), "The subprocess did not acquire the native reservation")
 
     def test_hardware_runtime_and_cli_are_refused_before_starting_work(self):
@@ -85,15 +93,22 @@ class HardwareOwnershipTests(unittest.TestCase):
                     self.fail("A competing server started")
             fake_controller.assert_not_called()
             self.assertFalse(database.exists())
-            with (patch("run.lan.diagnose", new_callable=AsyncMock) as read,
-                  patch("run.lan.discover", new_callable=AsyncMock) as discover):
+            with (
+                patch("run.lan.diagnose", new_callable=AsyncMock) as read,
+                patch("run.lan.discover", new_callable=AsyncMock) as discover,
+            ):
                 for write_id, read_id in ((None, None), ("0x1", None), (None, "0x1")):
                     with self.assertRaisesRegex(OSError, "already held"):
-                        asyncio.run(diagnostic(SimpleNamespace(ip="192.168.1.10", verify_brightness=write_id,
-                                                               expect_id=read_id)))
+                        asyncio.run(
+                            diagnostic(
+                                SimpleNamespace(ip="192.168.1.10", verify_brightness=write_id, expect_id=read_id)
+                            )
+                        )
                 read.assert_not_awaited()
                 discover.assert_not_awaited()
-            with TestClient(create_app(data=self.directory / "preflight.sqlite3", preflight=True), base_url=url) as client:
+            with TestClient(
+                create_app(data=self.directory / "preflight.sqlite3", preflight=True), base_url=url
+            ) as client:
                 response = client.get("/health")
                 self.assertEqual(response.status_code, 200)
                 self.assertTrue(response.json()["preflight"])

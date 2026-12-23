@@ -62,7 +62,9 @@ class ScheduledCommand(BaseModel):
     budgetMs: StrictInt = Field(ge=1, le=12000)
 
 
-def create_app(port, database, credentials, *, preflight=False, web=WEB, device_factory=Devices, import_factory=XiaomiImport):
+def create_app(
+    port, database, credentials, *, preflight=False, web=WEB, device_factory=Devices, import_factory=XiaomiImport
+):
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
     session = secrets.token_urlsafe(32)
@@ -117,16 +119,26 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
         if path.startswith("/api/"):
             if not hmac.compare_digest(request.cookies.get(COOKIE, "").encode(), session.encode()):
                 return JSONResponse({"detail": "sessionExpired"}, 401)
-            if (headers.get("x-aircare-client") != "web" or headers.get("sec-fetch-site", "same-origin") != "same-origin" or
-                    request.method not in {"GET", "HEAD"} and headers.get("origin") != origin):
+            if (
+                headers.get("x-aircare-client") != "web"
+                or headers.get("sec-fetch-site", "same-origin") != "same-origin"
+                or request.method not in {"GET", "HEAD"}
+                and headers.get("origin") != origin
+            ):
                 return Response(status_code=403)
             size = headers.get("content-length", "0")
             if headers.get("transfer-encoding") or not re.fullmatch(r"[0-9]{1,5}", size) or int(size) > 4096:
                 return Response(status_code=413)
         reply = await call_next(request)
-        reply.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-                              "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-                              f"img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'"})
+        reply.headers.update(
+            {
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+                f"img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
+            }
+        )
         return reply
 
     app.add_middleware(RequestLog)
@@ -148,8 +160,10 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
     @app.get("/health")
     async def health():
         result = service_health(app.state.ctl.store, app.state.workers)
-        return JSONResponse({"service": "aircare", "version": VERSION, "preflight": preflight, "processId": os.getpid(), **result},
-                            200 if result["running"] else 503)
+        return JSONResponse(
+            {"service": "aircare", "version": VERSION, "preflight": preflight, "processId": os.getpid(), **result},
+            200 if result["running"] else 503,
+        )
 
     @app.get("/api/devices")
     async def overview(viewing: str | None = None):
@@ -167,7 +181,9 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
 
     async def enroll(body, expected=None):
         try:
-            return await app.state.ctl.add(body.ip, bytes.fromhex(body.token.get_secret_value()), body.name, body.room, expected)
+            return await app.state.ctl.add(
+                body.ip, bytes.fromhex(body.token.get_secret_value()), body.name, body.room, expected
+            )
         except UnsupportedModel:
             raise HTTPException(422, "unsupportedModel") from None
         except IdentityMismatch:
@@ -194,7 +210,11 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
         if body.scheduleBudgetMs is not None:
             if body.field != "power":
                 raise HTTPException(422, "invalidInput")
-            return {"outcome": await app.state.ctl.command(identity, body.field, body.value, budget_ms=body.scheduleBudgetMs)}
+            return {
+                "outcome": await app.state.ctl.command(
+                    identity, body.field, body.value, budget_ms=body.scheduleBudgetMs
+                )
+            }
         return {"outcome": await app.state.ctl.command(identity, body.field, body.value)}
 
     @app.post("/api/devices/{identity}/scheduled-command")

@@ -35,7 +35,11 @@ class Vault:
         self.directory = Path(directory)
 
     def path(self, identity):
-        if not isinstance(identity, str) or len(identity) != 32 or any(char not in "0123456789abcdef" for char in identity):
+        if (
+            not isinstance(identity, str)
+            or len(identity) != 32
+            or any(char not in "0123456789abcdef" for char in identity)
+        ):
             raise ValueError("Invalid credential reference")
         return self.directory / (identity + ".dpapi")
 
@@ -98,7 +102,7 @@ def snapshot(session):
     names = [*MODE_FIELDS, *(name for name in FIELDS if name not in MODE_FIELDS)]
     for index in range(0, len(names), 5):
         try:
-            values.update(session.read(names[index:index + 5]))
+            values.update(session.read(names[index : index + 5]))
         except ConnectionFailure:
             if not values:
                 raise
@@ -151,13 +155,20 @@ class Devices:
         max_age = ACTIVE_STALE_AFTER if self.viewing.get(row["id"], 0) > monotonic() else STALE_AFTER
         if reading["availability"] == "online" and time() - reading["checkedAt"] > max_age:
             reading = {**reading, "availability": "stale"}
-        return {**{field: row[field] for field in ("id", "model", "ip", "name", "room")}, **reading,
-                "controls": controls_for(row["model"], reading["values"]) if reading["availability"] == "online" else []}
+        return {
+            **{field: row[field] for field in ("id", "model", "ip", "name", "room")},
+            **reading,
+            "controls": controls_for(row["model"], reading["values"]) if reading["availability"] == "online" else [],
+        }
 
     def pending_view(self, row):
-        return {**{field: row[field] for field in ("id", "model", "ip", "name", "room")},
-                "availability": self.readings.get(row["id"], {}).get("availability", "pendingVerification"),
-                "checkedAt": None, "values": {}, "controls": []}
+        return {
+            **{field: row[field] for field in ("id", "model", "ip", "name", "room")},
+            "availability": self.readings.get(row["id"], {}).get("availability", "pendingVerification"),
+            "checkedAt": None,
+            "values": {},
+            "controls": [],
+        }
 
     def overview(self, viewing=None):
         rows = self.entries()
@@ -172,8 +183,12 @@ class Devices:
         if self.active(identity) is None and self.pending(identity) is None:
             raise DeviceError("notFound")
         start = int(time()) // 60 - 24 * 60
-        return [{"time": row["minute"] * 60, "pm25": row["pm25"]} for row in self.db.execute(
-            "SELECT minute, pm25 FROM samples WHERE device=? AND minute>=? ORDER BY minute", (identity, start))]
+        return [
+            {"time": row["minute"] * 60, "pm25": row["pm25"]}
+            for row in self.db.execute(
+                "SELECT minute, pm25 FROM samples WHERE device=? AND minute>=? ORDER BY minute", (identity, start)
+            )
+        ]
 
     def record(self, identity, values):
         now = int(time())
@@ -182,16 +197,26 @@ class Devices:
         self.readings[identity] = {"availability": "online", "checkedAt": now, "values": values, "lastMode": last_mode}
         if "pm25" in values:
             with self.store.transaction():
-                self.db.execute("INSERT OR IGNORE INTO samples (device,minute,pm25) VALUES (?,?,?)", (identity, now // 60, values["pm25"]))
+                self.db.execute(
+                    "INSERT OR IGNORE INTO samples (device,minute,pm25) VALUES (?,?,?)",
+                    (identity, now // 60, values["pm25"]),
+                )
 
     def unavailable(self, identity, reason):
-        self.readings[identity] = {**self.readings.get(identity, {"checkedAt": None, "values": {}}), "availability": reason}
+        self.readings[identity] = {
+            **self.readings.get(identity, {"checkedAt": None, "values": {}}),
+            "availability": reason,
+        }
 
     def verify_slot(self, identity, ip):
         for table in ("devices", "pending_imports"):
             if self.db.execute(f"SELECT id FROM {table} WHERE ip=? AND id<>?", (ip, identity)).fetchone():
                 raise DeviceError("addressInUse")
-        if self.active(identity) is None and self.pending(identity) is None and len(self.entries()) + len(self.pending()) >= 16:
+        if (
+            self.active(identity) is None
+            and self.pending(identity) is None
+            and len(self.entries()) + len(self.pending()) >= 16
+        ):
             raise DeviceError("deviceLimit")
 
     def remove_old_credential(self, row):
@@ -212,8 +237,10 @@ class Devices:
             self.vault.put(credential, item.token)
             try:
                 with self.store.transaction():
-                    self.db.execute("INSERT OR REPLACE INTO pending_imports VALUES (?,?,?,?,?,?)",
-                                    (item.identity, item.model, item.ip, item.name, item.room, credential))
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO pending_imports VALUES (?,?,?,?,?,?)",
+                        (item.identity, item.model, item.ip, item.name, item.room, credential),
+                    )
             except BaseException:
                 self.vault.revoke(credential)
                 raise
@@ -263,9 +290,11 @@ class Devices:
                 self.vault.put(credential, token)
                 try:
                     with self.store.transaction():
-                        self.db.execute("INSERT INTO devices VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                                        "model=excluded.model,ip=excluded.ip,name=excluded.name,room=excluded.room,credential=excluded.credential",
-                                        (identity, model, ip, name, room, credential))
+                        self.db.execute(
+                            "INSERT INTO devices VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                            "model=excluded.model,ip=excluded.ip,name=excluded.name,room=excluded.room,credential=excluded.credential",
+                            (identity, model, ip, name, room, credential),
+                        )
                         self.db.execute("DELETE FROM pending_imports WHERE id=?", (identity,))
                 except BaseException:
                     self.vault.revoke(credential)
@@ -303,18 +332,24 @@ class Devices:
         """Follow a purifier to a new address once its own token answers there."""
         identity = row["id"]
         for ip in await self.candidates(identity, row["ip"]):
+
             def inspect(address=ip):
                 with self.connection(address, token, identity) as session:
                     if session.identify() != (identity, row["model"]):
                         raise IdentityMismatch()
                     return snapshot(session)
+
             try:
                 values = await asyncio.to_thread(inspect)
             except ConnectionFailure:
                 continue
             async with self.lock(identity):
                 current = self.active(identity)
-                if self.stopping or current is None or (current["ip"], current["credential"]) != (row["ip"], row["credential"]):
+                if (
+                    self.stopping
+                    or current is None
+                    or (current["ip"], current["credential"]) != (row["ip"], row["credential"])
+                ):
                     return False
                 self.move(identity, row["ip"], ip)
                 self.record(identity, values)
@@ -326,8 +361,11 @@ class Devices:
         # device has just answered there. Give it the vacated address; its own
         # token check decides on the next read whether it is really there.
         tables = ("devices", "pending_imports")
-        holders = [row["id"] for table in tables
-                   for row in self.db.execute(f"SELECT id FROM {table} WHERE ip=? AND id<>?", (new, identity))]
+        holders = [
+            row["id"]
+            for table in tables
+            for row in self.db.execute(f"SELECT id FROM {table} WHERE ip=? AND id<>?", (new, identity))
+        ]
         with self.store.transaction():
             self.db.execute("UPDATE devices SET ip='' WHERE id=?", (identity,))
             for table in tables:
@@ -359,9 +397,13 @@ class Devices:
             # callers still receive the original exception through shield().
             error = task.exception()
             if error is not None and not isinstance(error, DeviceError):
-                task.get_loop().call_exception_handler({
-                    "message": "AirCare refresh failed", "exception": error, "task": task,
-                })
+                task.get_loop().call_exception_handler(
+                    {
+                        "message": "AirCare refresh failed",
+                        "exception": error,
+                        "task": task,
+                    }
+                )
 
     async def drain_refreshes(self):
         # Stop request producers before calling this during service shutdown.
@@ -385,9 +427,11 @@ class Devices:
             if token is None:
                 self.unavailable(identity, "needsAuthorization")
             else:
+
                 def inspect():
                     with self.connection(row["ip"], token, identity) as session:
                         return snapshot(session)
+
                 try:
                     self.record(identity, await asyncio.to_thread(inspect))
                 except IdentityMismatch:
@@ -410,9 +454,18 @@ class Devices:
         if token is None:
             self.unavailable(identity, "needsAuthorization")
             return self.pending_view(row)
+
         async def verify(ip):
-            return await self.add(ip, token, row["name"], row["room"], identity,
-                                  cloud_model=row["model"], pending_reference=row["credential"])
+            return await self.add(
+                ip,
+                token,
+                row["name"],
+                row["room"],
+                identity,
+                cloud_model=row["model"],
+                pending_reference=row["credential"],
+            )
+
         try:
             return await verify(row["ip"])
         except IdentityMismatch:
@@ -469,8 +522,12 @@ class Devices:
                 for row in self.entries():
                     identity = row["id"]
                     interval = ACTIVE_INTERVAL if identity in self.viewing else BACKGROUND_INTERVAL
-                    if identity not in active and identity not in self.commanding and not self.lock(identity).locked() and (
-                            now - self.last_poll.get(identity, -BACKGROUND_INTERVAL) >= interval):
+                    if (
+                        identity not in active
+                        and identity not in self.commanding
+                        and not self.lock(identity).locked()
+                        and (now - self.last_poll.get(identity, -BACKGROUND_INTERVAL) >= interval)
+                    ):
                         active[identity] = asyncio.create_task(self.refresh(identity))
                 if pending_task is not None and pending_task.done():
                     pending_task.result()
@@ -503,8 +560,9 @@ class Devices:
             return command_outcome("busy")
         abandoned = asyncio.Event()
         deadline = monotonic() + budget_ms / 1000 if budget_ms is not None else None
-        task = asyncio.create_task(self._commands(identity, actions, abandoned, deadline),
-                                   name=f"aircare:command:{identity}")
+        task = asyncio.create_task(
+            self._commands(identity, actions, abandoned, deadline), name=f"aircare:command:{identity}"
+        )
         self.commanding[identity] = task
         task.add_done_callback(lambda done: self._command_finished(identity, done))
         try:
@@ -522,9 +580,13 @@ class Devices:
         if not task.cancelled():
             error = task.exception()
             if error is not None and not isinstance(error, DeviceError):
-                task.get_loop().call_exception_handler({
-                    "message": "AirCare command failed", "exception": error, "task": task,
-                })
+                task.get_loop().call_exception_handler(
+                    {
+                        "message": "AirCare command failed",
+                        "exception": error,
+                        "task": task,
+                    }
+                )
 
     def record_readback(self, identity, fields, observed):
         reading = self.readings.get(identity)
@@ -533,8 +595,11 @@ class Devices:
             # can invalidate a preset, and mode changes affect both selectors.
             values = {name: value for name, value in reading["values"].items() if name not in fields}
             values.update(observed)
-            self.readings[identity] = {**reading, "values": values,
-                                      "lastMode": observed.get("mode", reading.get("lastMode"))}
+            self.readings[identity] = {
+                **reading,
+                "values": values,
+                "lastMode": observed.get("mode", reading.get("lastMode")),
+            }
         self.last_poll.pop(identity, None)
 
     async def _commands(self, identity, actions, abandoned, deadline=None):
@@ -613,6 +678,7 @@ class Devices:
         if canceled():
             return command_outcome("canceled")
         attempt = CommandAttempt()
+
         async def write():
             await asyncio.to_thread(peer.write, field, value)
 
@@ -620,9 +686,14 @@ class Devices:
             await attempt.send(write)
         except ConnectionFailure:
             pass
-        verified = await verify_readback(read, lambda observed: observed.get(field) == value and
-                                         (required_mode is None or observed.get("mode") == required_mode),
-                                         delays=(0.20, 0.40), errors=(ConnectionFailure,))
+        verified = await verify_readback(
+            read,
+            lambda observed: (
+                observed.get(field) == value and (required_mode is None or observed.get("mode") == required_mode)
+            ),
+            delays=(0.20, 0.40),
+            errors=(ConnectionFailure,),
+        )
         if verified.matched:
             attempt.verify()
             self.record_readback(identity, fields, verified.value)

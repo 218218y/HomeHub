@@ -57,7 +57,9 @@ class RequestLogTests(unittest.TestCase):
         self.assertEqual(headers[b"x-homehub-request"].decode(), REQUEST)
         self.assertEqual([entry["request"] for entry in logged], [REQUEST, REQUEST])
         self.assertIsInstance(logged[1].pop("ms"), int)
-        self.assertEqual(logged[1], {"level": "info", "action": "POST /api/devices/:id/state", "code": "http200", "request": REQUEST})
+        self.assertEqual(
+            logged[1], {"level": "info", "action": "POST /api/devices/:id/state", "code": "http200", "request": REQUEST}
+        )
 
     def test_forged_id_is_replaced_and_read_has_no_id(self):
         headers, logged = self.run_app("DELETE", "/api/devices", "not an id")

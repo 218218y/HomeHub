@@ -1,4 +1,5 @@
 """Regression tests for the source pin, independent of Git history/network."""
+
 import importlib.util
 import json
 import tempfile
@@ -13,13 +14,15 @@ repack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(repack)
 
 # The actual historical pin from the fixed base commit.
-BASE_PIN = json.dumps({
-    "revision": "707c1458dd1b771dd5af79646e81e91b1e678996",
-    "internalSha256": "cf42f2aa292853ca635bb326e15c9767ca16d9c6a9c26fa1723c76e3520297b3",
-    "archiveSha256": repack.BASE_SHA,
-    "go": "1.26.0",
-    "go2rtc": "1.10.0",
-}).encode()
+BASE_PIN = json.dumps(
+    {
+        "revision": "707c1458dd1b771dd5af79646e81e91b1e678996",
+        "internalSha256": "cf42f2aa292853ca635bb326e15c9767ca16d9c6a9c26fa1723c76e3520297b3",
+        "archiveSha256": repack.BASE_SHA,
+        "go": "1.26.0",
+        "go2rtc": "1.10.0",
+    }
+).encode()
 
 
 class RepackTests(unittest.TestCase):
@@ -33,8 +36,7 @@ class RepackTests(unittest.TestCase):
 
     def set_versions(self, go="1.26.11", library="1.10.0"):
         self.module.write_text(
-            f"module example\n\ngo {go}\n\nrequire (\n"
-            f"\tgithub.com/AlexxIT/go2rtc v{library}\n)\n", encoding="utf-8"
+            f"module example\n\ngo {go}\n\nrequire (\n\tgithub.com/AlexxIT/go2rtc v{library}\n)\n", encoding="utf-8"
         )
 
     def pin(self):
@@ -59,17 +61,19 @@ class RepackTests(unittest.TestCase):
         # The CI reconstruction additionally applies all patches to the real base.
         archive = (BUILD / repack.ARCHIVE).read_bytes()
         with zipfile.ZipFile(BUILD / repack.ARCHIVE) as source:
-            internal = sorted((name.removeprefix("bridge/"), source.read(name))
-                              for name in source.namelist()
-                              if name.startswith("bridge/internal/") and not name.endswith("/"))
+            internal = sorted(
+                (name.removeprefix("bridge/"), source.read(name))
+                for name in source.namelist()
+                if name.startswith("bridge/internal/") and not name.endswith("/")
+            )
         pin = repack.build_pin(BASE_PIN, internal, archive, BUILD / "go.mod")
         repack.verify_snapshot(archive, pin)
 
     def test_single_require_and_comments(self):
-        self.module.write_bytes(b"module example\r\ngo 1.26.11 // version\r\n"
-                                b"require github.com/AlexxIT/go2rtc v1.10.0\r\n")
-        self.assertEqual(repack.module_versions(self.module),
-                         {"go": "1.26.11", "go2rtc": "1.10.0"})
+        self.module.write_bytes(
+            b"module example\r\ngo 1.26.11 // version\r\nrequire github.com/AlexxIT/go2rtc v1.10.0\r\n"
+        )
+        self.assertEqual(repack.module_versions(self.module), {"go": "1.26.11", "go2rtc": "1.10.0"})
 
     def test_missing_ambiguous_or_unpinned_versions_fail(self):
         good = "go 1.26.11\nrequire github.com/AlexxIT/go2rtc v1.10.0\n"

@@ -3,6 +3,7 @@
 The app owns SQLite and edit intents. Platform owns the cloud projection and
 admission replies. Only a consumed cloud permit can authorize a shared run.
 """
+
 import asyncio
 import json
 import os
@@ -60,8 +61,10 @@ class HouseholdSchedules:
             return True
         if not self.cluster_state:
             return False
-        return any((Path(self.cluster_state) / name).exists() for name in
-                   ("cluster-replica.json", "cluster-enrollment.json", "cluster-shadow.json"))
+        return any(
+            (Path(self.cluster_state) / name).exists()
+            for name in ("cluster-replica.json", "cluster-enrollment.json", "cluster-shadow.json")
+        )
 
     def definition(self, item):
         if item is None:
@@ -71,22 +74,41 @@ class HouseholdSchedules:
         if action is None:
             raise ValueError("Schedule profile is unavailable")
         recurring = spec["kind"] != "once"
-        return {"name": spec["name"], "devices": sorted(set(item["devices"])), "cadence": spec["kind"],
-                "days": sorted(set(spec["days"])) if recurring else [],
-                "time": spec["time"][:5] if recurring else None,
-                "end": spec["end"][:5] if spec["kind"] == "range" else None,
-                "at": spec["at"] if not recurring else None, "action": action,
-                "profile": None, "enabled": spec["enabled"], "pausedUntil": spec.get("paused_until"),
-                "skipUtc": item.get("skip") if (item.get("skip") or 0) > time() else None}
+        return {
+            "name": spec["name"],
+            "devices": sorted(set(item["devices"])),
+            "cadence": spec["kind"],
+            "days": sorted(set(spec["days"])) if recurring else [],
+            "time": spec["time"][:5] if recurring else None,
+            "end": spec["end"][:5] if spec["kind"] == "range" else None,
+            "at": spec["at"] if not recurring else None,
+            "action": action,
+            "profile": None,
+            "enabled": spec["enabled"],
+            "pausedUntil": spec.get("paused_until"),
+            "skipUtc": item.get("skip") if (item.get("skip") or 0) > time() else None,
+        }
 
     def record(self, value):
-        form = {"name": value["name"], "kind": value["cadence"], "days": value["days"],
-                "time": value["time"], "end": value["end"], "at": value["at"],
-                "action": value["action"], "enabled": value["enabled"], "paused_until": value["pausedUntil"]}
+        form = {
+            "name": value["name"],
+            "kind": value["cadence"],
+            "days": value["days"],
+            "time": value["time"],
+            "end": value["end"],
+            "at": value["at"],
+            "action": value["action"],
+            "enabled": value["enabled"],
+            "paused_until": value["pausedUntil"],
+        }
         if self.adapter == "climate":
             form["devices"] = value["devices"]
-        return {**self.normalize(form, value["devices"]), "revision": str(uuid4()),
-                "cursor": time(), "skip": value["skipUtc"]}
+        return {
+            **self.normalize(form, value["devices"]),
+            "revision": str(uuid4()),
+            "cursor": time(),
+            "skip": value["skipUtc"],
+        }
 
     @staticmethod
     def current_value(value):
@@ -131,9 +153,17 @@ class HouseholdSchedules:
                     if edit is None and local == remote["value"]:
                         pass
                     else:
-                        pending[identity] = edit = {"value": local, "editId": str(uuid4()),
-                            "baseRevision": edit["baseRevision"] if edit else state.get("revisions", {}).get(identity, remote["revision"] if previous is None else 0),
-                            "priorEdit": edit["editId"] if edit else None, "editScope": scope}
+                        pending[identity] = edit = {
+                            "value": local,
+                            "editId": str(uuid4()),
+                            "baseRevision": edit["baseRevision"]
+                            if edit
+                            else state.get("revisions", {}).get(
+                                identity, remote["revision"] if previous is None else 0
+                            ),
+                            "priorEdit": edit["editId"] if edit else None,
+                            "editScope": scope,
+                        }
                         conflicts.pop(identity, None)
                 if edit and receipt.get("editId") == edit["editId"]:
                     if receipt.get("conflict"):
@@ -149,8 +179,13 @@ class HouseholdSchedules:
                     changed = True
                 baseline[identity] = local
             revisions = {key: row["revision"] for key, row in current.items()}
-            next_state = {"scope": scope, "baseline": baseline,
-                "pending": pending, "conflicts": conflicts, "revisions": revisions}
+            next_state = {
+                "scope": scope,
+                "baseline": baseline,
+                "pending": pending,
+                "conflicts": conflicts,
+                "revisions": revisions,
+            }
             if state != next_state:
                 self.store.put("settings", "household_schedule_sync", next_state)
                 changed = True
@@ -169,32 +204,48 @@ class HouseholdSchedules:
             return None
         projection = load(self.cloud, {})
         state = self.store.get("settings", "household_schedule_sync") or {}
-        if (not projection.get("scope") or state.get("scope") != projection["scope"] or
-                abs(time()*1000 - projection.get("readAt", 0)) > 15000):
+        if (
+            not projection.get("scope")
+            or state.get("scope") != projection["scope"]
+            or abs(time() * 1000 - projection.get("readAt", 0)) > 15000
+        ):
             return None
         for receipt, _, _ in relevant:
             identity = receipt["schedule"]
             item = self.store.get("schedules", identity)
             remote = projection["items"].get(identity)
-            if not remote or identity in state.get("pending", {}) or self.definition(item) != self.current_value(remote["value"]):
+            if (
+                not remote
+                or identity in state.get("pending", {})
+                or self.definition(item) != self.current_value(remote["value"])
+            ):
                 return None
         self.requests.mkdir(exist_ok=True)
         identity = str(uuid4())
         request = self.requests / f"{identity}.request.json"
         reply = self.requests / f"{identity}.reply.json"
         started = monotonic()
-        save(request, {"scope": projection["scope"], "revision": projection["revision"],
-                       "device": device, "stamp": stamp, "action": action, "expires": time()+8})
+        save(
+            request,
+            {
+                "scope": projection["scope"],
+                "revision": projection["revision"],
+                "device": device,
+                "stamp": stamp,
+                "action": action,
+                "expires": time() + 8,
+            },
+        )
         try:
-            while monotonic()-started < 8:
+            while monotonic() - started < 8:
                 result = load(reply, None)
                 if result is not None:
                     permit = result.get("permit")
-                    remaining = result.get("remainingMs", 0) / 1000 - (monotonic()-started)
+                    remaining = result.get("remainingMs", 0) / 1000 - (monotonic() - started)
                     if permit and remaining > 0:
-                        return permit, monotonic()+remaining
+                        return permit, monotonic() + remaining
                     return None
-                await asyncio.sleep(.1)
+                await asyncio.sleep(0.1)
         finally:
             request.unlink(missing_ok=True)
             reply.unlink(missing_ok=True)
@@ -202,5 +253,11 @@ class HouseholdSchedules:
 
     def finish(self, permit, outcome):
         if self.requests.is_dir():
-            state = "verified" if outcome == "verified" else "rejected" if outcome in ("canceled", "offline", "unsupported", "busy") else "unknown"
+            state = (
+                "verified"
+                if outcome == "verified"
+                else "rejected"
+                if outcome in ("canceled", "offline", "unsupported", "busy")
+                else "unknown"
+            )
             save(self.requests / f"{permit}.finish.json", {"outcome": state})

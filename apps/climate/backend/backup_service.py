@@ -19,10 +19,13 @@ class Backup(BaseModel):
 
 def export_backup(controller, schedules, groups, display):
     derived = {"id", "source", "next", "next_action", "skipping"}
-    return {"version": 1, "display": display,
-            "devices": {d["id"]: {k: d[k] for k in ("name", "area", "favorite")} for d in controller.devices()},
-            "schedules": [{k: v for k, v in s.items() if k not in derived} for s in schedules.list()],
-            "groups": [{k: v for k, v in g.items() if k not in {"id", "revision"}} for g in groups.list()]}
+    return {
+        "version": 1,
+        "display": display,
+        "devices": {d["id"]: {k: d[k] for k in ("name", "area", "favorite")} for d in controller.devices()},
+        "schedules": [{k: v for k, v in s.items() if k not in derived} for s in schedules.list()],
+        "groups": [{k: v for k, v in g.items() if k not in {"id", "revision"}} for g in groups.list()],
+    }
 
 
 def restore_backup(store, controller, schedules, backup):

@@ -19,16 +19,26 @@ PLAN = {"occurrenceUtc": "2026-12-07T02:00:00.000001Z", "deviceRevision": 2, "de
 class CoordinatorConfigurationTests(unittest.TestCase):
     def test_only_canonical_https_coordinator_origins_are_allowed(self):
         claims = base64.urlsafe_b64encode(b'{"role":"authenticated"}').rstrip(b"=").decode("ascii")
-        config = {"home": str(uuid4()), "node": str(uuid4()), "publishableKey": "sb_publishable_fixture",
-                  "accessToken": f"fixture.{claims}.signature"}
+        config = {
+            "home": str(uuid4()),
+            "node": str(uuid4()),
+            "publishableKey": "sb_publishable_fixture",
+            "accessToken": f"fixture.{claims}.signature",
+        }
         for hostname in ("coordinator.home.arpa", "a" * 63 + ".home.arpa", "abcdefghijklmnopqrst.supabase.co"):
             with self.subTest(hostname=hostname), patch("power_execution.http.client.HTTPSConnection") as connect:
                 PowerProject.configured({**config, "origin": f"https://{hostname}"}).target()
                 connect.assert_called_once_with(hostname, timeout=5)
-        for origin in ("https://coordinator.home.arpa:443", "https://coordinator.home.arpa/",
-                       "https://user@coordinator.home.arpa", "http://coordinator.home.arpa",
-                       "https://-coordinator.home.arpa", "https://coordinator.home.arpa.example.org",
-                       "https://a.coordinator.home.arpa", "https://" + "a" * 64 + ".home.arpa"):
+        for origin in (
+            "https://coordinator.home.arpa:443",
+            "https://coordinator.home.arpa/",
+            "https://user@coordinator.home.arpa",
+            "http://coordinator.home.arpa",
+            "https://-coordinator.home.arpa",
+            "https://coordinator.home.arpa.example.org",
+            "https://a.coordinator.home.arpa",
+            "https://" + "a" * 64 + ".home.arpa",
+        ):
             with self.subTest(origin=origin), self.assertRaisesRegex(ValueError, "coordination project"):
                 PowerProject.configured({**config, "origin": origin})
 
@@ -53,8 +63,13 @@ class CoordinatorConfigurationTests(unittest.TestCase):
         with ThreadingHTTPServer(("127.0.0.1", 0), Coordinator) as server:
             listener = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             listener.start()
-            project = PowerProject(lambda: http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=1),
-                                   str(uuid4()), str(uuid4()), "fixture", "fixture")
+            project = PowerProject(
+                lambda: http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=1),
+                str(uuid4()),
+                str(uuid4()),
+                "fixture",
+                "fixture",
+            )
             try:
                 for operation in ("claim", "begin", "finish"):
                     project._post(operation, {})
@@ -68,8 +83,13 @@ class CoordinatorConfigurationTests(unittest.TestCase):
     def test_begin_round_trip_remains_inside_the_single_send_budget(self):
         async def simulate(delay_ms):
             project = PowerProject(None, str(uuid4()), str(uuid4()), "fixture", "fixture")
-            claim = {"id": str(uuid4()), "token": str(uuid4()), "vendorRef": "0x23", "power": True,
-                     "occurrenceUtc": PLAN["occurrenceUtc"]}
+            claim = {
+                "id": str(uuid4()),
+                "token": str(uuid4()),
+                "vendorRef": "0x23",
+                "power": True,
+                "occurrenceUtc": PLAN["occurrenceUtc"],
+            }
             writes = []
 
             async def set_main_power(power, guard):
@@ -82,9 +102,11 @@ class CoordinatorConfigurationTests(unittest.TestCase):
             wire = AsyncMock()
             wire.set_main_power.side_effect = set_main_power
             elapsed = delay_ms * 1_000_000
-            with (patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1000}, "verified"]) as rpc,
-                  patch("power_execution.time.time_ns", side_effect=[0, elapsed, elapsed]),
-                  patch("power_execution.time.monotonic_ns", side_effect=[0, elapsed, elapsed])):
+            with (
+                patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1000}, "verified"]) as rpc,
+                patch("power_execution.time.time_ns", side_effect=[0, elapsed, elapsed]),
+                patch("power_execution.time.monotonic_ns", side_effect=[0, elapsed, elapsed]),
+            ):
                 receipt = await project.execute(wire, str(uuid4()), "0x23", PLAN)
             return receipt["outcome"], writes, rpc.call_args.args[1]["p_observed"]
 
@@ -108,10 +130,18 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
                     self.messages.append((message["method"], message["params"]))
                     if message["method"] == "set_power":
                         self.power = message["params"][0] == "on"
-                        content = {"error": {"message": "fixture acknowledgment loss"}} if self.reject_ack else {"result": ["ok"]}
+                        content = (
+                            {"error": {"message": "fixture acknowledgment loss"}}
+                            if self.reject_ack
+                            else {"result": ["ok"]}
+                        )
                     else:
-                        content = {"result": [("on" if self.power else "off") if name in {"main_power", "power"} else ""
-                                              for name in message["params"]]}
+                        content = {
+                            "result": [
+                                ("on" if self.power else "off") if name in {"main_power", "power"} else ""
+                                for name in message["params"]
+                            ]
+                        }
                     writer.write(json.dumps({"id": message["id"], **content}).encode("ascii") + b"\r\n")
                     await writer.drain()
             finally:
@@ -122,7 +152,9 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
         self.server = await asyncio.start_server(target, "127.0.0.1", 0)
         self.addAsyncCleanup(self.server.wait_closed)
         self.addCleanup(self.server.close)
-        self.reader, self.writer = await asyncio.open_connection("127.0.0.1", self.server.sockets[0].getsockname()[1], limit=8192)
+        self.reader, self.writer = await asyncio.open_connection(
+            "127.0.0.1", self.server.sockets[0].getsockname()[1], limit=8192
+        )
         self.wire = PowerWire(self.reader, self.writer)
 
     async def asyncTearDown(self):
@@ -148,9 +180,11 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_identity_is_rejected_before_connecting(self):
         address = "192.168.1.50"
         other = lan.Device("0x456", address, "fixture", "", "", ("get_prop", "set_power"))
-        with (patch("hardware_ownership.hold_hardware", side_effect=nullcontext),
-              patch.object(lan, "discover", return_value=({other.id: other}, 1, 1)),
-              patch("coordinated_power.asyncio.open_connection", new_callable=AsyncMock) as connect):
+        with (
+            patch("hardware_ownership.hold_hardware", side_effect=nullcontext),
+            patch.object(lan, "discover", return_value=({other.id: other}, 1, 1)),
+            patch("coordinated_power.asyncio.open_connection", new_callable=AsyncMock) as connect,
+        ):
             with self.assertRaises(ValueError):
                 async with verified_power_connection(address, "0x123"):
                     self.fail("A different device was accepted")
@@ -159,36 +193,66 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_lost_begin_response_never_reaches_the_lamp(self):
         device, execution, token = (str(uuid4()) for _ in range(3))
         project = PowerProject(None, str(uuid4()), str(uuid4()), "test", "test")
-        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True,
-                 "occurrenceUtc": PLAN["occurrenceUtc"]}
+        claim = {
+            "id": execution,
+            "token": token,
+            "vendorRef": "0x123",
+            "power": True,
+            "occurrenceUtc": PLAN["occurrenceUtc"],
+        }
         with patch.object(project, "_post", side_effect=[claim, TimeoutError()]) as rpc:
             result = await project.execute(self.wire, device, "0x123", PLAN)
-        self.assertEqual((result["outcome"], result["occurrenceUtc"], result["evidence"]),
-                         ("uncertain", claim["occurrenceUtc"], "beginUnconfirmed"))
+        self.assertEqual(
+            (result["outcome"], result["occurrenceUtc"], result["evidence"]),
+            ("uncertain", claim["occurrenceUtc"], "beginUnconfirmed"),
+        )
         self.assertIsNotNone(result["timingsMs"]["begin"])
         self.assertIsNone(result["timingsMs"]["wire"])
         self.assertEqual([call.args[0] for call in rpc.call_args_list], ["plan_claim", "begin"])
-        self.assertEqual(rpc.call_args_list[0].args[1], {"p_version": 2, "p_device": device, "p_occurrence": PLAN["occurrenceUtc"],
-                         "p_device_revision": 2, "p_definition_revision": 13, "p_power": True})
+        self.assertEqual(
+            rpc.call_args_list[0].args[1],
+            {
+                "p_version": 2,
+                "p_device": device,
+                "p_occurrence": PLAN["occurrenceUtc"],
+                "p_device_revision": 2,
+                "p_definition_revision": 13,
+                "p_power": True,
+            },
+        )
         self.assertEqual(self.messages, [])
 
     async def test_late_begin_response_reports_unknown_without_writing(self):
         device, execution, token = (str(uuid4()) for _ in range(3))
         project = PowerProject(None, str(uuid4()), str(uuid4()), "test", "test")
-        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True,
-                 "occurrenceUtc": PLAN["occurrenceUtc"]}
-        with (patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1}, "unknown"]) as rpc,
-              patch("power_execution.time.time_ns", side_effect=[0, 2_000_000])):
+        claim = {
+            "id": execution,
+            "token": token,
+            "vendorRef": "0x123",
+            "power": True,
+            "occurrenceUtc": PLAN["occurrenceUtc"],
+        }
+        with (
+            patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1}, "unknown"]) as rpc,
+            patch("power_execution.time.time_ns", side_effect=[0, 2_000_000]),
+        ):
             result = await project.execute(self.wire, device, "0x123", PLAN)
-        self.assertEqual((result["outcome"], result["occurrenceUtc"], result["evidence"]),
-                         ("uncertain", claim["occurrenceUtc"], "notSent"))
+        self.assertEqual(
+            (result["outcome"], result["occurrenceUtc"], result["evidence"]),
+            ("uncertain", claim["occurrenceUtc"], "notSent"),
+        )
         self.assertEqual(rpc.call_args.args, ("finish", {"p_id": execution, "p_token": token, "p_observed": None}))
         self.assertEqual(self.messages, [])
 
     async def test_a_different_occurrence_or_action_never_obtains_a_send_permit(self):
         project = PowerProject(None, str(uuid4()), str(uuid4()), "test", "test")
-        claim = {"id": str(uuid4()), "token": str(uuid4()), "vendorRef": "0x123", "power": True,
-                 "occurrenceUtc": "2026-12-07T02:00:00.000002Z"}
+        claim = {
+            "id": str(uuid4()),
+            "token": str(uuid4()),
+            "vendorRef": "0x123",
+            "power": True,
+            "occurrenceUtc": "2026-12-07T02:00:00.000002Z",
+        }
         for incorrect in (claim, {**claim, "occurrenceUtc": PLAN["occurrenceUtc"], "power": False}):
             with patch.object(project, "_post", return_value=incorrect) as rpc:
                 with self.assertRaisesRegex(ValueError, "dispatch claim"):

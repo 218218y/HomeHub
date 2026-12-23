@@ -87,11 +87,19 @@ class ScheduleState(ScheduleRevision):
 
 class AutoShutdown(Body):
     minutes: Annotated[StrictInt, Field(ge=0, le=1440)]
-    expected_seconds: Annotated[StrictInt, Field(ge=0, le=0xffffffff)]
+    expected_seconds: Annotated[StrictInt, Field(ge=0, le=0xFFFFFFFF)]
 
 
-def create_app(database, port=PORT, token=None, control_factory=Control, *, preflight=False, discovery_enabled=True,
-               web_directory=WEB):
+def create_app(
+    database,
+    port=PORT,
+    token=None,
+    control_factory=Control,
+    *,
+    preflight=False,
+    discovery_enabled=True,
+    web_directory=WEB,
+):
     authority = f"127.0.0.1:{port}"
     origin = f"http://{authority}"
 
@@ -129,8 +137,9 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
                 finally:
                     store.db.close()
 
-    app = FastAPI(title="Switcher Local", version=VERSION, lifespan=lifespan,
-                  docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="Switcher Local", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -152,8 +161,13 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
                 return JSONResponse({"detail": "json_required"}, status_code=415)
             length = headers.get("content-length", "")
             limit = 32000 if request.url.path == "/api/backup" else 4096
-            if (not length.isascii() or not length.isdecimal() or len(length) > 5 or int(length) > limit
-                    or "transfer-encoding" in headers):
+            if (
+                not length.isascii()
+                or not length.isdecimal()
+                or len(length) > 5
+                or int(length) > limit
+                or "transfer-encoding" in headers
+            ):
                 return JSONResponse({"detail": "body_size"}, status_code=413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -200,9 +214,15 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
         control = app.state.control
         listener = app.state.listener
         discovery = "disabled" if listener is None else "stopped" if listener.done() else control.discovery
-        return {"service": "switcher-local", "version": VERSION, "discovery": discovery, "preflight": preflight,
-                "ready": discovery in {"listening", "disabled"}, "storage_error": control.storage_error,
-                "discovery_restarts": control.discovery_restarts}
+        return {
+            "service": "switcher-local",
+            "version": VERSION,
+            "discovery": discovery,
+            "preflight": preflight,
+            "ready": discovery in {"listening", "disabled"},
+            "storage_error": control.storage_error,
+            "discovery_restarts": control.discovery_restarts,
+        }
 
     @app.get("/api/devices")
     async def devices():
@@ -250,6 +270,7 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
                 if device["schedules"] and (cached is None or cached["stale"]):
                     with suppress(DeviceError):
                         await control.schedules(uid)
+
         try:
             await asyncio.gather(*(fill(row) for row in control.snapshot()["devices"] if row["online"]))
         finally:
@@ -296,16 +317,16 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
 
     @app.patch("/api/devices/{uid}/schedules/{slot}")
     async def set_schedule_enabled(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleState):
-        return await dispatch_command(app.state.control.schedules(
-            uid, expected=body.revision, toggle=(str(slot), body.enabled)
-        ))
+        return await dispatch_command(
+            app.state.control.schedules(uid, expected=body.revision, toggle=(str(slot), body.enabled))
+        )
 
     @app.put("/api/devices/{uid}/schedules/{slot}")
     async def edit_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: Schedule):
         values = {"start": body.start, "end": body.end, "days": sorted(body.days)}
-        return await dispatch_command(app.state.control.schedules(
-            uid, expected=body.revision, edit=(str(slot), values)
-        ))
+        return await dispatch_command(
+            app.state.control.schedules(uid, expected=body.revision, edit=(str(slot), values))
+        )
 
     @app.delete("/api/devices/{uid}/schedules/{slot}")
     async def delete_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleRevision):
@@ -336,11 +357,17 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
     @app.get("/api/diagnostics")
     async def diagnostics():
         snapshot = app.state.control.snapshot()
-        return {**await health(), "aioswitcher": version("aioswitcher"),
-                "udp_ports": SWITCHER_UDP_BROADCAST_PORTS, "streams": app.state.stream_count,
-                "alerts": len(snapshot["alerts"]),
-                "devices": [{key: row[key] for key in ("model", "online", "age", "reading_age", "tcp", "auth_required")}
-                            for row in snapshot["devices"]]}
+        return {
+            **await health(),
+            "aioswitcher": version("aioswitcher"),
+            "udp_ports": SWITCHER_UDP_BROADCAST_PORTS,
+            "streams": app.state.stream_count,
+            "alerts": len(snapshot["alerts"]),
+            "devices": [
+                {key: row[key] for key in ("model", "online", "age", "reading_age", "tcp", "auth_required")}
+                for row in snapshot["devices"]
+            ],
+        }
 
     @app.get("/api/schema")
     async def schema():

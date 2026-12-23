@@ -82,10 +82,16 @@ def overlapping(a, b, actions_conflict):
                 continue
             if exact or other_exact:
                 date = exact or other_exact
-                first = (event_time(datetime.fromisoformat(a["at"])) if exact
-                         else wall_time(datetime.fromisoformat(f"{date}T{clock}")))
-                second = (event_time(datetime.fromisoformat(b["at"])) if other_exact
-                          else wall_time(datetime.fromisoformat(f"{date}T{other_clock}")))
+                first = (
+                    event_time(datetime.fromisoformat(a["at"]))
+                    if exact
+                    else wall_time(datetime.fromisoformat(f"{date}T{clock}"))
+                )
+                second = (
+                    event_time(datetime.fromisoformat(b["at"]))
+                    if other_exact
+                    else wall_time(datetime.fromisoformat(f"{date}T{other_clock}"))
+                )
                 if first is None or second is None or int(first) // 60 != int(second) // 60:
                     continue
             if actions_conflict(action, other_action):
@@ -99,7 +105,7 @@ def next_event(item, after):
     if item["paused_until"]:
         resume = wall_time(datetime.fromisoformat(item["paused_until"]))
         if resume is not None:
-            after = max(after, resume - .001)
+            after = max(after, resume - 0.001)
     base = datetime.fromtimestamp(after, ZONE).date()
     choices = []
     for day, clock, exact, action, edge in occurrence_pattern(item):
@@ -181,9 +187,7 @@ class Scheduler:
                     cursor = stamp
                     if skip == stamp:
                         status = "skipped"
-                    elif now - stamp <= START_GRACE or (
-                        now - stamp < RETRY_WINDOW and self.is_shutdown(action)
-                    ):
+                    elif now - stamp <= START_GRACE or (now - stamp < RETRY_WINDOW and self.is_shutdown(action)):
                         status = "sending"
                     else:
                         status = "missed"
@@ -193,8 +197,15 @@ class Scheduler:
                         receipt_id = f"{identity}/{stamp}/{device}"
                         if self.store.get("history", receipt_id):
                             continue
-                        receipt = {"id": receipt_id, "schedule": identity, "name": item["name"],
-                                   "device": device, "time": stamp, "status": status, "action": action}
+                        receipt = {
+                            "id": receipt_id,
+                            "schedule": identity,
+                            "name": item["name"],
+                            "device": device,
+                            "time": stamp,
+                            "status": status,
+                            "action": action,
+                        }
                         self.store.record(receipt_id, receipt)
                         if status == "sending":
                             if moved:
@@ -202,11 +213,15 @@ class Scheduler:
                             # Resolve and freeze the action at claim time, inside the
                             # same transaction as its receipt and schedule cursor.
                             # Profile edits apply to the next claimed occurrence.
-                            due.setdefault(device, []).append((receipt, item["revision"],
-                                                               deepcopy(self.resolve_action(action))))
+                            due.setdefault(device, []).append(
+                                (receipt, item["revision"], deepcopy(self.resolve_action(action)))
+                            )
                 if cursor != item["cursor"]:
-                    self.store.put("schedules", identity, {**item, "cursor": cursor,
-                                   "skip": skip if skip is not None and skip > cursor else None})
+                    self.store.put(
+                        "schedules",
+                        identity,
+                        {**item, "cursor": cursor, "skip": skip if skip is not None and skip > cursor else None},
+                    )
                     changed = True
         # Publish supersession only after the durable cursor and receipts commit.
         self.latest.update(latest)
@@ -224,21 +239,36 @@ class Scheduler:
         def eligible(receipt, revision):
             current = self.store.get("schedules", receipt["schedule"])
             now = time()
-            return bool(current and current["enabled"] and current["revision"] == revision
-                        and receipt["time"] <= now < receipt["time"] + RETRY_WINDOW
-                        and monotonic() < deadline)
+            return bool(
+                current
+                and current["enabled"]
+                and current["revision"] == revision
+                and receipt["time"] <= now < receipt["time"] + RETRY_WINDOW
+                and monotonic() < deadline
+            )
 
         def superseded():
-            return (self.latest.get(device) != stamp or self.controller.generations.get(device, 0) != generation
-                    or self.controller.last_override.get(device, 0) > stamp)
+            return (
+                self.latest.get(device) != stamp
+                or self.controller.generations.get(device, 0) != generation
+                or self.controller.last_override.get(device, 0) > stamp
+            )
 
         def yields(receipt, action):
             # A shutdown moved out of a clock gap gives way to a rule that the
             # user actually placed in that minute, for as long as that rule stands.
-            return receipt["id"] in deferred and action is not None and any(
-                other["id"] not in deferred and other["time"] // 60 == receipt["time"] // 60
-                and eligible(other, revision) and fields is not None and self.actions_conflict(action, fields)
-                for other, revision, fields in commands)
+            return (
+                receipt["id"] in deferred
+                and action is not None
+                and any(
+                    other["id"] not in deferred
+                    and other["time"] // 60 == receipt["time"] // 60
+                    and eligible(other, revision)
+                    and fields is not None
+                    and self.actions_conflict(action, fields)
+                    for other, revision, fields in commands
+                )
+            )
 
         def select():
             selected = []
@@ -286,8 +316,12 @@ class Scheduler:
                         identity, until = permit
                         outcome = "unknown"
                         try:
-                            outcome = await self.controller.command(device, action,
-                                guard=lambda until=until, guard=guard: monotonic() < until and guard(), report=report)
+                            outcome = await self.controller.command(
+                                device,
+                                action,
+                                guard=lambda until=until, guard=guard: monotonic() < until and guard(),
+                                report=report,
+                            )
                         finally:
                             self.household.finish(identity, outcome)
                     # A shared permit is consumed before sending; another

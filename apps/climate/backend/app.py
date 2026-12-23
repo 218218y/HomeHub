@@ -61,8 +61,13 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
             services.schedules = Schedules(services.store, services.controller)
             services.groups = Groups(services.store, services.controller)
             services.store.prune(time() - 90 * 86400)
-            household = HouseholdSchedules(data.parent, services.store, services.controller, "climate",
-                lambda form, devices: scheduler.normalize(Schedule(**form)))
+            household = HouseholdSchedules(
+                data.parent,
+                services.store,
+                services.controller,
+                "climate",
+                lambda form, devices: scheduler.normalize(Schedule(**form)),
+            )
             engine = scheduler.Scheduler(services.store, services.controller, household)
             if not preflight:
                 workers.append(Worker("scheduler", engine.run, 5, services.controller.changed))
@@ -75,8 +80,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
             finally:
                 services.store.db.close()
 
-    app = FastAPI(title="Tadiran Smart Climate", version=VERSION, docs_url=None, redoc_url=None,
-                  lifespan=lifespan)
+    app = FastAPI(title="Tadiran Smart Climate", version=VERSION, docs_url=None, redoc_url=None, lifespan=lifespan)
 
     def equal(candidate, expected):
         return bool(candidate and expected and hmac.compare_digest(candidate.encode(), expected.encode()))
@@ -85,7 +89,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         return equal(headers.get("authorization"), f"Bearer {api_key}" if api_key else None)
 
     def authorized(headers, cookies):
-        return equal(cookies.get(COOKIE), session) or equal(headers.get("authorization"), f"Bearer {api_key}" if api_key else None)
+        return equal(cookies.get(COOKIE), session) or equal(
+            headers.get("authorization"), f"Bearer {api_key}" if api_key else None
+        )
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -99,7 +105,8 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
             if request.method not in ("GET", "HEAD"):
                 supplied_origin = request.headers.get("origin")
                 if (supplied_origin and supplied_origin != origin) or (
-                    not script(request.headers) and (supplied_origin != origin or request.headers.get("x-climate-client") != "web")
+                    not script(request.headers)
+                    and (supplied_origin != origin or request.headers.get("x-climate-client") != "web")
                 ):
                     return JSONResponse({"detail": "מקור הבקשה אינו מורשה"}, 403, NOT_DISPATCHED)
                 length = request.headers.get("content-length", "0")
@@ -131,6 +138,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     def refusal(status, headers):
         async def respond(_request, error):
             return JSONResponse({"detail": str(error)}, status, headers)
+
         return respond
 
     for kind, status in ((InvalidAction, 422), (Invalid, 422), (NotFound, 404), (Conflict, 409)):
@@ -155,10 +163,15 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         return action
 
     def snapshot():
-        return {"devices": services.controller.devices(), "schedules": services.schedules.list(), "groups": services.groups.list(),
-                "display": services.store.get("settings", "display") or Display().model_dump(),
-                "discovery": services.controller.last_scan, "health": service_health(services.store, workers),
-                "history": [item for item in services.store.receipts() if "schedule" in item]}
+        return {
+            "devices": services.controller.devices(),
+            "schedules": services.schedules.list(),
+            "groups": services.groups.list(),
+            "display": services.store.get("settings", "display") or Display().model_dump(),
+            "discovery": services.controller.last_scan,
+            "health": service_health(services.store, workers),
+            "history": [item for item in services.store.receipts() if "schedule" in item],
+        }
 
     def save(table, id, body):
         with services.store.transaction():
@@ -168,9 +181,15 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     @app.get("/api/health")
     @app.get("/health/homehub", include_in_schema=False)
     async def health():
-        return {"service": "tadiran-climate", "version": VERSION, "timezone": "Asia/Jerusalem",
-                "preflight": preflight, **service_health(services.store, workers),
-                "online": sum(d["online"] for d in services.controller.devices()), "websocket_clients": len(clients)}
+        return {
+            "service": "tadiran-climate",
+            "version": VERSION,
+            "timezone": "Asia/Jerusalem",
+            "preflight": preflight,
+            **service_health(services.store, workers),
+            "online": sum(d["online"] for d in services.controller.devices()),
+            "websocket_clients": len(clients),
+        }
 
     @app.get("/api/overview")
     async def overview():
@@ -206,7 +225,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
                 for schedule_id, item in services.store.all("schedules").items():
                     if id in item["devices"]:
                         # Keep the rule and its associations so it can be reviewed and resumed.
-                        services.store.put("schedules", schedule_id, {**item, "enabled": False, "revision": str(uuid4())})
+                        services.store.put(
+                            "schedules", schedule_id, {**item, "enabled": False, "revision": str(uuid4())}
+                        )
                         affected.append(schedule_id)
             services.controller.sessions.pop(id, None)
             services.controller.current.pop(id, None)
@@ -293,16 +314,32 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
 
     @app.get("/api/diagnostics")
     async def diagnostics():
-        return {**await health(), "discovery": services.controller.last_scan, "networks": lan.networks(),
-                "devices": [{"name": d["name"], "id": d["id"][-6:], "ip": d["ip"], "online": d["online"],
-                             "firmware": d["firmware"], "version": d["version"], "last_seen": d["last_seen"],
-                             "capabilities": d["capabilities"], "native_schedules": d["native_schedules"]}
-                            for d in services.controller.devices()]}
+        return {
+            **await health(),
+            "discovery": services.controller.last_scan,
+            "networks": lan.networks(),
+            "devices": [
+                {
+                    "name": d["name"],
+                    "id": d["id"][-6:],
+                    "ip": d["ip"],
+                    "online": d["online"],
+                    "firmware": d["firmware"],
+                    "version": d["version"],
+                    "last_seen": d["last_seen"],
+                    "capabilities": d["capabilities"],
+                    "native_schedules": d["native_schedules"],
+                }
+                for d in services.controller.devices()
+            ],
+        }
 
     @app.get("/api/backup")
     async def backup():
-        return JSONResponse(export_backup(services.controller, services.schedules, services.groups, snapshot()["display"]),
-                            headers={"Content-Disposition": 'attachment; filename="climate-backup.json"'})
+        return JSONResponse(
+            export_backup(services.controller, services.schedules, services.groups, snapshot()["display"]),
+            headers={"Content-Disposition": 'attachment; filename="climate-backup.json"'},
+        )
 
     @app.post("/api/backup")
     async def restore(backup: Backup):
@@ -311,8 +348,13 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
 
     @app.websocket("/api/events")
     async def events(websocket: WebSocket):
-        if (preflight or websocket.headers.get("host") != host or websocket.headers.get("origin") != origin or
-            not authorized(websocket.headers, websocket.cookies) or len(clients) >= 20):
+        if (
+            preflight
+            or websocket.headers.get("host") != host
+            or websocket.headers.get("origin") != origin
+            or not authorized(websocket.headers, websocket.cookies)
+            or len(clients) >= 20
+        ):
             await websocket.close(1008)
             return
         event = asyncio.Event()

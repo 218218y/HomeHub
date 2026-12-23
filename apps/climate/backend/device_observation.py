@@ -8,5 +8,9 @@ async def observe(address, expected):
     session = await lan.Session.connect(expected, response["address"], response["_version"])
     fields = await session.read()
     state = lan.normalized(fields)
-    return {"vendorRef": identity, "capabilities": sorted(key for key in lan.FIELDS if key in state and
-            (key != "temperature" or not state.get("fahrenheit")))}
+    return {
+        "vendorRef": identity,
+        "capabilities": sorted(
+            key for key in lan.FIELDS if key in state and (key != "temperature" or not state.get("fahrenheit"))
+        ),
+    }

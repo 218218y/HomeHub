@@ -1,4 +1,5 @@
 """A purifier that received a new address is followed only after its token answers there."""
+
 import asyncio
 import tempfile
 import unittest
@@ -29,8 +30,12 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.transport = Transport()
-        self.ctl = Devices(Path(self.folder.name) / "db.sqlite3", MemoryVault(), connection=self.transport.connect,
-                           locator=self.transport.locate)
+        self.ctl = Devices(
+            Path(self.folder.name) / "db.sqlite3",
+            MemoryVault(),
+            connection=self.transport.connect,
+            locator=self.transport.locate,
+        )
         self.first = (await self.ctl.add(FIRST, SECRET, "A", "salon"))["id"]
 
     async def asyncTearDown(self):
@@ -50,8 +55,9 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
         history = self.ctl.history(self.first)
         self.renumber({FIRST: "192.168.1.90"})
         view = await self.ctl.refresh(self.first)
-        self.assertEqual((view["ip"], view["name"], view["room"], view["availability"]),
-                         ("192.168.1.90", "A", "salon", "online"))
+        self.assertEqual(
+            (view["ip"], view["name"], view["room"], view["availability"]), ("192.168.1.90", "A", "salon", "online")
+        )
         self.assertEqual(self.ctl.history(self.first), history)
         self.assertEqual(self.transport.writes, [])
 
@@ -86,8 +92,11 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_pending_import_follows_the_current_address(self):
         model = self.transport.states[SECOND]["model"]
         identity = self.transport.states[SECOND]["id"]
-        item = type("Item", (), {"identity": identity, "model": model, "ip": "192.168.1.50",
-                                  "token": SECRET, "name": "B", "room": ""})
+        item = type(
+            "Item",
+            (),
+            {"identity": identity, "model": model, "ip": "192.168.1.50", "token": SECRET, "name": "B", "room": ""},
+        )
         self.assertEqual(await self.ctl.queue_import(item), "pending")
         view = await self.ctl.refresh(identity)
         self.assertEqual((view["ip"], view["availability"]), (SECOND, "online"))
@@ -97,8 +106,9 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
         other = dict(self.transport.states[SECOND], id="0000beef")
         model = self.transport.states[SECOND]["model"]
         identity = self.transport.states[SECOND]["id"]
-        item = type("Item", (), {"identity": identity, "model": model, "ip": SECOND,
-                                  "token": SECRET, "name": "B", "room": ""})
+        item = type(
+            "Item", (), {"identity": identity, "model": model, "ip": SECOND, "token": SECRET, "name": "B", "room": ""}
+        )
         self.assertEqual(await self.ctl.queue_import(item), "pending")
         moved = self.transport.states.pop(SECOND)
         self.transport.states[SECOND] = other
@@ -118,9 +128,16 @@ class LocateTests(unittest.TestCase):
 
         class Socket:
             sent = []
-            replies = [ConnectionResetError(), reply(0x111, "192.168.1.7"), reply(0x386af412, "10.0.0.9"),
-                       reply(0x386af412, "192.168.1.8", 9), (b"short", ("192.168.1.10", 54321)),
-                       reply(0x386af412, "192.168.1.44"), reply(0x386af412, "192.168.1.44"), TimeoutError()]
+            replies = [
+                ConnectionResetError(),
+                reply(0x111, "192.168.1.7"),
+                reply(0x386AF412, "10.0.0.9"),
+                reply(0x386AF412, "192.168.1.8", 9),
+                (b"short", ("192.168.1.10", 54321)),
+                reply(0x386AF412, "192.168.1.44"),
+                reply(0x386AF412, "192.168.1.44"),
+                TimeoutError(),
+            ]
 
             def __init__(self, *_):
                 pass
