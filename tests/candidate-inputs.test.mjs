@@ -88,6 +88,7 @@ test('every tracked file that does not build the installer is excluded for a kno
     /^apps\/dreame\/(?:contract-tests|research)\//,
     /^shared\/python\/local_home\/tests\//,
     /^scripts\/dev\//,
+    /^(?:eslint\.config\.mjs|tsconfig\.lint\.json)$/,
   ];
   const unexplained = files.split('\0').filter(Boolean)
     .filter(path => !triggers(patterns, path) && !reasons.some(reason => reason.test(path)));
