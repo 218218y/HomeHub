@@ -17,7 +17,7 @@ class BrowserFaults:
 
     async def _wait(self, marker):
         async def released():
-            while marker.exists():
+            while marker.exists():  # noqa: ASYNC110 - another process owns the marker
                 await asyncio.sleep(self.interval)
         try:
             await asyncio.wait_for(released(), timeout=self.timeout)

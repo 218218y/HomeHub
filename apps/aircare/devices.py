@@ -6,12 +6,11 @@ from uuid import uuid4
 
 import pywintypes
 import win32crypt
+
 from local_home.command_state import CommandAttempt, command_outcome, verify_readback
 from local_home.storage import SQLiteStore
 from local_home.task_lifecycle import cancel_tasks, drain_tasks
-
-from miot import ConnectionFailure, FIELDS, IdentityMismatch, MODELS, Session, locate
-
+from miot import FIELDS, MODELS, ConnectionFailure, IdentityMismatch, Session, locate
 
 ACTIVE_INTERVAL = 5
 BACKGROUND_INTERVAL = 25

@@ -11,11 +11,12 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from local_home.navigation import home_redirect, shortcut_frame_ancestor
+from starlette.websockets import WebSocketDisconnect
+
 from local_home.household_schedules import HouseholdSchedules
+from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from local_home.request_log import RequestLog
 from local_home.supervision import Worker, service_health, stop_workers
-from starlette.websockets import WebSocketDisconnect
 
 from . import lan, scheduler
 from .backup_service import Backup, export_backup, restore_backup

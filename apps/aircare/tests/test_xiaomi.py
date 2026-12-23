@@ -17,10 +17,9 @@ from fastapi.testclient import TestClient
 
 from devices import Devices
 from run import create_app
-from test_aircare import HEADERS, HOST, SECRET, Transport
+from test_aircare import HEADERS, HOST, SECRET, TOKEN_HEX, Transport
 from xiaomi_cloud import Account, CloudError, Login, XiaomiCloud, b64, cloud_fields, crypt
 from xiaomi_import import XiaomiImport
-
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQI12NgYGBgAAAABQABXvMqOgAAAABJRU5ErkJggg==")
 POLL = "https://sgp.lp.account.xiaomi.com/lp/s?fixture=private-challenge"
@@ -30,7 +29,7 @@ TOKEN = "ServiceTokenFixture"
 SECURITY = b64(b"unit-test-account-key")
 
 
-def device(identity=ID, ip="192.168.1.20", model="zhimi.airp.mb5", token=SECRET.hex(), name="מטהר מהחשבון"):
+def device(identity=ID, ip="192.168.1.20", model="zhimi.airp.mb5", token=TOKEN_HEX, name="מטהר מהחשבון"):
     return {"did": str(int(identity, 16)), "localip": ip, "model": model, "token": token, "name": name}
 
 

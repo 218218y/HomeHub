@@ -13,7 +13,6 @@ import lan
 from coordinated_power import PowerWire, verified_power_connection
 from power_execution import PowerProject
 
-
 PLAN = {"occurrenceUtc": "2026-12-07T02:00:00.000001Z", "deviceRevision": 2, "definitionRevision": 13, "power": True}
 
 

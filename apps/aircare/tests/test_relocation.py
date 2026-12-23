@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from devices import Devices, SEARCH_INTERVAL
+from devices import SEARCH_INTERVAL, Devices
 from miot import HEADER, HELLO, locate
 from test_aircare import SECRET, Transport
 from test_live_monitor import MemoryVault

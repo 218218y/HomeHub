@@ -1,6 +1,5 @@
-from local_home.cluster_plan import compile_plan, plan_from_stdin
-
 from control import Profile, Schedule, actions_conflict, is_shutdown, schedule_definition
+from local_home.cluster_plan import compile_plan, plan_from_stdin
 
 
 def _normalize(form, devices):

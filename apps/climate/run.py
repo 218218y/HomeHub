@@ -10,14 +10,14 @@ from pathlib import Path
 
 import servicemanager
 import uvicorn
-from local_home.backup import backup_database
-from local_home.supervision import serve_managed
 import win32service
 import win32serviceutil
 
 from backend.app import create_app
 from backend.device_observation import observe
 from backend.lan import ERRORS
+from local_home.backup import backup_database
+from local_home.supervision import serve_managed
 
 PORT = 38733
 FRONTEND = Path(__file__).resolve().parent / "dist" / "web"

@@ -2,7 +2,13 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock
 
-from local_home.command_state import CommandAttempt, CommandState, command_outcome, retryable_before_dispatch, verify_readback
+from local_home.command_state import (
+    CommandAttempt,
+    CommandState,
+    command_outcome,
+    retryable_before_dispatch,
+    verify_readback,
+)
 
 
 class CommandStateTests(unittest.IsolatedAsyncioTestCase):

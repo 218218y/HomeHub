@@ -11,6 +11,7 @@ import json
 import struct
 import subprocess
 import wave
+from itertools import pairwise
 from pathlib import Path
 
 MAX_BYTES = 256 * 1024
@@ -106,7 +107,7 @@ def decode_direction(items, output, ffmpeg):
         wav.setframerate(48000)
         wav.writeframes(pcm)
     return {'packets': len(packets), 'codec': codec, 'bytes': size, 'firstAtUs': times[0], 'lastAtUs': times[-1],
-            'decodedMs': round(len(pcm) / 96), 'maxArrivalGapMs': round(max((b-a for a,b in zip(times,times[1:])), default=0)/1000),
+            'decodedMs': round(len(pcm) / 96), 'maxArrivalGapMs': round(max((b-a for a,b in pairwise(times)), default=0)/1000),
             'file': output.name}
 
 

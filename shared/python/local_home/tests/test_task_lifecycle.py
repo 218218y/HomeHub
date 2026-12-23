@@ -1,8 +1,8 @@
 import asyncio
 import unittest
 
-from local_home.task_lifecycle import cancel_tasks, drain_tasks
 from local_home.supervision import Worker, stop_workers
+from local_home.task_lifecycle import cancel_tasks, drain_tasks
 
 
 class TaskLifecycleTests(unittest.IsolatedAsyncioTestCase):

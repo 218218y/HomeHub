@@ -4,10 +4,9 @@ import os
 from pathlib import Path
 
 import uvicorn
-from local_home.supervision import serve_managed
 
 from application import create_app
-
+from local_home.supervision import serve_managed
 
 PORT = 38738
 

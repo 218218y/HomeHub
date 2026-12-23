@@ -14,7 +14,6 @@ from time import monotonic
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-
 MODELS = frozenset({"zhimi.airp.mb5", "zhimi.airp.mb5a"})
 HEADER = struct.Struct("!HHIII")
 HELLO = b"\x21\x31\x00\x20" + b"\xff" * 28

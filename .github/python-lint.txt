@@ -1,0 +1,2 @@
+# Checks of the Python sources. Nothing here is packaged.
+ruff==0.17.8

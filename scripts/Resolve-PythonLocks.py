@@ -3,16 +3,28 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit
 import venv
+from pathlib import Path
+from urllib.parse import urlsplit
 
-from python_lock_contract import APPS, INDEX, NAME, VERSION, SHA256, HEADER, PYTHON_VERSION, ROOT, inputs_for, pip_environment, validate_lock
+from python_lock_contract import (
+    APPS,
+    HEADER,
+    INDEX,
+    NAME,
+    PYTHON_VERSION,
+    ROOT,
+    SHA256,
+    VERSION,
+    inputs_for,
+    pip_environment,
+    validate_lock,
+)
 
 
 def lock_from_report(report):

@@ -1,9 +1,9 @@
 import importlib.util
 import os
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from python_lock_contract import APPS, LOCK_NAME, ROOT, parse_lock, pip_environment, validate_lock

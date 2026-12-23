@@ -27,3 +27,5 @@ node_modules/
 
 # Local Wrangler development state, never part of a source release
 /.wrangler/
+.ruff_cache/
+.mypy_cache/

@@ -1,10 +1,10 @@
 """Validate and prepare Lighting state from an immutable Platform backup."""
-from contextlib import closing
 import json
-from pathlib import Path
 import re
 import sqlite3
 import sys
+from contextlib import closing
+from pathlib import Path
 from time import time
 
 ROOT = Path(__file__).resolve().parents[2]

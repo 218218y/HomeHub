@@ -16,7 +16,15 @@ from fastapi.testclient import TestClient
 
 from application import WEB, create_app
 from control import Control, DeviceError, timer_matches
-from protocol import ISRAEL, DeviceApi, local_clock_stamp, next_schedule, schedule_records, schedule_revision, schedule_view
+from protocol import (
+    ISRAEL,
+    DeviceApi,
+    local_clock_stamp,
+    next_schedule,
+    schedule_records,
+    schedule_revision,
+    schedule_view,
+)
 from store import Store
 
 

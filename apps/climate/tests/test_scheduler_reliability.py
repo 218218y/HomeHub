@@ -6,13 +6,12 @@ from pathlib import Path
 from time import time
 from unittest.mock import AsyncMock, patch
 
-from local_home.backup import backup_database
-from local_home.scheduler import ZONE
-from local_home.supervision import Worker
-
 from backend.controller import Controller
 from backend.scheduler import Scheduler
 from backend.store import Store
+from local_home.backup import backup_database
+from local_home.scheduler import ZONE
+from local_home.supervision import Worker
 from test_climate import DEVICE, rule, saved
 
 

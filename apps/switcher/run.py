@@ -20,7 +20,8 @@ async def serve(server, path):
             return False
 
     async def watch_stop():
-        while not stop_requested():
+        # Another process writes the file. Nothing in this one can signal it.
+        while not stop_requested():  # noqa: ASYNC110
             await asyncio.sleep(0.4)
         server.config.app.state.stopping = True
         server.config.app.state.control.notify()

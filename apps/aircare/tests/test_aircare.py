@@ -2,18 +2,18 @@ import json
 import tempfile
 import unittest
 from importlib import import_module
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from application import VERSION
 from devices import Devices, Vault
-from miot import ConnectionFailure, FIELDS, IdentityMismatch, Wire, local_address
+from miot import FIELDS, ConnectionFailure, IdentityMismatch, Wire, local_address
 from run import create_app, main
 
-
 SECRET = bytes.fromhex("00112233445566778899aabbccddeeff")
+TOKEN_HEX = SECRET.hex()
 HOST = "http://127.0.0.1:38738"
 HEADERS = {"origin": HOST, "x-aircare-client": "web"}
 
@@ -118,7 +118,7 @@ class LocalApiTests(unittest.TestCase):
                               web=self.web, device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect, locator=self.transport.locate))
         self.client = self.enterContext(TestClient(self.app, base_url=HOST))
 
-    def enroll(self, ip="192.168.1.20", token=SECRET.hex()):
+    def enroll(self, ip="192.168.1.20", token=TOKEN_HEX):
         return self.client.post("/api/devices", headers=HEADERS, json={"ip": ip, "token": token, "name": "מטהר", "room": "סלון"})
 
     def command(self, identity, field, value):

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from . import scheduler
 from .errors import Invalid
-from .models import Display, DeviceDetails, Group, Mac, Schedule, validate_action
+from .models import DeviceDetails, Display, Group, Mac, Schedule, validate_action
 
 
 class Backup(BaseModel):

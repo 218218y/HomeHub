@@ -6,7 +6,6 @@ from ctypes import wintypes
 
 from hardware_scope import reservation_name
 
-
 NAME = r"Global\HomeHub.Lighting.YeelightLAN"
 SYNCHRONIZE = 0x00100000
 ALREADY_EXISTS = 183

@@ -1,11 +1,11 @@
 """Launch the production Lighting app with a network-free Yeelight adapter."""
 import asyncio
 import hmac
-from importlib.machinery import FileFinder, SOURCE_SUFFIXES, SourceFileLoader
 import os
-from pathlib import Path
 import sys
 from contextlib import nullcontext
+from importlib.machinery import SOURCE_SUFFIXES, FileFinder, SourceFileLoader
+from pathlib import Path
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,11 +29,12 @@ def find_live_source(path):
 sys.path_hooks.insert(0, find_live_source)
 sys.path[:0] = list(map(str, SOURCE_ROOTS))
 
+import uvicorn
+
 import lan
 from control import Controller
 from local_home.supervision import serve_managed
 from run import create_app
-import uvicorn
 
 
 class Lamp:
@@ -117,7 +118,8 @@ async def main():
 
     sys.addaudithook(restrict_network)
     task = asyncio.create_task(serve_managed(server))
-    while not server.started and not task.done():
+    # Uvicorn has no event for the moment it starts to listen.
+    while not server.started and not task.done():  # noqa: ASYNC110
         await asyncio.sleep(0.025)
     if server.started:
         print("homehub-lighting-listening", flush=True)

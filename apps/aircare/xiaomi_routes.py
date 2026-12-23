@@ -3,7 +3,7 @@ import re
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, field_validator
 
-from xiaomi_cloud import CloudError, REGIONS
+from xiaomi_cloud import REGIONS, CloudError
 
 
 class XiaomiRegion(BaseModel):

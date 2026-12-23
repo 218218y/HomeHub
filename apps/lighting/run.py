@@ -12,18 +12,18 @@ from pathlib import Path
 from time import monotonic
 
 import uvicorn
-from local_home.backup import backup_database
-from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from local_home.request_log import RequestLog
-from local_home.supervision import serve_managed, service_health
 from pydantic import BaseModel, ConfigDict, Field
 
 import lan
 from application import add_controls, service_lifespan
 from control import Controller
 from hardware_ownership import hold_hardware
+from local_home.backup import backup_database
+from local_home.navigation import home_redirect, shortcut_frame_ancestor
+from local_home.request_log import RequestLog
+from local_home.supervision import serve_managed, service_health
 
 PORT = 38734
 VERSION = "0.2.1"

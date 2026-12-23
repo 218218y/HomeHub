@@ -10,7 +10,7 @@ from time import monotonic
 import pywintypes
 
 from devices import DeviceError
-from miot import ConnectionFailure, IdentityMismatch, MODELS, local_address, probe_identity
+from miot import MODELS, ConnectionFailure, IdentityMismatch, local_address, probe_identity
 from xiaomi_cloud import CloudError, XiaomiCloud, numeric
 
 LOG = logging.getLogger("uvicorn.error")

@@ -1,5 +1,5 @@
-import importlib.util
 import base64
+import importlib.util
 import subprocess
 import tempfile
 import unittest
