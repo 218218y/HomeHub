@@ -22,6 +22,7 @@ import { CleaningDefaults, useCleaningDefaults } from './CleaningDefaults';
 import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
+import { stoppableDrying, yieldDrying } from './dryingYield';
 import releaseManifest from '../../../package.json' with { type: 'json' };
 import { Maintenance } from './Maintenance';
 import { FaultAlerts } from './FaultAlerts';
@@ -62,6 +63,7 @@ type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settin
 type Translator = (key: TextKey) => string;
 type Confirmation =
   | { kind: 'command'; data: Command; deviceId?: string; interrupt: boolean }
+  | { kind: 'drying'; deviceId?: string; program: string }
   | { kind: 'scope'; value: Scope; deviceId?: string; demo: boolean; reportedScope?: Scope | null; runId?: string };
 const nav = [
   ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['schedules', CalendarClock], ['photos', Camera], ['settings', Settings2],
@@ -88,7 +90,7 @@ const routineNotices: Partial<Record<TextKey, 'success' | 'info' | 'pending'>> =
   accepted: 'info', submitted: 'info', coordinatedQueued: 'info', localExecutionQueued: 'info', editAccepted: 'info',
   mapHoldApplying: 'info', mapHoldRemoving: 'info', coordinatedControlAccepted: 'info', coordinatedStopAccepted: 'info',
   // Replaced by the answer to the stop itself, which always arrives.
-  stopRequested: 'pending',
+  stopRequested: 'pending', dryingStopping: 'pending',
 };
 
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
@@ -185,6 +187,9 @@ export function App() {
   const commandFlights = useRef(new Map<string, { pending: boolean; stopping: boolean }>());
   const noticeSequence = useRef(0);
   const scopeContext = useRef(0);
+  // A start that waits for the pad drying to stop, and what it must see: the newest render.
+  const [yielding, setYielding] = useState(false);
+  const nextStart = useRef<{ ready: boolean; drying: boolean; program: string; start: () => void }>(undefined);
 
   const snapshot = demo ? demoState : realState;
   const needsLogin = realState.connection === 'reauthRequired';
@@ -565,7 +570,29 @@ export function App() {
       : { kind: action });
   }
   function startNew() {
-    if (scopeLocked) return;
+    if (scopeLocked || yielding) return;
+    if (yieldStart) { setConfirmation({ kind: 'drying', deviceId, program: startProgram }); return; }
+    submitStart();
+  }
+  async function startAfterDrying(program: string) {
+    const context = scopeContext.current;
+    setYielding(true); setNotice('dryingStopping');
+    try {
+      const outcome = await yieldDrying({
+        stop: async () => {
+          const receipt = await command({ kind: 'stopDry' });
+          if (receipt) setNotice('dryingStopping');
+          return receipt;
+        },
+        drying: () => nextStart.current?.drying === true,
+        ready: () => scopeContext.current === context && nextStart.current?.ready === true });
+      if (scopeContext.current !== context) return;
+      // The approval was for this cleaning; a selection that changed meanwhile is not started.
+      if (outcome === 'ready' && nextStart.current?.program === program) nextStart.current.start();
+      else setNotice(outcome === 'stopFailed' ? 'dryingNotStopped' : 'dryingStartCancelled');
+    } finally { setYielding(false); }
+  }
+  function submitStart() {
     if (needsPlanExecution) {
       if (coordinatedCommand && inactive && !disabled) void command(coordinatedCommand).then(receipt => {
         if (receipt?.status === 'submitted' && selectedArea) setAreaChoice(choice => choice?.area === selectedArea ? undefined : choice);
@@ -607,15 +634,24 @@ export function App() {
   const needsPlanExecution = (armed || localExecution) && independent && !directPassCommand;
   const planReady = localExecution || (coordinationFresh && snapshot.coordinatedPlansAvailable === true &&
     snapshot.coordinatedPlansReady === true && (!selectedArea || snapshot.regularAreaReady === true));
-  const coordinatedCommand: Command | undefined = needsPlanExecution && !mapHold && snapshot.mode && mapId && revision &&
-    planReady && mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
+  const plannedCommand: Command | undefined = needsPlanExecution && !mapHold && snapshot.mode && mapId && revision &&
+    mapCurrent && onActiveMap && !mapIsStale && readyScope && snapshot.deviceSettings?.customizedCleaning === false && !geniusActive
     ? { kind: 'coordinatedClean', floor: mapId, plan: { mode: snapshot.mode, mapRevision: revision,
       sweepPasses, mopPasses, ...(selectedArea ? { area: selectedArea } : {}),
       target: scope === 'rooms' ? { scope, rooms } : scope === 'zone' ? { scope, zones } : { scope } } }
     : undefined;
+  const coordinatedCommand = planReady ? plannedCommand : undefined;
+  // Separate passes start only on a free robot. While the pads are drying no computer reports
+  // itself ready for them, so that is checked again after the drying has stopped.
+  const canYield = !demo && stoppableDrying(snapshot) && !pending && !stopping && !exclusionBusy && canControl && (!mapHold || heldNative);
+  const yieldStart = canYield && independent && readyScope && Boolean(directPassCommand ||
+    plannedCommand && (localExecution || coordinationFresh && snapshot.coordinatedPlansAvailable === true));
+  const startProgram = JSON.stringify([mapId, scope, rooms, zones, snapshot.mode, sweepPasses, mopPasses, selectedArea ?? null]);
   const canStart = Boolean(jobAction) || (!scopeLocked && (needsPlanExecution ? Boolean(coordinatedCommand) && inactive :
-    independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
+    independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope) || yieldStart;
   const disabled = pending || stopping || exclusionBusy || !canControl;
+  nextStart.current = { drying: stoppableDrying(snapshot), program: startProgram, start: submitStart,
+    ready: !disabled && inactive && independent && readyScope && Boolean(directPassCommand ?? coordinatedCommand) };
   const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
   const settingsDisabled = disabled || Boolean(mapHold) || (!inactive && !canCancel);
   const cleaningLevelsDisabled = disabled || (mapHold ? !inactive : !inactive && !canCancel);
@@ -649,8 +685,17 @@ export function App() {
   const scopeConfirmationAllowed = confirmation?.kind === 'scope' && confirmation.deviceId === deviceId &&
     confirmation.demo === demo && confirmation.runId === sharedRun?.id && canSelectScope(confirmation.value) &&
     (scopeNeedsStop ? displayedScope === confirmation.reportedScope : inactive && !disabled);
+  // The drying may also have ended by itself while the question was open.
+  const dryingConfirmationAllowed = confirmation?.kind === 'drying' && confirmation.deviceId === deviceId &&
+    confirmation.program === startProgram && !yielding && (yieldStart || nextStart.current?.ready === true);
   async function confirmWork() {
     if (!confirmation || confirmation.deviceId !== deviceId) return;
+    if (confirmation.kind === 'drying') {
+      if (!dryingConfirmationAllowed) return;
+      setConfirmation(undefined);
+      await startAfterDrying(confirmation.program);
+      return;
+    }
     if (confirmation.kind === 'command') {
       if (confirmation.interrupt ? disabled : stopPending) return;
       setConfirmation(undefined);
@@ -721,14 +766,14 @@ export function App() {
     directPassCommand ? 'independentDirect' : coordinatedCommand ? localExecution ? 'independentLocal' : 'coordinatedStart' :
     needsPlanExecution && mapHold ? 'independentHeldArea' : !localExecution && selectedArea && snapshot.regularAreaReady !== true ? 'mapHoldUnavailable' : needsPlanExecution ? undefined :
     demo ? 'independentDemo' : 'independentNeedsCoordination';
-  const coordinationNotice = needsPlanExecution && !jobAction && !sharedRun &&
+  const coordinationNotice = yieldStart ? 'startStopsDrying' : needsPlanExecution && !jobAction && !sharedRun &&
     (!localExecution && !coordinationFresh ? 'coordinatedStatusStale' :
       !localExecution && !planReady && !selectedArea ? 'coordinatedWaitingExecutor' :
       snapshot.deviceSettings?.customizedCleaning === true ? 'coordinatedCustomizedOn' :
       snapshot.deviceSettings?.customizedCleaning !== false || geniusActive ? 'coordinatedSettingsUnavailable' : null);
   const actions = <div className="action-group">
     {coordinationNotice && <p className="info-copy" role="status">{t(coordinationNotice)}</p>}
-    <button className="primary-button" disabled={linked ? (jobAction ? jobDisabled : disabled) || !canStart : !available}
+    <button className="primary-button" disabled={linked ? (jobAction ? jobDisabled : disabled) || !canStart || yielding : !available}
       onClick={linked ? jobAction ? () => void controlJob(jobAction) : startNew : openConnection}>
       {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
       {t(linked ? startLabel : connectionAction)}</button>
@@ -951,7 +996,7 @@ export function App() {
                       map={map?.id === calibrationFloor ? map : undefined} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration}
                       snapshot={snapshot} mapReady={onActiveMap && mapId === calibrationFloor && mapCurrent && !mapIsStale} readOnly={readOnlyAccount} canStart={inactive && !disabled && !mapHold} canStop={canStop && !stopping}
-                      canHold={coordinationFresh && snapshot.mapHoldReady === true}
+                      canHold={coordinationFresh && snapshot.mapHoldReady === true} canYield={canYield && !mapHold && !yielding}
                       verifyShortcutStop={heldNativeStop ? verifyShortcutStop : undefined}
                       canChooseArea={independent && !mapHold && inactive &&
                         (localExecution || (armed && coordinationFresh && snapshot.regularAreaReady === true))}
@@ -961,6 +1006,7 @@ export function App() {
                     map={mapCurrent ? map : undefined}
                     mapReady={onActiveMap && mapCurrent && !mapIsStale}
                     canStart={inactive && !disabled && !mapHold} canStartHeld={inactive && !disabled && heldNative}
+                    canYield={canYield && !yielding}
                     snapshot={snapshot} coordinationFresh={coordinationFresh}
                     canStop={canStop && !stopping && (!mapHold || heldNativeStop)} run={(data, held) => command(data, false, held)} t={t}/>}
                   <div className="control-group">
@@ -991,11 +1037,11 @@ export function App() {
                         </button>
                       </div>}
                       {separatePassesAvailable && <button type="button" className="secondary-button independent-toggle" aria-expanded={independent}
-                        disabled={cleaningLevelsDisabled || !inactive} onClick={toggleSeparatePasses}>
+                        disabled={cleaningLevelsDisabled || !inactive && !canYield} onClick={toggleSeparatePasses}>
                         <Repeat2 size={16} aria-hidden="true"/>{t(independent ? 'independentExit' : 'independentTitle')}
                       </button>}
                       {independent && <IndependentPasses sweep={sweepPasses} mop={mopPasses} setSweep={setSweepPasses} setMop={setMopPasses}
-                        editable={inactive && !disabled} status={independentStatus} t={t}/>}
+                        editable={(inactive || canYield) && !disabled} status={independentStatus} t={t}/>}
                     </div>}
                   </div>
                   {(displayedScope === 'all' || (scopeLocked && geniusActive)) && genius && <>
@@ -1166,13 +1212,13 @@ export function App() {
         </>}
       </div>
       {confirmation && <WorkConfirmation
-        title={t(confirmation.kind === 'scope' ? 'changeScopeTitle' : confirmation.interrupt ? 'replaceWorkTitle' : 'cancelWorkTitle')}
-        description={t(confirmation.kind === 'scope' ? 'changeScopeHelp' : confirmation.interrupt ? 'replaceWorkHelp' : 'cancelWorkHelp')}
+        title={t(confirmation.kind === 'scope' ? 'changeScopeTitle' : confirmation.kind === 'drying' ? 'stopDryingTitle' : confirmation.interrupt ? 'replaceWorkTitle' : 'cancelWorkTitle')}
+        description={t(confirmation.kind === 'scope' ? 'changeScopeHelp' : confirmation.kind === 'drying' ? 'stopDryingStartHelp' : confirmation.interrupt ? 'replaceWorkHelp' : 'cancelWorkHelp')}
         target={confirmation.kind === 'scope' ? t(confirmation.value) : undefined}
         targetLabel={t('newScope')}
-        keepLabel={t('keepWork')} keepHint={t('keepWorkHint')} closeLabel={t('close')}
-        confirmLabel={t(confirmation.kind === 'scope' ? 'confirmScopeChange' : confirmation.interrupt ? 'confirmReplace' : 'cancelWork')}
-        disabled={confirmation.kind === 'scope' ? !scopeConfirmationAllowed : confirmation.interrupt ? disabled : stopPending}
+        keepLabel={t(confirmation.kind === 'drying' ? 'keepDrying' : 'keepWork')} keepHint={t('keepWorkHint')} closeLabel={t('close')}
+        confirmLabel={t(confirmation.kind === 'scope' ? 'confirmScopeChange' : confirmation.kind === 'drying' ? 'stopDryingStart' : confirmation.interrupt ? 'confirmReplace' : 'cancelWork')}
+        disabled={confirmation.kind === 'scope' ? !scopeConfirmationAllowed : confirmation.kind === 'drying' ? !dryingConfirmationAllowed : confirmation.interrupt ? disabled : stopPending}
         close={() => setConfirmation(undefined)} confirm={() => void confirmWork()}/>}
       <NoticeStack className="dreame-notices">
         <FloatingNotice message={notice && !sharedRunNotice ? t(notice) : undefined}

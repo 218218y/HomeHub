@@ -1520,6 +1520,40 @@ test('an executor that cannot run reports "unavailable" once instead of every tu
   assert.ok(calls.some(operation => operation === 'read'), 'a changed head resumes reading at once');
 });
 
+test('the app hears within seconds that a robot that was busy is free again', async t => {
+  const { makeNode } = await scenario(t);
+  const executor = await makeNode('executor');
+  const { api, bridge } = executor.context;
+  let now = 1_000_000;
+  t.mock.method(performance, 'now', () => now);
+  executor.context.quiet = () => true;
+  const engine = randomUUID();
+  bridge.project = async () => {};
+  const ready = bridge.readiness;
+  bridge.readiness = async () => ({ ready: false, reason: 'robotBusyOrMapRecovery', engine });
+  const asked = [];
+  // A computer with nothing to drive reads the ledger only to refresh the app's view.
+  const original = api.dreameHistoryRun;
+  api.dreameHistoryRun = async (id, query) => { if (query.operation === 'read' && asked.at(-1) !== now) asked.push(now); return original(id, query); };
+  const turns = async count => {
+    for (let turn = 0; turn < count; turn++) {
+      await executor.tick();
+      await new Promise(done => setTimeout(done, 1));
+      now += 2500;
+    }
+  };
+  // The interval grows from 5 to 30 seconds; stop right where the longest one begins.
+  for (let turn = 0; turn < 60 && !(asked.length > 1 && asked.at(-1) - asked.at(-2) >= 20_000); turn++) await turns(1);
+  assert.ok(asked.at(-1) - asked.at(-2) >= 20_000);
+  bridge.readiness = ready;
+  const freed = now;
+  await turns(4);
+  assert.ok(asked.some(at => at > freed), 'the cloud is asked again without waiting for the slow interval');
+  const settled = asked.length;
+  await turns(1);
+  assert.equal(asked.length, settled, 'once, not on every turn');
+});
+
 // Ten simulated minutes of supervisor turns, seen from the local app and from the cloud.
 async function idleHousehold(t, { minutes = 10, fail = () => false } = {}) {
   const { makeNode } = await scenario(t);

@@ -40,6 +40,7 @@ export class DreameHistoryWorker {
   #shown: { view: View; device: string; at: number } | null = null;
   #viewAfter = 0;
   #viewPause = 0;
+  #viewStale = false;
   #failures = 0;
   #retryAfter = 0;
   #unavailable: { engine: string; at: number } | null = null;
@@ -570,6 +571,7 @@ export class DreameHistoryWorker {
       this.#unavailable = { engine, at: performance.now() };
       return;
     }
+    const returned = this.#unavailable !== null;
     this.#unavailable = null;
     const canExecuteExtended = status.regularPlans === true && await this.#ledger.supportsExtendedPlans(context);
     const mapHold = status.mapHoldProtocol === 1 && canExecuteExtended && status.stopDispatch === 2 &&
@@ -579,6 +581,9 @@ export class DreameHistoryWorker {
     const event = area ? 'area-plan-v1' : guarded ? 'shortcut-v2' : mapHold ? 'regular-plan-map-hold-v1' : canExecuteExtended ? status.stopDispatch === 2 ? 'regular-plan-stop-v2' : 'regular-plan-v1' :
       status.regularRooms === true ? 'regular-rooms-v1' : undefined;
     await this.#rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
+    // The app here was last told that no computer is ready, and would otherwise hear of the change
+    // only at the next slow read, up to half a minute after the robot became free.
+    if (returned) this.#viewStale = true;
     this.#health = { engine, until: performance.now() + (idle ? 8500 : 6500), stageIntent: status.stageIntentProtocol === 1, mapHold };
     const run = this.#run;
     const active = this.#active;
@@ -802,12 +807,13 @@ export class DreameHistoryWorker {
     const track = (work: Promise<unknown>) => {
       this.#view = work.then(() => {}).catch(() => {}).finally(() => { this.#view = null; });
     };
-    if (idle && shown && now < this.#viewAfter) {
+    if (idle && shown && now < this.#viewAfter && !this.#viewStale) {
       if (now - shown.at < viewRepeat) return;
       track(context.bridge.project(...shown.view).then(() => { if (this.#shown === shown) shown.at = performance.now(); }));
       return;
     }
     if (waiting) { track(lost()); return; }
+    this.#viewStale = false;
     track(this.#publishView(context).then(ready => {
       // A computer that has just dropped out is looked for again soon, then less and less often.
       this.#viewPause = ready ? 30_000 : Math.min(30_000, this.#viewPause < 30_000 && this.#viewPause ? this.#viewPause * 2 : 5_000);

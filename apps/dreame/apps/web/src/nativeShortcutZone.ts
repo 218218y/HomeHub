@@ -84,18 +84,19 @@ export function mapZone(snapshot: Snapshot, coordinationFresh: boolean): MapZone
   return hold.forShortcut === true ? 'shortcut' : 'manual';
 }
 
-export type ZoneStatus = 'off' | 'loading' | 'error' | 'none' | 'missing' | 'unavailable' | 'covered' | 'ready' |
+export type ZoneStatus = 'off' | 'loading' | 'error' | 'none' | 'missing' | 'unavailable' | 'busy' | 'covered' | 'ready' |
   'held' | 'heldOff' | 'heldOther' | 'heldShortcut' | 'heldChanging';
 
 /**
  * What a start does about the temporary zone. `off`, `none` and `covered` start the plain way by
  * themselves; `ready` adds the zone; `held` cleans around the zone the person already added and
  * leaves it there. The other `held…` statuses mean the map does not match what was asked for, so
- * a start waits until that zone is removed. Every remaining status means the person asked for a
- * zone that cannot be applied right now, so the start waits for an explicit decision.
+ * a start waits until that zone is removed. `busy` means only that the robot is doing something
+ * else: nothing can start now, with or without the zone. Every remaining status means the person
+ * asked for a zone that cannot be applied right now, so the start waits for an explicit decision.
  */
 export function zoneStatus(input: { preference: ZonePreference; plans: readonly SavedLivingKitchen[] | undefined; failed: boolean;
-  map: MapData | undefined; supported: boolean; onMap?: MapZone }): { status: ZoneStatus; zones: SavedLivingKitchen[]; zone?: SavedLivingKitchen } {
+  map: MapData | undefined; supported: boolean; busy?: boolean; onMap?: MapZone }): { status: ZoneStatus; zones: SavedLivingKitchen[]; zone?: SavedLivingKitchen } {
   const zones = usableZones(input.plans, input.map);
   const zone = chosenZone(zones, input.preference);
   // The zone on the map decides first: a list that is unread or empty does not change what is there.
@@ -104,7 +105,7 @@ export function zoneStatus(input: { preference: ZonePreference; plans: readonly 
     : zone && input.map && !zoneCovered(zone, input.map) ? 'heldOther' : 'held';
   const status: ZoneStatus = held ?? (!input.preference.enabled ? 'off' : input.failed ? 'error' : input.plans === undefined ? 'loading'
     : input.plans.length === 0 && input.preference.plan === undefined ? 'none' : !zone ? 'missing' : input.map && zoneCovered(zone, input.map) ? 'covered'
-    : !input.supported ? 'unavailable' : 'ready');
+    : input.supported ? 'ready' : input.busy ? 'busy' : 'unavailable');
   return { status, zones, ...(zone ? { zone } : {}) };
 }
 
@@ -118,6 +119,21 @@ export function zoneSupported(snapshot: Snapshot, coordinationFresh: boolean): b
   if (snapshot.localExecution === true) return snapshot.exclusionBusy !== true && !snapshot.sharedRun;
   return snapshot.coordinationArmed === true && coordinationFresh && snapshot.mapHoldReady === true &&
     snapshot.mapHoldRelease === true && snapshot.shortcutProtocol === 2 && !snapshot.sharedRun;
+}
+
+/**
+ * No computer offers to make a hold while the pads are drying, because the robot is not free.
+ * That says nothing about its version; what it can do is known only once the drying has stopped.
+ */
+export function zoneAfterDrying(snapshot: Snapshot, coordinationFresh: boolean): boolean {
+  return snapshot.localExecution === true ? zoneSupported(snapshot, coordinationFresh)
+    : snapshot.coordinationArmed === true && coordinationFresh && !snapshot.sharedRun;
+}
+
+/** An available computer runs the robot but cannot make and release such a hold: only an update changes that. */
+export function zoneNeedsUpdate(snapshot: Snapshot): boolean {
+  return snapshot.coordinationArmed === true && !snapshot.sharedRun &&
+    (snapshot.mapHoldReady === true || snapshot.coordinatedPlansReady === true);
 }
 
 /**
