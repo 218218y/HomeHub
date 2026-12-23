@@ -87,10 +87,17 @@ jobs:
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/auth-fixture.sql
+          fingerprint() { psql -X -qAt -v ON_ERROR_STOP=1 -f supabase/fingerprint.sql; }
           for migration in supabase/migrations/*.sql; do
+            rollback="supabase/rollback/$(basename "$migration")"
+            if [ -f "$rollback" ]; then
+              fingerprint > "$RUNNER_TEMP/before.json"
+              psql -X -v ON_ERROR_STOP=1 -f "$migration" -f "$rollback"
+              fingerprint | cmp - "$RUNNER_TEMP/before.json"
+            fi
             psql -X -v ON_ERROR_STOP=1 -f "$migration"
           done
-          psql -X -qAt -v ON_ERROR_STOP=1 -f supabase/fingerprint.sql > "$RUNNER_TEMP/homehub-schema.json"
+          fingerprint > "$RUNNER_TEMP/homehub-schema.json"
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/enrollment.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/catalog.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-presentation.sql

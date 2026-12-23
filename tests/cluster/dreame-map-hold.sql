@@ -279,7 +279,8 @@ begin
     perform test.check(cleanup is not null,'unadmitted hold can be restored by the fenced executor');
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'cleanup_done',3,6,null,null,null,cleanup,null,successor_engine::text,null);
     perform test.check(not has_function_privilege('authenticated',
-      'homehub_private.dreame_admit_manual_040_base(uuid,integer,uuid,uuid,text)','execute'),'no bypass of one-shot admission');
+      'homehub_private.dreame_history_transition(uuid,integer,uuid,uuid,text,bigint,bigint,integer,jsonb,uuid,uuid,text)',
+      'execute'),'no bypass of the rules of a run');
     hold := gen_random_uuid();
     perform public.homehub_dreame_history_run_v2(h,1,device,hold,'prepare_regular_plan',null,null,2,envelope,
         successor,null,null,null,null);
