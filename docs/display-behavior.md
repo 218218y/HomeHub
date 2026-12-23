@@ -15,6 +15,10 @@ Every application opens light in a browser or origin where nothing was chosen ye
 
 In a fresh Camera profile opened directly, an old Home-origin preference can become available after first paint. The current document keeps its starting theme. A normal navigation or reload uses the imported preference. Navigation from a hydrated Home page carries only the two supported palette values.
 
+## Palette
+
+`shared/ui/presentation.css` defines the colours of every application under nine names: `--page`, `--surface`, `--raised`, `--edge`, `--text`, `--muted`, `--accent`, `--accent-soft` and `--warn`. The comment at its top says what each one is for. An application picks its values with `data-presentation` on the `html` element, and shared components use these names without a fallback. A colour that one application alone needs stays in its own style sheet under another name. `tests/presentation-assets.test.mjs` refuses a second definition of a palette name and a name that nothing defines.
+
 ## Camera catalogue and map views
 
 - A cached Camera tile is presentation data. An unverified tile can show its existing layout and let the user stop a queued request, mute or leave an open view. New playback, retries and actions requiring current capabilities depend on catalogue verification. An existing player follows the playback policy and can close independently of the catalogue.

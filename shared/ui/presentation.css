@@ -1,17 +1,64 @@
-html[data-presentation] {
-  --prepaint-dark: #111417;
-  --prepaint-light: #f5f3ee;
-  color-scheme: light;
-  background-color: var(--prepaint-light);
+/* The palette of every application, under one set of names:
+   page     the page behind everything     text         ordinary text
+   surface  a card or a panel              muted        secondary text
+   raised   an area or a control on it     accent       links, focus and what is chosen
+   edge     borders                        accent-soft  a quiet area in the accent colour
+                                           warn         text that asks for attention
+   A colour that one application alone needs stays in its own style sheet. presentation.js
+   sets data-theme before the first paint, and every application starts light. */
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+html {
+  --page: #f5f3ee; --surface: #fffdf9; --raised: #eeeae2; --edge: #d6d0c6;
+  --text: #242829; --muted: #545c62;
+  --accent: #895021; --accent-soft: #f2e4d3; --warn: #8b461b;
 }
-html[data-presentation="aircare"] { --prepaint-dark: #101a23; --prepaint-light: #edf4f3; }
-html[data-presentation="lighting"], html[data-presentation="climate"] { --prepaint-dark: #101c1b; --prepaint-light: #f4f7f5; }
-html[data-presentation="switcher"] { --prepaint-dark: #141a18; --prepaint-light: #f3f5ed; }
-html[data-presentation="dreame"] { --prepaint-light: #f5f7f4; --prepaint-dark: #14201d; }
-html[data-presentation][data-theme="dark"] {
-  color-scheme: dark;
-  background-color: var(--prepaint-dark);
+html[data-theme="dark"] {
+  --page: #111417; --surface: #181c20; --raised: #21262c; --edge: #30373e;
+  --text: #f3f3f0; --muted: #aab3bc;
+  --accent: #e5be8b; --accent-soft: #342c26; --warn: #ffc080;
 }
+html[data-presentation="climate"], html[data-presentation="lighting"] {
+  --page: #f4f7f5; --surface: #fff; --raised: #f0f5f2; --edge: #dbe6df;
+  --text: #172c28; --muted: #566e65;
+  --accent: #176649; --accent-soft: #e0f2e9; --warn: #853b2b;
+}
+html[data-presentation="climate"][data-theme="dark"], html[data-presentation="lighting"][data-theme="dark"] {
+  --page: #101c1b; --surface: #182725; --raised: #1d302c; --edge: #2e453e;
+  --text: #eaf4ed; --muted: #aac1b7;
+  --accent: #8de1ba; --accent-soft: #254b3b; --warn: #ffb9a4;
+}
+html[data-presentation="switcher"] {
+  --page: #f3f5ed; --surface: #fcfdf8; --raised: #e8eee2; --edge: #c7d2c4;
+  --text: #19291f; --muted: #4d6153;
+  --accent: #36612e; --accent-soft: #e8eee2; --warn: #874300;
+}
+html[data-presentation="switcher"][data-theme="dark"] {
+  --page: #141a18; --surface: #1b2420; --raised: #232f29; --edge: #36443c;
+  --text: #f2f5ed; --muted: #b3c0b5;
+  --accent: #c8f29a; --accent-soft: #232f29; --warn: #ffcc91;
+}
+html[data-presentation="aircare"] {
+  --page: #edf4f3; --surface: #fff; --raised: #edf5f3; --edge: #cbded9;
+  --text: #102b32; --muted: #405f6b;
+  --accent: #08745d; --accent-soft: #d4f3e9; --warn: #8b461b;
+}
+html[data-presentation="aircare"][data-theme="dark"] {
+  --page: #101a23; --surface: #192a35; --raised: #243947; --edge: #344c59;
+  --text: #edf6f6; --muted: #b0c2cd;
+  --accent: #86edc7; --accent-soft: #254b49; --warn: #ffc080;
+}
+html[data-presentation="dreame"] {
+  --page: #f5f7f4; --surface: #ffffff; --raised: #eef4ef; --edge: #d8e2da;
+  --text: #202c26; --muted: #5e7066;
+  --accent: #24664c; --accent-soft: #e6f3e9; --warn: #78501a;
+}
+html[data-presentation="dreame"][data-theme="dark"] {
+  --page: #14201d; --surface: #1d2c27; --raised: #2b4036; --edge: #52685c;
+  --text: #e5eee8; --muted: #aebfb6;
+  --accent: #a3e5bd; --accent-soft: #294a3b; --warn: #f7d79e;
+}
+html { background-color: var(--page); color: var(--text); }
 html[data-presentation] body { margin: 0; min-height: 100vh; }
 @media (min-width: 380px) {
   html[data-presentation]:not(:has(:fullscreen)) { scrollbar-gutter: stable; }

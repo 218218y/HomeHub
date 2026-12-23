@@ -475,7 +475,7 @@
 :root[data-theme="light"] .archive-day-rail .day-rail-person-step { color: #09647e; }
 :root[data-theme="light"] .archive-overlay .day-rail-person-step { color: var(--person-marker); }
 :root[data-theme="light"] :is(.brand-mark, .icon-button[aria-pressed="true"], .archive-icon, .archive-placeholder svg, .empty-icon) {
-  background: var(--tag); color: var(--accent); border-color: var(--edge);
+  background: var(--accent-soft); color: var(--accent); border-color: var(--edge);
 }
 :root[data-theme="light"] :is(.button:not(.primary), .icon-button):hover:not(:disabled) { background: var(--control-hover); }
 :root[data-theme="light"] :is(.layout-select option, .view-options select, .save-layout input, .day-rail-dates button,
@@ -847,31 +847,27 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 
 /* The picker inherits each application's palette and typography. */
 .shortcut-settings {
-  --pin-line: var(--line, var(--edge, #7776));
-  --pin-surface: var(--panel, var(--surface, transparent));
-  --pin-raised: var(--raised, var(--subtle, var(--surface-raised, transparent)));
-  --pin-accent: var(--accent, var(--green, currentColor));
-  margin-block: .75rem; padding: 12px; border: 1px solid var(--pin-line);
-  border-radius: 16px; background: var(--pin-surface); min-width: 0;
+  margin-block: .75rem; padding: 12px; border: 1px solid var(--edge);
+  border-radius: 16px; background: var(--surface); min-width: 0;
 }
 .shortcut-settings > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; min-width: 0; }
 .shortcut-settings > summary::-webkit-details-marker { display: none; }
 .shortcut-settings > summary::after { content: ''; width: 8px; height: 8px; flex: none; border: solid var(--muted, currentColor); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 0 4px 4px; }
 .shortcut-settings[open] > summary::after { transform: rotate(225deg); margin-block: 4px 0; }
-.shortcut-setting-icon { display:grid; place-items:center; width:40px; height:40px; border-radius:12px; flex:none; color:var(--pin-accent); background:color-mix(in srgb,var(--pin-accent) 12%,var(--pin-surface)); }
+.shortcut-setting-icon { display:grid; place-items:center; width:40px; height:40px; border-radius:12px; flex:none; color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,var(--surface)); }
 .shortcut-setting-copy { flex:1; min-width:0; display:grid; gap:2px; line-height:1.35; }
 .shortcut-setting-copy strong { font-size:.93rem; font-weight:700; }
 .shortcut-setting-copy small { color:var(--muted); font-size:.75rem; overflow-wrap:anywhere; }
-.shortcut-setting-count { font-size:.75rem; font-variant-numeric:tabular-nums; color:var(--pin-accent); border:1px solid var(--pin-line); padding:3px 7px; border-radius:999px; direction:ltr; flex:none; }
+.shortcut-setting-count { font-size:.75rem; font-variant-numeric:tabular-nums; color:var(--accent); border:1px solid var(--edge); padding:3px 7px; border-radius:999px; direction:ltr; flex:none; }
 .shortcut-settings p { font-size:.8rem; color:var(--muted); margin:12px 0 8px; overflow-wrap:anywhere; }
 .shortcut-choices { display:grid; gap:6px; }
-.shortcut-settings .shortcut-choice { position:relative; display:flex; align-items:center; gap:10px; min-width:0; padding:10px 12px; border:1px solid var(--pin-line); border-radius:11px; background:var(--pin-raised); cursor:pointer; margin:0; }
+.shortcut-settings .shortcut-choice { position:relative; display:flex; align-items:center; gap:10px; min-width:0; padding:10px 12px; border:1px solid var(--edge); border-radius:11px; background:var(--raised); cursor:pointer; margin:0; }
 .shortcut-choice bdi { flex:1; min-width:0; overflow-wrap:anywhere; font-size:.88rem; font-weight:600; }
 .shortcut-settings .shortcut-choice input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0; }
-.shortcut-choice:has(input:focus-visible) { outline:2px solid var(--pin-accent); outline-offset:2px; }
-.shortcut-choice:has(input:checked) { border-color:var(--pin-accent); background:color-mix(in srgb,var(--pin-accent) 9%,var(--pin-surface)); }
-.shortcut-choice-mark { display:grid; place-items:center; width:22px; height:22px; flex:none; border:1px solid var(--pin-line); border-radius:7px; color:var(--pin-surface); }
-.shortcut-choice input:checked ~ .shortcut-choice-mark { background:var(--pin-accent); border-color:var(--pin-accent); }
+.shortcut-choice:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
+.shortcut-choice:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,var(--surface)); }
+.shortcut-choice-mark { display:grid; place-items:center; width:22px; height:22px; flex:none; border:1px solid var(--edge); border-radius:7px; color:var(--surface); }
+.shortcut-choice input:checked ~ .shortcut-choice-mark { background:var(--accent); border-color:var(--accent); }
 .shortcut-choice input:checked ~ .shortcut-choice-mark::after { content:''; width:6px; height:10px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) translate(-1px,-1px); }
 [data-home-shortcut] .sitebar, [data-home-shortcut] .tile-action-stack,
 [data-home-shortcut] .open-camera, [data-home-shortcut] .archive-timeline-trigger,

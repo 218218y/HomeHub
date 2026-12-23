@@ -90,3 +90,49 @@ test('DEV uses the presentation transform only for marker-based source templates
     if (id === 'dreame') assert.match(transformed, /presentation\.js\?v=[a-f0-9]{24}/);
   }
 });
+
+test('one palette names the colours of every application, and every used name is defined', () => {
+  const read = file =>
+    readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+      .replaceAll('\r\n', '\n')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+  const palette = 'page surface raised edge text muted accent accent-soft warn'.split(' ').map(name => '--' + name);
+  const blocks = [...read('shared/ui/presentation.css').matchAll(/^(html[^{]*?) \{\n([^}]*)\}/gm)]
+    .map(([, selector, body]) => ({ selector, names: [...body.matchAll(/(--[\w-]+):/g)].map(match => match[1]) }))
+    .filter(({ names }) => names.length);
+  // The shared default and four applications of their own (Lighting has the palette of Climate), light and dark.
+  assert.equal(blocks.length, 10);
+  for (const { selector, names } of blocks) assert.deepEqual(names, palette, selector);
+  assert.equal(blocks.filter(({ selector }) => selector.includes('[data-theme="dark"]')).length, 5);
+
+  const shared = [
+    'react/app-header.css',
+    'react/home-shortcuts.css',
+    'react/view-only-note.css',
+    'floating-notice.css',
+  ];
+  const widget = shared.map(name => 'shared/ui/' + name);
+  const applications = {
+    hub: ['shared/ui/base.css', 'hub/frontend/style.css', 'hub/frontend/manage.css', widget[1]],
+    camera: ['shared/ui/base.css', 'apps/camera/public/style.css'],
+    lighting: [...widget, 'apps/lighting/web/app.css'],
+    switcher: [...widget, 'apps/switcher/web/style.css'],
+    aircare: [...widget, 'apps/aircare/web/style.css'],
+    climate: [...widget.slice(1), 'apps/climate/frontend/style.css'],
+    dreame: [...widget.slice(1), 'apps/dreame/apps/web/src/styles.css'],
+  };
+  for (const [id, files] of Object.entries(applications)) {
+    const css = files.map(read).join('\n');
+    const defined = new Set([...palette, ...[...css.matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1])]);
+    // A few sizes come from the script that measures them.
+    const scripts = { camera: 'apps/camera/public/camera-layout.js', aircare: 'apps/aircare/web/controls.tsx' };
+    if (scripts[id]) for (const [, name] of read(scripts[id]).matchAll(/'(--[\w-]+)'/g)) defined.add(name);
+    const missing = [...css.matchAll(/var\((--[\w-]+)\s*\)/g)]
+      .map(match => match[1])
+      .filter(name => !defined.has(name));
+    assert.deepEqual([...new Set(missing)], [], id + ' uses a colour or size that nothing defines');
+    for (const [, body] of css.matchAll(/(?:^|\})\s*(?::root|html)[^{}]*\{([^}]*)\}/g))
+      for (const name of palette)
+        assert.ok(!new RegExp(name + '\\s*:').test(body), `${id} defines ${name} beside the shared palette`);
+  }
+});

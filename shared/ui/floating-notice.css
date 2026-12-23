@@ -5,13 +5,13 @@
 }
 .operation-toast-slot:empty { display: none; }
 .operation-toast {
-  --notice-accent: var(--accent, #4a9376);
+  --notice-accent: var(--accent);
   display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-  border: 1px solid var(--line, var(--edge, #637087)); border-inline-start: 3px solid var(--notice-accent);
-  border-radius: 13px; background: var(--panel, var(--surface, Canvas)); color: var(--text, CanvasText);
+  border: 1px solid var(--edge); border-inline-start: 3px solid var(--notice-accent);
+  border-radius: 13px; background: var(--surface); color: var(--text);
   box-shadow: 0 8px 26px #0004; pointer-events: auto; animation: notice-in .16s ease-out;
 }
-.operation-toast[data-kind="warning"] { --notice-accent: var(--warn, light-dark(#8b461b, #ffc080)); }
+.operation-toast[data-kind="warning"] { --notice-accent: var(--warn); }
 .toast-content { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; }
 .toast-copy { font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
 .toast-source { display: block; color: var(--muted); font-size: .76rem; font-weight: 600; }
@@ -20,11 +20,11 @@
   border-radius: 50%; color: var(--notice-accent); font-weight: 700;
 }
 .operation-toast[data-kind="pending"] .toast-icon {
-  border: 2px solid var(--line, var(--edge, #637087)); border-top-color: var(--notice-accent); animation: notice-spin .8s linear infinite;
+  border: 2px solid var(--edge); border-top-color: var(--notice-accent); animation: notice-spin .8s linear infinite;
 }
 .operation-toast button {
   flex: none; min-height: 32px; padding: 3px 8px; font: inherit; font-size: .8rem; cursor: pointer;
-  color: inherit; border: 1px solid var(--line, var(--edge, #637087)); border-radius: 7px;
+  color: inherit; border: 1px solid var(--edge); border-radius: 7px;
   background: color-mix(in srgb, currentColor 7%, transparent);
 }
 .operation-toast button:hover { background: color-mix(in srgb, currentColor 14%, transparent); }

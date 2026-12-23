@@ -95,9 +95,7 @@
     }
     if (!changed && root.dataset.theme === mode) return;
     root.dataset.theme = mode;
-    const color = getComputedStyle(root)
-      .getPropertyValue('--prepaint-' + mode)
-      .trim();
+    const color = getComputedStyle(root).getPropertyValue('--page').trim();
     if (meta && color) meta.content = color;
     if (changed) listeners.forEach(listener => listener());
   }
