@@ -78,6 +78,7 @@ const qualityReports = new Map(/** @type {[string, string][]} */ ([
   ['platform-and-camera', 'platform-camera'],
   ['windows-browser (device-display)', 'windows-browser-device-display'],
   ['windows-browser (camera-archive)', 'windows-browser-camera-archive'],
+  ['javascript-lint', 'javascript-lint'],
   ['source-dev', 'source-dev'],
   ['dreame', 'dreame'],
   ['dreame-rust', 'dreame-rust'],
@@ -86,6 +87,9 @@ const qualityReports = new Map(/** @type {[string, string][]} */ ([
   ...['22.16.0', '24.11.1', registry.node.version].map(version => ['portable-streams (' + version + ')', 'streams-' + version]),
   ...pythonComponents.map(component => ['python-apps (' + component + ')', 'python-' + component]),
 ]));
+
+/** Every job of the quality workflow. An update accepts a run only when it has exactly these. */
+export const qualityJobs = [...qualityReports.keys()];
 
 const qualityJobAliases = new Map([
   ['windows-browser (device-display, dreame, apps/climate/package-lock.json)', 'windows-browser (device-display)'],
