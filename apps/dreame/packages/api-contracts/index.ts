@@ -72,7 +72,9 @@ export type LivingKitchenPreview = {
   zoneLimit: number;
   nativeRooms: boolean;
 };
-export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[]; activeZones?: Bounds[] };
+export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[]; activeZones?: Bounds[];
+  /** Type of the newest stroke the robot drew. */
+  activity?: FloorActivity | null };
 export type LiveDock = { id: string; revision: string; pose: Pose | null; observedAt: number };
 export type AttentionNotice =
   | { id: string; since: number; kind: 'fault'; fault: FaultAlert }
@@ -80,6 +82,12 @@ export type AttentionNotice =
 export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
 export type CleaningScope = 'all' | 'rooms' | 'zone';
 export type Mode = 'sweep' | 'mop' | 'both' | 'sweepThenMop';
+export type FloorActivity = Exclude<Mode, 'sweepThenMop'>;
+export const specialPrograms = ['shortcut', 'schedule', 'cleanGenius', 'customized'] as const;
+/** The robot's own running program. `stage` counts from 1 and stays null while it is unknown.
+    `stageDone`: that stage ended and the robot has not started the next one yet. */
+export type CleaningTask = { program: Mode | typeof specialPrograms[number] | null; activity: FloorActivity | null;
+  stage: number | null; stages: number | null; stageDone: boolean };
 export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
 export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
 export type Water = 'low' | 'medium' | 'high';
@@ -170,7 +178,11 @@ export type Snapshot = {
     robot?: string; httpData?: string; mqttData?: string; geometry?: string; progress?: string; stationSettingsStale?: boolean };
   device?: Device; devices?: Device[]; runtimeGeneration?: string; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
+  /** Percent of the robot's current task: one stage of a program, not all of it. */
   cleaningProgress?: number | null;
+  cleaningTask?: CleaningTask | null;
+  /** Stages this computer runs by itself; `stage` counts the completed ones. */
+  localRun?: { stage: number; total: number; program: Mode | null } | null;
   attention?: AttentionNotice[]; pauseReason?: 'docking' | null;
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
   maximumSuctionActive?: boolean | null; maximumSuctionAvailable?: boolean;
@@ -195,6 +207,8 @@ export type Snapshot = {
   coordinationUpdatedAt?: number;
   coordinationUnknown?: boolean;
   sharedRun?: { id: string; state: 'ready' | 'dispatching' | 'review' | 'cancel_review'; stage: number; total: number;
+    /** Cleaning mode of the whole plan; the robot's mode follows the current stage. */
+    program?: Mode;
     controlPaused: boolean; stopVerified?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean;
     stationPending?: boolean; durableControl?: boolean; mapHold?: 'applying' | 'held' | 'review' | 'removing';
     nativeHoldControl?: boolean; mapHeld?: boolean;

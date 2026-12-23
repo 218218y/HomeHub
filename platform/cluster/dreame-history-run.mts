@@ -11,7 +11,7 @@ import { RunControls } from './dreame-run-controls.mts';
 import { StageEvidence } from './dreame-run-evidence.mts';
 import { RunLedger } from './dreame-run-ledger.mts';
 import { ManualAdmission } from './dreame-run-manual.mts';
-import { checkedSnapshot, decodeLedger, mapHoldPlan, plan, proof, queued, stageCount } from './dreame-run-protocol.mts';
+import { checkedSnapshot, decodeLedger, mapHoldPlan, plan, planProgram, proof, queued, stageCount } from './dreame-run-protocol.mts';
 import type { Context, HistoryTransition, Link, Pending, Plan, Role, Run } from './dreame-run-protocol.mts';
 import { dreamePassPreset, dreameShortcut } from './dreame-sync.mts';
 import type { DreameScope } from './dreame-sync.mts';
@@ -818,6 +818,12 @@ export class DreameHistoryWorker {
     }));
   }
 
+  // The name is presentation only: a plan that cannot be opened here must not hide the run.
+  #program(context: Context, run: Run) {
+    try { return planProgram(context.access.open(run.runId, run.checkpoint).plan); }
+    catch { return null; }
+  }
+
   // Asks the cloud, shows the answer to the app and reports whether an executor is ready.
   async #publishView(context: Context) {
     const run = await this.#ledger.readActive(context);
@@ -834,7 +840,8 @@ export class DreameHistoryWorker {
       ? this.#shortcutGuard(run, context.access.open(run.runId, run.checkpoint)) : null;
     const areaReady = !run && (await this.#ledger.areaCapability(context)).ready !== null;
     if (this.#closed || this.#roleChange) return ready;
-    const view: View = [run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard, areaReady];
+    const view: View = [run, regularPlansAvailable, ready, hold.executor !== null, shortcutReady, guard, areaReady,
+      run && this.#program(context, run)];
     await context.bridge.project(...view);
     this.#shown = { view, device: context.access.scope.device, at: performance.now() };
     return ready;

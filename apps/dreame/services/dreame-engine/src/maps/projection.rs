@@ -147,6 +147,19 @@ pub fn coverage(path: &Path) -> Coverage {
     result
 }
 
+/// The type of the newest stroke the robot drew.
+pub fn activity(path: &Path) -> Option<&'static str> {
+    let stroke = path
+        .strokes()
+        .into_iter()
+        .rfind(|stroke| stroke.len() >= 2)?;
+    Some(match stroke[0].mode {
+        PathMode::Sweep => "sweep",
+        PathMode::Mop => "mop",
+        PathMode::SweepAndMop => "both",
+    })
+}
+
 pub fn path_svg(path: &dreame_map::path::Path) -> String {
     let mut data = String::new();
     for point in &path.points {

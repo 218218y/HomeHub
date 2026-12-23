@@ -363,6 +363,20 @@ impl RunProgress {
         Ok(())
     }
 
+    fn running(&self) -> Option<Value> {
+        let (stage, total) = (self.completed.len(), self.stages.len());
+        let kinds: Vec<_> = self.stages.iter().map(|(mode, _)| mode.key()).collect();
+        let first = *kinds.first()?;
+        let program = if kinds.iter().all(|kind| *kind == first) {
+            Some(first)
+        } else if kinds.is_sorted_by_key(|kind| *kind == "mop") && !kinds.contains(&"both") {
+            Some("sweepThenMop")
+        } else {
+            None
+        };
+        (stage < total).then(|| json!({"stage": stage, "total": total, "program": program}))
+    }
+
     fn view(&self) -> Value {
         json!({"runId": self.run_id, "completedStages": self.completed.len(), "totalStages": self.stages.len(),
             "awaitingEvidence": self.intent.is_some()})
@@ -470,6 +484,13 @@ pub(crate) fn project_authority(data: &FsPath, device: Uuid, snapshot: &mut Valu
                 .flatten()
                 .is_some_and(|record| record.local_shortcut_controls())
     );
+    // Stages this computer runs by itself, without the shared run ledger.
+    snapshot["localRun"] = load(data, device)
+        .ok()
+        .flatten()
+        .filter(|record| record.coordinated.is_none())
+        .and_then(|record| record.progress?.running())
+        .unwrap_or(Value::Null);
 }
 
 fn check_lease(app: &Bridge, device: Uuid, link: Option<&StageLink>) -> anyhow::Result<()> {

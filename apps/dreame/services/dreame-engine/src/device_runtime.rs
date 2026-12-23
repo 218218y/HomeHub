@@ -157,6 +157,7 @@ pub(super) async fn run_worker(
                 if let Some(overlay) = live.snapshot["live"].as_object_mut() {
                     overlay.remove("path");
                     overlay.remove("coverage");
+                    overlay.remove("activity");
                     overlay.insert("activeRooms".into(), json!([]));
                     overlay.remove("activeZones");
                 }
@@ -509,15 +510,24 @@ pub(super) async fn run_worker(
                     }
                 }
                 Some(Event::Connection(ConnectionState::Connected)) => {
-                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("online"));
+                    app.update(epoch, |live| {
+                        live.telemetry.notifications(true);
+                        live.snapshot["freshness"]["mqtt"] = json!("online");
+                    });
                     refresh_tick.reset_immediately();
                 }
                 Some(Event::Connection(ConnectionState::Waiting { .. } | ConnectionState::Stopped)) => {
-                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("reconnecting"));
+                    app.update(epoch, |live| {
+                        live.telemetry.notifications(false);
+                        live.snapshot["freshness"]["mqtt"] = json!("reconnecting");
+                    });
                 }
                 None => {
                     events = None;
-                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("offline"));
+                    app.update(epoch, |live| {
+                        live.telemetry.notifications(false);
+                        live.snapshot["freshness"]["mqtt"] = json!("offline");
+                    });
                 }
                 _ => {}
             },
@@ -582,9 +592,14 @@ pub(super) fn update_freshness(live: &mut Live) {
     live.snapshot["cleaningProgress"] = if !stale
         && live.snapshot["connection"] == "online"
         && live.snapshot["cleaningJob"] == true
-        && matches!(live.snapshot["phase"].as_str(), Some("cleaning" | "paused"))
     {
         json!(live.telemetry.cleaning_progress())
+    } else {
+        Value::Null
+    };
+    live.snapshot["cleaningTask"] = if !stale && live.snapshot["connection"] == "online" {
+        let path = live.snapshot["live"]["activity"].as_str();
+        live.telemetry.cleaning_task(path)
     } else {
         Value::Null
     };

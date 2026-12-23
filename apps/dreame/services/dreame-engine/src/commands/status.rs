@@ -6,7 +6,8 @@ use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
 use dreame_model::codec::faults::{FaultFilter, Faults};
 use dreame_model::enums::{
     ChargingStatus, CleanWaterTankStatus, CleaningMode, CodeEnum, DetergentStatus,
-    DirtyWaterTankStatus, DustBagStatus, SelfWashBaseStatus, State, TaskStatus, WaterVolume,
+    DirtyWaterTankStatus, DustBagStatus, SelfWashBaseStatus, State, TaskStatus, TaskType,
+    WaterVolume,
 };
 use dreame_model::{Command, Feature, Status, commands as wire};
 use serde_json::{Value, json};
@@ -149,7 +150,7 @@ pub(super) fn active_work(s: &Status) -> bool {
             .is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
 }
 
-fn cleaning_job(s: &Status) -> bool {
+pub(crate) fn cleaning_job(s: &Status) -> bool {
     if maintenance_activity(s).is_some() {
         return false;
     }
@@ -189,7 +190,11 @@ pub(crate) fn cleaning_scope(s: &Status) -> Option<&'static str> {
     if !cleaning_job(s) {
         return None;
     }
-    match s.task_status?.known()? {
+    task_scope(s.task_status?.code())
+}
+
+pub(crate) fn task_scope(code: i64) -> Option<&'static str> {
+    match TaskStatus::from_code(code)? {
         TaskStatus::AutoCleaning
         | TaskStatus::AutoCleaningPaused
         | TaskStatus::AutoMoppingPaused
@@ -207,6 +212,35 @@ pub(crate) fn cleaning_scope(s: &Status) -> Option<&'static str> {
         | TaskStatus::AreaCleaningWashingPaused => Some("zone"),
         _ => None,
     }
+}
+
+/// What the robot says it is doing on the floor. Trips to the station, pauses
+/// and faults are not an answer.
+pub(crate) fn floor_activity(state: i64) -> Option<&'static str> {
+    match State::from_code(state)? {
+        State::Sweeping => Some("sweep"),
+        State::Mopping => Some("mop"),
+        State::SweepingAndMopping => Some("both"),
+        _ => None,
+    }
+}
+
+/// The program that is running. The general cleaning mode describes it only
+/// when no shortcut, schedule, CleanGenius or per-room settings replace it.
+pub(crate) fn cleaning_program(s: &Status) -> Option<&'static str> {
+    match s.task_type.and_then(|value| value.known()) {
+        Some(TaskType::Shortcut | TaskType::ShortcutPaused) => return Some("shortcut"),
+        Some(TaskType::Scheduled | TaskType::ScheduledPaused) => return Some("schedule"),
+        _ => {}
+    }
+    if genius(s).is_some_and(|level| level > 0) {
+        return Some("cleanGenius");
+    }
+    let customized = s.raw.get(&CUSTOMIZED_CLEANING).and_then(RawValue::as_i64) == Some(1);
+    if customized && cleaning_scope(s) != Some("zone") {
+        return Some("customized");
+    }
+    mode(s).map(mode_key)
 }
 
 pub(super) fn free_for_work(s: &Status) -> bool {

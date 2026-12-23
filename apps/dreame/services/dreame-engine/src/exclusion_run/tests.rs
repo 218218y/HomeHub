@@ -1184,3 +1184,25 @@ fn a_closed_stage_receipt_is_read_back_only_for_its_own_floor() {
     assert_eq!(coordinated_receipt(&app, device, 8).unwrap(), Value::Null);
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_local_run_reports_its_current_stage_and_whole_program() {
+    use crate::pass_presets::StageMode::{Both, Mop, Sweep};
+    let run = |stages: Vec<(StageMode, u8)>, completed: usize| RunProgress {
+        run_id: Uuid::new_v4(),
+        stages,
+        intent: None,
+        completed: vec!["proof".into(); completed],
+    };
+    assert_eq!(
+        run(vec![(Sweep, 1), (Mop, 2)], 0).running(),
+        Some(json!({"stage":0,"total":2,"program":"sweepThenMop"}))
+    );
+    assert_eq!(
+        run(vec![(Sweep, 1), (Mop, 2)], 1).running().unwrap()["stage"],
+        1
+    );
+    assert_eq!(run(vec![(Mop, 2)], 0).running().unwrap()["program"], "mop");
+    assert!(run(vec![(Both, 1), (Mop, 1)], 0).running().unwrap()["program"].is_null());
+    assert_eq!(run(vec![(Mop, 2)], 1).running(), None);
+}

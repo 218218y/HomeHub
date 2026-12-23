@@ -101,6 +101,12 @@ export function stageCount(plan: Plan['plan']) {
   return mode === 'sweepThenMop' || mode === 'both' && sweepPasses !== mopPasses ? 2 : 1;
 }
 
+/** The cleaning mode of the whole plan. Each stage sets the robot's own mode for itself. */
+export function planProgram(plan: Plan['plan']): RegularPlan['mode'] | null {
+  if (plan.format === 4) return null;
+  return plan.format === 2 && plan.sweepPasses != null ? 'sweepThenMop' : plan.mode as RegularPlan['mode'];
+}
+
 export function dreameRunAccess(scope: DreameScope, localDevice: string, key: Buffer): RunAccess {
   const data = (run: string | null, stage?: number) => Buffer.from(JSON.stringify([
     stage === undefined ? 'HomeHub Dreame history plan v1' : 'HomeHub Dreame recovery v2',

@@ -4,7 +4,7 @@
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
   PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, ShortcutAlias, Snapshot, ObstaclePhoto } from './index.ts';
-import { isClockTime, mopPressures, mopTemperatures, batteryChargeLimits, waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { isClockTime, specialPrograms, mopPressures, mopTemperatures, batteryChargeLimits, waterTemperatures, mopWashLevels, maxCleaningZones, carpetStrategies, carpetSensitivityLevels, mopExtendFrequencies, mopPadSwingModes, secondCleaningModes, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -165,8 +165,9 @@ const mapFields = { id: nonempty, name: string, revision: optional(nonempty),
   noMop: optional(list(tuple4)), walls: list(tuple4), dock: optional(pose), savedRobot: optional(pose) };
 export const decodeMap: Decoder<MapData> = shape(mapFields);
 export const decodeLiveMap = shape({ ...mapFields, deviceId: nonempty, revision: nonempty });
+const floorActivity = choice('sweep', 'mop', 'both');
 const live = shape({ id: nonempty, robot: optional(pose), path: optional(string), coverage: optional(coverage),
-  activeRooms: list(integer), activeZones: optional(list(rectangle)) });
+  activeRooms: list(integer), activeZones: optional(list(rectangle)), activity: maybeNull(floorActivity) });
 const mode = choice('sweep', 'mop', 'both', 'sweepThenMop');
 const suction = choice('quiet', 'standard', 'strong', 'turbo', 'max');
 const water = choice('low', 'medium', 'high');
@@ -232,6 +233,11 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   phase, battery: optional(percent), charging: optional(boolean),
   area: optional(number), minutes: optional(number), updatedAt: optional(timestamp), warning: maybeNull(integer),
   cleaningProgress: maybeNull(checked(integer, n => n >= 0 && n <= 100)),
+  cleaningTask: maybeNull(checked(shape({ program: nullable(choice('sweep', 'mop', 'both', 'sweepThenMop', ...specialPrograms)),
+    activity: nullable(floorActivity), stage: nullable(positiveInteger), stages: nullable(positiveInteger), stageDone: boolean }),
+    task => task.stage === null || task.stages !== null && task.stage <= task.stages)),
+  localRun: maybeNull(checked(shape({ stage: integer, total: integer, program: nullable(mode) }),
+    run => run.stage >= 0 && run.stage < run.total && run.total <= 8)),
   faults: optional(list(faultAlert)),
   attention: optional(unique(list(attentionNotice), value => value.id)),
   pauseReason: maybeNull(choice('docking')),
@@ -255,7 +261,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   coordinationUpdatedAt: optional(timestamp),
   coordinationUnknown: optional(boolean),
   sharedRun: optional(nullable(checked(shape({ id: nonempty, state: choice('ready', 'dispatching', 'review', 'cancel_review'),
-    stage: integer, total: integer, controlPaused: boolean, stopVerified: optional(boolean), stopUnconfirmed: optional(boolean),
+    stage: integer, total: integer, program: optional(mode), controlPaused: boolean, stopVerified: optional(boolean), stopUnconfirmed: optional(boolean),
     startUnconfirmed: optional(boolean), stationPending: optional(boolean), durableControl: optional(boolean),
     mapHold: optional(choice('applying', 'held', 'review', 'removing')),
     nativeHoldControl: optional(boolean), mapHeld: optional(boolean), forShortcut: optional(boolean),

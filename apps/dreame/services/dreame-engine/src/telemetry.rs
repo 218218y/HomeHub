@@ -1,8 +1,11 @@
+use crate::commands::MODE;
 use crate::device_settings;
 use dreame::Robot;
 use dreame::robot::MAP_FRAMES;
-use dreame_cloud::{CachedProp, PropId};
+use dreame_cloud::{CachedProp, PropId, RawValue};
+use dreame_model::enums::{CodeEnum, TaskStatus};
 use dreame_model::{Feature, Status};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -10,13 +13,26 @@ const STATE: PropId = PropId::new(2, 1);
 const STATION: PropId = PropId::new(4, 25);
 pub(crate) const TASK: PropId = PropId::new(4, 7);
 pub(crate) const CLEANING_PROGRESS: PropId = PropId::new(4, 63);
+const MINUTES: PropId = PropId::new(4, 2);
 pub const ROBOT_MAX_AGE: Duration = Duration::from_secs(90);
+/// The robot ends the vacuum task of "mop after vacuuming" at the station and
+/// starts the mop task by itself, usually within seconds. Past this time the
+/// second task is no longer announced.
+const NEXT_STAGE_WAIT: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub struct Telemetry {
     pub status: Status,
     observed: HashMap<PropId, Instant>,
     pub robot_at: Option<Instant>,
+    /// What the robot last said it was doing on the floor in the current task.
+    activity: Option<&'static str>,
+    /// The vacuum task of a two-stage program reported 100% and ended here.
+    vacuum_finished: Option<Instant>,
+    /// The current task followed a finished vacuum task of the same program.
+    second_stage: bool,
+    /// Notifications stopped arriving here.
+    notifications_lost: Option<Instant>,
 }
 
 impl Telemetry {
@@ -44,18 +60,16 @@ impl Telemetry {
             self.status = Status::from_values(self.status.raw.iter(), report.ctx);
         }
         // Progress is a notification belonging to the current physical task,
-        // not a persistent counter. Invalidate it at task/mode transitions.
-        let task_fields = [STATE, TASK, crate::commands::MODE];
-        if task_fields.iter().any(|id| {
-            changed.is_none_or(|ids| ids.contains(id))
-                && self.observed.get(id).is_none_or(|last| *last <= observed)
-                && report
-                    .raw
-                    .get(id)
-                    .is_some_and(|value| self.status.raw.get(id) != Some(value))
-        }) {
-            self.observed.remove(&CLEANING_PROGRESS);
-            self.status.raw.remove(&CLEANING_PROGRESS);
+        // not a persistent counter. End it with that task, before any newer
+        // progress carried by this same report is applied.
+        let task_fields = [STATE, TASK, MODE];
+        for id in [TASK, MINUTES, MODE, STATE] {
+            if changed.is_none_or(|ids| ids.contains(&id))
+                && self.observed.get(&id).is_none_or(|last| *last <= observed)
+                && let Some(value) = report.raw.get(&id)
+            {
+                self.follow_task(id, value, observed);
+            }
         }
         // A new station cycle must not inherit progress from its predecessor.
         // Reject late station observations just as we do below for each field.
@@ -130,12 +144,7 @@ impl Telemetry {
             {
                 continue;
             }
-            if [STATE, TASK, crate::commands::MODE].contains(&property.id)
-                && self.status.raw.get(&property.id) != Some(&property.value)
-            {
-                self.observed.remove(&CLEANING_PROGRESS);
-                self.status.raw.remove(&CLEANING_PROGRESS);
-            }
+            self.follow_task(property.id, &property.value, at.unwrap_or(started));
             self.status.update(property.id, &property.value);
             if let Some(at) = at {
                 self.observed.insert(property.id, at);
@@ -143,13 +152,177 @@ impl Telemetry {
         }
     }
 
+    /// Percent of the robot's current task, which is one stage of a program.
+    /// The robot sends it only when the number changes, and one percent can
+    /// take minutes. Its age therefore says nothing: it holds until the task
+    /// ends, or until notifications were missed long enough to have hidden a
+    /// change.
     pub fn cleaning_progress(&self) -> Option<i64> {
-        if self.is_stale(CLEANING_PROGRESS) || self.is_stale(TASK) {
+        if self.is_stale(TASK)
+            || self
+                .notifications_lost
+                .is_some_and(|at| at.elapsed() >= ROBOT_MAX_AGE)
+        {
+            return None;
+        }
+        self.reported_progress()
+    }
+
+    fn reported_progress(&self) -> Option<i64> {
+        if !self.observed.contains_key(&CLEANING_PROGRESS) {
             return None;
         }
         self.status
             .cleaning_progress
             .filter(|value| (0..=100).contains(value))
+    }
+
+    pub fn notifications(&mut self, arriving: bool) {
+        if !arriving {
+            self.notifications_lost.get_or_insert_with(Instant::now);
+        } else if self
+            .notifications_lost
+            .take()
+            .is_some_and(|at| at.elapsed() >= ROBOT_MAX_AGE)
+        {
+            self.forget_progress();
+        }
+    }
+
+    fn forget_progress(&mut self) {
+        self.observed.remove(&CLEANING_PROGRESS);
+        self.status.raw.remove(&CLEANING_PROGRESS);
+    }
+
+    fn two_stage(&self) -> bool {
+        crate::commands::cleaning_program(&self.status) == Some("sweepThenMop")
+    }
+
+    /// Compares one accepted value with the last known one and closes whatever
+    /// belonged to a task, or to a stage of it, that is over.
+    fn follow_task(&mut self, id: PropId, value: &RawValue, at: Instant) {
+        let Some(new) = value.as_i64() else { return };
+        let old = self.status.raw.get(&id).and_then(RawValue::as_i64);
+        match id {
+            TASK => {
+                let ended = new == TaskStatus::Completed.code();
+                let replaced = old.is_some_and(|old| {
+                    old == TaskStatus::Completed.code()
+                        || crate::commands::task_scope(old)
+                            .zip(crate::commands::task_scope(new))
+                            .is_some_and(|(old, new)| old != new)
+                });
+                if ended && old.is_some_and(|old| old != new) || !ended && replaced {
+                    self.end_task(ended, at);
+                }
+            }
+            // Cleaning time only grows within a task. A lower value is a new
+            // task whose boundary fell between two readings.
+            MINUTES if old.is_some_and(|old| new < old) => {
+                if self
+                    .status
+                    .raw
+                    .get(&TASK)
+                    .and_then(RawValue::as_i64)
+                    .is_some_and(|task| task != TaskStatus::Completed.code())
+                    && self.reported_progress().is_some()
+                {
+                    self.end_task(false, at);
+                }
+            }
+            // Wash frequency and water share this property with the mode.
+            MODE if old.is_some_and(|old| old & 3 != new & 3) => {
+                self.forget_progress();
+                self.second_stage = false;
+                self.vacuum_finished = None;
+            }
+            STATE => {
+                if let Some(activity) = crate::commands::floor_activity(new) {
+                    if self.activity.is_some_and(|last| last != activity) && self.two_stage() {
+                        self.forget_progress();
+                    }
+                    self.activity = Some(activity);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end_task(&mut self, ended: bool, at: Instant) {
+        let vacuumed = self.two_stage()
+            && !self.second_stage
+            && self.activity != Some("mop")
+            && self.reported_progress() == Some(100);
+        if ended {
+            self.vacuum_finished = vacuumed.then_some(at);
+            self.second_stage = false;
+        } else {
+            self.second_stage = vacuumed
+                || self.two_stage()
+                    && self
+                        .vacuum_finished
+                        .is_some_and(|done| at.saturating_duration_since(done) < NEXT_STAGE_WAIT);
+            self.vacuum_finished = None;
+        }
+        self.activity = None;
+        self.forget_progress();
+        // The counter restarts with the task; only a later drop is news.
+        self.status.raw.remove(&MINUTES);
+    }
+
+    /// The running program, the stage the robot is in, and how many there are.
+    /// `path` is the type of the newest stroke on the live map. A stage is
+    /// named only when the evidence agrees; otherwise it stays unknown.
+    pub fn cleaning_task(&self, path: Option<&str>) -> Value {
+        if self.is_stale(TASK) {
+            return Value::Null;
+        }
+        let program =
+            crate::commands::cleaning_program(&self.status).filter(|_| !self.is_stale(MODE));
+        if !crate::commands::cleaning_job(&self.status) {
+            // Between the two tasks the robot reports no cleaning job at all.
+            let waiting = program == Some("sweepThenMop")
+                && self
+                    .vacuum_finished
+                    .is_some_and(|at| at.elapsed() < NEXT_STAGE_WAIT);
+            return if waiting {
+                json!({"program": program, "activity": null, "stage": 1, "stages": 2, "stageDone": true})
+            } else {
+                Value::Null
+            };
+        }
+        let activity = match program {
+            Some("sweepThenMop") => match (self.activity, path) {
+                (Some("mop"), _) => Some("mop"),
+                (Some("sweep"), Some("sweep")) => Some("sweep"),
+                _ if self.second_stage => Some("mop"),
+                (Some("sweep"), None) => Some("sweep"),
+                (None | Some("both"), Some(stroke @ ("sweep" | "mop"))) => {
+                    Some(if stroke == "mop" { "mop" } else { "sweep" })
+                }
+                _ => None,
+            },
+            _ => self.activity,
+        };
+        let (program, stage, stages) = match (program, activity) {
+            (Some("sweepThenMop"), activity) => (
+                program,
+                match activity {
+                    Some("sweep") => Some(1),
+                    Some("mop") => Some(2),
+                    _ => None,
+                },
+                Some(2),
+            ),
+            // The robot is doing something its reported mode excludes, so the
+            // mode is not the program that is running.
+            (Some("sweep"), Some("mop" | "both")) | (Some("mop"), Some("sweep" | "both")) => {
+                (None, None, None)
+            }
+            (Some("sweep" | "mop" | "both"), _) => (program, Some(1), Some(1)),
+            _ => (program, None, None),
+        };
+        json!({"program": program, "activity": activity, "stage": stage, "stages": stages, "stageDone": false})
     }
 
     pub fn observe_robot(&mut self, at: Instant) -> bool {
@@ -438,6 +611,178 @@ mod tests {
         report.update(progress, &RawValue::Int(0));
         telemetry.merge(&report, Instant::now(), Some(&[progress]));
         assert_eq!(telemetry.cleaning_progress(), Some(0));
+    }
+
+    // Mode 3 with the wash settings the robot packs into the same property.
+    const SWEEP_THEN_MOP: i64 = 2563;
+
+    fn report(telemetry: &mut Telemetry, at: Instant, values: &[(PropId, i64)]) {
+        let mut status = Status::new(dreame_model::DecodeContext {
+            mop_pad_lifting: true,
+            ..Default::default()
+        });
+        for (id, value) in values {
+            status.update(*id, &RawValue::Int(*value));
+        }
+        let changed: Vec<_> = values.iter().map(|(id, _)| *id).collect();
+        telemetry.merge(&status, at, Some(&changed));
+    }
+
+    fn vacuuming(at: Instant) -> Telemetry {
+        let mut telemetry = Telemetry::default();
+        report(
+            &mut telemetry,
+            at,
+            &[(STATE, 1), (MINUTES, 70), (TASK, 1), (MODE, SWEEP_THEN_MOP)],
+        );
+        report(&mut telemetry, at, &[(CLEANING_PROGRESS, 94)]);
+        telemetry
+    }
+
+    #[test]
+    fn vacuuming_at_94_percent_is_the_first_of_two_stages() {
+        let telemetry = vacuuming(Instant::now());
+        assert_eq!(telemetry.cleaning_progress(), Some(94));
+        for path in [None, Some("sweep")] {
+            assert_eq!(
+                telemetry.cleaning_task(path),
+                json!({"program":"sweepThenMop","activity":"sweep","stage":1,"stages":2,"stageDone":false})
+            );
+        }
+        // The two sources disagree, so neither stage is claimed.
+        assert!(telemetry.cleaning_task(Some("mop"))["stage"].is_null());
+    }
+
+    #[test]
+    fn a_percentage_that_has_not_changed_for_minutes_is_still_the_percentage() {
+        let start = Instant::now() - Duration::from_secs(400);
+        let mut telemetry = vacuuming(start);
+        assert_eq!(
+            telemetry.cleaning_progress(),
+            None,
+            "the task itself is stale"
+        );
+        // Ordinary reads keep confirming the task. The push-only percent is not repeated.
+        report(
+            &mut telemetry,
+            Instant::now(),
+            &[
+                (STATE, 1),
+                (MINUTES, 71),
+                (TASK, 1),
+                (MODE, SWEEP_THEN_MOP | 0x10000),
+            ],
+        );
+        assert_eq!(telemetry.cleaning_progress(), Some(94));
+        // A pause, a trip to the station and a fault belong to the same task.
+        for (state, task) in [(3, 6), (10, 1), (9, 1), (4, 6), (1, 1)] {
+            report(
+                &mut telemetry,
+                Instant::now(),
+                &[(STATE, state), (TASK, task)],
+            );
+            assert_eq!(telemetry.cleaning_progress(), Some(94), "state {state}");
+            assert_eq!(telemetry.cleaning_task(None)["stage"], 1);
+        }
+        // Percentages may have been missed while notifications were not arriving.
+        telemetry.notifications(false);
+        assert_eq!(telemetry.cleaning_progress(), Some(94));
+        telemetry.notifications_lost = Some(Instant::now() - ROBOT_MAX_AGE);
+        assert_eq!(telemetry.cleaning_progress(), None);
+        telemetry.notifications(true);
+        assert_eq!(telemetry.cleaning_progress(), None);
+    }
+
+    // Recorded from an L20 on 2026-12-23: 100%, return, task 0 for 14 seconds
+    // at the station, then a new task 1 whose time and area start from zero.
+    #[test]
+    fn the_robot_starts_the_mop_stage_as_a_second_task() {
+        let now = Instant::now();
+        let mut telemetry = vacuuming(now);
+        report(&mut telemetry, now, &[(CLEANING_PROGRESS, 100)]);
+        report(&mut telemetry, now, &[(STATE, 5)]);
+        assert_eq!(telemetry.cleaning_progress(), Some(100));
+        assert_eq!(telemetry.cleaning_task(Some("sweep"))["stage"], 1);
+        report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
+        assert_eq!(
+            telemetry.cleaning_task(Some("sweep")),
+            json!({"program":"sweepThenMop","activity":null,"stage":1,"stages":2,"stageDone":true})
+        );
+        report(&mut telemetry, now, &[(MINUTES, 0), (TASK, 1)]);
+        report(&mut telemetry, now, &[(STATE, 9)]);
+        let mopping = json!({"program":"sweepThenMop","activity":"mop","stage":2,"stages":2,"stageDone":false});
+        assert_eq!(telemetry.cleaning_progress(), None);
+        assert_eq!(telemetry.cleaning_task(None), mopping);
+        report(&mut telemetry, now, &[(STATE, 7)]);
+        report(&mut telemetry, now, &[(CLEANING_PROGRESS, 3)]);
+        assert_eq!(telemetry.cleaning_progress(), Some(3));
+        assert_eq!(telemetry.cleaning_task(Some("mop")), mopping);
+        // The program is over with its second task; nothing more is announced.
+        report(&mut telemetry, now, &[(CLEANING_PROGRESS, 100)]);
+        report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
+        assert!(telemetry.cleaning_task(Some("mop")).is_null());
+    }
+
+    #[test]
+    fn a_boundary_between_two_reads_still_starts_the_second_stage() {
+        let now = Instant::now();
+        let mut telemetry = vacuuming(now);
+        report(&mut telemetry, now, &[(CLEANING_PROGRESS, 100)]);
+        report(&mut telemetry, now, &[(MINUTES, 0), (TASK, 1)]);
+        assert_eq!(telemetry.cleaning_progress(), None);
+        assert_eq!(telemetry.cleaning_task(None)["stage"], 2);
+    }
+
+    #[test]
+    fn a_cancelled_vacuum_stage_announces_nothing_and_a_new_run_starts_at_the_first_stage() {
+        let now = Instant::now();
+        let mut telemetry = vacuuming(now);
+        report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
+        assert!(telemetry.cleaning_task(None).is_null());
+        report(&mut telemetry, now, &[(STATE, 1), (MINUTES, 0), (TASK, 1)]);
+        assert_eq!(telemetry.cleaning_task(None)["stage"], 1);
+        // Without a floor activity or a path the stage stays unknown.
+        let mut joined = Telemetry::default();
+        report(
+            &mut joined,
+            now,
+            &[(STATE, 9), (TASK, 1), (MODE, SWEEP_THEN_MOP)],
+        );
+        let task = joined.cleaning_task(None);
+        assert_eq!(
+            (&task["program"], &task["stages"]),
+            (&json!("sweepThenMop"), &json!(2))
+        );
+        assert!(task["stage"].is_null() && task["activity"].is_null());
+        assert_eq!(joined.cleaning_task(Some("mop"))["stage"], 2);
+    }
+
+    #[test]
+    fn the_general_mode_names_the_program_only_when_it_is_the_one_running() {
+        let now = Instant::now();
+        let task = |values: &[(PropId, i64)]| {
+            let mut telemetry = Telemetry::default();
+            report(&mut telemetry, now, values);
+            telemetry.cleaning_task(None)
+        };
+        let single = task(&[(STATE, 7), (TASK, 1), (MODE, 1)]);
+        assert_eq!(
+            (&single["program"], &single["stage"], &single["stages"]),
+            (&json!("mop"), &json!(1), &json!(1))
+        );
+        let contradicted = task(&[(STATE, 7), (TASK, 1), (MODE, 2)]);
+        assert!(contradicted["program"].is_null() && contradicted["stages"].is_null());
+        assert_eq!(contradicted["activity"], "mop");
+        let (task_type, customized) = (PropId::new(4, 58), crate::commands::CUSTOMIZED_CLEANING);
+        for (program, extra) in [
+            ("shortcut", (task_type, 5)),
+            ("schedule", (task_type, 7)),
+            ("customized", (customized, 1)),
+        ] {
+            let special = task(&[(STATE, 1), (TASK, 1), (MODE, SWEEP_THEN_MOP), extra]);
+            assert_eq!(special["program"], program);
+            assert!(special["stage"].is_null() && special["stages"].is_null());
+        }
     }
 
     #[test]

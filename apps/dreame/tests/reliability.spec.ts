@@ -1981,22 +1981,69 @@ test('a saved position is not presented as a live robot location in the drive pr
   await expect(dialog.locator('.drive-position')).toContainText('No reported robot position yet');
 });
 
-test('cleaning progress uses current robot reports and verified completed stages', async ({page}) => {
-  const snapshot: Snapshot = {...emptySnapshot, device, connection: 'online', phase: 'cleaning', cleaningJob: true,
-    mode:'mop', cleaningProgress: 42, coordinationArmed: true, coordinationUpdatedAt: Date.now(),
-    sharedRun: {id:'run',state:'dispatching',stage:1,total:3,controlPaused:false}};
-  await mockBridge(page,snapshot);
+const pushSnapshot = (page: Page, snapshot: Snapshot) => page.evaluate(value =>
+  window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })), snapshot);
+
+test('mop after vacuuming shows the running stage, its percentage and an estimate of the whole program', async ({ page }) => {
+  const vacuum = { program: 'sweepThenMop', activity: 'sweep', stage: 1, stages: 2, stageDone: false } as const;
+  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'cleaning', cleaningJob: true,
+    mode: 'sweepThenMop', cleaningProgress: 94, cleaningTask: vacuum };
+  await mockBridge(page, snapshot);
   await page.goto('/');
-  const stage = page.getByRole('progressbar',{name:'Robot-reported cleaning progress'});
-  const program = page.getByRole('progressbar',{name:'Verified stages completed'});
-  await expect(stage).toHaveAttribute('value','42');
-  await expect(program).toHaveAttribute('value','1');
-  await expect(program).toHaveAttribute('max','3');
-  snapshot.cleaningProgress = null;
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot',{data:JSON.stringify(value)})),snapshot);
-  await expect(stage).toHaveCount(0);
-  await expect(page.getByText('Waiting for a current progress report')).toBeVisible();
-  await expect(program).toHaveAttribute('value','1');
+  const card = page.getByRole('region', { name: 'Cleaning progress' });
+  const stage = card.getByRole('progressbar', { name: 'Current stage progress' });
+  const program = card.getByRole('progressbar', { name: 'Whole program' });
+  await expect(card.locator('strong')).toHaveText('Mop after vacuuming');
+  await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 1 of 2 · Vacuum');
+  await expect(stage).toHaveAttribute('aria-valuenow', '94');
+  await expect(program).toHaveAttribute('aria-valuenow', '47');
+  await expect(card.getByText('Estimate, each stage weighted equally')).toBeVisible();
+
+  // The robot ends the vacuum task at the station, then starts mopping by itself.
+  await pushSnapshot(page, { ...snapshot, phase: 'docked', cleaningJob: false, cleaningProgress: null,
+    cleaningTask: { ...vacuum, activity: null, stageDone: true } });
+  await expect(card.getByText('Waiting for the next stage')).toBeVisible();
+  await expect(program).toHaveAttribute('aria-valuenow', '50');
+  await pushSnapshot(page, { ...snapshot, phase: 'stationBusy', stationStatus: 'stationWashing', cleaningProgress: null,
+    cleaningTask: { ...vacuum, activity: 'mop', stage: 2 } });
+  await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 2 of 2 · Mop');
+  await expect(card.getByText('Washing pads')).toBeVisible();
+  await expect(card.getByRole('progressbar')).toHaveCount(0);
+  await pushSnapshot(page, { ...snapshot, cleaningProgress: 2, cleaningTask: { ...vacuum, activity: 'mop', stage: 2 } });
+  await expect(stage).toHaveAttribute('aria-valuenow', '2');
+  await expect(program).toHaveAttribute('aria-valuenow', '51');
+  await pushSnapshot(page, { ...snapshot, phase: 'docked', cleaningJob: false, cleaningProgress: null, cleaningTask: null });
+  await expect(card).toHaveCount(0);
+});
+
+test('the progress card fits a phone and stays readable in Hebrew', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await mockBridge(page, { phase: 'paused', cleaningJob: true, mode: 'sweepThenMop', cleaningProgress: 94,
+    cleaningTask: { program: 'sweepThenMop', activity: 'sweep', stage: 1, stages: 2, stageDone: false } });
+  await page.addInitScript(() => localStorage.setItem('dreame.lang', 'he'));
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'התקדמות הניקיון' });
+  await expect(card.locator('strong')).toHaveText('שטיפה אחרי שאיבה');
+  await expect(card.locator('.cleaning-progress-stage')).toHaveText('שלב 1 מתוך 2 · שאיבה');
+  await expect(card.getByText('הניקיון הושהה')).toBeVisible();
+  await expect(card.getByText('כ־47%')).toBeVisible();
+  expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
+test('separate passes show the verified stage of the run', async ({ page }) => {
+  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'cleaning', cleaningJob: true,
+    mode: 'mop', cleaningProgress: 42, coordinationArmed: true, coordinationUpdatedAt: Date.now(),
+    cleaningTask: { program: 'mop', activity: 'mop', stage: 1, stages: 1, stageDone: false },
+    sharedRun: { id: 'run', state: 'dispatching', stage: 1, total: 3, controlPaused: false, program: 'sweepThenMop' } };
+  await mockBridge(page, snapshot);
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'Cleaning progress' });
+  await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 2 of 3 · Mop');
+  await expect(card.getByRole('progressbar', { name: 'Current stage progress' })).toHaveAttribute('aria-valuenow', '42');
+  await pushSnapshot(page, { ...snapshot, cleaningProgress: null });
+  await expect(card.getByRole('progressbar')).toHaveCount(0);
+  await expect(card.getByText('The percentage appears with the robot’s next report')).toBeVisible();
+  await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 2 of 3 · Mop');
 });
 
 test('stop stays available with stale robot data and waits for verification', async ({ page }) => {
