@@ -41,6 +41,11 @@ updates:
     ignore:
       - dependency-name: "windows-sys"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Both follow the pinned Dreame sources, which still use the 0.10 hash traits.
+      - dependency-name: "md-5"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "sha2"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       rust-patches:
         patterns: ["*"]
