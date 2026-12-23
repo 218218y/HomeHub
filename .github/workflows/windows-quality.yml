@@ -40,6 +40,7 @@ jobs:
           mkdir -p "$stack/supabase"
           cp tests/cluster/supabase-local.toml "$stack/supabase/config.toml"
           cp -R supabase/migrations "$stack/supabase/"
+          cp supabase/pilots/lighting/*.sql "$stack/supabase/migrations/"
           npm install --prefix "$stack" --save-exact --ignore-scripts --no-audit --no-fund @supabase/supabase-js@2.120.0
           supabase start --workdir "$stack" --exclude realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >/dev/null
           supabase status --workdir "$stack" -o env > "$stack/connection.env"
@@ -89,6 +90,7 @@ jobs:
           for migration in supabase/migrations/*.sql; do
             psql -X -v ON_ERROR_STOP=1 -f "$migration"
           done
+          psql -X -qAt -v ON_ERROR_STOP=1 -f supabase/fingerprint.sql > "$RUNNER_TEMP/homehub-schema.json"
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/enrollment.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/catalog.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-presentation.sql
@@ -103,7 +105,6 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/planned_claims.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/shadow.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/initial_import.sql
-          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/lighting_power.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-shortcuts.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-handoff.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-history.sql
@@ -113,12 +114,19 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-stage-observation.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-map-hold.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/sync-heads.sql
+          # Everything above ran on the schema of production, which has no Lighting pilot.
+          for migration in supabase/pilots/lighting/*.sql; do
+            psql -X -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/lighting_power.sql
           python3 tests/cluster/dispatch_race.py | tee "$RUNNER_TEMP/homehub-cluster-database.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: cluster-database-${{ github.sha }}
-          path: ${{ runner.temp }}/homehub-cluster-database.log
+          path: |
+            ${{ runner.temp }}/homehub-cluster-database.log
+            ${{ runner.temp }}/homehub-schema.json
 
   javascript-lint:
     runs-on: ubuntu-24.04
