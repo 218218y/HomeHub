@@ -3,3 +3,6 @@
 
 # Format all JavaScript and TypeScript with Prettier
 564f22e0ac0e6b97cb1b7b0626bd19c1ac66c413
+
+# Format all Python with Ruff
+44cc409a20aafa67a4f39353331f8727e7b4a78d
