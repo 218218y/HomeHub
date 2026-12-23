@@ -70,6 +70,27 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
       await delay(250);
     }
   };
+  // The product allows a stopped folder the same five seconds (DirectoryReplacement.Move).
+  // A folder that was still held names its holder, so a new cause does not hide here.
+  const moveReleased = async (from, to) => {
+    const started = performance.now();
+    let holders;
+    for (;;) {
+      try { await fs.rename(from, to); break; }
+      catch (error) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+        holders ??= run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+          resolve('tests/folder-holders.ps1'), '-Folder', from], options)
+          .then(({ stdout }) => stdout.trim().split(/\r?\n/).join(', ') || 'released before it could be named', failure => 'unknown: ' + failure.message);
+        if (performance.now() - started >= 5000) {
+          throw new Error(from + ' is still in use after five seconds by ' + await holders, { cause: error });
+        }
+        await delay(100);
+      }
+    }
+    const elapsed = Math.round(performance.now() - started);
+    if (holders) t.diagnostic('The stopped Platform folder was in use for ' + elapsed + ' ms: ' + await holders);
+  };
   installed = true;
   await operate('--quiet', '--components=');
   await run(join(install, 'HomeHub.exe'), ['--check'], options);
@@ -130,7 +151,7 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
   await cli('shutdown');
   await cli('wait-exit');
   await programsExited(runtime);
-  await fs.rename(runtime, runtime + '.replace-old');
+  await moveReleased(runtime, runtime + '.replace-old');
   await fs.cp(runtime + '.replace-old', runtime + '.replace-new', { recursive: true });
   await run(join(install, 'HomeHub.exe'), ['--check'], options);
   assert.deepEqual(await fs.readFile(supervisor), healthy);

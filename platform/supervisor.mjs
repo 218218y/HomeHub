@@ -9,6 +9,7 @@ import { rpcServer } from './rpc.mts';
 import { maintenanceRequest } from './supervisor-policy.mts';
 import { argument, createSupervisorDispatcher } from './supervisor-dispatch.mts';
 import { backupCommands, lifecycleCommands } from './supervisor-maintenance.mts';
+import { SupervisorTurn } from './supervisor-turn.mts';
 import { clusterCommands } from './cluster/supervisor-commands.mts';
 import { gatewayAccess, gatewayTls } from './gateway-access.mjs';
 import { listenGateway } from './gateway.mts';
@@ -727,7 +728,6 @@ await dreameHistory.load();
 await lightingPilot.load();
 await lightingPreparation.load();
 await events();
-let restoreInitialized = false;
 try {
   automaticPolicy = backupPolicy(await optional(join(data, 'backup-policy.json'), null));
   if (automaticPolicy) backupScheduler = { status: 'waiting' };
@@ -739,16 +739,43 @@ if (!trial) await checkMaintenanceJournal();
 async function initializeRecovery() {
   await restoreState.check(true);
   await Promise.all(ids.filter(id => !restoreState.holds(id)).map(id => transactions.check(id)));
-  restoreInitialized = true;
 }
-if (!trial) await initializeRecovery();
+// The cloud workers keep their own state and retries, so a rejected pass is theirs to report.
+const turn = new SupervisorTurn({
+  closing: () => coordinator.closing,
+  always: [
+    { name: 'gateway', detached: true, run: () => lan.tick() },
+    { name: 'event-journal', detached: true, run: () => eventJournal.flush() },
+  ],
+  trial: platformIsTrial,
+  duringTrial: [{ name: 'trial-verification', run: verifyPlatformTrial }],
+  recovery: { name: 'recovery', run: initializeRecovery },
+  ordinary: [
+    { name: 'cloud-agent', run: () => { void agent.tick()?.catch(() => {}); } },
+    { name: 'dreame-pilot', run: () => { void dreamePilot.tick(() => agent.dreameCloudPilotContext())?.catch(() => {}); } },
+    { name: 'dreame-history', run: () => { void dreameHistory.tick(historyContext())?.catch(() => {}); } },
+    { name: 'dreame-replica', run: () => reconcileDreame() },
+    { name: 'climate-schedules', run: () => reconcileHouseholdSchedules('climate') },
+    { name: 'lighting-schedules', run: () => reconcileHouseholdSchedules('lighting') },
+    { name: 'aircare-schedules', run: () => reconcileAircareSchedules() },
+    { name: 'camera-presentation', run: () => reconcileCameraPresentation() },
+    { name: 'web-ui', run: () => { if (!agent.shadow && lan.status().listening) webUi.tick(); } },
+    { name: 'automatic-backup', detached: true, run: () => { if (restoreState.report.status === 'clear') return scheduleBackup(); } },
+    { name: 'install-cleanup', detached: true, run: scheduleCleanup },
+    { name: 'restore-recovery', detached: true, run: () => restoreState.tick() },
+    { name: 'operations-journal', run: checkMaintenanceJournal },
+    { name: 'components', run: supervisorTick },
+  ],
+}, (step, error) => { void event('system', 'loop:' + step, fault(error, undefined, undefined).code).catch(() => {}); },
+step => { void event('system', 'loop:' + step, 'recovered').catch(() => {}); });
+if (!trial) await turn.recover();
 const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(pipe, () => resolve(undefined));
 });
 const pilotTimer = setInterval(() => {
-  if (restoreInitialized && !trial && lightingPilot.configured && coordinator.canReconcile('lighting')) {
+  if (turn.recoveryDone && !trial && lightingPilot.configured && coordinator.canReconcile('lighting')) {
     void coordinator.run(['lighting'], 'reconcile', () => lightingPilot.tick()).catch(() => {});
   }
 }, 750);
@@ -783,91 +810,79 @@ function confirmSchedules(id, scope, file, api) {
     if (gate.current(scope) && await confirmProjection(file, JSON.stringify([api.origin, api.home]))) confirmedAt.set(scope, performance.now());
   }).catch(() => {});
 }
+async function reconcileDreame() {
+  if (!coordinator.canReconcile('dreame')) return;
+  const dreameGroup = groups.get('dreame');
+  const running = alive(dreameGroup?.app) && dreameGroup ? dreameGroup : null;
+  if (running) {
+    gate.local('dreame-default', await localFingerprint(running.dataDir, ['default-device.json']));
+    gate.local('dreame-alias', await localFingerprint(running.dataDir, ['shortcut-aliases', 'shortcut-alias-sync']));
+    gate.local('dreame-cleaning', await localFingerprint(running.dataDir, ['cleaning-defaults.json']));
+  }
+  const settingsApi = running ? agent.replicaApi() : null;
+  /** @param {'dreame-default' | 'dreame-alias' | 'dreame-cleaning'} scope @param {(folder: string, api: ControlPlane) => Promise<unknown>} sync */
+  const settings = async (scope, sync) => {
+    if (settingsApi && running && gate.due(scope)) await gate.read(scope, () => sync(running.dataDir, settingsApi));
+  };
+  // One reconcile owns the Dreame data folder at a time, so the home's
+  // default robot is projected in the same turn as the shortcut replica.
+  void coordinator.run(['dreame'], 'reconcile', () => Promise.allSettled([
+    (async () => dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
+      const group = groups.get('dreame');
+      return alive(group?.app) && group.dreameReplicaToken && group.active
+        ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
+        : null;
+    }, gate))(),
+    settings('dreame-default', syncDreameDefaultDevice),
+    settings('dreame-alias', syncDreameAliases),
+    settings('dreame-cleaning', syncDreameCleaningDefaults),
+  ])).catch(() => {});
+}
+/** @param {'climate' | 'lighting'} adapter */
+async function reconcileHouseholdSchedules(adapter) {
+  const group = groups.get(adapter);
+  if (!group || !alive(group.app)) return;
+  // The app asks for a claim through request files; those, and local edits, make the scope due.
+  gate.local(adapter, await localFingerprint(group.dataDir, ['household-schedules-edits.json', 'household-schedule-requests']));
+  if (coordinator.closing || agent.shadow || !alive(group.app) || !coordinator.canReconcile(adapter)) return;
+  const api = agent.replicaApi();
+  if (api && gate.due(adapter)) {
+    void coordinator.run([adapter], 'reconcile', () => gate.read(adapter, async () => {
+      await householdScheduleRequests(group.dataDir, adapter, api);
+      const complete = await syncHouseholdSchedules(group.dataDir, adapter, api);
+      await householdScheduleRequests(group.dataDir, adapter, api);
+      confirmedAt.set(adapter, performance.now());
+      return complete;
+    })).catch(() => {});
+  } else if (api) confirmSchedules(adapter, adapter, join(group.dataDir, 'household-schedules-cloud.json'), api);
+}
+async function reconcileAircareSchedules() {
+  const aircare = groups.get('aircare');
+  if (!aircare || !alive(aircare.app)) return;
+  gate.local('aircare', await localFingerprint(aircare.dataDir, ['aircare-schedule-edits.json']));
+  if (coordinator.closing || agent.shadow || performance.now() < aircareSchedulesAfter || !alive(aircare.app) ||
+      !coordinator.canReconcile('aircare')) return;
+  const api = agent.replicaApi();
+  // A schedule fires in the first seconds of its minute, so that minute always reads the cloud.
+  if (api && (gate.due('aircare') || await aircareScheduleMinute(aircare.dataDir)) && coordinator.canReconcile('aircare')) {
+    aircareSchedulesAfter = performance.now() + 2500;
+    void coordinator.run(['aircare'], 'reconcile', () => gate.read('aircare', async () => {
+      const complete = await syncAircareSchedules(aircare.dataDir, api, aircareScheduleEndpoint(componentPort(registry, 'aircare')));
+      confirmedAt.set('aircare', performance.now());
+      return complete;
+    })).catch(() => {});
+  } else if (api) confirmSchedules('aircare', 'aircare', join(aircare.dataDir, 'aircare-schedule-cloud.json'), api);
+}
+async function reconcileCameraPresentation() {
+  const camera = groups.get('camera');
+  if (!camera || !alive(camera.app)) return;
+  gate.local('camera', await localFingerprint(camera.dataDir, ['camera-presentation.json']));
+  if (coordinator.closing || !alive(camera.app) || !gate.due('camera') || !coordinator.canReconcile('camera')) return;
+  const api = agent.replicaApi();
+  if (api) void coordinator.run(['camera'], 'reconcile', () => gate.read('camera', () => syncCameraPresentation(camera.dataDir, api))).catch(() => {});
+}
 while (true) {
   turnStarted = performance.now();
-  if (!coordinator.closing) {
-    void lan.tick();
-    void eventJournal.flush();
-    if (await platformIsTrial()) {
-      if (!coordinator.closing) verifyPlatformTrial();
-    } else {
-      if (!restoreInitialized) await initializeRecovery();
-      if (!coordinator.closing) void agent.tick()?.catch(() => {});
-      if (!coordinator.closing) void dreamePilot.tick(() => agent.dreameCloudPilotContext())?.catch(() => {});
-      if (!coordinator.closing) void dreameHistory.tick(historyContext())?.catch(() => {});
-      if (!coordinator.closing && coordinator.canReconcile('dreame')) {
-        const dreameGroup = groups.get('dreame');
-        if (alive(dreameGroup?.app) && dreameGroup) {
-          gate.local('dreame-default', await localFingerprint(dreameGroup.dataDir, ['default-device.json']));
-          gate.local('dreame-alias', await localFingerprint(dreameGroup.dataDir, ['shortcut-aliases', 'shortcut-alias-sync']));
-          gate.local('dreame-cleaning', await localFingerprint(dreameGroup.dataDir, ['cleaning-defaults.json']));
-        }
-        const settingsApi = alive(dreameGroup?.app) && dreameGroup ? agent.replicaApi() : null;
-        /** @param {'dreame-default' | 'dreame-alias' | 'dreame-cleaning'} scope @param {(folder: string, api: ControlPlane) => Promise<unknown>} sync */
-        const settings = async (scope, sync) => {
-          if (settingsApi && dreameGroup && gate.due(scope)) await gate.read(scope, () => sync(dreameGroup.dataDir, settingsApi));
-        };
-        // One reconcile owns the Dreame data folder at a time, so the home's
-        // default robot is projected in the same turn as the shortcut replica.
-        void coordinator.run(['dreame'], 'reconcile', () => Promise.allSettled([
-          (async () => dreameReplica.tick(scope => agent.replicaApi(scope), (device, floor, collection) => {
-            const group = groups.get('dreame');
-            return alive(group?.app) && group.dreameReplicaToken && group.active
-              ? dreameReplicaEndpoint(componentPort(registry, 'dreame'), group.dreameReplicaToken, group.active.generation, device, floor, collection)
-              : null;
-          }, gate))(),
-          settings('dreame-default', syncDreameDefaultDevice),
-          settings('dreame-alias', syncDreameAliases),
-          settings('dreame-cleaning', syncDreameCleaningDefaults),
-        ])).catch(() => {});
-      }
-      const camera = groups.get('camera');
-      const aircare = groups.get('aircare');
-      for (const adapter of /** @type {const} */ (['climate','lighting'])) {
-        const group = groups.get(adapter);
-        // The app asks for a claim through request files; those, and local edits, make the scope due.
-        if (group && alive(group.app)) {
-          gate.local(adapter, await localFingerprint(group.dataDir, ['household-schedules-edits.json', 'household-schedule-requests']));
-        }
-        if (!coordinator.closing && !agent.shadow && group && alive(group.app) && coordinator.canReconcile(adapter)) {
-          const api = agent.replicaApi();
-          if (api && gate.due(adapter)) {
-            void coordinator.run([adapter],'reconcile',() => gate.read(adapter, async () => {
-              await householdScheduleRequests(group.dataDir,adapter,api);
-              const complete = await syncHouseholdSchedules(group.dataDir,adapter,api);
-              await householdScheduleRequests(group.dataDir,adapter,api);
-              confirmedAt.set(adapter, performance.now());
-              return complete;
-            })).catch(() => {});
-          } else if (api) confirmSchedules(adapter, adapter, join(group.dataDir, 'household-schedules-cloud.json'), api);
-        }
-      }
-      if (aircare && alive(aircare.app)) gate.local('aircare', await localFingerprint(aircare.dataDir, ['aircare-schedule-edits.json']));
-      // A schedule fires in the first seconds of its minute, so that minute always reads the cloud.
-      if (!coordinator.closing && !agent.shadow && performance.now() >= aircareSchedulesAfter && alive(aircare?.app) && aircare &&
-          coordinator.canReconcile('aircare')) {
-        const api = agent.replicaApi();
-        if (api && (gate.due('aircare') || await aircareScheduleMinute(aircare.dataDir)) && coordinator.canReconcile('aircare')) {
-          aircareSchedulesAfter = performance.now() + 2500;
-          void coordinator.run(['aircare'], 'reconcile', () => gate.read('aircare', async () => {
-            const complete = await syncAircareSchedules(aircare.dataDir, api, aircareScheduleEndpoint(componentPort(registry, 'aircare')));
-            confirmedAt.set('aircare', performance.now());
-            return complete;
-          })).catch(() => {});
-        } else if (api) confirmSchedules('aircare', 'aircare', join(aircare.dataDir, 'aircare-schedule-cloud.json'), api);
-      }
-      if (camera && alive(camera.app)) gate.local('camera', await localFingerprint(camera.dataDir, ['camera-presentation.json']));
-      if (!coordinator.closing && alive(camera?.app) && camera && gate.due('camera') && coordinator.canReconcile('camera')) {
-        const api = agent.replicaApi();
-        if (api) void coordinator.run(['camera'], 'reconcile', () => gate.read('camera', () => syncCameraPresentation(camera.dataDir, api))).catch(() => {});
-      }
-      if (!coordinator.closing && !agent.shadow && lan.status().listening) webUi.tick();
-      if (restoreState.report.status === 'clear') void scheduleBackup();
-      void scheduleCleanup().catch(() => {});
-      if (!coordinator.closing) void restoreState.tick();
-      await checkMaintenanceJournal();
-      await supervisorTick().catch(() => {});
-    }
-  }
+  await turn.run();
   await sleepUntilWoken(2500);
 }

@@ -1,8 +1,10 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 public static class DirectoryReplacement
 {
@@ -62,8 +64,18 @@ public static class DirectoryReplacement
 
     private static void Move(string from, string to)
     {
-        const int writeThrough = 8;
-        if (!MoveFileEx(from, to, writeThrough)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        const int writeThrough = 8, accessDenied = 5, sharingViolation = 32, lockViolation = 33;
+        // A program that has just been stopped, or a scanner that reads new files, keeps
+        // the directory in use for a moment. Any other refusal is final. Four moves, the
+        // rollback included, stay within the 30 seconds that the supervisor waits.
+        var clock = Stopwatch.StartNew();
+        while (!MoveFileEx(from, to, writeThrough))
+        {
+            var error = Marshal.GetLastWin32Error();
+            if ((error != accessDenied && error != sharingViolation && error != lockViolation) ||
+                clock.Elapsed >= TimeSpan.FromSeconds(5)) throw new Win32Exception(error);
+            Thread.Sleep(100);
+        }
     }
 
     private static void RequireParent(string destination)
