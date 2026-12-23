@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.web.json",
+  "compilerOptions": { "allowJs": true, "checkJs": true, "noEmit": true, "lib": ["ES2024", "DOM", "DOM.Iterable"] },
+  "include": ["site.js", "site-config.d.ts"]
+}
