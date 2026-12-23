@@ -3,5 +3,5 @@ fastapi==0.165.2
 psutil==7.2.2
 pywin32==312; sys_platform == "win32"
 tzdata==2026.6
-uvicorn==0.54.0
+uvicorn==0.58.0
 websockets==17.4
