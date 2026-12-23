@@ -12,7 +12,7 @@ import pywintypes
 
 from devices import DeviceError
 from miot import MODELS, ConnectionFailure, IdentityMismatch, local_address, probe_identity
-from xiaomi_cloud import CloudError, XiaomiCloud, numeric
+from xiaomi_cloud import Account, CloudError, Login, PasswordLogin, XiaomiCloud, numeric
 
 LOG = logging.getLogger("uvicorn.error")
 
@@ -48,7 +48,7 @@ class Flow:
     id: str = field(default_factory=lambda: token_hex(16))
     phase: str = "starting"
     method: str = "qr"
-    password_login: object = field(default=None, repr=False)
+    password_login: PasswordLogin | None = field(default=None, repr=False)
     email_retry_at: float = 0
     email_error: str | None = None
     error: str | None = None
@@ -59,8 +59,8 @@ class Flow:
     error_via_netfree: bool = False
     error_at: str | None = None
     expires: float | None = None
-    account: object = field(default=None, repr=False)
-    login: object = field(default=None, repr=False)
+    account: Account | None = field(default=None, repr=False)
+    login: Login | None = field(default=None, repr=False)
     catalog: dict = field(default_factory=dict, repr=False)
     restricted: bool = False
     results: list = field(default_factory=list)
@@ -128,8 +128,8 @@ class XiaomiImport:
         self.cloud = cloud or XiaomiCloud()
         self.probe = probe
         self.poll_delay, self.cooldown, self.lifetime = poll_delay, cooldown, lifetime
-        self.flow = None
-        self.next_start = 0
+        self.flow: Flow | None = None
+        self.next_start = 0.0
 
     def get(self, flow_id):
         if self.flow is None or self.flow.id != flow_id:
@@ -150,7 +150,7 @@ class XiaomiImport:
         flow.expiry = asyncio.create_task(self.expire(flow))
         return flow
 
-    async def expire(self, flow):
+    async def expire(self, flow: Flow):
         await asyncio.sleep(self.lifetime)
         if self.flow is flow:
             self.fail(flow, "xiaomiSessionExpired")
@@ -304,7 +304,7 @@ class XiaomiImport:
         try:
             async with asyncio.timeout(40):
                 rows, flow.restricted = await self.cloud.inventory(flow.account, flow.region)
-                unique = {}
+                unique: dict = {}
                 for row, room, shared in rows:
                     item = candidate(row, room, shared)
                     if item is None:

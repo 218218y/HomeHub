@@ -174,10 +174,10 @@ class Scheduler:
             event = next_event(item, max(event.stamp, now - HISTORY_WINDOW))
 
     def tick(self, now):
-        due = {}
+        due: dict = {}
         deferred = set()
         changed = False
-        latest = {}
+        latest: dict = {}
         sampled_at = monotonic()
         with self.store.transaction():
             for identity, item in self.store.all("schedules").items():

@@ -17,7 +17,7 @@ from uuid import uuid4
 HEADER = "x-homehub-request"
 _IDENTIFIER = re.compile(r"[a-f0-9]{32}")
 _WORD = re.compile(r"[a-z]{1,24}(?:-[a-z]{1,24}){0,3}|v[0-9]")
-_current = ContextVar("homehub_request", default=None)
+_current: ContextVar[str | None] = ContextVar("homehub_request", default=None)
 
 
 def route_name(path):

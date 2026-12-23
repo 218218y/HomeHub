@@ -1,2 +1,5 @@
 # Checks of the Python sources. Nothing here is packaged.
+mypy==2.5.0
 ruff==0.17.8
+types-psutil==7.2.2.20261223
+types-pywin32==312.0.0.20261223

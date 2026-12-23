@@ -242,11 +242,11 @@ class Controller:
         self.gate = asyncio.Lock()
         self.events = set()
         self.wake = asyncio.Event()
-        self.calls = deque()
+        self.calls: deque[float] = deque()
         self.generations = {}
         self.last_override = {}
         self.last_scan = -float("inf")
-        self.next_connect = 0
+        self.next_connect = 0.0
         self.pending = False
 
     def changed(self):
@@ -403,7 +403,7 @@ class Controller:
             commands = set(self.device["commands"])
             duration = action.get("transition_ms", 0)
             effect = ["smooth", max(30, duration)] if duration else ["sudden", 0]
-            plan = []
+            plan: list[tuple[str, list, set[str]]] = []
             expected = action.copy()
             checked = {key for key, value in action.items() if equal({key: value}, before)}
             for channel, stem in (("main", ""), ("ambient", "bg_")):
@@ -436,7 +436,7 @@ class Controller:
                     if key == "ambient_hue":
                         value["ambient_saturation"] = params[1]
                     if switching or not equal(value, before):
-                        plan.append((method, [*params, *effect], value.keys()))
+                        plan.append((method, [*params, *effect], set(value)))
             if any(method not in commands for method, _, _ in plan):
                 return "unsupported"
             self.budget(writes=len(plan), reads=int(bool(plan)))

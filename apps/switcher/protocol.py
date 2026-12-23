@@ -103,7 +103,9 @@ def next_schedule(rows, now):
     return None
 
 
-class DiscoveryBridge(SwitcherBridge):
+# aioswitcher marks both classes as final, but it has no other way to reach the
+# sockets of the bridge and the schedule commands. The version is pinned.
+class DiscoveryBridge(SwitcherBridge):  # type: ignore[misc]
     @property
     def listening(self):
         return self.is_running and all(
@@ -112,7 +114,7 @@ class DiscoveryBridge(SwitcherBridge):
         )
 
 
-class DeviceApi(SwitcherApi):
+class DeviceApi(SwitcherApi):  # type: ignore[misc]
     async def create_weekly(self, start, end, days):
         timestamp, login = await self._login()
         if not login.successful:

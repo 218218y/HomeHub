@@ -111,7 +111,7 @@ def parse_discovery(payload, source):
 async def search(ip, destinations, duration, address=None):
     hardware_scope.require_physical_transport()
     loop = asyncio.get_running_loop()
-    devices = {}
+    devices: dict = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
         sock.bind((ip, 0))
         sock.setblocking(False)
@@ -278,7 +278,7 @@ async def observe(address, expected):
 
 async def test_brightness(device):
     """Opt-in test. Make a small reversible change on each lit channel."""
-    results = {}
+    results: dict[str, dict] = {}
     async with connection(device.ip) as bulb:
         for prefix in ("", "bg_"):
             method = prefix + "set_bright"
