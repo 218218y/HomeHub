@@ -1,8 +1,10 @@
 # מצבי ריצה מתואמת של L20
 
 המסמך מתאר את החוזה שבין מסד הנתונים, המתאם (`platform/cluster/dreame-history-run.mts`) ומנוע ה־Rust.
+ההחלטה איזה מעבר מגיע עכשיו היא פונקציה טהורה, `nextAction` ב־`dreame-run-decision.mts`; שאר קובצי
+`dreame-run-*` מבצעים אותה.
 כל שינוי באחד משלושתם חייב לשמור על הטבלאות כאן. הבדיקות שמחזיקות אותן נמצאות ב־
-`tests/cluster/dreame-history-run.test.mjs`, ב־`tests/cluster/dreame-*.sql` ובבדיקות `exclusion_run` של המנוע.
+`tests/cluster/dreame-run-decision.test.mjs`, ב־`tests/cluster/dreame-history-run.test.mjs`, ב־`tests/cluster/dreame-*.sql` ובבדיקות `exclusion_run` של המנוע.
 
 ## מי מחליט מה
 
@@ -41,6 +43,7 @@
 | `dispatching` | `abandon` | `review` | ה־owner | חלון התצפית נגמר |
 | `dispatching`, `review` | `cancel` | `cancel_review` | כל מחשב מאושר | הביטול דביק |
 | `review` | `requeue_unstarted` | `ready` | ה־owner | אין snapshot, כלומר שום כתיבה פיזית לא הותרה |
+| `cancel_review` | `requeue_unstarted` | `cancelled` | ה־owner | אותו תנאי; הביטול כבר נרשם |
 | `review` | `cleanup` + `cleanup_done` | `ready` או `complete` | ה־owner | `observedEnd` מאומת והמפה שוחזרה |
 | `review` | `confirm_hold` | `review` עם `mapHeld` | ה־owner | המפה מסווגת כ־temporary |
 | `cancel_review` | `cleanup` + `cleanup_done` | `cancelled` | ה־owner | המפה שוחזרה; Stop פיזי, אם נדרש, אומת קודם |
