@@ -81,9 +81,7 @@ impl Telemetry {
             && let Some(value) = report.raw.get(&STATION)
             && self.status.raw.get(&STATION) != Some(value)
         {
-            let progress = crate::commands::DRYING_PROGRESS;
-            self.observed.remove(&progress);
-            self.status.raw.remove(&progress);
+            self.forget_drying_progress();
         }
         for (id, value) in &report.raw {
             if *id == CLEANING_PROGRESS
@@ -158,14 +156,26 @@ impl Telemetry {
     /// ends, or until notifications were missed long enough to have hidden a
     /// change.
     pub fn cleaning_progress(&self) -> Option<i64> {
-        if self.is_stale(TASK)
-            || self
-                .notifications_lost
-                .is_some_and(|at| at.elapsed() >= ROBOT_MAX_AGE)
-        {
+        if self.is_stale(TASK) || self.notifications_missed() {
             return None;
         }
         self.reported_progress()
+    }
+
+    /// Percent of the station's current drying cycle. Like the cleaning
+    /// percentage it is sent only when the number changes, so it holds while
+    /// the station keeps reporting the same cycle. `merge` drops it with any
+    /// change of the station's status.
+    pub fn drying_progress(&self) -> Option<i64> {
+        if self.is_stale(STATION) || self.notifications_missed() {
+            return None;
+        }
+        crate::commands::drying_progress(&self.status)
+    }
+
+    fn notifications_missed(&self) -> bool {
+        self.notifications_lost
+            .is_some_and(|at| at.elapsed() >= ROBOT_MAX_AGE)
     }
 
     fn reported_progress(&self) -> Option<i64> {
@@ -180,18 +190,24 @@ impl Telemetry {
     pub fn notifications(&mut self, arriving: bool) {
         if !arriving {
             self.notifications_lost.get_or_insert_with(Instant::now);
-        } else if self
-            .notifications_lost
-            .take()
-            .is_some_and(|at| at.elapsed() >= ROBOT_MAX_AGE)
-        {
-            self.forget_progress();
+            return;
         }
+        if self.notifications_missed() {
+            self.forget_progress();
+            self.forget_drying_progress();
+        }
+        self.notifications_lost = None;
     }
 
     fn forget_progress(&mut self) {
         self.observed.remove(&CLEANING_PROGRESS);
         self.status.raw.remove(&CLEANING_PROGRESS);
+    }
+
+    fn forget_drying_progress(&mut self) {
+        let progress = crate::commands::DRYING_PROGRESS;
+        self.observed.remove(&progress);
+        self.status.raw.remove(&progress);
     }
 
     fn two_stage(&self) -> bool {
@@ -611,6 +627,79 @@ mod tests {
         report.update(progress, &RawValue::Int(0));
         telemetry.merge(&report, Instant::now(), Some(&[progress]));
         assert_eq!(telemetry.cleaning_progress(), Some(0));
+    }
+
+    const DRYING: i64 = 2;
+    const DRYING_PROGRESS: PropId = crate::commands::DRYING_PROGRESS;
+
+    fn drying(at: Instant) -> Telemetry {
+        use dreame_model::enums::SelfWashBaseStatus;
+        assert_eq!(SelfWashBaseStatus::Drying.code(), DRYING);
+        let mut telemetry = Telemetry::default();
+        report(
+            &mut telemetry,
+            at,
+            &[(STATION, DRYING), (DRYING_PROGRESS, 60)],
+        );
+        telemetry
+    }
+
+    #[test]
+    fn a_drying_percentage_holds_while_the_station_reports_the_same_cycle() {
+        let mut telemetry = drying(Instant::now() - Duration::from_secs(400));
+        assert!(telemetry.is_stale(DRYING_PROGRESS));
+        assert_eq!(
+            telemetry.drying_progress(),
+            None,
+            "the station status itself is stale"
+        );
+        // An ordinary read confirms the cycle. The push-only percent is not
+        // repeated by it, and a value the read does carry is not trusted.
+        let mut read = Status::default();
+        read.update(STATION, &RawValue::Int(DRYING));
+        read.update(DRYING_PROGRESS, &RawValue::Int(7));
+        telemetry.merge(&read, Instant::now(), None);
+        assert!(telemetry.is_stale(DRYING_PROGRESS));
+        assert_eq!(telemetry.drying_progress(), Some(60));
+        report(&mut telemetry, Instant::now(), &[(DRYING_PROGRESS, 61)]);
+        assert_eq!(telemetry.drying_progress(), Some(61));
+    }
+
+    #[test]
+    fn a_drying_percentage_ends_with_its_station_cycle() {
+        use dreame_model::enums::SelfWashBaseStatus;
+        for next in [SelfWashBaseStatus::Idle, SelfWashBaseStatus::Washing] {
+            let old = Instant::now() - Duration::from_secs(100);
+            let mut telemetry = drying(old);
+            report(&mut telemetry, Instant::now(), &[(STATION, next.code())]);
+            assert_eq!(telemetry.drying_progress(), None);
+            // The next cycle has no percentage until the robot sends one, and
+            // a late message of the previous cycle does not supply it.
+            report(&mut telemetry, Instant::now(), &[(STATION, DRYING)]);
+            assert_eq!(telemetry.drying_progress(), None);
+            report(&mut telemetry, old, &[(DRYING_PROGRESS, 60)]);
+            assert_eq!(telemetry.drying_progress(), None);
+            report(&mut telemetry, Instant::now(), &[(DRYING_PROGRESS, 0)]);
+            assert_eq!(telemetry.drying_progress(), Some(0));
+        }
+    }
+
+    #[test]
+    fn a_drying_percentage_is_dropped_when_notifications_were_lost() {
+        let mut telemetry = drying(Instant::now());
+        // A short reconnection hides nothing worth dropping the value for.
+        telemetry.notifications(false);
+        assert_eq!(telemetry.drying_progress(), Some(60));
+        telemetry.notifications(true);
+        assert_eq!(telemetry.drying_progress(), Some(60));
+        telemetry.notifications(false);
+        telemetry.notifications_lost = Some(Instant::now() - ROBOT_MAX_AGE);
+        assert_eq!(telemetry.drying_progress(), None);
+        // Reconnecting does not bring the old value back; a new one does.
+        telemetry.notifications(true);
+        assert_eq!(telemetry.drying_progress(), None);
+        report(&mut telemetry, Instant::now(), &[(DRYING_PROGRESS, 63)]);
+        assert_eq!(telemetry.drying_progress(), Some(63));
     }
 
     // Mode 3 with the wash settings the robot packs into the same property.

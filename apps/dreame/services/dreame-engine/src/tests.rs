@@ -56,6 +56,35 @@ fn a_connected_transport_does_not_keep_old_robot_data_fresh() {
 }
 
 #[test]
+fn the_snapshot_keeps_the_drying_percentage_between_two_reports() {
+    use dreame_cloud::{PropId, RawValue};
+    use dreame_model::enums::{CodeEnum, SelfWashBaseStatus};
+    let app = Bridge::new(
+        "127.0.0.1:38731".into(),
+        PathBuf::new(),
+        std::env::temp_dir(),
+    );
+    let mut live = app.live.write().unwrap();
+    let station = PropId::new(4, 25);
+    let progress = commands::DRYING_PROGRESS;
+    let mut report = dreame_model::Status::default();
+    report.update(station, &RawValue::Int(SelfWashBaseStatus::Drying.code()));
+    report.update(progress, &RawValue::Int(60));
+    let now = Instant::now();
+    // The robot repeats the number only when it changes, about every 108 seconds.
+    let earlier = now - std::time::Duration::from_secs(108);
+    live.telemetry
+        .merge(&report, earlier, Some(&[station, progress]));
+    live.telemetry.merge(&report, now, Some(&[station]));
+    live.telemetry.robot_at = Some(now);
+    update_freshness(&mut live);
+    assert_eq!(live.snapshot["dryingProgress"], 60);
+    live.telemetry.robot_at = Some(now - telemetry::ROBOT_MAX_AGE);
+    update_freshness(&mut live);
+    assert!(live.snapshot["dryingProgress"].is_null());
+}
+
+#[test]
 fn camera_diagnostics_return_only_provider_and_read_status() {
     let reply = json!({"data":{"result":[
         {"piid":11,"code":-1},{"piid":1,"code":0,"value":{"session":"private"}},
