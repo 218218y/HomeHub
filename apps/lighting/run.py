@@ -268,7 +268,7 @@ def main():
     else:
         if args.ip:
             parser.error("--ip requires --diagnose or --verify-brightness")
-        settings = {}
+        settings: dict = {}
         if args.background:
             directory = Path(os.environ["LOCALAPPDATA"]) / "YeelightDiagnostics"
             directory.mkdir(parents=True, exist_ok=True)

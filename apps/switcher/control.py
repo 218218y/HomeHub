@@ -6,9 +6,17 @@ import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
+from typing import cast
 
 from aioswitcher.api import Command
-from aioswitcher.device import DeviceCategory, DeviceState, SwitcherBase, SwitcherPowerBase, SwitcherTimedBase
+from aioswitcher.device import (
+    DeviceCategory,
+    DeviceState,
+    SwitcherBase,
+    SwitcherLightBase,
+    SwitcherPowerBase,
+    SwitcherTimedBase,
+)
 
 from local_home.command_state import CommandAttempt, verify_readback
 from protocol import (
@@ -63,7 +71,7 @@ class Live:
 
     @property
     def controllable(self):
-        return self.category is not DeviceCategory.LIGHT or len(self.device.light) == 1
+        return self.category is not DeviceCategory.LIGHT or len(cast(SwitcherLightBase, self.device).light) == 1
 
 
 class Control:

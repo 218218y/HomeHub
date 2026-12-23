@@ -1,7 +1,9 @@
 import logging
 import os
+from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import ClassVar
 
 import servicemanager
 import uvicorn
@@ -12,8 +14,9 @@ import win32serviceutil
 class LightingService(win32serviceutil.ServiceFramework):
     _svc_name_ = "HomeLighting"
     _svc_display_name_ = "Home Lighting"
-    create_app = None
-    port = None
+    # dispatch() fills these before Windows creates the service.
+    create_app: ClassVar[Callable]
+    port: ClassVar[int]
 
     def __init__(self, args):
         super().__init__(args)

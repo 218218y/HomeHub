@@ -143,7 +143,7 @@ class Library:
         if body.version != 1:
             raise Invalid("גרסת הגיבוי אינה נתמכת")
         profiles = {id: {**item.model_dump(exclude_none=True), "updated": time()} for id, item in body.profiles.items()}
-        schedules = {}
+        schedules: dict = {}
         for id, item in body.schedules.items():
             schedules[id] = self._prepare(item, id, schedules, profiles)
         store = self.store()

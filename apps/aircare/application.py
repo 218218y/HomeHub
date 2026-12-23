@@ -221,7 +221,7 @@ def create_app(
     async def scheduled_command(identity: str, body: ScheduledCommand):
         if not body.power:
             raise HTTPException(422, "invalidInput")
-        actions = [("power", True), ("mode", body.settings.mode)]
+        actions: list[tuple[str, object]] = [("power", True), ("mode", body.settings.mode)]
         if body.settings.field is not None:
             actions.append((body.settings.field, body.settings.value))
         return {"outcome": await app.state.ctl.execute_commands(identity, actions, budget_ms=body.budgetMs)}

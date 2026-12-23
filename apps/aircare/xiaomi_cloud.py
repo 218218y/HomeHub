@@ -285,7 +285,7 @@ class XiaomiCloud:
         except (httpx.TimeoutException, TimeoutError):
             raise CloudError("xiaomiTimeout", stage=stage) from None
         except httpx.HTTPError as error:
-            current = error
+            current: BaseException | None = error
             while current is not None:
                 if isinstance(current, ssl.SSLCertVerificationError):
                     raise CloudError("xiaomiTls", stage=stage) from None
@@ -434,7 +434,7 @@ class XiaomiCloud:
         login.password_hash = login.username = login.sign = ""
         # The start page may redirect to the Xiaomi front-end. The following
         # identity/list call is the actual API initialization (no HTML execution).
-        meta = {}
+        meta: dict = {}
         await self.identity_request(login, "GET", url, metadata=meta)
         if meta.get("location"):
             target = identity_url(meta["location"], "identity_start")
@@ -472,7 +472,7 @@ class XiaomiCloud:
         if not login.email_context or not login.email_sends or login.email_attempts >= 4:
             raise CloudError("xiaomiEmailLimit", stage="email")
         login.email_attempts += 1
-        meta = {}
+        meta: dict = {}
         body, _ = await self.identity_request(
             login,
             "POST",
@@ -657,7 +657,7 @@ class XiaomiCloud:
                     entries.setdefault((home_id, owner), {})
         if len(entries) > 32:
             raise CloudError("xiaomiInventory")
-        devices = []
+        devices: list = []
         for (home_id, owner), home in entries.items():
             rooms = {
                 numeric(did): room.get("name")

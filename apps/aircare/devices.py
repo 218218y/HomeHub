@@ -493,7 +493,7 @@ class Devices:
 
     async def monitor(self, beat):
         # Independent tasks: a slow device or pending import cannot delay other devices.
-        active = {}
+        active: dict = {}
         pending_task = None
         next_pending = next_cleanup = 0.0
 

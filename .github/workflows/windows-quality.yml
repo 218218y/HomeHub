@@ -155,13 +155,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.14.10'
-      - run: python -m pip install --disable-pip-version-check --quiet -r .github/python-lint.txt
+          cache: pip
+          cache-dependency-path: |
+            .github/python-lint.txt
+            apps/*/requirements.txt
+      - name: Install the checks and the libraries whose types they read
+        shell: bash
+        run: |
+          grep -hv '^pywin32' apps/*/requirements.txt | sort -u > "$RUNNER_TEMP/runtime.txt"
+          python -m pip install --disable-pip-version-check --quiet -r .github/python-lint.txt -r "$RUNNER_TEMP/runtime.txt"
       - name: Formatting
         shell: bash
         run: ruff format --check . 2>&1 | tee "$RUNNER_TEMP/homehub-lint.log"
       - name: Rules
         shell: bash
         run: ruff check . 2>&1 | tee -a "$RUNNER_TEMP/homehub-lint.log"
+      - name: Types
+        shell: bash
+        run: python scripts/check-python-types.py 2>&1 | tee -a "$RUNNER_TEMP/homehub-lint.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

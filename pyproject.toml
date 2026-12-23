@@ -22,3 +22,17 @@ combine-as-imports = true
 [tool.ruff.lint.per-file-ignores]
 # A fake that is defined inside a loop is used before the next turn.
 "**/tests/**" = ["B023"]
+
+# Run by scripts/check-python-types.py. Annotations are not required yet, but
+# the bodies of functions without them are checked too.
+[tool.mypy]
+platform = "win32"
+python_version = "3.14"
+check_untyped_defs = true
+strict_equality = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["yeelight.*"]
+ignore_missing_imports = true

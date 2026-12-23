@@ -47,10 +47,10 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     session = secrets.token_urlsafe(32)
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
-    clients = set()
-    limits = {}
+    clients: set = set()
+    limits: dict = {}
     services = _Services()
-    workers = []
+    workers: list = []
 
     @asynccontextmanager
     async def lifespan(_app):

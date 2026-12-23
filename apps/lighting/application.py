@@ -135,7 +135,7 @@ def add_controls(app, api, origin, cookie, session):
         identity = device["id"]
         generation = ctl.override(identity)
         fields = {key: value for key, value in action.items() if key != "transition_ms"}
-        verified = []
+        verified: list[str] = []
 
         def report(matches):
             verified[:] = [key for key, value in fields.items() if matches({key: value})]
