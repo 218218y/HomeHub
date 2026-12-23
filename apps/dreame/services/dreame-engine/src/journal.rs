@@ -1,3 +1,4 @@
+use crate::activity::{self, Level};
 use crate::commands::{Check, Outcome};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -114,7 +115,7 @@ impl Journal {
         write_new(&self.path(id), entry)
     }
 
-    pub fn finish(&self, id: Uuid, entry: &Entry) -> io::Result<()> {
+    fn save(&self, id: Uuid, entry: &Entry) -> io::Result<()> {
         let _guard = self.lock()?;
         let previous = self
             .read_entry(id)?
@@ -137,6 +138,33 @@ impl Journal {
             let _ = fs::remove_file(&draft);
         }
         result
+    }
+
+    /// The receipt is the evidence; the activity log only leads to it.
+    pub fn finish(&self, id: Uuid, entry: &Entry) -> io::Result<()> {
+        let action = format!("command:{}", entry.kind.as_deref().unwrap_or("unknown"));
+        let code = match entry.outcome {
+            _ if entry.rejected => "rejected".into(),
+            Some(outcome) => format!("{outcome:?}"),
+            None => "unknown".into(),
+        };
+        let level = if matches!(
+            entry.outcome,
+            Some(
+                Outcome::Accepted
+                    | Outcome::Verified
+                    | Outcome::Submitted
+                    | Outcome::SettingsChanged
+            )
+        ) && !entry.rejected
+        {
+            Level::Info
+        } else {
+            Level::Warn
+        };
+        activity::record(level, &action, &code, Some(id));
+        self.save(id, entry)
+            .inspect_err(|error| activity::failed("command-receipt", error))
     }
 
     pub fn prune(&self) {

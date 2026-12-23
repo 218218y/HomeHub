@@ -1,0 +1,11 @@
+[
+  ["/", "/"],
+  ["/api/v1/commands", "/api/v1/commands"],
+  ["/api/devices/0123456789abcdef01234567/talk", "/api/devices/:id/talk"],
+  ["/api/v1/devices/6f9619ff-8b86-4d01-b42d-00cf4fc964ff/native-shortcuts", "/api/v1/devices/:id/native-shortcuts"],
+  ["/api/live-recordings/download/abcDEF", "/api/live-recordings/download/:id"],
+  ["/rooms/%D7%A1%D7%9C%D7%95%D7%9F/", "/rooms/:id/"],
+  ["/192.168.1.20/x_y", "/:id/:id"],
+  ["/a/b/c/d/e/f/g/h/i/j/k", "/a/b/c/d/e/f/g/h/i/j"],
+  ["/abcdefghijklmnopqrstuvwxyz", "/:id"]
+]

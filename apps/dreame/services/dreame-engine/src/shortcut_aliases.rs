@@ -277,11 +277,7 @@ fn storage_error(error: io::Error) -> StatusCode {
     } else if error.kind() == io::ErrorKind::AlreadyExists {
         StatusCode::CONFLICT
     } else {
-        eprintln!(
-            "Shortcut alias storage failed: {:?}, OS code {:?}",
-            error.kind(),
-            error.raw_os_error()
-        );
+        crate::activity::failed("shortcut-aliases", &error);
         StatusCode::INTERNAL_SERVER_ERROR
     }
 }

@@ -5,6 +5,7 @@ import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, d
 import { cameraControlIntent, cameraInventoryPath, cameraMovePath, cameraPowerIntent, cameraPowerPath, cameraQualityPath, cameraShortcutIdentity, cameraStreamAllowed,
   cameraRecordingIntent, cameraStreamOptions, cameraStreamPath, cameraTalkIntent, decodeCameraPower, projectCameraShortcut } from './frontend/camera-shortcut-contract.mts';
 import { relayWebSocket } from './stream-relay.mjs';
+import { traceHeaders } from './request-log.mjs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -101,7 +102,7 @@ async function cameraExchange(upstream, id, intent, signal) {
   const body = quality ? { view: intent.owner, tab: intent.tab, quality: intent.quality } : { direction: intent.direction };
   const response = await fetch(upstream + path, {
     method: 'POST', redirect: 'error', signal,
-    headers: { origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': intent.kind },
+    headers: { ...traceHeaders(), origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': intent.kind },
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -128,7 +129,7 @@ async function cameraPowerExchange(upstream, id, intent, signal) {
   signal.throwIfAborted();
   const response = await fetch(upstream + cameraPowerPath(camera.id), {
     method: change ? 'POST' : 'GET', redirect: 'error', signal,
-    headers: { origin: upstream, 'sec-fetch-site': 'same-origin',
+    headers: { ...traceHeaders(), origin: upstream, 'sec-fetch-site': 'same-origin',
       ...(change && { 'content-type': 'application/json', 'x-camera-action': 'power' }) },
     body: change ? JSON.stringify({ on: intent.on, expected: intent.expected }) : null,
   });
@@ -173,7 +174,7 @@ async function cameraTalkExchange(upstream, layoutId, intent, signal) {
   talkTurns.set(key, turn);
   const response = await fetch(upstream + '/api/devices/' + id + '/talk', {
     method: 'POST', redirect: 'error', signal,
-    headers: { origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': 'talk' },
+    headers: { ...traceHeaders(), origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': 'talk' },
     body: JSON.stringify(body),
   });
   const reply = await upstreamJson(response).catch(() => null);
@@ -214,7 +215,7 @@ async function cameraRecordingExchange(upstream, layoutId, intent, signal) {
   recordings.set(key, { expires: now + 15 * 60_000 });
   const response = await fetch(upstream + '/api/live-recordings/' + id + '/' + action, {
     method: 'POST', redirect: 'error', signal,
-    headers: { origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': 'live-recording' },
+    headers: { ...traceHeaders(), origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': 'live-recording' },
     body: JSON.stringify(body),
   });
   const reply = await upstreamJson(response);
@@ -373,7 +374,7 @@ async function dreameExchange(upstream, id, intent, receiptId, signal, mock) {
       intent.run && snapshot.sharedRun?.mapHold))) {
     return { status: 409, value: { error: 'shortcutUnavailable' } };
   }
-  const headers = { 'sec-fetch-site': 'same-origin', ...(token && { cookie: token }),
+  const headers = { ...traceHeaders(), 'sec-fetch-site': 'same-origin', ...(token && { cookie: token }),
     ...(intent && { origin: upstream, 'content-type': 'application/json', 'x-dreame-csrf': dreameCsrf(session) }) };
   const scope = snapshot.runtimeGeneration ?
     '?' + new URLSearchParams({ runtimeDevice: id, runtimeGeneration: snapshot.runtimeGeneration }) : '';
@@ -461,7 +462,7 @@ export async function handleShortcut(req, res, url, origin, ports, json, { mock 
     if (!native) return refuse(404, 'notFound');
     const { target, plan } = native;
     /** @type {Record<string,string>} */
-    const headers = { [clientHeader(target.app)]: 'web', 'sec-fetch-site': 'same-origin' };
+    const headers = { ...traceHeaders(), [clientHeader(target.app)]: 'web', 'sec-fetch-site': 'same-origin' };
     const cookie = cookieNames[target.app];
     if (cookie) {
       const page = await fetch(upstream + '/', { redirect: 'error', signal });

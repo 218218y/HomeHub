@@ -15,6 +15,7 @@ import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
+import { observeRequest } from './request-log.mjs';
 import { cameraPublicAssets } from './camera-public-assets.mjs';
 import { readerSource } from './public/bounded-json.js';
 import { cameraLayoutId } from './public/camera-inventory.js';
@@ -242,7 +243,7 @@ function isLocalRequest(req) {
         ['/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/'].includes(req.url?.split('?')[0])));
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer((req, res) => observeRequest(req, res, async () => {
   if (!isLocalRequest(req)) return send(res, 403);
   try {
     const url = new URL(req.url, origin);
@@ -349,7 +350,7 @@ const server = createServer(async (req, res) => {
   } catch {
     return send(res, 503, 'application/json', '{"error":"unavailable"}');
   }
-});
+}));
 
 function rejectUpgrade(socket, status) {
   if (!socket.destroyed) socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');

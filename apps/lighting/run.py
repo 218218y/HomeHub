@@ -16,6 +16,7 @@ from local_home.backup import backup_database
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
+from local_home.request_log import RequestLog
 from local_home.supervision import serve_managed, service_health
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -78,6 +79,8 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, c
             "X-Content-Type-Options": "nosniff",
         })
         return response
+
+    app.add_middleware(RequestLog)
 
     @app.get("/")
     async def page():

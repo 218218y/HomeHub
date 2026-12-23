@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
+from local_home.request_log import RequestLog
 from local_home.supervision import Worker, service_health, stop_workers
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, field_validator
 
@@ -128,6 +129,8 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
                               "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
                               f"img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'"})
         return reply
+
+    app.add_middleware(RequestLog)
 
     @app.get("/")
     async def index():

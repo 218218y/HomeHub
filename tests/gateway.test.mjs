@@ -135,6 +135,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
   const operator = await access.update('set', 'operator', 'control', 'switcher,dreame,camera,lighting');
   const calls = [];
+  const activity = [];
   const archiveSessionReleased = Promise.withResolvers();
   upstream = createServer((req, res) => {
     calls.push({ method: req.method, url: req.url, headers: req.headers });
@@ -209,6 +210,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   gateway = await listenGateway(settings, directory, access, {
     target: async () => upstreamAvailable ? local : null,
     status: async ids => ids.map(id => ({ id, label: id, status: 'ready', available: true, url: '/apps/' + id + (id === 'camera' ? '/cameras/' : '/') })),
+    activity: entry => activity.push(entry),
   });
   settings.origin = 'https://localhost:' + gateway.address().port;
 
@@ -322,6 +324,22 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     assert.deepEqual([response.status, response.headers['x-homehub-dispatch'], calls.length - before], [409, expected, 1], dispatch);
   }
   assert.equal((await send('/api/v1/status')).headers['x-homehub-dispatch'], 'none');
+  // The gateway names every action and tells the application the name. A browser cannot choose it.
+  const forged = '0'.repeat(32);
+  const known = activity.length;
+  const named = await send(app, { method: 'POST', headers: { ...withSession(control), 'X-HomeHub-Request': forged }, body: '{}' });
+  const issued = named.headers['x-homehub-request'];
+  assert.match(issued, /^[a-f0-9]{32}$/);
+  assert.notEqual(issued, forged);
+  assert.equal(calls.at(-1).headers['x-homehub-request'], issued);
+  const denied = await send(app, { method: 'POST', headers: withSession(session), body: '{}' });
+  assert.deepEqual(activity.slice(known).map(({ ms, ...entry }) => entry), [
+    { request: issued, action: 'POST /apps/switcher/api/devices/:id/power', level: 'info', code: 'http200' },
+    { request: denied.headers['x-homehub-request'], action: 'POST /apps/switcher/api/devices/:id/power', level: 'warn', code: 'http403' },
+  ]);
+  const read = await send('/apps/switcher/', { headers: { ...withSession(control), 'X-HomeHub-Request': forged } });
+  assert.equal(read.headers['x-homehub-request'], undefined);
+  assert.equal(calls.at(-1).headers['x-homehub-request'], undefined);
   // Every mounted page learns whether to offer its controls. The hint never
   // grants anything: the refusals above and below come from the allowlist.
   for (const [cookie, role, pages] of [

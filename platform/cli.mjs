@@ -13,6 +13,7 @@ import { events } from './events.mjs';
 import { rpc } from './rpc.mts';
 import { processEvents } from './diagnostics.mjs';
 import { faults } from './faults.mjs';
+import { readActivity } from './activity.mjs';
 import { manageBackups } from './backup-store.mts';
 import { dataLayout, requireDataSchema } from './data-schema.mts';
 
@@ -127,6 +128,8 @@ try {
   else if (command === 'events-offline') output = await events();
   else if (command === 'process-events') output = await processEvents();
   else if (command === 'faults') output = await faults();
+  else if (command === 'log') output = await readActivity();
+  else if (command === 'trace') output = await readActivity(args[0] ?? '');
   else if (command === 'url') {
     const { ports } = await loadRegistry();
     output = 'http://127.0.0.1:' + ports.hub + '/';

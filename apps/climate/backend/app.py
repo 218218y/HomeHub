@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from local_home.household_schedules import HouseholdSchedules
+from local_home.request_log import RequestLog
 from local_home.supervision import Worker, service_health, stop_workers
 from starlette.websockets import WebSocketDisconnect
 
@@ -123,6 +124,8 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
             f"connect-src 'self' ws://{host}; object-src 'none'; base-uri 'none'; frame-ancestors {ancestor}"
         )
         return response
+
+    app.add_middleware(RequestLog)
 
     def refusal(status, headers):
         async def respond(_request, error):
