@@ -70,7 +70,7 @@ foreach ($id in $targets) {
                     "$root/tests/open-target.test.mjs", "$root/tests/launcher.test.mjs",
                     "$root/tests/registry.test.mjs", "$root/tests/coverage-summary.test.mjs", "$root/tests/cluster/agent.test.mjs", "$root/tests/cluster/catalog.test.mjs",
                     "$root/tests/cluster/definitions.test.mjs", "$root/tests/cluster/shadow-agent.test.mjs", "$root/tests/cluster/owner.test.mjs",
-                    "$root/tests/cluster/camera-presentation.test.mjs", "$root/tests/cluster/dreame-default-device.test.mjs",
+                    "$root/tests/cluster/settings-replica.test.mjs", "$root/tests/cluster/camera-presentation.test.mjs", "$root/tests/cluster/dreame-default-device.test.mjs",
                     "$root/tests/cluster/dreame-alias.test.mjs", "$root/tests/cluster/aircare-schedules.test.mjs",
                     "$root/tests/cluster/dreame-cleaning-defaults.test.mjs",
                     "$root/tests/cluster/household-schedules.test.mjs",

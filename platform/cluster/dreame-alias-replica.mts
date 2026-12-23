@@ -1,19 +1,32 @@
-import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { optional, write } from '../paths.mjs';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
+import {
+  isRevision,
+  previousReceipts,
+  replicaScope,
+  sendEdits,
+  WriteBudget,
+  type Edit,
+  type InitialValue,
+} from './settings-replica.mts';
 
 type Api = Pick<ControlPlane, 'origin' | 'home' | 'dreameAliases' | 'changeDreameAlias'>;
 type Alias = { id: number; name: string; alias: string; marks?: { mode: string; passes: number }[] };
 type Row = { value: Alias | null; revision: number };
-type Receipt = { editId: string; conflict: boolean };
 const modes = new Set(['sweep', 'mop', 'both', 'sweepThenMop']);
 const idValid = (id: number) => Number.isSafeInteger(id) && id > 0 && id <= 0xffffffff;
+function aliasId(key: string) {
+  const id = Number(key);
+  if (!idValid(id) || String(id) !== key) throw new Error('Invalid Dreame alias ID');
+  return id;
+}
 
-function alias(value: unknown, id: number): Alias | null {
+function alias(value: unknown, key: string): Alias | null {
   if (value === null) return null;
+  const id = aliasId(key);
   const input = jsonObject(value);
   const { name, alias: label, marks = [] } = input;
   if (
@@ -40,11 +53,10 @@ function alias(value: unknown, id: number): Alias | null {
   };
 }
 
-function row(value: unknown, id: number): Row {
+function row(value: unknown, key: string): Row {
   const entry = jsonObject(value);
-  if (typeof entry.revision !== 'number' || !Number.isSafeInteger(entry.revision) || entry.revision <= 0)
-    throw new Error('Invalid alias revision');
-  return { value: alias(entry.value, id), revision: entry.revision };
+  if (!isRevision(entry.revision, 1)) throw new Error('Invalid alias revision');
+  return { value: alias(entry.value, key), revision: entry.revision };
 }
 
 async function devices(directory: string, suffix: string) {
@@ -61,7 +73,7 @@ async function devices(directory: string, suffix: string) {
 export async function syncDreameAliases(directory: string, api: Api) {
   const legacyDirectory = join(directory, 'shortcut-aliases');
   const syncDirectory = join(directory, 'shortcut-alias-sync');
-  const scope = JSON.stringify([api.origin, api.home]);
+  const scope = replicaScope(api);
   const cloud = jsonObject(await api.dreameAliases());
   const localDevices = new Set([
     ...(await devices(legacyDirectory, '.json')),
@@ -69,69 +81,47 @@ export async function syncDreameAliases(directory: string, api: Api) {
     ...(await devices(syncDirectory, '.cloud.json')),
     ...Object.keys(cloud),
   ]);
-  let writes = 0;
+  // Every robot shares the time and the number of changes of one pass.
+  const budget = new WriteBudget();
   let complete = true;
-  const deadline = performance.now() + 8000;
   await fs.mkdir(syncDirectory, { recursive: true });
   for (const device of localDevices) {
     if (!isUuid(device)) throw new Error('Invalid Dreame alias device');
     const file = join(syncDirectory, device + '.cloud.json');
     const previous = jsonObject(await optional(file, {}));
-    const acknowledged = previous.scope === scope ? jsonObject(previous.processed) : {};
     const items: Record<string, Row> = {};
-    const processed: Record<string, Receipt> = {};
     for (const [key, value] of Object.entries(jsonObject(cloud[device] ?? {}))) {
-      if (!idValid(Number(key)) || String(Number(key)) !== key) throw new Error('Invalid Dreame alias ID');
-      items[key] = row(value, Number(key));
+      aliasId(key);
+      items[key] = row(value, key);
     }
     const edits = jsonObject(await optional(join(syncDirectory, device + '.edits.json'), {}));
     const legacy = await optional(join(legacyDirectory, device + '.json'), []);
     if (!Array.isArray(legacy) || legacy.length > 128) throw new Error('Invalid legacy aliases');
     // Legacy data supplies initial values only. Tombstones prevent re-import.
-    for (const value of legacy) {
-      const id = Number(jsonObject(value).id);
-      if (!idValid(id)) throw new Error('Invalid legacy alias ID');
-      if (items[id] || Object.hasOwn(edits, id)) continue;
-      if (writes >= 8 || performance.now() >= deadline) {
-        complete = false;
-        continue;
-      }
-      writes++;
-      const result = jsonObject(await api.changeDreameAlias(device, id, alias(value, id), 0, randomUUID(), null));
-      if (result.row !== null) items[id] = row(result.row, id);
-    }
-    for (const [key, input] of Object.entries(edits)) {
-      const id = Number(key);
-      const edit = jsonObject(input);
-      if (
-        !idValid(id) ||
-        String(id) !== key ||
-        !isUuid(edit.editId) ||
-        typeof edit.baseRevision !== 'number' ||
-        !Number.isSafeInteger(edit.baseRevision) ||
-        edit.baseRevision < 0 ||
-        (edit.priorEdit !== null && !isUuid(edit.priorEdit))
-      )
-        throw new Error('Invalid Dreame alias edit');
-      const receipt = acknowledged[key] as Receipt | undefined;
-      if (receipt?.editId === edit.editId && typeof receipt.conflict === 'boolean') {
-        processed[key] = receipt;
-        continue;
-      }
-      if (edit.editScope !== null && edit.editScope !== scope) continue;
-      if (writes >= 8 || performance.now() >= deadline) {
-        complete = false;
-        continue;
-      }
-      writes++;
-      const result = jsonObject(
-        await api.changeDreameAlias(device, id, alias(edit.value, id), edit.baseRevision, edit.editId, edit.priorEdit),
-      );
-      if (typeof result.conflict !== 'boolean') throw new Error('Invalid Dreame alias mutation result');
-      if (result.row !== null) items[key] = row(result.row, id);
-      processed[key] = { editId: edit.editId, conflict: result.conflict };
-    }
-    const next = { scope, items, processed };
+    const initial = legacy
+      .map((value): [string, InitialValue] => [String(jsonObject(value).id), { value, initial: true }])
+      .filter(([key]) => aliasId(key) && !Object.hasOwn(edits, key));
+    const changes = Object.entries(edits).map(([key, edit]): [string, Edit] => {
+      aliasId(key);
+      return [key, jsonObject(edit)];
+    });
+    const result = await sendEdits(
+      {
+        name: 'Dreame alias',
+        value: alias,
+        row,
+        change: (key, ...change) => api.changeDreameAlias(device, aliasId(key), ...change),
+      },
+      [...initial, ...changes],
+      {
+        items,
+        receipts: previousReceipts(previous, scope),
+        accepts: editScope => editScope === null || editScope === scope,
+        budget,
+      },
+    );
+    complete &&= result.complete;
+    const next = { scope, items, processed: result.processed };
     if (!isDeepStrictEqual(previous, next)) await write(file, next);
   }
   return complete;

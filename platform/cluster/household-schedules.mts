@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { promises as fs } from 'node:fs';
 import { optional, write } from '../paths.mjs';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
+import { isRevision, previousReceipts, replicaScope, sendEdits } from './settings-replica.mts';
 
 type Adapter = 'climate' | 'lighting';
 type Api = Pick<
@@ -13,55 +14,35 @@ type Api = Pick<
   | 'claimHouseholdSchedule'
   | 'finishHouseholdSchedule'
 >;
-const revision = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 export async function syncHouseholdSchedules(directory: string, adapter: Adapter, api: Api) {
-  const scope = JSON.stringify([api.origin, api.home]);
+  const scope = replicaScope(api);
   const file = join(directory, 'household-schedules-cloud.json');
   const snapshot = jsonObject(await api.householdSchedules(adapter));
-  if (!revision(snapshot.revision)) throw new Error('Invalid household schedule revision');
-  const old = jsonObject(await optional(file, {}));
-  const acknowledged = old.scope === scope ? jsonObject(old.processed) : {};
-  const processed: Record<string, unknown> = {};
-  const edits = Object.entries(jsonObject(await optional(join(directory, 'household-schedules-edits.json'), {})));
-  let changed = false;
-  let writes = 0;
-  let complete = true;
-  for (const [id, raw] of edits.slice(0, 512)) {
-    const edit = jsonObject(raw);
-    if (edit.editScope !== scope) continue;
-    if (
-      !isUuid(id) ||
-      !isUuid(edit.editId) ||
-      !revision(edit.baseRevision) ||
-      (edit.priorEdit !== null && !isUuid(edit.priorEdit))
-    ) {
-      throw new Error('Invalid household schedule edit');
-    }
-    const previous = jsonObject(acknowledged[id] ?? {});
-    if (previous.editId === edit.editId && typeof previous.conflict === 'boolean') {
-      processed[id] = previous;
-      continue;
-    }
-    if (writes >= 8) {
-      complete = false;
-      continue;
-    }
-    writes++;
-    const result = jsonObject(
-      await api.changeHouseholdSchedule(adapter, id, edit.value, edit.baseRevision, edit.editId, edit.priorEdit),
-    );
-    if (typeof result.conflict !== 'boolean') throw new Error('Invalid household schedule result');
-    processed[id] = { editId: edit.editId, conflict: result.conflict };
-    changed = true;
-  }
-  const view = changed ? jsonObject(await api.householdSchedules(adapter)) : snapshot;
-  if (!revision(view.revision)) throw new Error('Invalid household schedule revision');
+  if (!isRevision(snapshot.revision)) throw new Error('Invalid household schedule revision');
+  const previous = jsonObject(await optional(file, {}));
+  const edits = Object.entries(jsonObject(await optional(join(directory, 'household-schedules-edits.json'), {})))
+    .slice(0, 512)
+    .map(([id, edit]) => [id, jsonObject(edit)] as const)
+    .filter(([, edit]) => edit.editScope === scope);
+  if (edits.some(([id]) => !isUuid(id))) throw new Error('Invalid household schedule edit');
+  const { processed, complete, sent } = await sendEdits(
+    {
+      name: 'household schedule',
+      // The cloud checks a schedule, and its rows are read again below with their next occurrences.
+      value: input => input,
+      row: input => input,
+      change: (...change) => api.changeHouseholdSchedule(adapter, ...change),
+    },
+    edits,
+    { items: {}, receipts: previousReceipts(previous, scope), accepts: () => true },
+  );
+  const view = sent ? jsonObject(await api.householdSchedules(adapter)) : snapshot;
+  if (!isRevision(view.revision)) throw new Error('Invalid household schedule revision');
   const items = jsonObject(view.items);
   if (
     Object.keys(items).length > 512 ||
-    Object.entries(items).some(([id, value]) => !isUuid(id) || !revision(jsonObject(value).revision))
+    Object.entries(items).some(([id, value]) => !isUuid(id) || !isRevision(jsonObject(value).revision))
   ) {
     throw new Error('Invalid household schedule projection');
   }
@@ -73,7 +54,7 @@ export async function syncHouseholdSchedules(directory: string, adapter: Adapter
 // claim is never replayed even if the file reply or the computer is lost.
 export async function householdScheduleRequests(directory: string, adapter: Adapter, api: Api) {
   const folder = join(directory, 'household-schedule-requests');
-  const scope = JSON.stringify([api.origin, api.home]);
+  const scope = replicaScope(api);
   const files = await fs.readdir(folder).catch(() => []);
   for (const name of files.slice(0, 128)) {
     const match = /^([a-f0-9-]{36})\.(request|finish|reply)\.json$/.exec(name);
@@ -101,7 +82,7 @@ export async function householdScheduleRequests(directory: string, adapter: Adap
       typeof request.expires !== 'number' ||
       request.expires * 1000 <= Date.now() ||
       request.expires * 1000 > Date.now() + 10000 ||
-      !revision(request.revision) ||
+      !isRevision(request.revision) ||
       typeof request.device !== 'string' ||
       typeof request.stamp !== 'number' ||
       !Number.isFinite(request.stamp)
