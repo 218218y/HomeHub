@@ -56,6 +56,7 @@ test('a change to any shipped component builds the installer', () => {
     'platform/safety-state.mts',
     'hub/server.mjs',
     'config/apps.json',
+    'config/home.json',
     'windows/Build.ps1',
     'scripts/Build.ps1',
     'Install.cmd',

@@ -6,10 +6,11 @@ import test from 'node:test';
 import { DreameHistoryWorker, dreameRunAccess } from '../../platform/cluster/dreame-history-run.mts';
 import { dreameRunEndpoint } from '../../platform/cluster/dreame-run-endpoint.mts';
 import { mapHoldPlan, planProgram } from '../../platform/cluster/dreame-run-protocol.mts';
-import { ControlPlane, productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
+import { ControlPlane } from '../../platform/cluster/control-plane.mts';
 import { scopes, SyncGate } from '../../platform/cluster/sync-gate.mts';
 import { RunLedger } from '../../platform/cluster/dreame-run-ledger.mts';
 import { testWorkspace } from '../workspace.mjs';
+import { homeSettings } from '../../platform/home-settings.mts';
 
 const device = '00000000-0000-5000-8000-000000000018';
 const unit = 'd'.repeat(64);
@@ -1702,7 +1703,7 @@ test('the real ControlPlane decodes prepare and begin receipts from the versione
   });
   const accessToken = `test.${Buffer.from(JSON.stringify({ role: 'authenticated', sub: randomUUID() })).toString('base64url')}.test`;
   const api = new ControlPlane({
-    origin: productionDreamePilotOrigin,
+    origin: homeSettings.cloudProject,
     home: randomUUID(),
     publishableKey: 'sb_publishable_fixture',
     accessToken,

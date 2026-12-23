@@ -3,31 +3,18 @@ import type { DefinitionMutation } from './definition-contract.mts';
 import type { initialImport } from './initial-import.mts';
 import type { DreameMutation, DreameScope } from './dreame-sync.mts';
 import type { LanTransition } from './dreame-lan.mts';
-import { localAuthorityHost, projectRequest } from './project-transport.mts';
+import { homeSettings } from '../home-settings.mts';
+import { localAuthorityHost, projectOrigin, projectRequest } from './project-transport.mts';
+
+export { projectOrigin };
 
 export const protocol = 1;
 export const productionDreamePilotDevice = '00000000-0000-8000-8000-0000000000d1';
-export const productionDreamePilotOrigin = 'https://mcwljfwxfrlxxixssaid.supabase.co';
 
 export const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 export const isPublicKey = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
-
-export function projectOrigin(value: unknown): string {
-  if (typeof value !== 'string') throw new Error('Invalid cluster project URL');
-  const url = URL.parse(value);
-  if (
-    url &&
-    value === url.origin &&
-    ((url.protocol === 'https:' &&
-      url.port === '' &&
-      (/^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname) || localAuthorityHost.test(url.hostname))) ||
-      (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port !== ''))
-  )
-    return url.origin;
-  throw new Error('Invalid cluster project URL');
-}
 
 const jwtPattern = /^([\w-]+)\.([\w-]+)\.([\w-]+)$/;
 
@@ -653,14 +640,14 @@ export class ControlPlane {
   }
 
   #requireDreameHistoryTarget(device: string) {
-    if (this.origin !== productionDreamePilotOrigin || !isUuid(device) || device[14] !== '5') {
+    if (this.origin !== homeSettings.cloudProject || !isUuid(device) || device[14] !== '5') {
       throw new Error('Dreame history run target is unavailable on this project');
     }
   }
 
   #requireDreameRunTarget(device: string) {
     const lan = localAuthorityHost.test(new URL(this.origin).hostname) && isUuid(device);
-    const cloudFixture = this.origin === productionDreamePilotOrigin && device === productionDreamePilotDevice;
+    const cloudFixture = this.origin === homeSettings.cloudProject && device === productionDreamePilotDevice;
     if (!lan && !cloudFixture) throw new Error('Dreame run target is unavailable on this project');
   }
 

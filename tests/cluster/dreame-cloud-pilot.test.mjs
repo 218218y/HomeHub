@@ -2,13 +2,10 @@ import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  ControlPlane,
-  productionDreamePilotDevice,
-  productionDreamePilotOrigin,
-} from '../../platform/cluster/control-plane.mts';
+import { ControlPlane, productionDreamePilotDevice } from '../../platform/cluster/control-plane.mts';
 import { DreameCloudPilot } from '../../platform/cluster/dreame-cloud-pilot.mts';
 import { testWorkspace } from '../workspace.mjs';
+import { homeSettings } from '../../platform/home-settings.mts';
 
 function ledger() {
   let current = null;
@@ -154,7 +151,7 @@ test('a restarted standby claims an uncertain run for review and never replays t
 test('the hosted coordinator rejects device IDs outside its fixed simulation scope', async () => {
   const accessToken = `test.${Buffer.from(JSON.stringify({ role: 'authenticated', sub: randomUUID() })).toString('base64url')}.test`;
   const api = new ControlPlane({
-    origin: productionDreamePilotOrigin,
+    origin: homeSettings.cloudProject,
     home: randomUUID(),
     publishableKey: 'sb_publishable_fixture',
     accessToken,

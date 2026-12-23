@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gatewayConfiguration, noGateway } from '../platform/gateway-listeners.mts';
-import { chooseOpenTarget, defaultCloudOrigin, readOpenPin, saveOpenPin } from '../platform/open-target.mts';
+import { homeSettings, parseHomeSettings } from '../platform/home-settings.mts';
+import { chooseOpenTarget, readOpenPin, saveOpenPin } from '../platform/open-target.mts';
 import { testWorkspace } from './workspace.mjs';
 
 const local = 'http://127.0.0.1:38732/';
@@ -69,7 +70,7 @@ test('the shortcut checks the site regardless of gateway configuration', () => {
       remote: { ...remote, hostname: 'hub.example-tailnet.ts.net', tlsSource: 'tailscale', cloudOrigin: undefined },
     }),
   ]) {
-    const defaultSite = defaultCloudOrigin + '/';
+    const defaultSite = homeSettings.site + '/';
     assert.deepEqual(open('auto', configuration), {
       pin: 'auto',
       target: 'site',
@@ -94,10 +95,7 @@ test('the shortcut checks the site regardless of gateway configuration', () => {
 test('a pin keeps this computer on the local address, or on the configured site without the checks', () => {
   const both = gateways({ local: thisPc, remote });
   assert.deepEqual(open('local', both), expected('local', 'local', 'pinnedLocal'));
-  assert.deepEqual(
-    open('local', noGateway),
-    expected('local', 'local', 'pinnedLocal', false, defaultCloudOrigin + '/'),
-  );
+  assert.deepEqual(open('local', noGateway), expected('local', 'local', 'pinnedLocal', false, homeSettings.site + '/'));
   for (const configuration of [both, gateways({ local: homeLan }), gateways({ remote })]) {
     assert.deepEqual(open('site', configuration), expected('site', 'site', 'pinnedSite'));
   }
@@ -130,4 +128,19 @@ test('the pin is one word per computer; auto removes it and anything unreadable 
   await fs.rm(file);
   await fs.mkdir(file);
   assert.equal(await readOpenPin(file), 'auto');
+});
+
+test('the addresses of the home are canonical HTTPS origins, and nothing else is accepted', () => {
+  const valid = { format: 1, site: 'https://home.example.com', cloudProject: `https://${'a'.repeat(20)}.supabase.co` };
+  assert.deepEqual(parseHomeSettings(valid), { site: valid.site, cloudProject: valid.cloudProject });
+  for (const change of [
+    { format: 2 },
+    { site: 'http://home.example.com' },
+    { site: 'https://home.example.com/path' },
+    { site: undefined },
+    { cloudProject: 'https://project.example.com' },
+    { cloudProject: valid.cloudProject + '/' },
+    { key: 'secret' },
+  ])
+    assert.throws(() => parseHomeSettings({ ...valid, ...change }), JSON.stringify(change));
 });

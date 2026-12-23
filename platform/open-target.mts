@@ -1,13 +1,12 @@
 import { promises as fs } from 'node:fs';
 import { optional, write } from './paths.mjs';
 import { rejected } from './operation-coordinator.mts';
+import { homeSettings } from './home-settings.mts';
 import type { GatewayConfiguration } from './gateway-listeners.mts';
 
 // The shortcut checks the site over HTTPS and falls back to the local Hub if it cannot
 // reach it. Gateway configuration belongs to the server and is independent of this choice.
 // An explicit pin overrides the automatic choice on this computer.
-
-export const defaultCloudOrigin = 'https://home.bargig-furniture.com';
 
 export const openPins = ['auto', 'local', 'site'] as const;
 export type OpenPin = (typeof openPins)[number];
@@ -19,7 +18,7 @@ export interface OpenTarget {
   readonly url: string;
   /** This computer's HomeHub, the fallback when the site does not answer. */
   readonly local: string;
-  /** The configured cloud site or the project default. */
+  /** The configured cloud site or the one in config/home.json. */
   readonly site: string | null;
   /** Whether the launcher must see the site answer over HTTPS before it opens it. */
   readonly check: boolean;
@@ -31,12 +30,12 @@ const isPin = (value: unknown): value is OpenPin => openPins.some(pin => pin ===
 
 /**
  * Every listener that frames a site frames the same origin. Without gateway settings,
- * use the project default so a new installation can still open the site.
+ * use the site of config/home.json so a new installation can still open the site.
  */
 export function chooseOpenTarget(pin: OpenPin, local: string, gateways: GatewayConfiguration): OpenTarget {
   let origin: string | undefined;
   for (const entry of gateways.listeners.values()) origin ??= entry.settings?.cloudOrigin;
-  const site = (origin ?? defaultCloudOrigin) + '/';
+  const site = (origin ?? homeSettings.site) + '/';
   const report = (target: 'site' | 'local', reason: OpenReason, check = false): OpenTarget => ({
     pin,
     target,

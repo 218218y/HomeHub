@@ -4,6 +4,21 @@ import tls from 'node:tls';
 
 export const localAuthorityHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.home\.arpa$/;
 
+export function projectOrigin(value: unknown): string {
+  if (typeof value !== 'string') throw new Error('Invalid cluster project URL');
+  const url = URL.parse(value);
+  if (
+    url &&
+    value === url.origin &&
+    ((url.protocol === 'https:' &&
+      url.port === '' &&
+      (/^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname) || localAuthorityHost.test(url.hostname))) ||
+      (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port !== ''))
+  )
+    return url.origin;
+  throw new Error('Invalid cluster project URL');
+}
+
 type ProjectRequest = { method: 'GET' | 'POST' | 'DELETE'; headers: HeadersInit; body?: string };
 
 export function projectRequest(
