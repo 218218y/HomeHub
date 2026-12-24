@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from '../../apps/camera/public/live-talk.js';
 import { bindMediaRecording } from '../../apps/camera/public/live-recording.js';
+import { shortcutFetch } from './shortcut-request.mts';
 import type { createMsePlayer } from '../../apps/camera/public/mse-player.js';
 
 type Player = ReturnType<typeof createMsePlayer>;
@@ -34,12 +35,8 @@ function relay(path: string, envelope: (address: string, payload: object) => obj
   return (address, init) => {
     if (typeof address !== 'string' || typeof init?.body !== 'string')
       return Promise.reject(new Error('Invalid Camera relay request'));
-    const headers = new Headers(init.headers);
-    headers.set('X-HomeHub-Client', 'shortcut');
-    return fetch(path, {
+    return shortcutFetch(path, {
       ...init,
-      headers,
-      redirect: 'error',
       body: JSON.stringify(envelope(address, JSON.parse(init.body))),
     });
   };

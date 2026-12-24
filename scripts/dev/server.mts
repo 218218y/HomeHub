@@ -376,6 +376,7 @@ export async function startComponent(
             ? [
                 join(root, 'hub/camera-inventory.js'),
                 join(root, 'apps/camera/web/live-quality.tsx'),
+                join(root, 'apps/camera/web/movement-pad.tsx'),
                 ...[
                   'archive-contracts.js',
                   'archive-coverage.js',

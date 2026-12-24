@@ -9,6 +9,13 @@ import {
 import { RequestError, policyError, provesRefusal } from '../../shared/ui/react/device-client.ts';
 import { readJson } from '../../shared/ui/bounded-json.js';
 
+/** A request of a card on the home page. The service sees which client asks, and nothing is kept or redirected. */
+export function shortcutFetch(path: RequestInfo | URL, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  headers.set('X-HomeHub-Client', 'shortcut');
+  return fetch(path, { ...init, headers, cache: 'no-store', redirect: 'error' });
+}
+
 export async function request(target: Target, gateway: boolean, signal: AbortSignal, action?: Action) {
   const local = `/api/v1/shortcuts/${target.app}/${target.id}`;
   const base = `/apps/${target.app}`;

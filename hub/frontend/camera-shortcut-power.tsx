@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { boundedJson } from '../../shared/ui/react/bounded-json.mts';
+import { shortcutFetch } from './shortcut-request.mts';
 import { cameraPowerPath, decodeCameraPower } from './camera-shortcut-contract.mts';
 
 export function createCameraGroups() {
@@ -59,13 +60,10 @@ async function readPower(
 ) {
   const path = gateway ? '/apps/camera' + cameraPowerPath(camera.id) : local + '/power';
   const body = gateway ? change : { id: camera.id, group: camera.group, kind: change ? 'change' : 'read', ...change };
-  const response = await fetch(path, {
+  const response = await shortcutFetch(path, {
     signal,
-    redirect: 'error',
-    cache: 'no-store',
     method: body ? 'POST' : 'GET',
     headers: {
-      'X-HomeHub-Client': 'shortcut',
       ...(body && { 'Content-Type': 'application/json', 'X-Camera-Action': 'power' }),
     },
     body: body && JSON.stringify(body),
