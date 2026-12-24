@@ -23,12 +23,12 @@ export function backgroundConnectionRecovery({ now = Date.now, capacity = 256 } 
   const failures = new Map<string, number>();
   const key = (target: Target) => JSON.stringify([target.group, target.xiaomiAccount ?? null]);
   return {
-    failed(target: Target | null | undefined, code: string | undefined, operation: string) {
+    failed(target: Target | null | undefined, code: string | undefined, operation?: string) {
       // Generic failure is not an authentication error, but failed shared
       // streaming or background work must not immediately open a new worker.
       const delay =
         delays.get(code) ??
-        (code === 'cameraUnavailable' && ['sharedLive', 'catalog-warmup'].includes(operation) ? 60000 : 0);
+        (code === 'cameraUnavailable' && ['sharedLive', 'catalog-warmup'].includes(operation ?? '') ? 60000 : 0);
       if (!target?.group || !delay) return;
       const id = key(target),
         at = now();

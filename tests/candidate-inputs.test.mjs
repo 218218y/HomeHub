@@ -50,7 +50,7 @@ test('a change to any shipped component builds the installer', () => {
     'apps/aircare/devices.py',
     'apps/switcher/control.py',
     'apps/camera/public/live-session.js',
-    'apps/camera/device-service.mjs',
+    'apps/camera/device-service.mts',
     'shared/node/atomic-json.mts',
     'shared/python/local_home/local_home/scheduler.py',
     'platform/safety-state.mts',

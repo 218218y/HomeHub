@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { EngineStreams } from './camera-addresses.mts';
 import { readSettings, writeSettings } from './settings-file.mts';
 
 const validId = /^(?:device-)?[0-9a-f]{24}$/;
@@ -20,9 +21,10 @@ interface Snapshot {
 }
 interface Features {
   displayName?: string;
+  go2rtcRecording?: boolean;
 }
 interface Observed {
-  streams?: Record<string, object> | null;
+  streams?: EngineStreams | null;
   identities?: Map<string, string> | null;
   features: Map<string, Features>;
 }

@@ -3,11 +3,11 @@
 // read runs at a time, and `reading(session)` lets other commands stay out of it.
 import type { addressRecovery } from './address-recovery.mts';
 import type { archiveQueue } from './archive-queue.mts';
-import type { TalkSession } from './camera-talk.mts';
+
 import type { backgroundConnectionRecovery } from './connection-recovery.mts';
 import { cameraInventory, type CameraTarget, type Inventory } from './device-inventory.mts';
 import { DeviceError } from './device-protocol.mts';
-import type { DeviceSession } from './device-session.mts';
+import type { ViewingSession } from './device-session.mts';
 import { runTool } from './device-tool.mts';
 import { addressKey, type EngineStreams } from './camera-addresses.mts';
 import type { idleCatalog } from './idle-catalog.mts';
@@ -20,22 +20,12 @@ type AllowedIds = Set<string> | undefined;
 interface Groups {
   has: (group: string) => boolean;
 }
-// A viewing session with what the device service adds to it.
-interface LiveSession
-  extends Pick<DeviceSession, 'closing' | 'liveTransport' | 'command'>, Pick<TalkSession, 'talkTurn'> {
-  id: string;
-  owner: string;
-  tab?: string;
-  revision?: string;
-  recordingSource?: { generation: string };
-  catalogueSource?: { firstMediaAt?: number };
-}
 interface CatalogRefreshOptions {
   allowlists: { idleCatalogIds: AllowedIds; liveCatalogIds: AllowedIds };
   busy: Groups;
   controls: Groups;
   archives: ReturnType<typeof archiveQueue>;
-  sessions: Map<string, LiveSession>;
+  sessions: Map<string, ViewingSession>;
   catalogs: ReturnType<typeof createRecordingCatalogService>;
   idleReads: ReturnType<typeof idleCatalog>;
   backgroundRecovery: ReturnType<typeof backgroundConnectionRecovery>;
@@ -75,7 +65,7 @@ export function createCatalogRefresh({
 }: CatalogRefreshOptions) {
   const { idleCatalogIds, liveCatalogIds } = allowlists;
   const serviceCatalogSubscriber = new AbortController().signal;
-  let liveCatalogue: LiveSession | undefined;
+  let liveCatalogue: ViewingSession | undefined;
 
   function catalogWarmupAllowed(target: CameraTarget, id: string) {
     return (idleCatalogIds?.has(id) ?? true) && target.recordings && !target.missing;
@@ -249,7 +239,7 @@ export function createCatalogRefresh({
     return catalogs.afterRefresh(key, value, interval);
   }
 
-  const reading = (session: LiveSession | null | undefined) => Boolean(session) && session === liveCatalogue;
+  const reading = (session: ViewingSession | null | undefined) => Boolean(session) && session === liveCatalogue;
 
   return { catalogWarmupAllowed, warmCatalog, liveCatalogAllowed, refreshLiveCatalogue, reading };
 }

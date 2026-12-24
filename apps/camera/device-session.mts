@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { TalkSession } from './camera-talk.mts';
 import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './device-protocol.mts';
 
 const maxPacket = 4 * 1024 * 1024;
@@ -30,6 +31,19 @@ interface PendingRequest {
   packet: (kind: string, bytes: Buffer) => unknown;
 }
 export type DeviceSession = ReturnType<typeof bindDeviceSession>;
+// The session of a page that watches one camera, with what the device service knows about its viewer.
+export interface ViewingSession extends DeviceSession, Pick<TalkSession, 'talkTurn'> {
+  id: string;
+  owner: string;
+  tab: string | null | undefined;
+  revision: string | undefined;
+  talk: boolean | undefined;
+  talkPCMA: boolean | undefined;
+  recordingSource: { generation: string } | undefined;
+  catalogueSource: { firstMediaAt?: number } | undefined;
+  archiveSpeed?: number;
+  archiveInterrupted?: boolean;
+}
 
 export function connectDeviceSession(
   worker: SessionWorker,
@@ -185,7 +199,7 @@ export function bindDeviceSession(
     },
     async command<T = unknown>(
       operation: string,
-      fields: CommandFields,
+      fields: object,
       commandSignal: AbortSignal,
       onData?: (kind: string, bytes: Buffer, signal: AbortSignal) => Promise<unknown> | undefined,
     ): Promise<T> {
@@ -228,8 +242,9 @@ export function bindDeviceSession(
         }
       };
       const abort = () => cancel(new DeviceError('timedOut', 504));
-      const tail = fields.following?.at(-1);
-      const window = tail ? tail.start + tail.duration - fields.start! : fields.duration!;
+      const { start, duration, following }: CommandFields = fields;
+      const tail = following?.at(-1);
+      const window = tail ? tail.start + tail.duration - start! : duration!;
       let timeout: NodeJS.Timeout = setTimeout(
         abort,
         operation === 'play' ? (window + 25) * 1000 : operation === 'catalog' ? catalogTimeout : 4500,

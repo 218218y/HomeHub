@@ -21,7 +21,7 @@ interface Attempt {
 interface Options {
   origin: string;
   send: (res: ServerResponse, status: number, type?: string, body?: string) => unknown;
-  start: (target: object, operation: string, extra: object, signal: AbortSignal) => Promise<Tool>;
+  start: (target: object, operation: 'xiaomiEnrollment', extra: object, signal: AbortSignal) => Promise<Tool>;
   busy: () => boolean;
   changed: () => Promise<void>;
 }

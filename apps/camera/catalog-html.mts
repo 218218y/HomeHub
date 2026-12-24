@@ -9,7 +9,7 @@ const escapeAttribute = (value: string) => value.replace(/[&"'<>]/g, character =
 
 interface CatalogCamera {
   name: string;
-  label?: string;
+  label?: string | undefined;
   layoutId?: string;
   membership?: unknown;
 }

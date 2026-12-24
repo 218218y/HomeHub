@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { waitForNativeRelease } from '../device-service.mjs';
+import { waitForNativeRelease } from '../device-service.mts';
 
 test('go2rtc waits for an owned native release but refuses a foreign active viewer', async () => {
   const worker = Promise.withResolvers();

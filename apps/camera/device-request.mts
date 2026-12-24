@@ -1,8 +1,16 @@
 // Request primitives shared by the camera device routes: identity of a physical
 // camera within this process, bounded JSON input and the ids a browser may send.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import { DeviceError } from './device-protocol.mts';
+
+export type Send = (
+  res: ServerResponse,
+  status: number,
+  type?: string,
+  body?: string | Buffer,
+  headers?: OutgoingHttpHeaders,
+) => void;
 
 export const directions = new Set(['up', 'down', 'left', 'right']);
 export const viewId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;

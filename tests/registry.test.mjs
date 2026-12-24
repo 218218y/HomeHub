@@ -131,9 +131,14 @@ test('Hub server and protected camera modules belong to strict checked TypeScrip
     // server.mjs is only the name that starts server.mts.
     name => /\.[cm]?[jt]s$/.test(name) && !['build.mts', 'build-gateway.mts', 'server.mjs'].includes(name),
   );
+  // server.mjs is the same for the camera service. Its browser modules are in the media project.
+  const camera = (await readdir(new URL('apps/camera/', root))).filter(
+    name => /\.[cm]?[jt]s$/.test(name) && name !== 'server.mjs',
+  );
   const protectedFiles = {
     'tsconfig.platform.json': [
       ...server.map(name => 'hub/' + name),
+      ...camera.map(name => 'apps/camera/' + name),
       'shared/node/managed-http.mts',
       'platform/upstream-websocket.mts',
     ],
