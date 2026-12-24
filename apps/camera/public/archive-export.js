@@ -79,7 +79,13 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     if (!explicit && (pinned || gesture)) return;
     if (explicit) cancelGesture();
     pinned = explicit;
-    selected = clip && path ? { clip, path, owner, at: (explicit ? at : undefined) ?? clip.start } : undefined;
+    // Whoever selects a recording also knows its path; without a recording there is none.
+    selected = clip && {
+      clip,
+      path: /** @type {string} */ (path),
+      owner,
+      at: (explicit ? at : undefined) ?? clip.start,
+    };
     strip.hidden = !selected;
     resume.hidden = true;
     if (!clip || !selected) return;
