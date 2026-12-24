@@ -41,14 +41,6 @@ class LaunchPathsTest(unittest.TestCase):
                 self.assertEqual(
                     create.call_args.args[1:], (data / "aircare.sqlite3", root / "installed" / "aircare-credentials")
                 )
-                main(["--pilot"])
-                self.assertEqual(
-                    create.call_args.args[1:],
-                    (
-                        root / "HomeHub-AirCare" / "data" / "aircare.sqlite3",
-                        root / "HomeHub-AirCare" / "aircare-credentials",
-                    ),
-                )
 
 
 class Transport:

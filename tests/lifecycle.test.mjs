@@ -298,12 +298,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     ProgramData: join(workspace, 'legacy-system'),
   };
   // Use the source registry as the expected contract, not the installed runtime's response.
-  // Registration, default installation, Home cards and LAN exposure are distinct policies.
+  // Registration, Home cards and LAN exposure are distinct policies.
   const registry = JSON.parse(await fs.readFile(join(source, 'config', 'apps.json'), 'utf8'));
   const entries = Object.entries(registry.apps);
   const registered = entries.map(([name]) => name);
-  const defaultInstalled = entries.filter(([, spec]) => spec.installDefault !== false).map(([name]) => name);
-  const optional = registered.filter(name => !defaultInstalled.includes(name));
   const homeCards = entries.filter(([, spec]) => spec.home).map(([name]) => name);
   const gatewayApps = entries.filter(([, spec]) => spec.gateway === true).map(([name]) => name);
   const ports = await reserve([...registered, 'go2rtc', 'rtsp', 'webrtc']);
@@ -442,7 +440,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       ['hub'],
     );
   });
-  await t.test('install default components and identify all registered components', async test => {
+  await t.test('install every registered component', async test => {
     // The workspace is removed after the suite. Keep bounded, classified
     // process evidence in the test report for startup failures.
     const startupDiagnostics = async () => {
@@ -468,14 +466,14 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     }
     installed = true;
     const { apps } = await cli('status');
-    if (apps.some(app => defaultInstalled.includes(app.id) && app.status !== 'ready')) await startupDiagnostics();
+    if (apps.some(app => app.status !== 'ready')) await startupDiagnostics();
     assert.deepEqual(
       apps.map(app => [app.id, app.status]),
-      registered.map(name => [name, defaultInstalled.includes(name) ? 'ready' : 'missing']),
+      registered.map(name => [name, 'ready']),
     );
     assert.deepEqual(
       apps.filter(app => app.active).map(app => app.id),
-      defaultInstalled,
+      registered,
     );
     // Check the packaged server and direct worker share the same test scope.
     // A test worker must not be able to reserve hardware while that server runs.
@@ -485,13 +483,6 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const unexpected = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
       await unexpected.close();
     }, /Lighting worker was unavailable/);
-    for (const name of optional) {
-      const app = apps.find(app => app.id === name);
-      assert.equal(app.active, null, name);
-      assert.equal(app.desired, null, name);
-      assert.equal(app.processId, null, name);
-      await assert.rejects(fs.access(join(data, 'state', name + '.json')), { code: 'ENOENT' });
-    }
     assert.equal(apps.find(app => app.id === 'camera').dependency.ready, true);
     const redirect = await fetch(url + '/cameras/recordings?age=2', { redirect: 'manual' });
     assert.equal(redirect.status, 302);
@@ -527,9 +518,6 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await page.locator('.app-card').evaluateAll(cards => cards.map(card => card.dataset.app)),
         homeCards,
       );
-      for (const name of homeCards.filter(name => optional.includes(name))) {
-        await page.locator(`.app-card[data-app="${name}"] .home-status`).getByText('טרם הותקן').waitFor();
-      }
       await page.locator('.app-camera .home-status').getByText('פעיל').waitFor();
       assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
       await assertNoHorizontalOverflow(page);
@@ -542,9 +530,6 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await page.locator('#services [data-app]').evaluateAll(rows => rows.map(row => row.dataset.app)),
         registered,
       );
-      for (const name of optional) {
-        await page.locator(`#services [data-app="${name}"][data-state="missing"]`).waitFor();
-      }
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
       await assertNoHorizontalOverflow(page);
       let invalid = true;
@@ -671,14 +656,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       homeOrigin: url,
       accepts: address => address === '127.0.0.1',
     };
+    // The portal opens with one application absent, as on a computer where it was not selected in Setup.
+    let absent = 'aircare';
     const gateway = await listenGateway(settings, tls, access, {
-      target: name => (optional.includes(name) ? null : 'http://127.0.0.1:' + ports[name]),
+      target: name => (name === absent ? null : 'http://127.0.0.1:' + ports[name]),
       status: async names =>
         names.map(name => ({
           id: name,
           label: name,
-          status: optional.includes(name) ? 'missing' : 'ready',
-          available: !optional.includes(name),
+          status: name === absent ? 'missing' : 'ready',
+          available: name !== absent,
           url: lanPage(name),
         })),
     });
@@ -727,69 +714,69 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         window.dispatchEvent(new Event('homehub:shortcuts-changed'));
       });
       await shortcut.waitFor({ state: 'detached' });
-      if (!optional.includes('camera')) {
-        const cameraId = '1'.repeat(24);
-        const catalog = url => url.href === settings.origin + '/apps/camera/api/cameras?homeShortcut=' + cameraId;
-        await page.route(catalog, route =>
-          route.fulfill({
-            json: {
-              inventoryAvailable: true,
-              cameras: [
-                {
-                  id: cameraId,
-                  layoutId: cameraId,
-                  name: 'Mounted camera fixture',
-                  features: { direct: true, move: true, liveQuality: true },
-                },
-              ],
-            },
-          }),
-        );
-        // Observe the browser opening WSS through the packaged portal without contacting a camera.
-        const opened = Promise.withResolvers();
-        await page.routeWebSocket('**/apps/camera/stream?*', socket => opened.resolve(new URL(socket.url())));
-        await page.evaluate(id => {
-          localStorage.setItem('homehub.gateway.shortcuts.v1.camera', encodeURIComponent(JSON.stringify([id])));
-          window.dispatchEvent(new Event('homehub:shortcuts-changed'));
-        }, cameraId);
-        const camera = page.locator('#home-shortcuts .home-shortcut[data-app="camera"]');
-        await camera.getByRole('heading', { name: 'Mounted camera fixture' }).waitFor();
-        assert.equal(await camera.locator('iframe').count(), 0);
-        assert.equal(await camera.getByRole('group', { name: 'כיוון המצלמה' }).count(), 0);
-        assert.equal(await camera.getByRole('combobox', { name: 'איכות וידאו' }).count(), 0);
-        await camera.getByRole('button', { name: 'נגן', exact: true }).click();
-        const stream = await Promise.race([
-          opened.promise,
-          new Promise((_, reject) => {
-            const deadline = setTimeout(() => reject(new Error('Mounted Camera shortcut did not initiate WSS')), 8000);
-            void opened.promise.then(() => clearTimeout(deadline));
-          }),
-        ]);
-        assert.equal(stream.protocol, 'wss:');
-        assert.equal(stream.searchParams.get('id'), cameraId);
-        assert.equal(stream.searchParams.get('engine'), 'xiaomi');
-        await camera.getByRole('button', { name: 'השהה', exact: true }).click();
-        await camera.locator('video').waitFor({ state: 'detached' });
-        await page.unroute(catalog);
-        await page.evaluate(() => {
-          localStorage.removeItem('homehub.gateway.shortcuts.v1.camera');
-          window.dispatchEvent(new Event('homehub:shortcuts-changed'));
-        });
-        await camera.waitFor({ state: 'detached' });
-      }
+      const cameraId = '1'.repeat(24);
+      const catalog = url => url.href === settings.origin + '/apps/camera/api/cameras?homeShortcut=' + cameraId;
+      await page.route(catalog, route =>
+        route.fulfill({
+          json: {
+            inventoryAvailable: true,
+            cameras: [
+              {
+                id: cameraId,
+                layoutId: cameraId,
+                name: 'Mounted camera fixture',
+                features: { direct: true, move: true, liveQuality: true },
+              },
+            ],
+          },
+        }),
+      );
+      // Observe the browser opening WSS through the packaged portal without contacting a camera.
+      const opened = Promise.withResolvers();
+      await page.routeWebSocket('**/apps/camera/stream?*', socket => opened.resolve(new URL(socket.url())));
+      await page.evaluate(id => {
+        localStorage.setItem('homehub.gateway.shortcuts.v1.camera', encodeURIComponent(JSON.stringify([id])));
+        window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+      }, cameraId);
+      const camera = page.locator('#home-shortcuts .home-shortcut[data-app="camera"]');
+      await camera.getByRole('heading', { name: 'Mounted camera fixture' }).waitFor();
+      assert.equal(await camera.locator('iframe').count(), 0);
+      assert.equal(await camera.getByRole('group', { name: 'כיוון המצלמה' }).count(), 0);
+      assert.equal(await camera.getByRole('combobox', { name: 'איכות וידאו' }).count(), 0);
+      await camera.getByRole('button', { name: 'נגן', exact: true }).click();
+      const stream = await Promise.race([
+        opened.promise,
+        new Promise((_, reject) => {
+          const deadline = setTimeout(() => reject(new Error('Mounted Camera shortcut did not initiate WSS')), 8000);
+          void opened.promise.then(() => clearTimeout(deadline));
+        }),
+      ]);
+      assert.equal(stream.protocol, 'wss:');
+      assert.equal(stream.searchParams.get('id'), cameraId);
+      assert.equal(stream.searchParams.get('engine'), 'xiaomi');
+      await camera.getByRole('button', { name: 'השהה', exact: true }).click();
+      await camera.locator('video').waitFor({ state: 'detached' });
+      await page.unroute(catalog);
+      await page.evaluate(() => {
+        localStorage.removeItem('homehub.gateway.shortcuts.v1.camera');
+        window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+      });
+      await camera.waitFor({ state: 'detached' });
       const authorizedGeometry = await recordDisplay(page, 'portal-view', 'header');
       assert.deepEqual(authorizedGeometry.rect, loginGeometry.rect);
       assert.deepEqual(
         await page.locator('#apps a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
-        gatewayApps.map(name => (optional.includes(name) ? null : lanPage(name))),
+        gatewayApps.map(name => (name === absent ? null : lanPage(name))),
       );
-      for (const name of gatewayApps.filter(name => optional.includes(name))) {
-        assert.equal(await page.locator(`#apps .app-card[data-app="${name}"]`).getAttribute('aria-disabled'), 'true');
-        assert.equal(
-          (await page.request.get(settings.origin + lanPage(name), { failOnStatusCode: false })).status(),
-          503,
-        );
-      }
+      const absentCard = page.locator(`#apps .app-card[data-app="${absent}"]`);
+      assert.equal(await absentCard.getAttribute('aria-disabled'), 'true');
+      assert.equal(
+        (await page.request.get(settings.origin + lanPage(absent), { failOnStatusCode: false })).status(),
+        503,
+      );
+      const installedPage = lanPage(absent);
+      absent = '';
+      await page.locator(`#apps a[href="${installedPage}"]`).waitFor();
       for (const [name, spec] of entries.filter(([name, spec]) => name !== 'hub' && spec.gateway !== true)) {
         const denied = await page.request.get(settings.origin + '/apps/' + name + spec.page, {
           failOnStatusCode: false,
@@ -807,10 +794,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       // A new LAN application needs a real application-specific browser probe as well.
       assert.deepEqual(Object.keys(endpoints).sort(), [...gatewayApps].sort());
       for (const [name, endpoint] of Object.entries(endpoints)) {
-        // Optional AirCare is exercised with its real fixture in its own browser suite.
-        if (optional.includes(name)) continue;
         const seen = page.waitForResponse(
-          response => response.url() === settings.origin + '/apps/' + name + endpoint && response.ok(),
+          response => response.url().split('?')[0] === settings.origin + '/apps/' + name + endpoint && response.ok(),
           { timeout: 15000 },
         );
         await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })]).catch(
@@ -871,10 +856,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await waitFor(async () => !['queued', 'running'].includes((await cli('operations', job.id)).status));
     const finished = await fetch(url + accepted.headers.get('location')).then(response => response.json());
     assert.equal(finished.status, 'completed', JSON.stringify(finished));
-    assert.deepEqual(finished.result.apps, defaultInstalled);
+    assert.deepEqual(finished.result.apps, registered);
     const backup = (await cli('backups')).find(item => item.id === finished.result.id);
     assert.ok(backup, 'Completed backup must be independently listed');
-    assert.deepEqual(backup.apps, defaultInstalled);
+    assert.deepEqual(backup.apps, registered);
     const support = await fetch(url + '/api/v1/system/support').then(response => response.json());
     assert.deepEqual(
       support.apps.map(app => app.id),

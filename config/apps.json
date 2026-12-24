@@ -23,7 +23,7 @@
       "gateway": true, "home": { "summary": "מתגים חכמים ותזמונים", "icon": "switcher", "art": "switcher", "ltr": true } },
     "aircare": { "label": "מטהרי אוויר", "adapter": "python", "entry": "AirCare.exe", "page": "/", "health": "/health", "service": "aircare", "ready": "running", "dataSchema": 1, "database": "aircare.sqlite3",
       "persistent": ["aircare-schedule-edits.json", "aircare-schedule-cloud.json"],
-      "build": { "script": "Build.ps1", "versionModule": "application" }, "installDefault": false,
+      "build": { "script": "Build.ps1", "versionModule": "application" },
       "gateway": true, "home": { "summary": "איכות אוויר ושליטה במטהרים", "icon": "aircare", "art": "aircare" } }
   },
   "go2rtc": {

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests, [switch]$PrepareWeb)
+param([string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -10,7 +10,7 @@ $work = Join-Path $output '.work'
 $web = Join-Path $output 'web'
 & "$root/scripts/Build-DeviceWeb.ps1" -Component aircare -OutputDirectory $web
 if ($RunTests -or $TestOnly) { Test-HomeHubPython $python $PSScriptRoot -WebDirectory $web }
-if ($TestOnly -or $PrepareWeb) { return }
+if ($TestOnly) { return }
 
 $options = @('--noconfirm', '--onedir', '--name', 'AirCare', '--paths', $PSScriptRoot,
     '--collect-submodules', 'uvicorn', '--add-data', "$web;web", '--distpath', $output,

@@ -94,7 +94,7 @@
     "tests/lifecycle.test.mjs": [
       "packaged publisher policy covers install, update, repair, rollback and portable restore",
       "update all reports components absent from a partial installation",
-      "install default components and identify all registered components",
+      "install every registered component",
       "the packaged React Hub home shares navigation and status with the management page",
       "open all Gateway-enabled packaged applications through one authenticated HTTPS origin",
       "queue a backup over HTTP and retrieve its durable result independently",
