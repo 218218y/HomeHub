@@ -481,7 +481,7 @@ test('the Dreame engine declares only routes with a remote decision', async () =
 test('the camera service matches only paths with a remote decision', async () => {
   const paths = new Set(declared('camera').map(entry => entry.split(' ')[1]));
   const service =
-    (await source('apps/camera/device-service.mts')) + (await source('apps/camera/device-recording-routes.mts'));
+    (await source('apps/camera/device-routes.mts')) + (await source('apps/camera/device-recording-routes.mts'));
   const actions = /devices\\\/\(\[a-f0-9\]\{24\}\)\\\/\(([a-z|-]+)\)/.exec(service);
   const recording =
     /live-recordings\\\/\(\?:download\\\/\(\[a-f0-9-\]\{36\}\)\|\(\[a-f0-9\]\{24\}\)\\\/\(([a-z|-]+)\)\)/.exec(service);
