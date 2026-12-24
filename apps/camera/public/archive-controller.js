@@ -1,7 +1,7 @@
 import { mountArchiveTimeline } from './camera-shell.js';
-import { catalogNotice, checked } from './camera-http.js';
-import { decodeArchiveCatalog, decodeArchiveEvents, readArchiveJson } from './archive-contracts.js';
-import { recordingConnection } from './archive-media-lifecycle.js';
+import { catalogNotice } from './camera-http.js';
+import { archiveEvents } from './archive-events.js';
+import { archiveRequests } from './archive-requests.js';
 import { recordingPlayer } from './recording-player.js';
 import {
   archiveTimeline,
@@ -11,11 +11,9 @@ import {
   localParts,
   personPlaybackStart,
   coveredPersonTimes,
-  findPersonAcrossDays,
 } from './archive-timeline.js';
 import { neighbourDays } from './archive-neighbours.js';
 import { archivePresentation } from './archive-presentation.js';
-import { archiveEventImages } from './archive-event-images.js';
 import { archiveExport } from './archive-export.js';
 import { mount } from './runtime.js';
 import { savedCameraAudio } from './layout-preference.js';
@@ -23,10 +21,6 @@ import { savedCameraAudio } from './layout-preference.js';
 /**
  * @typedef {import('./archive-contracts.js').Catalog} Catalog
  * @typedef {import('./archive-contracts.js').Clip} Clip
- * @typedef {{
- *   events: import('./archive-contracts.js').CameraEvent[], partial: boolean,
- *   scope?: 'device' | 'lens', checkedAt?: number
- * }} DayEvents
  * @typedef {{id: string, features?: import('./camera-inventory.js').Features | undefined}} Target
  * @typedef {{
  *   clip?: Clip | undefined, person?: number | undefined, continuing?: boolean, force?: boolean, refresh?: boolean,
@@ -85,61 +79,49 @@ export function archiveController(
   const captureNote = optional('.archive-capture-local-only');
   if (captureNote && mount) captureNote.hidden = false;
   const gap = element('.archive-gap-next');
-  const eventPanel = /** @type {HTMLDetailsElement | null} */ (optional('.archive-person-events'));
-  const eventSummary = eventPanel?.querySelector('summary');
-  const eventList = eventPanel?.querySelector('ul');
-  /** @type {HTMLElement | null | undefined} */
-  const eventNotice = eventPanel?.querySelector('.archive-events-notice');
   const screen = element('.archive-screen');
-  /** @type {(AbortController & {day: string, result?: Promise<DayEvents>}) | undefined} */
-  let eventRequest;
-  /** @type {DayEvents | undefined} */
-  let eventResult;
-  /** @type {string | null | undefined} */
-  let eventDay;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let eventTimer;
-  let eventRetryAt = 0;
-  /** @type {string | undefined} */
-  let eventError;
-  /** @type {Map<string, {result: DayEvents, expires: number, until: number, dayEnd: number}>} */
-  const eventCache = new Map();
-  /** @type {AbortController | undefined} */
-  let personSearch;
-  /** @type {string | undefined} */
-  let eventScope;
   /** @type {string[]} */
   let nearbyDays = [];
   const lifetime = new AbortController();
-  const eventImages = archiveEventImages(eventPanel);
   let timelineVisible = active && !externalFullscreen;
+  const requests = archiveRequests({ claim, liveOwner, releaseLive });
+  // The presentation reports whether the timeline is visible while it is being created.
+  /** @type {ReturnType<typeof archiveEvents<T>>} */
+  const events = archiveEvents(workspace, {
+    rail: () => rail,
+    signal: lifetime.signal,
+    camera: () => camera,
+    catalog: () => data,
+    visible: () => timelineVisible,
+    blocked,
+    lookupCache: requests.lookupCache,
+    notice: setNotice,
+    navigate: navigateTo,
+    navigateToPerson,
+    resumeNeighbours: () => neighbours.resume(),
+  });
   // The presentation may report full screen before the player exists.
   /** @type {ReturnType<typeof recordingPlayer> | undefined} */
   let createdPlayer;
   const neighbours = neighbourDays({
     async readClips(date, signal) {
       if (!camera || blocked()) return;
-      const result = await lookupCache(camera, new URLSearchParams({ date }), signal);
+      const result = await requests.lookupCache(camera, new URLSearchParams({ date }), signal);
       if (
         result.catalogStatus !== 'miss' &&
         result.date === date &&
-        (!eventScope || !result.catalogScope || result.catalogScope === eventScope)
+        (!events.scope || !result.catalogScope || result.catalogScope === events.scope)
       )
         return result.clips;
     },
     async readPeople(date, clips, signal) {
       if (!camera) return [];
-      return coveredPersonTimes(date, clips, (await fetchDayEvents(camera, date, signal)).events);
+      return coveredPersonTimes(date, clips, (await events.fetchDay(camera, date, signal)).events);
     },
     // The selected day and an explicit search come first.
     mayReadPeople: () =>
       Boolean(
-        eventPanel &&
-        camera?.features?.eventMetadata &&
-        timelineVisible &&
-        !document.hidden &&
-        !eventRequest &&
-        !personSearch,
+        events.supported && camera?.features?.eventMetadata && timelineVisible && !document.hidden && !events.busy,
       ),
     show: days => rail.setNeighbours(days),
   });
@@ -151,12 +133,11 @@ export function archiveController(
     onTimelineVisibility: visible => {
       timelineVisible = visible;
       if (visible) {
-        scheduleEvents();
+        events.schedule();
         neighbours.want(nearbyDays);
-      } else clearTimeout(eventTimer);
+      } else events.pause();
     },
   });
-  const connection = recordingConnection(mount);
   /** @type {T | undefined} */
   let camera;
   /** @type {AbortController | undefined} */
@@ -203,7 +184,7 @@ export function archiveController(
     controlsRoot: externalFullscreen ? element('.camera-archive-actions') : element('.archive-day-rail'),
     onSeek: at => void navigateTo(at),
     onPerson: navigateToPerson,
-    onPersonSearch: searchPerson,
+    onPersonSearch: (...search) => events.search(...search),
     onDays(days) {
       nearbyDays = days;
       if (timelineVisible && !document.hidden) neighbours.want(days);
@@ -305,7 +286,7 @@ export function archiveController(
       },
       reading: () => player.reading,
       onSettled() {
-        if (!player.reading) releaseOwnership();
+        if (!player.reading) requests.release();
       },
       suspend() {
         const at = player.presentedInstant ?? presentedAt ?? requestedAt;
@@ -319,330 +300,18 @@ export function archiveController(
       },
     });
 
-  /** @param {T} target */
-  function pathFor(target) {
-    return mount + '/api/devices/' + target.id + '/archive';
-  }
-
-  /** @param {T} target @returns {string | undefined | Promise<string | undefined>} */
-  function ownerFor(target, replace = false) {
-    if (replace) releaseLive?.(target);
-    return (
-      (!replace && liveOwner?.(target)) || (target.features?.direct ? connection.open(target.id, replace) : undefined)
-    );
-  }
-
-  /** @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
-  async function lookupCache(target, params, signal) {
-    params.set('cacheOnly', '1');
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-    const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
-    const date = params.get('date');
-    return readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, date === null ? {} : { date }));
-  }
-
-  /** @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
-  async function lookup(target, params, signal) {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-    const date = params.get('date');
-    const at = params.get('at');
-    const query = { ...(date !== null && { date }), ...(at !== null && { at: Number(at) }) };
-    /** @param {boolean} replace */
-    const run = async replace => {
-      deadline.throwIfAborted();
-      claim?.(target.features?.group);
-      const owner = await ownerFor(target, replace);
-      deadline.throwIfAborted();
-      if (owner) params.set('view', owner);
-      const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
-      const result = await readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, query));
-      deadline.throwIfAborted();
-      return { result, owner };
-    };
-    try {
-      return await run(false);
-    } catch (error) {
-      if (/** @type {{code?: string}} */ (error).code !== 'sessionExpired' || !target.features?.direct) throw error;
-      return run(true);
-    }
-  }
-
   /** @param {Catalog} result @param {number | undefined} at */
   function showCatalog(result, at, preservePosition = false) {
-    if (result.catalogScope && eventScope && result.catalogScope !== eventScope) {
-      cancelPersonSearch();
-      eventRequest?.abort();
-      eventCache.clear();
-      neighbours.clear();
-      eventDay = eventRequest = eventResult = eventError = undefined;
-      eventRetryAt = 0;
-    } else if (data?.date && data.date !== result.date && data.catalogStatus !== 'miss') {
-      neighbours.keep(
-        data.date,
-        data.clips,
-        eventResult && eventDay === data.date
-          ? coveredPersonTimes(data.date, data.clips, eventResult.events)
-          : undefined,
-      );
-    }
-    if (result.catalogScope) eventScope = result.catalogScope;
+    if (events.changeScope(result.catalogScope)) neighbours.clear();
+    else if (data?.date && data.date !== result.date && data.catalogStatus !== 'miss')
+      neighbours.keep(data.date, data.clips, events.people(data.date, data.clips));
     data = result;
-    if (externalFullscreen && result.catalogStatus === 'miss') rail.hide();
+    const unavailable = Boolean(externalFullscreen) && result.catalogStatus === 'miss';
+    if (unavailable) rail.hide();
     else rail.setDay(result, at, { preservePosition });
-    if (eventPanel && !eventPanel.hidden) {
-      if (externalFullscreen && result.catalogStatus === 'miss') {
-        cancelPersonSearch();
-        eventRequest?.abort();
-        clearTimeout(eventTimer);
-        eventDay = eventRequest = eventResult = eventError = undefined;
-        eventRetryAt = 0;
-        eventPanel.open = false;
-        renderCameraEvents();
-      } else if (eventDay !== result.date) {
-        cancelPersonSearch();
-        eventRequest?.abort();
-        eventDay = result.date;
-        eventRequest = eventError = undefined;
-        const cached = eventDay ? cachedEvents(eventDay) : undefined;
-        eventResult = cached?.result;
-        eventRetryAt = cached?.expires ?? 0;
-        renderCameraEvents();
-      } else if (eventResult) renderCameraEvents();
-      scheduleEvents();
-    }
+    events.showDay(result.date, unavailable);
     onCatalog(result, at);
   }
-
-  function renderCameraEvents() {
-    const content = eventPanel?.querySelector('.archive-event-content');
-    if (!eventList || !eventNotice || !eventSummary || !content) return;
-    eventImages.stop();
-    const scroll = content.scrollTop;
-    eventList.replaceChildren();
-    if (!eventResult || !eventDay) {
-      rail.setPersonEvents([]);
-      eventNotice.textContent = eventError ?? 'סימוני Xiaomi נטענים כשהציר פתוח.';
-      eventSummary.title = eventNotice.textContent;
-      return;
-    }
-    const entries = eventResult.events.map(event => {
-      const at = Math.floor(event.atMs / 1000);
-      return { at, kind: event.kind, imageRef: event.imageRef, available: !!coveringClip(data?.clips ?? [], at) };
-    });
-    rail.setPersonEvents(coveredPersonTimes(eventDay, data?.clips ?? [], eventResult.events), {
-      ready: !eventResult.partial,
-    });
-    const source = entries.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.';
-    eventNotice.textContent = [
-      source,
-      eventResult.scope === 'device' && 'לכל המצלמה',
-      eventResult.partial && 'מידע חלקי',
-      eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    eventSummary.title = eventNotice.textContent;
-    for (const { at, kind, imageRef, available } of entries.toReversed()) {
-      const row = document.createElement('li');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'button';
-      button.dataset.kind = kind;
-      button.disabled = !available;
-      const time = document.createElement('time');
-      time.dir = 'ltr';
-      time.textContent = localParts(at).time;
-      const label = document.createElement('span');
-      label.className = 'archive-event-label';
-      label.append(time, { person: 'אדם', motion: 'תנועה', unknown: 'סוג לא ידוע' }[kind]);
-      if (!available) label.append(' · אין כיסוי בכרטיס');
-      button.append(label);
-      if (camera && /^[a-f0-9]{64}$/.test(imageRef ?? '')) {
-        const thumbnail = document.createElement('span');
-        thumbnail.className = 'archive-event-thumbnail';
-        const image = document.createElement('img');
-        image.alt = '';
-        image.decoding = 'async';
-        image.dataset.url = mount + '/api/devices/' + camera.id + '/event-image?ref=' + imageRef;
-        const fallback = document.createElement('span');
-        fallback.textContent = 'תמונה לא זמינה';
-        fallback.className = 'archive-event-image-fallback';
-        thumbnail.append(image, fallback);
-        button.append(thumbnail);
-      }
-      button.addEventListener(
-        'click',
-        () => void (kind === 'person' ? navigateToPerson(at) : navigateTo(at, { resume: true })),
-      );
-      row.append(button);
-      eventList.append(row);
-    }
-    content.scrollTop = scroll;
-    eventImages.watch();
-  }
-
-  function scheduleEvents() {
-    clearTimeout(eventTimer);
-    if (!lifetime.signal.aborted && timelineVisible && !document.hidden) neighbours.resume();
-    if (
-      lifetime.signal.aborted ||
-      !eventDay ||
-      !camera?.features?.eventMetadata ||
-      eventRequest ||
-      personSearch ||
-      !timelineVisible ||
-      document.hidden
-    )
-      return;
-    eventTimer = setTimeout(loadCameraEvents, Math.max(0, eventRetryAt - Date.now()));
-  }
-
-  /** @param {string} day */
-  function cachedEvents(day) {
-    const entry = eventCache.get(day);
-    const now = Date.now();
-    // A cached "today" result must not stand in for the completed day after midnight.
-    return entry && entry.expires > now && (now < entry.dayEnd || entry.until === entry.dayEnd) ? entry : undefined;
-  }
-
-  /** @param {T} target @param {string} day @param {AbortSignal} signal @returns {Promise<DayEvents>} */
-  async function fetchDayEvents(target, day, signal) {
-    const cached = cachedEvents(day);
-    if (cached) return cached.result;
-    const [first, last] = dayBounds(day);
-    const begin = first * 1000;
-    const end = last * 1000;
-    const until = Math.min(end, Math.floor(Date.now() / 30000) * 30000);
-    if (until <= begin) return { events: [], partial: false };
-    const query = new URLSearchParams({ begin: String(begin), end: String(until) });
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15500)]);
-    const response = await checked(
-      fetch(mount + '/api/devices/' + target.id + '/events?' + query, { signal: deadline }),
-    );
-    const result = await readArchiveJson(response, deadline, value => decodeArchiveEvents(value, begin, until));
-    deadline.throwIfAborted();
-    const expires = Date.now() + (result.partial ? 45000 : end > Date.now() ? 120000 : 600000);
-    eventCache.delete(day);
-    eventCache.set(day, { result, expires, until, dayEnd: end });
-    const [oldest] = eventCache.keys();
-    if (eventCache.size > 64 && oldest !== undefined) eventCache.delete(oldest);
-    return result;
-  }
-
-  async function loadCameraEvents() {
-    const day = eventDay;
-    const target = camera;
-    if (!day || !target) return;
-    /** @type {NonNullable<typeof eventRequest>} */
-    const request = Object.assign(new AbortController(), { day });
-    eventRequest = request;
-    if (!eventResult && eventNotice) eventNotice.textContent = 'בודק סימוני אירועים…';
-    try {
-      const result = await (request.result = fetchDayEvents(target, day, request.signal));
-      if (eventRequest !== request) return;
-      eventResult = result;
-      eventError = undefined;
-      eventRetryAt = cachedEvents(day)?.expires ?? Date.now() + 120000;
-      renderCameraEvents();
-    } catch (error) {
-      if (eventRequest !== request) return;
-      const { code, message } = /** @type {Error & {code?: string}} */ (error);
-      eventError = code ? message : 'טעינת הסימונים מ־Xiaomi לא הצליחה.';
-      eventRetryAt = Date.now() + 45000;
-      renderCameraEvents();
-    } finally {
-      if (eventRequest === request) {
-        eventRequest = undefined;
-        scheduleEvents();
-      }
-    }
-  }
-
-  function cancelPersonSearch() {
-    if (!personSearch) return;
-    personSearch.abort();
-    personSearch = undefined;
-    rail.setPersonNavigation({ busy: false });
-    scheduleEvents();
-  }
-
-  /**
-   * @param {number} direction
-   * @param {number} reference
-   * @param {number | undefined} anchor
-   * @param {string | undefined} day
-   */
-  async function searchPerson(direction, reference, anchor, day) {
-    if (personSearch || !camera?.features?.eventMetadata || !data?.date || !day || blocked()) return;
-    const target = camera,
-      initial = data;
-    const request = (personSearch = new AbortController());
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(45000)]);
-    // Share the day cache with timeline refreshes. Only one lookup at a time
-    // per controller, and no direct camera/SD session until a target is found.
-    clearTimeout(eventTimer);
-    if (eventRequest && eventRequest.day !== day) {
-      eventRequest.abort();
-      eventRequest = undefined;
-    }
-    rail.setPersonNavigation({ busy: true });
-    setNotice('מחפש זיהויי אדם בימים הסמוכים…');
-    let found;
-    try {
-      found = await findPersonAcrossDays({
-        day,
-        days: initial.days,
-        direction,
-        reference,
-        anchor,
-        signal,
-        async readDay(date) {
-          const catalog =
-            date === initial.date ? initial : await lookupCache(target, new URLSearchParams({ date }), signal);
-          if (catalog.date !== date || catalog.catalogStatus === 'miss')
-            throw new Error('קטלוג ההקלטות אינו זמין ליום ' + date + '. רעננו את הקטלוג ונסו שוב.');
-          if (eventScope && catalog.catalogScope && catalog.catalogScope !== eventScope)
-            throw new Error('קטלוג ההקלטות השתנה. רעננו את הקטלוג ונסו שוב.');
-          if (!catalog.clips.length) return { clips: [], events: [], partial: false };
-          const pending = eventRequest?.day === date ? eventRequest.result : undefined;
-          const result = await (pending ?? fetchDayEvents(target, date, signal));
-          signal.throwIfAborted();
-          if (eventDay === date) {
-            eventResult = result;
-            eventError = undefined;
-            eventRetryAt = cachedEvents(date)?.expires ?? Date.now() + 120000;
-            renderCameraEvents();
-          }
-          return { clips: catalog.clips, events: result.events, partial: result.partial };
-        },
-      });
-      if (personSearch !== request || blocked()) return;
-      if (found.incomplete)
-        setNotice(
-          'מידע זיהויי האדם חלקי ביום ' + found.incomplete + '. לא ניתן לוודא את האירוע הבא בסדר. נסו שוב.',
-          true,
-        );
-      else if (found.at === undefined) setNotice('לא נמצא זיהוי אדם נוסף בכיוון המבוקש בימי ההקלטות הידועים.', true);
-    } catch (error) {
-      if (personSearch !== request) return;
-      const { name, message } = /** @type {Error} */ (error);
-      setNotice(
-        name === 'TimeoutError' ? 'החיפוש ארך זמן רב. לחצו שוב להמשך החיפוש באמצעות המידע שכבר נטען.' : message,
-        true,
-      );
-    } finally {
-      if (personSearch === request) {
-        personSearch = undefined;
-        rail.setPersonNavigation({ busy: false });
-        scheduleEvents();
-      }
-    }
-    if (!request.signal.aborted && !signal.aborted && camera === target && !blocked() && found?.at !== undefined) {
-      void navigateTo(found.start, { resume: true, person: found.at });
-    }
-  }
-
-  document.addEventListener('visibilitychange', scheduleEvents, { signal: lifetime.signal });
 
   /** @param {number} at */
   function updateRail(at) {
@@ -657,7 +326,8 @@ export function archiveController(
     rail.setDay({ ...data, date, catalogStatus: 'partial' }, at);
     const target = camera;
     if (!target) return;
-    void lookupCache(target, new URLSearchParams({ date }), request.signal)
+    void requests
+      .lookupCache(target, new URLSearchParams({ date }), request.signal)
       .then(result => {
         if (rollover !== request || result.catalogStatus === 'miss' || localParts(presentedAt ?? at).date !== date)
           return;
@@ -700,7 +370,7 @@ export function archiveController(
   }
 
   function navigate() {
-    cancelPersonSearch();
+    events.cancelSearch();
     playbackRevision++;
     selectionRevision++;
     lastBoundary = undefined;
@@ -715,12 +385,7 @@ export function archiveController(
     rollover?.abort();
     rollover = undefined;
     player.releaseRead();
-    releaseOwnership();
-  }
-
-  function releaseOwnership() {
-    connection.close();
-    claim?.(undefined);
+    requests.release();
   }
 
   /** @param {'gap' | 'ended' | 'error'} outcome */
@@ -738,14 +403,14 @@ export function archiveController(
   function selectClip(clip, offset, explicit = false, userChoice = false) {
     if (!exportStrip) return;
     const target = camera;
-    const path = clip && target && pathFor(target) + '/' + clip.start;
+    const path = clip && target && requests.pathFor(target) + '/' + clip.start;
     exportStrip[userChoice ? 'choose' : 'select'](clip, offset, {
       explicit,
       path,
       owner: replace => {
         if (!target || camera !== target) throw new DOMException('Camera changed', 'AbortError');
         claim?.(target.features?.group);
-        return ownerFor(target, replace);
+        return requests.ownerFor(target, replace);
       },
     });
   }
@@ -807,7 +472,7 @@ export function archiveController(
       signal.throwIfAborted();
       const lookupParams = new URLSearchParams({ at: String(Math.floor(at)) });
       if (refresh) lookupParams.set('refresh', '1');
-      const { result, owner } = await lookup(target, lookupParams, signal);
+      const { result, owner } = await requests.lookup(target, lookupParams, signal);
       signal.throwIfAborted();
       // Do not substitute another overlapping entry for a specifically selected clip.
       const match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
@@ -835,13 +500,13 @@ export function archiveController(
         target.features?.direct &&
         (async () => {
           lease.signal.throwIfAborted();
-          const value = await ownerFor(target, true);
+          const value = await requests.ownerFor(target, true);
           lease.signal.throwIfAborted();
           return value;
         });
       void player.play(
         match,
-        pathFor(target) + '/' + match.start + '?' + params,
+        requests.pathFor(target) + '/' + match.start + '?' + params,
         at - match.start,
         reopen,
         !mount && target.features?.archiveRecording ? target.id : undefined,
@@ -901,7 +566,7 @@ export function archiveController(
    */
   async function readCached({ date, quiet = false } = {}) {
     if (lifetime.signal.aborted || !camera || blocked()) return;
-    if (date && data?.date !== date) cancelPersonSearch();
+    if (date && data?.date !== date) events.cancelSearch();
     const target = camera;
     catalogRequest?.abort();
     const { signal } = (catalogRequest = new AbortController());
@@ -910,7 +575,7 @@ export function archiveController(
     const updateNotice = !quiet || status.textContent === lastCacheNotice;
     if (!quiet) setNotice('בודק זמינות הקלטות…');
     try {
-      const result = await lookupCache(target, params, signal);
+      const result = await requests.lookupCache(target, params, signal);
       signal.throwIfAborted();
       const displayed = showLoadedCatalog(result, date, true);
       if (updateNotice) setNotice(catalogMessage(displayed));
@@ -953,7 +618,7 @@ export function archiveController(
     try {
       await beforeRead?.(signal, 'catalog');
       signal.throwIfAborted();
-      const { result } = await lookup(target, params, signal);
+      const { result } = await requests.lookup(target, params, signal);
       signal.throwIfAborted();
       const displayed = showLoadedCatalog(result, date, false);
       setNotice(catalogMessage(displayed));
@@ -980,14 +645,7 @@ export function archiveController(
     if (!keepCatalog) {
       rail.hide();
       neighbours.clear();
-      eventRequest?.abort();
-      clearTimeout(eventTimer);
-      eventRequest = eventDay = eventResult = eventError = undefined;
-      eventRetryAt = 0;
-      if (eventPanel) {
-        eventPanel.open = false;
-        renderCameraEvents();
-      }
+      events.clear();
       data = lastCacheNotice = undefined;
     }
   }
@@ -1041,7 +699,7 @@ export function archiveController(
       if (lifetime.signal.aborted) return;
       stop();
       rail.dispose();
-      eventImages.dispose();
+      events.dispose();
       exportStrip?.dispose();
       presentation.dispose();
       lifetime.abort();
@@ -1051,21 +709,11 @@ export function archiveController(
       if (lifetime.signal.aborted) return;
       if (camera?.id !== target?.id) {
         stop();
-        eventCache.clear();
-        eventScope = undefined;
+        events.forget();
         camera = target;
         if (target) player.sound = { ...player.sound, enabled: savedCameraAudio() };
       }
-      if (!target?.features?.eventMetadata) {
-        if (eventPanel) eventPanel.open = false;
-        eventImages.stop();
-        cancelPersonSearch();
-        eventRequest?.abort();
-        clearTimeout(eventTimer);
-        eventRequest = undefined;
-      }
-      if (eventPanel) eventPanel.hidden = !target?.features?.eventMetadata;
-      rail.setPersonNavigation({ supported: Boolean(eventPanel && target?.features?.eventMetadata) });
+      events.setSupported(Boolean(target?.features?.eventMetadata));
     },
     /** @param {Clip} clip */
     selectClip(clip, at = clip.start) {
