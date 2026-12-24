@@ -1,13 +1,7 @@
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { MovementPad, type Direction } from './movement-pad.tsx';
 
-const directions = [
-  ['up', 'up', 'הזזה למעלה', 'ArrowUp'],
-  ['left', 'arrow', 'הזזה שמאלה', 'ArrowLeft'],
-  ['right', 'right', 'הזזה ימינה', 'ArrowRight'],
-  ['down', 'down', 'הזזה למטה', 'ArrowDown'],
-] as const;
-type Direction = (typeof directions)[number][0];
 type Movement = { disabled: boolean; busy: boolean; status: string };
 
 type PlaybackView = {
@@ -151,42 +145,15 @@ export function mountLivePlayback(card: HTMLElement, actions: PlaybackActions) {
           )}
           {next.movement &&
             createPortal(
-              <div
-                role="group"
-                aria-label="כיוון המצלמה"
-                className="ptz-controls tile-controls"
-                data-no-reorder=""
-                aria-busy={next.movement.busy || undefined}
-                onKeyDown={event => {
-                  const direction = directions.find(([, , , key]) => key === event.key)?.[0];
-                  if (!direction) return;
-                  event.preventDefault();
-                  if (!event.repeat) move(direction);
-                }}
-              >
-                <div className="ptz-arrows" dir="ltr">
-                  {directions.map(([direction, glyph, label]) => (
-                    <button
-                      key={direction}
-                      type="button"
-                      data-direction={direction}
-                      aria-label={label}
-                      title={label}
-                      disabled={next.movement?.disabled}
-                      onClick={event => {
-                        if (event.detail <= 1) move(direction);
-                      }}
-                    >
-                      <svg aria-hidden="true">
-                        <use href={icons + '#' + glyph} />
-                      </svg>
-                    </button>
-                  ))}
-                </div>
-                <span className="ptz-status" role="status">
-                  {next.movement.status}
-                </span>
-              </div>,
+              <MovementPad
+                {...next.movement}
+                move={move}
+                icon={name => (
+                  <svg aria-hidden="true">
+                    <use href={icons + '#' + name} />
+                  </svg>
+                )}
+              />,
               screen,
             )}
         </>

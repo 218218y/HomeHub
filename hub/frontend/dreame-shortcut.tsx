@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { boundedJson } from '../../shared/ui/react/device-client.ts';
+import { shortcutFetch } from './shortcut-request.mts';
 import { ShortcutHeading, ShortcutReading } from './shortcut-presentation.tsx';
 import {
   decodeDreameShortcut,
@@ -39,13 +40,10 @@ const unknown = 'תוצאת הפעולה אינה ידועה. בדקו את מצ
 class RejectedRequest extends Error {}
 
 async function exchange(url: string, signal: AbortSignal, intent?: { body: object; csrf?: string }) {
-  const response = await fetch(url, {
+  const response = await shortcutFetch(url, {
     method: intent ? 'POST' : 'GET',
-    cache: 'no-store',
-    redirect: 'error',
     signal,
     headers: {
-      'x-homehub-client': 'shortcut',
       ...(intent && { 'Content-Type': 'application/json' }),
       ...(intent?.csrf && { 'x-dreame-csrf': intent.csrf }),
     },

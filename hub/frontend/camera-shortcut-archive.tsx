@@ -5,6 +5,7 @@ import { decodeArchiveCatalog, readArchiveJson } from '../../apps/camera/public/
 import { recordingConnection } from '../../apps/camera/public/archive-media-lifecycle.js';
 import { localParts } from '../../apps/camera/public/archive-timeline-model.js';
 import { recordingPlayer } from '../../apps/camera/public/recording-player.js';
+import { shortcutFetch } from './shortcut-request.mts';
 
 type Catalog = ReturnType<typeof decodeArchiveCatalog>;
 type Clip = Catalog['clips'][number];
@@ -25,12 +26,6 @@ const clock = new Intl.DateTimeFormat('he-IL', {
   timeZoneName: 'short',
 });
 const pageSize = 50;
-
-function request(path: RequestInfo | URL, init?: RequestInit) {
-  const headers = new Headers(init?.headers);
-  headers.set('X-HomeHub-Client', 'shortcut');
-  return fetch(path, { ...init, headers, cache: 'no-store', redirect: 'error' });
-}
 
 export function CameraShortcutArchive({ camera, direct, expanded, local, mount, gateway, close }: Props) {
   const iconAsset = useContext(IconAsset);
@@ -55,17 +50,17 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
     const lifetime = new AbortController();
     const connection = recordingConnection(gateway ? mount : '', {
       fetcher: (address, init) => {
-        if (gateway) return request(address, init);
+        if (gateway) return shortcutFetch(address, init);
         const upstream = new URL(String(address), location.origin);
         const params = new URLSearchParams({ camera, view: upstream.searchParams.get('view') ?? '' });
-        return request(local + '/archive/session?' + params, init);
+        return shortcutFetch(local + '/archive/session?' + params, init);
       },
     });
     const player = recordingPlayer({
       screen: screen.current,
       controls: controls.current,
       status: status.current,
-      fetcher: request,
+      fetcher: shortcutFetch,
       iconAsset,
       signal: lifetime.signal,
       onSeek: (at: number) => {
@@ -104,7 +99,7 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
       if (!gateway) params.set('camera', camera);
       if (direct) params.set('view', await active.connection.open(camera));
       signal.throwIfAborted();
-      const response = await checked(request(path + (gateway ? '?' : '/catalog?') + params, { signal }));
+      const response = await checked(shortcutFetch(path + (gateway ? '?' : '/catalog?') + params, { signal }));
       const result = await readArchiveJson(response, signal, value => decodeArchiveCatalog(value, { date }));
       signal.throwIfAborted();
       setPage(0);

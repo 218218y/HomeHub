@@ -7,10 +7,12 @@ import { attachZoom } from '../../apps/camera/public/video-zoom.js';
 import { bindFullscreen } from '../../apps/camera/public/fullscreen.js';
 import { bindPlaybackActivity, playbackControlsDelay } from '../../apps/camera/public/playback-controls.js';
 import { LiveQualityControls } from '../../apps/camera/web/live-quality.tsx';
+import { MovementPad } from '../../apps/camera/web/movement-pad.tsx';
 import { layoutKey, parseLayout, savedDualView, savedLiveEngine } from '../../apps/camera/public/layout-preference.js';
 import { createLiveQualityPreference, liveQualityKey } from '../../apps/camera/public/live-quality-preference.js';
 import { boundedJson } from '../../shared/ui/react/bounded-json.mts';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
+import { shortcutFetch } from './shortcut-request.mts';
 import { CameraShortcutPower, type createCameraGroups } from './camera-shortcut-power.tsx';
 import { CameraShortcutMedia, type CameraShortcutMediaControls } from './camera-shortcut-media.tsx';
 import { CameraShortcutArchive } from './camera-shortcut-archive.tsx';
@@ -29,18 +31,6 @@ import {
 export const cameraMediaSource = () =>
   (window as Window & { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource ?? window.MediaSource;
 
-const moves: readonly [CameraDirection, string][] = [
-  ['left', 'הזזה שמאלה'],
-  ['up', 'הזזה למעלה'],
-  ['down', 'הזזה למטה'],
-  ['right', 'הזזה ימינה'],
-];
-const arrow: Partial<Record<string, CameraDirection>> = {
-  ArrowLeft: 'left',
-  ArrowUp: 'up',
-  ArrowDown: 'down',
-  ArrowRight: 'right',
-};
 const fault = 'השידור הופסק. אפשר לנסות להתחבר שוב.';
 const waiting = 'ממתין לווידאו…';
 type Attempt = { id: string; group?: string; url: string; stream: CameraStream };
@@ -58,13 +48,10 @@ function readLayout(gateway: boolean) {
 }
 
 async function request(path: string, signal: AbortSignal, body?: object, action?: Control['kind']) {
-  const response = await fetch(path, {
+  const response = await shortcutFetch(path, {
     signal,
-    cache: 'no-store',
-    redirect: 'error',
     method: body ? 'POST' : 'GET',
     headers: {
-      'X-HomeHub-Client': 'shortcut',
       ...(body && { 'Content-Type': 'application/json' }),
       ...(action && { 'X-Camera-Action': action }),
     },
@@ -661,40 +648,13 @@ export function CameraShortcutView({
           </button>
         </div>
         {control && camera?.move && attempt?.stream.mode === 'xiaomi' && !inArchive && (
-          <div
-            className="ptz-controls tile-controls"
-            data-no-reorder=""
-            dir="ltr"
-            role="group"
-            aria-label="כיוון המצלמה"
-            onKeyDown={event => {
-              const direction = arrow[event.key];
-              if (!direction) return;
-              event.preventDefault();
-              if (!event.repeat) void send({ kind: 'step', direction });
-            }}
-          >
-            <div className="ptz-arrows">
-              {moves.map(([direction, label]) => (
-                <button
-                  key={direction}
-                  type="button"
-                  data-direction={direction}
-                  disabled={!current || !playing || busy}
-                  aria-label={label}
-                  title={label}
-                  onClick={event => {
-                    if (event.detail <= 1) void send({ kind: 'step', direction });
-                  }}
-                >
-                  <Icon name={direction === 'left' ? 'arrow' : direction} />
-                </button>
-              ))}
-            </div>
-            <p className="ptz-status" role="status">
-              {actionStatus}
-            </p>
-          </div>
+          <MovementPad
+            disabled={!current || !playing || busy}
+            busy={busy}
+            status={actionStatus}
+            icon={name => <Icon name={name} />}
+            move={direction => void send({ kind: 'step', direction })}
+          />
         )}
         <div className="tile-stack tile-controls" hidden={inArchive} data-no-reorder="">
           {playing && (
