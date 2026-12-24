@@ -190,7 +190,7 @@
 ### נותר: חסום עד קבלה בחומרה או ריצה ממושכת
 
 1. **קבלת Dreame בחומרה (P1-06):** המסך, המפה והמנוע פוצלו למודולים בלי שינוי התנהגות מכוון, ונבדקו באוטומציה בלבד. נותרו בדיקות הקבלה מול שני השואבים: ניקוי חדרים ואזור, עצירה, השהיה והמשך, קיצור עם אזור זמני, נהיגה ויציאה מהתחנה.
-2. **פיצול הניגון החי במצלמות (P1-07):** ‏`cameras.js` עדיין מחזיק את מחזור החיים של הניגון והקטלוג. פיצול שם נוגע ב־leases ובהחלפת מנועים ומותנה בקבלה בחומרה.
+2. **קבלת המצלמות בחומרה (P1-07):** השרת, המסך החי, נגן ההקלטות ובקר הארכיון פוצלו למודולים בלי שינוי התנהגות מכוון, ונבדקו באוטומציה בלבד. נותרו בדיקות מול המצלמות: שידור בשני המנועים, החלפת מנוע, מצלמה כפולה, הזזה, דיבור, הקלטה, הפעלה וכיבוי, ומעבר בין שידור לארכיון.
 3. **72 שעות soak ומדידות (P2-11)** ‏(`scripts/Test-Soak.ps1`) דורשות התקנה שרצה ברצף; לא הורצו.
 
 ### ממצאי אבטחה: סטטוס go2rtc (עודכן 17.12.2026)
@@ -240,7 +240,7 @@
 - React מציג בכרטיס החי ניגון, השהיה, שמע, התאוששות, מצב, מעבר מנוע, בקרת מתח, כיוון ואיכות וידאו. במסך ההקלטות React מציג בחירת מצלמות, שעות זמינות ופקדים משותפים. הבקרים הקיימים מנהלים את נגן המדיה ואת פעולות המצלמה, כולל אישור לפני שינוי מתח. כלי Go שומר על אותו תהליך ואותו פרוטוקול, עם יחידות נפרדות לעיבוד המדיה ולחלון ההקלטה.
 - `camera-inventory.js` מפענח רשימות, identity, capability, availability ו-revision; deadline 4500ms live / 8000ms recordings; pagehide פוסל לפני abort ו-pageshow ממתין settlement. missing בזמן stale אינו verified removal. orderCameraInventory שומר כל השורות התקפות כולל pending; בחירת recordings עד ארבע, בלי שתי עדשות של אותה מצלמה פיזית. `camera-catalog.mts` דוחה כפילויות/מזהי פריסה לא תקינים ומבודד מקורות cache. `layout-preference.js` שומר `camera-hub.layout.v1`, fallback/legacy migration והעדפות שמע/מנוע/פריסות. מערך פריסות פגום אינו חוסם migration תקין.
 - `archive-contracts.js` מאמת catalogue/seek/events/export בשלמותם לפני פרסום, תאריכים, timezone, unique/sorted clips, חציית חצות, seek covers instant, event bounds/type, 300 events max. קריאת body כפופה לאותו deadline. export NDJSON מוגבל ל-1 MiB, UTF-8, bounded lines, EOF תקין, terminal יחיד; ready לבדו אינו מספיק, success ואחריו failure אינו גורם הורדה. לשמר typed producer error וקודי התאוששות. הגבול לא נמדד מול SD איטי פיזי.
-- `camera-public-assets.mts` inventory יחיד ל-DEV ולמוצר; `web/tsconfig.media.json` בודק את כל קובצי ה-JS שב-`public` ב-Strict/checkJs, וקובץ חדש נכלל בו מאליו. React shell אינו הסבה מלאה: `public/cameras.js` ו-`recordings.js` עדיין מנהלים DOM. לא לשנות wire/codecs/credentials/storage formats רק לשם פיצול. [הקלטות](../apps/camera/ARCHIVE-PLAYBACK.md), [התאוששות](../apps/camera/CONNECTION-RECOVERY.md), [בדיקות מצלמות](../apps/camera/VERIFICATION.md), [איכות](../apps/camera/QUALITY-VERIFICATION.md), [דיבור](../apps/camera/TALK-VERIFICATION.md).
+- `camera-public-assets.mts` inventory יחיד ל-DEV ולמוצר; `web/tsconfig.media.json` בודק את כל קובצי ה-JS שב-`public` ב-Strict/checkJs, וקובץ חדש נכלל בו מאליו. React shell אינו הסבה מלאה: מודולי `public/live-*.js` ו-`recordings.js` עדיין מנהלים DOM. לא לשנות wire/codecs/credentials/storage formats רק לשם פיצול. [הקלטות](../apps/camera/ARCHIVE-PLAYBACK.md), [התאוששות](../apps/camera/CONNECTION-RECOVERY.md), [בדיקות מצלמות](../apps/camera/VERIFICATION.md), [איכות](../apps/camera/QUALITY-VERIFICATION.md), [דיבור](../apps/camera/TALK-VERIFICATION.md).
 
 ### Dreame (06, 15)
 
