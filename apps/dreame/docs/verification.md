@@ -404,3 +404,24 @@ Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/drive' -WebSession $dreameSessi
 - CI artifact `dreame-14667d434bfba4390a4708b5a1c5a2a3177b7789.zip`: web build and 74 contracts passed; 103 of 189 browser tests passed, 86 failed. Of the failures, 84 report duplicate Expand all settings buttons, one duplicate Quiet hours & charging button, and one duplicated group count (expected 3, observed 6/9). The two adjacent `RobotSettings` and `VoiceSettings` components had the same sibling key (device ID). React can retain orphaned settings DOM when reconciling keyed siblings across a conditional child. Component keys now use separate panel prefixes plus the existing runtime view identity. No protocol, command, version or dependency change.
 - Regression: matching and mismatched engine versions, a fresh DND observation after unavailable data, repeated live snapshots, addition/removal of the Locate robot panel, preservation of an unsaved DND draft, a single explicit write, and switching robot. Assert one settings panel, one voice panel, one quiet group, unique IDs and no duplicate-key console warning. Existing tests retain strict locators and wait for the connected mock session instead of choosing the first copy of a duplicate.
 - Local browser reproduction uses the locally bundled React 16.0.0 with the same sibling-key/conditional-child structure, not the project's locked React 19.3.1. It reproduces stale panels and verifies distinct keys preserve exactly one current panel. Run the complete locked web build and Playwright suite in Windows CI to verify the actual application; do not infer a full CI result from the isolated reproduction. The previous DND runtime/version diagnosis remains separate and requires a fresh hardware export after a successful installation.
+
+## חוזה אחד בין הדף למנוע
+
+הטיפוסים של הדף נמצאים ב־`packages/api-contracts`, ושל המנוע ב־Rust. שתי הבדיקות קוראות אותם קבצים מ־`contract-tests/shared`, ולכן שינוי בצד אחד בלבד מפיל את CI:
+
+| קובץ | מי יוצר | מי בודק |
+| --- | --- | --- |
+| `requests.json` | `contract-tests/examples.ts`: דוגמה לכל פקודה, הגדרה, עריכת מפה, שינוי תזמון ועריכת קיצור. סוג חדש בלי דוגמה הוא שגיאת טיפוסים | `services/dreame-engine/src/contract.rs`: המנוע קורא כל דוגמה, ואין אצלו סוג בקשה שהדף אינו מכיר |
+| `snapshot.json` | המנוע, מאותן פונקציות שיוצרות את התמונה המתפרסמת | `contract-tests/engine-contract.test.mjs`: הדף קורא את התמונה, ומכיר כל שדה שבה |
+
+אחרי שינוי מכוון מעדכנים את הקבצים ובודקים את שני הצדדים:
+
+```powershell
+$env:HOMEHUB_UPDATE_CONTRACT = '1'
+npm run test:contracts
+cargo test --locked contract::
+Remove-Item Env:HOMEHUB_UPDATE_CONTRACT
+npm run test:contracts
+```
+
+הבדיקה מכסה את הפקודות, את עריכת הקיצורים, את תצוגת המפה ואת התמונה המתפרסמת. תשובות אחרות, כמו היסטוריה, רשימת תזמונים וגאומטריית מפה, נבדקות בדוגמאות של הדף בלבד.

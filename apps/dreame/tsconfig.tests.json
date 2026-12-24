@@ -4,5 +4,5 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["node", "vite/client"]
   },
-  "include": ["tests", "playwright.config.ts"]
+  "include": ["tests", "contract-tests", "playwright.config.ts"]
 }

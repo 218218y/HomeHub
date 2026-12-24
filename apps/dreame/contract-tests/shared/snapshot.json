@@ -1,0 +1,219 @@
+{
+  "connection": "online",
+  "phase": "stationBusy",
+  "modes": [
+    "sweep",
+    "mop",
+    "both",
+    "sweepThenMop"
+  ],
+  "suctionLevels": [
+    "quiet",
+    "standard",
+    "strong",
+    "turbo"
+  ],
+  "routes": [
+    "standard",
+    "quick"
+  ],
+  "maps": [],
+  "station": [],
+  "consumables": [],
+  "devices": [
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "name": "Robot",
+      "model": "dreame.vacuum.r2253w",
+      "firmware": "4.3.6_1639"
+    }
+  ],
+  "freshness": {
+    "http": "online",
+    "mqtt": "unknown",
+    "httpAt": 1797330000000,
+    "robotAt": 1797330000000,
+    "robot": "fresh",
+    "httpData": "fresh",
+    "mqttData": "unknown",
+    "geometry": "unknown",
+    "progress": "unknown",
+    "stationSettingsStale": false
+  },
+  "device": {
+    "id": "33333333-3333-4333-8333-333333333333",
+    "name": "Robot",
+    "model": "dreame.vacuum.r2253w",
+    "firmware": "4.3.6_1639"
+  },
+  "runtimeGeneration": "33333333-3333-4333-8333-333333333333",
+  "attention": [],
+  "battery": 88,
+  "charging": true,
+  "warning": null,
+  "faults": [],
+  "area": 0,
+  "minutes": 0,
+  "updatedAt": 1797330000000,
+  "independentNativePassGuard": true,
+  "mode": "both",
+  "suction": "standard",
+  "maximumSuctionActive": false,
+  "maximumSuctionAvailable": false,
+  "water": null,
+  "waterLevels": [],
+  "wetness": 16,
+  "vacuumRoutes": [
+    "standard",
+    "quick"
+  ],
+  "route": "standard",
+  "workActive": true,
+  "canCancel": true,
+  "cleaningJob": false,
+  "cleaningScope": null,
+  "stationMaintenance": [
+    {
+      "kind": "drainRobotWater",
+      "available": false
+    }
+  ],
+  "stationAfterCancel": [],
+  "stationStatus": "stationDrying",
+  "dryingProgress": null,
+  "supplies": [
+    {
+      "name": "cleanTank",
+      "state": "installed"
+    },
+    {
+      "name": "dirtyTank",
+      "state": "installed"
+    },
+    {
+      "name": "dustBag",
+      "state": "installed"
+    },
+    {
+      "name": "detergent",
+      "state": "installed"
+    }
+  ],
+  "deviceSettings": {
+    "volume": 60,
+    "mopPressure": null,
+    "mopTemperature": "warm",
+    "batteryChargeLimit": 90,
+    "offPeakCharging": {
+      "enabled": true,
+      "start": "23:00",
+      "end": "06:00"
+    },
+    "dndSchedule": {
+      "source": "task",
+      "enabled": true,
+      "start": "22:00",
+      "end": "07:00"
+    },
+    "dndTaskList": {
+      "revision": "1e030d5e-e37b-53a9-84df-c0c849a02272",
+      "managementSupported": true,
+      "tasks": [
+        {
+          "id": 1,
+          "enabled": true,
+          "start": "22:00",
+          "end": "07:00",
+          "weekdays": 127
+        }
+      ]
+    },
+    "dndTaskEmptyRevision": null,
+    "dndDisableResumeCleaning": true,
+    "dndDisableAutoEmpty": false,
+    "dndReduceVolume": true,
+    "childLock": false,
+    "carpetBoost": true,
+    "cleanCarpetsFirst": null,
+    "sideBrushCarpetRotate": null,
+    "carpetStrategy": "avoid",
+    "autoMountMop": false,
+    "autoAddDetergent": true,
+    "moppingWithDetergent": true,
+    "carpetSensitivity": null,
+    "resumeCleaning": true,
+    "customizedCleaning": false,
+    "selfClean": true,
+    "smartMopWashing": true,
+    "silentDrying": false,
+    "waterTemperature": null,
+    "washFrequency": {
+      "method": "area",
+      "interval": 10
+    },
+    "mopWashLevel": null,
+    "hotWashing": null,
+    "ultraCleanMode": null,
+    "stainAvoidance": null,
+    "autoDry": true,
+    "mopExtend": true,
+    "sideReach": false,
+    "collisionAvoidance": true,
+    "floorDirection": false,
+    "intensiveCarpet": null,
+    "gapCleaning": false,
+    "mopUnderFurniture": true,
+    "smartDrying": false,
+    "fillLight": true,
+    "petFocusedCleaning": false,
+    "mopExtendFrequency": "standard",
+    "mopPadSwing": null,
+    "autoRecleaning": null,
+    "autoRewashing": null,
+    "dryingTime": 3,
+    "dndReadUnavailable": false
+  },
+  "cleanGenius": {
+    "level": "off",
+    "mode": null
+  },
+  "autoEmptyFrequency": 1,
+  "cleaningProgress": null,
+  "cleaningTask": null,
+  "pauseReason": null,
+  "coordinationArmed": true,
+  "localExecution": false,
+  "localNativeActive": false,
+  "localRun": null,
+  "sharedRun": {
+    "id": "33333333-3333-4333-8333-333333333333",
+    "state": "dispatching",
+    "stage": 0,
+    "total": 2,
+    "controlPaused": true,
+    "program": "sweepThenMop",
+    "stopVerified": true,
+    "stopUnconfirmed": true,
+    "startUnconfirmed": true,
+    "stationPending": true,
+    "durableControl": true,
+    "controlIntent": {
+      "revision": 1,
+      "action": "pause",
+      "status": "applying"
+    },
+    "mapHold": "held",
+    "nativeHoldControl": true,
+    "mapHeld": true,
+    "forShortcut": true
+  },
+  "coordinatedPlansAvailable": true,
+  "coordinatedPlansReady": true,
+  "mapHoldReady": true,
+  "regularAreaReady": true,
+  "shortcutReview": true,
+  "mapHoldRelease": true,
+  "shortcutProtocol": 2,
+  "coordinationUnknown": false,
+  "coordinationUpdatedAt": 1797330000000
+}

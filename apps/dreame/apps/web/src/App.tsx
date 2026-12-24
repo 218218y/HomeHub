@@ -53,6 +53,7 @@ import type {
   SavedLivingKitchen,
   StationAction,
 } from '../../../packages/api-contracts';
+import { wireCommand } from '../../../packages/api-contracts/wire';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
 import { MapView } from './MapView';
@@ -756,13 +757,6 @@ export function App() {
       return receipt;
     };
     try {
-      const outgoing =
-        data.kind === 'coordinatedClean'
-          ? {
-              ...data,
-              plan: { ...data.plan, format: 3, id, name: 'Cleaning plan' },
-            }
-          : data;
       const receipt = await read(
         runtimePath('/commands', snapshot),
         decodeReceipt,
@@ -771,7 +765,7 @@ export function App() {
           id,
           deviceId,
           issuedAt: Date.now(),
-          command: outgoing,
+          command: wireCommand(data, id),
           ...(interrupt ? { interrupt } : {}),
           ...(expectedHold ? { expectedHold } : {}),
         },

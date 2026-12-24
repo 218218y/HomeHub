@@ -1313,4 +1313,6 @@ fn validate_web(dir: &std::path::Path) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+mod contract;
+#[cfg(test)]
 mod tests;
