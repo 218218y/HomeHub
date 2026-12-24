@@ -3,7 +3,7 @@ import { Agent, createServer, get } from 'node:http';
 import { once } from 'node:events';
 import { connect as connectTcp } from 'node:net';
 import test from 'node:test';
-import { serveLiveSocket } from '../live-socket.mjs';
+import { serveLiveSocket } from '../live-socket.mts';
 import { DeviceError, mediaQueueLimit } from '../device-protocol.mts';
 
 async function fixture(t, stream) {

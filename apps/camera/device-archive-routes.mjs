@@ -5,11 +5,11 @@ import { createHmac } from 'node:crypto';
 import { archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
 import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './archive-output.mjs';
 import { archiveReadPolicy, playbackOptions, requireArchiveSession } from './archive-request.mts';
-import { cameraInventory } from './device-inventory.mjs';
+import { cameraInventory } from './device-inventory.mts';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 import { groupKey, viewId } from './device-request.mts';
 import { bindDeviceSession } from './device-session.mjs';
-import { runTool, startTool } from './device-tool.mjs';
+import { runTool, startTool } from './device-tool.mts';
 import { catalogDay, needsLookupCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
 
 export function createArchiveRoutes({

@@ -16,7 +16,7 @@ import type { Resource } from './resources.mts';
 import { eventTransport } from './events.mts';
 import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mts';
 import { catalogShell } from '../../apps/camera/catalog-html.mts';
-import { cameraPublicAssets } from '../../apps/camera/camera-public-assets.mjs';
+import { cameraPublicAssets } from '../../apps/camera/camera-public-assets.mts';
 import { cameraLayoutId } from '../../apps/camera/public/camera-inventory.js';
 
 const ui = join(root, 'shared/ui');

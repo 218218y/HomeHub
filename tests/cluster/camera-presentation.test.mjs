@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { cameraPresentation, saveCameraPresentation } from '../../apps/camera/camera-presentation.mjs';
+import { cameraPresentation, saveCameraPresentation } from '../../apps/camera/camera-presentation.mts';
 import { syncCameraPresentation } from '../../platform/cluster/camera-presentation-replica.mts';
 
 test('camera aliases and rooms converge with offline edits, conflicts and cleared labels', async t => {

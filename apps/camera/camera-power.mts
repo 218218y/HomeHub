@@ -1,5 +1,27 @@
-import { cameraPowerKey } from './camera-power-state.mjs';
+import { cameraPowerKey, type SavedPower } from './camera-power-state.mts';
 import { DeviceError } from './device-protocol.mts';
+import type { runTool as runCameraTool } from './device-tool.mts';
+
+export interface PowerTarget {
+  group: string;
+  did: string;
+  model: string;
+  xiaomiAccount?: string;
+  power?: boolean;
+  missing?: boolean;
+}
+interface PowerChange {
+  on: boolean;
+}
+interface Observation {
+  on: boolean;
+  verifiedAt: string;
+}
+interface Journal {
+  load: () => Promise<void>;
+  get: (key: string) => SavedPower | undefined;
+  set: (key: string, state: SavedPower | undefined) => Promise<void>;
+}
 
 // These families stopped delivering media while off and recovered after ON.
 const qualifiedPowerModels = new Set([
@@ -10,19 +32,28 @@ const qualifiedPowerModels = new Set([
   'mxiang.camera.moc006',
   'mxiang.camera.c500os',
 ]);
-export const canSwitchPower = target => target?.power && !target.missing && qualifiedPowerModels.has(target.model);
+export const canSwitchPower = (target: PowerTarget | null | undefined) =>
+  target?.power && !target.missing && qualifiedPowerModels.has(target.model);
 const liveQualityModels = new Set([...qualifiedPowerModels, 'isa.camera.hlc9a']);
-export const hasLiveQuality = target => liveQualityModels.has(target.model) && !target.missing;
+export const hasLiveQuality = (target: PowerTarget) => liveQualityModels.has(target.model) && !target.missing;
 
 // `now` measures elapsed time. The wall clock can be corrected backwards, which
 // would keep an old reading fresh and postpone the next check.
-export function createCameraPower({ journal, runTool, now = () => performance.now() }) {
-  const observations = new Map();
-  const reads = new Map();
-  const writes = new Set();
-  const retryAt = new Map();
+export function createCameraPower({
+  journal,
+  runTool,
+  now = () => performance.now(),
+}: {
+  journal: Journal;
+  runTool: typeof runCameraTool;
+  now?: () => number;
+}) {
+  const observations = new Map<string, { state: Observation; at: number }>();
+  const reads = new Map<string, Promise<Observation>>();
+  const writes = new Set<string>();
+  const retryAt = new Map<string, number>();
 
-  function assertPowered(target) {
+  function assertPowered(target: PowerTarget) {
     if (writes.has(target.group)) throw new DeviceError('cameraBusy', 409);
     if (!canSwitchPower(target)) return;
     const saved = journal.get(cameraPowerKey(target));
@@ -30,15 +61,16 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
     if (saved) throw new DeviceError('powerUnverified', 409);
   }
 
-  async function getPower(target, signal, options = {}) {
-    const result = JSON.parse(await runTool(target, 'cameraPower', { powerLab: options }, signal));
+  async function getPower(target: PowerTarget, signal: AbortSignal, options: object = {}) {
+    const reply = await runTool(target, 'cameraPower', { powerLab: options }, signal);
+    const result = JSON.parse(reply.toString());
     if (typeof result.on !== 'boolean') throw new DeviceError('powerUnverified', 502);
     const verifiedAt = new Date().toISOString();
-    const state = { on: result.on, verifiedAt };
+    const state: Observation = { on: result.on, verifiedAt };
     return state;
   }
 
-  async function rememberPower(key, state) {
+  async function rememberPower(key: string, state: Observation) {
     await journal.set(key, state.on ? undefined : 'off').catch(() => {
       throw new DeviceError('powerUnverified', 503);
     });
@@ -46,7 +78,7 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
     return state;
   }
 
-  async function readPower(target, signal) {
+  async function readPower(target: PowerTarget, signal: AbortSignal) {
     await journal.load();
     const key = cameraPowerKey(target);
     if (writes.has(target.group) || reads.has(target.group)) throw new DeviceError('cameraBusy', 409);
@@ -62,7 +94,12 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
     }
   }
 
-  async function changePower(target, request, signal, prepareChange) {
+  async function changePower<T extends PowerTarget, C extends PowerChange>(
+    target: T,
+    request: C,
+    signal: AbortSignal,
+    prepareChange: (target: T, request: C, signal: AbortSignal) => Promise<unknown>,
+  ) {
     await journal.load();
     const key = cameraPowerKey(target);
     if (writes.has(target.group)) throw new DeviceError('cameraBusy', 409);
@@ -91,8 +128,8 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
     }
   }
 
-  function observeBlocked(targets) {
-    const blocked = new Map();
+  function observeBlocked(targets: PowerTarget[]) {
+    const blocked = new Map<string, PowerTarget>();
     for (const target of targets) {
       if (!canSwitchPower(target)) continue;
       const key = cameraPowerKey(target);
@@ -105,12 +142,12 @@ export function createCameraPower({ journal, runTool, now = () => performance.no
       .slice(0, availableReads);
     for (const [key, target] of due) {
       retryAt.set(key, now() + 30000);
-      if (retryAt.size > 128) retryAt.delete(retryAt.keys().next().value);
+      if (retryAt.size > 128) retryAt.delete(retryAt.keys().next().value!);
       void readPower(target, AbortSignal.timeout(10000)).catch(() => {});
     }
   }
 
-  function capability(target) {
+  function capability(target: PowerTarget) {
     if (!canSwitchPower(target)) return {};
     const key = cameraPowerKey(target);
     const saved = journal.get(key);

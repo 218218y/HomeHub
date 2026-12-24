@@ -11,9 +11,9 @@ import {
   cameraAddresses,
   replacementSource,
   restoreCameraAddresses,
-} from '../camera-addresses.mjs';
-import { addressRecovery, classifyAddressRecovery, reconcileAddress } from '../address-recovery.mjs';
-import { cameraPresentation, saveCameraPresentation } from '../camera-presentation.mjs';
+} from '../camera-addresses.mts';
+import { addressRecovery, classifyAddressRecovery, reconcileAddress } from '../address-recovery.mts';
+import { cameraPresentation, saveCameraPresentation } from '../camera-presentation.mts';
 
 const configuredURL =
   'xiaomi://test-account:sg@192.168.7.12?did=test-device&model=mxiang.camera.c500os&channel=2&subtype=sd';

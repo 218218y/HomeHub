@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { isIPv4 } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { privateAddress } from './camera-addresses.mjs';
+import { privateAddress } from './camera-addresses.mts';
 
 const execute = promisify(execFile);
 

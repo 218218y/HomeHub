@@ -13,11 +13,11 @@ import test from 'node:test';
 const fixture = data => `
   import { registerHooks } from 'node:module';
   registerHooks({ load(url, context, next) {
-    if (url.endsWith('/device-inventory.mjs')) return { format: 'module', shortCircuit: true, source: \`
+    if (url.endsWith('/device-inventory.mts')) return { format: 'module', shortCircuit: true, source: \`
       const camera = { did: 'private-identity', model: 'mxiang.camera.moc006', lens: '0', host: '192.168.1.5',
         direct: true, singleSource: true, recordings: true, unprojected: true };
       export const cameraInventory = async () => ({ sources: new Map([['entry', camera]]), executable: true, revision: 'one' });\` };
-    if (url.endsWith('/device-tool.mjs')) return { format: 'module', shortCircuit: true, source: \`
+    if (url.endsWith('/device-tool.mts')) return { format: 'module', shortCircuit: true, source: \`
       import { PassThrough } from 'node:stream'; import { EventEmitter } from 'node:events';
       import { appendFileSync, readFileSync } from 'node:fs'; import { DeviceError } from './device-protocol.mts';
       let refused = 0; const state = () => JSON.parse(readFileSync(${JSON.stringify(join(data, 'network.json')).replaceAll('\\', '\\\\')}, 'utf8'));

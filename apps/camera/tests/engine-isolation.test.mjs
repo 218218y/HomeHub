@@ -93,11 +93,11 @@ test(
         direct: true, singleSource: true, recordings: true, move: true, power: true },
     };
     registerHooks({ load(url, context, next) {
-      if (url.endsWith('/device-inventory.mjs')) return { format: 'module', shortCircuit: true, source:
+      if (url.endsWith('/device-inventory.mts')) return { format: 'module', shortCircuit: true, source:
         'import { existsSync } from "node:fs"; const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
         'export const cameraInventory = async () => ({ sources, executable: true, revision: existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ') ? "reject-catalog-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'new-revision')))} + ') ? "new-revision" : "fixture-revision" });' +
         'export const configuredCameras = async () => sources;' };
-      if (url.endsWith('/device-tool.mjs')) return { format: 'module', shortCircuit: true, source:
+      if (url.endsWith('/device-tool.mts')) return { format: 'module', shortCircuit: true, source:
         'import { DeviceError } from "./device-protocol.mts"; import { existsSync } from "node:fs";' +
         'export const verifyBuild = async () => ({ verified: true, build: null });' +
         'export const activeWorkers = () => 0, stopWorkers = async () => {};' +

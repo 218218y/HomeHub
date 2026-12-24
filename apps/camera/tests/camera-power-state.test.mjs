@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { createCameraPower } from '../camera-power.mjs';
+import { createCameraPower } from '../camera-power.mts';
 import { DeviceError } from '../device-protocol.mts';
-import { cameraPowerKey, cameraPowerState } from '../camera-power-state.mjs';
+import { cameraPowerKey, cameraPowerState } from '../camera-power-state.mts';
 
 test('power intent survives a restart and both lenses share it within the same account', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'homehub-power-state-'));

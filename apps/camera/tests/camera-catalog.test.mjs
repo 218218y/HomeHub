@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { cameraCatalog } from '../camera-catalog.mjs';
+import { cameraCatalog } from '../camera-catalog.mts';
 import { catalogShell } from '../catalog-html.mts';
 
 const id = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
