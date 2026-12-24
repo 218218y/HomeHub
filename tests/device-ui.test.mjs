@@ -485,7 +485,7 @@ async function exerciseSwitcher(page, clients, actions) {
   assert.deepEqual(actions.at(-1).body, { revision, start: '09:10', end: '10:10', days: [0] });
   await page.getByLabel('שעת הפעלה').fill('11:10');
   await page.getByLabel('שעת כיבוי').fill('12:10');
-  await page.getByLabel('ב׳', { exact: true }).check();
+  await page.getByRole('group', { name: 'ימים' }).getByRole('button', { name: 'ב׳', exact: true }).click();
   await button('שמירה במכשיר').click();
   await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   assert.equal(actions.at(-1).method, 'POST');
