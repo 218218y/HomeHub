@@ -235,7 +235,7 @@ export function createInventoryReader(mount, fetcher = fetch, shortcut) {
 // The live screen must not interpret an unavailable source as a verified
 // deletion. Older rows with unknown membership are retained conservatively
 // when a source is explicitly uncertain.
-/** @param {{id:string,membership?:Source[]}[]} current @param {CameraRow[]} incoming @param {Inventory['sources']} sources */
+/** @param {{id:string,membership?:Source[]|undefined}[]} current @param {CameraRow[]} incoming @param {Inventory['sources']} sources */
 export function inventoryChanges(current, incoming, sources) {
   const seen = new Set(incoming.map(row => row.id));
   const uncertain = (/** @type {Source} */ key) => sources?.[key] === 'stale' || sources?.[key] === 'unavailable';

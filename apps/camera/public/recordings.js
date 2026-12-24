@@ -7,46 +7,71 @@ import * as runtime from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
 import { mountReviewControls } from './camera-shell.js';
 
+/**
+ * @typedef {import('./camera-inventory.js').CameraRow} CameraRow
+ * @typedef {{
+ *   camera: CameraRow, root: HTMLElement, clock: HTMLTimeElement, catalog?: import('./archive-contracts.js').Catalog,
+ *   archive: ReturnType<typeof archiveController<CameraRow>>, native: ReturnType<typeof bindNativeArchive>
+ * }} Tile
+ * @typedef {{
+ *   at: number, pending: Set<Tile>, ready: Set<Tile>, paused: boolean, started?: number | undefined, expired?: boolean,
+ *   deadline?: ReturnType<typeof setTimeout>, clock?: ReturnType<typeof setInterval>
+ * }} Batch Recordings of several cameras that play together, and the time they share.
+ */
+
 const { mount, nativeArchive } = runtime;
-const element = selector => document.querySelector(selector);
-const date = element('#review-date');
-const time = element('#review-time');
-const occurrence = element('#review-occurrence');
+/** @param {string} selector */
+const element = selector => /** @type {HTMLElement} */ (document.querySelector(selector));
+const date = /** @type {HTMLInputElement} */ (element('#review-date'));
+const time = /** @type {HTMLInputElement} */ (element('#review-time'));
+const occurrence = /** @type {HTMLSelectElement} */ (element('#review-occurrence'));
 const message = element('#review-selection-message');
-const position = element('#review-position');
+const position = /** @type {HTMLTimeElement} */ (element('#review-position'));
 const available = element('#review-available');
 const grid = element('.review-grid');
-const template = element('#review-tile-template');
+const template = /** @type {HTMLTemplateElement} */ (element('#review-tile-template'));
 const sidebar = element('#review-navigation');
-const show = element('#review-show');
+const show = /** @type {HTMLButtonElement} */ (element('#review-show'));
+/** @type {Map<string, Tile>} */
 const tiles = new Map();
+/** @type {Map<string, CameraRow>} */
 const choices = new Map();
+/** @type {Map<Tile, string>} */
 const claims = new Map();
 const firstFrameWaitMs = 8000;
-let instant,
-  lastRequested,
-  lastPresentDay,
-  restore,
-  batch,
-  singlePreferences,
-  inventoryReady = false,
-  editedTime = false;
-let requestRevision = 0,
-  nativeRelease,
-  refreshing = false,
-  inventoryLoading = false;
+/** @type {number | undefined} */
+let instant;
+/** @type {number | undefined} */
+let lastRequested;
+/** @type {string | undefined} */
+let lastPresentDay;
+/** @type {{at: number, paused: boolean | undefined} | undefined} */
+let restore;
+/** @type {Batch | undefined} */
+let batch;
+/** @type {Pick<Tile['archive'], 'rates'> | undefined} */
+let singlePreferences;
+let inventoryReady = false;
+let editedTime = false;
+let requestRevision = 0;
+/** @type {Promise<unknown> | undefined} */
+let nativeRelease;
+let refreshing = false;
+let inventoryLoading = false;
 let pageActive = true;
 const inventoryReader = createInventoryReader(mount);
 
 const multi = () => tiles.size > 1;
+/** @param {CameraRow} camera */
 const cameraName = camera => camera.alias || camera.name.replaceAll('_', ' ');
-const validInstant = at => Number.isSafeInteger(at) && at > 0 && at <= 0xffffffff;
+/** @param {number | undefined} at @returns {at is number} */
+const validInstant = at => at !== undefined && Number.isSafeInteger(at) && at > 0 && at <= 0xffffffff;
 const requestedInstant = () => localInstants(date.value, time.value)[Number(occurrence.value)];
 const review = mountReviewControls(
   {
     picker: element('#review-camera'),
     count: element('#review-camera-count'),
-    hours: available.querySelector('.archive-timeline'),
+    hours: /** @type {HTMLElement} */ (available.querySelector('.archive-timeline')),
     toolbar: element('#review-toolbar'),
     icons: mount + '/assets/icons.svg',
   },
@@ -65,17 +90,20 @@ const review = mountReviewControls(
   },
 );
 
+/** @param {number} at @param {boolean} withDate */
 function positionText(at, withDate) {
   const local = localParts(Math.floor(at));
   return withDate ? local.date + ' ' + local.time : local.time;
 }
 
+/** @param {HTMLTimeElement} target @param {number} at */
 function showPosition(target, at, withDate = true) {
   target.dateTime = new Date(Math.floor(at) * 1000).toISOString();
   target.textContent = positionText(at, withDate);
   target.hidden = false;
 }
 
+/** @param {number} value */
 function setInstant(value) {
   instant = value;
   editedTime = false;
@@ -88,6 +116,7 @@ function setInstant(value) {
   showPosition(position, value, false);
 }
 
+/** @param {number | undefined} at */
 function writeLocation(at) {
   const params = new URLSearchParams();
   for (const id of tiles.keys()) params.append('camera', id);
@@ -96,38 +125,44 @@ function writeLocation(at) {
 }
 
 function showHours() {
-  const day = instant && localParts(instant).date;
-  const clips = [...tiles.values()].flatMap(tile => (tile.catalog?.date === day ? tile.catalog.clips : []));
+  const at = instant;
+  const day = at ? localParts(at).date : undefined;
+  const clips = [...tiles.values()].flatMap(tile => (tile.catalog?.date === day && tile.catalog?.clips) || []);
   available.hidden = !clips.length;
   review.showHours(
-    clips.length
+    at && day && clips.length
       ? archiveHours(day, clips).map(hour => ({
           start: hour.start,
           label: hour.label,
           availableAt: hour.clips.length ? Math.min(...hour.clips.map(entry => entry.at)) : undefined,
           event: hour.clips.some(entry => entry.clip.event),
-          selected: instant >= hour.start && instant < hour.end,
+          selected: at >= hour.start && at < hour.end,
         }))
       : [],
   );
 }
 
+/** @param {Tile} tile @param {string | undefined} group */
 function claim(tile, group) {
   if (group) claims.set(tile, group);
   else claims.delete(tile);
-  claimArchives(claims.values());
+  claimArchives([...claims.values()]);
 }
 
+/** @param {CameraRow} camera */
 function addTile(camera) {
-  const root = template.content.firstElementChild.cloneNode(true);
-  const clock = root.querySelector('.review-tile-time');
-  const heading = root.querySelector('h2');
+  const content = /** @type {HTMLElement} */ (template.content.firstElementChild);
+  const root = /** @type {HTMLElement} */ (content.cloneNode(true));
+  const clock = /** @type {HTMLTimeElement} */ (root.querySelector('.review-tile-time'));
+  const heading = /** @type {HTMLElement} */ (root.querySelector('h2'));
   heading.id = 'review-' + camera.id;
   heading.textContent = cameraName(camera);
   heading.dir = 'auto';
   root.setAttribute('aria-labelledby', heading.id);
-  const tile = { camera, root, clock };
-  const archive = (tile.archive = archiveController(root, {
+  // The reader and the native player are bound below; both report back to this tile.
+  const tile = /** @type {Tile} */ ({ camera, root, clock });
+  /** @type {Tile['archive']} */
+  const archive = archiveController(root, {
     claim: group => claim(tile, group),
     blocked: () => native.active(),
     emptyMessage: 'אין הקלטה במצלמה הזו ברגע שנבחר.',
@@ -170,12 +205,14 @@ function addTile(camera) {
     onReady: () => settleTile(tile, true),
     onUnavailable: () => settleTile(tile, false),
     onTogglePlayback: togglePlayback,
-  }));
-  const native = (tile.native = bindNativeArchive(root, {
+  });
+  tile.archive = archive;
+  const native = bindNativeArchive(root, {
     endpoint: nativeArchive,
-    selection: () => ({ camera: camera.layoutId, at: Math.floor(archive.instant ?? instant) }),
+    selection: () => ({ camera: camera.layoutId, at: Math.floor(archive.instant ?? instant ?? NaN) }),
     beforeOpen: at => archive.suspendForNative(at),
-  }));
+  });
+  tile.native = native;
   archive.setCamera(camera);
   if (!tiles.size && singlePreferences) {
     archive.rates = singlePreferences.rates;
@@ -201,13 +238,15 @@ function cancelBatch() {
   paintTransport();
 }
 
+/** @param {Batch} current */
 function updateClock(current) {
-  const at = batchTime(current);
+  const at = batchTime(current) ?? current.at;
   showPosition(position, at);
   if (current.started === undefined || document.hidden) return;
   for (const tile of current.ready) tile.archive.catchUp(at);
 }
 
+/** @param {Batch} current */
 function startBatch(current) {
   if (batch !== current || current.paused || !current.ready.size || current.started !== undefined) return;
   clearTimeout(current.deadline);
@@ -216,6 +255,7 @@ function startBatch(current) {
   current.clock = setInterval(() => updateClock(current), 500);
 }
 
+/** @param {Tile} tile @param {boolean} ready */
 function settleTile(tile, ready) {
   const current = batch;
   if (!current || tiles.get(tile.camera.id) !== tile) return;
@@ -235,6 +275,12 @@ function settleTile(tile, ready) {
   paintTransport();
 }
 
+/**
+ * @param {number | undefined} at
+ * @param {{
+ *   force?: boolean, refreshCatalog?: boolean, paused?: boolean | undefined, person?: number | undefined, source?: Tile
+ * }} [options]
+ */
 async function seekAll(at, { force = false, refreshCatalog = false, paused = false, person, source } = {}) {
   if (!pageActive || !validInstant(at) || !tiles.size) return;
   const revision = ++requestRevision;
@@ -267,7 +313,7 @@ function togglePlayback() {
   const current = batch;
   current.paused = !current.paused;
   if (current.paused) {
-    current.at = batchTime(current);
+    current.at = batchTime(current) ?? current.at;
     current.started = undefined;
     clearInterval(current.clock);
     for (const tile of current.ready) tile.archive.hold(true);
@@ -312,7 +358,7 @@ async function refreshCatalogues() {
     // A forced lookup uses the same reader lifecycle as a regular seek. Never
     // run a second SD reader alongside playback, or reuse a buffered seek.
     if (validInstant(lastRequested)) {
-      const at = editedTime ? requestedInstant() : Math.floor(batchTime() ?? first.archive.instant ?? lastRequested);
+      const at = editedTime ? requestedInstant() : Math.floor(batchTime() ?? first?.archive.instant ?? lastRequested);
       if (!validInstant(at)) {
         message.textContent = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.';
         return;
@@ -333,10 +379,12 @@ async function refreshCatalogues() {
 
 function updatePicker() {
   const selected = [...tiles.values()].map(tile => tile.camera);
+  /** @type {Map<string, Parameters<typeof review.showPicker>[0][number]['cameras']>} */
   const rooms = new Map();
   for (const [id, camera] of choices) {
     const room = camera.room || '';
-    if (!rooms.has(room)) rooms.set(room, []);
+    const members = rooms.get(room) ?? [];
+    rooms.set(room, members);
     const blocked = recordingSelectionBlock(selected, camera);
     const unavailable =
       blocked === 'physical'
@@ -344,7 +392,7 @@ function updatePicker() {
         : blocked === 'limit'
           ? 'אפשר לבחור עד ארבע מצלמות'
           : undefined;
-    rooms.get(room).push({ id, name: cameraName(camera), checked: tiles.has(id), unavailable });
+    members.push({ id, name: cameraName(camera), checked: tiles.has(id), unavailable });
   }
   review.showPicker(
     [...rooms].map(([name, cameras]) => ({ name, cameras })),
@@ -355,6 +403,7 @@ function updatePicker() {
   paintToolbar();
 }
 
+/** @param {CameraRow} camera @param {boolean} checked */
 function changeSelection(camera, checked) {
   const selected = [...tiles.values()].map(tile => tile.camera);
   if (!pageActive || (checked ? recordingSelectionBlock(selected, camera) !== undefined : !tiles.has(camera.id))) {
@@ -366,11 +415,12 @@ function changeSelection(camera, checked) {
   const wasMulti = multi();
   const at = editedTime
     ? requestedInstant()
-    : Math.floor(batchTime() ?? before?.archive.instant ?? lastRequested ?? instant);
+    : Math.floor(batchTime() ?? before?.archive.instant ?? lastRequested ?? instant ?? NaN);
+  /** @type {(Promise<unknown> | undefined)[]} */
   const releases = [nativeRelease];
   if (checked) addTile(camera);
   else {
-    const tile = tiles.get(camera.id);
+    const tile = /** @type {Tile} */ (tiles.get(camera.id));
     if (!wasMulti) singlePreferences = { rates: tile.archive.rates };
     releases.push(tile.native.close());
     tile.archive.destroy();
@@ -389,10 +439,11 @@ function changeSelection(camera, checked) {
   for (const tile of tiles.values()) {
     tile.archive.sharedRate = multi();
     if (multi() && tile.native.active()) releases.push(tile.native.close());
-    tile.native.enable(!multi() && tile.camera.features.archiveLocalPilot === true);
+    tile.native.enable(!multi() && tile.camera.features?.archiveLocalPilot === true);
   }
   if (releases.some(Boolean)) {
-    const pending = (nativeRelease = Promise.all(releases));
+    const pending = Promise.all(releases);
+    nativeRelease = pending;
     void pending.finally(() => {
       if (nativeRelease === pending) nativeRelease = undefined;
     });
@@ -432,7 +483,7 @@ window.addEventListener('pagehide', () => {
   inventoryReader.cancel();
   requestRevision++;
   const first = tiles.values().next().value;
-  restore = { at: Math.floor(batchTime() ?? first?.archive.instant), paused: batch?.paused };
+  restore = { at: Math.floor(batchTime() ?? first?.archive.instant ?? NaN), paused: batch?.paused };
   cancelBatch();
   for (const tile of tiles.values()) {
     void tile.native.close();
@@ -449,8 +500,8 @@ window.addEventListener('pageshow', event => {
   }
   if (!tiles.size) return;
   for (const tile of tiles.values()) tile.archive.presentation.open();
-  if (validInstant(restore?.at)) void seekAll(restore.at, { paused: restore.paused });
-  else if (!multi()) void tiles.values().next().value.archive.load();
+  if (restore && validInstant(restore.at)) void seekAll(restore.at, { paused: restore.paused });
+  else if (!multi()) void tiles.values().next().value?.archive.load();
 });
 
 async function load() {
@@ -477,7 +528,7 @@ async function load() {
         for (const camera of initialRecordingSelection(items, query.getAll('camera'))) addTile(camera);
         for (const tile of tiles.values()) {
           tile.archive.sharedRate = multi();
-          tile.native.enable(!multi() && tile.camera.features.archiveLocalPilot === true);
+          tile.native.enable(!multi() && tile.camera.features?.archiveLocalPilot === true);
         }
         const requested = Number(query.get('at'));
         setInstant(validInstant(requested) ? requested : Math.floor(Date.now() / 1000));
@@ -485,10 +536,10 @@ async function load() {
         inventoryReady = true;
         message.textContent = '';
         if (validInstant(requested)) void seekAll(requested);
-        else if (!multi()) void tiles.values().next().value.archive.load();
+        else if (!multi()) void tiles.values().next().value?.archive.load();
       })) === 'cancelled';
   } catch (error) {
-    message.textContent = error.message;
+    message.textContent = /** @type {Error} */ (error).message;
   } finally {
     inventoryLoading = false;
     paintToolbar();

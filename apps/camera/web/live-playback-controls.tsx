@@ -16,11 +16,11 @@ type PlaybackView = {
   engine: string;
   playing: boolean;
   playDisabled: boolean;
-  retry?: string;
-  groupEngine?: string;
-  sound?: 'on' | 'off' | 'blocked';
+  retry?: string | undefined;
+  groupEngine?: string | undefined;
+  sound?: 'on' | 'off' | 'blocked' | undefined;
   soundDisabled: boolean;
-  movement?: Movement;
+  movement?: Movement | undefined;
 };
 
 type PlaybackActions = {

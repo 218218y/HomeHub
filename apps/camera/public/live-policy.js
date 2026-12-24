@@ -13,7 +13,7 @@ export { savedStreamPolicy, savedLiveEngine, savedDualView } from './layout-pref
 /**
  * @param {{
  *   preference: string, control?: unknown, supported?: boolean | undefined, useGroupGo2rtc?: unknown,
- *   go2rtcAvailable?: boolean | undefined, go2rtcConfigured?: boolean | undefined, groupGo2rtcConfigured?: boolean | undefined
+ *   go2rtcAvailable?: boolean | undefined, go2rtcConfigured?: boolean | undefined, groupGo2rtcConfigured?: boolean | null | undefined
  * }} state
  */
 export function liveEngine({

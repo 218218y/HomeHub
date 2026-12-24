@@ -62,7 +62,10 @@ export function finishFreeze(attempt, now) {
   attempt.stalledSince = null;
 }
 
-/** @param {Totals} totals @param {Attempt | null | undefined} attempt */
+/**
+ * @param {Totals} totals
+ * @param {Pick<Attempt, 'watchMs' | 'freezeMs' | 'freezeCount' | 'reason' | 'peakPendingBytes'> | null | undefined} attempt
+ */
 export function addPlaybackTotals(totals, attempt) {
   if (!attempt) return;
   totals.watchMs += attempt.watchMs;

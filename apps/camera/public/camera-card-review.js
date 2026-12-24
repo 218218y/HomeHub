@@ -4,20 +4,48 @@
 import { archiveController } from './archive-controller.js';
 import { localParts } from './archive-timeline.js';
 
+/**
+ * @typedef {import('./archive-contracts.js').Catalog} Catalog
+ * @typedef {'live' | 'catalog' | 'opening' | 'archive'} Phase
+ * @typedef {import('./archive-controller.js').Target & {
+ *   card: HTMLElement, layer: HTMLElement, live: boolean, wanted: boolean, soundEnabled: boolean,
+ *   audioBlocked?: boolean, archiveVolume?: number | undefined, quality: {close: () => void},
+ *   talk: {stopAndConfirm: () => Promise<boolean>}, cancelMove: () => void,
+ *   controlOpening?: AbortController | undefined
+ * }} ReviewCamera
+ */
+
+/** @type {Partial<Record<string, string>>} */
+const catalogLabels = { stale: 'רשימה שמורה', partial: 'רשימה חלקית' };
+
+/**
+ * @template {ReviewCamera} T
+ * @param {T} camera
+ * @param {{
+ *   readonly template: HTMLTemplateElement, zoomMode: (camera: T) => 'page' | 'focus' | 'fullscreen',
+ *   siblings: (camera: T) => T[], cancelFocusRequest: () => void, releaseControl: (camera: T) => Promise<void>,
+ *   defaultVolume: () => number, warmingUp: (camera: T) => boolean, phaseChanged: () => void,
+ *   scheduleCatalogueRefresh: (delay: number) => void, claim: (group: string) => void,
+ *   holds: (group: string) => boolean, release: () => void, browse: (camera: T) => void
+ * }} host
+ */
 export function bindCardReview(camera, host) {
-  const fragment = host.template.content.cloneNode(true);
-  const surface = fragment.querySelector('.archive-screen');
-  const dock = fragment.querySelector('.archive-overlay');
-  const current = dock.querySelector('.camera-archive-mode');
-  const browse = dock.querySelector('.camera-archive-browse');
-  const load = dock.querySelector('.camera-archive-load');
-  const live = dock.querySelector('.camera-archive-return');
-  const catalogInfo = dock.querySelector('.camera-archive-catalog-info');
-  const calendar = dock.querySelector('.camera-archive-calendar');
-  const day = calendar.querySelector('input');
-  const liveClock = dock.querySelector('.camera-archive-live-clock');
-  const information = dock.querySelector('.camera-archive-information');
-  camera.layer.parentElement.append(surface, fragment.querySelector('.archive-time-preview'));
+  const fragment = /** @type {DocumentFragment} */ (host.template.content.cloneNode(true));
+  const surface = /** @type {HTMLElement} */ (fragment.querySelector('.archive-screen'));
+  const dock = /** @type {HTMLElement} */ (fragment.querySelector('.archive-overlay'));
+  /** @param {string} selector */
+  const part = selector => /** @type {HTMLElement} */ (dock.querySelector(selector));
+  const current = part('.camera-archive-mode');
+  const browse = part('.camera-archive-browse');
+  const load = /** @type {HTMLButtonElement} */ (part('.camera-archive-load'));
+  const live = part('.camera-archive-return');
+  const catalogInfo = part('.camera-archive-catalog-info');
+  const calendar = /** @type {HTMLDetailsElement} */ (part('.camera-archive-calendar'));
+  const day = /** @type {HTMLInputElement} */ (calendar.querySelector('input'));
+  const liveClock = part('.camera-archive-live-clock');
+  const information = /** @type {HTMLDetailsElement} */ (part('.camera-archive-information'));
+  const screen = /** @type {HTMLElement} */ (camera.layer.parentElement);
+  screen.append(surface, /** @type {HTMLElement} */ (fragment.querySelector('.archive-time-preview')));
   camera.card.append(dock);
   dock.hidden = true;
   const checkedAt = new Intl.DateTimeFormat('he-IL', {
@@ -25,14 +53,22 @@ export function bindCardReview(camera, host) {
     dateStyle: 'short',
     timeStyle: 'short',
   });
-  let ownerGroup,
-    opened = false,
-    phase = 'live',
-    catalog,
-    selectedDay,
-    clockTimer,
-    cacheTimer,
-    cacheOperation;
+  /** @type {string | undefined} */
+  let ownerGroup;
+  let opened = false;
+  /** @type {Phase} */
+  let phase = 'live';
+  /** @type {Catalog | undefined} */
+  let catalog;
+  /** @type {string | undefined} */
+  let selectedDay;
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  let clockTimer;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let cacheTimer;
+  /** @type {Promise<Partial<Catalog> | undefined> | undefined} */
+  let cacheOperation;
+  /** @type {string | undefined} */
   let today;
   const controller = archiveController(camera.card, {
     active: false,
@@ -96,13 +132,13 @@ export function bindCardReview(camera, host) {
     load.hidden = phase !== 'catalog' && phase !== 'live';
     load.disabled = phase === 'catalog' || Boolean(working);
     const loadLabel = load.disabled ? 'טוען הקלטות…' : ready ? 'רענן הקלטות' : 'טען הקלטות';
-    load.querySelector('span').textContent = loadLabel;
+    /** @type {HTMLElement} */ (load.querySelector('span')).textContent = loadLabel;
     load.title = loadLabel;
     load.setAttribute('aria-label', loadLabel);
     browse.hidden = phase !== 'live' || controller.presentation.fullscreen;
     const stamp = catalog?.checkedAt && new Date(catalog.checkedAt);
     const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
-    const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית' }[catalog?.catalogStatus];
+    const label = catalogLabels[catalog?.catalogStatus ?? ''];
     const activity = working
       ? 'טוען רשימת הקלטות ברקע…'
       : catalog?.lastRefresh === 'partial' && label !== 'רשימה חלקית'
@@ -111,6 +147,7 @@ export function bindCardReview(camera, host) {
     catalogInfo.textContent = [activity, label, age].filter(Boolean).join(' · ');
   }
 
+  /** @param {Phase} value */
   function setPhase(value) {
     phase = value;
     updateControls();
@@ -118,10 +155,12 @@ export function bindCardReview(camera, host) {
     host.phaseChanged();
   }
 
+  /** @param {string | undefined} [date] */
   async function cache(date, quiet = false) {
     clearTimeout(cacheTimer);
     if (!opened || phase !== 'live' || (quiet && document.hidden)) return;
-    const request = (cacheOperation = controller.readCached({ date, quiet }));
+    const request = controller.readCached({ date, quiet });
+    cacheOperation = request;
     const result = await request;
     if (cacheOperation !== request) return;
     cacheOperation = undefined;
@@ -153,6 +192,7 @@ export function bindCardReview(camera, host) {
     scheduleCache();
   }
 
+  /** @param {boolean} prefetch */
   function returnLive(prefetch) {
     controller.stop({ keepCatalog: prefetch });
     restoreLive();
@@ -199,7 +239,7 @@ export function bindCardReview(camera, host) {
   }
   day.addEventListener('change', () => {
     selectedDay = day.value || undefined;
-    const summary = information.querySelector('summary');
+    const summary = /** @type {HTMLElement} */ (information.querySelector('summary'));
     summary.focus({ preventScroll: true });
     calendar.open = false;
     information.open = false;
@@ -209,6 +249,7 @@ export function bindCardReview(camera, host) {
   live.addEventListener('click', () => returnLive(true));
   browse.addEventListener('click', () => host.browse(camera));
 
+  /** @param {boolean} full */
   function setFullscreen(full) {
     controller.presentation.setFullscreen(full);
     updateControls();
@@ -225,6 +266,7 @@ export function bindCardReview(camera, host) {
     updateLive,
     setFullscreen,
     setZoomMode: controller.setZoomMode,
+    /** @param {boolean} enabled */
     setDefaultAudio(enabled) {
       controller.sound = { ...controller.sound, enabled };
     },
@@ -239,8 +281,10 @@ export function bindCardReview(camera, host) {
       if (readCache) void cache(selectedDay, true);
     },
     checkCache() {
-      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(selectedDay, true);
+      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt ?? '') || 0) >= 60000)
+        void cache(selectedDay, true);
     },
+    /** @param {boolean} full */
     open(full) {
       opened = true;
       dock.hidden = false;

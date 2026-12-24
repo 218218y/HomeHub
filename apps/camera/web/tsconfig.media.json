@@ -45,6 +45,10 @@
     "../public/live-recording.js",
     "../public/recording-player.js",
     "../public/archive-controller.js",
-    "../public/live-talk.js"
+    "../public/live-talk.js",
+    "../public/camera-tools.js",
+    "../public/camera-card-review.js",
+    "../public/recordings.js",
+    "../public/cameras.js"
   ]
 }
