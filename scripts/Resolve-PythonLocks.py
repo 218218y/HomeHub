@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 import platform
-import re
 import subprocess
 import sys
 import tempfile
@@ -17,12 +16,15 @@ from python_lock_contract import (
     APPS,
     HEADER,
     INDEX,
+    LOCK_NAME,
     NAME,
     PYTHON_VERSION,
     ROOT,
     SHA256,
     VERSION,
+    canonical,
     inputs_for,
+    parse_lock,
     pip_environment,
     validate_lock,
 )
@@ -50,13 +52,22 @@ def lock_from_report(report):
             or not SHA256.fullmatch(digest)
         ):
             raise ValueError(f"Unapproved package artifact in report: {name}")
-        canonical = re.sub(r"[-_.]+", "-", name).lower()
-        if canonical in entries:
-            raise ValueError(f"Duplicate package in report: {canonical}")
-        entries[canonical] = f"{canonical}=={version} --hash=sha256:{digest}"
+        key = canonical(name)
+        if key in entries:
+            raise ValueError(f"Duplicate package in report: {key}")
+        entries[key] = f"{key}=={version} --hash=sha256:{digest}"
     if not entries:
         raise ValueError("Empty pip installation report")
     return HEADER + "\n" + "\n".join(entries[k] for k in sorted(entries)) + "\n"
+
+
+def kept_versions(lock, updated):
+    """Constraints that hold every locked package at its version, except the named ones."""
+    entries = parse_lock(lock)
+    names = {canonical(name) for name in updated}
+    if not names <= entries.keys():
+        raise ValueError(f"Not in the lock: {', '.join(sorted(names - entries.keys()))}")
+    return "".join(f"{name}=={version}\n" for name, (version, _) in entries.items() if name not in names)
 
 
 def pip(python, *args):
@@ -72,6 +83,12 @@ def pip(python, *args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/python-lock-candidates")
+    parser.add_argument(
+        "--only",
+        action="append",
+        metavar="PACKAGE",
+        help="Update this package and keep the others at their locked version",
+    )
     args = parser.parse_args()
     if (
         sys.platform != "win32"
@@ -94,6 +111,10 @@ def main():
             venv.EnvBuilder(with_pip=True).create(env)
             python = env / "Scripts/python.exe"
             report = scratch / f"{app}.json"
+            constraints = scratch / f"{app}.constraints.txt"
+            if args.only:
+                lock = (ROOT / "apps" / app / LOCK_NAME).read_text(encoding="utf-8")
+                constraints.write_text(kept_versions(lock, args.only), encoding="utf-8", newline="\n")
             pip(
                 python,
                 "install",
@@ -104,6 +125,7 @@ def main():
                 "--only-binary=:all:",
                 "--report",
                 str(report),
+                *(["-c", str(constraints)] if args.only else []),
                 *inputs_for(app),
             )
             candidate = result / f"{app}.lock.txt"
