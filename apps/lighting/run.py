@@ -1,26 +1,25 @@
 import argparse
 import asyncio
-import hmac
 import json
 import os
 import re
-import secrets
 import sys
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from time import monotonic
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 import lan
-from application import add_controls, service_lifespan
+from application import register_controls, service_lifespan
+from boundary import Access, register_boundary
 from control import Controller
 from hardware_ownership import hold_hardware
 from local_home.backup import backup_database
-from local_home.navigation import home_redirect, shortcut_frame_ancestor
+from local_home.navigation import home_redirect
 from local_home.request_log import RequestLog
 from local_home.service_log import service_log
 from local_home.supervision import serve_managed, service_health
@@ -57,58 +56,17 @@ def create_app(
             data, preflight=preflight, controller_factory=controller_factory, hardware_guard=hardware_guard
         ),
     )
-    host = f"127.0.0.1:{port}"
-    origin = "http://" + host
-    session = secrets.token_urlsafe(32)
+    access = Access(port, cookie)
     lock = asyncio.Lock()
     last_scan = -float("inf")
 
-    @app.middleware("http")
-    async def protect(request: Request, next_handler):
-        headers = request.headers
-        if headers.get("host") != host or headers.get("origin", origin) != origin:
-            return Response(status_code=403)
-        if preflight and (request.method != "GET" or request.url.path != "/health"):
-            return Response(status_code=403)
-        if request.url.path.startswith(API + "/") or request.url.path == "/openapi.json":
-            token = request.cookies.get(cookie, "")
-            if not hmac.compare_digest(token.encode(), session.encode()):
-                return JSONResponse({"detail": "יש לרענן את דף התאורה"}, 401)
-            if (
-                (request.method not in {"GET", "HEAD"} and headers.get("origin") != origin)
-                or headers.get("x-lighting-client") != "web"
-                or headers.get("sec-fetch-site", "same-origin") != "same-origin"
-            ):
-                return Response(status_code=403)
-            length = headers.get("content-length", "0")
-            if (
-                not length.isascii()
-                or not length.isdecimal()
-                or len(length) > 6
-                or int(length) > 256 * 1024
-                or headers.get("transfer-encoding")
-            ):
-                return Response(status_code=413)
-        response = await next_handler(request)
-        response.headers.update(
-            {
-                "Cache-Control": "no-store",
-                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-                f"connect-src 'self' ws://{host}; style-src-attr 'unsafe-inline'; "
-                f"manifest-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
-                "Cross-Origin-Resource-Policy": "same-origin",
-                "Referrer-Policy": "no-referrer",
-                "X-Content-Type-Options": "nosniff",
-            }
-        )
-        return response
-
+    register_boundary(app, API, access, preflight=preflight)
     app.add_middleware(RequestLog)
 
     @app.get("/")
     async def page():
         result = FileResponse(web_directory / "index.html")
-        result.set_cookie(cookie, session, path="/", httponly=True, samesite="strict")
+        result.set_cookie(cookie, access.session, path="/", httponly=True, samesite="strict")
         return result
 
     app.add_api_route("/home", home_redirect, methods=["GET", "HEAD"], include_in_schema=False)
@@ -165,7 +123,7 @@ def create_app(
             return result
 
     if not preflight:
-        add_controls(app, API, origin, cookie, session)
+        register_controls(app, API, access)
     return app
 
 
