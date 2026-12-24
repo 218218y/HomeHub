@@ -72,7 +72,7 @@ pub(crate) async fn readiness(
             "localAuthorityProtocol": local_owner().map(|_| 1),
             "localAuthorityReady": ready && local.is_none() && live.snapshot["workActive"] == false,
             "localExecution": local_execution(&app.data_dir, device),
-        "engine": Uuid::new_v5(&app.dreame_boot, &live.epoch.to_be_bytes())}),
+        "engine": Uuid::new_v5(&app.run.boot, &live.epoch.to_be_bytes())}),
     ))
 }
 
@@ -487,7 +487,7 @@ pub(crate) async fn project_run(
         return Err(StatusCode::CONFLICT);
     }
     if refresh_map {
-        app.map_updates.send_modify(|n| *n += 1);
+        app.maps.updates.send_modify(|n| *n += 1);
     }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -50,7 +50,7 @@ pub(crate) async fn backup_stop(
         || !same_device()
         || snapshot.schema != 1
         || snapshot.floor != floor.to_string()
-        || input.generation != Uuid::new_v5(&app.dreame_boot, &epoch.to_be_bytes())
+        || input.generation != Uuid::new_v5(&app.run.boot, &epoch.to_be_bytes())
         || snapshot_proof(&input.plan).map_err(|_| StatusCode::BAD_REQUEST)? != snapshot.plan_proof
         || crate::history_api::device_proof(&robot, snapshot.link.run) != input.device_proof
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
@@ -75,7 +75,7 @@ pub(crate) async fn backup_stop(
             if live.epoch != epoch || live.selected_device() != Some(device) {
                 return Err(StatusCode::CONFLICT);
             }
-            let mut lease = app.dreame_run_lease.lock().intact();
+            let mut lease = app.run.lease.lock().intact();
             if lease.as_ref().is_some_and(|lease| {
                 lease.device != device
                     || lease.link.run != snapshot.link.run
@@ -231,7 +231,7 @@ pub(crate) async fn stop_coordinated(
         if live.selected_device() != Some(device) || !coordination_bound(&app.data_dir, device) {
             return Err(StatusCode::CONFLICT);
         }
-        let mut lease = app.dreame_run_lease.lock().intact();
+        let mut lease = app.run.lease.lock().intact();
         if lease.as_ref().is_some_and(|lease| {
             lease.device != device || lease.link.run != run_id || lease.link.stage != stage
         }) {

@@ -122,7 +122,7 @@ pub(crate) async fn start_local_program(
         ..Default::default()
     };
     {
-        let _definitions = app.map_views.lock().intact();
+        let _definitions = app.maps.definitions.lock().intact();
         if let Some(area) = &expected
             && !living_kitchen::saved(&app, device, floor)?.contains(area)
         {

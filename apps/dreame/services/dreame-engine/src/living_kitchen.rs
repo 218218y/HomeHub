@@ -235,7 +235,7 @@ pub(super) async fn replica_get(
     State(app): State<App>,
     Path((device, floor)): Path<(Uuid, i64)>,
 ) -> Api<Vec<Saved>> {
-    let _maps = app.map_views.lock().intact();
+    let _maps = app.maps.definitions.lock().intact();
     saved(&app, device, floor).map(Json)
 }
 
@@ -244,7 +244,7 @@ pub(super) async fn replica_replace(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<ReplicaChange>,
 ) -> Result<StatusCode, StatusCode> {
-    let _maps = app.map_views.lock().intact();
+    let _maps = app.maps.definitions.lock().intact();
     let current = saved(&app, device, floor)?;
     if current != change.expected {
         return Err(StatusCode::CONFLICT);
@@ -379,7 +379,7 @@ pub(super) async fn change(
         calibration.room_ids =
             zone_rooms(&map, &calibration).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
         let name = checked_name(name)?;
-        let _gate = app.map_views.lock().intact();
+        let _gate = app.maps.definitions.lock().intact();
         active(
             &app.live.read().intact(),
             device,
@@ -431,7 +431,7 @@ pub(super) async fn change(
     }
     if let Change::Rename { id, expected, name } = &change {
         let name = checked_name(name)?;
-        let _gate = app.map_views.lock().intact();
+        let _gate = app.maps.definitions.lock().intact();
         let live = app.live.read().intact();
         if live.selected_device() != Some(device) {
             return Err(StatusCode::CONFLICT);
@@ -456,7 +456,7 @@ pub(super) async fn change(
         }));
     }
     if let Change::Remove { id, expected } = &change {
-        let _gate = app.map_views.lock().intact();
+        let _gate = app.maps.definitions.lock().intact();
         let live = app.live.read().intact();
         active(&live, device, floor, None, None)?;
         let mut entries = saved(&app, device, floor)?;
@@ -493,7 +493,7 @@ pub(super) async fn change(
     .map_err(|_| StatusCode::CONFLICT)?;
     let mut report = preview(&map, calibration).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     report.native_rooms &= restrictions_verified;
-    let _gate = app.map_views.lock().intact();
+    let _gate = app.maps.definitions.lock().intact();
     let live = app.live.read().intact();
     active(
         &live,

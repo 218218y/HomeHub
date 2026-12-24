@@ -531,7 +531,7 @@ pub(super) async fn restore(
                 write_group(robot, record.original.clone()).await?;
                 wait_position(robot, record, Position::Original, stop).await?;
             }
-            app.map_updates.send_modify(|n| *n += 1);
+            app.maps.updates.send_modify(|n| *n += 1);
         }
         Position::Original => {}
     }
@@ -594,7 +594,7 @@ pub(super) async fn restore(
     )?;
     fs::remove_file(path(&app.data_dir, device))?;
     publish_lock(app, device);
-    app.map_updates.send_modify(|n| *n += 1);
+    app.maps.updates.send_modify(|n| *n += 1);
     Ok(())
 }
 
@@ -630,7 +630,7 @@ pub(super) async fn apply_exclusion(
         check_lease(app, device, record.coordinated.as_ref())?;
         write_group(robot, payload.value()["vw"].clone()).await?;
         wait_position(robot, record, Position::Temporary, stop).await?;
-        app.map_updates.send_modify(|n| *n += 1);
+        app.maps.updates.send_modify(|n| *n += 1);
     } else {
         anyhow::ensure!(
             interruptible_read(stop, observe(robot, record)).await??.1 == Position::Original,

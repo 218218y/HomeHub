@@ -222,7 +222,7 @@ async fn payload(
         }
         Request::CoordinatedClean { plan, .. } => {
             if let Some(area) = plan.area() {
-                let _definitions = app.map_views.lock().intact();
+                let _definitions = app.maps.definitions.lock().intact();
                 if !crate::living_kitchen::saved(app, input.device_id, floor)?.contains(area) {
                     return Err(conflict("zoneEditConflict"));
                 }

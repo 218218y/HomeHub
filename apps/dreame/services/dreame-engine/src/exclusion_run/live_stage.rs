@@ -28,7 +28,7 @@ pub(crate) async fn request_shortcut_control(
     }
     let (result, receive) = oneshot::channel();
     {
-        let control = app.shortcut_control.lock().intact();
+        let control = app.run.controls.lock().intact();
         let control = control
             .as_ref()
             .filter(|active| active.device == input.device_id)
@@ -67,7 +67,7 @@ impl<'a> LiveShortcutStage<'a> {
         mode: StageMode,
     ) -> Self {
         let (sender, controls) = mpsc::channel(1);
-        *app.shortcut_control.lock().intact() = Some(ShortcutControl { device, sender });
+        *app.run.controls.lock().intact() = Some(ShortcutControl { device, sender });
         let epoch = app.live.read().intact().epoch;
         app.update(epoch, |live| {
             live.snapshot["exclusionCanPause"] = json!(true)
@@ -157,7 +157,7 @@ impl<'a> LiveShortcutStage<'a> {
 
 impl Drop for LiveShortcutStage<'_> {
     fn drop(&mut self) {
-        *self.app.shortcut_control.lock().intact() = None;
+        *self.app.run.controls.lock().intact() = None;
         let epoch = self.app.live.read().intact().epoch;
         self.app.update(epoch, |live| {
             live.snapshot["exclusionCanPause"] = json!(false)

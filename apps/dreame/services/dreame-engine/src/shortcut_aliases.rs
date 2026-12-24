@@ -288,7 +288,7 @@ pub(super) async fn list(
     Path(device): Path<Uuid>,
     Query(options): Query<ReadOptions>,
 ) -> Api<serde_json::Value> {
-    let _gate = app.map_views.lock().intact();
+    let _gate = app.maps.definitions.lock().intact();
     selected(&app, device)?;
     if options.shared {
         report(&app.data_dir, device)
@@ -314,7 +314,7 @@ pub(super) async fn change(
     {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let _gate = app.map_views.lock().intact();
+    let _gate = app.maps.definitions.lock().intact();
     selected(&app, device)?;
     apply(&app.data_dir, device, change)
         .map(Json)

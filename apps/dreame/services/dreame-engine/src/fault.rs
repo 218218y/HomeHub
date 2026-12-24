@@ -100,22 +100,14 @@ fn own(app: &Bridge) -> Option<&'static str> {
         live,
         publish: _,
         commands: _,
-        dreame_run_lease,
-        stage_refusal,
-        shortcut_control,
+        run,
+        maps,
         manual_control,
-        release_watch,
-        dreame_boot: _,
         shortcut_reads: _,
         drive,
         receipts,
         journal,
         stop: _,
-        map_updates: _,
-        map_refresh_result: _,
-        live_map_viewers: _,
-        map_views,
-        coordination_binding,
         shutdown: _,
         startup: _,
         worker_failed,
@@ -126,16 +118,12 @@ fn own(app: &Bridge) -> Option<&'static str> {
     (runtimes.is_poisoned()
         || device_gates.is_poisoned()
         || live.is_poisoned()
-        || dreame_run_lease.is_poisoned()
-        || stage_refusal.is_poisoned()
-        || shortcut_control.is_poisoned()
+        || run.poisoned()
+        || maps.poisoned()
         || manual_control.poisoned()
-        || release_watch.is_poisoned()
         || drive.poisoned()
         || receipts.is_poisoned()
-        || journal.poisoned()
-        || map_views.is_poisoned()
-        || coordination_binding.is_poisoned())
+        || journal.poisoned())
     .then_some("lockPoisoned")
 }
 

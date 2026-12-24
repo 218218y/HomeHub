@@ -120,7 +120,7 @@ pub(super) fn check_lease(
     link: Option<&StageLink>,
 ) -> anyhow::Result<()> {
     if let Some(link) = link {
-        let state = app.dreame_run_lease.lock().intact();
+        let state = app.run.lease.lock().intact();
         anyhow::ensure!(
             state.as_ref().is_some_and(|lease| lease.device == device
                 && &lease.link == link
@@ -147,17 +147,11 @@ pub(super) async fn await_shared_intent(
             Instant::now() < deadline,
             "shared cleaning intent was not acknowledged"
         );
-        if app
-            .dreame_run_lease
-            .lock()
-            .intact()
-            .as_ref()
-            .is_some_and(|lease| {
-                lease.device == device
-                    && &lease.link == link
-                    && lease.intent_proof.as_deref() == Some(digest)
-            })
-        {
+        if app.run.lease.lock().intact().as_ref().is_some_and(|lease| {
+            lease.device == device
+                && &lease.link == link
+                && lease.intent_proof.as_deref() == Some(digest)
+        }) {
             return Ok(());
         }
         interruptible_read(stop, tokio::time::sleep(Duration::from_millis(200))).await?;

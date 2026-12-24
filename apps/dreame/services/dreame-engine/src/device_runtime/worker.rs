@@ -188,7 +188,7 @@ pub(crate) async fn run_worker(
         last_frame: None,
         last_floor_read: None,
         last_full_request: None,
-        requested_maps: app.map_updates.subscribe(),
+        requested_maps: app.maps.updates.subscribe(),
         last_map_request: 0,
         map_refresh_pending: false,
         refresh_after_transition: false,
