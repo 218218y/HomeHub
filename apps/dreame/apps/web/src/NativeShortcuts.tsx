@@ -39,7 +39,7 @@ import {
 } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
-import { localizedRoom } from './MapView';
+import { localizedRoom } from './map/roomNames';
 import { Modal } from './Modal';
 import { LazySection, lazyComponent } from './LazySection';
 import { shortcutDraft, type NativeDraft } from './nativeShortcutDraft';

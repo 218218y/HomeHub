@@ -1,0 +1,158 @@
+import type { MapData } from '../../../../packages/api-contracts';
+import type { TextKey } from '../../../../packages/i18n';
+import { Modal } from '../Modal';
+import { localizedRoom } from './roomNames';
+import type { MapEditorState } from './useMapEditor';
+
+type Props = {
+  editor: MapEditorState;
+  map: MapData;
+  demo: boolean;
+  canSave: boolean;
+  t: (key: TextKey) => string;
+};
+
+/** The tools above the map while it is edited. */
+export function MapEditor({ editor, map, demo, canSave, t }: Props) {
+  const tools = [
+    'renameRoom',
+    'noGo',
+    'noMop',
+    'wall',
+    'removeRestriction',
+    ...(editor.topological ? (['splitRoom'] as const) : []),
+    ...(editor.topological && map.rooms.some(room => room.neighbours?.length) ? (['mergeRooms'] as const) : []),
+  ] as const;
+  return (
+    <div className="map-editor">
+      <div className="map-editor-top">
+        <div className="segments" role="group" aria-label={t('editTools')}>
+          {tools.map(kind => (
+            <button
+              type="button"
+              key={kind}
+              aria-pressed={editor.tool === kind}
+              onClick={() => editor.selectTool(kind)}
+            >
+              {t(kind)}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="text-button" onClick={() => editor.selectTool()}>
+          {t('cancelEdit')}
+        </button>
+      </div>
+      <div className="map-editor-fields">
+        <EditorFields editor={editor} map={map} demo={demo} t={t} />
+        <button
+          type="button"
+          className="primary-button"
+          onClick={editor.ask}
+          disabled={!canSave || editor.saving || !editor.ready}
+        >
+          {t('saveEdit')}
+        </button>
+      </div>
+      {!canSave && <p className="info-copy">{t('editWhenIdle')}</p>}
+    </div>
+  );
+}
+
+function EditorFields({ editor, map, demo, t }: Omit<Props, 'canSave'>) {
+  const { tool, room, neighbours, restrictions } = editor;
+  if (tool === 'removeRestriction')
+    return (
+      <select
+        aria-label={t('pickRestriction')}
+        value={editor.removeIndex}
+        onChange={event => editor.setRemoveIndex(Number(event.target.value))}
+      >
+        <option value="-1">{t(restrictions.length ? 'pickRestriction' : 'noRestrictions')}</option>
+        {restrictions.map((item, index) => (
+          <option key={item.kind + item.index} value={index}>
+            {t(item.kind)} · {item.index + 1}
+          </option>
+        ))}
+      </select>
+    );
+  if (tool !== 'renameRoom' && tool !== 'splitRoom' && tool !== 'mergeRooms')
+    return <span className="editor-hint">{t(tool === 'wall' ? 'wallDraw' : 'drawRestriction')}</span>;
+  return (
+    <>
+      <select aria-label={t('pickRoom')} value={room} onChange={event => editor.chooseRoom(Number(event.target.value))}>
+        <option value="0">{t('pickRoom')}</option>
+        {map.rooms.map(item => (
+          <option key={item.id} value={item.id}>
+            {localizedRoom(item, demo, t)}
+          </option>
+        ))}
+      </select>
+      {tool === 'renameRoom' ? (
+        <input
+          aria-label={t('roomName')}
+          placeholder={t('roomName')}
+          dir="auto"
+          maxLength={32}
+          value={editor.name}
+          disabled={!room}
+          onChange={event => editor.setName(event.target.value)}
+        />
+      ) : tool === 'splitRoom' ? (
+        <span className="editor-hint">{t('splitRoomDraw')}</span>
+      ) : (
+        <select
+          aria-label={t('pickNeighbour')}
+          value={editor.otherRoom}
+          disabled={!neighbours.length}
+          onChange={event => editor.setOtherRoom(Number(event.target.value))}
+        >
+          <option value="0">{t('pickNeighbour')}</option>
+          {neighbours.map(item => (
+            <option key={item.id} value={item.id}>
+              {localizedRoom(item, demo, t)}
+            </option>
+          ))}
+        </select>
+      )}
+    </>
+  );
+}
+
+export function EditConfirmation({ editor, demo, canSave, t }: Omit<Props, 'map'>) {
+  const { confirm, saving } = editor;
+  if (!confirm) return null;
+  return (
+    <Modal
+      title={t('confirmEdit')}
+      closeLabel={t('close')}
+      close={() => {
+        if (!saving) editor.closeConfirm();
+      }}
+    >
+      <div className="edit-confirm">
+        <p>{t(demo ? 'demoEditCopy' : 'liveEditCopy')}</p>
+        {(confirm.kind === 'mergeRooms' || confirm.kind === 'splitRoom') && <p>{t('topologyConfirmation')}</p>}
+        <strong>
+          {confirm.kind === 'renameRoom'
+            ? confirm.name
+            : confirm.kind === 'removeRestriction'
+              ? `${t(confirm.kind)} · ${t(confirm.restriction)} ${confirm.index + 1}`
+              : t(confirm.kind)}
+        </strong>
+        <div className="edit-confirm-actions">
+          <button
+            type="button"
+            className="primary-button"
+            disabled={saving || !canSave}
+            onClick={() => void editor.save()}
+          >
+            {t('saveEdit')}
+          </button>
+          <button type="button" className="secondary-button" disabled={saving} onClick={editor.closeConfirm}>
+            {t('cancelEdit')}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

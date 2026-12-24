@@ -2,7 +2,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Bounds, MapData, Point } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { mapTransform } from '../../../packages/map-renderer/transform';
-import { BaseMap, localizedRoom, savedMapAngle } from './MapView';
+import { BaseMap } from './map/BaseMap';
+import { localizedRoom } from './map/roomNames';
+import { savedMapAngle } from './map/savedView';
 
 const ignore = () => undefined;
 
