@@ -52,8 +52,6 @@ test(
     const original = join(distribution, 'artifacts', pointer);
     const { files, ...base } = await release(original, 'platform');
     const config = JSON.parse(await readFile(join(original, 'apps.json'), 'utf8'));
-    // Only the fixture has a package here, and like AirCare it is not part of a first default installation.
-    for (const app of Object.values(config.apps)) app.installDefault = false;
     config.apps[id] = {
       label: 'Synthetic device',
       adapter: 'node',
@@ -65,7 +63,6 @@ test(
       gateway: false,
       persistent: ['state.json'],
       requiredPersistent: ['state.json'],
-      installDefault: false,
     };
     config.ports[id] = port;
     async function platformFixture() {
@@ -160,9 +157,9 @@ test(
     assert.match(stdout, new RegExp(`The files of ${id} are missing`), 'the missing component is named');
     assert.equal(await activePlatform(), nextPlatform, 'a component without files does not block a Platform update');
     const v3 = await fixture('1.0.2');
-    await ps('Install', 'all', '-PackagesOnly');
+    await ps('Install', id, '-PackagesOnly');
     const restored = await state();
-    assert.equal(restored.active.buildId, v3, 'a reinstall brings back an optional component that was in use');
+    assert.equal(restored.active.buildId, v3, 'a reinstall brings back a component that was in use');
     assert.equal(restored.desired, 'running');
     assert.equal(await readFile(stateFile(restored), 'utf8'), '{"value":"saved"}', 'its data is kept');
     assert.equal((await cli('status')).apps.find(app => app.id === id).status, 'ready');

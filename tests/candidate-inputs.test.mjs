@@ -142,7 +142,6 @@ test('every tracked top-level entry has been classified', t => {
     'Start.cmd',
     'Update.cmd',
     'Build-HomeHub.cmd',
-    'Start-AirCare.cmd',
   ]);
   const separate = new Set([
     '.github',

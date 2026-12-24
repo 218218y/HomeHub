@@ -2,12 +2,8 @@
 param([string]$Component = 'all', [switch]$AutoStart, [switch]$PackagesOnly, [switch]$RefreshPlatform,
       [switch]$ConfigureSwitcherNetwork)
 . "$PSScriptRoot/Common.ps1"
-$apps = @((ReadHomeHubRegistry).apps.PSObject.Properties)
-$ids = @($apps.Name)
-# An uninstall keeps the household data and each component's state. An optional component that was
-# in use before is therefore part of a new default installation.
-$target = if ($Component -eq 'all') { @($apps | Where-Object { $_.Value.installDefault -ne $false -or
-        (Test-Path -LiteralPath "$DataRoot/state/$($_.Name).json" -PathType Leaf) } | ForEach-Object Name) }
+$ids = @((ReadHomeHubRegistry).apps.PSObject.Properties.Name)
+$target = if ($Component -eq 'all') { $ids }
     elseif ($Component -ne 'platform') { @($Component.ToLowerInvariant().Split(',')) }
 foreach ($id in $target) { if ($ids -notcontains $id) { throw "Unknown component $id." } }
 if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {
