@@ -1,6 +1,18 @@
 import { readJson } from './bounded-json.js';
 import { checked, decodePowerState } from './camera-http.js';
 
+/**
+ * @typedef {{
+ *   values?: Record<string, unknown>, writable?: string[],
+ *   options?: Record<string, {value: number, label: string}[]>
+ * }} Settings
+ */
+/**
+ * @template Camera
+ * @typedef {{camera: Camera, lifetime: AbortController, busy: boolean, power?: boolean | undefined}} State
+ */
+
+/** @type {Record<string, [string, string]>} */
 const labels = {
   surveillance: ['ניטור ביתי (Home Surveillance)', 'זיהוי אירועים במצלמה'],
   motionTracking: ['מעקב אחר תנועה', 'מעקב אוטומטי אחר תנועה בתמונה'],
@@ -15,15 +27,31 @@ const labels = {
   imageRollover: ['סיבוב התמונה', 'התאמת כיוון התמונה למיקום ההתקנה'],
   hdrMode: ['HDR', 'שיפור פרטים באזורים בהירים וחשוכים'],
 };
+/** @type {Partial<Record<string, string>>} */
 const optionLabels = { on: 'פעיל', off: 'כבוי', automatic: 'אוטומטי' };
 
+/**
+ * @template {{id: string, name: string}} Camera
+ * @param {HTMLDialogElement} dialog
+ * @param {string} mount
+ * @param {(camera: Camera) => boolean} isAllowed
+ * @param {(camera: Camera, on: boolean, expected: boolean) => unknown} togglePower
+ */
 export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
-  const [name, status, fields, power, refresh] = ['name', 'status', 'fields', 'power', 'refresh'].map(suffix =>
-    dialog.querySelector('#camera-device-settings-' + suffix),
-  );
-  const powerRow = dialog.querySelector('#camera-device-settings-power-row');
-  const powerDetail = dialog.querySelector('#camera-device-settings-power-detail');
+  /** @param {string} suffix */
+  const part = suffix => /** @type {HTMLElement} */ (dialog.querySelector('#camera-device-settings-' + suffix));
+  const name = part('name');
+  const status = part('status');
+  const fields = part('fields');
+  const power = /** @type {HTMLInputElement} */ (part('power'));
+  const refresh = /** @type {HTMLButtonElement} */ (part('refresh'));
+  const powerRow = part('power-row');
+  const powerDetail = part('power-detail');
+  const controls = () =>
+    /** @type {NodeListOf<HTMLInputElement | HTMLSelectElement>} */ (fields.querySelectorAll('input,select'));
+  /** @type {State<Camera> | undefined} */
   let current;
+  /** @param {Camera} camera @param {string} action @param {object | undefined} change @param {AbortSignal} lifetime */
   async function request(camera, action, change, lifetime) {
     const signal = AbortSignal.any([lifetime, AbortSignal.timeout(28000)]);
     const response = await checked(
@@ -39,7 +67,9 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     );
     return readJson(response, signal, 8192);
   }
-  const valid = state => state && state === current && dialog.open && isAllowed(state.camera);
+  /** @param {State<Camera> | undefined} state @returns {state is State<Camera>} */
+  const valid = state => Boolean(state && state === current && dialog.open && isAllowed(state.camera));
+  /** @param {State<Camera>} state */
   async function load(state) {
     if (!valid(state) || state.busy) return;
     state.busy = true;
@@ -54,15 +84,13 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     if (!valid(state)) return;
     status.textContent = settings.status === 'rejected' ? settings.reason.message : '';
     if (settings.status === 'fulfilled') {
+      const reply = /** @type {Settings | undefined} */ (settings.value);
       for (const [key, [label, detail]] of Object.entries(labels)) {
-        const value = settings.value?.values?.[key];
-        const numeric = Number.isSafeInteger(value);
-        const options = settings.value?.options?.[key];
-        if (
-          typeof value !== 'boolean' &&
-          (!numeric || !Array.isArray(options) || !options.some(option => option.value === value))
-        )
-          continue;
+        const value = reply?.values?.[key];
+        const offered = reply?.options?.[key];
+        const options = Array.isArray(offered) && offered.some(option => option.value === value) ? offered : [];
+        const numeric = typeof value === 'number' && Number.isSafeInteger(value) && options.length > 0;
+        if (typeof value !== 'boolean' && !numeric) continue;
         const row = document.createElement('label');
         row.className = 'setting-switch';
         const copy = document.createElement('span');
@@ -82,14 +110,15 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
           }
           input.value = String(value);
         } else {
-          input.type = 'checkbox';
-          input.setAttribute('role', 'switch');
-          input.checked = value;
+          const box = /** @type {HTMLInputElement} */ (input);
+          box.type = 'checkbox';
+          box.setAttribute('role', 'switch');
+          box.checked = value === true;
         }
         input.setAttribute('aria-label', label);
         input.setAttribute('aria-describedby', description.id);
         input.name = key;
-        const writable = settings.value.writable?.includes(key) === true;
+        const writable = reply?.writable?.includes(key) === true;
         input.disabled = !writable;
         description.textContent = writable ? detail : `${detail} · לקריאה בלבד`;
         row.dataset.readonly = String(!writable);
@@ -109,33 +138,41 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     state.busy = refresh.disabled = false;
     power.disabled = state.power === undefined;
   }
+  /**
+   * @param {State<Camera>} state
+   * @param {string} setting
+   * @param {HTMLInputElement | HTMLSelectElement} input
+   * @param {boolean | number} expected
+   */
   async function change(state, setting, input, expected) {
     const numeric = typeof expected === 'number';
-    const value = numeric ? Number(input.value) : input.checked;
+    const box = /** @type {HTMLInputElement} */ (input);
+    const value = numeric ? Number(input.value) : box.checked;
     if (numeric) input.value = String(expected);
-    else input.checked = expected;
+    else box.checked = expected;
     if (!valid(state) || state.busy) return;
     state.busy = true;
     refresh.disabled = power.disabled = true;
-    for (const field of fields.querySelectorAll('input,select')) field.disabled = true;
+    for (const field of controls()) field.disabled = true;
+    /** @type {string | undefined} */
     let message;
     try {
-      const result = await request(
-        state.camera,
-        'settings',
-        { setting, expected, ...(numeric ? { value } : { on: value }) },
-        state.lifetime.signal,
+      const wanted = { setting, expected, ...(numeric ? { value } : { on: value }) };
+      const result = /** @type {Settings | undefined} */ (
+        await request(state.camera, 'settings', wanted, state.lifetime.signal)
       );
       if (result?.values?.[setting] !== value) throw new Error('השינוי לא אומת במצלמה.');
     } catch (error) {
-      message = error.message;
+      message = /** @type {Error} */ (error).message;
     }
     if (!valid(state)) return;
     state.busy = false;
     await load(state);
     if (valid(state)) {
       if (message) status.textContent = message;
-      (fields.querySelector(`[name="${setting}"]:enabled`) ?? refresh).focus({ preventScroll: true });
+      /** @type {HTMLElement | null} */
+      const field = fields.querySelector(`[name="${setting}"]:enabled`);
+      (field ?? refresh).focus({ preventScroll: true });
     }
   }
   refresh.addEventListener('click', () => {
@@ -148,7 +185,7 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     if (!valid(state) || state.busy || state.power === undefined) return;
     state.busy = true;
     refresh.disabled = power.disabled = true;
-    for (const field of fields.querySelectorAll('input,select')) field.disabled = true;
+    for (const field of controls()) field.disabled = true;
     try {
       await togglePower(state.camera, desired, state.power);
     } finally {
@@ -161,6 +198,7 @@ export function cameraDeviceSettings(dialog, mount, isAllowed, togglePower) {
     current = undefined;
   });
   return {
+    /** @param {Camera} camera */
     open(camera) {
       if (!isAllowed(camera) || dialog.open) return;
       current = { camera, lifetime: new AbortController(), busy: false };

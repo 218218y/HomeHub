@@ -1,11 +1,30 @@
 const sourceToleranceMs = 150;
 const maxSourceGapMs = 300;
 
+/**
+ * @typedef {{firstTick: number, endTick: number, largestGap: number, timescale: number}} Track
+ * @typedef {{
+ *   version: number, video: Track | null, audio: Track | null, compressedMs: number, segmentShiftMs: number,
+ *   source?: {videoGaps: number, lateVideo: number, audioDrops: number}
+ * }} Timing
+ * @typedef {{
+ *   start: number, speed: number, reason: string, firstMs: number, lastMs: number, maxGapMs: number,
+ *   audioSeen: boolean, timing?: Timing
+ * }} Report What the server says it delivered. Every number is checked before it is used.
+ * @typedef {{
+ *   unverified?: true, nextCandidate?: number, verifiedTail?: number, lateLandingMs?: number,
+ *   gapStart?: number, verifiedEnd?: number
+ * }} Boundary
+ */
+
+/** @param {Track | null} track */
 function trackRange(track) {
   if (
     !track ||
-    !['firstTick', 'endTick', 'largestGap', 'timescale'].every(
-      key => Number.isSafeInteger(track[key]) && track[key] >= 0,
+    !(
+      /** @type {const} */ (['firstTick', 'endTick', 'largestGap', 'timescale']).every(
+        key => Number.isSafeInteger(track[key]) && track[key] >= 0,
+      )
     ) ||
     !track.timescale ||
     track.endTick <= track.firstTick
@@ -19,19 +38,31 @@ function trackRange(track) {
 
 // X closes a read command. The source timestamps and, when supplied, the
 // muxed track ranges determine whether that command actually covered its end.
+/**
+ * @param {{start: number}} batch
+ * @param {number} windowEnd
+ * @param {number} requestedOffset
+ * @param {import('./archive-stream.js').Completion} completion
+ * @returns {Boundary | undefined}
+ */
 export function archiveBoundary(batch, windowEnd, requestedOffset, completion) {
   if (completion.terminal !== 'complete') return;
   const candidate = completion.next ?? windowEnd;
   if (!Number.isSafeInteger(candidate) || candidate <= batch.start || candidate > windowEnd)
     return { unverified: true };
+  /** @type {Boundary} */
   const unknown = { unverified: true, nextCandidate: candidate };
-  const { report } = completion;
+  const report = /** @type {Report | undefined} */ (/** @type {unknown} */ (completion.report));
   if (
     !report ||
     report.start !== batch.start ||
     report.speed !== 1 ||
     report.reason !== (completion.next === undefined ? 'finished' : 'continuation') ||
-    !['firstMs', 'lastMs', 'maxGapMs'].every(key => Number.isSafeInteger(report[key]) && report[key] >= 0) ||
+    !(
+      /** @type {const} */ (['firstMs', 'lastMs', 'maxGapMs']).every(
+        key => Number.isSafeInteger(report[key]) && report[key] >= 0,
+      )
+    ) ||
     report.lastMs < report.firstMs ||
     report.maxGapMs > maxSourceGapMs
   )

@@ -1,9 +1,13 @@
 import { home } from './runtime.js';
 import { layoutKey, themeKey, validLayout } from './layout-preference.js';
 
+/** @param {unknown} value */
+const validTheme = value => value === 'light' || value === 'dark';
+
+/** @type {Map<string, (value: unknown) => boolean>} */
 const validators = new Map([
   [layoutKey, validLayout],
-  [themeKey, value => value === 'light' || value === 'dark'],
+  [themeKey, validTheme],
 ]);
 const marker = 'camera-hub.homehub-migration';
 let hasLayout = false;
@@ -19,10 +23,10 @@ async function migrate() {
     const savedLayout = localStorage.getItem(layoutKey);
     if (
       home === location.origin ||
-      (hasLayout && validators.get(themeKey)(savedTheme)) ||
+      (hasLayout && validTheme(savedTheme)) ||
       (localStorage.getItem(marker) === home &&
         (savedLayout === null || hasLayout) &&
-        (savedTheme === null || validators.get(themeKey)(savedTheme)))
+        (savedTheme === null || validTheme(savedTheme)))
     )
       return;
   } catch {
@@ -33,13 +37,14 @@ async function migrate() {
   frame.referrerPolicy = 'origin';
   frame.title = 'העברת העדפות מצלמות';
   frame.src = home + '/camera-browser-state';
-  await new Promise(resolve => {
+  await new Promise((/** @type {(value?: undefined) => void} */ resolve) => {
     function finish() {
       clearTimeout(timeout);
       removeEventListener('message', receive);
       frame.remove();
       resolve();
     }
+    /** @param {MessageEvent} event */
     function receive(event) {
       if (
         event.source !== frame.contentWindow ||

@@ -1,15 +1,24 @@
+/**
+ * @typedef {{
+ *   listeners: AbortController, pending: boolean, restore: boolean, inert: HTMLElement[],
+ *   active?: boolean, fallback?: boolean, closing?: boolean
+ * }} Session
+ */
+/** @type {Session | undefined} */
 let fullscreenOwner;
 
 // Keep the player in its original DOM tree, including when the browser blocks
 // the Fullscreen API (for example in an embedded browser).
 /**
  * @param {HTMLElement} host
- * @param {HTMLButtonElement} button
+ * @param {HTMLButtonElement | null} button
  * @param {(full: boolean) => void} onChange
  */
 export function bindFullscreen(host, button, onChange) {
+  /** @type {Session | undefined} */
   let session;
 
+  /** @param {Session} current @param {boolean} fallback */
   function activate(current, fallback) {
     if (current.active) return;
     current.active = true;
@@ -18,18 +27,24 @@ export function bindFullscreen(host, button, onChange) {
     if (fallback) {
       host.classList.add('viewer-fullscreen-fallback');
       document.documentElement.classList.add('viewer-scroll-lock');
-      for (let branch = host; branch !== document.body; branch = branch.parentElement) {
-        for (const sibling of branch.parentElement.children) {
+      /** @type {HTMLElement} */
+      let branch = host;
+      while (branch !== document.body && branch.parentElement) {
+        const parent = branch.parentElement;
+        for (const child of parent.children) {
+          const sibling = /** @type {HTMLElement} */ (child);
           if (sibling === branch || sibling.inert) continue;
           sibling.inert = true;
           current.inert.push(sibling);
         }
+        branch = parent;
       }
     }
     onChange(true);
-    if (fallback && !host.contains(document.activeElement)) button.focus({ preventScroll: true });
+    if (fallback && !host.contains(document.activeElement)) button?.focus({ preventScroll: true });
   }
 
+  /** @param {Session} current */
   function reset(current) {
     session = fullscreenOwner = undefined;
     current.listeners.abort();
@@ -37,7 +52,7 @@ export function bindFullscreen(host, button, onChange) {
     document.documentElement.classList.remove('viewer-scroll-lock');
     host.classList.remove('viewer-fullscreen', 'viewer-fullscreen-fallback');
     if (current.active) onChange(false);
-    if (current.fallback && current.restore && host.isConnected) button.focus({ preventScroll: true });
+    if (current.fallback && current.restore && host.isConnected) button?.focus({ preventScroll: true });
   }
 
   async function close(restore = true) {
@@ -62,15 +77,9 @@ export function bindFullscreen(host, button, onChange) {
       return;
     }
     if (fullscreenOwner || document.fullscreenElement || !host.isConnected) return;
-    const current =
-      (session =
-      fullscreenOwner =
-        {
-          listeners: new AbortController(),
-          pending: true,
-          restore: true,
-          inert: [],
-        });
+    /** @type {Session} */
+    const current = { listeners: new AbortController(), pending: true, restore: true, inert: [] };
+    session = fullscreenOwner = current;
     const { signal } = current.listeners;
     document.addEventListener(
       'fullscreenchange',

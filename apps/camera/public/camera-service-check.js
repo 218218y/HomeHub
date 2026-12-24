@@ -1,5 +1,6 @@
 import { readJson } from './bounded-json.js';
 // Shown even while the camera works: only the router can separate the two devices.
+/** @param {unknown} conflicts */
 function describeAddressConflicts(conflicts) {
   if (!Array.isArray(conflicts)) return '';
   return conflicts
@@ -12,12 +13,26 @@ function describeAddressConflicts(conflicts) {
 }
 
 // The one-line service summary shown in camera settings.
+/**
+ * The part of the answer of /health that this line reads.
+ * @typedef {{
+ *   go2rtc: {available: boolean, streamsReadable: boolean, version: string | null},
+ *   build?: {baseVersion?: string, backportVersion?: string, sha256?: string, go2rtcLibrary?: string} | null,
+ *   device: {
+ *     issue: string | null, manifestVerified: boolean, sessions: number, processes: number,
+ *     addressSettingsIssue?: string | null, addressRecoveryPending?: number, addressRecoveryOrphans?: number | null,
+ *     addressRecoveryIssue?: string | null, addressConflicts?: unknown
+ *   }
+ * }} Health
+ */
+/** @param {Health} health */
 export function describeCameraHealth(health) {
   const engine = !health.go2rtc.available
     ? 'go2rtc אינו זמין'
     : !health.go2rtc.streamsReadable
       ? 'go2rtc פועל, רשימת הערוצים אינה זמינה'
       : 'go2rtc ' + health.go2rtc.version;
+  /** @type {Partial<Record<string, string>>} */
   const issues = {
     missingExecutable: 'מנוע ההקלטות חסר',
     missingConfiguration: 'הגדרות המצלמות חסרות',
@@ -27,14 +42,15 @@ export function describeCameraHealth(health) {
     addressSettingsInvalid: 'קובץ כתובות פגום. הקובץ המקורי נשמר',
     addressSettingsUnreadable: 'קובץ כתובות אינו נגיש',
   };
-  const device = issues[health.device.issue] ?? 'מנוע ההקלטות זמין';
+  const device = issues[health.device.issue ?? ''] ?? 'מנוע ההקלטות זמין';
+  const settingsIssue = issues[health.device.addressSettingsIssue ?? ''];
   const build = health.device.manifestVerified ? health.build : null;
   const bridge =
     build && /^\d+\.\d+\.\d+$/.test(build.baseVersion ?? '')
       ? 'Xiaomi מותאם · בסיס ' +
         build.baseVersion +
         (/^\d+\.\d+\.\d+$/.test(build.backportVersion ?? '') ? ' · תיקונים מ־' + build.backportVersion : '') +
-        (/^[a-f0-9]{64}$/.test(build.sha256 ?? '') ? ' · בנייה ' + build.sha256.slice(0, 8) : '') +
+        (/^[a-f0-9]{64}$/.test(build.sha256 ?? '') ? ' · בנייה ' + build.sha256?.slice(0, 8) : '') +
         (/^\d+\.\d+\.\d+$/.test(build.go2rtcLibrary ?? '') ? ' · go2rtc פנימי ' + build.go2rtcLibrary : '') +
         ' · גיבוב תואם'
       : '';
@@ -45,7 +61,7 @@ export function describeCameraHealth(health) {
     ' חיבורים ישירים · ' +
     health.device.processes +
     ' תהליכי מצלמות' +
-    (issues[health.device.addressSettingsIssue] ? ' · ' + issues[health.device.addressSettingsIssue] : '') +
+    (settingsIssue ? ' · ' + settingsIssue : '') +
     (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '') +
     (health.device.addressRecoveryOrphans
       ? ' · ' +
@@ -57,7 +73,14 @@ export function describeCameraHealth(health) {
   );
 }
 
+/**
+ * @param {{
+ *   mount: string, active: () => boolean,
+ *   update: (state: {serviceStatus?: string, serviceBusy?: boolean, serviceReport?: boolean}) => void
+ * }} options
+ */
 export function createServiceCheck({ mount, update, active }) {
+  /** @type {AbortController | undefined} */
   let current;
   return {
     async run() {
@@ -68,7 +91,8 @@ export function createServiceCheck({ mount, update, active }) {
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4500)]);
         const result = await fetch(mount + '/health', { signal });
         if (!result.ok) throw new Error('Camera Hub health is unavailable');
-        const serviceStatus = describeCameraHealth(await readJson(result, signal, 256 * 1024));
+        const health = /** @type {Health} */ (await readJson(result, signal, 256 * 1024));
+        const serviceStatus = describeCameraHealth(health);
         if (!request.signal.aborted) update({ serviceStatus, serviceReport: true });
       } catch {
         if (!request.signal.aborted) update({ serviceStatus: 'לא התקבל מענה מהשירות המקומי' });

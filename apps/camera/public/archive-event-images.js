@@ -1,10 +1,14 @@
 // Event image loading is separate from the recording player and its transport.
+/** @param {HTMLDetailsElement | null | undefined} panel */
 export function archiveEventImages(panel) {
   const list = panel?.querySelector('ul');
   const content = panel?.querySelector('.archive-event-content');
   const lifetime = new AbortController();
-  let observer,
-    queue = [];
+  /** @type {IntersectionObserver | undefined} */
+  let observer;
+  /** @type {HTMLImageElement[]} */
+  let queue = [];
+  /** @type {Set<HTMLImageElement>} */
   const active = new Set();
   function stop() {
     observer?.disconnect();
@@ -20,19 +24,20 @@ export function archiveEventImages(panel) {
     if (lifetime.signal.aborted || !panel?.open) return;
     while (active.size < 2 && queue.length) {
       const image = queue.shift();
-      if (!image.isConnected || image.hasAttribute('src')) continue;
+      if (!image?.isConnected || image.hasAttribute('src')) continue;
       active.add(image);
+      /** @param {boolean} failed */
       const done = failed => {
         if (!active.delete(image)) return;
         image.onload = image.onerror = null;
-        image.parentElement.classList.toggle('image-failed', failed);
+        image.parentElement?.classList.toggle('image-failed', failed);
         if (failed) image.removeAttribute('src');
         else image.dataset.loaded = 'true';
         pump();
       };
       image.onload = () => done(false);
       image.onerror = () => done(true);
-      image.src = image.dataset.url;
+      image.src = image.dataset.url ?? '';
     }
   }
   function watch() {
@@ -42,12 +47,12 @@ export function archiveEventImages(panel) {
       entries => {
         if (observer !== current) return;
         for (const entry of entries) {
+          const target = /** @type {HTMLImageElement} */ (entry.target);
           if (!entry.isIntersecting) {
-            queue = queue.filter(image => image !== entry.target);
+            queue = queue.filter(image => image !== target);
             continue;
           }
-          if (!entry.target.dataset.loaded && !active.has(entry.target) && !queue.includes(entry.target))
-            queue.push(entry.target);
+          if (!target.dataset.loaded && !active.has(target) && !queue.includes(target)) queue.push(target);
         }
         pump();
       },

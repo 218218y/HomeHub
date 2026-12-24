@@ -1,6 +1,12 @@
 // All quantities are media seconds, except the reserve (wall-clock seconds).
 // For compressed 4×/16× output the actual browser rate is often 1, not the
 // requested source rate. A future buffered range never fills the current one.
+/**
+ * @param {TimeRanges} ranges
+ * @param {number} at
+ * @param {number} end
+ * @param {number} rate
+ */
 export function scanBufferDecision(ranges, at, end, rate, refilling = false, allowKnownGap = false) {
   let ahead = 0;
   let boundedByGap = false;
@@ -20,6 +26,7 @@ export function scanBufferDecision(ranges, at, end, rate, refilling = false, all
   return { ahead, reserve, ready: ahead > 0 && ahead + 0.015 >= reserve };
 }
 
+/** @param {{readSpeed: number, requestedSpeed: number, mediaSpeed: number, clientRate?: boolean, streamFinished?: boolean}} state */
 export function needsArchiveRead({ readSpeed, requestedSpeed, mediaSpeed, clientRate, streamFinished }) {
   // Never infer the camera's read mode from an uncompressed response alone.
   // Only an explicit server capability permits an in-place rate change.
@@ -29,6 +36,7 @@ export function needsArchiveRead({ readSpeed, requestedSpeed, mediaSpeed, client
 
 // The catalogue lookup uses integer seconds; media requests use milliseconds.
 // Use one normalized offset for the request, the pending seek and the receipt.
+/** @param {number} offset @param {number} duration */
 export function archiveSeekOffset(offset, duration) {
   return Math.round(Math.min(Math.max(0, offset), Math.max(0, duration - 0.15)) * 1000) / 1000;
 }
@@ -36,6 +44,7 @@ export function archiveSeekOffset(offset, duration) {
 // Progressive continuation can start before the full successor is verified.
 // Adapt only its scheduling lead, never the boundary or receipt validation.
 // Keep the existing minimum, and cap early reads to limit resource usage.
+/** @param {number} firstMediaMs */
 export function archivePrefetchLead(firstMediaMs) {
   if (!Number.isFinite(firstMediaMs) || firstMediaMs < 0) return 20;
   return Math.min(60, Math.max(20, (firstMediaMs / 1000) * 2 + 5));
