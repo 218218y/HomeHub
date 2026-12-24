@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readSettings, writeSettings } from './settings-file.mjs';
+import { readSettings, writeSettings } from './settings-file.mts';
 
 const validId = /^(?:device-)?[0-9a-f]{24}$/;
 const validName = name => typeof name === 'string' && name.length > 0 && !/[\0\r\n]/.test(name);

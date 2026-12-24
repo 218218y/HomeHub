@@ -3,7 +3,7 @@ import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { bindDeviceSession } from '../device-session.mjs';
-import { supportsTalk, talkCommand, otherTalkActive } from '../camera-talk.mjs';
+import { supportsTalk, talkCommand, otherTalkActive } from '../camera-talk.mts';
 
 test('qualified talk is bound to the native view, accepts bounded packets and checks expiry', async () => {
   const id = 'e'.repeat(24);

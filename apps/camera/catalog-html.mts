@@ -1,17 +1,25 @@
-const escapeAttribute = value =>
-  value.replace(
-    /[&"'<>]/g,
-    character =>
-      ({
-        '&': '&amp;',
-        '"': '&quot;',
-        "'": '&#39;',
-        '<': '&lt;',
-        '>': '&gt;',
-      })[character],
-  );
+const entities: Record<string, string> = {
+  '&': '&amp;',
+  '"': '&quot;',
+  "'": '&#39;',
+  '<': '&lt;',
+  '>': '&gt;',
+};
+const escapeAttribute = (value: string) => value.replace(/[&"'<>]/g, character => entities[character]!);
 
-export function catalogShell(html, catalog, labels, shortcut) {
+interface CatalogCamera {
+  name: string;
+  label?: string;
+  layoutId?: string;
+  membership?: unknown;
+}
+
+export function catalogShell(
+  html: string,
+  catalog: { cameras: Map<string, CatalogCamera> },
+  labels: Map<string | undefined, object>,
+  shortcut?: string,
+) {
   const cameras = [];
   for (const [id, { name, label, layoutId, membership }] of catalog.cameras) {
     if (shortcut && (layoutId ?? id) !== shortcut) continue;

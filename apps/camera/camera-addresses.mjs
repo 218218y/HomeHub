@@ -1,6 +1,6 @@
 import { addressKey, addressOverrides, privateAddress } from './camera-persistence.mts';
 export { addressKey, privateAddress } from './camera-persistence.mts';
-import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
+import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 
 function sourceMatches(observed, configured) {
   if (observed.username === '***' && !observed.password) {

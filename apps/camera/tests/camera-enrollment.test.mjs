@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { cameraEnrollment } from '../camera-enrollment.mjs';
+import { cameraEnrollment } from '../camera-enrollment.mts';
 
 test('Xiaomi enrollment scopes its challenge to the initiating browser and commits only after the worker exits', async t => {
   let origin;
@@ -59,6 +59,8 @@ test('Xiaomi enrollment scopes its challenge to the initiating browser and commi
       headers: { Origin: caller, 'X-Camera-Action': 'xiaomi-account', 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+  // A page may cancel after the attempt is already over.
+  assert.equal((await post({ action: 'cancel' })).status, 200);
   const input = { action: 'start', username: 'fixture', password: 'fixture-secret', region: 'de' };
   assert.equal((await post(input, 'https://foreign.invalid')).status, 403);
   const challenge = await (await post(input)).json();

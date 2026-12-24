@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addressLookupGate } from '../connection-recovery.mjs';
-import { motorStepGate } from '../device-request.mjs';
+import { addressLookupGate } from '../connection-recovery.mts';
+import { motorStepGate } from '../device-request.mts';
 
 test('motor steps are spaced per physical camera', () => {
   let at = 0;

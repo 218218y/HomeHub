@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { conflictLines, createAddressConflicts } from '../address-conflicts.mjs';
+import { conflictLines, createAddressConflicts } from '../address-conflicts.mts';
 
 const report = (host, other) => JSON.stringify({ addressConflict: { host, other } }) + '\n';
 

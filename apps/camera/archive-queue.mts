@@ -1,17 +1,28 @@
 import { DeviceError } from './device-protocol.mts';
 
+interface Job {
+  catalogue: boolean;
+  cancel: (reason: unknown) => void;
+  start: () => Promise<void>;
+}
+
 export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
-  const groups = new Map();
+  const groups = new Map<string, Job[]>();
   let size = 0;
   let closed = false;
 
-  async function run(group, signal, task, { catalogue = false, onPromote } = {}) {
+  async function run<T>(
+    group: string,
+    signal: AbortSignal,
+    task: () => Promise<T>,
+    { catalogue = false, onPromote }: { catalogue?: boolean; onPromote?: (promote: () => void) => void } = {},
+  ): Promise<T> {
     signal.throwIfAborted();
     const queue = groups.get(group) ?? [];
     if (closed) throw new DeviceError('cameraUnavailable', 503);
     if (queue.length >= perCamera || size >= capacity) throw new DeviceError('cameraBusy', 429);
-    const { promise, resolve, reject } = Promise.withResolvers();
-    const job = {
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    const job: Job = {
       catalogue,
       cancel(reason) {
         signal.removeEventListener('abort', aborted);
@@ -32,7 +43,7 @@ export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
         } finally {
           queue.shift();
           size--;
-          if (queue.length) void queue[0].start();
+          if (queue[0]) void queue[0].start();
           else groups.delete(group);
         }
       },
@@ -68,7 +79,7 @@ export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
     get size() {
       return size;
     },
-    has: group => groups.has(group),
+    has: (group: string) => groups.has(group),
     run,
     close,
   };

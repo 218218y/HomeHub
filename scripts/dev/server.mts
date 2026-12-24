@@ -15,7 +15,7 @@ import type { LightingSandbox } from './lighting.mts';
 import type { Resource } from './resources.mts';
 import { eventTransport } from './events.mts';
 import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mts';
-import { catalogShell } from '../../apps/camera/catalog-html.mjs';
+import { catalogShell } from '../../apps/camera/catalog-html.mts';
 import { cameraPublicAssets } from '../../apps/camera/camera-public-assets.mjs';
 import { cameraLayoutId } from '../../apps/camera/public/camera-inventory.js';
 

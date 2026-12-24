@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "module": "NodeNext",
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "exactOptionalPropertyTypes": true,

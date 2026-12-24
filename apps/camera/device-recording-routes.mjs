@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { archiveRecordingSource } from './archive-recording.mts';
 import { cameraInventory } from './device-inventory.mjs';
 import { DeviceError } from './device-protocol.mts';
-import { input, targetFor, viewId } from './device-request.mjs';
+import { input, targetFor, viewId } from './device-request.mts';
 import { liveRecordingSource } from './live-recording.mts';
 
 const archiveCaptureLimit = 2;
