@@ -11,6 +11,7 @@ import {
   type Snapshot,
 } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
+import { WeekdayPicker } from '../../../../../shared/ui/react/WeekdayPicker';
 import { localizedRoom } from './map/roomNames';
 import { Modal } from './Modal';
 import { demoMaps } from './demo';
@@ -444,19 +445,13 @@ export function Schedules({
                 </label>
               )}
             </div>
-            <div className="schedule-week" role="group" aria-label={t('scheduleDays')}>
-              {days.map((day, index) => (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  key={day}
-                  aria-pressed={draft.days[index]}
-                  onClick={() => setDraft({ ...draft, days: draft.days.map((on, i) => (i === index ? !on : on)) })}
-                >
-                  {t(day)}
-                </button>
-              ))}
-            </div>
+            <WeekdayPicker
+              label={t('scheduleDays')}
+              names={days.map(day => t(day))}
+              buttonClass="secondary-button"
+              chosen={day => draft.days[day]!}
+              toggle={day => setDraft({ ...draft, days: draft.days.map((on, i) => (i === day ? !on : on)) })}
+            />
             <div className="room-choices" role="group" aria-label={t('rooms')}>
               {rooms.map(room => (
                 <button
@@ -617,20 +612,14 @@ export function Schedules({
               </label>
             </div>
             {timing.original.weekly && (
-              <div className="schedule-week" role="group" aria-label={t('scheduleDays')}>
-                {days.map((day, index) => (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    key={day}
-                    aria-pressed={timing.days[index]}
-                    disabled={busy}
-                    onClick={() => setTiming({ ...timing, days: timing.days.map((on, i) => (i === index ? !on : on)) })}
-                  >
-                    {t(day)}
-                  </button>
-                ))}
-              </div>
+              <WeekdayPicker
+                label={t('scheduleDays')}
+                names={days.map(day => t(day))}
+                buttonClass="secondary-button"
+                disabled={busy}
+                chosen={day => timing.days[day]!}
+                toggle={day => setTiming({ ...timing, days: timing.days.map((on, i) => (i === day ? !on : on)) })}
+              />
             )}
             <button
               className="primary-button"

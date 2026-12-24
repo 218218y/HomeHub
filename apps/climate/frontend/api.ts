@@ -254,8 +254,6 @@ export const operatingOptions: Record<string, string> = {
   air: 'אוויר',
   ifeel: 'I-Feel',
 };
-export const days = ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳', 'א׳'];
-export const sundayFirst = [6, 0, 1, 2, 3, 4, 5];
 export const status: Record<string, string> & { verified: string } = {
   verified: 'בוצע ואומת',
   unverified: 'הפקודה לא אומתה',

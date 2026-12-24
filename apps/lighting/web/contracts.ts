@@ -231,4 +231,3 @@ export const clock = new Intl.DateTimeFormat('he-IL', {
 });
 export const hex = (value = 1) => '#' + value.toString(16).padStart(6, '0');
 export const colorNumber = (color: string) => Math.max(1, parseInt(color.slice(1), 16));
-export const weekdays = ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'שבת', 'א׳'];

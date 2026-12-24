@@ -23,8 +23,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .aircare-schedules form label { display: grid; gap: 4px; }
 .aircare-schedules .schedule-enabled { display: flex; align-items: center; }
 .schedule-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--edge); padding-top: 9px; }
-.schedule-buttons, .schedule-days { display: flex; flex-wrap: wrap; gap: 5px; }
-.schedule-days button { flex: 1; min-width: 32px; padding-inline: 5px; }
+.schedule-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
 .badge { padding: 3px 9px; border: 1px solid var(--edge); font-size: .79rem; border-radius: 50px; text-align: center; }
 .badge.online { border-color: var(--accent-soft); color: var(--accent); background: var(--accent-soft); }
 .gauge { max-width: 340px; margin: 26px auto 8px; position: relative; text-align: center; }

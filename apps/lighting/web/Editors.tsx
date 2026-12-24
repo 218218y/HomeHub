@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { actions, colorNumber, hex, weekdays } from './contracts.ts';
+import { WeekdayPicker, weekOrder } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { actions, colorNumber, hex } from './contracts.ts';
 import type { Action, LampState, Profile, Rule, Schedule } from './contracts.ts';
 
 const number = (form: FormData, name: string) => Number(form.get(name));
@@ -294,6 +295,7 @@ export function ScheduleEditor({
 }) {
   const [kind, setKind] = useState<Rule['kind'] | 'countdown'>(existing?.kind ?? 'weekly');
   const [choice, setChoice] = useState(scheduleChoice(existing));
+  const [days, setDays] = useState(existing?.days ?? weekOrder);
   const initialAt = localInput(existing?.at);
   const initialPause = localInput(existing?.paused_until);
   const repeating = kind === 'weekly' || kind === 'range';
@@ -327,7 +329,7 @@ export function ScheduleEditor({
             : null,
       time: repeating ? text(form, 'time') : null,
       end: kind === 'range' ? text(form, 'end') : null,
-      days: repeating ? form.getAll('day').map(Number) : [],
+      days: repeating ? weekOrder.filter(day => days.includes(day)) : [],
       enabled: form.has('enabled'),
       paused_until: paused === initialPause ? (existing?.paused_until ?? null) : paused || null,
     });
@@ -431,14 +433,10 @@ export function ScheduleEditor({
         </div>
         <fieldset hidden={!repeating}>
           <legend>ימי חזרה</legend>
-          <div className="weekdays">
-            {[6, 0, 1, 2, 3, 4, 5].map(day => (
-              <label key={day}>
-                <input name="day" type="checkbox" value={day} defaultChecked={existing?.days.includes(day) ?? true} />
-                {weekdays[day]}
-              </label>
-            ))}
-          </div>
+          <WeekdayPicker
+            chosen={day => days.includes(day)}
+            toggle={day => setDays(days.includes(day) ? days.filter(value => value !== day) : [...days, day])}
+          />
         </fieldset>
         <button className="primary">שמירת התזמון</button>
       </fieldset>

@@ -65,14 +65,17 @@ export function useDeviceFeed<T>(connect: Stream, parse: Decoder<T>, silence: nu
   return value;
 }
 
-export const freshnessLabel = (reading: Reading<unknown>) =>
+export const freshnessLabel = ({ freshness }: Pick<Reading<unknown>, 'freshness'>) =>
   ({
     current: 'מחובר',
     loading: 'מתחבר…',
     refreshing: 'מרענן נתונים…',
     stale: 'החיבור נותק · מידע ישן',
     unavailable: 'השירות אינו זמין',
-  })[reading.freshness];
+  })[freshness];
+/** The notice of a page whose data is no longer current, or nothing. */
+export const freshnessWarning = (reading: Pick<Reading<unknown>, 'freshness'>) =>
+  reading.freshness === 'stale' || reading.freshness === 'unavailable' ? freshnessLabel(reading) : undefined;
 
 export function useOperation() {
   const [busy, setBusy] = useState(false);

@@ -1,3 +1,4 @@
+import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker.tsx';
 import { useEffect, useState } from 'react';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { api, dateTime, plan, result, results, weekdays } from './contracts.ts';
@@ -210,21 +211,17 @@ export function Schedules({
                   </div>
                   <fieldset className="days">
                     <legend>ימים</legend>
-                    {weekdays.map(([id, name]) => (
-                      <label key={id}>
-                        <input
-                          type="checkbox"
-                          checked={draft.days.includes(id)}
-                          onChange={e =>
-                            setDraft({
-                              ...draft,
-                              days: e.target.checked ? [...draft.days, id] : draft.days.filter(day => day !== id),
-                            })
-                          }
-                        />
-                        {name}
-                      </label>
-                    ))}
+                    <WeekdayPicker
+                      chosen={day => draft.days.includes(day)}
+                      toggle={day =>
+                        setDraft({
+                          ...draft,
+                          days: draft.days.includes(day)
+                            ? draft.days.filter(value => value !== day)
+                            : [...draft.days, day],
+                        })
+                      }
+                    />
                   </fieldset>
                   <div className="schedule-actions">
                     <button type="button" onClick={() => setDraft({ ...draft, days: [0, 1, 2, 3, 4, 5, 6] })}>

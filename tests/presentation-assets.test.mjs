@@ -110,6 +110,7 @@ test('one palette names the colours of every application, and every used name is
     'react/home-shortcuts.css',
     'react/view-only-note.css',
     'floating-notice.css',
+    'react/weekday-picker.css',
   ];
   const widget = shared.map(name => 'shared/ui/' + name);
   const applications = {
@@ -118,7 +119,7 @@ test('one palette names the colours of every application, and every used name is
     lighting: [...widget, 'apps/lighting/web/app.css'],
     switcher: [...widget, 'apps/switcher/web/style.css'],
     aircare: [...widget, 'apps/aircare/web/style.css'],
-    climate: [...widget.slice(1), 'apps/climate/frontend/style.css'],
+    climate: [...widget, 'apps/climate/frontend/style.css'],
     dreame: [...widget.slice(1), 'apps/dreame/apps/web/src/styles.css'],
   };
   for (const [id, files] of Object.entries(applications)) {
