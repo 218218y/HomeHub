@@ -53,6 +53,12 @@ class LockTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 locks.lock_from_report(report)
 
+    def test_a_named_update_keeps_every_other_locked_version(self):
+        lock = locks.lock_from_report(self.report(package("Zoo"), package(), package("uvicorn", "0.1")))
+        self.assertEqual(locks.kept_versions(lock, ["Uvicorn"]), "example-pkg==1.2.3\nzoo==1.2.3\n")
+        with self.assertRaises(ValueError):
+            locks.kept_versions(lock, ["unknown"])
+
     def test_build_scripts_use_the_shared_locked_environment(self):
         build_scripts = {
             "aircare": "Build.ps1",

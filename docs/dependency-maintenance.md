@@ -82,6 +82,8 @@ python scripts/Resolve-PythonLocks.py
 python scripts/Resolve-PythonLocks.py --output artifacts/python-lock-candidates-next
 ```
 
+לעדכון חבילה אחת בלי לשנות את האחרות הוסף `--only PACKAGE` (אפשר כמה פעמים).
+
 לאחר סקירת ההבדלים העתק כל `<app>.lock.txt` ל-`apps/<app>/python-build.lock` (רק מתוך סט שנוצר והותקן בהצלחה), והריץ:
 
 ```powershell
@@ -101,7 +103,8 @@ python scripts/test-prepare-python-build.py
 ### סקירת PRים 232–266, 24.12.2026
 
 - שולבו יחד: `@types/react` 19.3.4, הגופן Heebo 5.3.1, ‏`setup-msys2` 2.35.0 (הגיבוב הושווה לתג הרשמי) ו־`base64` 0.23.1 במנוע Dreame. הגרסה 0.22.1 נשארת לצידה, כי `dreame-map` ו־`reqwest` עדיין דורשים אותה.
-- Uvicorn 0.58.0 (‏263–266) נדחה. השינויים מאז 0.54.0 עוסקים בעיקר ב־HTTP/2, בכמה תהליכי שרת ובמאזני עומס, שאינם בשימוש כאן, ולא נמצא בהם תיקון אבטחה. ה־PRים נכשלים כי אינם מחדשים את `python-build.lock`, וחידוש מלא מכניס גם את pycryptodome 4.8.0, שקובץ שלו (`_raw_aes.pyd`) הועבר להסגר על ידי Windows Defender במחשב הפיתוח. יש לעדכן את ארבעת היישומים יחד, לאחר בירור החסימה.
+- Uvicorn עודכן ל־0.58.0 בארבעת היישומים יחד (במקום ‏263–266, שנכשלו כי אינם מחדשים את `python-build.lock`). הנעילה חודשה עם `--only uvicorn`, ולכן כל שאר החבילות נשארו בגרסתן. pycryptodome נשאר ב־4.7.0: קובץ של 4.8.0 (`_raw_aes.pyd`) הועבר להסגר על ידי Windows Defender במחשב הפיתוח, ויש לברר זאת לפני עדכון מלא.
+- פעולות GitHub עודכנו יחד: checkout 7.0.1 (‏282), setup-node 7.2.0, setup-go 7.1.0 ו־upload-artifact 7.0.2. הגרסאות הקודמות נכתבו ל־Node 20, ש־GitHub הוציא משימוש. השינויים השוברים אינם נוגעים לכאן: אין `pull_request_target` או `workflow_run`, אין `packageManager` ב־`package.json`, וגרסת Go מוצמדת.
 
 ## מצב go2rtc, 17 בדצמבר 2026
 

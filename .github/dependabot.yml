@@ -32,9 +32,10 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
     groups:
-      python-patches:
+      # The four applications share their server and web packages, so they move together.
+      python-maintenance:
         patterns: ["*"]
-        update-types: ["patch"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: cargo
     directory: /apps/dreame
     schedule: { interval: weekly, day: wednesday }
@@ -62,6 +63,6 @@ updates:
     schedule: { interval: weekly, day: thursday }
     open-pull-requests-limit: 1
     groups:
+      # Major versions too: they mostly change the Node version that the actions run on.
       actions-maintenance:
         patterns: ["*"]
-        update-types: ["minor", "patch"]
