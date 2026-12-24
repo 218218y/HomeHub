@@ -31,7 +31,7 @@
 
 בסיס העבודה הוא `cb51793730f7a5dfe34ba3324d8e3cd011849368`. אין התאמת תוכן מוכחת לארכיון `HomeHub(20261217-130105).zip` בעל SHA-256 ‏`414cb961c6683624337ce50c64934ca4af627d804b85e1475226d7bae2bb88fc`. התוצאות הקודמות אינן אישור לארכיון.
 
-ב־L20 שוחזרה בקשת הסרה בעקבות נתק והגעה לכתיבת מפה מדומה לאחר פקיעת חלון התנועה. [בדיקת הדפדפן](../apps/dreame/tests/reliability.spec.ts), [תרחיש המתאם](../tests/cluster/dreame-history-run.test.mjs), [בדיקות PostgreSQL](../tests/cluster/dreame-map-hold.sql) ו[בדיקות המנוע](../apps/dreame/services/dreame-engine/src/exclusion_run/release.rs) מכסות חלקים שונים של המסלול. [תנאי פריסה ושחזור](../apps/dreame/docs/native-shortcuts.md) כוללים את מיגרציה 040. אין אישור לפריסה חיה, להתקנה ולנסיגה על מחשב מבודד, למדידת הפסקות פיזיות או להרצת 72 שעות. ראיות CI משויכות לכל PR ולקומיט שלו.
+ב־L20 שוחזרה בקשת הסרה בעקבות נתק והגעה לכתיבת מפה מדומה לאחר פקיעת חלון התנועה. [בדיקת הדפדפן](../apps/dreame/tests/shortcut-zone.spec.ts), [תרחיש המתאם](../tests/cluster/dreame-history-run.test.mjs), [בדיקות PostgreSQL](../tests/cluster/dreame-map-hold.sql) ו[בדיקות המנוע](../apps/dreame/services/dreame-engine/src/exclusion_run/release.rs) מכסות חלקים שונים של המסלול. [תנאי פריסה ושחזור](../apps/dreame/docs/native-shortcuts.md) כוללים את מיגרציה 040. אין אישור לפריסה חיה, להתקנה ולנסיגה על מחשב מבודד, למדידת הפסקות פיזיות או להרצת 72 שעות. ראיות CI משויכות לכל PR ולקומיט שלו.
 
 [תיקון L20](https://github.com/218218y/HomeHub/pull/189) עבר את כל 15 משימות [Windows Quality](https://github.com/218218y/HomeHub/actions/runs/50064462489) בקומיט `e894775`. [Windows Candidate](https://github.com/218218y/HomeHub/actions/runs/50064462537) הוא מסלול נפרד.
 
@@ -162,7 +162,7 @@
 | שלב | סטטוס | ראיה / מה נשאר |
 |---|---|---|
 | 01 קו בסיס | **לא הושלם** | אין קישור מוכח בין הארכיון לקומיט. ראיית CI משויכת לכל PR; Candidate אינו נבדק לפני מיזוג (כלל עבודה). נתוני בדיקה מסוננים ומדדי קו בסיס טרם נאספו |
-| 02 אובדן תשובה תחת אזור | **הושלם בקוד** (PR ‏189) | הדף אינו מבקש הסרה כפיצוי על תשובה שאבדה; בדיקות: `reliability.spec.ts` (‏`lostStart`), ‏`tests/cluster/dreame-history-run.test.mjs`, ‏`dreame-map-hold.sql`, ‏`release.rs`. חלונות 5 ו־20 הדקות טרם נמדדו בחומרה |
+| 02 אובדן תשובה תחת אזור | **הושלם בקוד** (PR ‏189) | הדף אינו מבקש הסרה כפיצוי על תשובה שאבדה; בדיקות: `shortcut-zone.spec.ts` (‏`lost start reply`), ‏`tests/cluster/dreame-history-run.test.mjs`, ‏`dreame-map-hold.sql`, ‏`release.rs`. חלונות 5 ו־20 הדקות טרם נמדדו בחומרה |
 | 03 בעלות עמידה על רצף ההפעלה | **חלקי** | מיגרציה 040 מוסיפה הרשאת התחלה אחת לבקשה, לבעל ולחלון (`shortcut_request/actor/until/admitted`) ויכולת `shortcut_v2`. **לא נבנה** יומן מעברים מלא כבתכנית (בעלות על כל שלב, מבצע יורש שמברר בלבד). מיגרציה 040 הוחלה בייצור ב־17.12.2026 (באישור הבעלים, בלי ריצה פעילה) |
 | 04 קבלה על התקנה ושחזור | **לא בוצע** | דורש מכונה מבודדת |
 | 05 חוזה תשובות אחד | **הושלם** (PR ‏187, ‏190 ופעולה זו) | קורא JSON חסום אחד (`shared/ui/bounded-json.js`) בכרטיסים, בשער, במצלמות, ב־Dreame ובחשבון Xiaomi של Camera. נותרו קריאות ללא גבול רק במקורות בינאריים או זרמים |

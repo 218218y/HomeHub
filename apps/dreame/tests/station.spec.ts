@@ -1,0 +1,190 @@
+import { expect, test } from '@playwright/test';
+import { emptySnapshot } from '../packages/api-contracts';
+import type { Snapshot } from '../packages/api-contracts';
+import { device, expandRobotSettings, mockBridge } from './support/dreame-page';
+
+test('dashboard can pause, resume and cancel station work and replace drying after confirmation', async ({ page }) => {
+  await page.goto('/');
+  const controls = page.locator('.dashboard .controls');
+  await controls.getByRole('button', { name: 'שטיפת מגבים', exact: true }).click();
+  const status = page.locator('.map-status .control-state');
+  await expect(status).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'השהיית שטיפת מגבים' }).click();
+  await expect(status).toHaveText('שטיפת המגבים הושהתה');
+  await controls.getByRole('button', { name: 'המשך שטיפת מגבים' }).click();
+  await expect(status).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
+  await page.getByRole('button', { name: 'השאר את הפעולה הקיימת' }).click();
+  await expect(status).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול' }).click();
+  await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+  await controls.getByRole('button', { name: 'ייבוש מגבים', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'עצירת ייבוש', exact: true })).toHaveAttribute(
+    'data-active-action',
+    'true',
+  );
+  await expect(status).toHaveText('המגבים מתייבשים');
+  await controls.getByRole('button', { name: 'התחל ניקיון חדש', exact: true }).click();
+  await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
+  await expect(status).toHaveText('מנקה כעת');
+  await controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
+  await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
+  await expect(controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+});
+
+test('maintenance resets only the confirmed counter and history shows each job path', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'תחנת עגינה', exact: true }).click();
+  const sensors = page.locator('.life').filter({ hasText: 'חיישנים' });
+  await expect(sensors).toContainText('8 שעות נותרו');
+  await expect(page.locator('.life').filter({ hasText: 'יוני כסף' })).toContainText('65%');
+  await page.getByRole('button', { name: 'איפוס מונה · חיישנים' }).click();
+  const confirm = page.getByRole('dialog');
+  await expect(confirm).toContainText('חיישנים');
+  await confirm.getByRole('button', { name: 'איפוס מונה', exact: true }).click();
+  await expect(sensors).toContainText('100%');
+  await expect(page.locator('.life').filter({ hasText: 'יוני כסף' })).toContainText('65%');
+  await page.getByRole('button', { name: 'היסטוריית ניקיון', exact: true }).click();
+  const jobs = page.getByRole('button', { name: /הצגת הניקיון/ });
+  await jobs.first().click();
+  await expect(page.getByRole('heading', { name: 'מפת הניקיון' })).toBeVisible();
+  const path = page.locator('.history-map .clean-path');
+  const first = await path.getAttribute('d');
+  await jobs.nth(1).click();
+  await expect(path).toBeVisible();
+  await expect(path).not.toHaveAttribute('d', first!);
+});
+
+test('station maintenance is unavailable while busy or not reported by the engine', async ({ page }) => {
+  await mockBridge(page, {
+    phase: 'stationBusy',
+    workActive: true,
+    canCancel: false,
+    stationStatus: 'stationDrainingWater',
+    stationMaintenance: [{ kind: 'drainRobotWater', available: false }],
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Water system and dock maintenance' });
+  await expect(panel.getByRole('button', { name: 'Empty robot water tank' })).toBeDisabled();
+  await expect(panel.getByRole('status')).toHaveText('Draining water');
+  await page.getByRole('button', { name: 'Dock station', exact: true }).click();
+  await expect(panel.getByRole('status')).toHaveText('Draining water');
+  await expect(panel.getByRole('button', { name: 'Empty robot water tank' })).toBeDisabled();
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    { ...emptySnapshot, connection: 'online', phase: 'docked', device, stationMaintenance: [] },
+  );
+  await expect(panel).toHaveCount(0);
+});
+
+test('station service during cleaning never sends a task replacement', async ({ page }) => {
+  await mockBridge(page, {
+    phase: 'cleaning',
+    workActive: true,
+    canCancel: true,
+    station: ['wash', 'empty'],
+    stationAfterCancel: ['wash', 'empty', 'dry'],
+  });
+  const sent: string[] = [];
+  await page.route('**/api/v1/commands', async route => {
+    const body = route.request().postDataJSON();
+    expect(body.interrupt).toBeUndefined();
+    sent.push(body.command.kind);
+    await route.fulfill({ json: { id: body.id, status: 'accepted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Wash pads and continue cleaning', exact: true }).click();
+  await expect.poll(() => sent).toEqual(['wash']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Empty dust and continue cleaning', exact: true }).click();
+  await expect.poll(() => sent).toEqual(['wash', 'empty']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('a legacy bridge offering station service only after cancellation cannot cancel cleaning', async ({ page }) => {
+  await mockBridge(page, {
+    phase: 'cleaning',
+    workActive: true,
+    canCancel: true,
+    station: [],
+    stationAfterCancel: ['wash', 'empty'],
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /Wash pads|Empty dust/ })).toHaveCount(0);
+});
+
+test('manual drying duration sends a single setting and wash frequency is read-only', async ({ page }) => {
+  await mockBridge(page, {
+    deviceSettings: {
+      autoDry: true,
+      smartDrying: false,
+      silentDrying: false,
+      dryingTime: 3,
+      selfClean: true,
+      washFrequency: { method: 'area', interval: 15 },
+    },
+  });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  const control = page.getByRole('combobox', { name: 'Pad drying duration', exact: true });
+  await expect(control).toBeEnabled();
+  await expect(control.locator('option')).toHaveCount(3);
+  await expect(page.getByText('By area · 15 m²', { exact: true })).toBeVisible();
+  await control.selectOption('4');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dryingTime', value: 4 } }]);
+});
+
+test('pad drying fills a bar by its reported percentage on the main and station pages', async ({ page }) => {
+  await mockBridge(page, { phase: 'stationBusy', stationStatus: 'stationDrying', dryingProgress: 42 });
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'Drying pads', exact: true });
+  const bar = card.getByRole('progressbar', { name: 'Drying progress' });
+  // The part that is still to come must be visibly empty, not only named by the number.
+  const share = () =>
+    bar.evaluate(track => {
+      const fill = track.firstElementChild!;
+      return {
+        filled: Math.round((fill.getBoundingClientRect().width / track.getBoundingClientRect().width) * 100),
+        height: fill.getBoundingClientRect().height,
+        distinct: getComputedStyle(fill).backgroundColor !== getComputedStyle(track).backgroundColor,
+      };
+    });
+  for (const open of [async () => {}, () => page.getByRole('button', { name: 'Dock station', exact: true }).click()]) {
+    await open();
+    await expect(card).toContainText('42%');
+    await expect(bar).toHaveAttribute('aria-valuenow', '42');
+    await expect.poll(share).toEqual({ filled: 42, height: 10, distinct: true });
+  }
+  const publish = (patch: Partial<Snapshot>) =>
+    page.evaluate(
+      value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+      {
+        ...emptySnapshot,
+        connection: 'online',
+        device,
+        phase: 'stationBusy',
+        stationStatus: 'stationDrying',
+        ...patch,
+      } satisfies Snapshot,
+    );
+  await publish({ dryingProgress: null });
+  await expect(card).toContainText('The percentage appears with the robot’s next report');
+  await expect(bar).not.toHaveAttribute('aria-valuenow');
+  await expect.poll(async () => (await share()).filled).toBe(0);
+  await publish({ phase: 'docked', stationStatus: 'stationIdle', dryingProgress: 42 });
+  await expect(card).toHaveCount(0);
+});

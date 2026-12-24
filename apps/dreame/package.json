@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "playwright test",
+    "test": "tsc -p tsconfig.tests.json && playwright test",
     "test:contracts": "node --experimental-strip-types --test contract-tests/api-contracts.test.mjs contract-tests/map-repository.test.mjs contract-tests/cleaning-zones.test.mjs contract-tests/robot-settings-groups.test.mjs contract-tests/cleaning-view.test.mjs contract-tests/native-shortcut-research.test.mjs contract-tests/native-shortcut-zone.test.mjs"
   },
   "dependencies": {
