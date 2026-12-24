@@ -1,0 +1,455 @@
+//! Follows one robot from its selection until another is selected: reports, status reads and maps.
+mod floors;
+
+use super::{Observation, publish_status, update_freshness};
+use crate::fault::Intact;
+use crate::{App, account::device, maps, recovery, telemetry, timestamp};
+use dreame::robot::ConnectionState;
+use dreame::{Event, Robot};
+use dreame_cloud::{CloudClient, DeviceInfo};
+use floors::{FloorRead, FrameRead};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, watch};
+use tokio::time::{Interval, MissedTickBehavior};
+use uuid::Uuid;
+
+/// A read in the background. Dropping it ends the read, so an answer about an old floor cannot arrive.
+struct ScopedJob(tokio::task::JoinHandle<()>);
+
+impl ScopedJob {
+    fn spawn(work: impl Future<Output = ()> + Send + 'static) -> Option<Self> {
+        Some(Self(tokio::spawn(work)))
+    }
+}
+
+impl Drop for ScopedJob {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn idle(job: Option<&ScopedJob>) -> bool {
+    job.is_none_or(|job| job.0.is_finished())
+}
+
+struct Timers {
+    // Map downloads have their own cadence, so they never block MQTT event consumption.
+    maps: Interval,
+    progress: Interval,
+    // The manual-drive view needs position updates outside a cleaning job.
+    // Read only the existing cloud frame; never send request_map while steering.
+    drive_pose: Interval,
+    visible_pose: Interval,
+    refresh: Interval,
+    freshness: Interval,
+}
+
+impl Timers {
+    async fn start() -> Self {
+        let every = |seconds, missed| {
+            let mut timer = tokio::time::interval(Duration::from_secs(seconds));
+            timer.set_missed_tick_behavior(missed);
+            timer
+        };
+        let mut refresh = every(45, MissedTickBehavior::Delay);
+        refresh.tick().await;
+        Self {
+            maps: every(120, MissedTickBehavior::Delay),
+            progress: every(20, MissedTickBehavior::Delay),
+            drive_pose: every(3, MissedTickBehavior::Skip),
+            visible_pose: every(2, MissedTickBehavior::Skip),
+            refresh,
+            freshness: every(5, MissedTickBehavior::Skip),
+        }
+    }
+}
+
+/// What the robot does now, as the last report says.
+#[derive(Default)]
+struct Activity {
+    job: bool,
+    scope: Option<String>,
+    moving_cleaner: bool,
+    returning: bool,
+    working: bool,
+    charging: bool,
+    paused: bool,
+}
+
+impl Activity {
+    fn of(snapshot: &Value) -> Self {
+        Self {
+            job: snapshot["cleaningJob"].as_bool().unwrap_or(false),
+            scope: snapshot["cleaningScope"].as_str().map(str::to_owned),
+            moving_cleaner: snapshot["phase"] == "cleaning",
+            returning: super::returning_to_dock(snapshot),
+            working: snapshot["workActive"] == true,
+            charging: snapshot["charging"] == true,
+            paused: snapshot["phase"] == "paused",
+        }
+    }
+}
+
+struct Worker<'a> {
+    app: &'a App,
+    epoch: u64,
+    client: Arc<CloudClient>,
+    id: Uuid,
+    info: DeviceInfo,
+    robot: Arc<Robot>,
+    events: Option<dreame::Events>,
+    timers: Timers,
+    activity: Activity,
+    /// The last scope that was reported during this job.
+    job_scope: Option<String>,
+    job_generation: u64,
+
+    version: u8,
+    tracker: maps::LiveMap,
+    /// The floor whose live frames are followed, and how it was recognized.
+    active_id: Option<i64>,
+    active_authority: Option<maps::FloorAuthority>,
+    floor_generation: u64,
+    last_frame: Option<Instant>,
+    last_floor_read: Option<Instant>,
+    last_full_request: Option<Instant>,
+
+    requested_maps: watch::Receiver<u64>,
+    last_map_request: u64,
+    map_refresh_pending: bool,
+    refresh_after_transition: bool,
+    map_retries: u64,
+
+    pending_map: Option<ScopedJob>,
+    pending_progress: Option<ScopedJob>,
+    pending_status: Option<ScopedJob>,
+    pending_discovery: Option<ScopedJob>,
+    next_discovery: Instant,
+    floors: (mpsc::Sender<FloorRead>, mpsc::Receiver<FloorRead>),
+    frames: (mpsc::Sender<FrameRead>, mpsc::Receiver<FrameRead>),
+    discovered: (mpsc::Sender<Robot>, mpsc::Receiver<Robot>),
+}
+
+pub(crate) async fn run_worker(
+    app: &App,
+    epoch: u64,
+    client: Arc<CloudClient>,
+    id: Uuid,
+    info: DeviceInfo,
+) {
+    let mut robot = Robot::cloud(client.clone(), info.clone());
+    let _ =
+        tokio::time::timeout(Duration::from_secs(35), robot.discover(&Default::default())).await;
+    let robot = Arc::new(robot);
+    let started = Instant::now();
+    if let Ok(Ok((status, cache))) =
+        tokio::time::timeout(Duration::from_secs(12), telemetry::read(&robot)).await
+    {
+        publish_status(
+            app,
+            epoch,
+            &robot,
+            &status,
+            started,
+            Observation::Http(cache),
+        );
+    }
+    app.update(epoch, |live| {
+        live.robot = Some(robot.clone());
+        live.snapshot["device"] = device(id, &robot.cloud_link().device);
+        live.snapshot["exclusionBusy"] =
+            json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+        crate::exclusion_run::project_authority(&app.data_dir, id, &mut live.snapshot);
+        if live.snapshot["connection"] == "connecting" {
+            live.snapshot["connection"] = json!("stale");
+        }
+        live.snapshot["freshness"]["capabilities"] = json!(robot.capabilities().is_some());
+    });
+    let version = maps::map_version(&robot);
+    let mut worker = Worker {
+        app,
+        epoch,
+        client,
+        id,
+        info,
+        events: robot.events().ok(),
+        robot,
+        timers: Timers::start().await,
+        activity: Activity::default(),
+        job_scope: None,
+        job_generation: 0,
+        version,
+        tracker: maps::LiveMap::new(version),
+        active_id: None,
+        active_authority: None,
+        floor_generation: 0,
+        last_frame: None,
+        last_floor_read: None,
+        last_full_request: None,
+        requested_maps: app.map_updates.subscribe(),
+        last_map_request: 0,
+        map_refresh_pending: false,
+        refresh_after_transition: false,
+        map_retries: 0,
+        pending_map: None,
+        pending_progress: None,
+        pending_status: None,
+        pending_discovery: None,
+        next_discovery: Instant::now() + Duration::from_secs(90),
+        floors: mpsc::channel(1),
+        frames: mpsc::channel(1),
+        discovered: mpsc::channel(1),
+    };
+    while worker.observe_activity() && worker.step().await {}
+}
+
+impl Worker<'_> {
+    /// Waits for the next report, answer or timer, and handles it. `false`: another robot was selected.
+    async fn step(&mut self) -> bool {
+        tokio::select! {
+            _ = self.timers.freshness.tick() => self.check_freshness(),
+            Ok(()) = self.requested_maps.changed() => {
+                self.map_refresh_pending = true;
+                self.map_retries = 0;
+                self.timers.maps.reset_immediately();
+                self.timers.refresh.reset_immediately();
+            }
+            _ = self.timers.maps.tick() => self.read_floors(),
+            _ = self.timers.drive_pose.tick() => self.follow_drive(),
+            _ = self.timers.visible_pose.tick() => self.follow_for_viewers(),
+            _ = self.timers.progress.tick() => self.follow_job(),
+            _ = self.timers.refresh.tick() => self.refresh(),
+            Some(robot) = self.discovered.1.recv() => self.replace_robot(robot),
+            Some(read) = self.floors.1.recv() => return self.floors_read(read),
+            Some(read) = self.frames.1.recv() => self.frame_read(read),
+            event = next_event(&mut self.events) => self.event(event),
+        }
+        true
+    }
+
+    /// Notices a job that began, ended or paused since the last step.
+    fn observe_activity(&mut self) -> bool {
+        let now = {
+            let live = self.app.live.read().intact();
+            if live.epoch != self.epoch || live.snapshot["connection"] == "reauthRequired" {
+                return false;
+            }
+            Activity::of(&live.snapshot)
+        };
+        let before = &self.activity;
+        if before.working && !now.working
+            || !before.charging && now.charging
+            || !before.paused && now.paused
+        {
+            self.map_retries = 0;
+            self.refresh_after_transition = true;
+            self.timers.maps.reset_immediately();
+        }
+        let changed_scope = now
+            .scope
+            .as_ref()
+            .zip(self.job_scope.as_ref())
+            .is_some_and(|(now, before)| now != before);
+        if now.job && (!before.job || changed_scope) {
+            self.begin_job();
+        }
+        if !now.job || now.scope.is_some() {
+            self.job_scope.clone_from(&now.scope);
+        }
+        self.activity = now;
+        true
+    }
+
+    fn begin_job(&mut self) {
+        self.job_generation += 1;
+        self.forget_frames();
+        self.app.update(self.epoch, |live| {
+            if let Some(overlay) = live.snapshot["live"].as_object_mut() {
+                overlay.remove("path");
+                overlay.remove("coverage");
+                overlay.remove("activity");
+                overlay.insert("activeRooms".into(), json!([]));
+                overlay.remove("activeZones");
+            }
+            live.snapshot["freshness"]["progressAt"] = Value::Null;
+        });
+        self.timers.progress.reset_immediately();
+    }
+
+    fn check_freshness(&self) {
+        let Self {
+            app,
+            id,
+            epoch,
+            robot,
+            ..
+        } = self;
+        app.update(*epoch, |live| {
+            update_freshness(live);
+            live.snapshot["exclusionBusy"] =
+                json!(crate::exclusion_run::controls_locked(&app.data_dir, *id));
+            crate::exclusion_run::project_authority(&app.data_dir, *id, &mut live.snapshot);
+        });
+        crate::exclusion_run::recover_if_needed(app, *id, *epoch, robot);
+        crate::exclusion_run::release_if_finished(app, *id, *epoch, robot);
+    }
+
+    fn refresh(&mut self) {
+        let (mqtt, last_state) = {
+            let live = self.app.live.read().intact();
+            let freshness = &live.snapshot["freshness"];
+            (freshness["mqtt"] == "online", freshness["robotAt"].as_u64())
+        };
+        let seconds = match (self.activity.job, mqtt) {
+            (true, false) => 15,
+            (true, true) => 30,
+            (false, false) => 35,
+            (false, true) => 65,
+        };
+        self.timers
+            .refresh
+            .reset_after(Duration::from_secs(seconds));
+        if self.events.is_none() {
+            self.events = self.robot.events().ok();
+        }
+        if self.robot.capabilities().is_none()
+            && Instant::now() >= self.next_discovery
+            && last_state.is_some_and(|seen| timestamp().saturating_sub(seen) < 90_000)
+            && idle(self.pending_discovery.as_ref())
+        {
+            self.discover();
+        }
+        if idle(self.pending_status.as_ref()) {
+            self.read_status();
+        }
+    }
+
+    /// Asks again what the robot can do, when it did not answer at the start.
+    fn discover(&mut self) {
+        self.next_discovery = Instant::now() + Duration::from_secs(180);
+        let mut candidate = Robot::cloud(self.client.clone(), self.info.clone());
+        let send = self.discovered.0.clone();
+        self.pending_discovery = ScopedJob::spawn(async move {
+            if matches!(
+                tokio::time::timeout(
+                    Duration::from_secs(35),
+                    candidate.discover(&Default::default())
+                )
+                .await,
+                Ok(Ok(_))
+            ) {
+                let _ = send.send(candidate).await;
+            }
+        });
+    }
+
+    fn replace_robot(&mut self, candidate: Robot) {
+        // A command holds the present robot; the next discovery tries again.
+        let Ok(_gate) = self.app.commands.try_lock() else {
+            return;
+        };
+        let candidate = Arc::new(candidate);
+        let detected = maps::map_version(&candidate);
+        if detected != self.version {
+            self.version = detected;
+            self.leave_floor();
+            self.pending_map = None;
+            self.timers.maps.reset_immediately();
+        }
+        self.pending_status = None;
+        self.events = candidate.events().ok();
+        self.robot = candidate;
+        self.app.update(self.epoch, |live| {
+            live.robot = Some(self.robot.clone());
+            live.snapshot["freshness"]["capabilities"] = json!(true);
+            live.snapshot["freshness"]["mqtt"] = json!("unknown");
+        });
+        self.timers.refresh.reset_immediately();
+    }
+
+    fn read_status(&mut self) {
+        let robot = Arc::clone(&self.robot);
+        let app = Arc::clone(self.app);
+        let epoch = self.epoch;
+        self.pending_status = ScopedJob::spawn(async move {
+            let started = Instant::now();
+            match tokio::time::timeout(Duration::from_secs(12), telemetry::read(&robot))
+                .await
+                .unwrap_or_else(|error| Err(error.into()))
+            {
+                Ok((status, cache)) => publish_status(
+                    &app,
+                    epoch,
+                    &robot,
+                    &status,
+                    started,
+                    Observation::Http(cache),
+                ),
+                Err(error) => read_failed(&app, epoch, &error),
+            }
+        });
+    }
+
+    fn event(&mut self, event: Option<Event>) {
+        match event {
+            Some(Event::Status { status, changed }) => publish_status(
+                self.app,
+                self.epoch,
+                &self.robot,
+                &status,
+                Instant::now(),
+                Observation::Mqtt(&changed),
+            ),
+            Some(Event::MapFrame(frame)) => self.frame_reported(*frame),
+            Some(Event::Connection(ConnectionState::Connected)) => {
+                self.notifications(true, "online");
+                self.timers.refresh.reset_immediately();
+            }
+            Some(Event::Connection(ConnectionState::Waiting { .. } | ConnectionState::Stopped)) => {
+                self.notifications(false, "reconnecting");
+            }
+            None => {
+                self.events = None;
+                self.notifications(false, "offline");
+            }
+            _ => {}
+        }
+    }
+
+    fn notifications(&self, on: bool, state: &str) {
+        self.app.update(self.epoch, |live| {
+            live.telemetry.notifications(on);
+            live.snapshot["freshness"]["mqtt"] = json!(state);
+        });
+    }
+}
+
+fn read_failed(app: &App, epoch: u64, error: &anyhow::Error) {
+    let cloud = error.downcast_ref::<dreame_cloud::Error>();
+    let failure = cloud.map(recovery::failure);
+    // The robot did not answer, but the cloud did.
+    let no_ack = matches!(cloud, Some(dreame_cloud::Error::NoAck));
+    app.update(epoch, |live| {
+        live.snapshot["freshness"]["http"] = json!(if no_ack {
+            "online"
+        } else {
+            failure.unwrap_or("cloud")
+        });
+        if no_ack {
+            live.snapshot["freshness"]["httpAt"] = json!(timestamp());
+        }
+        if failure == Some("authorization") {
+            live.snapshot["connection"] = json!("reauthRequired");
+        }
+        update_freshness(live);
+    });
+}
+
+async fn next_event(events: &mut Option<dreame::Events>) -> Option<Event> {
+    match events {
+        Some(events) => events.next().await,
+        None => std::future::pending().await,
+    }
+}
