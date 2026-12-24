@@ -23,7 +23,7 @@ import {
 import { gatewayHost } from '../platform/gateway-host.mts';
 import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mts';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
-import { mountedHtml, mountedCss } from '../platform/gateway-proxy.mts';
+import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { appPolicy } from '../platform/gateway-policy.mts';
 import { gatewayBinding } from '../platform/gateway-network.mts';
@@ -74,25 +74,9 @@ test('LAN settings accept only private addresses and bounded private subnets', (
   }
 });
 
-test('mounted pages contain the portal link when the local HomeHub port was changed', () => {
-  const html =
-    '<a href="http://127.0.0.1:43210/">Home</a><a href="http://127.0.0.1:43211/">Other</a><script src="/app.js"></script>';
-  assert.equal(
-    mountedHtml(html, 'lighting', 'http://127.0.0.1:43210'),
-    '<a href="/">Home</a><a href="http://127.0.0.1:43211/">Other</a><script src="/apps/lighting/app.js"></script>',
-  );
-});
-
-test('Mounted assets stay inside their application, with one portal manifest', () => {
-  const css = `@font-face{src:url(/assets/heebo-a.woff2),url("/assets/heebo-b.woff2?v=1"),url('../assets/heebo-c.woff2');} .x{background:url(https://example.com/assets/x.svg)}`;
-  assert.equal(
-    mountedCss(css, 'dreame'),
-    `@font-face{src:url(/apps/dreame/assets/heebo-a.woff2),url("/apps/dreame/assets/heebo-b.woff2?v=1"),url('../assets/heebo-c.woff2');} .x{background:url(https://example.com/assets/x.svg)}`,
-  );
-  const html = '<link href="/climate.webmanifest" rel="manifest"><link rel="icon" href="/climate-icon.png">';
-  assert.equal(mountedHtml(html, 'climate', ''), '<link rel="icon" href="/apps/climate/climate-icon.png">');
-  const relative = '<meta name="homehub-asset-paths" content="relative-v1"><link rel="icon" href="./climate-icon.png">';
-  assert.equal(mountedHtml(relative + '<link href="./climate.webmanifest" rel="manifest">', 'climate', ''), relative);
+test('a page behind the gateway leaves the install manifest to the portal', () => {
+  const icon = '<link rel="icon" href="./climate-icon.png">';
+  assert.equal(withoutManifest(icon + '<link href="./climate.webmanifest" rel="manifest">'), icon);
 });
 
 test('LAN listener retries a busy port and reloads TLS without dropping the listener', { timeout: 30000 }, async t => {
@@ -210,7 +194,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
           'alien=token',
         ],
       });
-      return res.end('<html><head></head><body><a href="/assets/app.js">Go</a></body></html>');
+      return res.end('<html><head></head><body><a href="./assets/app.js">Go</a></body></html>');
     }
     if (req.url === '/api/overview' || req.url === '/api/lighting/overview') {
       const expected =
@@ -219,7 +203,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     }
     if (req.url === '/api/lighting/devices/fixture/state') return res.writeHead(401).end();
     if (req.url === '/assets/dreame.css') {
-      const body = '@font-face{src:url(/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2)}';
+      const body = '@font-face{src:url(./heebo-hebrew-wght-normal-BPH8bhzJ.woff2)}';
       return res.writeHead(200, { 'Content-Type': 'text/css', 'Content-Length': Buffer.byteLength(body) }).end(body);
     }
     if (/^\/api\/v1\/devices\/a8ca7f58-93e9-40af-b467-995639bba9b8\/maps\/7\/exclusion-(plans|run)$/.test(req.url)) {
@@ -732,14 +716,10 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       403,
     );
   }
-  assert.equal(
-    (await send('/apps/dreame/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2', { headers: withSession(control) }))
-      .status,
-    200,
-  );
   const css = await send('/apps/dreame/assets/dreame.css', { headers: withSession(readOnly) });
   assert.equal(css.status, 200);
-  assert.match(css.body, /url\(\/apps\/dreame\/assets\/heebo-hebrew-wght-normal-BPH8bhzJ\.woff2\)/);
+  const font = new URL(/url\(([^)]+)\)/.exec(css.body)[1], 'https://localhost/apps/dreame/assets/dreame.css').pathname;
+  assert.equal((await send(font, { headers: withSession(control) })).status, 200);
   assert.equal(
     (await send('/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2', { headers: withSession(control) })).status,
     403,
@@ -785,7 +765,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal(calls[0].headers.cookie, undefined);
   assert.equal(calls[0].headers.origin, local);
   const html = await send('/apps/climate/', { headers: withSession(session) });
-  assert.match(html.body, /href="\/apps\/climate\/assets\/app.js"/);
+  assert.match(html.body, /href="\.\/assets\/app\.js"/);
   assert.deepEqual(html.headers['set-cookie'], [
     '__Secure-hh-tadiran_climate_session=abc_123; Path=/apps/climate/; Secure; HttpOnly; SameSite=Strict',
   ]);
@@ -2118,13 +2098,6 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   assert.match(html, /<template id="gateway-template">\s*<iframe/);
   assert.match(headers, /microphone=\(self "https:\/\/lan\.example\.test:38739"\)/);
   assert.match(headers, /loopback-network=\(self "https:\/\/lan\.example\.test:38739"\)/);
-  const cameraPage =
-    '<a href="/">Home</a><a href="/cameras/recordings/">Recordings</a><script src="/assets/cameras.js"></script><use href="/assets/icons.svg#play"></use>';
-  const mounted = mountedHtml(cameraPage, 'camera', 'http://127.0.0.1:38732');
-  assert.equal(
-    mounted,
-    '<a href="/">Home</a><a href="/apps/camera/cameras/recordings/">Recordings</a><script src="/apps/camera/assets/cameras.js"></script><use href="/apps/camera/assets/icons.svg#play"></use>',
-  );
 });
 
 test('Default cloud site configuration is present in source and matches the deployed domain', async () => {
@@ -2535,13 +2508,11 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   const viewer = await access.update('set', 'viewer', 'view', 'aircare');
   const excluded = await access.update('set', 'excluded', 'control', 'camera');
   const seen = [];
-  let relativeAssets = false;
   upstream = createServer((req, res) => {
     seen.push({ url: req.url, method: req.method, headers: req.headers });
     if (req.url === '/') {
-      const body = relativeAssets
-        ? '<html><head><meta name="homehub-asset-paths" content="relative-v1"><link rel="stylesheet" href="./assets/presentation.css"></head><body><script src="./assets/app.js"></script></body></html>'
-        : '<html><head></head><body><a href="/home">Home</a><script src="/assets/app.js"></script></body></html>';
+      const body =
+        '<html><head><link rel="stylesheet" href="./assets/presentation.css"></head><body><script src="./assets/app.js"></script></body></html>';
       return res
         .writeHead(200, {
           'Content-Type': 'text/html',
@@ -2636,8 +2607,6 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   const page = await send(mount + '/', 'GET', op);
   assert.equal(page.status, 200);
   assert.match(page.body, /name="homehub-gateway-role" content="control"/);
-  assert.match(page.body, /href="\/"/);
-  assert.match(page.body, /src="\/apps\/aircare\/assets\/app.js"/);
   assert.match(page.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/home\.example\.test/);
   assert.match(
     page.headers['set-cookie'][0],
@@ -2647,15 +2616,11 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   const viewerPage = await send(mount + '/', 'GET', view);
   assert.match(viewerPage.body, /content="view"/);
   const vc = view + '; ' + viewerPage.headers['set-cookie'][0].split(';')[0];
-  relativeAssets = true;
-  const relativePage = await send(mount + '/', 'GET', view);
-  assert.equal(relativePage.status, 200);
-  assert.match(relativePage.body, /name="homehub-gateway-role" content="view"/);
   for (const [attribute, path, mime] of [
     ['src', './assets/app.js', 'text/javascript'],
     ['href', './assets/presentation.css', 'text/css'],
   ]) {
-    assert.ok(relativePage.body.includes(`${attribute}="${path}"`));
+    assert.ok(viewerPage.body.includes(`${attribute}="${path}"`));
     const url = new URL(path, settings.origin + mount + '/');
     const asset = await send(url.pathname, 'GET', vc);
     assert.equal(asset.status, 200);

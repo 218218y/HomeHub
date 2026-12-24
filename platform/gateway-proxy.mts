@@ -26,7 +26,6 @@ const outbound = [
 ];
 const sessionValue = /^[A-Za-z0-9_-]{1,128}$/;
 
-import type { LanApp } from './gateway-policy.mts';
 type Target = NonNullable<ReturnType<typeof import('./gateway-policy.mts').appPolicy>> & {
   origin: string;
   search: string;
@@ -117,36 +116,11 @@ function responseHeaders(source: import('node:http').IncomingHttpHeaders, target
   return headers;
 }
 
-export function mountedHtml(html: string, id: LanApp, homeOrigin: string) {
-  // The containing HomeHub portal owns the install manifest. A nested app's
-  // manifest fetch omits session cookies by default and its start_url is local.
-  const page = html.replace(/<link\b[^>]*\srel\s*=\s*(["'])manifest\1[^>]*>/gi, '');
-  // Marked shells resolve their assets from either canonical entry.
-  // Older independently installed packages still need the legacy transform.
-  if (page.includes('<meta name="homehub-asset-paths" content="relative-v1">')) return page;
-  return page.replace(
-    /\b(href|src)=(["'])([^"']*)\2/gi,
-    (original: string, attribute: string, quote: string, value: string) => {
-      if (
-        attribute.toLowerCase() === 'href' &&
-        (value === '/home' || value === homeOrigin + '/' || value === 'http://127.0.0.1:38732/')
-      ) {
-        return attribute + '=' + quote + '/' + quote;
-      }
-      if (value === '/' || !/^\/(?!\/)/.test(value)) return original;
-      return attribute + '=' + quote + lanPath(id) + value + quote;
-    },
-  );
-}
-
-// Vite-generated styles can retain root-relative asset URLs. Resolve those
-// against the application's mount, never grant an unscoped root asset route.
-export function mountedCss(css: string, id: LanApp) {
-  return css.replace(
-    /(\burl\(\s*)(["']?)(\/assets\/[A-Za-z0-9_.-]+(?:[?#][A-Za-z0-9_.%=&-]+)?)(\2\s*\))/gi,
-    (_match: string, opening: string, quote: string, path: string, closing: string) =>
-      opening + quote + lanPath(id) + path + closing,
-  );
+// The containing HomeHub portal owns the install manifest. A nested app's
+// manifest fetch omits session cookies by default and its start_url is local.
+// Everything else in the page is already relative: seal-build.mts checks it.
+export function withoutManifest(html: string) {
+  return html.replace(/<link\b[^>]*\srel\s*=\s*(["'])manifest\1[^>]*>/gi, '');
 }
 
 async function readText(response: import('node:http').IncomingMessage, limit: number) {
@@ -239,15 +213,10 @@ export async function forwardHttp(
           res.removeHeader('X-Frame-Options');
           // If upstream has no CSP, retain the gateway's already-set policy.
         }
-        const css =
-          response.statusCode === 200 &&
-          /^text\/css\b/i.test(headers['content-type'] || '') &&
-          /^\/assets\/[A-Za-z0-9_.-]+\.css$/.test(target.upstream);
         delete headers['content-length'];
-        if (!html && !css && response.headers['content-length'])
-          headers['content-length'] = response.headers['content-length'];
+        if (!html && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
         if (html && req.method !== 'HEAD') {
-          let body = mountedHtml(await readText(response, 384 * 1024), target.id, settings.homeOrigin);
+          let body = withoutManifest(await readText(response, 384 * 1024));
           // Mounted controls receive a non-secret role hint. The server-side
           // allowlist remains the security boundary for every request.
           body = body.replace(
@@ -256,9 +225,6 @@ export async function forwardHttp(
               (session.account.role === 'control' ? 'control' : 'view') +
               '"></head>',
           );
-          res.writeHead(response.statusCode ?? 502, headers).end(body);
-        } else if (css && req.method !== 'HEAD') {
-          const body = mountedCss(await readText(response, 2 * 1024 * 1024), target.id);
           res.writeHead(response.statusCode ?? 502, headers).end(body);
         } else {
           res.writeHead(response.statusCode ?? 502, headers);
