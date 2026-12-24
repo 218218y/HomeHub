@@ -1,5 +1,4 @@
 param(
-    [switch]$Package,
     [switch]$TestOnly,
     [switch]$RunTests,
     [string]$BuildWorkDirectory,
@@ -83,8 +82,7 @@ try {
     if ($LASTEXITCODE) { throw 'Rust build failed' }
     $cargoTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location) 'target' }
     $engine = Join-Path $cargoTarget "$target/release/DreameBridge.exe"
-    # The managed HomeHub build also consumes this executable directly (without
-    # calling package.ps1). Reject mismatched web/engine outputs before copying.
+    # Reject mismatched web/engine outputs before HomeHub packages them.
     $expectedVersion = (Get-Content -LiteralPath 'package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
     $webManifest = Get-Content -LiteralPath 'dist/version.json' -Raw -Encoding UTF8 | ConvertFrom-Json
     $engineVersion = & $engine --version
@@ -102,7 +100,6 @@ try {
     if ([IO.Path]::GetFullPath($engine) -ne [IO.Path]::GetFullPath($destination)) {
         Copy-Item -LiteralPath $engine -Destination $destination -Force
     }
-    if ($Package) { & (Join-Path $PSScriptRoot 'package.ps1') }
 } finally {
     $currentEnvironment = [Environment]::GetEnvironmentVariables('Process')
     foreach ($name in $currentEnvironment.Keys) {

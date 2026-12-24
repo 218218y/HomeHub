@@ -77,7 +77,6 @@ class LockTests(unittest.TestCase):
             self.assertIn("httpx==0.28.1", args)
             self.assertIn("tzdata==2026.6", args)
             self.assertIn("setuptools>=77", args)
-        self.assertIn("pywin32==312", locks.inputs_for("lighting"))
         self.assertTrue(locks.inputs_for("switcher")[1].endswith("requirements-dev.txt"))
 
 

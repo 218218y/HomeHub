@@ -1,14 +1,13 @@
 [CmdletBinding()]
-param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests)
+param([string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests)
 $ErrorActionPreference = 'Stop'
+if (!$TestOnly -and !$BundleDirectory) { throw 'Set BundleDirectory.' }
 . "$PSScriptRoot/../../../scripts/WorkspaceWebAccess.ps1"
 $homeHubWebAccess = Open-HomeHubWebAccess ([IO.Path]::GetFullPath("$PSScriptRoot/../../.."))
 try {
 $project = Split-Path -Parent $PSScriptRoot
 . "$project/../../shared/powershell/InstallLocalHome.ps1"
 . "$project/../../scripts/Build-Dependencies.ps1"
-$release = Join-Path $project 'dist/release'
-$work = Join-Path $project 'build'
 $buildLock = [Threading.Mutex]::new($false, 'Local\TadiranClimateBuild')
 $held = $false
 function CheckExit { if ($LASTEXITCODE -ne 0) { throw "Build step exited with $LASTEXITCODE" } }
@@ -17,23 +16,13 @@ try {
     try { $held = $buildLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (!$held) { throw 'Another climate build is already in progress.' }
-    if ($BundleDirectory) {
-        $release = [IO.Path]::GetFullPath($BundleDirectory)
-        $work = Join-Path $release '.work'
-    }
-    elseif ($StageName) {
-        $release = Join-Path $release $StageName
-    } else {
-        $exe = Join-Path $release 'TadiranClimate\TadiranClimate.exe'
-        if (Get-Process -Name TadiranClimate -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) {
-            throw 'The portable release is running. Use Update.cmd to build and update it.'
-        }
-    }
     $python = Get-HomeHubBuildPython $project
     if ($RunTests -or $TestOnly) {
         Test-HomeHubPython $python $project
         if ($TestOnly) { return }
     }
+    $release = [IO.Path]::GetFullPath($BundleDirectory)
+    $work = Join-Path $release '.work'
     $version = & $python -c 'from backend.app import VERSION; print(VERSION)'
     CheckExit
     Restore-HomeHubNpm
@@ -41,7 +30,7 @@ try {
     CheckExit
     $freeze = @(
         '--noconfirm', '--clean', '--onedir', '--name', 'TadiranClimate', '--paths', $project,
-        '--hidden-import', 'win32timezone', '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn',
+        '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn',
         '--collect-submodules', 'websockets', '--add-data', "$(Join-Path $project 'dist/web');dist/web",
         '--distpath', $release, '--workpath', $work, '--specpath', $work,
         (Join-Path $project 'run.py')
@@ -49,8 +38,6 @@ try {
     & $python -m PyInstaller @freeze
     CheckExit
     $bundle = Join-Path $release 'TadiranClimate'
-    $deliverables = @("$PSScriptRoot/install.ps1", "$PSScriptRoot/Install.cmd", "$PSScriptRoot/Uninstall.cmd", "$project/README.md", "$project/RESEARCH.md")
-    if (!$BundleDirectory) { Copy-Item $deliverables -Destination $bundle }
     Set-Content -LiteralPath (Join-Path $bundle 'release-version.txt') -Value $version -Encoding ASCII
     $licenses = Join-Path $bundle 'licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
@@ -62,9 +49,6 @@ try {
             Copy-Item (Join-Path $meta.FullName 'licenses') -Destination (Join-Path $licenses $meta.BaseName) -Recurse
         }
     }
-    if ($BundleDirectory) { return }
-    New-Item -ItemType Directory -Force artifacts | Out-Null
-    Compress-Archive -Path $bundle -DestinationPath ("artifacts/TadiranSmartClimate-{0}-win-x64.zip" -f $version) -Force
 }
 finally {
     if ($held) { $buildLock.ReleaseMutex() }
