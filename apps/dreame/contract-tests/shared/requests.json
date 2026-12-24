@@ -1,0 +1,1337 @@
+{
+  "commands": [
+    {
+      "kind": "start"
+    },
+    {
+      "kind": "pause"
+    },
+    {
+      "kind": "resume"
+    },
+    {
+      "kind": "stop"
+    },
+    {
+      "kind": "dock"
+    },
+    {
+      "kind": "wash"
+    },
+    {
+      "kind": "dry"
+    },
+    {
+      "kind": "empty"
+    },
+    {
+      "kind": "stopWash"
+    },
+    {
+      "kind": "stopDry"
+    },
+    {
+      "kind": "locate"
+    },
+    {
+      "kind": "drainRobotWater"
+    },
+    {
+      "kind": "cleanStation"
+    },
+    {
+      "kind": "coordinatedClean",
+      "floor": "7",
+      "plan": {
+        "mode": "both",
+        "mapRevision": "map-revision",
+        "sweepPasses": 1,
+        "mopPasses": 3,
+        "target": {
+          "scope": "all"
+        },
+        "area": {
+          "format": 2,
+          "id": "11111111-1111-4111-8111-111111111111",
+          "name": "Table",
+          "mode": "mop",
+          "sweepPasses": 1,
+          "settings": {
+            "suction": "max",
+            "route": "slow",
+            "sweepRoute": "quick",
+            "wetness": 12
+          },
+          "baseSignature": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "strategy": "zones",
+          "calibration": {
+            "revision": "map-revision",
+            "roomIds": [
+              1,
+              2
+            ],
+            "tableExclusion": [
+              -1200.5,
+              0,
+              800,
+              950
+            ],
+            "marginMm": 150,
+            "mopPasses": 2
+          }
+        },
+        "format": 3,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Cleaning plan"
+      }
+    },
+    {
+      "kind": "coordinatedClean",
+      "floor": "7",
+      "plan": {
+        "mode": "sweep",
+        "mapRevision": "map-revision",
+        "sweepPasses": 1,
+        "mopPasses": 1,
+        "target": {
+          "scope": "rooms",
+          "rooms": [
+            1,
+            2
+          ]
+        },
+        "format": 3,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Cleaning plan"
+      }
+    },
+    {
+      "kind": "coordinatedClean",
+      "floor": "7",
+      "plan": {
+        "mode": "mop",
+        "mapRevision": "map-revision",
+        "sweepPasses": 1,
+        "mopPasses": 1,
+        "target": {
+          "scope": "zone",
+          "zones": [
+            [
+              -1200.5,
+              0,
+              800,
+              950
+            ]
+          ]
+        },
+        "format": 3,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Cleaning plan"
+      }
+    },
+    {
+      "kind": "coordinatedShortcut",
+      "floor": "7",
+      "revision": "map-revision",
+      "shortcut": {
+        "format": 2,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Table",
+        "mode": "mop",
+        "sweepPasses": 1,
+        "settings": {
+          "suction": "max",
+          "route": "slow",
+          "sweepRoute": "quick",
+          "wetness": 12
+        },
+        "baseSignature": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "strategy": "zones",
+        "calibration": {
+          "revision": "map-revision",
+          "roomIds": [
+            1,
+            2
+          ],
+          "tableExclusion": [
+            -1200.5,
+            0,
+            800,
+            950
+          ],
+          "marginMm": 150,
+          "mopPasses": 2
+        }
+      },
+      "overrides": {
+        "passes": 2,
+        "sweepPasses": 1,
+        "suction": "quiet",
+        "route": "quick",
+        "sweepRoute": "standard",
+        "water": "low"
+      }
+    },
+    {
+      "kind": "coordinatedShortcut",
+      "floor": "7",
+      "revision": "map-revision",
+      "shortcut": {
+        "format": 1,
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Table",
+        "mode": "sweep",
+        "strategy": null,
+        "calibration": {
+          "revision": "map-revision",
+          "roomIds": [
+            1,
+            2
+          ],
+          "tableExclusion": [
+            -1200.5,
+            0,
+            800,
+            950
+          ],
+          "marginMm": 150,
+          "mopPasses": 2
+        }
+      },
+      "overrides": {},
+      "mapOnly": true,
+      "releaseAfterCleaning": true,
+      "native": {
+        "request": "11111111-1111-4111-8111-111111111111",
+        "shortcutId": 26,
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "stages": 2
+      }
+    },
+    {
+      "kind": "coordinatedPause",
+      "run": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "kind": "coordinatedResume",
+      "run": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "kind": "coordinatedStop",
+      "run": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "kind": "removeMapHold",
+      "run": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "kind": "startNativeShortcut",
+      "shortcutId": 26,
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mapId": "7",
+      "mapRevision": "map-revision"
+    },
+    {
+      "kind": "startNativeShortcut",
+      "shortcutId": 26,
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mapId": "7",
+      "mapRevision": "map-revision",
+      "holdRun": "11111111-1111-4111-8111-111111111111",
+      "stages": 2
+    },
+    {
+      "kind": "rooms",
+      "mapId": "7",
+      "revision": "map-revision",
+      "rooms": [
+        1,
+        2
+      ]
+    },
+    {
+      "kind": "rooms",
+      "mapId": "7",
+      "revision": "map-revision",
+      "rooms": [
+        1
+      ],
+      "passes": 3,
+      "expectedMode": "sweepThenMop"
+    },
+    {
+      "kind": "exclusionClean",
+      "mapId": "7",
+      "calibration": {
+        "revision": "map-revision",
+        "roomIds": [
+          1,
+          2
+        ],
+        "tableExclusion": [
+          -1200.5,
+          0,
+          800,
+          950
+        ],
+        "marginMm": 150,
+        "mopPasses": 2
+      },
+      "mode": "sweep"
+    },
+    {
+      "kind": "exclusionClean",
+      "mapId": "7",
+      "calibration": {
+        "revision": "map-revision",
+        "roomIds": [
+          1,
+          2
+        ],
+        "tableExclusion": [
+          -1200.5,
+          0,
+          800,
+          950
+        ],
+        "marginMm": 150,
+        "mopPasses": 2
+      },
+      "mode": "mop"
+    },
+    {
+      "kind": "goTo",
+      "mapId": "7",
+      "revision": "map-revision",
+      "point": [
+        12.5,
+        -40
+      ]
+    },
+    {
+      "kind": "zone",
+      "mapId": "7",
+      "revision": "map-revision",
+      "zone": [
+        -1200.5,
+        0,
+        800,
+        950
+      ]
+    },
+    {
+      "kind": "zone",
+      "mapId": "7",
+      "revision": "map-revision",
+      "zones": [
+        [
+          -1200.5,
+          0,
+          800,
+          950
+        ]
+      ],
+      "passes": 2,
+      "expectedMode": "both"
+    },
+    {
+      "kind": "mode",
+      "value": "sweep"
+    },
+    {
+      "kind": "mode",
+      "value": "mop"
+    },
+    {
+      "kind": "mode",
+      "value": "both"
+    },
+    {
+      "kind": "mode",
+      "value": "sweepThenMop"
+    },
+    {
+      "kind": "route",
+      "value": "quick"
+    },
+    {
+      "kind": "route",
+      "value": "standard"
+    },
+    {
+      "kind": "route",
+      "value": "intensive"
+    },
+    {
+      "kind": "route",
+      "value": "slow"
+    },
+    {
+      "kind": "suction",
+      "value": "quiet"
+    },
+    {
+      "kind": "suction",
+      "value": "standard"
+    },
+    {
+      "kind": "suction",
+      "value": "strong"
+    },
+    {
+      "kind": "suction",
+      "value": "turbo"
+    },
+    {
+      "kind": "suction",
+      "value": "max"
+    },
+    {
+      "kind": "suction",
+      "value": "maximum"
+    },
+    {
+      "kind": "water",
+      "value": "low"
+    },
+    {
+      "kind": "water",
+      "value": "medium"
+    },
+    {
+      "kind": "water",
+      "value": "high"
+    },
+    {
+      "kind": "wetness",
+      "value": 32
+    },
+    {
+      "kind": "cleanGenius",
+      "value": "off"
+    },
+    {
+      "kind": "cleanGenius",
+      "value": "routine"
+    },
+    {
+      "kind": "cleanGenius",
+      "value": "deep"
+    },
+    {
+      "kind": "cleanGeniusMode",
+      "value": "both"
+    },
+    {
+      "kind": "cleanGeniusMode",
+      "value": "sweepThenMop"
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "childLock",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "carpetBoost",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "resumeCleaning",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "customizedCleaning",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "selfClean",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoDry",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopExtend",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "sideReach",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "collisionAvoidance",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "floorDirection",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "intensiveCarpet",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "gapCleaning",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopUnderFurniture",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "smartDrying",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "fillLight",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "petFocusedCleaning",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "smartMopWashing",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "silentDrying",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "cleanCarpetsFirst",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "sideBrushCarpetRotate",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoMountMop",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoAddDetergent",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "moppingWithDetergent",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "hotWashing",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "stainAvoidance",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "ultraCleanMode",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndDisableResumeCleaning",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndDisableAutoEmpty",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndReduceVolume",
+        "value": true
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndTaskAdd",
+        "value": {
+          "revision": "22222222-2222-4222-8222-222222222222",
+          "window": {
+            "enabled": true,
+            "start": "22:00",
+            "end": "07:30"
+          }
+        }
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndTaskDelete",
+        "value": {
+          "id": 3,
+          "revision": "22222222-2222-4222-8222-222222222222"
+        }
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndTaskEdit",
+        "value": {
+          "id": 3,
+          "revision": "22222222-2222-4222-8222-222222222222",
+          "window": {
+            "enabled": true,
+            "start": "22:00",
+            "end": "07:30"
+          }
+        }
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndTaskWindow",
+        "value": {
+          "enabled": true,
+          "start": "22:00",
+          "end": "07:30"
+        }
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndEnabled",
+        "value": false
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndStart",
+        "value": "22:00"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dndEnd",
+        "value": "07:30"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "offPeakCharging",
+        "value": {
+          "enabled": true,
+          "start": "22:00",
+          "end": "07:30"
+        }
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopPadSwing",
+        "value": "off"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopPadSwing",
+        "value": "auto"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopPadSwing",
+        "value": "daily"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopPadSwing",
+        "value": "weekly"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "waterTemperature",
+        "value": "normal"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "waterTemperature",
+        "value": "mild"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "waterTemperature",
+        "value": "warm"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "waterTemperature",
+        "value": "hot"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopWashLevel",
+        "value": "waterSaving"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopWashLevel",
+        "value": "daily"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopWashLevel",
+        "value": "deep"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopPressure",
+        "value": "light"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopPressure",
+        "value": "normal"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopTemperature",
+        "value": "normal"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopTemperature",
+        "value": "warm"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "volume",
+        "value": 100
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoEmptyFrequency",
+        "value": 1
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "dryingTime",
+        "value": 4
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "batteryChargeLimit",
+        "value": 80
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "carpetStrategy",
+        "value": "avoid"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "carpetStrategy",
+        "value": "adaptive"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "carpetStrategy",
+        "value": "removeMop"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "carpetSensitivity",
+        "value": "low"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "carpetSensitivity",
+        "value": "medium"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "carpetSensitivity",
+        "value": "high"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopExtendFrequency",
+        "value": "standard"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopExtendFrequency",
+        "value": "intelligent"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "mopExtendFrequency",
+        "value": "high"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoRecleaning",
+        "value": "off"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoRecleaning",
+        "value": "deepMode"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoRecleaning",
+        "value": "allModes"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoRewashing",
+        "value": "off"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoRewashing",
+        "value": "deepMode"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoRewashing",
+        "value": "allModes"
+      }
+    },
+    {
+      "kind": "resetConsumable",
+      "id": 1
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "renameRoom",
+        "roomId": 1,
+        "name": "Kitchen"
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "noGo",
+        "bounds": [
+          -1200.5,
+          0,
+          800,
+          950
+        ]
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "noMop",
+        "bounds": [
+          -1200.5,
+          0,
+          800,
+          950
+        ]
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "wall",
+        "points": [
+          -1200.5,
+          0,
+          800,
+          950
+        ]
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "removeRestriction",
+        "restriction": "noGo",
+        "index": 0
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "removeRestriction",
+        "restriction": "noMop",
+        "index": 0
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "removeRestriction",
+        "restriction": "wall",
+        "index": 0
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "roomProfile",
+        "roomId": 1,
+        "profileRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "values": {
+          "suction": 1,
+          "water": 18,
+          "passes": 1,
+          "route": 4
+        }
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "roomProfile",
+        "roomId": 1,
+        "profileRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "values": {
+          "suction": 1,
+          "water": 18,
+          "passes": 1
+        }
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "mergeRooms",
+        "roomId": 1,
+        "otherRoomId": 2
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "splitRoom",
+        "roomId": 1,
+        "points": [
+          -1200.5,
+          0,
+          800,
+          950
+        ]
+      }
+    },
+    {
+      "kind": "schedule",
+      "revision": "22222222-2222-4222-8222-222222222222",
+      "change": {
+        "kind": "add",
+        "draft": {
+          "floor": "7",
+          "mapRevision": "map-revision",
+          "rooms": [
+            1
+          ],
+          "time": "08:15",
+          "days": [
+            true,
+            false,
+            true,
+            false,
+            true,
+            false,
+            false
+          ],
+          "weekly": true,
+          "passes": 1,
+          "suction": 0,
+          "mode": 0,
+          "wetness": 1
+        }
+      }
+    },
+    {
+      "kind": "schedule",
+      "revision": "22222222-2222-4222-8222-222222222222",
+      "change": {
+        "kind": "add",
+        "draft": {
+          "floor": "7",
+          "mapRevision": "map-revision",
+          "rooms": [
+            1
+          ],
+          "time": "08:15",
+          "days": [
+            true,
+            false,
+            true,
+            false,
+            true,
+            false,
+            false
+          ],
+          "weekly": true,
+          "passes": 1,
+          "suction": 0,
+          "mode": 0,
+          "wetness": 1,
+          "roomTasks": [
+            {
+              "room": 1,
+              "passes": 2,
+              "suction": 3,
+              "mode": 2,
+              "wetness": 32
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "schedule",
+      "revision": "22222222-2222-4222-8222-222222222222",
+      "change": {
+        "kind": "toggle",
+        "id": 4,
+        "enabled": true
+      }
+    },
+    {
+      "kind": "schedule",
+      "revision": "22222222-2222-4222-8222-222222222222",
+      "change": {
+        "kind": "editTiming",
+        "id": 4,
+        "time": "08:15",
+        "days": [
+          true,
+          false,
+          true,
+          false,
+          true,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "kind": "schedule",
+      "revision": "22222222-2222-4222-8222-222222222222",
+      "change": {
+        "kind": "editRooms",
+        "id": 4,
+        "tasks": [
+          {
+            "room": 1,
+            "passes": 2,
+            "suction": 3,
+            "mode": 2,
+            "wetness": 32
+          }
+        ]
+      }
+    },
+    {
+      "kind": "schedule",
+      "revision": "22222222-2222-4222-8222-222222222222",
+      "change": {
+        "kind": "delete",
+        "id": 4
+      }
+    }
+  ],
+  "nativeShortcutEdits": [
+    {
+      "operation": "create",
+      "name": "Evening",
+      "catalogueRevision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mapId": "7",
+      "mapRevision": "map-revision",
+      "stages": [
+        {
+          "source": 0,
+          "rooms": [
+            {
+              "roomId": 1,
+              "mode": "sweepThenMop",
+              "passes": 2,
+              "suction": "turbo",
+              "wetness": 16,
+              "route": "intensive"
+            },
+            {
+              "roomId": 2,
+              "mode": "sweep",
+              "passes": 1,
+              "suction": "quiet",
+              "wetness": null,
+              "route": null
+            }
+          ]
+        },
+        {
+          "rooms": [
+            {
+              "roomId": 3,
+              "mode": "both",
+              "passes": 3,
+              "suction": "strong",
+              "wetness": 32,
+              "route": "quick"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "operation": "content",
+      "id": 26,
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mapId": "7",
+      "mapRevision": "map-revision",
+      "stages": [
+        {
+          "source": 0,
+          "rooms": [
+            {
+              "roomId": 1,
+              "mode": "sweepThenMop",
+              "passes": 2,
+              "suction": "turbo",
+              "wetness": 16,
+              "route": "intensive"
+            },
+            {
+              "roomId": 2,
+              "mode": "sweep",
+              "passes": 1,
+              "suction": "quiet",
+              "wetness": null,
+              "route": null
+            }
+          ]
+        },
+        {
+          "rooms": [
+            {
+              "roomId": 3,
+              "mode": "both",
+              "passes": 3,
+              "suction": "strong",
+              "wetness": 32,
+              "route": "quick"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "operation": "rename",
+      "id": 26,
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mapId": "7",
+      "mapRevision": "map-revision",
+      "name": "Evening"
+    },
+    {
+      "operation": "delete",
+      "id": 26,
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mapId": "7",
+      "mapRevision": "map-revision"
+    },
+    {
+      "operation": "reconcile"
+    }
+  ],
+  "mapViews": [
+    {
+      "zoom": 1,
+      "offset": [
+        0,
+        0
+      ],
+      "rotation": 0
+    },
+    {
+      "zoom": 1.1051709180756477,
+      "offset": [
+        0.5,
+        -0.25
+      ],
+      "rotation": 270,
+      "changedAt": 1797330000123
+    }
+  ]
+}
