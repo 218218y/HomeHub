@@ -1102,7 +1102,6 @@ export function RobotSettings({
                       className="robot-settings-group-toggle"
                       aria-expanded={expanded}
                       aria-controls={bodyId}
-                      aria-label={t(group.title)}
                       onClick={() => toggle(group.id)}
                     >
                       <span className="robot-settings-group-icon">

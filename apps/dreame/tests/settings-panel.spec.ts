@@ -10,7 +10,7 @@ test('Hebrew settings search and compact groups fit small screens in both themes
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
   const panel = page.getByRole('region', { name: 'הגדרות השואב', exact: true });
   const search = panel.getByRole('textbox', { name: 'חיפוש בהגדרות השואב' });
-  const washing = panel.getByRole('button', { name: 'תחנה · שטיפת מגבים', exact: true });
+  const washing = panel.getByRole('button', { name: /^תחנה · שטיפת מגבים/ });
   await search.fill('שְׁטִיפַת מַגָּבִים');
   await expect(washing).toHaveAttribute('aria-expanded', 'true');
   await expect(panel.getByRole('switch', { name: 'שטיפת מגבים במהלך ניקיון' })).toBeVisible();
@@ -123,7 +123,7 @@ for (const matching of [true, false]) {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const panel = page.getByRole('region', { name: 'Robot settings', exact: true });
     const voice = page.locator('.voice-settings-column > .voice-settings');
-    const quiet = panel.getByRole('button', { name: 'Quiet hours & charging', exact: true });
+    const quiet = panel.getByRole('button', { name: /^Quiet hours & charging/ });
     const start = panel.getByLabel('Quiet hours start', { exact: true });
     const warning = page.getByRole('alert', { name: 'Dreame versions do not match' });
     async function unique() {
@@ -216,9 +216,9 @@ test('settings groups are capability-driven, searchable and keep the previous ex
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const panel = page.getByRole('region', { name: 'Robot settings', exact: true });
-  const general = panel.getByRole('button', { name: 'General & safety', exact: true });
-  const carpets = panel.getByRole('button', { name: 'Carpets & pads', exact: true });
-  const drying = panel.getByRole('button', { name: 'Dock · pad drying', exact: true });
+  const general = panel.getByRole('button', { name: /^General & safety/ });
+  const carpets = panel.getByRole('button', { name: /^Carpets & pads/ });
+  const drying = panel.getByRole('button', { name: /^Dock · pad drying/ });
   await expect(panel.locator('[data-settings-group]')).toHaveCount(3);
   await expect(general).toHaveAttribute('aria-expanded', 'true');
   await expect(carpets).toHaveAttribute('aria-expanded', 'false');
@@ -261,7 +261,7 @@ test('folding and filtering keep a quiet-window draft but a newer revision disca
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const quiet = page.getByRole('button', { name: 'Quiet hours & charging', exact: true });
+  const quiet = page.getByRole('button', { name: /^Quiet hours & charging/ });
   await quiet.click();
   const quietWindow = page.getByRole('group', { name: 'Quiet window 1', exact: true });
   const start = quietWindow.getByLabel('Quiet hours start', { exact: true });
