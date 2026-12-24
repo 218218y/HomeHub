@@ -3,10 +3,10 @@
 from time import time
 from uuid import uuid4
 
+from local_home.errors import Conflict, Invalid, NotFound
 from local_home.household_schedules import schedule_source
 
 from . import scheduler
-from .errors import Conflict, Invalid, NotFound
 from .models import Schedule
 
 PRIVATE = {"cursor", "revision", "skip"}

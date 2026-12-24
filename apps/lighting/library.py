@@ -6,7 +6,7 @@ from uuid import uuid4
 from pydantic import Field
 
 from control import TITLES, Model, Profile, Schedule, actions_conflict, present, schedule_record
-from errors import Conflict, Invalid, NotFound
+from local_home.errors import Conflict, Invalid, NotFound
 from local_home.household_schedules import schedule_source
 from local_home.scheduler import next_run, overlapping
 

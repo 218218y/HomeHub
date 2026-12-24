@@ -13,6 +13,7 @@ from yeelight import BulbException
 from yeelight.aio import AsyncBulb as _AsyncBulb
 
 import hardware_scope
+from local_home.private_network import private_address
 
 PORT = 55443
 GROUP = "239.255.255.250"
@@ -20,7 +21,6 @@ SEARCH_PORT = 1982
 SEARCH = (
     f'M-SEARCH * HTTP/1.1\r\nHOST: {GROUP}:{SEARCH_PORT}\r\nMAN: "ssdp:discover"\r\nST: wifi_bulb\r\n\r\n'
 ).encode("ascii")
-PRIVATE_LANS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 PROPERTIES = (
     "power",
     "main_power",
@@ -60,10 +60,7 @@ class Device:
 
 
 def local_ipv4(value):
-    address = ipaddress.IPv4Address(value)
-    if not any(address in lan for lan in PRIVATE_LANS):
-        raise ValueError("יש להזין כתובת IPv4 פרטית של המנורה")
-    return str(address)
+    return private_address(value, "יש להזין כתובת IPv4 פרטית של המנורה")
 
 
 def interfaces():

@@ -53,5 +53,8 @@
 | Python | `local_home.request_log` |
 | Rust | `apps/dreame/services/dreame-engine/src/activity.rs` |
 
+ב־Python אזהרות ותקלות של ספריות ושל שרת ה־HTTP נרשמות לפי שם וסוג, בלי הטקסט שלהן. שירות שרץ בלי המפקח
+כותב אותן לקובץ משלו (`local_home.service_log`), כי אין לו יומן אחר.
+
 הרישום פעיל רק כש־`HOMEHUB_LOG=1`, והמפקח קובע זאת בהפעלת הרכיב. שלוש השפות נבדקות מול אותם מקרים
 ב־`tests/fixtures/activity-routes.json`.

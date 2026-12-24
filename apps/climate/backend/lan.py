@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import psutil
 
+from local_home.private_network import private_address
+
 from .ewpe import protocol
 
 PORT = 7000
@@ -62,11 +64,7 @@ def networks():
 
 
 def local_address(value):
-    ip = ipaddress.IPv4Address(value)
-    permitted = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")
-    if not any(ip in ipaddress.IPv4Network(block) for block in permitted):
-        raise ValueError("נדרשת כתובת IPv4 פרטית של המזגן")
-    return str(ip)
+    return private_address(value, "נדרשת כתובת IPv4 פרטית של המזגן", link_local=True)
 
 
 def identity(reply):
