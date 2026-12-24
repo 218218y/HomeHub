@@ -253,7 +253,7 @@
 
 - `shared/python/local_home` הוא מקור משותף; claim, revision, conflict/supersession, manual override, wall window ו-monotonic deadline נשמרים. **החלטה תקפה:** profile edit ב-Lighting משפיע על המופע הבא שנדרש claim. המופע שכבר נתבע מקבל deepcopy של action שנפתרה באותה SQLite transaction כמו receipt/cursor. resolver failure rolls back; אין להשוות פרופיל נוכחי לפרופיל שכבר נתבע. זו החלטה שמחליפה את הכיוון השגוי בשלב 07. schedule revision/deletion/disable עדיין יכולים לבטל. אין שינוי grace/history/schema.
 - `CommandAttempt.send` רושם uncertainty אם cancellation לאחר כניסה ל-write boundary. lifecycle helpers מפרידים request cancellation מהשלמת worker; AirCare מגן על command שנשלחה מפני cancellation של HTTP request ומחזיק ownership עד סיום; Climate/Lighting/AirCare משתמשים ב-worker shutdown משותף. Switcher listener כושל מחייב התאוששות מתועדת. stuck transport לא מוגדר בטעות stopped; timeout וסופרווייזר נשארים הכרחיים. אין write retry עיוור, ואין תזמון מקומי כפול ל-Switcher hardware schedule. לשמור safety guards ו-DST policy (Asia/Jerusalem) עד החלטת migration מפורשת.
-- ב-AirCare, `run.py` מכין את תהליך השירות, `application.py` מרכיב את יישום ה־HTTP ו-`xiaomi_routes.py` רושם את נתיבי ההצטרפות לחשבון. אותם נתיבים, ולידציה והרשאות משמשים את ההתקנה המקומית ואת הבדיקות.
+- לארבעת יישומי ה־Python אותו מבנה: `application.py` (ב־Climate `backend/app.py`) מרכיב את היישום ומנהל את חייו, `boundary.py` קובע מי רשאי לפנות ואילו כותרות יש לכל תשובה, `routes.py` רושם את הנתיבים לפי תחום, ו־`services.py` מחזיק את מה שהנתיבים עובדים איתו כשהוא משותף לכמה מהם. ב־AirCare הנתיבים נמצאים ב־`device_routes.py` וב־`xiaomi_routes.py`. בתאורה התצוגה החיה והטיימר של המנורה הם מודולים נפרדים (`preview.py`, `native_timer.py`).
 
 ### Hub, קיצורים, DEV והאתר (08, 10, 15)
 
