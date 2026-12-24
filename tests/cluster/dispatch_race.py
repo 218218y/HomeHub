@@ -278,8 +278,7 @@ def idle_observation_contention():
         "cleaning": f"public.homehub_dreame_cleaning_defaults_read('{home}',1)",
         "alias": f"public.homehub_dreame_alias_read('{home}',1)",
         "climate": f"public.homehub_household_schedule_read('{home}',1,'climate')",
-        "aircare": f"public.homehub_aircare_schedule_read('{home}',1)->'items'",
-        "aircareV2": f"public.homehub_aircare_schedule_read_v2('{home}',1)->'items'",
+        "aircare": f"public.homehub_aircare_schedule_read_v2('{home}',1)->'items'",
         "shortcuts": f"public.homehub_dreame_shortcuts_read('{home}',1,'{device}',1,0)",
     }
     wrong_read = f"SELECT public.homehub_camera_presentation_read('{home}',2)"
@@ -336,7 +335,7 @@ def idle_observation_contention():
                         "alias": {},
                         "climate": {"revision": 0, "items": {}},
                         "aircare": {},
-                        "aircareV2": {},
+                        "aircare": {},
                         "shortcuts": {"cursor": 0, "head": 0, "items": []},
                     },
                 }, result
