@@ -529,7 +529,12 @@ test(
           .end(await readFile(new URL('../shared/ui/bounded-json.js', import.meta.url)));
       if (
         [
+          '/recording-capture.js',
           '/recording-player.js',
+          '/recording-recovery.js',
+          '/recording-source.js',
+          '/recording-speed.js',
+          '/recording-state.js',
           '/live-recording.js',
           '/video-zoom.js',
           '/archive-coverage.js',

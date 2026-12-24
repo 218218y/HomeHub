@@ -395,7 +395,12 @@ export async function startComponent(
                   'live-session.js',
                   'mse-player.js',
                   'playback-controls.js',
+                  'recording-capture.js',
                   'recording-player.js',
+                  'recording-recovery.js',
+                  'recording-source.js',
+                  'recording-speed.js',
+                  'recording-state.js',
                   'video-zoom.js',
                 ].map(file => join(cameraPublic, file)),
               ]
