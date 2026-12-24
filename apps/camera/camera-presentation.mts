@@ -96,7 +96,11 @@ export async function presentationInput(req: IncomingMessage) {
   }
 }
 
-export function saveCameraPresentation(id: string, value: Labels & { expected?: Labels }, location = directory) {
+export function saveCameraPresentation(
+  id: string,
+  value: Labels & { expected?: Labels | undefined },
+  location = directory,
+) {
   return writes(async () => {
     const file = new URL('camera-presentation.json', location);
     const entries = await readEntries(file);

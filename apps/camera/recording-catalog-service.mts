@@ -16,7 +16,7 @@ type Index = NonNullable<ReturnType<ReturnType<typeof recordingCatalog>['get']>>
 type Status = 'fresh' | 'refreshed' | 'deferred';
 
 // Keep the existing persisted key stable across upgrades; never use IP or name.
-export function recordingIndexKey(target: CatalogIdentity, revision: string) {
+export function recordingIndexKey(target: CatalogIdentity, revision: string | undefined) {
   return createHash('sha256')
     .update(
       JSON.stringify([revision, target.did, target.model, target.lens, target.xiaomiAccount, target.xiaomiRecord]),

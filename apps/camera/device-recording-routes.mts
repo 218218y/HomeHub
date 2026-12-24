@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { archiveRecordingSource } from './archive-recording.mts';
 import { cameraInventory, type CameraTarget } from './device-inventory.mts';
 import { DeviceError } from './device-protocol.mts';
-import { input, targetFor, viewId } from './device-request.mts';
+import { input, targetFor, viewId, type Send } from './device-request.mts';
 import { liveRecordingSource, type liveRecordings } from './live-recording.mts';
 
 const archiveCaptureLimit = 2;
@@ -17,7 +17,7 @@ interface RecordingRoutesOptions {
   archives: { has: (group: string) => boolean };
   allowlists: { recordingIds: AllowedIds; engineRecordingIds: Set<string>; archiveRecordingIds: AllowedIds };
   cameraId: (name: string) => string;
-  send: (res: ServerResponse, status: number, type: string, body: string) => void;
+  send: Send;
   headers: OutgoingHttpHeaders;
   origin: string;
 }
@@ -26,7 +26,7 @@ interface RecordableView {
   id: string;
   view: string;
   tab: string;
-  revision: string;
+  revision: string | undefined;
   source: Pick<ReturnType<typeof liveRecordingSource>, 'generation' | 'init'>;
   signal?: AbortSignal;
   interrupted?: boolean;
@@ -164,7 +164,13 @@ export function createRecordingRoutes({
     return true;
   }
 
-  function attachRecordingSource(id: string, view: string, tab: string, signal: AbortSignal, revision: string) {
+  function attachRecordingSource(
+    id: string,
+    view: string,
+    tab: string,
+    signal: AbortSignal,
+    revision: string | undefined,
+  ) {
     const source = liveRecordingSource();
     const { generation } = source;
     recordable.set(generation, { source, id, view, tab, signal, revision });
@@ -185,7 +191,13 @@ export function createRecordingRoutes({
     };
   }
 
-  function attachArchiveCapture(res: ServerResponse, id: string, view: string, tab: string, revision: string) {
+  function attachArchiveCapture(
+    res: ServerResponse,
+    id: string,
+    view: string,
+    tab: string,
+    revision: string | undefined,
+  ) {
     const source = archiveRecordingSource(
       bytes => recordings!.receive(source.generation, bytes),
       reason => recordings!.end(source.generation, reason),

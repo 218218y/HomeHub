@@ -397,7 +397,7 @@ export function archiveFiles(
     writer.once('error', () => {
       failed = true;
     });
-    function stop() {
+    function stop(): undefined {
       failed = true;
       writer.destroy();
     }
@@ -434,7 +434,7 @@ export function archiveFiles(
     const discard = () => settle();
     captures.add(discard);
     return {
-      append(part: Buffer, signal?: AbortSignal) {
+      append(part: Buffer, signal?: AbortSignal): Promise<unknown> | undefined {
         signal?.throwIfAborted();
         if (failed || settlement) return;
         if (length + part.length > limits.size || writer.writableLength + part.length > 4 * MiB) return stop();

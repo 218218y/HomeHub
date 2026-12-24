@@ -16,7 +16,7 @@ export interface ToolTarget {
   model?: string;
   host?: string;
   lens?: string;
-  connect?: string;
+  connect?: string | undefined;
   xiaomiRecord?: unknown;
   xiaomiAccount?: string;
 }

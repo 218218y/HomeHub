@@ -3,15 +3,20 @@ import type { ConfiguredSource } from './camera-addresses.mts';
 import { config, executable, runTool, verifyBuild } from './device-tool.mts';
 import { dataDirectory } from './runtime-paths.mts';
 
-// A lens as the native program reports it. The device routes read further fields from it.
+// A lens as the native program reports it. The optional fields depend on the model.
 export interface InventorySource extends ConfiguredSource {
   xiaomiAccount?: string;
   xiaomiRecord?: string;
-  connect?: string;
+  label?: string;
+  connect?: string | undefined;
   direct?: boolean;
   recordings?: boolean;
+  move?: boolean;
+  power?: boolean;
+  talk?: boolean;
+  sharedPeer?: boolean;
   missing?: boolean;
-  [field: string]: unknown;
+  unprojected?: boolean;
 }
 // A lens after targetFor, with the physical camera it belongs to.
 export interface CameraTarget extends InventorySource {

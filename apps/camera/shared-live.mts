@@ -8,7 +8,7 @@ type Finish = (error?: Error | null) => void;
 interface Watcher extends Lens {
   id: number;
   owner: string;
-  tab: string | undefined;
+  tab: string | null | undefined;
   live: (kind: string, bytes: Buffer) => unknown;
   liveQuality: string | undefined;
   finish: Finish;
@@ -104,7 +104,7 @@ export function createSharedLive(
     owner: string,
     signal: AbortSignal,
     live: Watcher['live'],
-    tab?: string,
+    tab?: string | null,
     liveQuality?: string,
   ) {
     if (stopped || controller.signal.aborted) throw stopped ?? new DeviceError('cameraBusy', 409);

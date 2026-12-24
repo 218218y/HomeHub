@@ -20,7 +20,13 @@ const declared = [
 ];
 
 // The names that installed versions start. Each only starts the module beside it, so there are no types to consult.
-const entries = ['hub/server.mjs', 'platform/cli.mjs', 'platform/verify-package.mjs', 'scripts/tailnet-setup.mjs'];
+const entries = [
+  'hub/server.mjs',
+  'apps/camera/server.mjs',
+  'platform/cli.mjs',
+  'platform/verify-package.mjs',
+  'scripts/tailnet-setup.mjs',
+];
 
 export default defineConfig(
   includeIgnoreFile(here('.gitignore')),

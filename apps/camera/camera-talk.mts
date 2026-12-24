@@ -22,9 +22,9 @@ interface Turn {
 export interface TalkSession {
   id: string;
   owner: string;
-  tab?: string;
-  talk?: boolean;
-  talkPCMA?: boolean;
+  tab?: string | null | undefined;
+  talk?: boolean | undefined;
+  talkPCMA?: boolean | undefined;
   talkTurn?: Turn;
   closing?: boolean;
   closed: Promise<unknown>;

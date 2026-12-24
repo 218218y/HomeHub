@@ -3,9 +3,9 @@ import { DeviceError, nativeReleaseMs } from './device-protocol.mts';
 export interface NativeSessionOwner {
   owner: string;
   review?: boolean;
-  ticket?: string;
+  ticket?: string | null | undefined;
   id?: string;
-  tab?: string;
+  tab?: string | null | undefined;
 }
 interface NativeLease {
   readonly session?: NativeSessionOwner;
