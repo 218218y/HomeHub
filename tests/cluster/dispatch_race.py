@@ -335,7 +335,6 @@ def idle_observation_contention():
                         "alias": {},
                         "climate": {"revision": 0, "items": {}},
                         "aircare": {},
-                        "aircare": {},
                         "shortcuts": {"cursor": 0, "head": 0, "items": []},
                     },
                 }, result
