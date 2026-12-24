@@ -135,6 +135,7 @@ test('Hub server and protected camera modules belong to strict checked TypeScrip
   const camera = (await readdir(new URL('apps/camera/', root))).filter(
     name => /\.[cm]?[jt]s$/.test(name) && name !== 'server.mjs',
   );
+  const pages = await readdir(new URL('apps/camera/public/', root));
   const protectedFiles = {
     'tsconfig.platform.json': [
       ...server.map(name => 'hub/' + name),
@@ -145,9 +146,7 @@ test('Hub server and protected camera modules belong to strict checked TypeScrip
     'cloud-web/tsconfig.json': ['cloud-web/site.js'],
     'apps/camera/web/tsconfig.media.json': [
       'shared/ui/bounded-json.js',
-      'apps/camera/public/camera-http.js',
-      'apps/camera/public/camera-inventory.js',
-      'apps/camera/public/camera-role.js',
+      ...pages.filter(name => name.endsWith('.js')).map(name => 'apps/camera/public/' + name),
     ],
   };
   for (const [config, required] of Object.entries(protectedFiles)) {
