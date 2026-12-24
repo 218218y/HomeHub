@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { archiveOutput } from '../apps/camera/archive-output.mjs';
+import { archiveOutput } from '../apps/camera/archive-output.mts';
 
 const start = 1796040000;
 const type = 'video/mp4; codecs="avc1.42c00a"';

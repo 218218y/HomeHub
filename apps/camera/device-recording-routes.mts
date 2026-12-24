@@ -1,35 +1,72 @@
 // Owns the media sources a browser may record from: live views, engine views and
 // archive playback. A source exists from attach until its close, and every
 // archive capture is closed by interruption, inactivity or service shutdown.
+import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { archiveRecordingSource } from './archive-recording.mts';
-import { cameraInventory } from './device-inventory.mts';
+import { cameraInventory, type CameraTarget } from './device-inventory.mts';
 import { DeviceError } from './device-protocol.mts';
 import { input, targetFor, viewId } from './device-request.mts';
-import { liveRecordingSource } from './live-recording.mts';
+import { liveRecordingSource, type liveRecordings } from './live-recording.mts';
 
 const archiveCaptureLimit = 2;
 
-export function createRecordingRoutes({ recordings, archives, allowlists, cameraId, send, headers, origin }) {
-  const { recordingIds, engineRecordingIds, archiveRecordingIds } = allowlists;
-  const recordable = new Map();
-  const archiveCaptures = new Map();
+type AllowedIds = Set<string> | undefined;
+interface RecordingRoutesOptions {
+  recordings: ReturnType<typeof liveRecordings> | null | undefined;
+  archives: { has: (group: string) => boolean };
+  allowlists: { recordingIds: AllowedIds; engineRecordingIds: Set<string>; archiveRecordingIds: AllowedIds };
+  cameraId: (name: string) => string;
+  send: (res: ServerResponse, status: number, type: string, body: string) => void;
+  headers: OutgoingHttpHeaders;
+  origin: string;
+}
+// One picture that a page is showing now, and may record from.
+interface RecordableView {
+  id: string;
+  view: string;
+  tab: string;
+  revision: string;
+  source: Pick<ReturnType<typeof liveRecordingSource>, 'generation' | 'init'>;
+  signal?: AbortSignal;
+  interrupted?: boolean;
+}
+interface ArchiveCapture extends RecordableView {
+  source: ReturnType<typeof archiveRecordingSource>;
+  activeId: string | undefined;
+  close: (reason: string) => void;
+  touch: () => void;
+  interrupt: () => void;
+}
 
-  function liveRecordingAllowed(target, id) {
+export function createRecordingRoutes({
+  recordings,
+  archives,
+  allowlists,
+  cameraId,
+  send,
+  headers,
+  origin,
+}: RecordingRoutesOptions) {
+  const { recordingIds, engineRecordingIds, archiveRecordingIds } = allowlists;
+  const recordable = new Map<string, RecordableView>();
+  const archiveCaptures = new Map<string, ArchiveCapture>();
+
+  function liveRecordingAllowed(target: CameraTarget, id: string) {
     return Boolean(recordings && target.direct && !target.missing && (recordingIds?.has(id) ?? true));
   }
 
-  function archiveRecordingAllowed(target, id) {
+  function archiveRecordingAllowed(target: CameraTarget, id: string) {
     return Boolean(
       recordings && target.direct && target.recordings && !target.missing && (archiveRecordingIds?.has(id) ?? true),
     );
   }
 
-  function engineRecordingAllowed(id) {
+  function engineRecordingAllowed(id: string) {
     return Boolean(recordings && engineRecordingIds.has(id));
   }
 
-  async function handleRecording(req, res, url) {
+  async function handleRecording(req: IncomingMessage, res: ServerResponse, url: URL) {
     const route =
       /^\/api\/live-recordings\/(?:download\/([a-f0-9-]{36})|([a-f0-9]{24})\/(start|stop|status|ticket|release))$/.exec(
         url.pathname,
@@ -67,18 +104,19 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
       ) {
         throw new DeviceError('invalidRequest', 400);
       }
-      const owner = { camera, tab, view, generation };
+      const owner = { camera: camera!, tab, view, generation };
       const archive = archiveCaptures.get(generation);
-      const archiveOwner = archive?.id === camera && archive.view === view && archive.tab === tab;
+      const ownArchive =
+        archive && archive.id === camera && archive.view === view && archive.tab === tab ? archive : null;
       let value;
       if (action === 'release') {
-        if (archiveOwner) archive.close('recordingArchiveInterrupted');
+        ownArchive?.close('recordingArchiveInterrupted');
         value = {};
       } else if (action === 'start') {
         const { sources, revision } = await cameraInventory({ cachedOnly: true });
         const name = [...sources.keys()].find(name => cameraId(name) === camera);
-        const target = targetFor(sources.get(name));
-        const live = archive ?? recordable.get(generation);
+        const target = targetFor(sources.get(name!));
+        const live: RecordableView | undefined = archive ?? recordable.get(generation);
         if (
           !target ||
           !live?.source.init ||
@@ -104,13 +142,13 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
       } else if (action === 'ticket') value = { ticket: recordings.ticket(id, owner) };
       else {
         value = recordings.status(id, owner);
-        if (archiveOwner && archive.activeId === id && mediaMs !== undefined) {
-          archive.touch();
-          archive.source.progress(mediaMs);
+        if (ownArchive && ownArchive.activeId === id && mediaMs !== undefined) {
+          ownArchive.touch();
+          ownArchive.source.progress(mediaMs);
         }
         if (action === 'stop') {
           value = recordings.stop(id, owner);
-          if (archiveOwner && archive.activeId === id) archive.source.stopped();
+          if (ownArchive && ownArchive.activeId === id) ownArchive.source.stopped();
         } else value = recordings.status(id, owner);
       }
       send(res, 200, 'application/json', JSON.stringify(value));
@@ -126,44 +164,44 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
     return true;
   }
 
-  function attachRecordingSource(id, view, tab, signal, revision) {
+  function attachRecordingSource(id: string, view: string, tab: string, signal: AbortSignal, revision: string) {
     const source = liveRecordingSource();
     const { generation } = source;
     recordable.set(generation, { source, id, view, tab, signal, revision });
     function close() {
       recordable.delete(generation);
-      recordings.end(generation, 'sourceClosed');
+      recordings!.end(generation, 'sourceClosed');
     }
     return {
       source,
       close,
-      receive(kind, bytes) {
+      receive(kind: string, bytes: Buffer) {
         const received = source.receive(kind, bytes);
-        if (received === 'init') return { generation, audio: Boolean(source.init.audio) };
-        if (received === 'fragment') recordings.receive(generation, bytes);
+        if (received === 'init') return { generation, audio: Boolean(source.init!.audio) };
+        if (received === 'fragment') recordings!.receive(generation, bytes);
         else if (received === 'invalid' || received === 'reconfigure')
-          recordings.end(generation, 'recordingMediaInvalid');
+          recordings!.end(generation, 'recordingMediaInvalid');
       },
     };
   }
 
-  function attachArchiveCapture(res, id, view, tab, revision) {
+  function attachArchiveCapture(res: ServerResponse, id: string, view: string, tab: string, revision: string) {
     const source = archiveRecordingSource(
-      bytes => recordings.receive(source.generation, bytes),
-      reason => recordings.end(source.generation, reason),
+      bytes => recordings!.receive(source.generation, bytes),
+      reason => recordings!.end(source.generation, reason),
     );
     let touched = performance.now();
     const timer = setInterval(() => {
       if (performance.now() - touched >= 45000) close('recordingArchiveInterrupted');
     }, 5000).unref();
-    let interrupted;
-    function close(reason) {
+    let interrupted: NodeJS.Timeout | undefined;
+    function close(reason: string) {
       clearInterval(timer);
       clearTimeout(interrupted);
       archiveCaptures.delete(source.generation);
-      recordings.end(source.generation, reason);
+      recordings!.end(source.generation, reason);
     }
-    const capture = {
+    const capture: ArchiveCapture = {
       id,
       view,
       tab,
@@ -188,7 +226,7 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
     return capture;
   }
 
-  async function recordEngineStream(id, view, tab, signal) {
+  async function recordEngineStream(id: string, view: string, tab: string, signal: AbortSignal) {
     if (!engineRecordingAllowed(id)) return;
     const { sources, revision } = await cameraInventory({ cachedOnly: true });
     if (signal.aborted || !revision || ![...sources.keys()].some(name => cameraId(name) === id)) return;
@@ -198,13 +236,13 @@ export function createRecordingRoutes({ recordings, archives, allowlists, camera
   const captureAvailable = () => archiveCaptures.size < archiveCaptureLimit;
 
   // Changing the stream's codec description would corrupt an open MP4 recording.
-  function recordingView(id, view, tab) {
+  function recordingView(id: string, view: string, tab: string) {
     return [...recordable.values()].some(
       entry => entry.id === id && entry.view === view && entry.tab === tab && recordings?.busy(entry.source.generation),
     );
   }
 
-  function closeCaptures(reason) {
+  function closeCaptures(reason: string) {
     for (const capture of archiveCaptures.values()) capture.close(reason);
   }
 

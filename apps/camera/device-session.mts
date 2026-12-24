@@ -1,8 +1,40 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './device-protocol.mts';
 
 const maxPacket = 4 * 1024 * 1024;
 
-export function connectDeviceSession(worker, receive) {
+type SessionWorker = Pick<
+  ChildProcessWithoutNullStreams,
+  'stdin' | 'stdout' | 'exitCode' | 'signalCode' | 'kill' | 'once'
+> & { stopCameraTool?: () => void };
+export interface StartedWorker {
+  worker: SessionWorker;
+  done: Promise<Error | null>;
+}
+interface SessionOptions {
+  signal: AbortSignal;
+  review?: boolean;
+  keepIdle?: boolean;
+  onLive?: ((kind: string, bytes: Buffer) => unknown) | undefined;
+  openTimeout?: number;
+  catalogTimeout?: number;
+}
+// A command may carry more fields. These decide how long a playback may take.
+interface CommandFields {
+  start?: number;
+  duration?: number;
+  following?: { start: number; duration: number }[];
+}
+interface PendingRequest {
+  finish: (error: unknown, value?: unknown) => void;
+  packet: (kind: string, bytes: Buffer) => unknown;
+}
+export type DeviceSession = ReturnType<typeof bindDeviceSession>;
+
+export function connectDeviceSession(
+  worker: SessionWorker,
+  receive: (kind: string, id: number, bytes: Buffer) => unknown,
+) {
   let counter = 0;
   const drained = (async () => {
     // The worker's 9-byte header and payload may span any number of reads.
@@ -10,7 +42,7 @@ export function connectDeviceSession(worker, receive) {
     const header = Buffer.alloc(9);
     let headerBytes = 0,
       length = 0,
-      payload,
+      payload: Buffer | undefined,
       filled = 0;
     for await (const chunk of worker.stdout) {
       let offset = 0;
@@ -24,7 +56,7 @@ export function connectDeviceSession(worker, receive) {
           length = header.readUInt32BE(5);
           if (length > maxPacket) throw new DeviceError('cameraUnavailable');
         }
-        let bytes;
+        let bytes: Buffer;
         if (!payload && length <= chunk.length - offset) {
           bytes = chunk.subarray(offset, offset + length);
           offset += length;
@@ -37,7 +69,7 @@ export function connectDeviceSession(worker, receive) {
           if (filled < length) break;
           bytes = payload;
         }
-        const kind = String.fromCharCode(header[0]),
+        const kind = String.fromCharCode(header[0]!),
           id = header.readUInt32BE(1);
         headerBytes = filled = 0;
         payload = undefined;
@@ -49,7 +81,7 @@ export function connectDeviceSession(worker, receive) {
   })();
   return {
     drained,
-    command(operation, fields = {}, id = ++counter) {
+    command(operation: string, fields: object = {}, id = ++counter) {
       worker.stdin.write(JSON.stringify({ id, operation, ...fields }) + '\n');
       return id;
     },
@@ -66,19 +98,19 @@ export function connectDeviceSession(worker, receive) {
 // Own the pipe, command deadlines and cancellation acknowledgement for both
 // browser-owned sessions and one-shot archive playback.
 export function bindDeviceSession(
-  { worker, done },
-  { signal, review, keepIdle = true, onLive, openTimeout = 18000, catalogTimeout = 48000 },
+  { worker, done }: StartedWorker,
+  { signal, review, keepIdle = true, onLive, openTimeout = 18000, catalogTimeout = 48000 }: SessionOptions,
 ) {
-  const opened = Promise.withResolvers();
+  const opened = Promise.withResolvers<void>();
   void opened.promise.catch(() => {});
   const receiving = new AbortController();
-  const requests = new Map();
+  const requests = new Map<number, PendingRequest>();
   let stopping = false;
-  let openFailure;
+  let openFailure: Error | undefined;
   let connected = false;
-  let liveTransport;
+  let liveTransport: string | undefined;
   let archiveFault = false;
-  let idleTimer;
+  let idleTimer: NodeJS.Timeout | undefined;
   const readyTimer = setTimeout(() => {
     openFailure = new DeviceError(connected ? 'initialFrameTimeout' : 'timedOut', 504);
     void stop();
@@ -88,7 +120,7 @@ export function bindDeviceSession(
     clearTimeout(idleTimer);
     if (review && keepIdle && !stopping) idleTimer = setTimeout(stop, 30000).unref();
   }
-  function stop() {
+  function stop(): Promise<Error | null> {
     if (!stopping) {
       stopping = true;
       clearTimeout(readyTimer);
@@ -130,7 +162,7 @@ export function bindDeviceSession(
     if (error) receiving.abort();
     return error;
   });
-  const closed = Promise.all([ended, drained]).then(([error]) => {
+  const closed: Promise<Error | null> = Promise.all([ended, drained]).then(([error]) => {
     const failure = openFailure ?? error;
     void stop();
     opened.reject(failure ?? new DeviceError('sessionExpired', 410));
@@ -151,7 +183,12 @@ export function bindDeviceSession(
     get liveTransport() {
       return liveTransport;
     },
-    async command(operation, fields, commandSignal, onData) {
+    async command<T = unknown>(
+      operation: string,
+      fields: CommandFields,
+      commandSignal: AbortSignal,
+      onData?: (kind: string, bytes: Buffer, signal: AbortSignal) => Promise<unknown> | undefined,
+    ): Promise<T> {
       await opened.promise;
       commandSignal.throwIfAborted();
       if (stopping || (archiveFault && (operation === 'catalog' || operation === 'play'))) {
@@ -159,19 +196,19 @@ export function bindDeviceSession(
       }
       clearTimeout(idleTimer);
       const id = transport.command(operation, fields);
-      const { promise, resolve, reject } = Promise.withResolvers();
+      const { promise, resolve, reject } = Promise.withResolvers<T>();
       const sink = new AbortController();
       const pipeSignal = AbortSignal.any([sink.signal, receiving.signal, commandSignal]);
-      let cancelling;
-      const finish = (error, value) => {
+      let cancelling: unknown;
+      const finish = (error: unknown, value?: unknown) => {
         clearTimeout(timeout);
         requests.delete(id);
         commandSignal.removeEventListener('abort', abort);
         resetIdle();
         if (cancelling ?? error) reject(cancelling ?? error);
-        else resolve(value);
+        else resolve(value as T);
       };
-      const cancel = error => {
+      const cancel = (error: unknown) => {
         if (cancelling || !requests.has(id)) return;
         sink.abort();
         if (operation !== 'play') {
@@ -192,19 +229,19 @@ export function bindDeviceSession(
       };
       const abort = () => cancel(new DeviceError('timedOut', 504));
       const tail = fields.following?.at(-1);
-      const window = tail ? tail.start + tail.duration - fields.start : fields.duration;
-      let timeout = setTimeout(
+      const window = tail ? tail.start + tail.duration - fields.start! : fields.duration!;
+      let timeout: NodeJS.Timeout = setTimeout(
         abort,
         operation === 'play' ? (window + 25) * 1000 : operation === 'catalog' ? catalogTimeout : 4500,
       ).unref();
       commandSignal.addEventListener('abort', abort, { once: true });
       requests.set(id, {
         finish,
-        packet(kind, bytes) {
+        packet(kind: string, bytes: Buffer) {
           try {
             if (cancelling) {
               if (kind === 'E' || kind === 'X') finish(cancelling);
-            } else if (kind === 'J') finish(null, JSON.parse(bytes));
+            } else if (kind === 'J') finish(null, JSON.parse(bytes.toString()));
             else if (kind === 'X') {
               if (!bytes.length) finish(null);
               else {

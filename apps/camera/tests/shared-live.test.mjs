@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import { DeviceError } from '../device-protocol.mts';
-import { createSharedLive } from '../shared-live.mjs';
+import { createSharedLive } from '../shared-live.mts';
 
 function packet(stdout, kind, id, text) {
   const body = Buffer.from(text);

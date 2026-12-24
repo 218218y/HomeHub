@@ -2,13 +2,13 @@
 // caller has authenticated the route and resolved the target; `reply.output` is
 // published as soon as a streaming response owns its own error framing.
 import { createHmac } from 'node:crypto';
-import { archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
-import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './archive-output.mjs';
+import { archiveReport, coversClip, probeArchiveFile } from './archive-files.mts';
+import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './archive-output.mts';
 import { archiveReadPolicy, playbackOptions, requireArchiveSession } from './archive-request.mts';
 import { cameraInventory } from './device-inventory.mts';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 import { groupKey, viewId } from './device-request.mts';
-import { bindDeviceSession } from './device-session.mjs';
+import { bindDeviceSession } from './device-session.mts';
 import { runTool, startTool } from './device-tool.mts';
 import { catalogDay, needsLookupCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
 

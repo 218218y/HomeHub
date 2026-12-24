@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { archiveQueue } from '../archive-queue.mts';
 import { playbackOptions, requireArchiveSession } from '../archive-request.mts';
-import { bindDeviceSession } from '../device-session.mjs';
+import { bindDeviceSession } from '../device-session.mts';
 
 test('direct playback accepts framed seek and speed and rejects unsupported parameter combinations', () => {
   for (const view of ['', '&view=11111111-1111-1111-1111-111111111111']) {

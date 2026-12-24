@@ -2,10 +2,10 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { bindDeviceSession } from './device-session.mjs';
+import { bindDeviceSession } from './device-session.mts';
 import { supportsTalk, talkCommand, talkRequestLimit, otherTalkActive } from './camera-talk.mts';
-import { createSharedLive } from './shared-live.mjs';
-import { archiveFiles } from './archive-files.mjs';
+import { createSharedLive } from './shared-live.mts';
+import { archiveFiles } from './archive-files.mts';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mts';
 import { addressConflicts } from './address-conflicts.mts';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mts';
@@ -22,9 +22,9 @@ import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './d
 import { cameraPowerState } from './camera-power-state.mts';
 import { canSwitchPower, createCameraPower, hasLiveQuality } from './camera-power.mts';
 import { createArchiveRoutes } from './device-archive-routes.mjs';
-import { createCatalogRefresh } from './device-catalog-refresh.mjs';
+import { createCatalogRefresh } from './device-catalog-refresh.mts';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
-import { createRecordingRoutes } from './device-recording-routes.mjs';
+import { createRecordingRoutes } from './device-recording-routes.mts';
 import {
   channelAllowlist,
   directions,

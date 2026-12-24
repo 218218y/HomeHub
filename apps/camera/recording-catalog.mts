@@ -5,13 +5,13 @@ export const catalogRetention = 60 * 60 * 1000;
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const localDate = (seconds: number) => calendar.format(new Date(seconds * 1000));
 
-interface Clip {
+export interface Clip {
   start: number;
   duration: number;
   event: boolean;
 }
 
-interface RecordingIndex {
+export interface RecordingIndex {
   byDay: Map<string, Clip[]>;
   starts: Map<number, Clip>;
   days: string[];
