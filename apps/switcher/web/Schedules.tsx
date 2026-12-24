@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { api, dateTime, plan, result, results, weekdays } from './contracts.ts';
 import type { Device, Plan, Slot } from './contracts.ts';
+import { heading } from './format.ts';
 
 type Draft = Pick<Slot, 'start' | 'end' | 'days'>;
 const initial: Draft = { start: '', end: '', days: [] };
-const heading = (d: Device) => d.alias || d.name;
 function details(item: Slot) {
   if (item.start_at && item.end_at)
     return (
