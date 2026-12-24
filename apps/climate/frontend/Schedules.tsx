@@ -3,20 +3,19 @@ import { CalendarClock, CalendarDays, Copy, List, Pause, Play, Plus, SkipForward
 import {
   actionLabel,
   clock,
-  days,
   fans,
   modes,
   horizontalSwing,
   verticalSwing,
   operatingOptions,
   status,
-  sundayFirst,
   wallInput,
   type Device,
   type Receipt,
   type Rule,
   type Schedule,
 } from './api';
+import { WeekdayPicker, weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker';
 import { Modal } from './Controls';
 
 const kinds = { weekly: 'יומי או שבועי', once: 'חד־פעמי', range: 'טווח שעות', countdown: 'ספירה לאחור' } as const;
@@ -261,17 +260,11 @@ export function ScheduleEditor({
         {(kind === 'weekly' || kind === 'range') && (
           <fieldset className="mode-picker">
             <legend>ימי חזרה</legend>
-            {sundayFirst.map(day => (
-              <button
-                type="button"
-                key={day}
-                aria-pressed={week.includes(day)}
-                onClick={() => setWeek(week.includes(day) ? week.filter(d => d !== day) : [...week, day])}
-              >
-                {days[day]}
-              </button>
-            ))}
-            <button type="button" onClick={() => setWeek(sundayFirst)}>
+            <WeekdayPicker
+              chosen={day => week.includes(day)}
+              toggle={day => setWeek(week.includes(day) ? week.filter(d => d !== day) : [...week, day])}
+            />
+            <button type="button" onClick={() => setWeek(weekOrder)}>
               כל יום
             </button>
           </fieldset>
@@ -426,9 +419,9 @@ export function Schedules({
       {view === 'week' ? (
         <div className="week-scroll">
           <div className="week">
-            {sundayFirst.map(day => (
+            {weekOrder.map(day => (
               <div key={day}>
-                <strong>{days[day]}</strong>
+                <strong>{weekdayNames[day]}</strong>
                 {visible
                   .filter(s => s.enabled && s.kind !== 'once')
                   .flatMap(s => {

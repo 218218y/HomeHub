@@ -23,7 +23,7 @@ function CompareSource([string]$Revision) {
             foreach ($id in 'camera','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/bounded-json\.(js|d\.ts)$' { foreach ($id in $order) { $null = $selected.Add($id) } }
-        '^shared/ui/(react/(device-client\.ts|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx)|home-shortcuts\.(js|d\.ts)|pointer-reorder\.(js|d\.ts)|floating-notice\.css)$' {
+        '^shared/ui/(react/(device-client\.ts|device-ui\.tsx|AppHeader\.tsx|app-header\.css|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx|WeekdayPicker\.tsx|weekday-picker\.css)|home-shortcuts\.(js|d\.ts)|pointer-reorder\.(js|d\.ts)|floating-notice\.css)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/((vite-)?presentation\.(css|js|mjs|d\.mts)|react/presentation\.ts)$' {

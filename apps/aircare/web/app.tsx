@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
-import { freshnessLabel, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { freshnessWarning, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
 import { api, availability, mount, outcome, overview, single, type Device } from './contracts.ts';
@@ -309,14 +309,7 @@ export function App() {
         <footer>שליטה מקומית · הנתונים נקראים מהמטהר</footer>
       </main>
       <NoticeStack dialog={Boolean(settings && device)}>
-        <FloatingNotice
-          kind="warning"
-          message={
-            device && (stream.freshness === 'stale' || stream.freshness === 'unavailable')
-              ? freshnessLabel(stream)
-              : undefined
-          }
-        />
+        <FloatingNotice kind="warning" message={device && freshnessWarning(stream)} />
         <FloatingNotice
           message={operation.busy ? pendingMessage : operation.notice}
           kind={operation.busy ? 'pending' : feedback.tone}

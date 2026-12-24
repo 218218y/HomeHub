@@ -436,8 +436,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .schedule-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
 .schedule-fields label { display: grid; gap: 3px; font-size: 12px; }
 .schedule-fields input, .schedule-fields select { min-width: 0; }
-.schedule-week { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 3px; }
-.schedule-week .secondary-button { padding: 3px; min-height: 31px; }
+.weekday-picker .secondary-button { padding: 3px; min-height: 31px; }
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
 .photo-grid button { display: grid; gap: 6px; border: 1px solid var(--edge); background: var(--surface); padding: 6px; border-radius: 10px; font-size: 12px; }
 .photo-preview { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; background: var(--photo-bg); border-radius: 6px; overflow: hidden; }

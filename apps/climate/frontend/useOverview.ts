@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, decodeOverview, mount, type Display, type Overview } from './api';
 import { applicationSocket, jsonObject } from '../../../shared/ui/react/device-client';
+import type { Reading } from '../../../shared/ui/react/usePolling';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
 
 export const defaultDisplay: Display = {
@@ -134,6 +135,17 @@ export function useOverview(fail: (error: unknown) => void) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- One connection for the life of the page; its state is in refs.
   }, []);
 
+  // The same four states as every other screen, see usePolling. A page that never lost its link is still loading.
+  const freshness: Reading<unknown>['freshness'] = connected
+    ? 'current'
+    : snapshot
+      ? connectionFailed
+        ? 'stale'
+        : 'refreshing'
+      : connectionFailed
+        ? 'unavailable'
+        : 'loading';
+
   function changeDisplay({ theme, ...patch }: Partial<Display>) {
     if (theme) window.homeHubPresentation?.set(theme);
     if (!Object.keys(patch).length || !snapshot || !connected) return;
@@ -160,5 +172,5 @@ export function useOverview(fail: (error: unknown) => void) {
       }
     });
   }
-  return { data, snapshot, theme, connected, connectedNow, connectionFailed, refresh, changeDisplay };
+  return { data, snapshot, theme, connected, connectedNow, freshness, refresh, changeDisplay };
 }

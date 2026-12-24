@@ -274,7 +274,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await page.goto('http://climate.test/');
   const events = await socketReady.promise;
   await page.locator('.device-loading').waitFor();
-  const themeButton = page.getByRole('button', { name: 'החלפת ערכת נושא', exact: true });
+  const themeButton = page.getByRole('button', { name: /^מצב (כהה|בהיר)$/ });
   const expectTheme = theme => page.locator(`html[data-theme=${theme}]`).waitFor();
   const chooseTheme = async theme => {
     if ((await page.locator('html').getAttribute('data-theme')) !== theme) await themeButton.click();
@@ -384,7 +384,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
       toolbar.locator('.device-filters').boundingBox(),
       summary.boundingBox(),
       toolbar.locator('.device-view-tools').boundingBox(),
-      page.locator('.topbar').boundingBox(),
+      page.locator('.app-header').boundingBox(),
       page.locator('.device-grid').boundingBox(),
     ]);
     const centerY = box => box.y + box.height / 2;
@@ -631,7 +631,7 @@ test(
     online = false;
     await page.clock.fastForward(46_000);
     await run.and(page.locator(':disabled')).waitFor();
-    await page.getByText('החיבור נותק · מוצגים הנתונים האחרונים').waitFor();
+    await page.getByText('החיבור נותק · מידע ישן').waitFor();
 
     online = true;
     for (let attempt = 0; attempt < 10 && !(await run.isEnabled()); attempt++) await page.clock.fastForward(12_000);

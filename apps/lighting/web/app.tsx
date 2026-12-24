@@ -5,7 +5,13 @@ import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
 import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
-import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import {
+  freshnessLabel,
+  freshnessWarning,
+  useDeviceFeed,
+  useOperation,
+  useTheme,
+} from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { Channels } from './Channels.tsx';
 import { api, clock, connect, mount, overview, result } from './contracts.ts';
@@ -229,10 +235,7 @@ export function App() {
         )}
       </main>
       <NoticeStack>
-        <FloatingNotice
-          kind="warning"
-          message={feed.freshness === 'stale' || feed.freshness === 'unavailable' ? freshnessLabel(feed) : undefined}
-        />
+        <FloatingNotice kind="warning" message={freshnessWarning(feed)} />
         <FloatingNotice
           kind="warning"
           message={

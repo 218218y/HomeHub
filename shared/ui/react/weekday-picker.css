@@ -1,0 +1,3 @@
+/* Seven equal days in one row. Each application gives the buttons its own look. */
+.weekday-picker { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; width: 100%; }
+.weekday-picker button { min-width: 0; padding-inline: 2px; text-align: center; white-space: nowrap; }

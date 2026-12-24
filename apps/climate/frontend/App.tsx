@@ -1,7 +1,9 @@
 import { ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CalendarClock, LayoutGrid, Moon, Settings2, Snowflake, Sun, Zap } from 'lucide-react';
+import { CalendarClock, LayoutGrid, Settings2, Snowflake, Zap } from 'lucide-react';
+import { AppHeader } from '../../../shared/ui/react/AppHeader';
+import { freshnessWarning } from '../../../shared/ui/react/device-ui';
 import { api, decodeScan, mount, status, type Group, type Schedule } from './api';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
@@ -43,8 +45,7 @@ export function App() {
   function fail(error: unknown) {
     setFailure(error instanceof Error ? error.message : 'הפעולה לא הושלמה');
   }
-  const { data, snapshot, theme, connected, connectedNow, connectionFailed, refresh, changeDisplay } =
-    useOverview(fail);
+  const { data, snapshot, theme, connected, connectedNow, freshness, refresh, changeDisplay } = useOverview(fail);
   const { pending, commandWarnings, dismissWarning, report, closeReport, command, execute } = useCommands({
     connectedNow,
     refresh,
@@ -138,55 +139,39 @@ export function App() {
   }
   return (
     <>
-      <header className="topbar">
-        <div className="shell top-inner">
-          <div className="brand">
-            <a href={mount ? '/' : '/home'} className="home-link" aria-label="דף הבית" title="דף הבית">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z" />
-                <path d="M9 21v-8h6v8" />
-              </svg>
-            </a>
-            <h1 data-page-entry>בקרת אקלים</h1>
-          </div>
-          <nav aria-label="ניווט ראשי">
-            {(Object.keys(pages) as Page[]).map(key => {
-              const Icon = nav[key];
-              return (
-                <a
-                  key={key}
-                  href={`#${key}`}
-                  aria-current={page === key ? 'page' : undefined}
-                  onClick={e => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                    e.preventDefault();
-                    navigate(key);
-                  }}
-                >
-                  <Icon size={17} />
-                  {pages[key]}
-                </a>
-              );
-            })}
-          </nav>
-          <div className="utility">
-            <button
-              className="icon-button"
-              aria-label="החלפת ערכת נושא"
-              title="החלפת ערכת נושא"
-              onClick={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}
-            >
-              {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}
-            </button>
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        title="בקרת אקלים"
+        home={mount ? '/' : '/home'}
+        theme={theme}
+        toggleTheme={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}
+      >
+        <nav aria-label="ניווט ראשי">
+          {(Object.keys(pages) as Page[]).map(key => {
+            const Icon = nav[key];
+            return (
+              <a
+                key={key}
+                href={`#${key}`}
+                aria-current={page === key ? 'page' : undefined}
+                onClick={e => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  navigate(key);
+                }}
+              >
+                <Icon size={17} />
+                {pages[key]}
+              </a>
+            );
+          })}
+        </nav>
+      </AppHeader>
       <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
         <ViewOnlyNote />
         {page === 'devices' && !snapshot && (
           <section className="device-loading" aria-label="מזגנים" role="status">
             <Snowflake size={32} aria-hidden="true" />
-            <strong>{connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'}</strong>
+            <strong>{freshness === 'unavailable' ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'}</strong>
           </section>
         )}
         {page === 'devices' && snapshot && (
@@ -228,7 +213,7 @@ export function App() {
             data={data}
             loaded={Boolean(snapshot)}
             connected={connected}
-            connectionFailed={connectionFailed}
+            connectionFailed={freshness === 'unavailable'}
             pending={pending}
             execute={execute}
             edit={setGroupEditor}
@@ -376,16 +361,7 @@ export function App() {
         </Modal>
       )}
       <NoticeStack dialog={Boolean(selected || editor || groupEditor || confirm || report)}>
-        <FloatingNotice
-          kind="warning"
-          message={
-            !connected && (snapshot || connectionFailed)
-              ? snapshot
-                ? 'החיבור נותק · מוצגים הנתונים האחרונים'
-                : 'שירות בקרת האקלים אינו זמין כרגע'
-              : undefined
-          }
-        />
+        <FloatingNotice kind="warning" message={freshnessWarning({ freshness })} />
         <FloatingNotice
           kind="warning"
           message={

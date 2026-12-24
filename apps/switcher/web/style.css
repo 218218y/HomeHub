@@ -84,20 +84,21 @@ dialog {
 dialog::backdrop { background: #080c09bd; }
 .panel-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 14px; }
 .panel-header h2 { text-align: right; }
-.fields { display: grid; gap: 12px; }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .fields label { display: grid; gap: 5px; }
 .auto-shutdown { min-width: 0; margin: 17px 0 0; padding: 12px; }
 .auto-shutdown legend { color: var(--accent); font-weight: 650; }
 .setting-state { color: var(--muted); margin: 0; font-size: .88rem; }
 input:not([type="checkbox"]) { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; color: var(--text); background: var(--raised); }
 .fields .check, fieldset label { display: flex; align-items: center; gap: 6px; }
-fieldset { border: 1px solid var(--edge); border-radius: 8px; }
-.days, .time-fields { display: flex; flex-wrap: wrap; gap: 12px; }
+fieldset { min-width: 0; border: 1px solid var(--edge); border-radius: 8px; }
+.weekday-picker button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.time-fields { display: flex; flex-wrap: wrap; gap: 12px; }
 .time-fields > * { flex: 1; min-width: 108px; }
 .schedule-list { display: grid; margin: 0 0 18px; padding: 0; list-style: none; }
 .schedule-list li { display: flex; align-items: center; gap: 10px; justify-content: space-between; border-block-end: 1px solid var(--edge); padding: 10px 0; }
 .schedule-list small { display: block; color: var(--muted); margin-block-start: 4px; }
-.schedule-actions, .schedule-toggle { display: flex; align-items: center; gap: 6px; }
+.schedule-actions, .schedule-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .schedule-toggle { padding-inline: 7px; font-size: .85rem; }
 .switch-track { display: flex; align-items: center; width: 30px; height: 18px; padding: 3px; border-radius: 12px; background: var(--edge); }
 .switch-track::after { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }

@@ -1,3 +1,4 @@
+import { WeekdayPicker, weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker.tsx';
 import { useCallback, useState } from 'react';
 import { array, bool, decode, num, object, str } from '../../../shared/ui/react/device-client.ts';
 import { useOperation } from '../../../shared/ui/react/device-ui.tsx';
@@ -79,7 +80,8 @@ const scheduleState = (v: unknown) =>
       (v.scheduleProtocol === undefined || num(v.scheduleProtocol)) &&
       array(v.schedules, scheduleRow),
   );
-const weekdays = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+/** AirCare keeps the days as bits, and the first bit is Sunday. */
+const dayBit = (day: number) => 1 << ((day + 1) % 7);
 const scheduleTime = (minute: number) =>
   String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
 
@@ -149,7 +151,10 @@ export function Schedules({ device, control }: { device: Device; control: boolea
                 <strong dir="auto">{row.value.name}</strong>
                 <p className="muted">
                   <bdi>{scheduleTime(row.value.minute)}</bdi> · {scheduleSummary(row.value)} ·{' '}
-                  {weekdays.filter((_, i) => row.value!.days & (1 << i)).join(' ')}
+                  {weekOrder
+                    .filter(day => row.value!.days & dayBit(day))
+                    .map(day => weekdayNames[day])
+                    .join(' ')}
                   {row.value.enabled ? '' : ' · מושבת'}
                   {row.pending ? ' · ממתין לאישור' : ''}
                 </p>
@@ -246,18 +251,11 @@ export function Schedules({ device, control }: { device: Device; control: boolea
               }}
             />
           </label>
-          <div className="schedule-days" role="group" aria-label="ימי השבוע">
-            {weekdays.map((day, i) => (
-              <button
-                type="button"
-                key={day}
-                aria-pressed={Boolean(draft.value.days & (1 << i))}
-                onClick={() => setDraft({ ...draft, value: { ...draft.value, days: draft.value.days ^ (1 << i) } })}
-              >
-                {day}
-              </button>
-            ))}
-          </div>
+          <WeekdayPicker
+            label="ימי השבוע"
+            chosen={day => Boolean(draft.value.days & dayBit(day))}
+            toggle={day => setDraft({ ...draft, value: { ...draft.value, days: draft.value.days ^ dayBit(day) } })}
+          />
           <label>
             פעולה
             <select

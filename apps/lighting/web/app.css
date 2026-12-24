@@ -75,7 +75,7 @@ main { width: var(--header-width); margin: 0 auto; padding-block-start: 8px; }
 .temperature { accent-color: #edbc89; }
 .saturation { accent-color: #e890b3; }
 .range-labels { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); }
-.segmented, .split-buttons, .inline, .weekdays, .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.segmented, .split-buttons, .inline, .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .segmented { margin-top: 12px; }
 .color-row { display: grid; grid-template-columns: auto 44px minmax(56px, 1fr) auto; align-items: center; gap: 7px; margin-top: 6px; }
 .footrow { flex-wrap: wrap; color: var(--muted); }
@@ -97,11 +97,12 @@ details .rows, details p { margin-top: 10px; }
 .editor { display: grid; gap: 12px; }
 .fields { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; }
 .fields > label { min-width: 115px; flex: 1; }
-.fields label, fieldset label { display: grid; gap: 4px; }
+/* A date with a time needs more room than the other fields. */
+.fields > label:has([type="datetime-local"]) { flex-basis: 215px; }
+.fields label, fieldset label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 fieldset { border: 1px solid var(--edge); border-radius: 8px; min-width: 0; }
 fieldset label + label { margin-top: 8px; }
-.fields .check, fieldset .check, .weekdays label { display: flex; align-items: center; gap: 4px; }
-.weekdays label + label { margin-top: 0; }
+.fields .check, fieldset .check { display: flex; align-items: center; gap: 4px; }
 .profile-preview { width: 62px; height: 29px; border-radius: 50%; background: var(--main-color, #a5a09b); box-shadow: 0 0 16px var(--ambient, #f2bc80); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 640px) {

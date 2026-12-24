@@ -5,7 +5,13 @@ import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
 import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
-import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import {
+  freshnessLabel,
+  freshnessWarning,
+  useDeviceFeed,
+  useOperation,
+  useTheme,
+} from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { api, connect, mount, result, snapshot, type Device } from './contracts.ts';
 import { DeviceCard, SwitchShortcut } from './DeviceCard.tsx';
@@ -215,10 +221,7 @@ export function App() {
         />
       )}
       <NoticeStack dialog={Boolean(panel)}>
-        <FloatingNotice
-          kind="warning"
-          message={feed.freshness === 'stale' || feed.freshness === 'unavailable' ? freshnessLabel(feed) : undefined}
-        />
+        <FloatingNotice kind="warning" message={freshnessWarning(feed)} />
         <FloatingNotice kind="warning" message={feed.value?.storage_error ? 'נרשמה תקלה באחסון המקומי.' : undefined} />
         <FloatingNotice
           message={operation.notice}

@@ -1,3 +1,4 @@
+import { weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker.tsx';
 import {
   appMount,
   array,
@@ -172,15 +173,7 @@ export function connect(receive: (data: string) => void, failure: () => void) {
     events.close();
   };
 }
-export const weekdays = [
-  [6, 'א׳'],
-  [0, 'ב׳'],
-  [1, 'ג׳'],
-  [2, 'ד׳'],
-  [3, 'ה׳'],
-  [4, 'ו׳'],
-  [5, 'שבת'],
-] as const;
+export const weekdays = weekOrder.map(day => [day, weekdayNames[day]!] as const);
 export const dateTime = new Intl.DateTimeFormat('he-IL', {
   timeZone: 'Asia/Jerusalem',
   dateStyle: 'short',

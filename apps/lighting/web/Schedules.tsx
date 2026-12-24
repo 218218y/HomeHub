@@ -1,4 +1,5 @@
-import { clock, status, weekdays } from './contracts.ts';
+import { weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { clock, status } from './contracts.ts';
 import type { Overview, Rule, Schedule } from './contracts.ts';
 import { ScheduleEditor, rulePayload } from './Editors.tsx';
 
@@ -35,9 +36,9 @@ export function Schedules({
           </button>
         </div>
         <div className="schedule-week">
-          {[6, 0, 1, 2, 3, 4, 5].map(index => (
+          {weekOrder.map(index => (
             <button key={index} aria-pressed={day === index} onClick={() => showDay(day === index ? undefined : index)}>
-              {weekdays[index]} ·{' '}
+              {weekdayNames[index]} ·{' '}
               {data?.schedules.filter(item => item.kind !== 'once' && item.enabled && item.days.includes(index))
                 .length ?? 0}
             </button>
@@ -51,7 +52,7 @@ export function Schedules({
                 <div>
                   <strong>{item.name}</strong>
                   <p>
-                    {item.kind !== 'once' && item.days.map(index => weekdays[index]).join(' ') + ' · '}
+                    {item.kind !== 'once' && item.days.map(index => weekdayNames[index]).join(' ') + ' · '}
                     {item.enabled ? (item.next ? clock.format(item.next * 1000) : 'ללא מועד קרוב') : 'מושהה'}
                     {item.profile && ' · ' + (data.profiles.find(p => p.id === item.profile)?.name ?? '')}
                     {item.source === 'shared'
