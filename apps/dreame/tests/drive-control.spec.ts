@@ -1,0 +1,549 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { demoMaps } from '../apps/web/src/demo';
+import { emptySnapshot } from '../packages/api-contracts';
+import type { Snapshot } from '../packages/api-contracts';
+import { device, mockBridge } from './support/dreame-page';
+
+test('manual drive starts on a held key only and terminates when the document loses focus', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const commands: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { available: true, stopUncertain: commands.includes('stop') } });
+    }
+    const command = route.request().postDataJSON();
+    commands.push(command.action);
+    if (command.action === 'hold') {
+      expect(command.direction).toBe('left');
+      expect(command.sequence).toBeGreaterThan(0);
+    }
+    return route.fulfill({
+      json:
+        command.action === 'arm'
+          ? { lease: 'fixture' }
+          : command.action === 'stop'
+            ? { state: 'uncertain' }
+            : { accepted: true },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual drive' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  expect(commands).toEqual([]);
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await page.keyboard.down('ArrowLeft');
+  await expect.poll(() => commands.includes('hold')).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.keyboard.up('ArrowLeft');
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Stop could not be verified. Check the robot. Driving and other motion commands are blocked while the stop is uncertain.',
+  );
+  expect(commands.filter(action => action === 'stop')).toHaveLength(1);
+  expect(commands.at(-1)).toBe('stop');
+  await page.reload();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual drive' }).click();
+  await expect(dialog.getByRole('button', { name: 'Turn left' })).toBeDisabled();
+  expect(commands.filter(action => action === 'arm')).toHaveLength(1);
+});
+
+test('manual drive owns initial focus on every opening, without issuing a motion command', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    }
+    actions.push(route.request().postDataJSON().action);
+    return route.fulfill({ json: { accepted: true } });
+  });
+  await page.goto('/');
+  const launcher = page.getByRole('button', { name: 'Manual drive', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const pad = dialog.getByRole('group', { name: 'Manual drive' });
+  for (const section of ['dashboard', 'settings']) {
+    if (section === 'settings') await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await launcher.click();
+    await expect(pad).toBeFocused();
+    await expect(dialog.locator('.drive-status')).toHaveText('Ready');
+    // A user may deliberately leave the pad; an arrow outside it must not drive.
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    await close.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(launcher).toBeFocused();
+    expect(actions).toEqual([]);
+  }
+});
+
+test('qualified reverse uses the down arrow and the pointer, then sends stop on release', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    }
+    const command = route.request().postDataJSON();
+    actions.push(command.action);
+    if (command.action === 'hold') expect(command.direction).toBe('reverse');
+    return route.fulfill({
+      json:
+        command.action === 'arm'
+          ? { lease: 'fixture' }
+          : command.action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual drive' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await page.keyboard.down('ArrowDown');
+  await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
+  await page.keyboard.up('ArrowDown');
+  await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+  expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop']);
+
+  await dialog.getByRole('button', { name: 'Reverse' }).hover();
+  await page.mouse.down();
+  await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
+  await page.mouse.up();
+  await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+  expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop', 'arm', 'stop']);
+});
+
+test('reverse is disabled by default and never sends a turn-around command', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { available: true, reverseAvailable: false, stopUncertain: false } });
+    actions.push(route.request().postDataJSON().action);
+    return route.fulfill({ json: { accepted: true } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Reverse' })).toBeDisabled();
+  await page.keyboard.down('ArrowDown');
+  await page.keyboard.up('ArrowDown');
+  expect(actions).toEqual([]);
+  await expect(dialog.getByText('Reverse is not yet verified on this model and is disabled.')).toBeVisible();
+});
+
+test('direction switches on one lease even while the previous heartbeat is in flight', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  let unblock!: () => void;
+  const first = new Promise<void>(resolve => {
+    unblock = resolve;
+  });
+  let lastSequence = 0;
+  await page.route('**/api/v1/drive', async route => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    const command = route.request().postDataJSON();
+    if (command.action === 'hold') {
+      expect(command.lease).toBe('fixture');
+      expect(command.sequence).toBe(++lastSequence);
+      actions.push(`hold:${command.direction}`);
+      if (lastSequence === 1) await first;
+    } else actions.push(command.action);
+    return route.fulfill({
+      json:
+        command.action === 'arm'
+          ? { lease: 'fixture' }
+          : command.action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+    await page.keyboard.down('ArrowUp');
+    await expect.poll(() => actions).toEqual(['arm', 'hold:forward']);
+    await page.keyboard.down('ArrowLeft');
+    await page.keyboard.down('ArrowRight');
+    await page.keyboard.up('ArrowUp');
+    await page.keyboard.up('ArrowLeft');
+    expect(actions).toEqual(['arm', 'hold:forward']);
+    unblock();
+    await expect.poll(() => actions.includes('hold:right')).toBe(true);
+    expect(actions).not.toContain('hold:left');
+    expect(actions.filter(action => action === 'arm')).toHaveLength(1);
+    expect(actions).not.toContain('stop');
+    await expect(dialog.getByRole('button', { name: 'Turn right' })).toHaveAttribute('data-held', 'true');
+    await page.keyboard.down('ArrowDown');
+    await page.keyboard.up('ArrowRight');
+    await expect.poll(() => actions.includes('hold:reverse')).toBe(true);
+    await page.keyboard.up('ArrowDown');
+    await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+    expect(actions.filter(action => action === 'stop')).toHaveLength(1);
+    expect(actions.at(-1)).toBe('stop');
+  } finally {
+    unblock();
+  }
+});
+
+for (const stopState of ['stopAcknowledged', 'uncertain']) {
+  test(`a held next direction waits for the previous stop (${stopState})`, async ({ page }) => {
+    await mockBridge(page, { phase: 'idle' });
+    let arms = 0;
+    let stopRequested = false;
+    let stopReplied = false;
+    let rightHeld = false;
+    let reply!: () => void;
+    const stopping = new Promise<void>(resolve => {
+      reply = resolve;
+    });
+    await page.route('**/api/v1/drive', async route => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ json: { available: true, stopUncertain: false } });
+      }
+      const command = route.request().postDataJSON();
+      if (command.action === 'arm') {
+        if (++arms > 1) expect(stopReplied).toBe(true);
+        return route.fulfill({ json: { lease: `fixture-${arms}` } });
+      }
+      if (command.action === 'stop') {
+        stopRequested = true;
+        await stopping;
+        stopReplied = true;
+        return route.fulfill({ json: { state: stopState } });
+      }
+      if (command.direction === 'right') rightHeld = true;
+      return route.fulfill({ json: { accepted: true } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Manual drive' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+    await page.keyboard.down('ArrowLeft');
+    await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
+    await page.keyboard.up('ArrowLeft');
+    await expect.poll(() => stopRequested).toBe(true);
+    await page.keyboard.down('ArrowRight');
+    expect(arms).toBe(1);
+    reply();
+    if (stopState === 'stopAcknowledged') {
+      await expect.poll(() => rightHeld).toBe(true);
+      expect(arms).toBe(2);
+    } else {
+      await expect(dialog.getByRole('alert')).toHaveText(/Stop could not be verified/);
+      expect(arms).toBe(1);
+      expect(rightHeld).toBe(false);
+    }
+    await page.keyboard.up('ArrowRight');
+  });
+}
+
+test('releasing during arm serializes cleanup before a new direction, even across navigation', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  let armReply!: () => void;
+  let stopReply!: () => void;
+  const firstArm = new Promise<void>(resolve => {
+    armReply = resolve;
+  });
+  const firstStop = new Promise<void>(resolve => {
+    stopReply = resolve;
+  });
+  let arms = 0;
+  await page.route('**/api/v1/drive', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
+    const command = route.request().postDataJSON();
+    actions.push(command.action === 'hold' ? `hold:${command.direction}` : command.action);
+    if (command.action === 'arm') {
+      const arm = ++arms;
+      if (arm === 1) await firstArm;
+      return route.fulfill({ json: { lease: `lease-${arm}` } });
+    }
+    if (command.action === 'stop') {
+      if (command.lease === 'lease-1') await firstStop;
+      return route.fulfill({ json: { state: 'stopAcknowledged' } });
+    }
+    return route.fulfill({ json: { accepted: true } });
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Manual drive' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+    await page.keyboard.down('ArrowUp');
+    await expect.poll(() => actions).toEqual(['arm']);
+    await page.keyboard.up('ArrowUp');
+    await expect(dialog.locator('.drive-status')).toHaveText('Waiting for stop acknowledgement…');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Manual drive' }).click();
+    await page.keyboard.down('ArrowRight');
+    expect(actions).toEqual(['arm']);
+    armReply();
+    await expect.poll(() => actions).toEqual(['arm', 'stop']);
+    stopReply();
+    await expect.poll(() => actions.includes('hold:right')).toBe(true);
+    expect(actions.slice(0, 4)).toEqual(['arm', 'stop', 'arm', 'hold:right']);
+    expect(actions).not.toContain('hold:forward');
+    await page.keyboard.up('ArrowRight');
+    await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+  } finally {
+    armReply();
+    stopReply();
+  }
+});
+
+async function dockedRobot(
+  page: Page,
+  drive: {
+    post: (body: unknown) => { status?: number; json: unknown };
+    stopUncertain?: () => boolean;
+    coordinationArmed?: boolean;
+  },
+) {
+  const snapshot = {
+    phase: 'docked' as const,
+    battery: 80,
+    coordinationArmed: drive.coordinationArmed === true,
+    activeMap: 'main',
+    navigationMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }],
+  };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }),
+  );
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  const commands: string[] = [];
+  const posts: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    commands.push(body.command.kind);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({
+        json: {
+          available: true,
+          goToAvailable: true,
+          leaveDockAvailable: true,
+          stopUncertain: drive.stopUncertain?.() ?? false,
+        },
+      });
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    return route.fulfill(drive.post(body));
+  });
+  const publish = (next: Partial<Snapshot>) =>
+    page.evaluate(
+      value =>
+        window.dispatchEvent(
+          new MessageEvent('mock-drive-snapshot', {
+            data: JSON.stringify(value),
+          }),
+        ),
+      { ...emptySnapshot, connection: 'online', device, ...snapshot, ...next },
+    );
+  return { commands, posts, publish };
+}
+
+test('leaving the dock is one direct request without a point, and the home tool is hidden while docked', async ({
+  page,
+}) => {
+  const { commands, posts, publish } = await dockedRobot(page, {
+    post: () => ({ json: { state: 'leaveDockAcknowledged' } }),
+  });
+  await page.goto('/');
+  await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
+  const exit = page
+    .locator('.dashboard .drive-header-actions')
+    .getByRole('button', { name: 'Leave the dock', exact: true });
+  const home = page.getByRole('button', { name: 'Return to charging dock', exact: true });
+  await expect(exit).toBeEnabled();
+  await expect(home).toHaveCount(0);
+  await exit.click();
+  await expect.poll(() => posts).toEqual([{ action: 'leaveDock', device: device.id }]);
+  await expect(
+    page.getByText(
+      'The robot is leaving the dock and will stop in front of it. It may announce remote control and run its fan.',
+    ),
+  ).toBeVisible();
+  await expect(exit).toBeDisabled();
+  expect(commands).toEqual([]);
+  // Off the dock and at rest: the notice ends, the exit tool goes and the home tool takes its place.
+  await publish({ phase: 'idle' });
+  await expect(page.getByText(/is leaving the dock/)).toHaveCount(0);
+  await expect(exit).toHaveCount(0);
+  await expect(home.first()).toBeEnabled();
+  expect(posts).toHaveLength(1);
+});
+
+test('manual drive offers the same direct exit from the dock and no point picker for it', async ({ page }) => {
+  const { commands, posts } = await dockedRobot(page, { post: () => ({ json: { state: 'leaveDockAcknowledged' } }) });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('button', { name: 'Return to charging dock', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Leave the dock', exact: true }).click();
+  await expect(dialog.getByText('Choose a clear point outside the dock')).toHaveCount(0);
+  await expect(dialog.locator('.drive-target-status')).toContainText('The robot is leaving the dock');
+  // The robot moves by itself meanwhile: no steering until it is out and at rest.
+  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+  expect(posts).toEqual([{ action: 'leaveDock', device: device.id }]);
+  expect(commands).toEqual([]);
+});
+
+test('a refused exit names the cause when the service knows it, and an unconfirmed stop keeps the interlock message', async ({
+  page,
+}) => {
+  let uncertain = false;
+  let reply: { status?: number; json: unknown } = { status: 409, json: { reason: 'robotNotReady' } };
+  const { posts } = await dockedRobot(page, { post: () => reply, stopUncertain: () => uncertain });
+  await page.goto('/');
+  const exit = page
+    .locator('.dashboard .drive-header-actions')
+    .getByRole('button', { name: 'Leave the dock', exact: true });
+  await expect(exit).toBeEnabled();
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The robot is not ready to leave' })).toBeVisible();
+  await expect(exit).toBeEnabled();
+  reply = { status: 409, json: { reason: 'activeRunConflict' } };
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'A shared plan controls the robot' })).toBeVisible();
+  reply = { status: 409, json: {} };
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The leave-dock command was refused' })).toBeVisible();
+  uncertain = true;
+  reply = { json: { state: 'uncertain' } };
+  await exit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Leaving the dock was not confirmed' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Stop could not be verified' })).toBeVisible();
+  expect(posts).toHaveLength(4);
+});
+
+test('a robot coordinated across computers can still leave its dock, while arrow steering stays blocked', async ({
+  page,
+}) => {
+  const { posts } = await dockedRobot(page, {
+    post: () => ({ json: { state: 'leaveDockAcknowledged' } }),
+    coordinationArmed: true,
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(
+    dialog.getByText('Arrow-key driving is unavailable while this robot is coordinated across computers.'),
+  ).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+  const exit = dialog.getByRole('button', { name: 'Leave the dock', exact: true });
+  await expect(exit).toBeEnabled();
+  await exit.click();
+  await expect.poll(() => posts).toEqual([{ action: 'leaveDock', device: device.id }]);
+});
+
+test('manual-drive home tool sends the existing dock command without a map and can stop a return', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle', battery: 80, activeMap: null, navigationMap: null });
+  await page.route('**/api/v1/drive', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: { available: true, goToAvailable: true, stopUncertain: false } });
+  });
+  const commands: string[] = [];
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    commands.push(body.command.kind);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const home = dialog.getByRole('button', { name: 'Return to charging dock', exact: true });
+  await expect(dialog.getByRole('button', { name: 'Go to point', exact: true })).toBeDisabled();
+  await expect(home).toBeEnabled();
+  await home.click();
+  await expect.poll(() => commands).toEqual(['dock']);
+  await expect(dialog.locator('.drive-target-status')).toContainText('Return to dock command acknowledged');
+  await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect.poll(() => commands).toEqual(['dock', 'stop']);
+});
+
+test('the new driving console follows the selected palette, including held and stop controls', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await mockBridge(page, {
+    phase: 'idle',
+    activeMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }],
+  });
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }),
+  );
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
+    const { action } = route.request().postDataJSON();
+    return route.fulfill({
+      json:
+        action === 'arm'
+          ? { lease: 'fixture' }
+          : action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
+  });
+  await page.goto('/');
+  const root = page.locator('html');
+  const toggle = page.locator('.dreame-theme-toggle:visible');
+  const launcher = page.getByRole('button', { name: 'Manual drive', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const forward = dialog.getByRole('button', { name: 'Forward', exact: true });
+  const stop = dialog.getByRole('button', { name: 'Stop', exact: true });
+  for (const viewport of [
+    { width: 1440, height: 930 },
+    { width: 850, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const mode of ['light', 'dark'] as const) {
+      if ((await root.getAttribute('data-theme')) !== mode) await toggle.click();
+      await expect(root).toHaveAttribute('data-theme', mode);
+      const dark = mode === 'dark';
+      await expect(launcher).toHaveCSS('background-color', dark ? 'rgb(41, 74, 59)' : 'rgb(230, 243, 233)');
+      await launcher.click();
+      await page.mouse.move(0, 0);
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('.drive-preview-map .map-stage')).toHaveCSS(
+        'background-color',
+        dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)',
+      );
+      await expect(dialog.locator('.drive-console')).toHaveCSS(
+        'background-color',
+        dark ? 'rgb(25, 39, 35)' : 'rgb(251, 252, 250)',
+      );
+      await expect(forward).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
+      await expect(stop).toHaveCSS('background-color', dark ? 'rgb(72, 44, 42)' : 'rgb(250, 240, 237)');
+      await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+      await page.keyboard.down('ArrowUp');
+      try {
+        await expect(forward).toHaveAttribute('data-held', 'true');
+        await expect(forward).toHaveCSS('background-color', dark ? 'rgb(139, 212, 174)' : 'rgb(36, 102, 76)');
+        await expect(forward).toHaveCSS('color', dark ? 'rgb(20, 32, 29)' : 'rgb(255, 255, 255)');
+        await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
+      } finally {
+        await page.keyboard.up('ArrowUp');
+      }
+      await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+      await expect(forward).not.toHaveAttribute('data-held', 'true');
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      // The pointer may now be over the launcher; keep its hover state out of the next assertion.
+      await page.mouse.move(0, 0);
+    }
+  }
+});
