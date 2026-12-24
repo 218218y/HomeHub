@@ -41,14 +41,14 @@ type Operation = 'preview' | 'import' | 'refresh' | 'remove';
 type State = {
   busy: boolean;
   status: string;
-  accounts?: number;
+  accounts?: number | undefined;
   saved: Saved[];
   selected: string;
   importReady: boolean;
-  phase?: 'signin' | 'verify' | 'captcha';
-  image?: string;
+  phase?: 'signin' | 'verify' | 'captcha' | undefined;
+  image?: string | undefined;
 };
-type Session = { state: State; signal: AbortSignal; key?: string };
+type Session = { state: State; signal: AbortSignal; key?: string | undefined };
 
 function accountLabel(account: Saved, index: number) {
   const region = Object.hasOwn(regions, account.region)
@@ -86,7 +86,7 @@ function AccountDialog({
   actions,
 }: {
   dialog: RefObject<HTMLDialogElement | null>;
-  state?: State;
+  state?: State | undefined;
   actions: AccountActions;
 }) {
   const username = useRef<HTMLInputElement>(null);

@@ -181,7 +181,7 @@ export function deviceClient(
       fetch(base + path, {
         method,
         headers: { ...headers, ...(data !== undefined && { 'Content-Type': 'application/json' }) },
-        body: data === undefined ? undefined : JSON.stringify(data),
+        ...(data !== undefined && { body: JSON.stringify(data) }),
         cache: 'no-store',
         signal: deadline,
       });

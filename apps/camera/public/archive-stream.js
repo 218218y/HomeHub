@@ -3,20 +3,20 @@
 // are views of the input; media within a transport chunk is appended as a batch.
 /** @typedef {{bytes?: number, report?: Record<string, unknown>, downloadable?: boolean, terminal?: 'complete' | 'producer-error', next?: number | undefined}} Completion */
 /**
- * @param {AsyncIterable<Uint8Array>} body
+ * @param {AsyncIterable<Uint8Array<ArrayBuffer>>} body
  * @param {boolean} framed
  * @param {Completion} completion
  * @param {number} receiptLimit
  * @param {boolean} separateInit
  * @param {Readonly<Record<string, string>>} errors
- * @returns {AsyncGenerator<Uint8Array>}
+ * @returns {AsyncGenerator<Uint8Array<ArrayBuffer>>}
  */
 export async function* mediaChunks(body, framed, completion, receiptLimit, separateInit, errors) {
   const invalid = () => new Error(errors.clipIncomplete);
   const header = new Uint8Array(5);
   const view = new DataView(header.buffer);
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  /** @param {Uint8Array} bytes */
+  /** @param {Uint8Array<ArrayBuffer>} bytes */
   function decode(bytes) {
     try {
       return decoder.decode(bytes);
@@ -29,7 +29,7 @@ export async function* mediaChunks(body, framed, completion, receiptLimit, separ
     size = 0,
     filled = 0,
     finished = false;
-  /** @type {Uint8Array | undefined} */
+  /** @type {Uint8Array<ArrayBuffer> | undefined} */
   let payload;
   for await (const chunk of body) {
     completion.bytes = (completion.bytes ?? 0) + chunk.length;

@@ -1,31 +1,62 @@
 import { readJson } from './bounded-json.js';
+
+/**
+ * @typedef {{video?: HTMLVideoElement, metrics?: {mimeType?: unknown} | undefined, resume?: () => unknown}} Player
+ * @typedef {{accepted: true, metrics?: unknown, probe?: unknown, dropped?: unknown}} Receipt
+ * @typedef {'missing' | 'busy'} CaptureProblem
+ * @typedef {ReturnType<ReturnType<typeof speechQueue>['stats']>} SpeechStats
+ * @typedef {{view: string | undefined, lease: string, generation: number, probe: number | undefined}} Lease
+ * @typedef {Lease & {
+ *   pcma: boolean, cancel: AbortController, queue: ReturnType<typeof speechQueue>, encoder?: AudioEncoder,
+ *   open?: boolean, closing?: boolean, firstBatch?: ReturnType<typeof setTimeout>
+ * }} Speaker
+ * @typedef {Lease & {
+ *   player: Player | undefined, reservation: object, attempts: number, message: string,
+ *   phase?: 'closing' | 'retry' | 'reconnect', detached?: boolean, confirmed?: Promise<void>
+ * }} Stopping
+ * @typedef {{
+ *   view: string | undefined, player: Player | undefined, pcma: boolean, format: typeof format | typeof widebandFormat,
+ *   frameDuration: number, frameMs: number, cancel: AbortController, nextSequence: number, captureDropped: number,
+ *   peakCaptureMs: number, encoderDropped: number, quietMs: number, captureMs: number, waitedMs: number,
+ *   pauses: number, captures: number, reservation: object,
+ *   returnAudio: {beforeStart?: unknown, beforeSpeaker?: unknown, start?: unknown},
+ *   tracks?: MediaStreamTrack[] | undefined, track?: MediaStreamTrack | undefined,
+ *   source?: MediaStreamAudioSourceNode | undefined, context?: AudioContext, node?: AudioWorkletNode,
+ *   speaker?: Speaker | undefined, speech?: SpeechStats, probe?: number | undefined,
+ *   captureSettings?: Record<string, unknown>, waiting?: CaptureProblem | undefined, renewed?: boolean,
+ *   capturing?: boolean, shown?: string, listening?: boolean, checks?: ReturnType<typeof setInterval>,
+ *   devicesChanged?: () => void
+ * }} Turn
+ */
+
 /** @param {{talkPCMA?: boolean}} [features] */
 export const supportsLiveTalk = features =>
   Boolean(
     window.isSecureContext &&
-    navigator.mediaDevices?.getUserMedia &&
+    typeof navigator.mediaDevices?.getUserMedia === 'function' &&
     window.AudioContext &&
     window.AudioWorkletNode &&
     (features?.talkPCMA || (window.AudioData && window.AudioEncoder)),
   );
 
-const format = {
+const format = /** @type {const} */ ({
   codec: 'opus',
   sampleRate: 48000,
   numberOfChannels: 1,
   bitrate: 32000,
   opus: { format: 'opus', frameDuration: 20000, application: 'lowdelay' },
-};
-const widebandFormat = {
+});
+const widebandFormat = /** @type {const} */ ({
   codec: 'opus',
   sampleRate: 16000,
   numberOfChannels: 1,
   bitrate: 16000,
   opus: { format: 'opus', frameDuration: 40000, application: 'voip', signal: 'voice' },
-};
+});
 const captureOptions = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false };
 
 // Convert signed PCM16 to G.711 A-law, one byte per mono sample.
+/** @param {Float32Array} samples */
 function encodeALaw(samples) {
   return Uint8Array.from(samples, sample => {
     const pcm = Math.max(-32768, Math.min(32767, Math.round(sample * 32768)));
@@ -39,13 +70,16 @@ function encodeALaw(samples) {
 // Reserve before the permission prompt; hold until the stop command is acknowledged
 // or the native player has been replaced. A second tile must not open its speaker.
 export function createTalkCoordinator() {
+  /** @type {object | undefined} */
   let owner;
   return {
+    /** @param {object} turn */
     acquire(turn) {
       if (owner) return false;
       owner = turn;
       return true;
     },
+    /** @param {object | undefined} turn */
     release(turn) {
       if (owner === turn) owner = undefined;
     },
@@ -73,18 +107,24 @@ const notices = {
   missing: 'לא נמצא מיקרופון פעיל. הדליקו או חברו אותו והשיחה תמשיך לבד',
   busy: 'אין גישה למיקרופון. בדקו שהוא דלוק ושאין תוכנה אחרת שתופסת אותו',
 };
+/** @type {Partial<Record<string, CaptureProblem>>} */
 const captureProblems = { NotFoundError: 'missing', NotReadableError: 'busy', AbortError: 'busy' };
+/** @param {Error} error */
 const captureFailure = error =>
   error.name !== 'NotAllowedError'
     ? 'פתיחת השיחה נכשלה'
     : /system/i.test(error.message)
       ? 'המחשב חוסם את המיקרופון. אפשרו גישה למיקרופון בהגדרות הפרטיות של Windows'
       : 'דרושה הרשאת מיקרופון';
+/** @param {Float32Array} samples */
 const peakOf = samples => {
   let peak = 0;
   for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
   return peak;
 };
+// A turn has its context before any microphone or speaker is opened.
+/** @param {Turn} turn */
+const contextOf = turn => /** @type {AudioContext} */ (turn.context);
 // Opening the microphone again must never raise an unexpected permission prompt.
 const mayReopen = async () => {
   try {
@@ -94,9 +134,14 @@ const mayReopen = async () => {
   }
 };
 
+/**
+ * @param {(packets: string[]) => Promise<{dropped?: unknown, metrics?: unknown} | undefined>} send
+ * @param {() => void} fail
+ */
 export function speechQueue(send, fail, now = () => performance.now(), frameMs = 20) {
   const batchMinimum = 80 / frameMs;
   const queueLimit = maximumQueuedMs / frameMs;
+  /** @type {{encoded: string, at: number}[]} */
   const pending = [];
   const stats = {
     submitted: 0,
@@ -109,10 +154,12 @@ export function speechQueue(send, fail, now = () => performance.now(), frameMs =
   };
   let sending = false;
   let closed = false;
+  /** @type {unknown} */
   let worker;
 
+  /** @param {number} at */
   function prune(at) {
-    while (pending.length && (pending.length > queueLimit || at - pending[0].at >= maximumQueuedMs)) {
+    while (pending[0] && (pending.length > queueLimit || at - pending[0].at >= maximumQueuedMs)) {
       pending.shift();
       stats.browserDropped++;
     }
@@ -122,8 +169,9 @@ export function speechQueue(send, fail, now = () => performance.now(), frameMs =
     if (closed || sending) return;
     const at = now();
     prune(at);
-    if (pending.length < batchMinimum) return;
-    stats.peakQueueMs = Math.max(stats.peakQueueMs, Math.round(at - pending[0].at));
+    const oldest = pending[0];
+    if (!oldest || pending.length < batchMinimum) return;
+    stats.peakQueueMs = Math.max(stats.peakQueueMs, Math.round(at - oldest.at));
     const packets = pending.splice(0).map(frame => frame.encoded);
     sending = true;
     stats.submitted += packets.length;
@@ -132,7 +180,8 @@ export function speechQueue(send, fail, now = () => performance.now(), frameMs =
         stats.acknowledged += packets.length;
         stats.lastReplyMs = Math.max(0, Math.round(now() - at));
         stats.peakReplyMs = Math.max(stats.peakReplyMs, stats.lastReplyMs);
-        if (Number.isInteger(result?.dropped) && result.dropped >= 0) stats.workerDropped += result.dropped;
+        const dropped = Number.isInteger(result?.dropped) ? Number(result?.dropped) : 0;
+        if (dropped > 0) stats.workerDropped += dropped;
         worker = result?.metrics ?? worker;
         sending = false;
         flush();
@@ -144,6 +193,7 @@ export function speechQueue(send, fail, now = () => performance.now(), frameMs =
   }
 
   return {
+    /** @param {string} encoded */
     push(encoded, ageMs = 0) {
       if (closed) return;
       const at = now();
@@ -160,6 +210,7 @@ export function speechQueue(send, fail, now = () => performance.now(), frameMs =
 }
 
 // Diagnostic metadata only: no microphone samples, device identifiers or URLs.
+/** @param {Player | undefined} player */
 export function playerAudioState(player) {
   const video = player?.video;
   if (!video) return undefined;
@@ -179,7 +230,19 @@ export function playerAudioState(player) {
   } // a disposed video must not interrupt speaker cleanup
 }
 
-/** @param {{request?: typeof fetch, worklet?: string, signal?: AbortSignal, prepare?: () => boolean}} [options] */
+/**
+ * @param {{
+ *   id: string, buttons: {talk: HTMLButtonElement}, owner?: string | undefined, player?: Player | undefined,
+ *   features?: {talkPCMA?: boolean, talkWideband?: boolean} | undefined
+ * }} camera
+ * @param {HTMLElement} status
+ * @param {(on: boolean) => void} listen
+ * @param {() => void} reconnect
+ * @param {{consume?: () => number | undefined, received?: (probe: unknown) => void}} [lab]
+ * @param {{
+ *   request?: typeof fetch, worklet?: string, signal?: AbortSignal | undefined, prepare?: () => boolean
+ * }} [options]
+ */
 export function bindLiveTalk(
   camera,
   status,
@@ -194,18 +257,30 @@ export function bindLiveTalk(
   const { request = fetch, worklet = mount + '/assets/talk-capture.js', signal, prepare = () => false } = options;
   const button = camera.buttons.talk;
   const address = mount + '/api/devices/' + camera.id + '/talk';
+  /** @type {Turn | undefined} */
   let current;
+  /** @type {Stopping | undefined} */
   let stopping;
   let generation = 0;
+  /** @type {ReturnType<typeof turnMetrics> | undefined} */
   let lastMetrics;
+  /** @param {string} text */
   const message = (text, warning = false) => {
     status.toggleAttribute('data-warning', warning);
     status.textContent = text;
     status.hidden = !text;
   };
+  /**
+   * @param {Lease & {pcma?: boolean, cancel?: AbortController}} turn
+   * @param {'start' | 'frames' | 'stop'} action
+   * @param {string[]} [packets]
+   * @returns {Promise<Receipt>}
+   */
   const command = (turn, action, packets) => {
     const signal =
-      action === 'stop' ? AbortSignal.timeout(3200) : AbortSignal.any([turn.cancel.signal, AbortSignal.timeout(4500)]);
+      action === 'stop'
+        ? AbortSignal.timeout(3200)
+        : AbortSignal.any([...(turn.cancel ? [turn.cancel.signal] : []), AbortSignal.timeout(4500)]);
     return request(address, {
       method: 'POST',
       keepalive: action === 'stop',
@@ -222,22 +297,27 @@ export function bindLiveTalk(
       }),
     }).then(async response => {
       if (response.ok) {
-        const receipt = await readJson(response, signal, 64 * 1024).catch(() => undefined);
+        const receipt = /** @type {Receipt | null | undefined} */ (
+          await readJson(response, signal, 64 * 1024).catch(() => undefined)
+        );
         // HTTP success alone does not prove that the native worker accepted a command.
         if (receipt?.accepted === true) return receipt;
         throw new Error('invalid talk receipt');
       }
-      if (!response.ok && action === 'stop') {
-        const error = await readJson(response, signal, 64 * 1024).catch(() => ({}));
+      if (action === 'stop') {
+        const error = /** @type {{error?: unknown} | null} */ (
+          await readJson(response, signal, 64 * 1024).catch(() => null)
+        );
         throw Object.assign(new Error('speaker stop unconfirmed'), {
-          reconnect: response.status === 410 || error.error === 'cameraUnavailable',
+          reconnect: response.status === 410 || error?.error === 'cameraUnavailable',
         });
       }
       await response.body?.cancel();
-      if (!response.ok) throw new Error('speaker unavailable');
+      throw new Error('speaker unavailable');
     });
   };
 
+  /** @param {string} label */
   function showAction(label, recovery = false) {
     button.title = label;
     button.setAttribute('aria-label', label);
@@ -245,6 +325,7 @@ export function bindLiveTalk(
     else button.removeAttribute('data-recovery');
   }
 
+  /** @param {string} text */
   function clearStop(text) {
     coordinator.release(stopping?.reservation);
     stopping = undefined;
@@ -253,6 +334,7 @@ export function bindLiveTalk(
     message(text);
   }
 
+  /** @param {Stopping} turn */
   async function confirmStop(turn) {
     turn.phase = 'closing';
     turn.attempts++;
@@ -262,7 +344,7 @@ export function bindLiveTalk(
     try {
       const reply = await command(turn, 'stop');
       if (stopping === turn) {
-        if (reply?.metrics && lastMetrics) lastMetrics.worker = reply.metrics;
+        if (reply.metrics && lastMetrics) lastMetrics.worker = reply.metrics;
         // A local export/UI failure must not turn an acknowledged stop into
         // a retry or keep the microphone reservation occupied.
         clearStop(turn.message);
@@ -281,15 +363,17 @@ export function bindLiveTalk(
         return;
       }
       button.removeAttribute('aria-busy');
-      turn.phase = error.reconnect || turn.attempts >= 2 ? 'reconnect' : 'retry';
+      const { reconnect: replace } = /** @type {{reconnect?: boolean}} */ (error);
+      turn.phase = replace || turn.attempts >= 2 ? 'reconnect' : 'retry';
       if (turn.phase === 'retry') showAction('נסה שוב לסגור את הדיבור', true);
       else showAction('חדש את חיבור המצלמה', true);
       message('המיקרופון נסגר. לא התקבל אישור לעצירת רמקול המצלמה.');
     }
   }
 
+  /** @param {Turn} turn */
   const turnMetrics = turn => ({
-    ...(turn.speaker?.queue.stats() ?? turn.speech ?? {}),
+    .../** @type {Partial<SpeechStats>} */ (turn.speaker?.queue.stats() ?? turn.speech ?? {}),
     encoderDropped: turn.encoderDropped,
     captureDropped: turn.captureDropped,
     peakCaptureMs: turn.peakCaptureMs,
@@ -298,6 +382,7 @@ export function bindLiveTalk(
     returnAudio: { ...turn.returnAudio, player: playerAudioState(turn.player) },
   });
 
+  /** @param {Turn} turn */
   function releaseCapture(turn) {
     const { tracks, source } = turn;
     turn.tracks = turn.track = turn.source = undefined;
@@ -316,6 +401,7 @@ export function bindLiveTalk(
   }
 
   // Stop feeding one speaker connection. Its lease still has to be closed.
+  /** @param {Turn} turn @param {Speaker} speaker */
   function silence(turn, speaker) {
     speaker.closing = true;
     speaker.open = false;
@@ -338,6 +424,7 @@ export function bindLiveTalk(
     showAction('פתח דיבור דו־צדדי');
     // Stop the actual microphone before touching optional/disposed audio nodes.
     // No local teardown exception may prevent the speaker stop request.
+    /** @param {() => void} fn */
     const cleanup = fn => {
       try {
         fn();
@@ -347,7 +434,8 @@ export function bindLiveTalk(
     };
     releaseCapture(expected);
     clearInterval(expected.checks);
-    cleanup(() => navigator.mediaDevices.removeEventListener?.('devicechange', expected.devicesChanged));
+    const { devicesChanged } = expected;
+    if (devicesChanged) cleanup(() => navigator.mediaDevices.removeEventListener?.('devicechange', devicesChanged));
     cleanup(() => {
       if (expected.node) expected.node.port.onmessage = null;
     });
@@ -383,10 +471,12 @@ export function bindLiveTalk(
   // when the window loses focus or is covered: the person is still talking while
   // they look at something else. Closing it is always one click on the button.
   const loseFocus = () => stop();
+  /** @param {Turn} turn */
   const failed = turn => stop('השיחה נותקה', turn);
 
   // Silence never ends or delays a call: people pause, and some microphones
   // deliver nothing at all between words. The status only says what is heard.
+  /** @param {Turn} turn */
   function show(turn) {
     const notice =
       turn.waiting ??
@@ -403,18 +493,10 @@ export function bindLiveTalk(
     message(text, Boolean(notice));
   }
 
+  /** @param {Turn} turn */
   async function openSpeaker(turn) {
     const { format: encoderFormat, frameDuration, frameMs } = turn;
-    const speaker = (turn.speaker = {
-      view: turn.view,
-      pcma: turn.pcma,
-      probe: turn.probe,
-      lease: crypto.randomUUID(),
-      generation: ++generation,
-      cancel: new AbortController(),
-    });
-    turn.probe = undefined;
-    speaker.queue = speechQueue(
+    const queue = speechQueue(
       packets => {
         clearTimeout(speaker.firstBatch);
         return command(speaker, 'frames', packets);
@@ -425,6 +507,18 @@ export function bindLiveTalk(
       undefined,
       frameMs,
     );
+    /** @type {Speaker} */
+    const speaker = {
+      view: turn.view,
+      pcma: turn.pcma,
+      probe: turn.probe,
+      lease: crypto.randomUUID(),
+      generation: ++generation,
+      cancel: new AbortController(),
+      queue,
+    };
+    turn.speaker = speaker;
+    turn.probe = undefined;
     show(turn);
     try {
       if (!turn.pcma) {
@@ -438,8 +532,11 @@ export function bindLiveTalk(
             }
             chunk.copyTo(data);
             // Preserve the age of captured speech across encoder and HTTP queues.
-            const age = Math.max(0, (turn.context.currentTime - (chunk.timestamp + chunk.duration) / 1000000) * 1000);
-            speaker.queue.push(btoa(String.fromCharCode(...data)), age);
+            const age = Math.max(
+              0,
+              (contextOf(turn).currentTime - (chunk.timestamp + chunk.duration) / 1000000) * 1000,
+            );
+            queue.push(btoa(String.fromCharCode(...data)), age);
           },
           error: () => {
             if (!speaker.closing) failed(turn);
@@ -461,6 +558,7 @@ export function bindLiveTalk(
 
   // Without a microphone there are no frames, and the camera closes a speaker that
   // receives none. Its lease is closed properly and a new one follows the microphone.
+  /** @param {Turn} turn */
   async function closeSpeaker(turn) {
     const { speaker } = turn;
     if (!speaker || speaker.closing) return;
@@ -477,6 +575,7 @@ export function bindLiveTalk(
     if (!turn.waiting) void openSpeaker(turn);
   }
 
+  /** @param {Turn} turn @param {CaptureProblem} reason */
   function waitForMicrophone(turn, reason) {
     if (!turn.waiting) turn.waitedMs = turn.captureMs = 0;
     turn.waiting = reason;
@@ -484,6 +583,7 @@ export function bindLiveTalk(
     void closeSpeaker(turn);
   }
 
+  /** @param {Turn} turn @param {Float32Array} samples */
   function hear(turn, samples) {
     const peak = peakOf(samples);
     if (peak > (turn.track?.muted ? unmutedPeak : silentPeak)) {
@@ -495,6 +595,7 @@ export function bindLiveTalk(
       for (let i = 0; i < samples.length; i++) samples[i] = backgroundLevel * (2 * Math.random() - 1);
   }
 
+  /** @param {Turn} turn */
   function checkMicrophone(turn) {
     if (current !== turn || turn.capturing) return;
     if (!turn.waiting) {
@@ -516,19 +617,22 @@ export function bindLiveTalk(
     }
   }
 
+  /** @param {Turn} turn */
   async function reopenCapture(turn, expected = false) {
     if ((!expected && !(await mayReopen())) || current !== turn || turn.capturing) return;
     try {
       await openCapture(turn);
     } catch (error) {
       // A working call keeps the stream it already has.
-      if (turn.waiting) stop(captureFailure(error), turn);
+      if (turn.waiting) stop(captureFailure(/** @type {Error} */ (error)), turn);
     }
   }
 
   // The previous stream keeps feeding the call until its replacement is connected.
+  /** @param {Turn} turn */
   async function openCapture(turn) {
     turn.capturing = true;
+    /** @type {MediaStreamTrack[] | undefined} */
     let tracks;
     try {
       const capture = await navigator.mediaDevices.getUserMedia(captureOptions);
@@ -537,15 +641,16 @@ export function bindLiveTalk(
         tracks.forEach(track => track.stop());
         return;
       }
-      const source = turn.context.createMediaStreamSource(capture);
+      const source = contextOf(turn).createMediaStreamSource(capture);
       if (turn.node) source.connect(turn.node);
       releaseCapture(turn);
       Object.assign(turn, { tracks, source, waiting: undefined });
       turn.captures++;
       const track = (turn.track = tracks.find(item => item.kind === 'audio') ?? tracks[0]);
+      if (!track) throw new Error('missing microphone track');
       const settings = track.getSettings?.() ?? {};
       turn.captureSettings = Object.fromEntries(
-        ['echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'sampleRate']
+        /** @type {const} */ (['echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'sampleRate'])
           .filter(key => typeof settings[key] === 'boolean' || typeof settings[key] === 'number')
           .map(key => [key, settings[key]]),
       );
@@ -563,7 +668,7 @@ export function bindLiveTalk(
     } catch (error) {
       if (turn.tracks !== tracks) tracks?.forEach(track => track.stop());
       if (turn.cancel.signal.aborted) return;
-      const reason = captureProblems[error.name];
+      const reason = captureProblems[/** @type {Error} */ (error).name];
       if (!reason) throw error;
       if (!turn.track) waitForMicrophone(turn, reason);
     } finally {
@@ -581,6 +686,7 @@ export function bindLiveTalk(
     const frameDuration = pcma ? 40000 : encoderFormat.opus.frameDuration;
     const frameMs = frameDuration / 1000;
     const samplesPerFrame = (sampleRate * frameMs) / 1000;
+    /** @type {Turn} */
     const turn = {
       view: camera.owner,
       player: camera.player,
@@ -598,8 +704,9 @@ export function bindLiveTalk(
       waitedMs: 0,
       pauses: 0,
       captures: 0,
+      reservation: {},
+      returnAudio: {},
     };
-    turn.reservation = {};
     if (!coordinator.acquire(turn.reservation)) {
       message('יש לסיים את השיחה הקודמת תחילה');
       return;
@@ -619,8 +726,9 @@ export function bindLiveTalk(
       turn.player?.resume?.();
       turn.returnAudio = { beforeStart: playerAudioState(turn.player) };
       // Resume during the button activation so it still works after a permission prompt.
-      turn.context = new AudioContext({ sampleRate });
-      const resume = turn.context.resume();
+      const context = new AudioContext({ sampleRate });
+      turn.context = context;
+      const resume = context.resume();
       void resume.catch(() => {});
       if (!pcma && !(await AudioEncoder.isConfigSupported(encoderFormat)).supported)
         throw new Error('unsupported audio');
@@ -628,29 +736,32 @@ export function bindLiveTalk(
       await openCapture(turn);
       if (turn.cancel.signal.aborted) return;
       await resume;
-      await turn.context.audioWorklet.addModule(worklet);
+      await context.audioWorklet.addModule(worklet);
       if (turn.cancel.signal.aborted) return;
-      if (turn.context.sampleRate !== sampleRate) throw new Error('unexpected capture sample rate');
+      if (context.sampleRate !== sampleRate) throw new Error('unexpected capture sample rate');
       const probe = lab.consume?.();
       turn.probe = probe && (pcma || encoderFormat === widebandFormat ? frameMs : probe);
-      turn.node = new AudioWorkletNode(turn.context, 'homehub-talk-capture', {
+      const node = new AudioWorkletNode(context, 'homehub-talk-capture', {
         channelCount: 1,
         channelCountMode: 'explicit',
         numberOfInputs: 1,
         numberOfOutputs: 0,
         processorOptions: { samplesPerFrame },
       });
-      turn.node.addEventListener('processorerror', () => failed(turn), { once: true });
-      turn.node.port.onmessage = ({ data }) => {
+      turn.node = node;
+      node.addEventListener('processorerror', () => failed(turn), { once: true });
+      node.port.onmessage = ({ data }) => {
         if (turn.cancel.signal.aborted) return;
+        /** @type {AudioData | undefined} */
         let frame;
         try {
+          /** @type {{samples: Float32Array<ArrayBuffer>, sequence: number, startFrame: number}} */
           const { samples, sequence, startFrame } = data;
           // Return one credit even when the frame is too old to be useful.
-          turn.node.port.postMessage({ ack: sequence });
+          node.port.postMessage({ ack: sequence });
           turn.captureDropped += Math.max(0, sequence - turn.nextSequence);
           turn.nextSequence = sequence + 1;
-          const age = Math.max(0, (turn.context.currentTime - (startFrame + samplesPerFrame) / sampleRate) * 1000);
+          const age = Math.max(0, (context.currentTime - (startFrame + samplesPerFrame) / sampleRate) * 1000);
           turn.peakCaptureMs = Math.max(turn.peakCaptureMs, Math.round(age));
           hear(turn, samples);
           const { speaker } = turn;
@@ -663,7 +774,8 @@ export function bindLiveTalk(
             speaker.queue.push(btoa(String.fromCharCode(...encodeALaw(samples))), age);
             return;
           }
-          if (speaker.encoder.encodeQueueSize >= 4) {
+          const { encoder } = speaker;
+          if (!encoder || encoder.encodeQueueSize >= 4) {
             turn.encoderDropped++;
             return;
           }
@@ -676,7 +788,7 @@ export function bindLiveTalk(
             numberOfFrames: samplesPerFrame,
             timestamp,
           });
-          speaker.encoder.encode(frame);
+          encoder.encode(frame);
         } catch {
           failed(turn);
         } finally {
@@ -689,10 +801,10 @@ export function bindLiveTalk(
         if (turn.waiting || turn.quietMs >= mutedMs) void reopenCapture(turn, Boolean(turn.waiting));
       };
       navigator.mediaDevices.addEventListener?.('devicechange', turn.devicesChanged);
-      turn.source?.connect(turn.node);
+      turn.source?.connect(node);
       if (turn.track) void openSpeaker(turn);
     } catch (error) {
-      stop(captureFailure(error), turn);
+      stop(captureFailure(/** @type {Error} */ (error)), turn);
     }
   }
 
@@ -704,14 +816,14 @@ export function bindLiveTalk(
       else if (stopping?.phase === 'reconnect') reconnect();
       else if (!stopping && !button.disabled && allowed() && !prepare()) void start();
     },
-    { signal },
+    { ...(signal && { signal }) },
   );
   button.addEventListener(
     'keydown',
     event => {
       if (event.key === 'Enter' && event.repeat) event.preventDefault();
     },
-    { signal },
+    { ...(signal && { signal }) },
   );
   return {
     stop,
@@ -721,6 +833,7 @@ export function bindLiveTalk(
       await stopping?.confirmed;
       return !stopping;
     },
+    /** @param {Player | undefined} player */
     playerClosed(player) {
       // The speaker belongs to the viewing connection and closes with it, even if
       // the reply is lost: the worker stops a speaker that receives no frames.
@@ -730,6 +843,7 @@ export function bindLiveTalk(
       if (stopping.phase === 'closing') message(stopping.message);
       else clearStop(stopping.message);
     },
+    /** @param {Player | undefined} player */
     playing(player) {
       // The server cannot open a new native player until the old worker releases its lease.
       if (stopping && player && player !== stopping.player)

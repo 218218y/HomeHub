@@ -20,9 +20,40 @@ import { archiveExport } from './archive-export.js';
 import { mount } from './runtime.js';
 import { savedCameraAudio } from './layout-preference.js';
 
-const validTime = at => Number.isFinite(at) && at >= 1 && at <= 0xffffffff;
+/**
+ * @typedef {import('./archive-contracts.js').Catalog} Catalog
+ * @typedef {import('./archive-contracts.js').Clip} Clip
+ * @typedef {{
+ *   events: import('./archive-contracts.js').CameraEvent[], partial: boolean,
+ *   scope?: 'device' | 'lens', checkedAt?: number
+ * }} DayEvents
+ * @typedef {{id: string, features?: import('./camera-inventory.js').Features | undefined}} Target
+ * @typedef {{
+ *   clip?: Clip | undefined, person?: number | undefined, continuing?: boolean, force?: boolean, refresh?: boolean,
+ *   restoring?: boolean, resume?: boolean, preservePrecision?: boolean, retryingRead?: boolean
+ * }} SeekOptions
+ */
+
+/** @param {number | undefined} at @returns {at is number} */
+const validTime = at => at !== undefined && Number.isFinite(at) && at >= 1 && at <= 0xffffffff;
+/** @param {Clip | undefined} left @param {Clip | undefined} right */
 const sameClip = (left, right) => left?.start === right?.start && left?.duration === right?.duration;
 
+/**
+ * @template {Target} T
+ * @param {HTMLElement} workspace
+ * @param {{
+ *   active?: boolean, externalFullscreen?: boolean, zoomMode?: () => 'page' | 'focus' | 'fullscreen' | undefined,
+ *   claim?: (group: string | undefined) => void, blocked?: () => boolean,
+ *   liveOwner?: (target: T) => string | undefined, releaseLive?: (target: T) => void,
+ *   beforeRead?: (signal: AbortSignal, purpose?: 'catalog') => unknown,
+ *   onCatalog?: (catalog: Catalog, at?: number) => void, onRequest?: (at: number) => void,
+ *   onPosition?: (at: number) => void, onFrame?: () => void, onReady?: () => void, onUnavailable?: () => void,
+ *   onReadOutcome?: (outcome: 'catalog' | 'catalog-error' | 'gap' | 'ended' | 'error') => void,
+ *   onNavigate?: (at: number, options: {person?: number | undefined}) => boolean,
+ *   onTogglePlayback?: () => void, emptyMessage?: string
+ * }} [options]
+ */
 export function archiveController(
   workspace,
   {
@@ -46,30 +77,45 @@ export function archiveController(
     emptyMessage = 'אין הקלטה בשעה שנבחרה.',
   } = {},
 ) {
-  const element = selector => workspace.querySelector(selector);
+  /** @param {string} selector */
+  const element = selector => /** @type {HTMLElement} */ (workspace.querySelector(selector));
+  /** @param {string} selector @returns {HTMLElement | null} */
+  const optional = selector => workspace.querySelector(selector);
   const status = element('.archive-navigation-status');
-  const captureNote = element('.archive-capture-local-only');
+  const captureNote = optional('.archive-capture-local-only');
   if (captureNote && mount) captureNote.hidden = false;
   const gap = element('.archive-gap-next');
-  const eventPanel = element('.archive-person-events');
+  const eventPanel = /** @type {HTMLDetailsElement | null} */ (optional('.archive-person-events'));
   const eventSummary = eventPanel?.querySelector('summary');
   const eventList = eventPanel?.querySelector('ul');
+  /** @type {HTMLElement | null | undefined} */
   const eventNotice = eventPanel?.querySelector('.archive-events-notice');
   const screen = element('.archive-screen');
-  let eventRequest,
-    eventResult,
-    eventDay,
-    eventTimer,
-    eventRetryAt = 0,
-    eventError;
+  /** @type {(AbortController & {day: string, result?: Promise<DayEvents>}) | undefined} */
+  let eventRequest;
+  /** @type {DayEvents | undefined} */
+  let eventResult;
+  /** @type {string | null | undefined} */
+  let eventDay;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let eventTimer;
+  let eventRetryAt = 0;
+  /** @type {string | undefined} */
+  let eventError;
+  /** @type {Map<string, {result: DayEvents, expires: number, until: number, dayEnd: number}>} */
   const eventCache = new Map();
-  let personSearch,
-    eventScope,
-    nearbyDays = [];
+  /** @type {AbortController | undefined} */
+  let personSearch;
+  /** @type {string | undefined} */
+  let eventScope;
+  /** @type {string[]} */
+  let nearbyDays = [];
   const lifetime = new AbortController();
   const eventImages = archiveEventImages(eventPanel);
   let timelineVisible = active && !externalFullscreen;
-  let player;
+  // The presentation may report full screen before the player exists.
+  /** @type {ReturnType<typeof recordingPlayer> | undefined} */
+  let createdPlayer;
   const neighbours = neighbourDays({
     async readClips(date, signal) {
       if (!camera || blocked()) return;
@@ -82,6 +128,7 @@ export function archiveController(
         return result.clips;
     },
     async readPeople(date, clips, signal) {
+      if (!camera) return [];
       return coveredPersonTimes(date, clips, (await fetchDayEvents(camera, date, signal)).events);
     },
     // The selected day and an explicit search come first.
@@ -98,7 +145,7 @@ export function archiveController(
   });
 
   const presentation = archivePresentation(workspace, {
-    onFullscreenChange: full => player?.setZoomMode(zoomMode?.() ?? (full ? 'fullscreen' : 'page')),
+    onFullscreenChange: full => createdPlayer?.setZoomMode(zoomMode?.() ?? (full ? 'fullscreen' : 'page')),
     initiallyActive: active,
     externalFullscreen,
     onTimelineVisibility: visible => {
@@ -110,26 +157,42 @@ export function archiveController(
     },
   });
   const connection = recordingConnection(mount);
-  let camera,
-    operation,
-    catalogRequest,
-    mediaLease,
-    rollover,
-    data,
-    requestedAt,
-    presentedAt,
-    mode = 'continuous',
-    boundedClip;
-  let nextAt, lastBoundary, lastCacheNotice;
+  /** @type {T | undefined} */
+  let camera;
+  /** @type {AbortController | undefined} */
+  let operation;
+  /** @type {AbortController | undefined} */
+  let catalogRequest;
+  /** @type {AbortController | undefined} */
+  let mediaLease;
+  /** @type {(AbortController & {date: string, retryAt?: number}) | undefined} */
+  let rollover;
+  /** @type {Catalog | undefined} */
+  let data;
+  /** @type {number | undefined} */
+  let requestedAt;
+  /** @type {number | undefined} */
+  let presentedAt;
+  let mode = 'continuous';
+  /** @type {Clip | undefined} */
+  let boundedClip;
+  /** @type {number | undefined} */
+  let nextAt;
+  /** @type {number | undefined} */
+  let lastBoundary;
+  /** @type {string | undefined} */
+  let lastCacheNotice;
   let playbackRevision = 0,
     selectionRevision = 0;
   let retriedRead = false;
 
+  /** @param {number} at @param {{resume?: boolean, person?: number | undefined}} [options] */
   function navigateTo(at, { resume = false, person } = {}) {
     rail.anchorPerson(person);
     return onNavigate?.(at, { person }) === true ? undefined : seek(at, { resume, person });
   }
 
+  /** @param {number} at */
   function navigateToPerson(at) {
     const start = personPlaybackStart(data?.clips ?? [], at);
     if (start !== undefined)
@@ -138,7 +201,7 @@ export function archiveController(
   const rail = archiveTimeline(element('.archive-day-rail'), {
     createView: mountArchiveTimeline,
     controlsRoot: externalFullscreen ? element('.camera-archive-actions') : element('.archive-day-rail'),
-    onSeek: navigateTo,
+    onSeek: at => void navigateTo(at),
     onPerson: navigateToPerson,
     onPersonSearch: searchPerson,
     onDays(days) {
@@ -156,8 +219,9 @@ export function archiveController(
       const { date, time } = localParts(position);
       const occurrence = localInstants(date, time).indexOf(position);
       const choices = localInstants(day, time);
-      if (choices.length) {
-        void navigateTo(choices[occurrence] ?? choices[0]);
+      const chosen = choices[occurrence] ?? choices[0];
+      if (chosen !== undefined) {
+        void navigateTo(chosen);
         return;
       }
       const loaded = await (beforeRead && screen.hidden ? readCached({ date: day }) : load({ date: day }));
@@ -166,7 +230,8 @@ export function archiveController(
     },
   });
 
-  player = recordingPlayer({
+  /** @type {ReturnType<typeof recordingPlayer>} */
+  const player = recordingPlayer({
     screen,
     controls: element('.recording-controls'),
     status: element('.archive-player-status'),
@@ -207,7 +272,7 @@ export function archiveController(
     onEnded({ verifiedEnd, gapStart, nextCandidate, unverified, verifiedTail }) {
       if (mode !== 'continuous') return false;
       if (gapStart !== undefined || unverified) {
-        offer(nextCandidate, Math.max(requestedAt, gapStart ?? 0));
+        offer(nextCandidate, Math.max(requestedAt ?? 0, gapStart ?? 0));
         setNotice(
           verifiedTail
             ? 'המצלמה סיפקה וידאו עד סוף הקטע, עם התחלה מאוחרת. אפשר להמשיך להקלטה הבאה.'
@@ -218,20 +283,26 @@ export function archiveController(
         );
         return false;
       }
-      if (!validTime(verifiedEnd) || verifiedEnd <= requestedAt || verifiedEnd <= (lastBoundary ?? 0)) return false;
+      if (!validTime(verifiedEnd) || verifiedEnd <= (requestedAt ?? 0) || verifiedEnd <= (lastBoundary ?? 0))
+        return false;
       lastBoundary = verifiedEnd;
       void seek(verifiedEnd, { continuing: true, force: true });
       return true;
     },
   });
 
+  createdPlayer = player;
   player.setZoomMode(zoomMode?.() ?? (presentation.fullscreen ? 'fullscreen' : 'page'));
 
+  /** @type {ReturnType<typeof archiveExport> | null} */
   const exportStrip =
-    element('.archive-export') &&
+    optional('.archive-export') &&
     archiveExport(workspace, {
       play: (clip, at) => void seek(at, { clip }),
-      continuePlayback: () => void seek(player.instant ?? requestedAt),
+      continuePlayback() {
+        const at = player.instant ?? requestedAt;
+        if (at !== undefined) void seek(at);
+      },
       reading: () => player.reading,
       onSettled() {
         if (!player.reading) releaseOwnership();
@@ -248,10 +319,12 @@ export function archiveController(
       },
     });
 
+  /** @param {T} target */
   function pathFor(target) {
     return mount + '/api/devices/' + target.id + '/archive';
   }
 
+  /** @param {T} target @returns {string | undefined | Promise<string | undefined>} */
   function ownerFor(target, replace = false) {
     if (replace) releaseLive?.(target);
     return (
@@ -259,17 +332,22 @@ export function archiveController(
     );
   }
 
+  /** @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
   async function lookupCache(target, params, signal) {
     params.set('cacheOnly', '1');
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
     const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
-    return readArchiveJson(response, deadline, value =>
-      decodeArchiveCatalog(value, { date: params.get('date') ?? undefined }),
-    );
+    const date = params.get('date');
+    return readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, date === null ? {} : { date }));
   }
 
+  /** @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
   async function lookup(target, params, signal) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+    const date = params.get('date');
+    const at = params.get('at');
+    const query = { ...(date !== null && { date }), ...(at !== null && { at: Number(at) }) };
+    /** @param {boolean} replace */
     const run = async replace => {
       deadline.throwIfAborted();
       claim?.(target.features?.group);
@@ -277,23 +355,19 @@ export function archiveController(
       deadline.throwIfAborted();
       if (owner) params.set('view', owner);
       const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
-      const result = await readArchiveJson(response, deadline, value =>
-        decodeArchiveCatalog(value, {
-          date: params.get('date') ?? undefined,
-          at: params.has('at') ? Number(params.get('at')) : undefined,
-        }),
-      );
+      const result = await readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, query));
       deadline.throwIfAborted();
       return { result, owner };
     };
     try {
       return await run(false);
     } catch (error) {
-      if (error.code !== 'sessionExpired' || !target.features?.direct) throw error;
+      if (/** @type {{code?: string}} */ (error).code !== 'sessionExpired' || !target.features?.direct) throw error;
       return run(true);
     }
   }
 
+  /** @param {Catalog} result @param {number | undefined} at */
   function showCatalog(result, at, preservePosition = false) {
     if (result.catalogScope && eventScope && result.catalogScope !== eventScope) {
       cancelPersonSearch();
@@ -329,7 +403,7 @@ export function archiveController(
         eventRequest?.abort();
         eventDay = result.date;
         eventRequest = eventError = undefined;
-        const cached = cachedEvents(eventDay);
+        const cached = eventDay ? cachedEvents(eventDay) : undefined;
         eventResult = cached?.result;
         eventRetryAt = cached?.expires ?? 0;
         renderCameraEvents();
@@ -340,11 +414,12 @@ export function archiveController(
   }
 
   function renderCameraEvents() {
-    if (!eventList) return;
+    const content = eventPanel?.querySelector('.archive-event-content');
+    if (!eventList || !eventNotice || !eventSummary || !content) return;
     eventImages.stop();
-    const scroll = eventPanel.querySelector('.archive-event-content').scrollTop;
+    const scroll = content.scrollTop;
     eventList.replaceChildren();
-    if (!eventResult) {
+    if (!eventResult || !eventDay) {
       rail.setPersonEvents([]);
       eventNotice.textContent = eventError ?? 'סימוני Xiaomi נטענים כשהציר פתוח.';
       eventSummary.title = eventNotice.textContent;
@@ -402,7 +477,7 @@ export function archiveController(
       row.append(button);
       eventList.append(row);
     }
-    eventPanel.querySelector('.archive-event-content').scrollTop = scroll;
+    content.scrollTop = scroll;
     eventImages.watch();
   }
 
@@ -422,6 +497,7 @@ export function archiveController(
     eventTimer = setTimeout(loadCameraEvents, Math.max(0, eventRetryAt - Date.now()));
   }
 
+  /** @param {string} day */
   function cachedEvents(day) {
     const entry = eventCache.get(day);
     const now = Date.now();
@@ -429,10 +505,13 @@ export function archiveController(
     return entry && entry.expires > now && (now < entry.dayEnd || entry.until === entry.dayEnd) ? entry : undefined;
   }
 
+  /** @param {T} target @param {string} day @param {AbortSignal} signal @returns {Promise<DayEvents>} */
   async function fetchDayEvents(target, day, signal) {
     const cached = cachedEvents(day);
     if (cached) return cached.result;
-    const [begin, end] = dayBounds(day).map(value => value * 1000);
+    const [first, last] = dayBounds(day);
+    const begin = first * 1000;
+    const end = last * 1000;
     const until = Math.min(end, Math.floor(Date.now() / 30000) * 30000);
     if (until <= begin) return { events: [], partial: false };
     const query = new URLSearchParams({ begin: String(begin), end: String(until) });
@@ -445,16 +524,21 @@ export function archiveController(
     const expires = Date.now() + (result.partial ? 45000 : end > Date.now() ? 120000 : 600000);
     eventCache.delete(day);
     eventCache.set(day, { result, expires, until, dayEnd: end });
-    if (eventCache.size > 64) eventCache.delete(eventCache.keys().next().value);
+    const [oldest] = eventCache.keys();
+    if (eventCache.size > 64 && oldest !== undefined) eventCache.delete(oldest);
     return result;
   }
 
   async function loadCameraEvents() {
     const day = eventDay;
-    const request = (eventRequest = Object.assign(new AbortController(), { day }));
-    if (!eventResult) eventNotice.textContent = 'בודק סימוני אירועים…';
+    const target = camera;
+    if (!day || !target) return;
+    /** @type {NonNullable<typeof eventRequest>} */
+    const request = Object.assign(new AbortController(), { day });
+    eventRequest = request;
+    if (!eventResult && eventNotice) eventNotice.textContent = 'בודק סימוני אירועים…';
     try {
-      const result = await (request.result = fetchDayEvents(camera, day, request.signal));
+      const result = await (request.result = fetchDayEvents(target, day, request.signal));
       if (eventRequest !== request) return;
       eventResult = result;
       eventError = undefined;
@@ -462,7 +546,8 @@ export function archiveController(
       renderCameraEvents();
     } catch (error) {
       if (eventRequest !== request) return;
-      eventError = error.code ? error.message : 'טעינת הסימונים מ־Xiaomi לא הצליחה.';
+      const { code, message } = /** @type {Error & {code?: string}} */ (error);
+      eventError = code ? message : 'טעינת הסימונים מ־Xiaomi לא הצליחה.';
       eventRetryAt = Date.now() + 45000;
       renderCameraEvents();
     } finally {
@@ -481,8 +566,14 @@ export function archiveController(
     scheduleEvents();
   }
 
+  /**
+   * @param {number} direction
+   * @param {number} reference
+   * @param {number | undefined} anchor
+   * @param {string | undefined} day
+   */
   async function searchPerson(direction, reference, anchor, day) {
-    if (personSearch || !camera?.features?.eventMetadata || !data?.date || blocked()) return;
+    if (personSearch || !camera?.features?.eventMetadata || !data?.date || !day || blocked()) return;
     const target = camera,
       initial = data;
     const request = (personSearch = new AbortController());
@@ -513,9 +604,8 @@ export function archiveController(
           if (eventScope && catalog.catalogScope && catalog.catalogScope !== eventScope)
             throw new Error('קטלוג ההקלטות השתנה. רעננו את הקטלוג ונסו שוב.');
           if (!catalog.clips.length) return { clips: [], events: [], partial: false };
-          const result = await (eventRequest?.day === date
-            ? eventRequest.result
-            : fetchDayEvents(target, date, signal));
+          const pending = eventRequest?.day === date ? eventRequest.result : undefined;
+          const result = await (pending ?? fetchDayEvents(target, date, signal));
           signal.throwIfAborted();
           if (eventDay === date) {
             eventResult = result;
@@ -535,10 +625,9 @@ export function archiveController(
       else if (found.at === undefined) setNotice('לא נמצא זיהוי אדם נוסף בכיוון המבוקש בימי ההקלטות הידועים.', true);
     } catch (error) {
       if (personSearch !== request) return;
+      const { name, message } = /** @type {Error} */ (error);
       setNotice(
-        error.name === 'TimeoutError'
-          ? 'החיפוש ארך זמן רב. לחצו שוב להמשך החיפוש באמצעות המידע שכבר נטען.'
-          : error.message,
+        name === 'TimeoutError' ? 'החיפוש ארך זמן רב. לחצו שוב להמשך החיפוש באמצעות המידע שכבר נטען.' : message,
         true,
       );
     } finally {
@@ -555,15 +644,19 @@ export function archiveController(
 
   document.addEventListener('visibilitychange', scheduleEvents, { signal: lifetime.signal });
 
+  /** @param {number} at */
   function updateRail(at) {
     rail.position(at);
     const date = localParts(at).date;
     if (!data || data.date === date || (rollover?.date === date && Date.now() < (rollover.retryAt ?? Infinity))) return;
     rollover?.abort();
-    const request = (rollover = Object.assign(new AbortController(), { date }));
+    /** @type {NonNullable<typeof rollover>} */
+    const request = Object.assign(new AbortController(), { date });
+    rollover = request;
     // While the refreshed day is pending, draw only coverage already known across midnight.
     rail.setDay({ ...data, date, catalogStatus: 'partial' }, at);
     const target = camera;
+    if (!target) return;
     void lookupCache(target, new URLSearchParams({ date }), request.signal)
       .then(result => {
         if (rollover !== request || result.catalogStatus === 'miss' || localParts(presentedAt ?? at).date !== date)
@@ -576,6 +669,7 @@ export function archiveController(
       });
   }
 
+  /** @param {number | undefined} at @param {number} after */
   function offer(at, after) {
     nextAt = validTime(at) && at > after ? at : undefined;
     gap.hidden = nextAt === undefined;
@@ -588,6 +682,7 @@ export function archiveController(
     { signal: lifetime.signal },
   );
 
+  /** @param {string | null} text */
   function setNotice(text, important = false) {
     status.toggleAttribute('data-important', important);
     status.textContent = text;
@@ -628,6 +723,7 @@ export function archiveController(
     claim?.(undefined);
   }
 
+  /** @param {'gap' | 'ended' | 'error'} outcome */
   function finishPlayback(outcome) {
     releaseReader();
     onReadOutcome?.(outcome);
@@ -638,21 +734,23 @@ export function archiveController(
     player.reset();
   }
 
+  /** @param {Clip | undefined} clip @param {number} [offset] */
   function selectClip(clip, offset, explicit = false, userChoice = false) {
     if (!exportStrip) return;
     const target = camera;
-    const path = clip && pathFor(target) + '/' + clip.start;
+    const path = clip && target && pathFor(target) + '/' + clip.start;
     exportStrip[userChoice ? 'choose' : 'select'](clip, offset, {
       explicit,
       path,
       owner: replace => {
-        if (camera !== target) throw new DOMException('Camera changed', 'AbortError');
+        if (!target || camera !== target) throw new DOMException('Camera changed', 'AbortError');
         claim?.(target.features?.group);
         return ownerFor(target, replace);
       },
     });
   }
 
+  /** @param {number} value @param {SeekOptions} [options] */
   async function seek(
     value,
     {
@@ -713,7 +811,7 @@ export function archiveController(
       signal.throwIfAborted();
       // Do not substitute another overlapping entry for a specifically selected clip.
       const match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
-      showCatalog({ ...result, match }, at);
+      showCatalog({ ...result, match: match ?? null }, at);
       if (!match || at < match.start || at >= match.start + match.duration) {
         player.reset();
         selectClip(undefined);
@@ -750,31 +848,36 @@ export function archiveController(
         { nearestFrame: !clip && !continuing && !restoring && !preservePrecision },
       );
     } catch (error) {
+      const { name, message } = /** @type {Error} */ (error);
       if (!signal.aborted) {
         if (person !== undefined && data?.date !== localParts(person).date) rail.anchorPerson(undefined);
         status.dataset.important = '';
-        status.textContent = error.name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : error.message;
+        status.textContent = name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : message;
         onUnavailable();
         finishPlayback('error');
       }
     }
   }
 
+  /** @param {Catalog} result @param {string | undefined} date @param {boolean} preservePosition */
   function showLoadedCatalog(result, date, preservePosition) {
-    const age = Date.now() - Date.parse(data?.checkedAt);
+    const known = data;
+    const age = Date.now() - Date.parse(known?.checkedAt ?? '');
     const retained =
       result.catalogStatus === 'miss' &&
+      known !== undefined &&
       result.catalogScope &&
-      data?.catalogScope === result.catalogScope &&
-      (!date || data.date === date) &&
-      data.catalogStatus !== 'miss' &&
+      known.catalogScope === result.catalogScope &&
+      (!date || known.date === date) &&
+      known.catalogStatus !== 'miss' &&
       age >= 0 &&
       age < 60 * 60 * 1000;
-    const selected = result.date ?? date ?? (retained ? data.date : localParts(Date.now() / 1000).date);
+    const selected = result.date ?? date ?? (retained ? known.date : localParts(Date.now() / 1000).date);
+    /** @type {Catalog} */
     const displayed = retained
       ? {
           ...result,
-          ...data,
+          ...known,
           date: selected,
           catalogStatus: 'stale',
           refreshing: result.refreshing,
@@ -785,12 +888,17 @@ export function archiveController(
     return displayed;
   }
 
+  /** @param {Catalog} displayed */
   function catalogMessage(displayed) {
     if (displayed.refreshing) return 'רשימת ההקלטות מתעדכנת…';
     if (displayed.catalogStatus === 'miss') return 'רשימת ההקלטות עדיין אינה זמינה.';
     return catalogNotice(displayed) || (!displayed.clips.length ? 'אין הקלטות זמינות ביום שנבחר.' : '');
   }
 
+  /**
+   * @param {{date?: string | undefined, quiet?: boolean}} [options]
+   * @returns {Promise<Partial<Catalog> | undefined>}
+   */
   async function readCached({ date, quiet = false } = {}) {
     if (lifetime.signal.aborted || !camera || blocked()) return;
     if (date && data?.date !== date) cancelPersonSearch();
@@ -810,16 +918,27 @@ export function archiveController(
       return displayed;
     } catch (error) {
       if (signal.aborted) return;
-      if (error.code === 'unsupported' || error.code === 'sessionExpired' || error.code === 'unverifiedBuild') {
-        showLoadedCatalog({ clips: [], days: [], eventDays: [], catalogStatus: 'miss' }, date, false);
+      const { code, message } = /** @type {Error & {code?: string}} */ (error);
+      if (code === 'unsupported' || code === 'sessionExpired' || code === 'unverifiedBuild') {
+        /** @type {Catalog} */
+        const missing = {
+          date: null,
+          clips: [],
+          days: [],
+          eventDays: [],
+          timeZone: 'Asia/Jerusalem',
+          catalogStatus: 'miss',
+        };
+        showLoadedCatalog(missing, date, false);
       } else if (data && (!date || data.date === date) && data.catalogStatus !== 'miss') {
         showCatalog({ ...data, catalogStatus: 'stale' }, undefined, true);
       }
-      if (!quiet) setNotice(error.message, true);
+      if (!quiet) setNotice(message, true);
       return data ?? { catalogStatus: 'miss' };
     }
   }
 
+  /** @param {{date?: string | undefined, refresh?: boolean}} [options] */
   async function load({ date, refresh = false } = {}) {
     if (lifetime.signal.aborted || !camera || blocked()) return;
     const target = camera;
@@ -846,7 +965,7 @@ export function archiveController(
       if (data && (!date || data.date === date) && data.catalogStatus !== 'miss') {
         showCatalog({ ...data, catalogStatus: 'stale' }, undefined, true);
       }
-      setNotice(error.message, true);
+      setNotice(/** @type {Error} */ (error).message, true);
       if (onReadOutcome) onReadOutcome('catalog-error');
       else releaseReader();
     }
@@ -873,6 +992,7 @@ export function archiveController(
     }
   }
 
+  /** @param {number} at */
   function suspendForNative(at) {
     const target = camera;
     const resumeAt = player.presentedInstant ?? at;
@@ -903,9 +1023,11 @@ export function archiveController(
     setLiveEventTime: rail.setLiveReference,
     hold: player.hold,
     catchUp: player.catchUp,
+    /** @param {boolean} value */
     set sharedRate(value) {
       player.sharedRate = value;
     },
+    /** @param {boolean | undefined} value */
     set sharedPlaying(value) {
       player.sharedPlaying = value;
     },
@@ -924,6 +1046,7 @@ export function archiveController(
       presentation.dispose();
       lifetime.abort();
     },
+    /** @param {T | undefined} target */
     setCamera(target) {
       if (lifetime.signal.aborted) return;
       if (camera?.id !== target?.id) {
@@ -944,6 +1067,7 @@ export function archiveController(
       if (eventPanel) eventPanel.hidden = !target?.features?.eventMetadata;
       rail.setPersonNavigation({ supported: Boolean(eventPanel && target?.features?.eventMetadata) });
     },
+    /** @param {Clip} clip */
     selectClip(clip, at = clip.start) {
       selectionRevision++;
       selectClip(clip, at, true, true);

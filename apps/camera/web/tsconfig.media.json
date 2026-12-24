@@ -3,7 +3,7 @@
   "compilerOptions": {
     "checkJs": true,
     "exactOptionalPropertyTypes": true,
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
     "rootDirs": ["../public", "../../../shared/ui", "types"]
   },
   "include": [
@@ -42,6 +42,9 @@
     "../public/archive-native.js",
     "../public/archive-presentation.js",
     "../public/archive-export.js",
-    "../public/live-recording.js"
+    "../public/live-recording.js",
+    "../public/recording-player.js",
+    "../public/archive-controller.js",
+    "../public/live-talk.js"
   ]
 }
