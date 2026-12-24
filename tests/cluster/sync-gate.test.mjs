@@ -109,7 +109,11 @@ test('every application freshness limit leaves room for at least two refreshes a
       /projection\.get\("readAt", 0\)\) > (\d+)/,
     ],
     [confirmEvery, 'apps/aircare/schedules.py', /cloud\.get\("readAt", 0\)\) < (\d+)/],
-    [viewRepeat, 'apps/dreame/apps/web/src/robot/robotState.ts', /clock - snapshot\.coordinationUpdatedAt\) < ([\d_]+)/],
+    [
+      viewRepeat,
+      'apps/dreame/apps/web/src/robot/robotState.ts',
+      /clock - snapshot\.coordinationUpdatedAt\) < ([\d_]+)/,
+    ],
     [
       viewRepeat,
       'apps/dreame/services/dreame-engine/src/exclusion_run/release.rs',
