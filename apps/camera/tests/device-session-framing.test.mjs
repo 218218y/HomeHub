@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { workerCleanupMs, nativeReleaseMs } from '../device-protocol.mts';
-import { connectDeviceSession } from '../device-session.mjs';
+import { connectDeviceSession } from '../device-session.mts';
 
 function packet(kind, id, data) {
   const header = Buffer.alloc(9);

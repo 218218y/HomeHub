@@ -6,9 +6,19 @@ import { dataDirectory } from './runtime-paths.mts';
 // A lens as the native program reports it. The device routes read further fields from it.
 export interface InventorySource extends ConfiguredSource {
   xiaomiAccount?: string;
+  xiaomiRecord?: string;
+  connect?: string;
+  direct?: boolean;
+  recordings?: boolean;
+  missing?: boolean;
   [field: string]: unknown;
 }
-interface Inventory {
+// A lens after targetFor, with the physical camera it belongs to.
+export interface CameraTarget extends InventorySource {
+  group: string;
+  direct: boolean;
+}
+export interface Inventory {
   sources: Map<string, InventorySource>;
   executable: boolean | null;
   revision?: string;

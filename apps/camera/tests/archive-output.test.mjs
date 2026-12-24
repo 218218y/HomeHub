@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer, get } from 'node:http';
 import test from 'node:test';
-import { archiveOutput, archiveRun, planArchiveWindow } from '../archive-output.mjs';
+import { archiveOutput, archiveRun, planArchiveWindow } from '../archive-output.mts';
 
 test('archive response preserves timing headers and framed playback receipts', async () => {
   const chunks = [];

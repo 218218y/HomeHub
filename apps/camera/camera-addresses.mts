@@ -13,7 +13,7 @@ export interface EngineStream {
   producers?: { url: string }[];
   consumers?: unknown[];
 }
-type EngineStreams = Partial<Record<string, EngineStream>>;
+export type EngineStreams = Partial<Record<string, EngineStream>>;
 export type ReadStreams = () => Promise<EngineStreams>;
 export type UpdateStream = (name: string, url: string) => Promise<unknown>;
 

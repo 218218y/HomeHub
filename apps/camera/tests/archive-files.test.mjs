@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { archiveFiles, archiveReport, coversClip, mp4Boxes } from '../archive-files.mjs';
+import { archiveFiles, archiveReport, coversClip, mp4Boxes } from '../archive-files.mts';
 
 const MiB = 1024 * 1024;
 function header(type, size) {
