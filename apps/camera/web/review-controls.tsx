@@ -1,11 +1,16 @@
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
-type Toolbar = { busy: boolean; refreshDisabled: boolean; transport?: 'paused' | 'playing'; sidebar: boolean };
+type Toolbar = {
+  busy: boolean;
+  refreshDisabled: boolean;
+  transport?: 'paused' | 'playing' | undefined;
+  sidebar: boolean;
+};
 export const initialReviewToolbar: Toolbar = { busy: false, refreshDisabled: false, sidebar: true };
-type Choice = { id: string; name: string; checked: boolean; unavailable?: string };
+type Choice = { id: string; name: string; checked: boolean; unavailable?: string | undefined };
 type Room = { name: string; cameras: Choice[] };
-type Hour = { start: number; label: string; availableAt?: number; event: boolean; selected: boolean };
+type Hour = { start: number; label: string; availableAt?: number | undefined; event: boolean; selected: boolean };
 type Actions = {
   camera: (id: string, checked: boolean) => void;
   seek: (at: number) => void;

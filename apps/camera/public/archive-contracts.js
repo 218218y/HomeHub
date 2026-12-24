@@ -4,7 +4,7 @@ import { dayBounds, localParts } from './archive-timeline-model.js';
 
 /** @typedef {{start:number, duration:number, event:boolean}} Clip */
 /** @typedef {'complete'|'partial'|'stale'|'miss'} CatalogStatus */
-/** @typedef {{date:string|null, days:string[], eventDays:string[], clips:Clip[], timeZone:'Asia/Jerusalem', catalogStatus:CatalogStatus, checkedAt?:string|null, catalogScope?:string, refreshing?:boolean, partial?:boolean, lastRefresh?:'complete'|'partial'|'failed'|null, attemptedAt?:string|null, retryAt?:string|null, match?:Clip|null, next?:Clip|null, previous?:Clip|null}} Catalog */
+/** @typedef {{date:string|null, days:string[], eventDays:string[], clips:Clip[], timeZone:'Asia/Jerusalem', catalogStatus:CatalogStatus, checkedAt?:string|null, catalogScope?:string, refreshing?:boolean|undefined, partial?:boolean, lastRefresh?:'complete'|'partial'|'failed'|null|undefined, attemptedAt?:string|null, retryAt?:string|null, match?:Clip|null, next?:Clip|null, previous?:Clip|null}} Catalog */
 /** @typedef {{atMs:number, kind:'person'|'motion'|'unknown', imageRef?:string}} CameraEvent */
 /** @typedef {{events:CameraEvent[], partial:boolean, scope:'device'|'lens', checkedAt?:number}} EventResult */
 const invalidCatalog = () =>

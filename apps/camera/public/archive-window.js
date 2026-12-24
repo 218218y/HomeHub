@@ -3,7 +3,7 @@
 export const boundaryTolerance = 0.075;
 
 /** @typedef {{start: number, duration: number}} WindowBounds */
-/** @typedef {{terminal?: string, next?: number, report?: unknown}} Completion */
+/** @typedef {{terminal?: string, next?: number | undefined, report?: unknown}} Completion */
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function record(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

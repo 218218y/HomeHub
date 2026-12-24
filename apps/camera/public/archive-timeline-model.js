@@ -167,7 +167,7 @@ export function coveredPersonTimes(day, clips, events) {
   ].sort((a, b) => a - b);
 }
 
-/** @param {{day: string, days?: readonly string[], direction: number, reference: number, anchor?: number, readDay: (date: string) => Promise<{clips: readonly Clip[], events: readonly CameraEvent[], partial: boolean}>, signal: AbortSignal}} options */
+/** @param {{day: string, days?: readonly string[], direction: number, reference: number, anchor?: number | undefined, readDay: (date: string) => Promise<{clips: readonly Clip[], events: readonly CameraEvent[], partial: boolean}>, signal: AbortSignal}} options */
 export async function findPersonAcrossDays({ day, days, direction, reference, anchor, readDay, signal }) {
   for (const date of personSearchDays(day, days, direction)) {
     signal.throwIfAborted();

@@ -14,7 +14,7 @@ function Editor({
   close,
 }: {
   dialog: RefObject<HTMLDialogElement | null>;
-  edit?: Edit;
+  edit?: Edit | undefined;
   busy: boolean;
   submit: (fields: Fields) => void;
   close: () => void;

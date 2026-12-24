@@ -437,7 +437,7 @@ export function archiveTimeline(
       combine();
       schedulePaint();
     },
-    /** @param {{date?: string, days?: readonly string[], clips: readonly Clip[], catalogStatus?: string}} catalog @param {number | undefined} [at] */
+    /** @param {{date?: string | null, days?: readonly string[], clips: readonly Clip[], catalogStatus?: string}} catalog @param {number | undefined} [at] */
     setDay({ date, days, clips: dayClips, catalogStatus }, at, { preservePosition = false } = {}) {
       if (lifetime.signal.aborted) return;
       if (!date) return hide();

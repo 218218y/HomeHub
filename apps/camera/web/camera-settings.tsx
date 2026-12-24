@@ -123,7 +123,7 @@ function SettingSwitch({
   title: string;
   detail: string;
   checked: boolean;
-  change?: (value: boolean) => void;
+  change?: ((value: boolean) => void) | undefined;
   id?: string;
   hidden?: boolean;
 }) {
@@ -213,7 +213,7 @@ const qualityChoices = [
   ['low', 'Low', 'חסכונית'],
 ] as const;
 
-function DefaultQuality({ state, choose }: { state: Settings; choose?: Actions['quality'] }) {
+function DefaultQuality({ state, choose }: { state: Settings; choose?: Actions['quality'] | undefined }) {
   return (
     <section className="quality-setting" aria-labelledby="default-live-quality-heading" hidden={!state.canControl}>
       <div className="quality-setting-heading">
