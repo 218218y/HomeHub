@@ -580,9 +580,10 @@ foreach ($scenario in $cases) {
       changed('shared/node/camera-persistence.mts', ['platform', 'hub', 'camera'], 'export {};'),
       changed(
         'shared/ui/react/device-ui.tsx',
-        ['platform', 'hub', 'camera', 'lighting', 'switcher', 'aircare'],
+        all.filter(id => id !== 'dreame'),
         'export {};',
       ),
+      changed('shared/ui/react/WeekdayPicker.tsx', all, 'export {};'),
       changed('shared/ui/react/device-client.ts', all, 'export {};'),
       changed('shared/ui/bounded-json.js', all),
       changed('package-lock.json', all, '{}'),
