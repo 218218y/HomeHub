@@ -1,14 +1,27 @@
 import { stat } from 'node:fs/promises';
-import { config, executable, runTool, verifyBuild } from './device-tool.mjs';
-import { dataDirectory } from './runtime-paths.mjs';
+import type { ConfiguredSource } from './camera-addresses.mts';
+import { config, executable, runTool, verifyBuild } from './device-tool.mts';
+import { dataDirectory } from './runtime-paths.mts';
 
-let sourceCatalog;
-let sourceRevision;
-let resolvedCatalog;
+// A lens as the native program reports it. The device routes read further fields from it.
+export interface InventorySource extends ConfiguredSource {
+  xiaomiAccount?: string;
+  [field: string]: unknown;
+}
+interface Inventory {
+  sources: Map<string, InventorySource>;
+  executable: boolean | null;
+  revision?: string;
+  issue?: string;
+}
+
+let sourceCatalog: Promise<Inventory> | undefined;
+let sourceRevision: string | undefined;
+let resolvedCatalog: { revision: string; catalog: Inventory } | undefined;
 let retryInventoryAt = 0;
-const emptySources = new Map();
+const emptySources: Inventory['sources'] = new Map();
 
-export async function cameraInventory({ cachedOnly = false } = {}) {
+export async function cameraInventory({ cachedOnly = false } = {}): Promise<Inventory> {
   const [binary, settings, vault] = await Promise.all(
     [executable, config, new URL('camera-xiaomi.dpapi', dataDirectory)].map(path =>
       stat(path, { bigint: true }).catch(() => null),
@@ -22,7 +35,7 @@ export async function cameraInventory({ cachedOnly = false } = {}) {
   const revision = [
     stamp,
     ...[settings, vault].flatMap(file =>
-      file ? [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs] : ['missing'],
+      file ? [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].map(String) : ['missing'],
     ),
   ].join(':');
   if (cachedOnly)
@@ -34,10 +47,10 @@ export async function cameraInventory({ cachedOnly = false } = {}) {
     retryInventoryAt = 0;
     sourceCatalog = runTool({}, 'inventory', {}, AbortSignal.timeout(4000))
       .then(bytes => {
-        const inventory = JSON.parse(bytes);
+        const inventory = JSON.parse(bytes.toString());
         if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory))
           throw new Error('Invalid inventory');
-        const catalog = { sources: new Map(Object.entries(inventory)), executable: true, revision };
+        const catalog: Inventory = { sources: new Map(Object.entries(inventory)), executable: true, revision };
         if (sourceRevision === revision) resolvedCatalog = { revision, catalog };
         return catalog;
       })
@@ -51,5 +64,5 @@ export async function cameraInventory({ cachedOnly = false } = {}) {
         };
       });
   }
-  return sourceCatalog;
+  return sourceCatalog!;
 }

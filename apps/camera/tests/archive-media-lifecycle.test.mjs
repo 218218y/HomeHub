@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readdir, readFile } from 'node:fs/promises';
-import { cameraPublicAssets } from '../camera-public-assets.mjs';
+import { cameraPublicAssets } from '../camera-public-assets.mts';
 import { cameraErrors, checked } from '../public/camera-http.js';
 import { recordingConnection, waitForMedia } from '../public/archive-media-lifecycle.js';
 import { nextWindow, verifiedWindow, identicalInit } from '../public/archive-window.js';

@@ -3,7 +3,7 @@
 // archive capture is closed by interruption, inactivity or service shutdown.
 import { pipeline } from 'node:stream/promises';
 import { archiveRecordingSource } from './archive-recording.mts';
-import { cameraInventory } from './device-inventory.mjs';
+import { cameraInventory } from './device-inventory.mts';
 import { DeviceError } from './device-protocol.mts';
 import { input, targetFor, viewId } from './device-request.mts';
 import { liveRecordingSource } from './live-recording.mts';

@@ -1,10 +1,10 @@
 // Proactive recording catalogue reads: an idle read takes its own native lease,
 // a live read borrows the session that is already streaming. At most one live
 // read runs at a time, and `reading(session)` lets other commands stay out of it.
-import { cameraInventory } from './device-inventory.mjs';
+import { cameraInventory } from './device-inventory.mts';
 import { DeviceError } from './device-protocol.mts';
-import { runTool } from './device-tool.mjs';
-import { addressKey } from './camera-addresses.mjs';
+import { runTool } from './device-tool.mts';
+import { addressKey } from './camera-addresses.mts';
 import { recordingIndexKey } from './recording-catalog-service.mts';
 
 export function createCatalogRefresh({

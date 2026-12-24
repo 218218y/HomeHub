@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { Duplex } from 'node:stream';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 
 // This endpoint is a send-only RFC 6455 stream. PTZ and archive commands stay
@@ -6,7 +7,12 @@ import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 // A recordings page also holds its camera here: browsers allow only six HTTP
 // connections to one site, and a held request for each camera used them up.
 export const leaseCheckMs = 15000;
-function frame(opcode, payload) {
+interface Peer extends Duplex {
+  setTimeout: (milliseconds: number) => unknown;
+}
+type Stream = (signal: AbortSignal, send: (kind: string, bytes: Buffer) => void) => Promise<unknown>;
+
+function frame(opcode: number, payload: Buffer) {
   const length = payload.length;
   const header = Buffer.alloc(length < 126 ? 2 : length <= 65535 ? 4 : 10);
   header[0] = 0x80 | opcode;
@@ -21,9 +27,9 @@ function frame(opcode, payload) {
   return Buffer.concat([header, payload]);
 }
 
-export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
+export async function serveLiveSocket(socket: Peer, head: Buffer, key: string, stream: Stream, checkMs = 0) {
   const abort = new AbortController();
-  let pending = Buffer.alloc(0);
+  let pending: Buffer = Buffer.alloc(0);
   let closing = false;
   let format = false;
   let answered = true;
@@ -42,15 +48,15 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
       '\r\n\r\n',
   );
 
-  function send(opcode, payload) {
+  function send(opcode: number, payload: Buffer) {
     if (closing || socket.destroyed || socket.writableLength + payload.length + 10 > mediaQueueLimit) {
       socket.destroy();
       throw new DeviceError('cameraUnavailable');
     }
     socket.write(frame(opcode, payload));
   }
-  const text = (type, value) => send(1, Buffer.from(JSON.stringify({ type, value })));
-  function close(code, payload) {
+  const text = (type: string, value?: unknown) => send(1, Buffer.from(JSON.stringify({ type, value })));
+  function close(code: number, payload?: Buffer) {
     if (closing) return;
     closing = true;
     stop();
@@ -78,15 +84,15 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
       }, checkMs).unref()
     : undefined;
   socket.once('close', () => clearInterval(check));
-  function receive(chunk) {
+  function receive(chunk: Buffer) {
     if (closing) return;
     // Only masked, unfragmented control frames (at most 125 bytes) are legal.
     // Process incrementally, including upgrade head and split TCP frames.
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
     while (pending.length >= 2) {
-      const opcode = pending[0] & 15;
-      const length = pending[1] & 127;
-      if (pending[0] !== (0x80 | opcode) || !(pending[1] & 128) || length > 125 || ![8, 9, 10].includes(opcode)) {
+      const opcode = pending[0]! & 15;
+      const length = pending[1]! & 127;
+      if (pending[0] !== (0x80 | opcode) || !(pending[1]! & 128) || length > 125 || ![8, 9, 10].includes(opcode)) {
         close(1002);
         return;
       }
@@ -94,7 +100,7 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
       const mask = pending.subarray(2, 6);
       const payload = Buffer.from(pending.subarray(6, 6 + length));
       pending = pending.subarray(6 + length);
-      for (let i = 0; i < length; i++) payload[i] ^= mask[i % 4];
+      for (let i = 0; i < length; i++) payload[i]! ^= mask[i % 4]!;
       if (opcode === 8) {
         if (length === 1) close(1002);
         else close(1000, payload);
@@ -124,7 +130,7 @@ export async function serveLiveSocket(socket, head, key, stream, checkMs = 0) {
           const type = bytes.toString('ascii');
           if (!videoType.test(type)) throw new DeviceError('clipIncomplete');
           text('mse-reconfigure', type);
-        } else if (kind === 'G' && format) text('recording-source', JSON.parse(bytes));
+        } else if (kind === 'G' && format) text('recording-source', JSON.parse(bytes.toString()));
         else if (kind === 'M' && format) send(2, bytes);
       });
     close(1000);

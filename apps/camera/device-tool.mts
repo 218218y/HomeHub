@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { open, readFile, stat } from 'node:fs/promises';
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { conflictLines } from './address-conflicts.mts';
 import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './device-protocol.mts';
@@ -10,15 +10,32 @@ import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './dev
 export const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
 export const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rtc.yaml';
 
+// What the native program is told about one lens. The other fields go to it unread.
+export interface ToolTarget {
+  did?: string;
+  model?: string;
+  host?: string;
+  lens?: string;
+  connect?: string;
+  xiaomiRecord?: unknown;
+  xiaomiAccount?: string;
+}
+
+interface BuildCheck {
+  build: Record<string, unknown> | null;
+  verified: boolean;
+  stamp: string | null;
+}
+
 const manifestPath = new URL('./local/camera-device.json', import.meta.url);
 const buildLockPath = new URL('./local/camera-device.build.lock', import.meta.url);
 const buildPin = await readFile(new URL('./build/bridge-source.json', import.meta.url), 'utf8')
   .then(JSON.parse)
   .catch(() => null);
-let manifestStamp;
-let manifestCheck;
+let manifestStamp: string | undefined;
+let manifestCheck: Promise<BuildCheck> | undefined;
 
-const unavailableBuild = { build: null, verified: false, stamp: null };
+const unavailableBuild: BuildCheck = { build: null, verified: false, stamp: null };
 async function buildStamp() {
   const [binary, manifest] = await Promise.all(
     [executable, manifestPath].map(path => stat(path, { bigint: true }).catch(() => null)),
@@ -29,7 +46,7 @@ async function buildStamp() {
     .join(':');
 }
 
-export async function verifyBuild() {
+export async function verifyBuild(): Promise<BuildCheck> {
   const stamp = await buildStamp();
   if (!stamp) return unavailableBuild;
   if (manifestStamp !== stamp) {
@@ -66,10 +83,14 @@ export async function verifyBuild() {
       };
     })().catch(() => unavailableBuild);
   }
-  return manifestCheck;
+  return manifestCheck!;
 }
 
-const workers = new Set();
+interface CameraWorker extends ChildProcessWithoutNullStreams {
+  xiaomiAccount?: string | undefined;
+  stopCameraTool: () => void;
+}
+const workers = new Set<CameraWorker>();
 
 const operationTimeouts = {
   inventory: 4000,
@@ -89,12 +110,13 @@ const operationTimeouts = {
   xiaomiEnrollment: 120000,
   xiaomiLogout: 5000,
 };
+export type ToolOperation = keyof typeof operationTimeouts;
 
-export async function startTool(target, operation, extra, abort) {
+export async function startTool(target: ToolTarget, operation: ToolOperation, extra: object, abort: AbortSignal) {
   const timeoutMs = operationTimeouts[operation];
-  let lock;
-  let worker;
-  let signal;
+  let lock: FileHandle | null | undefined;
+  let worker: CameraWorker;
+  let signal: AbortSignal;
   try {
     abort.throwIfAborted();
     // A packaged release directory is immutable. In a development checkout,
@@ -119,7 +141,7 @@ export async function startTool(target, operation, extra, abort) {
       },
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    }) as CameraWorker;
   } finally {
     // The native process has loaded its image before spawn returns. Keep a
     // rejection handler attached if closing the read lock completes later.
@@ -128,16 +150,16 @@ export async function startTool(target, operation, extra, abort) {
   workers.add(worker);
   worker.xiaomiAccount = target.xiaomiAccount;
   let stopping = false;
-  let stopTimer;
+  let stopTimer: NodeJS.Timeout | undefined;
   const stop = () => {
     if (stopping || worker.exitCode !== null || worker.signalCode !== null) return;
     stopping = true;
     worker.stdin.end();
     stopTimer = setTimeout(() => worker.kill(), workerCleanupMs).unref();
   };
-  const done = new Promise(resolve => {
+  const done = new Promise<Error | null>(resolve => {
     let problem = '';
-    let error;
+    let error: Error | undefined;
     worker.on('error', err => {
       error = err;
     });
@@ -152,7 +174,7 @@ export async function startTool(target, operation, extra, abort) {
       signal.removeEventListener('abort', stop);
       workers.delete(worker);
       if (error) return resolve(error);
-      let failure;
+      let failure: DeviceError | undefined;
       for (const line of problem.split('\n')) {
         try {
           const kind = JSON.parse(line).error;
@@ -181,9 +203,9 @@ export async function startTool(target, operation, extra, abort) {
   return { worker, done, stop };
 }
 
-export async function runTool(target, operation, extra, abort) {
+export async function runTool(target: ToolTarget, operation: ToolOperation, extra: object, abort: AbortSignal) {
   const { worker, done, stop } = await startTool(target, operation, extra, abort);
-  const chunks = [];
+  const chunks: Buffer[] = [];
   let length = 0;
   for await (const bytes of worker.stdout) {
     length += bytes.length;
@@ -202,7 +224,7 @@ export async function runTool(target, operation, extra, abort) {
 
 export const activeWorkers = () => workers.size;
 
-export function stopWorkers(account) {
+export function stopWorkers(account?: string) {
   return Promise.all(
     [...workers]
       .filter(worker => !account || worker.xiaomiAccount === account)

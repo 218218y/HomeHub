@@ -1,11 +1,20 @@
-import { addressKey, replacementSource } from './camera-addresses.mjs';
-import { addressJournal } from './camera-persistence.mts';
+import {
+  addressKey,
+  replacementSource,
+  type ConfiguredSource,
+  type ReadStreams,
+  type UpdateStream,
+} from './camera-addresses.mts';
+import { addressJournal, type CameraSource } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 
-export function addressRecovery(directory) {
+type Records = ReturnType<typeof addressJournal>;
+type Entry = Records[string];
+
+export function addressRecovery(directory: URL) {
   const file = new URL('camera-address-recovery.json', directory);
   const write = serialSettings();
-  let cached;
+  let cached: Promise<Records> | null | undefined;
   function load() {
     cached ??= readSettings(file)
       .then(addressJournal)
@@ -15,7 +24,7 @@ export function addressRecovery(directory) {
       });
     return cached;
   }
-  function change(action) {
+  function change(action: (records: Records) => void) {
     return write(async () => {
       const records = { ...(await load()) };
       action(records);
@@ -23,17 +32,17 @@ export function addressRecovery(directory) {
       cached = Promise.resolve(records);
     });
   }
-  const finish = key =>
+  const finish = (key: string) =>
     change(records => {
       delete records[key];
     });
   return {
     load,
     finish,
-    transaction(source, desired, previous) {
+    transaction(source: CameraSource, desired: string, previous: string) {
       const key = addressKey(source);
       return {
-        begin: channels =>
+        begin: (channels: string[]) =>
           change(records => {
             if (Object.hasOwn(records, key)) throw new Error('addressRecoveryPending');
             records[key] = { desired, previous, channels };
@@ -45,10 +54,17 @@ export function addressRecovery(directory) {
   };
 }
 
-export async function reconcileAddress(entry, target, selected, configured, read, update) {
+export async function reconcileAddress(
+  entry: Entry,
+  target: CameraSource,
+  selected: string,
+  configured: Map<string, ConfiguredSource>,
+  read: ReadStreams,
+  update: UpdateStream,
+) {
   if (selected !== entry.previous && selected !== entry.desired) return false;
   const state = await read();
-  const replacements = [];
+  const replacements: [name: string, url: string][] = [];
   for (const name of entry.channels) {
     const source = configured.get(name);
     if (!source || addressKey(source) !== addressKey(target)) return false;
@@ -60,17 +76,17 @@ export async function reconcileAddress(entry, target, selected, configured, read
   for (const [name, url] of replacements) await update(name, url).catch(() => {});
   const verified = await read();
   return entry.channels.every(
-    name => replacementSource(configured.get(name), verified[name], selected)?.changed === false,
+    name => replacementSource(configured.get(name)!, verified[name], selected)?.changed === false,
   );
 }
 
-export function classifyAddressRecovery(records, configured) {
-  const matched = new Map();
+export function classifyAddressRecovery<T extends CameraSource>(records: Records, configured: Map<string, T>) {
+  const matched = new Map<string, T>();
   let orphans = 0;
   for (const [key, entry] of Object.entries(records)) {
     const sources = entry.channels.map(name => configured.get(name));
     if (sources.some(source => !source || addressKey(source) !== key)) orphans++;
-    else matched.set(key, sources[0]);
+    else matched.set(key, sources[0]!);
   }
   return { matched, orphans };
 }

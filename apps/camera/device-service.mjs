@@ -6,10 +6,10 @@ import { bindDeviceSession } from './device-session.mjs';
 import { supportsTalk, talkCommand, talkRequestLimit, otherTalkActive } from './camera-talk.mts';
 import { createSharedLive } from './shared-live.mjs';
 import { archiveFiles } from './archive-files.mjs';
-import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
+import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mts';
 import { addressConflicts } from './address-conflicts.mts';
-import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
-import { dataDirectory } from './runtime-paths.mjs';
+import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mts';
+import { dataDirectory } from './runtime-paths.mts';
 import { archiveQueue } from './archive-queue.mts';
 import { cachedCatalog } from './recording-catalog.mts';
 import { createRecordingCatalogService, recordingIndexKey } from './recording-catalog-service.mts';
@@ -17,10 +17,10 @@ import { createCameraEvents } from './camera-events.mts';
 import { idleCatalog } from './idle-catalog.mts';
 import { addressLookupGate, backgroundConnectionRecovery } from './connection-recovery.mts';
 import { liveRecordings } from './live-recording.mts';
-import { cameraInventory } from './device-inventory.mjs';
-import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mjs';
-import { cameraPowerState } from './camera-power-state.mjs';
-import { canSwitchPower, createCameraPower, hasLiveQuality } from './camera-power.mjs';
+import { cameraInventory } from './device-inventory.mts';
+import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mts';
+import { cameraPowerState } from './camera-power-state.mts';
+import { canSwitchPower, createCameraPower, hasLiveQuality } from './camera-power.mts';
 import { createArchiveRoutes } from './device-archive-routes.mjs';
 import { createCatalogRefresh } from './device-catalog-refresh.mjs';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
@@ -36,7 +36,7 @@ import {
   targetFor,
   viewId,
 } from './device-request.mts';
-import { leaseCheckMs } from './live-socket.mjs';
+import { leaseCheckMs } from './live-socket.mts';
 import { requireArchiveSession } from './archive-request.mts';
 import { nativeCameraLeases, waitForNativeRelease } from './native-camera-leases.mts';
 export { waitForNativeRelease } from './native-camera-leases.mts';

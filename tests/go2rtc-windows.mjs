@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { applyCameraAddress } from '../apps/camera/camera-addresses.mjs';
+import { applyCameraAddress } from '../apps/camera/camera-addresses.mts';
 import { go2rtcFragments, recordingFragment, recordingInit } from '../apps/camera/live-recording-mp4.mts';
 
 const registry = JSON.parse(await readFile(new URL('../config/apps.json', import.meta.url), 'utf8'));
@@ -180,7 +180,7 @@ test(
       await writeFile(
         hook,
         'import { registerHooks } from "node:module";\n' +
-          'registerHooks({ load(url, context, next) { return url.endsWith("/device-inventory.mjs") ? ' +
+          'registerHooks({ load(url, context, next) { return url.endsWith("/device-inventory.mts") ? ' +
           '{ format: "module", shortCircuit: true, source: ' +
           nativeFixture +
           ' } : next(url, context); } });\n',

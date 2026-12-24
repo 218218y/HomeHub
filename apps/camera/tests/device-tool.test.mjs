@@ -10,7 +10,7 @@ test('every native process is gated by the current manifest and binary', async t
   const root = await mkdtemp(join(tmpdir(), 'homehub-device-manifest-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const directory of ['local', 'build']) await mkdir(join(root, directory));
-  for (const file of ['device-tool.mjs', 'device-protocol.mts', 'address-conflicts.mts'])
+  for (const file of ['device-tool.mts', 'device-protocol.mts', 'address-conflicts.mts'])
     await copyFile(new URL('../' + file, import.meta.url), join(root, file));
   const pin = { revision: 'a'.repeat(40), internalSha256: 'b'.repeat(64), go2rtc: '1.10.0' };
   await writeFile(join(root, 'build', 'bridge-source.json'), JSON.stringify(pin));
@@ -25,7 +25,7 @@ test('every native process is gated by the current manifest and binary', async t
     go: 'go1.26.11 windows/amd64',
   };
   await writeFile(binary, content);
-  const tool = await import(pathToFileURL(join(root, 'device-tool.mjs')).href);
+  const tool = await import(pathToFileURL(join(root, 'device-tool.mts')).href);
   const signal = new AbortController().signal;
   await assert.rejects(tool.startTool({}, 'inventory', {}, signal), { message: 'unverifiedBuild' });
   await writeFile(manifest, JSON.stringify(valid));

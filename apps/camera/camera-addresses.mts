@@ -1,8 +1,29 @@
-import { addressKey, addressOverrides, privateAddress } from './camera-persistence.mts';
+import { addressKey, addressOverrides, privateAddress, type CameraSource } from './camera-persistence.mts';
 export { addressKey, privateAddress } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 
-function sourceMatches(observed, configured) {
+// A lens as the validated YAML inventory describes it.
+export interface ConfiguredSource extends CameraSource {
+  lens: string;
+  engineSource: string;
+}
+
+// A stream as the running engine reports it. Each producer has a url, and more fields while it is in use.
+export interface EngineStream {
+  producers?: { url: string }[];
+  consumers?: unknown[];
+}
+type EngineStreams = Partial<Record<string, EngineStream>>;
+export type ReadStreams = () => Promise<EngineStreams>;
+export type UpdateStream = (name: string, url: string) => Promise<unknown>;
+
+interface Replacement {
+  name: string;
+  url: string;
+  previous: string;
+}
+
+function sourceMatches(observed: URL, configured: URL) {
   if (observed.username === '***' && !observed.password) {
     configured.username = '***';
     configured.password = '';
@@ -12,10 +33,17 @@ function sourceMatches(observed, configured) {
 
 // PATCH changes only the running engine. Read credentials and stream options
 // from the validated YAML inventory because the engine masks userinfo on reads.
-export function replacementSource(source, stream, desired, known = source.host, rebind = false) {
+export function replacementSource(
+  source: ConfiguredSource,
+  stream: EngineStream | null | undefined,
+  desired: string,
+  known = source.host,
+  rebind = false,
+): { changed: false } | { changed: true; previous: string; url: string } | null {
   if (!source.singleSource || stream?.producers?.length !== 1 || !privateAddress(desired)) return null;
   try {
-    const actual = new URL(stream.producers[0].url);
+    const [producer] = stream.producers as [{ url: string }];
+    const actual = new URL(producer.url);
     const configured = new URL(source.engineSource);
     const channel = configured.searchParams.get('channel');
     const lens = source.model === 'mxiang.camera.c500os' && channel === '2' ? '1' : '0';
@@ -34,7 +62,7 @@ export function replacementSource(source, stream, desired, known = source.host, 
     const previous = configured.href;
     if (!sourceMatches(actual, new URL(previous))) return null;
     if (!rebind && actual.hostname === desired) return { changed: false };
-    if (stream.consumers?.length || Object.keys(stream.producers[0]).some(key => key !== 'url')) return null;
+    if (stream.consumers?.length || Object.keys(producer).some(key => key !== 'url')) return null;
     configured.hostname = desired;
     return { changed: true, previous, url: configured.href };
   } catch {
@@ -43,22 +71,24 @@ export function replacementSource(source, stream, desired, known = source.host, 
 }
 
 export class CameraAddressRollbackError extends Error {
-  constructor(entries, cause) {
+  readonly entries: Replacement[];
+
+  constructor(entries: Replacement[], cause: unknown) {
     super('addressRecoveryPending', { cause });
     this.entries = entries;
   }
 }
 
-function producerMatches(stream, url) {
+function producerMatches(stream: EngineStream | undefined, url: string) {
   if (stream?.producers?.length !== 1) return false;
   try {
-    return sourceMatches(new URL(stream.producers[0].url), new URL(url));
+    return sourceMatches(new URL(stream.producers[0]!.url), new URL(url));
   } catch {
     return false;
   }
 }
 
-export async function restoreCameraAddresses(entries, read, update) {
+export async function restoreCameraAddresses(entries: Replacement[], read: ReadStreams, update: UpdateStream) {
   const current = await read().catch(() => null);
   if (!current) return false;
   for (const entry of [...entries].reverse()) {
@@ -78,19 +108,19 @@ export async function restoreCameraAddresses(entries, read, update) {
 }
 
 export async function applyCameraAddress(
-  configured,
-  streams,
-  target,
-  host,
-  known,
-  update,
-  read,
-  persist,
-  journal,
+  configured: Map<string, ConfiguredSource>,
+  streams: EngineStreams,
+  target: CameraSource,
+  host: string,
+  known: string | undefined,
+  update: UpdateStream,
+  read: ReadStreams,
+  persist?: () => Promise<unknown>,
+  journal?: { begin: (channels: string[]) => Promise<unknown>; finish: () => Promise<unknown> },
   rebind = false,
 ) {
-  const replacements = [];
-  const channels = [];
+  const replacements: Replacement[] = [];
+  const channels: string[] = [];
   for (const [name, source] of configured) {
     if (source.did !== target.did || source.model !== target.model) continue;
     if (source.host !== target.host || !source.singleSource)
@@ -101,7 +131,7 @@ export async function applyCameraAddress(
     channels.push(name);
     if (replacement.changed) replacements.push({ name, url: replacement.url, previous: replacement.previous });
   }
-  const attempted = [];
+  const attempted: Replacement[] = [];
   if (replacements.length) await journal?.begin(channels);
   try {
     for (const entry of replacements) {
@@ -124,9 +154,9 @@ export async function applyCameraAddress(
   return replacements.length > 0;
 }
 
-export function cameraAddresses(directory) {
+export function cameraAddresses(directory: URL) {
   const filename = new URL('camera-addresses.json', directory);
-  async function load() {
+  async function load(): Promise<{ values?: Map<string, string>; issue?: string }> {
     try {
       return { values: addressOverrides(await readSettings(filename)) };
     } catch (error) {
@@ -135,20 +165,20 @@ export function cameraAddresses(directory) {
   }
   const write = serialSettings();
   return {
-    async get(source) {
+    async get(source: CameraSource) {
       return (await load()).values?.get(addressKey(source));
     },
-    async committed(source) {
+    async committed(source: CameraSource) {
       const { values, issue } = await load();
       return { host: values?.get(addressKey(source)), issue };
     },
     async issue() {
       return (await load()).issue ?? null;
     },
-    save(source, host) {
+    save(source: CameraSource, host: string) {
       return write(async () => {
         const { values, issue } = await load();
-        if (issue) throw new Error(issue);
+        if (!values) throw new Error(issue);
         if (!privateAddress(host)) throw new Error('Invalid private camera address');
         const key = addressKey(source);
         if (host === source.host) values.delete(key);
