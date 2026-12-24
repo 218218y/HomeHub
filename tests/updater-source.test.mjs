@@ -612,8 +612,8 @@ foreach ($scenario in $cases) {
         'scripts/tailnet-setup.mts',
         'config/lan-tailnet.example.json',
         'config/gateways.example.json',
-        'Configure-Tailnet.bat',
-        'Setup-Tailnet.bat',
+        'scripts/Configure-Tailnet.bat',
+        'scripts/Setup-Tailnet.bat',
       ].map(path => changed(path, ['platform'])),
       changed('scripts/build-device-web.mts', ['camera', 'lighting', 'switcher', 'aircare'], 'export {};'),
       // Platform embeds the Gateway dashboard and its shared UI dependencies.

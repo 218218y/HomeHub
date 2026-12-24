@@ -37,7 +37,7 @@ function CompareSource([string]$Revision) {
         }
         '^(hub/(frontend/|build-gateway\.mts$|tsconfig\.json$)|shared/ui/)' { $null = $selected.Add('platform') }
         '^(hub/|platform/(rpc|upstream-websocket)\.mts$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
-        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet|gateways)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config|error-code)\.mts$|scripts/tailnet-setup\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway(?:-listeners)?\.test\.mjs$)' { $null = $selected.Add('platform') }
+        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet|gateways)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config|error-code)\.mts$|scripts/tailnet-setup\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|scripts/(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway(?:-listeners)?\.test\.mjs$)' { $null = $selected.Add('platform') }
         '^(package(-lock)?\.json|tsconfig\.(base|web)\.json|scripts/(Build-Dependencies\.ps1|dev/dependencies\.mts))$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }

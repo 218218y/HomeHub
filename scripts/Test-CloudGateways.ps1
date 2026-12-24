@@ -27,7 +27,7 @@ try {
         $hostname = ([uri]$local).DnsSafeHost
         $resolved = @(Resolve-Name $hostname)
         if ($resolved.Count -eq 1 -and $resolved[0] -eq '127.0.0.1') { Pass "Local DNS: $hostname -> 127.0.0.1" }
-        else { Fail ("Local DNS: $hostname resolves to " + ($(if ($resolved.Count) { $resolved -join ', ' } else { 'nothing' })) + '; expected only 127.0.0.1 (run Setup-CloudLocal.bat).') }
+        else { Fail ("Local DNS: $hostname resolves to " + ($(if ($resolved.Count) { $resolved -join ', ' } else { 'nothing' })) + '; expected only 127.0.0.1 (run scripts\Setup-CloudLocal.bat).') }
         $code = Get-Status ($local + '/')
         if ($code -eq '200') { Pass 'Local HTTPS and gateway response' }
         elseif ($null -eq $code) { Fail 'Local HTTPS failed. Check Manage.cmd lan-status, certificate validity, and that HomeHub is running. Do not bypass certificate errors.' }
@@ -44,7 +44,7 @@ try {
         $hostname = ([uri]$remote).DnsSafeHost
         $listener = $config.listeners.remote
         $resolved = @(Resolve-Name $hostname)
-        if ($listener -and $listener.hostname -ne $hostname) { Note "The remote listener of this computer answers as $($listener.hostname), not $hostname (run Setup-Tailnet.bat migrate or prepare)." }
+        if ($listener -and $listener.hostname -ne $hostname) { Note "The remote listener of this computer answers as $($listener.hostname), not $hostname (run scripts\Setup-Tailnet.bat migrate or prepare)." }
         if ($listener -and $listener.hostname -eq $hostname) {
             if ($resolved.Count -eq 1 -and $resolved[0] -eq $listener.address) { Pass "Remote DNS: $hostname -> $($listener.address) (this computer's Tailscale address)" }
             else { Fail ("Remote DNS: $hostname resolves to " + ($(if ($resolved.Count) { $resolved -join ', ' } else { 'nothing' })) + "; the remote listener uses $($listener.address). Update the A record (DNS only).") }
@@ -54,7 +54,7 @@ try {
         # The gateway admits only the allowed Tailscale devices; this computer is usually not one of them.
         if ($code -eq '200') { Pass 'Remote HTTPS: valid certificate, and this computer is an allowed device' }
         elseif ($code -eq '403') { Pass 'Remote HTTPS: valid certificate; the listener refuses this computer as it is not an allowed device (expected on the home computer)' }
-        elseif ($null -eq $code) { Fail 'Remote HTTPS failed (no connection or an invalid certificate). Check Tailscale, the firewall rule, Setup-Tailnet.bat check and Manage.cmd lan-status.' }
+        elseif ($null -eq $code) { Fail 'Remote HTTPS failed (no connection or an invalid certificate). Check Tailscale, the firewall rule, scripts\Setup-Tailnet.bat check and Manage.cmd lan-status.' }
         else { Fail "Unexpected HTTP response from the remote gateway: $code" }
     } else { Note 'The cloud configuration has no remote gateway.' }
 
@@ -67,7 +67,7 @@ try {
         foreach ($directive in @('connect-src', 'frame-src')) {
             $value = [regex]::Match($csp, '(?:^|;)\s*' + $directive + '\s+([^;]*)').Groups[1].Value -split '\s+'
             $missing = @(@($local, $remote) | Where-Object { $_ -and $value -notcontains $_ })
-            if ($missing.Count) { Fail ("The deployed site's $directive does not allow " + ($missing -join ', ') + '; build and deploy the site (Deploy-CloudWeb.bat) after HomeHub is updated.') }
+            if ($missing.Count) { Fail ("The deployed site's $directive does not allow " + ($missing -join ', ') + '; build and deploy the site (scripts\Deploy-CloudWeb.bat) after HomeHub is updated.') }
             else { Pass "Public site $directive allows every configured gateway" }
         }
     }

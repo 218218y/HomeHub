@@ -63,8 +63,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       const [address, hostname, port, interfaceName, ...peers] = args;
       if (mode !== '--set-remote' || !/^[1-9][0-9]{3,4}$/.test(port || '') || !peers.length) {
         throw new Error(
-          'Usage: Configure-Tailnet.bat --set-remote [--acme] <server IPv4> <hostname> <port> "<interface name>" <peer IPv4> [peer IPv4 ...]\n' +
-            '       Configure-Tailnet.bat --publish-certificate <machine.tailnet.ts.net> "<certificate PEM>" "<private key PEM>"',
+          'Usage: scripts\\Configure-Tailnet.bat --set-remote [--acme] <server IPv4> <hostname> <port> "<interface name>" <peer IPv4> [peer IPv4 ...]\n' +
+            '       scripts\\Configure-Tailnet.bat --publish-certificate <machine.tailnet.ts.net> "<certificate PEM>" "<private key PEM>"',
         );
       }
       const cloudOrigin = acme ? (await readCloudConfig(await defaultCloudConfig())).cloudOrigin : undefined;

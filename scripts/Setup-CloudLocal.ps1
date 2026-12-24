@@ -5,7 +5,7 @@ try {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'Right-click Setup-CloudLocal.bat and Run as administrator using the SAME Windows account as HomeHub.'
+        throw 'Right-click scripts\Setup-CloudLocal.bat and Run as administrator using the SAME Windows account as HomeHub.'
     }
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop).Source
     $configure = Join-Path $PSScriptRoot 'configure-cloud-lan.mts'
@@ -37,7 +37,7 @@ try {
         $key = Join-Path $certDir ($hostname + '-key.pem')
     }
     if (!(Test-Path -LiteralPath $cert -PathType Leaf) -or !(Test-Path -LiteralPath $key -PathType Leaf)) {
-        throw 'Certificate/key missing. Run Prepare-CloudCertificate.bat and finish the Let''s Encrypt wizard first (or explicitly use -UseExistingPem for existing legacy files).'
+        throw 'Certificate/key missing. Run scripts\Prepare-CloudCertificate.bat and finish the Let''s Encrypt wizard first (or explicitly use -UseExistingPem for existing legacy files).'
     }
     Write-Host "Site: $($config.cloudOrigin)"
     Write-Host "Local gateway: $localOrigin -> 127.0.0.1 (this computer only)"
@@ -60,7 +60,7 @@ try {
     if ($LASTEXITCODE) { throw 'DNS flush failed; configuration saved. Retry ipconfig /flushdns.' }
     $resolved = @([Net.Dns]::GetHostAddresses($hostname) | ForEach-Object { $_.IPAddressToString })
     if ($resolved.Count -ne 1 -or $resolved[0] -ne '127.0.0.1') { throw 'Gateway hostname did not resolve exclusively to 127.0.0.1. Check DNS before connecting.' }
-    Write-Host 'Local listener saved. Run Test-CloudGateways.bat as the normal HomeHub user to verify the live certificate and DNS.'
+    Write-Host 'Local listener saved. Run scripts\Test-CloudGateways.bat as the normal HomeHub user to verify the live certificate and DNS.'
     Write-Host 'Update/start HomeHub, run Manage.cmd lan-status, then open the cloud site.'
     exit 0
 } catch {

@@ -41,17 +41,17 @@
 **ג. במחשב הבית הקבוע (Windows)**
 1. Tailscale מותקן ומחובר לחשבון. כדי שימשיך לפעול גם כשאין משתמש מחובר: `tailscale set --unattended` ב־PowerShell (אפשרות Windows בלבד).
 2. ב־`config/cloud-web.local.json` של עץ המקור מופיעה הכתובת המרוחקת (`gateways.remote`, ראו [cloud-web.md](cloud-web.md)). ממנה הכלים לוקחים את השם והפורט, כך שהאתר והשער תמיד מסכימים.
-3. תעודה לשם המרוחק, כמנהל ובאותו חשבון Windows: `Prepare-CloudCertificate.bat -Gateway remote`. האשף זהה לזה של המקומי ([cloud-certificate.md](cloud-certificate.md)), עם השם `home-remote.bargig-furniture.com` ותיקיית ה־PEM שהסקריפט מציג. אותה משימת חידוש של win-acme מחדשת את שתי התעודות.
+3. תעודה לשם המרוחק, כמנהל ובאותו חשבון Windows: `scripts\Prepare-CloudCertificate.bat -Gateway remote`. האשף זהה לזה של המקומי ([cloud-certificate.md](cloud-certificate.md)), עם השם `home-remote.bargig-furniture.com` ותיקיית ה־PEM שהסקריפט מציג. אותה משימת חידוש של win-acme מחדשת את שתי התעודות.
 4. עדכנו את HomeHub (Platform) במחשב הבית לגרסה שתומכת ב־`gateways.json`, **לפני** העלאת האתר החדש (האתר החדש בודק את `/homehub-probe`, שקיים רק בגרסה החדשה).
-5. הכלי `Setup-Tailnet.bat` (מתיקיית המקור; נדרש Node) קורא את מצב Tailscale החי, ולכן אין צורך להקליד כתובות ידנית:
+5. הכלי `scripts\Setup-Tailnet.bat` (מתיקיית המקור; נדרש Node) קורא את מצב Tailscale החי, ולכן אין צורך להקליד כתובות ידנית:
 
 ```powershell
-.\Setup-Tailnet.bat check
-.\Setup-Tailnet.bat migrate
-.\Setup-Tailnet.bat migrate --yes
-.\Setup-Tailnet.bat peers
-.\Setup-Tailnet.bat prepare --peer pixel --peer laptop --firewall --yes
-.\Setup-Tailnet.bat check
+.\scripts\Setup-Tailnet.bat check
+.\scripts\Setup-Tailnet.bat migrate
+.\scripts\Setup-Tailnet.bat migrate --yes
+.\scripts\Setup-Tailnet.bat peers
+.\scripts\Setup-Tailnet.bat prepare --peer pixel --peer laptop --firewall --yes
+.\scripts\Setup-Tailnet.bat check
 ```
    - `check` קורא בלבד ומדווח מה חוסם: Tailscale לא רץ, אין מתאם תואם, מפתח עומד לפקוע, רשומת DNS חסרה או שגויה (`dns-remote`, נבדק גם דרך 1.1.1.1), תעודת ACME חסרה או קרובה לפקיעה (`acme-remote`, אזהרה פחות מ־21 יום), המאזין המקומי או המרוחק אינו עונה בתעודה תקינה (`local-listener`, `remote-listener`), כלל חומת האש חסר, מכשיר מורשה שאינו ברשת עוד, ולקוח שמחובר דרך ממסר (relay).
    - `migrate` מיועד למעבר חד־פעמי ממאזין יחיד: הוא מציע `gateways.json` מתוך `lan.json` ומהגיבויים `lan-before-*` (המאזין המקומי מהגיבוי האחרון שלו; המרוחק מהגדרת Tailscale האחרונה). אם כבר קיימת תעודה תקפה לשם המרוחק, המאזין המרוחק עובר לשם האתר; אחרת הוא נשאר בשם Tailscale ומוסבר מה חסר. בלי `--yes` מוצגת הצעה בלבד; עם `--yes` הקובץ נכתב רק אחרי שכל מאזין עבר את בדיקותיו. `lan.json` אינו משתנה.
@@ -59,8 +59,8 @@
    - `prepare` משנה רק את המאזין `remote` ושומר את `local`. בלי `--yes` מציג תכנית בלבד. ברירת המחדל `--tls acme` דורשת תעודה תקפה לשם המרוחק; `--tls tailscale` מנפיק ומפרסם תעודת Tailscale לשם MagicDNS. הכתובות נלקחות מ־Tailscale; הלקוחות המורשים הם כתובות מדויקות בלבד, לעולם לא טווח. `--add` מוסיף לקיימים (מכשיר חדש). לפני כל שינוי נשמר גיבוי `gateways-before-remote-*.json`.
    - `--firewall` (בחלון מנהל) יוצר כלל נכנס אחד, `HomeHub-Tailnet`, מוגבל למתאם Tailscale, לכתובת המחשב, לפורט השער ולכתובות הלקוחות בלבד, בכל פרופיל רשת (מתאם Tailscale מסווג לעיתים כ־Public).
    - `renew` ו־`install-renewal` נוגעים רק לצורת `tailscale`. בצורת `acme` win-acme מחדש כ־SYSTEM.
-6. המתינו כ־30 שניות, הריצו `check`, `Manage.cmd lan-status` (רשימת `listeners`: `local` ו־`remote`, כל אחד עם `listening`, `error`, `reason`, `path`) ו־`Test-CloudGateways.bat` (ללא הרשאות מנהל). צרו או בדקו חשבון HomeHub: `Manage.cmd lan-account list`.
-7. רק עכשיו: `Deploy-CloudWeb.bat` מתיקיית המקור, עם ההגדרה שכוללת את שני השערים.
+6. המתינו כ־30 שניות, הריצו `check`, `Manage.cmd lan-status` (רשימת `listeners`: `local` ו־`remote`, כל אחד עם `listening`, `error`, `reason`, `path`) ו־`scripts\Test-CloudGateways.bat` (ללא הרשאות מנהל). צרו או בדקו חשבון HomeHub: `Manage.cmd lan-account list`.
+7. רק עכשיו: `scripts\Deploy-CloudWeb.bat` מתיקיית המקור, עם ההגדרה שכוללת את שני השערים.
 
 **ד. בטלפון אנדרואיד ובמחשב אחר**
 1. מתקינים Tailscale, נכנסים לאותו חשבון, ומשאירים מחובר (באנדרואיד אפשר לסמן VPN תמיד פעיל בהגדרות ה־VPN של המכשיר; לא נבדק כאן).
@@ -83,7 +83,7 @@
 1. החילו את השדרוג, העבירו CI מלא, בנו ועדכנו Platform ב־Windows, ואמתו שהממשק המקומי עובד. שמרו גיבוי של `lan.json`, של `gateways.json` (אם קיים) ונתוני ההתקנה. השתמשו בכלי ההגדרה מאותו עץ מקור שנבנה, ובגרסת Node הנדרשת לפרויקט.
 2. התקינו Tailscale ממקור רשמי במחשב ובמכשירי הלקוח (בצורת `tailscale` גם MagicDNS ו־HTTPS Certificates). השתמשו בשמות שאינם חושפים מידע אישי: שם התעודה מתפרסם ב־Certificate Transparency. אמתו את כתובת ה־IPv4, השם המלא והמתאם של המחשב מתוך Tailscale ו־Windows. לדוגמה, `tailscale ip -4`, `tailscale status`, ו־`Get-NetIPAddress -AddressFamily IPv4`. אין להסיק שכתובת CGNAT לבדה מוכיחה זהות Tailscale.
 3. הגדירו Grants/ACL ב־Tailscale רק למכשירי הלקוח המורשים ולכתובת המחשב ולפורט השער שבחרתם. בדקו שאין כלל אחר המתיר גישה רחבה יותר (כללים מתירים מצטברים). אין להשתמש ב־Funnel, ב־Serve/reverse proxy שמסתיר את כתובת הלקוח, ב־port forwarding בנתב, או בפתיחת פורטי המנועים. אין לשנות את תשתית הסינון של הדפדפן/הרשת.
-4. בחומת האש של Windows נדרש כלל inbound מוגבל למתאם Tailscale המאומת, לכתובת המקומית, לפורט TCP של השער ולכתובות הלקוחות המדויקות. ודאו שמדיניות ברירת המחדל חוסמת חיבורים נכנסים ושאין כלל מתיר רחב (למשל כלל ישן של Node או של השער) העוקף את ההגבלה. כלי HomeHub אינו משנה מדיניות Tailscale, ויוצר כלל חומת אש אחד ורק כשמבקשים זאת במפורש (`Setup-Tailnet.bat prepare --firewall`). אין להמשיך אם לא אומתו הכללים בפועל. כתובות peer מותרות מוגדרות גם בתוך HomeHub, אך אינן תחליף לבקרת הרשת ולמפתח הגישה.
+4. בחומת האש של Windows נדרש כלל inbound מוגבל למתאם Tailscale המאומת, לכתובת המקומית, לפורט TCP של השער ולכתובות הלקוחות המדויקות. ודאו שמדיניות ברירת המחדל חוסמת חיבורים נכנסים ושאין כלל מתיר רחב (למשל כלל ישן של Node או של השער) העוקף את ההגבלה. כלי HomeHub אינו משנה מדיניות Tailscale, ויוצר כלל חומת אש אחד ורק כשמבקשים זאת במפורש (`scripts\Setup-Tailnet.bat prepare --firewall`). אין להמשיך אם לא אומתו הכללים בפועל. כתובות peer מותרות מוגדרות גם בתוך HomeHub, אך אינן תחליף לבקרת הרשת ולמפתח הגישה.
 5. ודאו שחשבון HomeHub מוגבל ליישומים ולתפקיד הדרוש בלבד באמצעות `Manage.cmd lan-account list`. לחשבון צפייה אין להוסיף פקודות שליטה. אל תעתיקו את קובץ החשבונות או מפתחות בין מחשבים.
 
 ## הגדרה מפורשת (דוגמה בלבד, החליפו את כל הערכים)
@@ -97,15 +97,15 @@ $cert = Join-Path $private 'certificate.pem'
 $key = Join-Path $private 'private-key.pem'
 tailscale cert "--cert-file=$cert" "--key-file=$key" $name
 if ($LASTEXITCODE -ne 0) { throw 'Certificate issuance failed' }
-.\Configure-Tailnet.bat --publish-certificate $name "$cert" "$key"
+.\scripts\Configure-Tailnet.bat --publish-certificate $name "$cert" "$key"
 if ($LASTEXITCODE -ne 0) { throw 'Certificate publication failed' }
 ```
 
 מתיקיית המקור (לא פקודה להפעלה אוטומטית):
 
 ```powershell
-.\Configure-Tailnet.bat --set-remote 100.80.1.20 homehub.example-tailnet.ts.net 38739 "Tailscale" 100.80.1.21 100.80.1.22
-.\Configure-Tailnet.bat --set-remote --acme 100.80.1.20 home-remote.bargig-furniture.com 38739 "Tailscale" 100.80.1.21
+.\scripts\Configure-Tailnet.bat --set-remote 100.80.1.20 homehub.example-tailnet.ts.net 38739 "Tailscale" 100.80.1.21 100.80.1.22
+.\scripts\Configure-Tailnet.bat --set-remote --acme 100.80.1.20 home-remote.bargig-furniture.com 38739 "Tailscale" 100.80.1.21
 ```
 
 הדוגמה אינה כתובת אמיתית של ביתכם. החליפו בכתובות Tailscale המדויקות של השרת והלקוחות; שם המתאם חייב להיות השם ש־Node רואה ב־`os.networkInterfaces()` (ניתן לבדוק ב־`node -e "console.log(require('node:os').networkInterfaces())"` מקומית, לא לשתף את הפלט). הכלי דוחה CIDR רחב, כתובות שמורות, מתאם שגוי, שם לא תקני, פורט מנוע מתנגש כולל הגדרות `homehub.json`, ותעודה חסרה/לא תקינה/לא מעוגנת בשורש ציבורי. הוא משנה רק את המאזין `remote` ב־`gateways.json` בכתיבה אטומית, אחרי שכל הקובץ נבדק (כולל התנגשות עם מאזין אחר באותה כתובת ופורט, באותו שם או עם אתר אחר), ושומר גיבוי ייחודי `gateways-before-remote-*.json` של הקובץ הקודם. `lan.json` וקובצי LAN PEM אינם משתנים. בצורת `--acme` כתובת האתר נלקחת מהגדרת האתר. דוגמאות לא פעילות: `config/gateways.example.json` ו־`config/lan-tailnet.example.json` (פורמט מאזין יחיד).
@@ -123,7 +123,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Certificate publication failed' }
 ## שער קבלה לפני שימוש קבוע
 
 - Windows ו־CI מלא כולל הבנייה הנעולה; אימות חומת אש ו־Grants באמצעות לקוח מותר ולקוח אסור, כולל ניסיונות גישה גם ברשת הפיזית ומחוץ ל־Tailscale. בדקו שפורטי המנועים אינם נגישים.
-- באתר: במחשב הבית נבחר "מקומי"; בטלפון בסלולרי נבחר "מרחוק"; מעבר ידני בתפריט התג; `?via=remote` במחשב הבית; ניתוק Tailscale בזמן שימוש מציג הודעה אחרי כדקה ואינו מחליף נתיב לבד; `Test-CloudGateways.bat` עובר.
+- באתר: במחשב הבית נבחר "מקומי"; בטלפון בסלולרי נבחר "מרחוק"; מעבר ידני בתפריט התג; `?via=remote` במחשב הבית; ניתוק Tailscale בזמן שימוש מציג הודעה אחרי כדקה ואינו מחליף נתיב לבד; `scripts\Test-CloudGateways.bat` עובר.
 - התחברות ויציאה, ביטול הרשאה בזמן שידור, הגבלת view/control, כניסה לכל האפליקציות, קיצורים, ניווט, שידור חי, איכות, דיבור, ניגון הקלטות והורדה במחשב ובטלפון. בדקו Edge ולקוח ברשת סלולרית, כולל מעבר Wi-Fi/סלולר; מדדו latency, throughput ו־direct/relay. אין להציג הצלחה אם תוצאת פקודה אינה ידועה.
 - עצירת Tailscale/ניתוק המתאם, הפעלה מחדש, שינוי כתובת או רשימת peer, פקיעת תעודה/כשל בחידוש, חזרה להגדרה הקודמת; ודאו שאין fallback ל־HTTP או פרסום ציבורי, והממשק המקומי ממשיך לפעול.
 - לפני הרחבה למספר מחשבים נדרשת הסמכת בעלות חומרה נפרדת לכל יישום, כולל מניעת split-brain, כשל לפני/אחרי שליחה ומסירת ביצוע. Tailscale אינו מנגנון Cluster ולא מספק בדיוק־פעם פיזי.

@@ -97,7 +97,7 @@ test('every tracked file that does not build the installer is excluded for a kno
   const reasons = [
     /^(?:\.github|docs|supabase|tests|cloud-web)\//,
     /^(?:\.gitignore|Dev\.cmd)$/,
-    /^(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Prepare-CloudCertificate|Setup-CloudLocal|Test-CloudGateways)\.bat$/,
+    /^scripts\/[^/]+\.bat$/,
     /\.md$/,
     /^apps\/[^/]+\/(?:tests|docs)\//,
     /^apps\/dreame\/(?:contract-tests|research)\//,
@@ -158,14 +158,6 @@ test('every tracked top-level entry has been classified', t => {
     'eslint.config.mjs',
     'pyproject.toml',
     'tsconfig.lint.json',
-    'Build-CloudWeb.bat',
-    'Deploy-CloudWeb.bat',
-    'Configure-CloudLan.bat',
-    'Configure-Tailnet.bat',
-    'Setup-Tailnet.bat',
-    'Prepare-CloudCertificate.bat',
-    'Setup-CloudLocal.bat',
-    'Test-CloudGateways.bat',
   ]);
   const unknown = [
     ...new Set(
