@@ -10,7 +10,7 @@
     "test:contracts": "node --experimental-strip-types --test contract-tests/engine-contract.test.mjs contract-tests/api-contracts.test.mjs contract-tests/map-repository.test.mjs contract-tests/cleaning-zones.test.mjs contract-tests/robot-settings-groups.test.mjs contract-tests/cleaning-view.test.mjs contract-tests/native-shortcut-research.test.mjs contract-tests/native-shortcut-zone.test.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/heebo": "5.3.0",
+    "@fontsource-variable/heebo": "5.3.1",
     "lucide-react": "1.80.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
