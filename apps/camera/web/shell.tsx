@@ -14,7 +14,6 @@ export function renderPage(page: 'cameras' | 'recordings') {
           <meta charSet="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <meta name="theme-color" content="#111417" />
-          <meta name="homehub-asset-paths" content="relative-v1" />
           <link rel="stylesheet" href={prefix + 'assets/presentation.css'} />
           <script src={prefix + 'assets/presentation.js'} blocking="render" />
           <title>{live ? 'מצלמות' : 'הקלטות מצלמות'}</title>

@@ -1,7 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { seal } from './integrity.mts';
-import { buildSuites, sourceEvidence, testEvidence, updateCiEvidence } from './build-evidence.mts';
+import {
+  buildSuites,
+  requireRelativePages,
+  sourceEvidence,
+  testEvidence,
+  updateCiEvidence,
+} from './build-evidence.mts';
 
 const [id, version, buildId, target, evidenceFile, validation] = process.argv.slice(2);
 if (!id || !version || !buildId || !target || !evidenceFile) throw new Error('Incomplete build sealing arguments.');
@@ -31,6 +37,8 @@ if (validation === '--update-ci') {
 } else if (id === 'platform' || id === 'camera') {
   verification.report = await testEvidence(join(target, 'test-results.json'), id);
 }
+const gateway = registry.apps[id]?.gateway === true;
+if (gateway) await requireRelativePages(target);
 await seal(target, {
   id,
   version,
@@ -54,5 +62,5 @@ await seal(target, {
   ...(id === 'camera' && { go2rtcVersion: registry.go2rtc.version }),
   ...(id !== 'platform' && { offlinePreflight: 1, gracefulStop: 1, dataSchema }),
   ...(id === 'dreame' && { voiceHold: 1 }),
-  ...(registry.apps[id]?.gateway === true && { gatewayPath: 1 }),
+  ...(gateway && { gatewayPath: 1 }),
 });

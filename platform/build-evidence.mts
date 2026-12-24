@@ -10,6 +10,19 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** The gateway serves an application under /apps/ID/, so its files must not name others from the root. */
+export async function requireRelativePages(directory: string) {
+  for (const name of await fs.readdir(directory, { recursive: true })) {
+    const root = /\.html$/i.test(name)
+      ? /\b(?:href|src)\s*=\s*(["'])\/(?!\/)[^"']+\1/i
+      : /\.css$/i.test(name)
+        ? /\burl\(\s*["']?\/(?!\/)/i
+        : null;
+    const found = root?.exec(await fs.readFile(join(directory, name), 'utf8'));
+    if (found) throw new Error(`${name} names a file from the root of the site: ${found[0]}`);
+  }
+}
+
 export async function sourceEvidence(directory = root) {
   const git = (...args: string[]) =>
     execFileSync('git', ['--no-optional-locks', ...args], { cwd: directory, encoding: 'utf8' });

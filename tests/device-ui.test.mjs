@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { mountedHtml } from '../platform/gateway-proxy.mts';
+import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 import {
@@ -1253,7 +1253,7 @@ test(
       void readFile(join(dir, name), 'utf8').then(
         content => {
           const extension = name.split('.').at(-1);
-          const body = extension === 'html' ? mountedHtml(content, 'camera', '') : content;
+          const body = extension === 'html' ? withoutManifest(content) : content;
           const role =
             extension === 'html' && url.searchParams.get('fixture-role') === 'control'
               ? '<meta name="homehub-gateway-role" content="control">'

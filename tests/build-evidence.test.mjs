@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import {
   findUpdateCi,
   qualityEvidence,
+  requireRelativePages,
   sourceEvidence,
   updateCiEvidence,
   validateTestReport,
@@ -305,6 +306,27 @@ test('a Python component manifest preserves a single test suite label', async t 
   await promisify(execFile)(process.execPath, [seal, 'lighting', '0.2.1', 'a'.repeat(32), bundle, evidence]);
   const manifest = JSON.parse(await readFile(join(bundle, 'release.json'), 'utf8'));
   assert.deepEqual(manifest.verification.suites, ['Python regression and frozen application build']);
+  assert.equal(manifest.gatewayPath, 1);
+});
+
+test('a package for the gateway names its files relatively', async t => {
+  const folder = await testWorkspace(t, 'build-evidence');
+  const write = (name, text) => writeFile(join(folder, 'web', name), text);
+  await mkdir(join(folder, 'web'));
+  await write(
+    'index.html',
+    '<a href="/">Home</a><script src="./assets/app.js"></script><a href="//example.com/x">x</a>',
+  );
+  await write('app.css', "@font-face{src:url('./heebo.woff2'),url(data:font/woff2;base64,AA)}");
+  await requireRelativePages(folder);
+  for (const [name, text] of [
+    ['index.html', '<script type="module" src="/assets/app.js"></script>'],
+    ['app.css', '@font-face{src:url("/assets/heebo.woff2")}'],
+  ]) {
+    await write(name, text);
+    await assert.rejects(requireRelativePages(folder), /from the root of the site/, name);
+    await write(name, '');
+  }
 });
 
 const qualityJobNames = [

@@ -1116,7 +1116,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     const generation = '50f46d38-633f-4a3b-9bf0-360395cccdd6';
     let role = 'control';
     if (mount) {
-      const { mountedHtml } = await import('../../../platform/gateway-proxy.mts');
+      const { withoutManifest } = await import('../../../platform/gateway-proxy.mts');
       await page.route(
         url => url.pathname.startsWith(mount + '/'),
         async route => {
@@ -1124,7 +1124,7 @@ async function exerciseRecordingControl(browser, mount = '') {
           url.pathname = url.pathname.slice(mount.length);
           const response = await route.fetch({ url: url.href });
           if (/^text\/html\b/.test(response.headers()['content-type'] || '')) {
-            const body = mountedHtml(await response.text(), 'camera', '').replace(
+            const body = withoutManifest(await response.text()).replace(
               '</head>',
               '<meta name="homehub-gateway-role" content="' + role + '"></head>',
             );
