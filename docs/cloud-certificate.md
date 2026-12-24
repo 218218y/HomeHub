@@ -16,7 +16,7 @@
 
 ## 3. התקנת win-acme והנפקה ראשונית
 
-לחצו לחיצה ימנית על `Prepare-CloudCertificate.bat` > Run as administrator, הקלידו `PREPARE`. הקיצור מוריד את שתי החבילות הרשמיות מגרסת v2.4.1 (build 2444, פורסמה 10.11.2026), מאמת SHA-256 שנבדק מול רשימת נכסי השחרור, מחלץ לתיקייה ייעודית תחת Program Files, קובע ACL ומגדיר במפורש Let's Encrypt (ברירת המחדל החדשה של win-acme היא ZeroSSL). החשבון והמשימה מבודדים בשם `HomeHub-ACME`, ונתוני החידוש נמצאים בתיקיית `state` המוגנת. אין צורך ב־mkcert או בהתקנת CA.
+לחצו לחיצה ימנית על `scripts\Prepare-CloudCertificate.bat` > Run as administrator, הקלידו `PREPARE`. הקיצור מוריד את שתי החבילות הרשמיות מגרסת v2.4.1 (build 2444, פורסמה 10.11.2026), מאמת SHA-256 שנבדק מול רשימת נכסי השחרור, מחלץ לתיקייה ייעודית תחת Program Files, קובע ACL ומגדיר במפורש Let's Encrypt (ברירת המחדל החדשה של win-acme היא ZeroSSL). החשבון והמשימה מבודדים בשם `HomeHub-ACME`, ונתוני החידוש נמצאים בתיקיית `state` המוגנת. אין צורך ב־mkcert או בהתקנת CA.
 
 קישורים מדויקים אם ההורדה האוטומטית נחסמת:
 
@@ -26,7 +26,7 @@
 שמרו את שני קובצי ZIP, בלי לשנות את שמם ובלי לחלץ. מחלון CMD מוגבה בתיקיית HomeHub הפעילו לדוגמה:
 
 ```cmd
-Prepare-CloudCertificate.bat -PackageDirectory "%USERPROFILE%\Downloads"
+scripts\Prepare-CloudCertificate.bat -PackageDirectory "%USERPROFILE%\Downloads"
 ```
 
 הסקריפט יעתיק ויאמת את הארכיונים לפני החילוץ. אל תורידו את גרסת trimmed: היא אינה טוענת את התוסף. אין צורך להתקין ידנית .NET אם ההפצה העצמאית פועלת. אם תוכנת האבטחה חוסמת את ההרצה, אין לבטל אותה; יש לבדוק את סיבת החסימה ואת ההורדה.
@@ -59,29 +59,29 @@ Prepare-CloudCertificate.bat -PackageDirectory "%USERPROFILE%\Downloads"
 
 ## 4. הפעלת HomeHub
 
-הפעילו `Setup-CloudLocal.bat` כמנהל **באותו חשבון** והקלידו `SETUP`. הוא מאמת את שרשרת התעודה, שם ה־SAN, תוקף וזוג המפתח; שומר גיבוי ל־lan.json הקודם, בוחר `tlsSource: "acme"`, מוסיף מיפוי hosts ל־127.0.0.1 רק לשם השער ומרענן DNS. הוא לא פותח פורטים או מתקין root CA. אם קיימת הגדרת LAN מרכזית, שימו לב שזו החלפה למצב מחשב עצמאי. להגדרת LAN מרכזית ידנית עם מקור ACME השתמשו ב־`Configure-CloudLan.bat --acme <local IPv4> <private CIDR>` והגדירו DNS פנימי וחומת אש בנפרד. אין לכתוב את כתובת האתר הציבורי ל־hosts.
+הפעילו `scripts\Setup-CloudLocal.bat` כמנהל **באותו חשבון** והקלידו `SETUP`. הוא מאמת את שרשרת התעודה, שם ה־SAN, תוקף וזוג המפתח; שומר גיבוי ל־lan.json הקודם, בוחר `tlsSource: "acme"`, מוסיף מיפוי hosts ל־127.0.0.1 רק לשם השער ומרענן DNS. הוא לא פותח פורטים או מתקין root CA. אם קיימת הגדרת LAN מרכזית, שימו לב שזו החלפה למצב מחשב עצמאי. להגדרת LAN מרכזית ידנית עם מקור ACME השתמשו ב־`scripts\Configure-CloudLan.bat --acme <local IPv4> <private CIDR>` והגדירו DNS פנימי וחומת אש בנפרד. אין לכתוב את כתובת האתר הציבורי ל־hosts.
 
-קבצים ישנים `lan-cert.pem` ו־`lan-key.pem` נשארים ללא שינוי. התאימות הקודמת זמינה במפורש באמצעות `Setup-CloudLocal.bat -UseExistingPem` או `Configure-CloudLan.bat --this-pc`; אין fallback אוטומטי מתעודת ACME כושלת לתעודה פרטית. אין להסיר CA ישן באופן אוטומטי: אם הותקן בעבר mkcert, יש לבדוק שימושים אחרים לפני הסרתו.
+קבצים ישנים `lan-cert.pem` ו־`lan-key.pem` נשארים ללא שינוי. התאימות הקודמת זמינה במפורש באמצעות `scripts\Setup-CloudLocal.bat -UseExistingPem` או `scripts\Configure-CloudLan.bat --this-pc`; אין fallback אוטומטי מתעודת ACME כושלת לתעודה פרטית. אין להסיר CA ישן באופן אוטומטי: אם הותקן בעבר mkcert, יש לבדוק שימושים אחרים לפני הסרתו.
 
 ## 5. בדיקת קבלה
 
 ודאו ש־HomeHub המעודכן פועל. הריצו `Manage.cmd lan-status` במשתמש הרגיל. צפוי `listening: true`, `certificateSource: "acme"`, `certificateExpiresAt` בתאריך עתידי, `error: null` וכתובת `127.0.0.1`. אם עדיין מופיע מקור local, בדקו שהגרסה החדשה של Platform מותקנת וש־lan.json אכן מעודכן. לאחר שינוי התצורה, אפשר לתת לשער לבצע את בדיקת התעודה המחזורית או להפעיל מחדש את השירות בדרך הרגילה.
 
-הריצו `Test-CloudGateways.bat` במשתמש הרגיל, לא כמנהל. הוא קורא בלבד ובודק לכל שער באתר: DNS, HTTPS באמצעות curl ללא עקיפת אימות, תשובת `/homehub-probe` לשער המקומי, ותעודה תקינה לשער המרוחק (במחשב הבית צפוי 403, כי הוא עצמו אינו מכשיר מורשה); וגם שהאתר הציבורי עונה ושמדיניות האבטחה שלו מתירה את שני השערים. אם נכשל, אין לעקוף TLS. בדקו במידת הצורך `https://home-lan.bargig-furniture.com:38739/` ב־Edge. פתחו `https://home.bargig-furniture.com/` ולחצו התחברות לבית; אשרו Local network/Loopback network access אם נדרש. צרו חשבון רק אם אין: `Manage.cmd lan-account list` ואז `Manage.cmd lan-account set household control all` (מחליף מפתח אם שם כבר קיים). אין לשתף את מפתח הגישה. בדקו מצלמות, הקלטות, מעבר בין מכשירים וחזרה לבית. מסגרת האתר אמורה לשמור את הדומיין הציבורי בשורת הכתובת.
+הריצו `scripts\Test-CloudGateways.bat` במשתמש הרגיל, לא כמנהל. הוא קורא בלבד ובודק לכל שער באתר: DNS, HTTPS באמצעות curl ללא עקיפת אימות, תשובת `/homehub-probe` לשער המקומי, ותעודה תקינה לשער המרוחק (במחשב הבית צפוי 403, כי הוא עצמו אינו מכשיר מורשה); וגם שהאתר הציבורי עונה ושמדיניות האבטחה שלו מתירה את שני השערים. אם נכשל, אין לעקוף TLS. בדקו במידת הצורך `https://home-lan.bargig-furniture.com:38739/` ב־Edge. פתחו `https://home.bargig-furniture.com/` ולחצו התחברות לבית; אשרו Local network/Loopback network access אם נדרש. צרו חשבון רק אם אין: `Manage.cmd lan-account list` ואז `Manage.cmd lan-account set household control all` (מחליף מפתח אם שם כבר קיים). אין לשתף את מפתח הגישה. בדקו מצלמות, הקלטות, מעבר בין מכשירים וחזרה לבית. מסגרת האתר אמורה לשמור את הדומיין הציבורי בשורת הכתובת.
 
 ## תעודה לשער המרוחק (Tailscale)
 
 במחשב הבית בלבד, אחרי שהוגדר `gateways.remote` בהגדרת האתר: לחיצה ימנית על חלון CMD > Run as administrator, ובתיקיית המקור:
 
 ```cmd
-Prepare-CloudCertificate.bat -Gateway remote
+scripts\Prepare-CloudCertificate.bat -Gateway remote
 ```
 
-הסקריפט מציג את השם `home-remote.bargig-furniture.com` ואת תיקיית ה־PEM שלו (`C:\Program Files\HomeHub-ACME\certificates\home-remote.bargig-furniture.com`), ומשתמש באותו win-acme ובאותה משימת חידוש. באשף בחרו כמו בפרק 3, עם שני הבדלים: ב־Manual input הזינו את השם המרוחק, ובשאלת File path **הזינו את התיקייה שהסקריפט הציג** (ברירת המחדל של האשף היא תיקיית השם המקומי). אם האשף מציע להשתמש בסוד שכבר נשמר בכספת, אפשר לבחור בו; אחרת הזינו את טוקן ה־DNS שוב. אימות DNS-01 אינו דורש שהשם יפנה למחשב, ולכן אפשר להנפיק לפני יצירת רשומת ה־A. בסיום הסקריפט מפנה ל־`Setup-Tailnet.bat` ([tailnet.md](tailnet.md)); אין להריץ `Setup-CloudLocal.bat` לשם המרוחק.
+הסקריפט מציג את השם `home-remote.bargig-furniture.com` ואת תיקיית ה־PEM שלו (`C:\Program Files\HomeHub-ACME\certificates\home-remote.bargig-furniture.com`), ומשתמש באותו win-acme ובאותה משימת חידוש. באשף בחרו כמו בפרק 3, עם שני הבדלים: ב־Manual input הזינו את השם המרוחק, ובשאלת File path **הזינו את התיקייה שהסקריפט הציג** (ברירת המחדל של האשף היא תיקיית השם המקומי). אם האשף מציע להשתמש בסוד שכבר נשמר בכספת, אפשר לבחור בו; אחרת הזינו את טוקן ה־DNS שוב. אימות DNS-01 אינו דורש שהשם יפנה למחשב, ולכן אפשר להנפיק לפני יצירת רשומת ה־A. בסיום הסקריפט מפנה ל־`scripts\Setup-Tailnet.bat` ([tailnet.md](tailnet.md)); אין להריץ `scripts\Setup-CloudLocal.bat` לשם המרוחק.
 
 ## 6. תחזוקה וחידוש
 
-win-acme מחזיק renewal ומבצע חידוש בעת הצורך באמצעות משימת Windows. בדקו ב־Task Scheduler או באמצעות PowerShell מוגבה: `Get-ScheduledTask | Where-Object TaskName -like '*HomeHub-ACME*' | Get-ScheduledTaskInfo`. השם המדויק תלוי בגרסה; אם אין משימה, פתחו שוב את win-acme והשתמשו באפשרות יצירת משימת חידוש, בלי להנפיק תעודה כפולה. ניתן לפתוח את האשף שוב באמצעות `Prepare-CloudCertificate.bat` (הכלי הקיים לא מותקן מחדש). קובצי לוג תחת `C:\Program Files\HomeHub-ACME\state\` בתיקיית endpoint וה־Log שלה. בדקו את היסטוריית המשימה והודעות שגיאה, ובפרט שהמחשב אינו כבוי תמיד בזמן החידוש ושלטוקן DNS אין תאריך תפוגה בלתי מנוהל. אין לבצע force renew תכוף; בדיקה בטוחה היא הרצת משימת החידוש הרגילה ובדיקת תוצאה. חידוש שלא הגיע זמנו עשוי לדלג על ההנפקה, וזה תקין.
+win-acme מחזיק renewal ומבצע חידוש בעת הצורך באמצעות משימת Windows. בדקו ב־Task Scheduler או באמצעות PowerShell מוגבה: `Get-ScheduledTask | Where-Object TaskName -like '*HomeHub-ACME*' | Get-ScheduledTaskInfo`. השם המדויק תלוי בגרסה; אם אין משימה, פתחו שוב את win-acme והשתמשו באפשרות יצירת משימת חידוש, בלי להנפיק תעודה כפולה. ניתן לפתוח את האשף שוב באמצעות `scripts\Prepare-CloudCertificate.bat` (הכלי הקיים לא מותקן מחדש). קובצי לוג תחת `C:\Program Files\HomeHub-ACME\state\` בתיקיית endpoint וה־Log שלה. בדקו את היסטוריית המשימה והודעות שגיאה, ובפרט שהמחשב אינו כבוי תמיד בזמן החידוש ושלטוקן DNS אין תאריך תפוגה בלתי מנוהל. אין לבצע force renew תכוף; בדיקה בטוחה היא הרצת משימת החידוש הרגילה ובדיקת תוצאה. חידוש שלא הגיע זמנו עשוי לדלג על ההנפקה, וזה תקין.
 
 HomeHub קורא ישירות את `<hostname>-chain.pem` ואת `<hostname>-key.pem` מהתיקייה המוגנת (ללא העתקת מפתחות לתיקיית האתר או להרצת סקריפט בהרשאת SYSTEM). בבדיקות המחזוריות התעודה החדשה תיטען רק אחרי אימות הזוג והשרשרת. אם כתיבה חלקית או שגיאת חידוש גורמות לקבצים לא תקינים, השער שומר את הקשר הקודם הפעיל כל עוד הוא בתוקף ומנסה שוב; אם השירות מתחיל מחדש בזמן שקובצי החידוש אינם תקינים, הוא לא ייפתח עד שהקבצים יתוקנו. אם התעודה הפעילה פגה, השער מפסיק לקבל חיבורים עד לקבלת תעודה תקפה. בדקו `certificateExpiresSoon` ואת `lanCertificateReloadFailed`. אין צורך לבנות מחדש או להעלות את האתר בכל חידוש. גיבויי HomeHub אינם כוללים את מפתחות ACME או טוקן DNS; אובדן המכונה מצריך הנפקה חדשה. הסרת HomeHub אינה מסירה אוטומטית את win-acme, הרשאותיו או משימת החידוש הייעודית; בעת הפסקת השימוש בטלו renewal דרך הכלי, בדקו שלא נותרו renewals רצויים, הסירו את המשימה הייעודית ובטלו את הטוקן אם אינו משמש אחרים.
 

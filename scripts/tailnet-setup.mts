@@ -355,14 +355,16 @@ export function tailnetFindings({
       'fail',
       acme ? 'acme-remote' : 'certificate',
       acme
-        ? 'No usable certificate for ' + gateway.hostname + '; run Prepare-CloudCertificate.bat -Gateway remote.'
+        ? 'No usable certificate for ' +
+            gateway.hostname +
+            '; run scripts\\Prepare-CloudCertificate.bat -Gateway remote.'
         : 'No usable published certificate; run "prepare --tls tailscale --yes".',
     );
   if (!local)
     add(
       'info',
       'local-listener',
-      'No local listener here: the site cannot prefer a local connection on this computer (Setup-CloudLocal.bat sets one).',
+      'No local listener here: the site cannot prefer a local connection on this computer (scripts\\Setup-CloudLocal.bat sets one).',
     );
   else if (reachable.local === false)
     add(
@@ -546,7 +548,7 @@ function parse(argv: string[]) {
   return { command, options };
 }
 const usage =
-  'Usage: Setup-Tailnet.bat check | peers | prepare --peer <device name or address> [--peer ...] [--tls acme|tailscale] [--port N] [--add] [--firewall] [--yes]' +
+  'Usage: scripts\\Setup-Tailnet.bat check | peers | prepare --peer <device name or address> [--peer ...] [--tls acme|tailscale] [--port N] [--add] [--firewall] [--yes]' +
   ' | migrate [--yes] | renew [--force] --yes | install-renewal --yes';
 
 export async function main(argv: string[], directory = dataDirectory(), log: (line: string) => void = console.log) {
@@ -635,7 +637,7 @@ export async function main(argv: string[], directory = dataDirectory(), log: (li
         throw new Error(
           'No valid certificate for ' +
             plan.hostname +
-            ' yet. Run Prepare-CloudCertificate.bat -Gateway remote as administrator, then repeat.',
+            ' yet. Run scripts\\Prepare-CloudCertificate.bat -Gateway remote as administrator, then repeat.',
         );
       log('Certificate (win-acme) valid until ' + certificate.expiresAt);
     }

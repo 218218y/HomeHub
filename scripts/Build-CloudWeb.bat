@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "root=%~dp0"
+set "root=%~dp0..\"
 where node.exe >nul 2>nul
 if errorlevel 1 (
     echo Node.js is required. Install the Node.js version used for HomeHub builds.

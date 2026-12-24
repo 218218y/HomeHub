@@ -163,7 +163,7 @@ export async function planGatewayMigration({
 }) {
   if ((await optionalJson(join(directory, 'gateways.json'))) !== undefined)
     throw new Error(
-      'gateways.json already exists; nothing to migrate. Change a listener with Setup-CloudLocal.bat or Setup-Tailnet.bat prepare.',
+      'gateways.json already exists; nothing to migrate. Change a listener with scripts\\Setup-CloudLocal.bat or scripts\\Setup-Tailnet.bat prepare.',
     );
   const reserved = await reservedPorts(directory);
   const candidate = async (name: string) => {
@@ -218,7 +218,7 @@ export async function planGatewayMigration({
             (remote
               ? 'No valid certificate for ' +
                 remote.hostname +
-                ' yet: run Prepare-CloudCertificate.bat -Gateway remote, then Setup-Tailnet.bat prepare --yes.'
+                ' yet: run scripts\\Prepare-CloudCertificate.bat -Gateway remote, then scripts\\Setup-Tailnet.bat prepare --yes.'
               : 'The cloud configuration has no "remote" gateway.'),
         );
       }
@@ -227,7 +227,7 @@ export async function planGatewayMigration({
   }
   if (!Object.keys(listeners).length)
     throw new Error(
-      'No usable lan.json or kept backup was found; configure the listeners with Setup-CloudLocal.bat and Setup-Tailnet.bat prepare.',
+      'No usable lan.json or kept backup was found; configure the listeners with scripts\\Setup-CloudLocal.bat and scripts\\Setup-Tailnet.bat prepare.',
     );
   validateAll(listeners, reserved);
   return { listeners, notes };

@@ -31,6 +31,7 @@ on:
       - '!apps/dreame/research/**'
       - '!shared/python/local_home/tests/**'
       - '!Dev.cmd'
+      - '!scripts/*.bat'
       - '!scripts/dev/**'
       # The packaging run executes these itself.
       - 'scripts/dev/dependencies.mts'
@@ -66,6 +67,7 @@ on:
       - '!apps/dreame/research/**'
       - '!shared/python/local_home/tests/**'
       - '!Dev.cmd'
+      - '!scripts/*.bat'
       - '!scripts/dev/**'
       # The packaging run executes these itself.
       - 'scripts/dev/dependencies.mts'

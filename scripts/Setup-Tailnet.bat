@@ -5,5 +5,5 @@ if errorlevel 1 (
     echo Node.js is required.
     exit /b 1
 )
-node.exe "%~dp0scripts\configure-tailnet.mts" %*
+node.exe "%~dp0tailnet-setup.mts" %*
 exit /b %errorlevel%

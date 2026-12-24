@@ -70,7 +70,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const thisPC = args.length === 1 && args[0] === '--this-pc';
     const [address, subnet] = args;
     if (!thisPC && (!address || !subnet || args.length !== 2))
-      throw new Error('Usage: Configure-CloudLan.bat [--acme] --this-pc OR [--acme] <local IPv4> <private CIDR>');
+      throw new Error(
+        'Usage: scripts\\Configure-CloudLan.bat [--acme] --this-pc OR [--acme] <local IPv4> <private CIDR>',
+      );
     const result = await configureCloudLan({ configPath, directory, address, subnet, thisPC, acme });
     console.log(JSON.stringify(result, null, 2));
     console.log(
