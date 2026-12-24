@@ -6,6 +6,7 @@ declare global {
     homeHubPresentation?: {
       readonly preference: ThemePreference;
       readonly resolvedTheme: ResolvedTheme;
+      readonly explicitChoice: boolean;
       subscribe(listener: () => void): () => void;
       set(value: ThemePreference | 'en' | 'he'): void;
       cache(value: ThemePreference): void;

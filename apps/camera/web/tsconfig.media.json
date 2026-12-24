@@ -3,10 +3,13 @@
   "compilerOptions": {
     "checkJs": true,
     "exactOptionalPropertyTypes": true,
-    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "rootDirs": ["../public", "../../../shared/ui", "types"]
   },
   "include": [
+    "types/*.d.ts",
     "../../../shared/ui/bounded-json.js",
+    "../../../shared/ui/react/presentation.ts",
     "../public/camera-role.js",
     "../public/camera-http.js",
     "../public/camera-inventory.js",
@@ -17,6 +20,26 @@
     "../public/archive-timeline-model.js",
     "../public/archive-timeline.js",
     "../public/archive-stream.js",
-    "../public/archive-contracts.js"
+    "../public/archive-contracts.js",
+    "../public/archive-coverage.js",
+    "../public/archive-event-images.js",
+    "../public/archive-presence.js",
+    "../public/archive-scan-buffer.js",
+    "../public/browser-state.js",
+    "../public/camera-reorder.js",
+    "../public/camera-service-check.js",
+    "../public/fullscreen.js",
+    "../public/live-policy.js",
+    "../public/live-quality-preference.js",
+    "../public/live-session.js",
+    "../public/mse-player.js",
+    "../public/playback-controls.js",
+    "../public/playback-metrics.js",
+    "../public/talk-capture.js",
+    "../public/camera-layout.js",
+    "../public/camera-device-settings.js",
+    "../public/video-zoom.js",
+    "../public/archive-native.js",
+    "../public/archive-presentation.js"
   ]
 }

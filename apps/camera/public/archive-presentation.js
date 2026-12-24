@@ -5,23 +5,33 @@ export { bindFullscreen } from './fullscreen.js';
 
 // Open menus above the bottom dock, without clipping them to a small camera tile.
 // Native top-layer popovers also work when the camera is in native fullscreen.
+/** @param {HTMLElement} overlay */
 function archiveMenus(overlay) {
   const lifetime = new AbortController();
-  const menus = [...overlay.querySelectorAll('details[data-archive-popover]')];
-  let shown, listeners, resize;
+  const menus = [
+    .../** @type {NodeListOf<HTMLDetailsElement>} */ (overlay.querySelectorAll('details[data-archive-popover]')),
+  ];
+  /** @type {{details: HTMLDetailsElement, content: HTMLElement} | undefined} */
+  let shown;
+  /** @type {AbortController | undefined} */
+  let listeners;
+  /** @type {ResizeObserver | undefined} */
+  let resize;
+  /** @param {Element} details */
+  const summaryOf = details => /** @type {HTMLElement} */ (details.querySelector('summary'));
   function close() {
     if (!shown) return;
     const { details, content } = shown;
     shown = undefined;
-    listeners.abort();
-    resize.disconnect();
+    listeners?.abort();
+    resize?.disconnect();
     if (content.matches(':popover-open')) content.hidePopover();
     details.open = false;
   }
   function position() {
     if (!shown) return;
     const { details, content } = shown;
-    const anchor = details.querySelector('summary').getBoundingClientRect();
+    const anchor = summaryOf(details).getBoundingClientRect();
     const dock = (details.closest('.archive-day-rail') || overlay).getBoundingClientRect();
     if (!anchor.width || !anchor.height) {
       close();
@@ -63,9 +73,11 @@ function archiveMenus(overlay) {
     content.style.left = left + 'px';
     content.style.top = top + 'px';
   }
+  /** @param {HTMLDetailsElement} details */
   function open(details) {
     if (lifetime.signal.aborted || shown?.details === details) return;
     close();
+    /** @type {HTMLElement | null} */
     const content = details.querySelector(':scope > [popover]');
     if (!content || overlay.inert || overlay.hidden) {
       details.open = false;
@@ -79,7 +91,7 @@ function archiveMenus(overlay) {
     document.addEventListener(
       'pointerdown',
       event => {
-        if (!details.contains(event.target)) close();
+        if (!details.contains(/** @type {Node} */ (event.target))) close();
       },
       { capture: true, signal },
     );
@@ -88,7 +100,7 @@ function archiveMenus(overlay) {
     resize = new ResizeObserver(position);
     resize.observe(overlay);
     resize.observe(content);
-    resize.observe(details.querySelector('summary'));
+    resize.observe(summaryOf(details));
     position();
   }
   for (const details of menus)
@@ -100,24 +112,27 @@ function archiveMenus(overlay) {
       },
       { signal: lifetime.signal },
     );
+  /** @type {HTMLDetailsElement | null} */
   const info = overlay.querySelector('.camera-archive-information');
   const dispose = () => {
     lifetime.abort();
     close();
   };
   if (!info) return { close, dispose };
-  const summary = info.querySelector('summary');
-  const status = overlay.querySelector('.archive-navigation-status');
-  const playerStatus = overlay.querySelector('.archive-player-status');
-  const alert = overlay.querySelector('.camera-archive-alert');
-  const announcement = overlay.querySelector('.camera-archive-announcement');
+  /** @param {string} selector */
+  const part = selector => /** @type {HTMLElement} */ (overlay.querySelector(selector));
+  const summary = summaryOf(info);
+  const status = part('.archive-navigation-status');
+  const playerStatus = part('.archive-player-status');
+  const alert = part('.camera-archive-alert');
+  const announcement = part('.camera-archive-announcement');
   const update = () => {
     if (lifetime.signal.aborted) return;
     const message = status.textContent || playerStatus.textContent;
     const label = 'פרטי הקלטות ואפשרויות נוספות';
     summary.title = message ? label + ' · ' + message : label;
     alert.textContent = status.textContent;
-    alert.title = status.textContent;
+    alert.title = status.textContent ?? '';
     alert.hidden = !status.hasAttribute('data-important') || !status.textContent;
     if (announcement.textContent !== message) announcement.textContent = message;
   };
@@ -149,32 +164,59 @@ function archiveMenus(overlay) {
 }
 
 // The timeline is independent of activity on the image or its playback controls.
+/**
+ * @param {HTMLElement} workspace
+ * @param {{
+ *   initiallyActive?: boolean, externalFullscreen?: boolean | undefined,
+ *   onTimelineVisibility?: ((visible: boolean) => void) | undefined,
+ *   onFullscreenChange?: ((full: boolean) => void) | undefined
+ * }} [options]
+ */
 export function archivePresentation(
   workspace,
   { initiallyActive = true, externalFullscreen, onTimelineVisibility, onFullscreenChange } = {},
 ) {
   const lifetime = new AbortController();
+  /**
+   * @template {keyof HTMLElementEventMap} T
+   * @param {HTMLElement} target
+   * @param {T} type
+   * @param {(event: HTMLElementEventMap[T]) => void} handler
+   * @param {AddEventListenerOptions} [options]
+   */
   const listen = (target, type, handler, options = {}) =>
     target.addEventListener(type, handler, { ...options, signal: lifetime.signal });
-  const screen = workspace.querySelector('.archive-screen');
-  const overlay = workspace.querySelector('.archive-overlay');
-  const trigger = workspace.querySelector('.archive-timeline-trigger');
-  const timePreview = workspace.querySelector('.archive-time-preview');
+  /** @param {string} selector */
+  const part = selector => /** @type {HTMLElement} */ (workspace.querySelector(selector));
+  const screen = part('.archive-screen');
+  const overlay = part('.archive-overlay');
+  const trigger = part('.archive-timeline-trigger');
+  const timePreview = part('.archive-time-preview');
+  /** @type {HTMLButtonElement | null} */
   const button = screen.querySelector('.archive-fullscreen');
-  const transport = overlay.querySelector('.recording-controls');
+  const transport = /** @type {HTMLElement} */ (overlay.querySelector('.recording-controls'));
   const transportHome = transport.parentElement;
   const menus = archiveMenus(overlay);
+  /** @type {Set<number>} */
   const pressed = new Set();
   let active = false,
     externalFull = false,
-    pinned = false,
-    hideTimer;
+    pinned = false;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let hideTimer;
+  /** @type {AbortController | undefined} */
+  let listeners;
+  /** @type {ReturnType<typeof bindPlaybackActivity> | undefined} */
+  let activity;
+  /** @returns {NodeListOf<HTMLDetailsElement>} */
+  const openMenus = () => overlay.querySelectorAll('details[data-archive-popover][open]');
   const viewer = externalFullscreen ? undefined : bindFullscreen(workspace, button, fullscreenState);
-  const inFullscreen = () => (externalFullscreen ? externalFull : viewer.active);
+  const inFullscreen = () => (externalFullscreen ? externalFull : Boolean(viewer?.active));
   const floats = () => externalFullscreen || inFullscreen();
   overlay.id ||= 'archive-overlay-' + crypto.randomUUID();
   trigger.setAttribute('aria-controls', overlay.id);
 
+  /** @param {boolean} open */
   function setTimeline(open) {
     if (lifetime.signal.aborted) return;
     clearTimeout(hideTimer);
@@ -183,7 +225,7 @@ export function archivePresentation(
     overlay.inert = floats() && !open;
     if (!open && floats()) {
       menus.close();
-      for (const menu of overlay.querySelectorAll('details[data-archive-popover][open]')) menu.open = false;
+      for (const menu of openMenus()) menu.open = false;
     }
     if (floats()) measure();
     onTimelineVisibility?.(active && (!floats() || open));
@@ -198,18 +240,23 @@ export function archivePresentation(
   }
   const resize = new ResizeObserver(measure);
 
+  /** @param {boolean} full */
   function fullscreenState(full) {
     if (lifetime.signal.aborted) return;
     menus.close();
-    transport.querySelector('.recording-speed-menu:popover-open')?.hidePopover();
-    const focused = transport.contains(document.activeElement) ? document.activeElement : undefined;
+    /** @type {HTMLElement | null} */
+    const speeds = transport.querySelector('.recording-speed-menu:popover-open');
+    speeds?.hidePopover();
+    const focused = transport.contains(document.activeElement)
+      ? /** @type {HTMLElement | null} */ (document.activeElement)
+      : undefined;
     if (button) {
       button.title = full ? 'צא ממסך מלא' : 'מסך מלא';
       button.setAttribute('aria-label', button.title);
       const sprite = button.querySelector('use');
       // Keep the mounted sprite URL already rendered for this page.
-      const iconPath = (sprite.getAttribute('href') || '/assets/icons.svg').split('#')[0];
-      sprite.setAttribute('href', iconPath + '#' + (full ? 'contract-diagonal' : 'expand-diagonal'));
+      const iconPath = (sprite?.getAttribute('href') || '/assets/icons.svg').split('#')[0];
+      sprite?.setAttribute('href', iconPath + '#' + (full ? 'contract-diagonal' : 'expand-diagonal'));
     }
     if (!externalFullscreen) trigger.hidden = !full;
     pinned = false;
@@ -220,7 +267,7 @@ export function archivePresentation(
       measure();
       resize.observe(overlay);
     } else {
-      if (transport.parentElement !== transportHome) transportHome.append(transport);
+      if (transport.parentElement !== transportHome) transportHome?.append(transport);
       resize.disconnect();
       workspace.style.removeProperty('--viewer-timeline-height');
     }
@@ -229,6 +276,7 @@ export function archivePresentation(
     onFullscreenChange?.(full);
   }
 
+  /** @param {EventTarget | null} target */
   const withinTimeline = target =>
     target instanceof Node && (overlay.contains(target) || trigger.contains(target) || transport.contains(target));
   function scheduleHide() {
@@ -268,7 +316,8 @@ export function archivePresentation(
     'pointerdown',
     event => {
       if (!active || !floats()) return;
-      if (overlay.contains(event.target) || transport.contains(event.target)) pressed.add(event.pointerId);
+      const target = /** @type {Node} */ (event.target);
+      if (overlay.contains(target) || transport.contains(target)) pressed.add(event.pointerId);
       else if (!withinTimeline(event.target)) {
         pinned = false;
         setTimeline(false);
@@ -282,12 +331,12 @@ export function archivePresentation(
   listen(workspace, 'keydown', event => {
     if (event.key !== 'Escape' || !active || !withinTimeline(event.target) || transport.querySelector(':popover-open'))
       return;
-    const menu = overlay.querySelector('details[data-archive-popover][open]');
+    const menu = openMenus()[0];
     if (menu) {
       event.preventDefault();
       menus.close();
       menu.open = false;
-      menu.querySelector('summary').focus({ preventScroll: true });
+      menu.querySelector('summary')?.focus({ preventScroll: true });
       return;
     }
     if (!floats() || trigger.getAttribute('aria-expanded') !== 'true') return;
@@ -302,12 +351,11 @@ export function archivePresentation(
     });
   if (viewer)
     listen(screen, 'dblclick', event => {
-      if (active && !event.target.closest('button')) {
+      if (active && !(/** @type {Element} */ (event.target).closest('button'))) {
         event.preventDefault();
         void viewer.toggle();
       }
     });
-  let listeners, activity;
   function open() {
     if (active || lifetime.signal.aborted) return;
     active = true;
@@ -315,7 +363,7 @@ export function archivePresentation(
     const { signal } = listeners;
     activity = bindPlaybackActivity(workspace, { className: 'archive-playback-active', signal });
     activity.reveal();
-    for (const type of ['pointerup', 'pointercancel'])
+    for (const type of /** @type {const} */ (['pointerup', 'pointercancel']))
       window.addEventListener(
         type,
         event => {
@@ -355,6 +403,7 @@ export function archivePresentation(
       if (active && floats()) setTimeline(true);
     },
     toggleTimeline,
+    /** @param {boolean} full */
     setFullscreen(full) {
       if (lifetime.signal.aborted || !externalFullscreen || externalFull === full) return;
       externalFull = full;
@@ -369,6 +418,7 @@ export function archivePresentation(
       resize.disconnect();
       menus.dispose();
     },
+    /** @param {number | null} at @param {(at: number) => string} format */
     preview(at, format) {
       if (lifetime.signal.aborted) return;
       timePreview.hidden = at === null;

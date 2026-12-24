@@ -1,7 +1,10 @@
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('camera-hub-archive') : undefined;
 const owner = crypto.randomUUID();
+/** @type {Map<string, {groups: string[], until: number}>} */
 const peers = new Map();
+/** @type {string[]} */
 let groups = [];
+/** @type {ReturnType<typeof setInterval> | undefined} */
 let heartbeat;
 const lifetime = 45000;
 
@@ -9,10 +12,12 @@ function announce() {
   channel?.postMessage({ owner, groups, group: groups[0] });
 }
 
+/** @param {string | undefined} next */
 export function claimArchive(next) {
   claimArchives(next ? [next] : []);
 }
 
+/** @param {string[]} next */
 export function claimArchives(next) {
   const unique = [...new Set(next)].sort();
   if (unique.length === groups.length && unique.every((group, index) => group === groups[index])) return;
@@ -22,8 +27,10 @@ export function claimArchives(next) {
   if (channel && groups.length) heartbeat = setInterval(announce, 8000);
 }
 
+/** @param {(groups: Set<string>) => void} changed */
 export function watchArchives(changed) {
   if (!channel) return;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
   let expiry;
   function update() {
     clearTimeout(expiry);
@@ -35,6 +42,7 @@ export function watchArchives(changed) {
   channel.addEventListener('message', ({ data }) => {
     if (!data || typeof data.owner !== 'string') return;
     const claimed = (Array.isArray(data.groups) ? data.groups.slice(0, 12) : [data.group]).filter(
+      /** @param {unknown} group @returns {group is string} */
       group => typeof group === 'string' && /^[a-f0-9]{24}$/.test(group),
     );
     if (claimed.length) peers.set(data.owner, { groups: claimed, until: Date.now() + lifetime });

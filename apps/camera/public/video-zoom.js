@@ -1,5 +1,6 @@
 // Chromium/Edge represents a precision-touchpad pinch as Ctrl+wheel with
 // pixel deltas. Its logarithmic scale needs a different gain from wheel notches.
+/** @param {number} deltaY */
 export function wheelZoomFactor(deltaY, deltaMode = 0, ctrlKey = false) {
   const delta = deltaMode ? Math.sign(deltaY) * 80 : Math.max(-160, Math.min(160, deltaY));
   return Math.exp(-delta * (ctrlKey ? 0.01 : 0.003));
@@ -18,6 +19,7 @@ const interactive =
  * @param {AbortSignal} [signal]
  */
 export function attachZoom(surface, picture, ready, signal) {
+  /** @type {Map<number, {clientX: number, clientY: number}>} */
   const pointers = new Map();
   const resetButton = document.createElement('button');
   resetButton.type = 'button';
@@ -32,17 +34,28 @@ export function attachZoom(surface, picture, ready, signal) {
   let scale = 1,
     x = 0,
     y = 0,
-    mode = 'page',
     enabled = false;
-  let frame,
-    bounds,
-    size,
-    paintedScale = 1,
+  /** @type {'page' | 'focus' | 'fullscreen'} */
+  let mode = 'page';
+  /** @type {number | undefined} */
+  let frame;
+  /** @type {{left: number, top: number, width: number, height: number} | undefined} */
+  let bounds;
+  /** @type {{width: number, height: number} | undefined} */
+  let size;
+  let paintedScale = 1,
     paintedX = 0,
     paintedY = 0;
   const viewport = window.visualViewport;
+  /**
+   * @template {keyof HTMLElementEventMap} T
+   * @param {HTMLElement | Window | VisualViewport} target
+   * @param {T} type
+   * @param {(event: HTMLElementEventMap[T]) => void} handler
+   * @param {AddEventListenerOptions} [options]
+   */
   const listen = (target, type, handler, options = {}) =>
-    target.addEventListener(type, handler, { ...options, signal });
+    /** @type {HTMLElement} */ (target).addEventListener(type, handler, { ...options, ...(signal && { signal }) });
 
   function dimensions() {
     if (size) return size;
@@ -118,7 +131,7 @@ export function attachZoom(surface, picture, ready, signal) {
     restoreOrigin();
   }
   function syncMode() {
-    const next = mode === 'fullscreen' || (mode === 'focus' && !(viewport?.scale > 1.001));
+    const next = mode === 'fullscreen' || (mode === 'focus' && (viewport?.scale ?? 1) <= 1.001);
     if (next === enabled) return;
     enabled = next;
     surface.classList.toggle('zoom-enabled', enabled);
@@ -138,6 +151,7 @@ export function attachZoom(surface, picture, ready, signal) {
     invalidate();
     syncMode();
   }
+  /** @param {number} factor @param {{clientX: number, clientY: number}} at */
   function zoomBy(factor, at, dx = 0, dy = 0) {
     const next = Math.max(1, Math.min(maxVideoZoom, scale * factor));
     // At the zoom limit, stationary wheel/pinch events are pure no-ops.
@@ -161,7 +175,7 @@ export function attachZoom(surface, picture, ready, signal) {
   function gesture() {
     const [a, b] = pointers.values();
     if (!a) return;
-    if (!b) return { clientX: a.clientX, clientY: a.clientY };
+    if (!b) return { clientX: a.clientX, clientY: a.clientY, distance: 0 };
     return {
       clientX: (a.clientX + b.clientX) / 2,
       clientY: (a.clientY + b.clientY) / 2,
@@ -170,8 +184,11 @@ export function attachZoom(surface, picture, ready, signal) {
   }
   // An embedded archive is nested in the live surface. Only its own player
   // may consume gestures; never zoom both layers from the same event.
-  const owns = event =>
-    event.target.closest('[data-video-zoom-surface]') === surface && !event.target.closest(interactive);
+  /** @param {Event} event */
+  const owns = event => {
+    const target = /** @type {Element} */ (event.target);
+    return target.closest('[data-video-zoom-surface]') === surface && !target.closest(interactive);
+  };
   listen(
     surface,
     'wheel',
@@ -205,6 +222,7 @@ export function attachZoom(surface, picture, ready, signal) {
     // apply accumulated movement when video becomes ready again.
     if (!ready()) return;
     const after = gesture();
+    if (!before || !after) return;
     if (before.distance > 0 && after.distance > 0) {
       zoomBy(after.distance / before.distance, before, after.clientX - before.clientX, after.clientY - before.clientY);
     } else if (scale > 1) {
@@ -223,7 +241,7 @@ export function attachZoom(surface, picture, ready, signal) {
       if (x !== oldX || y !== oldY) schedule();
     }
   });
-  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  for (const name of /** @type {const} */ (['pointerup', 'pointercancel', 'lostpointercapture'])) {
     listen(surface, name, event => pointers.delete(event.pointerId));
   }
   listen(resetButton, 'click', reset);

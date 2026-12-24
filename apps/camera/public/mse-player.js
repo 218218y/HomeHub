@@ -41,6 +41,7 @@ const deviceFailures = new Set([
   'liveReadFailed',
 ]);
 
+/** @param {unknown} message @returns {string | undefined} */
 export function mseFailureReason(message, direct = false) {
   if (typeof message !== 'string') return undefined;
   if (direct) return deviceFailures.has(message) ? message : undefined;
@@ -64,12 +65,15 @@ export function mseFailureReason(message, direct = false) {
 export function observeLiveFrames(video, visible, presented, stalled) {
   const frameCallbacks = typeof video.requestVideoFrameCallback === 'function';
   let stopped = false;
+  /** @type {number | undefined} */
   let frameId;
+  /** @type {number | undefined} */
   let lastTime;
-  let lastPresented;
+  let lastPresented = 0;
   let wasVisible = false;
   let live = false;
 
+  /** @param {number} time */
   function report(time) {
     if (!visible() || time === lastTime) return;
     lastTime = time;
@@ -79,6 +83,7 @@ export function observeLiveFrames(video, visible, presented, stalled) {
     presented();
   }
 
+  /** @param {number} _ @param {VideoFrameCallbackMetadata} metadata */
   function next(_, metadata) {
     if (stopped) return;
     report(metadata.mediaTime);
@@ -113,6 +118,15 @@ export function observeLiveFrames(video, visible, presented, stalled) {
 }
 
 /**
+ * Camera data waits as bytes. A string is a format change, in its place between them.
+ * @typedef {Uint8Array<ArrayBuffer> | string} Pending
+ * @typedef {{data: Uint8Array<ArrayBuffer>, count: number, bytes: number}} Batch
+ */
+
+/** @param {unknown} error */
+const errorName = error => /** @type {{name?: string} | undefined} */ (error)?.name;
+
+/**
  * @param {typeof MediaSource} Source
  * @param {HTMLElement} layer
  * @param {string} path
@@ -120,6 +134,7 @@ export function observeLiveFrames(video, visible, presented, stalled) {
  * @param {(reason?: string) => void} failed
  */
 export function createMsePlayer(Source, layer, path, visible, failed, direct = false, initialSound = false) {
+  /** @type {{generation: string, audio: boolean} | undefined} */
   let recordingSource;
   const video = document.createElement('video');
   video.playsInline = true;
@@ -127,17 +142,27 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   const media = new Source();
   const address = new URL(path, location.href);
   address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';
+  /** @type {WebSocket | undefined} */
   let socket;
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
-  let sourceBuffer, objectUrl, closed, requested;
+  /** @type {SourceBuffer | undefined} */
+  let sourceBuffer;
+  /** @type {string | undefined} */
+  let objectUrl;
+  let closed = false;
+  let requested = false;
   let desiredAlignment = true;
   let lastSeek = -Infinity;
-  let pending = [];
+  /** @type {Pending[]} */
+  const pending = [];
   let pendingBytes = 0;
+  /** @type {Batch | undefined} */
   let retryBatch;
   const startedAt = performance.now();
+  /** @type {number | undefined} */
   let latestMediaAt;
+  /** @type {{connectionMs: number | null, firstMediaMs: number | null, mimeType: string | null, peakPendingBytes: number}} */
   const metrics = { connectionMs: null, firstMediaMs: null, mimeType: null, peakPendingBytes: 0 };
   const margin = direct ? 0.24 : liveMargin;
   const webkit =
@@ -162,6 +187,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 
+  /** @param {string} [reason] */
   function fail(reason) {
     if (closed) return;
     ondisconnect();
@@ -170,44 +196,51 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
 
   function play() {
     void video.play().catch(error => {
-      if (closed || error.name !== 'NotAllowedError') return;
+      if (closed || errorName(error) !== 'NotAllowedError') return;
       // Match the upstream player's autoplay recovery without losing video.
       if (!video.muted) {
         video.muted = true;
         video.dispatchEvent(new Event('homehub-auto-muted'));
         void video.play().catch(retryError => {
-          if (!closed && retryError.name === 'NotAllowedError') video.dispatchEvent(new Event('homehub-play-blocked'));
+          if (!closed && errorName(retryError) === 'NotAllowedError')
+            video.dispatchEvent(new Event('homehub-play-blocked'));
         });
       } else video.dispatchEvent(new Event('homehub-play-blocked'));
     });
   }
 
-  function batch() {
-    let count = 1;
-    let bytes = pending[0].byteLength;
-    while (
-      count < pending.length &&
-      pending[count] instanceof Uint8Array &&
-      bytes + pending[count].byteLength <= maxAppendBatch
-    ) {
-      bytes += pending[count++].byteLength;
+  /** @param {Uint8Array<ArrayBuffer>} first @returns {Batch} */
+  function batch(first) {
+    const chunks = [first];
+    let bytes = first.byteLength;
+    for (let chunk = pending[1]; chunk instanceof Uint8Array; chunk = pending[chunks.length]) {
+      if (bytes + chunk.byteLength > maxAppendBatch) break;
+      chunks.push(chunk);
+      bytes += chunk.byteLength;
     }
-    if (count === 1) return { data: pending[0], count, bytes };
+    const count = chunks.length;
+    if (count === 1) return { data: first, count, bytes };
     const data = new Uint8Array(bytes);
     let offset = 0;
-    for (let index = 0; index < count; index++) {
-      data.set(pending[index], offset);
-      offset += pending[index].byteLength;
+    for (const chunk of chunks) {
+      data.set(chunk, offset);
+      offset += chunk.byteLength;
     }
     return { data, count, bytes };
   }
 
-  function evict(ranges, keep, minimum) {
+  /**
+   * @param {SourceBuffer} buffer
+   * @param {TimeRanges} ranges
+   * @param {number} keep
+   * @param {number} minimum
+   */
+  function evict(buffer, ranges, keep, minimum) {
     if (!ranges.length) return false;
     const end = ranges.end(ranges.length - 1);
     const cutoff = Math.min(end - keep, visible() ? video.currentTime - 1 : end);
     if (cutoff - ranges.start(0) < minimum) return false;
-    sourceBuffer.remove(0, cutoff);
+    buffer.remove(0, cutoff);
     return true;
   }
 
@@ -249,20 +282,23 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
           else if (lag > 2) video.playbackRate = 1.1;
         }
       }
-      if (!retryBatch && evict(ranges, bufferSeconds, 2)) return;
-      if (!pending.length) return;
+      if (!retryBatch && evict(sourceBuffer, ranges, bufferSeconds, 2)) return;
       // The marker is ordered with the old and new initialization segments.
       // No SourceBuffer replacement or seek is required.
-      while (!retryBatch && typeof pending[0] === 'string') {
-        const type = pending.shift();
+      let first = pending[0];
+      while (!retryBatch && typeof first === 'string') {
+        const type = first;
+        pending.shift();
         if (type !== metrics.mimeType) {
           if (!Source.isTypeSupported(type) || typeof sourceBuffer.changeType !== 'function') return fail('format');
           sourceBuffer.changeType(type);
           metrics.mimeType = type;
         }
-        if (!pending.length) return;
+        first = pending[0];
       }
-      const next = retryBatch ?? batch();
+      if (!first) return;
+      const next = retryBatch ?? (typeof first === 'string' ? undefined : batch(first));
+      if (!next) return;
       const { data, count, bytes } = next;
       try {
         sourceBuffer.appendBuffer(data);
@@ -270,8 +306,8 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
         pendingBytes -= bytes;
         retryBatch = undefined;
       } catch (error) {
-        if (error.name !== 'QuotaExceededError') throw error;
-        if (retryBatch || !evict(ranges, 3, 0.25)) return fail('mediaBuffer');
+        if (errorName(error) !== 'QuotaExceededError') throw error;
+        if (retryBatch || !evict(sourceBuffer, ranges, 3, 0.25)) return fail('mediaBuffer');
         // The same ordered bytes stay at the front until remove's updateend.
         retryBatch = next;
       }
@@ -281,14 +317,15 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   }
 
   function negotiate() {
-    if (requested || media.readyState !== 'open' || socket.readyState !== WebSocket.OPEN) return;
+    if (requested || media.readyState !== 'open' || socket?.readyState !== WebSocket.OPEN) return;
     requested = true;
     const supported = codecs.filter(codec => Source.isTypeSupported('video/mp4; codecs="' + codec + '"'));
     socket.send(JSON.stringify({ type: 'mse', value: supported.join() }));
   }
 
+  /** @param {unknown} type */
   function addBuffer(type) {
-    if (sourceBuffer || !type) throw new Error('Missing video format');
+    if (sourceBuffer || typeof type !== 'string' || !type) throw new Error('Missing video format');
     if (!Source.isTypeSupported(type)) throw new DOMException('Unsupported camera format', 'NotSupportedError');
     sourceBuffer = media.addSourceBuffer(type);
     metrics.mimeType = /^video\/mp4;\s*codecs="[\w., -]+"$/i.test(type) ? type : null;
@@ -297,6 +334,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     sourceBuffer.addEventListener('error', () => fail('mediaBuffer'), options);
   }
 
+  /** @param {ArrayBuffer | Uint8Array<ArrayBuffer>} data */
   function append(data) {
     if (closed) return;
     const chunk = data instanceof Uint8Array ? data : new Uint8Array(data);
@@ -312,9 +350,9 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
 
   function connect() {
     if (closed || socket) return;
-    socket = new WebSocket(address);
-    socket.binaryType = 'arraybuffer';
-    socket.addEventListener(
+    const connection = (socket = new WebSocket(address));
+    connection.binaryType = 'arraybuffer';
+    connection.addEventListener(
       'open',
       () => {
         metrics.connectionMs = Math.round(performance.now() - startedAt);
@@ -322,8 +360,8 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
       },
       options,
     );
-    socket.addEventListener('close', () => fail('connectionClosed'), options);
-    socket.addEventListener(
+    connection.addEventListener('close', () => fail('connectionClosed'), options);
+    connection.addEventListener(
       'message',
       event => {
         if (typeof event.data === 'string') {
@@ -351,7 +389,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
             if (message.type !== 'mse' || sourceBuffer) return;
             addBuffer(message.value);
           } catch (error) {
-            fail(error.name === 'NotSupportedError' ? 'format' : undefined);
+            fail(errorName(error) === 'NotSupportedError' ? 'format' : undefined);
           }
           return;
         }
@@ -392,8 +430,9 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     get recordingSource() {
       return recordingSource;
     },
+    /** @param {number} time */
     mediaAfter(time) {
-      return latestMediaAt > time;
+      return latestMediaAt !== undefined && latestMediaAt > time;
     },
     ondisconnect,
     resume() {
