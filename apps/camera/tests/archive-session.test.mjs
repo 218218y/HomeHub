@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { archiveQueue } from '../archive-queue.mjs';
+import { archiveQueue } from '../archive-queue.mts';
 import { playbackOptions, requireArchiveSession } from '../archive-request.mts';
 import { bindDeviceSession } from '../device-session.mjs';
 

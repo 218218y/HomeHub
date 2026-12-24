@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
+import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 
 export function cameraPowerKey({ did, model, xiaomiAccount }) {
   return createHash('sha256')

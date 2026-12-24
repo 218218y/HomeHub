@@ -6,7 +6,7 @@ import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { cameraCatalog } from '../camera-catalog.mjs';
-import { catalogShell } from '../catalog-html.mjs';
+import { catalogShell } from '../catalog-html.mts';
 
 const id = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
 

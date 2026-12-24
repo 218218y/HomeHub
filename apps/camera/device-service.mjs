@@ -3,19 +3,19 @@ import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bindDeviceSession } from './device-session.mjs';
-import { supportsTalk, talkCommand, talkRequestLimit, otherTalkActive } from './camera-talk.mjs';
+import { supportsTalk, talkCommand, talkRequestLimit, otherTalkActive } from './camera-talk.mts';
 import { createSharedLive } from './shared-live.mjs';
 import { archiveFiles } from './archive-files.mjs';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
-import { addressConflicts } from './address-conflicts.mjs';
+import { addressConflicts } from './address-conflicts.mts';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
-import { archiveQueue } from './archive-queue.mjs';
+import { archiveQueue } from './archive-queue.mts';
 import { cachedCatalog } from './recording-catalog.mts';
 import { createRecordingCatalogService, recordingIndexKey } from './recording-catalog-service.mts';
 import { createCameraEvents } from './camera-events.mts';
 import { idleCatalog } from './idle-catalog.mts';
-import { addressLookupGate, backgroundConnectionRecovery } from './connection-recovery.mjs';
+import { addressLookupGate, backgroundConnectionRecovery } from './connection-recovery.mts';
 import { liveRecordings } from './live-recording.mts';
 import { cameraInventory } from './device-inventory.mjs';
 import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mjs';
@@ -35,7 +35,7 @@ import {
   supportsDirect,
   targetFor,
   viewId,
-} from './device-request.mjs';
+} from './device-request.mts';
 import { leaseCheckMs } from './live-socket.mjs';
 import { requireArchiveSession } from './archive-request.mts';
 import { nativeCameraLeases, waitForNativeRelease } from './native-camera-leases.mts';

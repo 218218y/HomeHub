@@ -6,14 +6,20 @@ import { isIPv4 } from 'node:net';
 const keptMs = 60 * 60 * 1000;
 
 export function createAddressConflicts({ now = Date.now, capacity = 64 } = {}) {
-  const found = new Map();
+  const found = new Map<string, { other: string; at: number }>();
   return {
-    note(value) {
+    note(value: { host?: unknown; other?: unknown } | null | undefined) {
       const { host, other } = value ?? {};
-      if (!isIPv4(host) || typeof other !== 'string' || !/^[a-f0-9]{2}(?::[a-f0-9]{2}){5}$/.test(other)) return false;
+      if (
+        typeof host !== 'string' ||
+        !isIPv4(host) ||
+        typeof other !== 'string' ||
+        !/^[a-f0-9]{2}(?::[a-f0-9]{2}){5}$/.test(other)
+      )
+        return false;
       found.delete(host);
       found.set(host, { other, at: now() });
-      while (found.size > capacity) found.delete(found.keys().next().value);
+      while (found.size > capacity) found.delete(found.keys().next().value!);
       return true;
     },
     list() {
@@ -28,9 +34,9 @@ export const addressConflicts = createAddressConflicts();
 // Diagnostics arrive in arbitrary pieces and only complete lines are read.
 export function conflictLines(conflicts = addressConflicts) {
   let rest = '';
-  return bytes => {
+  return (bytes: Buffer) => {
     const lines = (rest + bytes.toString('latin1')).split('\n');
-    rest = lines.pop().slice(-512);
+    rest = lines.pop()!.slice(-512);
     for (const line of lines) {
       if (!line.startsWith('{"addressConflict"')) continue;
       try {

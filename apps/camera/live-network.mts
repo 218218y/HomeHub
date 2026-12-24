@@ -6,17 +6,34 @@ import { privateAddress } from './camera-addresses.mjs';
 
 const execute = promisify(execFile);
 
-function localProducer(stream) {
+interface Stream {
+  producers?: { url: string }[];
+}
+
+// PowerShell writes what Windows reports, so every field may be missing.
+interface Route {
+  DestinationPrefix?: string;
+  InterfaceIndex?: number;
+  NextHop?: string;
+  Metric: number;
+}
+interface Network {
+  routes?: Route[];
+  profiles?: { InterfaceIndex?: number; Category?: string }[];
+  managedRulePresent?: boolean | null;
+}
+
+function localProducer(stream: Stream | null | undefined) {
   if (stream?.producers?.length !== 1) return null;
   try {
-    const source = new URL(stream.producers[0].url);
+    const source = new URL(stream.producers[0]!.url);
     return source.protocol === 'xiaomi:' && privateAddress(source.hostname) ? source.hostname : null;
   } catch {
     return null;
   }
 }
 
-async function windowsNetwork() {
+async function windowsNetwork(): Promise<Network | null> {
   if (process.platform !== 'win32') return null;
   const managedRule = process.env.CAMERA_GO2RTC_FIREWALL_RULE;
   const rule = /^HomeHub-go2rtc-private-udp-[a-f0-9]{12}$/.test(managedRule ?? '') ? managedRule : '';
@@ -37,7 +54,7 @@ async function windowsNetwork() {
       } catch {}
     }
     @{routes=$routes;profiles=$profiles;managedRulePresent=$managedRulePresent} | ConvertTo-Json -Compress`;
-  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const powershell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
     windowsHide: true,
     timeout: 6500,
@@ -46,14 +63,14 @@ async function windowsNetwork() {
   return JSON.parse(stdout);
 }
 
-const ipv4Number = address => address.split('.').reduce((number, part) => number * 256 + Number(part), 0);
+const ipv4Number = (address: string) => address.split('.').reduce((number, part) => number * 256 + Number(part), 0);
 
-function routedProfile(host, network) {
+function routedProfile(host: string, network: Network | null) {
   if (!Array.isArray(network?.routes) || !Array.isArray(network?.profiles)) return null;
   const destination = ipv4Number(host);
   const matches = network.routes
     .flatMap(route => {
-      const [range, bits] = (route.DestinationPrefix ?? '').split('/');
+      const [range = '', bits = ''] = (route.DestinationPrefix ?? '').split('/');
       if (!isIPv4(range) || !/^(?:[0-9]|[12][0-9]|3[0-2])$/.test(bits) || !Number.isFinite(route.Metric)) return [];
       const prefixLength = Number(bits);
       const size = 2 ** (32 - prefixLength);
@@ -68,13 +85,16 @@ function routedProfile(host, network) {
   )
     return null;
   const profiles = network.profiles.filter(profile => profile.InterfaceIndex === best.route.InterfaceIndex);
-  return profiles.length === 1 ? profiles[0].Category : null;
+  return profiles.length === 1 ? profiles[0]!.Category : null;
 }
 
-export function liveNetworkCheck(probe = windowsNetwork, now = Date.now) {
-  let snapshot;
+export function liveNetworkCheck(
+  probe: () => Network | null | Promise<Network | null> = windowsNetwork,
+  now = Date.now,
+) {
+  let snapshot: Promise<Network | null> | undefined;
   let expires = 0;
-  return async stream => {
+  return async (stream: Stream | null | undefined) => {
     const host = localProducer(stream);
     if (!host) return null;
     const at = now();
@@ -87,7 +107,7 @@ export function liveNetworkCheck(probe = windowsNetwork, now = Date.now) {
     const network = await snapshot;
     const profile = routedProfile(host, network);
     if (profile === 'Public') return 'publicCameraNetwork';
-    if (profile === 'Private' && network.managedRulePresent === false) return 'missingCameraFirewallRule';
+    if (profile === 'Private' && network?.managedRulePresent === false) return 'missingCameraFirewallRule';
     return null;
   };
 }

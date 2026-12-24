@@ -1,5 +1,5 @@
 import { dataDirectory as directory } from './runtime-paths.mjs';
-import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
+import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 import { randomUUID } from 'node:crypto';
 
 const text = value => typeof value === 'string' && value.length <= 80 && !/[\u0000-\u001f\u007f]/u.test(value);

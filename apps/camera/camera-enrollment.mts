@@ -1,11 +1,34 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createInterface } from 'node:readline';
 
 const regions = new Set(['cn', 'de', 'i2', 'ru', 'sg', 'us']);
 
-async function readInput(req) {
+interface Tool {
+  worker: ChildProcessWithoutNullStreams;
+  done: Promise<Error | null>;
+}
+
+interface Attempt {
+  key: string;
+  controller: AbortController;
+  waiting: boolean;
+  tool?: Tool;
+  lines?: AsyncIterator<string, undefined>;
+}
+
+interface Options {
+  origin: string;
+  send: (res: ServerResponse, status: number, type?: string, body?: string) => unknown;
+  start: (target: object, operation: string, extra: object, signal: AbortSignal) => Promise<Tool>;
+  busy: () => boolean;
+  changed: () => Promise<void>;
+}
+
+async function readInput(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') return;
-  const parts = [];
+  const parts: Buffer[] = [];
   let size = 0;
   for await (const part of req) {
     size += part.length;
@@ -13,26 +36,26 @@ async function readInput(req) {
     parts.push(part);
   }
   try {
-    return JSON.parse(Buffer.concat(parts));
+    return JSON.parse(Buffer.concat(parts).toString());
   } catch {
     return undefined;
   }
 }
 
-export function cameraEnrollment({ origin, send, start, busy, changed }) {
-  let pending;
+export function cameraEnrollment({ origin, send, start, busy, changed }: Options) {
+  let pending: Attempt | undefined;
   let nextAttempt = 0;
 
-  async function handle(req, res, url) {
+  async function handle(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (req.method !== 'POST' || url.search) return send(res, 405);
     if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'xiaomi-account') return send(res, 403);
-    const json = (value, status = 200) => {
+    const json = (value: object, status = 200) => {
       if (!res.destroyed) return send(res, status, 'application/json', JSON.stringify(value));
     };
     const input = await readInput(req);
     if (!input) return json({ error: 'invalidRequest' }, 400);
     if (input.action === 'cancel') {
-      if (pending?.key === input.key) pending.controller.abort();
+      if (pending && pending.key === input.key) pending.controller.abort();
       return json({});
     }
     let attempt = pending;
@@ -83,13 +106,13 @@ export function cameraEnrollment({ origin, send, start, busy, changed }) {
           if (pending === attempt) pending = undefined;
         });
       } else {
-        attempt.tool.worker.stdin.write(JSON.stringify({ code: input.code }) + '\n');
+        attempt.tool!.worker.stdin.write(JSON.stringify({ code: input.code }) + '\n');
       }
-      const { value } = await attempt.lines.next();
+      const { value } = await attempt.lines!.next();
       if (!value || value.length > 180000) throw new Error('profileSignIn');
       const reply = JSON.parse(value);
       if (reply.state === 'connected') {
-        const error = await attempt.tool.done;
+        const error = await attempt.tool!.done;
         if (error) throw error;
         await changed();
         return json({ state: 'connected' });

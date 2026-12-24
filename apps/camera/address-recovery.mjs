@@ -1,6 +1,6 @@
 import { addressKey, replacementSource } from './camera-addresses.mjs';
 import { addressJournal } from './camera-persistence.mts';
-import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
+import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 
 export function addressRecovery(directory) {
   const file = new URL('camera-address-recovery.json', directory);

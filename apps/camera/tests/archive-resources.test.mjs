@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { archiveQueue } from '../archive-queue.mjs';
+import { archiveQueue } from '../archive-queue.mts';
 import { idleCatalog } from '../idle-catalog.mts';
 
 test('preempting a warm-up leaves the global slot occupied until physical cleanup', async () => {

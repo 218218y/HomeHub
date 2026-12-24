@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { conflictLines } from './address-conflicts.mjs';
+import { conflictLines } from './address-conflicts.mts';
 import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './device-protocol.mts';
 
 export const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));

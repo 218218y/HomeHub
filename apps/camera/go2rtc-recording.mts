@@ -4,16 +4,21 @@ import { go2rtcFragments } from './live-recording-mp4.mts';
 
 const frameLimit = 4 * 1024 * 1024;
 
+interface Observer {
+  receive: (kind: string, bytes: Buffer) => object | undefined | void;
+  close: () => void;
+}
+
 // The supported go2rtc releases send a text MSE format, one binary init, then binary samples.
 // Forward every upstream byte in order. An unsupported wire or media format
 // disables observation without changing the websocket seen by the player.
-export function observeGo2rtcMse(recording) {
+export function observeGo2rtcMse(recording: Observer) {
   const header = Buffer.alloc(10);
   let headerUsed = 0,
     headerSize = 2,
-    remaining,
-    opcode,
-    message,
+    remaining: number | undefined,
+    opcode: number | undefined,
+    message: Buffer | undefined,
     used = 0;
   let mse = false,
     initialized = false,
@@ -22,7 +27,7 @@ export function observeGo2rtcMse(recording) {
     if (opcode === 1 && message) {
       let text;
       try {
-        text = JSON.parse(message);
+        text = JSON.parse(message.toString());
       } catch {
         /* Other go2rtc channels are untouched. */
       }
@@ -45,7 +50,7 @@ export function observeGo2rtcMse(recording) {
   }
 
   return new Transform({
-    transform(chunk, _encoding, callback) {
+    transform(chunk: Buffer, _encoding, callback) {
       let offset = 0,
         forward = 0;
       try {
@@ -56,11 +61,11 @@ export function observeGo2rtcMse(recording) {
             headerUsed += count;
             offset += count;
             if (headerUsed < headerSize) continue;
-            opcode = header[0] & 15;
-            const length = header[1] & 127;
+            opcode = header[0]! & 15;
+            const length = header[1]! & 127;
             if (
               header[0] !== (0x80 | opcode) ||
-              header[1] & 128 ||
+              header[1]! & 128 ||
               ![1, 2, 8, 9, 10].includes(opcode) ||
               (opcode >= 8 && length > 125)
             )

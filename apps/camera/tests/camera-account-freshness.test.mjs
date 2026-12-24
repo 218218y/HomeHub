@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nextXiaomiAccount } from '../camera-account-freshness.mjs';
+import { nextXiaomiAccount } from '../camera-account-freshness.mts';
 
 test('each saved account becomes due independently and a rejected credential waits for sign-in', () => {
   const now = 1_800_000_000_000;

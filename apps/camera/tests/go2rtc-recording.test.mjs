@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
-import { observeGo2rtcMse } from '../go2rtc-recording.mjs';
+import { observeGo2rtcMse } from '../go2rtc-recording.mts';
 
 function frame(opcode, message) {
   const body = Buffer.from(message);

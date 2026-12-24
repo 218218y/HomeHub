@@ -7,7 +7,7 @@ import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './arch
 import { archiveReadPolicy, playbackOptions, requireArchiveSession } from './archive-request.mts';
 import { cameraInventory } from './device-inventory.mjs';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
-import { groupKey, viewId } from './device-request.mjs';
+import { groupKey, viewId } from './device-request.mts';
 import { bindDeviceSession } from './device-session.mjs';
 import { runTool, startTool } from './device-tool.mjs';
 import { catalogDay, needsLookupCatalog, needsPlaybackCatalog } from './recording-catalog.mts';

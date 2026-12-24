@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { liveNetworkCheck } from '../live-network.mjs';
+import { liveNetworkCheck } from '../live-network.mts';
 import { mseFailureReason } from '../public/mse-player.js';
 
 const stream = url => ({ producers: [{ url }] });
