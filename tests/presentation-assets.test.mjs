@@ -99,7 +99,11 @@ test('one palette names the colours of every application, and every used name is
   const palette = 'page surface raised edge text muted accent accent-soft warn'.split(' ').map(name => '--' + name);
   const blocks = [...read('shared/ui/presentation.css').matchAll(/^(html[^{]*?) \{\n([^}]*)\}/gm)]
     .map(([, selector, body]) => ({ selector, names: [...body.matchAll(/(--[\w-]+):/g)].map(match => match[1]) }))
-    .filter(({ names }) => names.length);
+    .filter(({ names }) => names.includes('--page'));
+  // The sizes stand beside the palette and are the same for every application.
+  const sizes = [...read('shared/ui/presentation.css').matchAll(/(--(?:text|weight|radius)-[\w-]+):/g)].map(
+    ([, name]) => name,
+  );
   // The shared default and four applications of their own (Lighting has the palette of Climate), light and dark.
   assert.equal(blocks.length, 10);
   for (const { selector, names } of blocks) assert.deepEqual(names, palette, selector);
@@ -124,7 +128,7 @@ test('one palette names the colours of every application, and every used name is
   };
   for (const [id, files] of Object.entries(applications)) {
     const css = files.map(read).join('\n');
-    const defined = new Set([...palette, ...[...css.matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1])]);
+    const defined = new Set([...palette, ...sizes, ...[...css.matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1])]);
     // A few sizes come from the script that measures them.
     const scripts = { camera: 'apps/camera/public/camera-layout.js', aircare: 'apps/aircare/web/controls.tsx' };
     if (scripts[id]) for (const [, name] of read(scripts[id]).matchAll(/'(--[\w-]+)'/g)) defined.add(name);
@@ -133,7 +137,42 @@ test('one palette names the colours of every application, and every used name is
       .filter(name => !defined.has(name));
     assert.deepEqual([...new Set(missing)], [], id + ' uses a colour or size that nothing defines');
     for (const [, body] of css.matchAll(/(?:^|\})\s*(?::root|html)[^{}]*\{([^}]*)\}/g))
-      for (const name of palette)
+      for (const name of [...palette, ...sizes])
         assert.ok(!new RegExp(name + '\\s*:').test(body), `${id} defines ${name} beside the shared palette`);
   }
+});
+
+test('Text, weight and corners take their size from the shared scale', () => {
+  const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  // cloud-web is a separate site, which does not load the shared style sheet.
+  const files = [
+    ...['base', 'floating-notice', 'react/app-header', 'react/home-shortcuts', 'react/view-only-note'].map(
+      name => `shared/ui/${name}.css`,
+    ),
+    'hub/frontend/style.css',
+    'hub/frontend/manage.css',
+    'apps/camera/public/style.css',
+    'apps/lighting/web/app.css',
+    'apps/switcher/web/style.css',
+    'apps/aircare/web/style.css',
+    'apps/climate/frontend/style.css',
+    'apps/dreame/apps/web/src/styles.css',
+  ];
+  const pixels = (number, unit) => Number(number) * (unit === 'rem' ? 16 : 1);
+  const own = [];
+  for (const file of files) {
+    const css = read(file).replace(/@font-face\s*\{[^}]*\}/g, '');
+    for (const [text, name, value] of css.matchAll(
+      /(?<![\w-])(font-size|font-weight|font|border(?:-[a-z]+)*-radius)\s*:\s*([^;}]+)/g,
+    )) {
+      // Fluid sizes are chosen for the width of their container.
+      const fixed = value.replace(/clamp\([^)]*\)/g, '').replace(/\/\s*[\d.]+(?:px|rem)/, '');
+      const sizes = [...fixed.matchAll(/(?<![\w.-])(\d*\.?\d+)(px|rem)\b/g)].map(([, n, unit]) => pixels(n, unit));
+      const allowed = name.endsWith('radius')
+        ? sizes.length === 0 || new Set(sizes).size > 1 // Corners that differ from each other belong to a drawing.
+        : sizes.every(size => size >= 28) && !/(?<![\w.-])[5-9]\d\d(?![\w.])/.test(fixed);
+      if (!allowed) own.push(file + ': ' + text.trim());
+    }
+  }
+  assert.deepEqual(own, [], 'use --text-*, --weight-* or --radius-* from shared/ui/presentation.css');
 });

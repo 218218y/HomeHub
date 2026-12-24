@@ -22,13 +22,13 @@
 }
 .app-header-brand { grid-column: 1; grid-row: 1; }
 .app-header-title { min-width: 0; }
-.app-header-title h1 { margin: 0; font-size: 17px; line-height: 1.2; letter-spacing: normal; white-space: nowrap; }
+.app-header-title h1 { margin: 0; font-size: var(--text-xl); line-height: 1.2; letter-spacing: normal; white-space: nowrap; }
 .app-header-center { grid-column: 2; grid-row: 1; min-width: 0; display: flex; justify-content: center; }
 .app-header-actions { grid-column: 3; grid-row: 1; justify-self: end; }
 .app-header .app-header-home, .app-header .app-header-theme {
   display: grid; place-items: center; flex: none;
   width: 38px; height: 38px; min-height: 38px; padding: 0;
-  border: 1px solid var(--edge); border-radius: 11px;
+  border: 1px solid var(--edge); border-radius: var(--radius-lg);
   background: transparent; color: inherit; cursor: pointer; text-decoration: none;
 }
 .app-header .app-header-home { background: var(--accent-soft); color: var(--accent); }
@@ -39,8 +39,8 @@
 .app-header :is(a, button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .app-header-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px; min-width: 0; }
 .app-header .app-header-tabs button {
-  min-height: 36px; padding: 5px 12px; border: 1px solid transparent; border-radius: 9px;
-  background: transparent; color: var(--muted); font-size: .9rem; font-weight: 650; white-space: nowrap;
+  min-height: 36px; padding: 5px 12px; border: 1px solid transparent; border-radius: var(--radius-md);
+  background: transparent; color: var(--muted); font-size: var(--text-base); font-weight: var(--weight-strong); white-space: nowrap;
 }
 .app-header .app-header-tabs button:hover:not(:disabled), .app-header .app-header-tabs button[aria-pressed="true"] {
   background: var(--accent-soft); color: var(--accent);
@@ -53,7 +53,7 @@
   .app-header .app-header-tabs button { flex: 1; padding-inline: 7px; }
 }
 @media (max-width: 360px) {
-  .app-header-title h1 { font-size: 15px; white-space: normal; overflow-wrap: anywhere; }
+  .app-header-title h1 { font-size: var(--text-lg); white-space: normal; overflow-wrap: anywhere; }
   .app-header-brand, .app-header-actions { gap: 5px; }
-  .app-header .app-header-tabs button { padding-inline: 4px; font-size: .82rem; }
+  .app-header .app-header-tabs button { padding-inline: 4px; font-size: var(--text-md); }
 }

@@ -5,14 +5,14 @@
 .system-header h1 { margin: .35rem 0 0; }
 .system-main a { color: inherit; text-underline-offset: .25em; }
 .system-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: 1rem; }
-.system-panel { background: var(--surface); border: 1px solid var(--edge); border-radius: .85rem; padding: 1rem; min-width: 0; }
+.system-panel { background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius-2xl); padding: 1rem; min-width: 0; }
 .system-panel h2, .system-panel h3 { margin: 0; }
 .system-details { margin: 1.6rem 0; }
 .system-details h2 { margin-bottom: .75rem; }
 .service-actions { flex-wrap: wrap; }
-.service-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem .65rem; margin-block: .75rem; font-size: .9rem; }
+.service-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem .65rem; margin-block: .75rem; font-size: var(--text-base); }
 .service-meta dd { margin: 0; overflow-wrap: anywhere; }
-.status-text { font-size: .85rem; font-weight: 700; }
+.status-text { font-size: var(--text-base); font-weight: var(--weight-bold); }
 .status-text small, .home-status small { display: block; font-size: inherit; }
 .status-text { min-block-size: 2lh; }
 .service-details { margin-block-start: .65rem; color: var(--muted); }
@@ -22,5 +22,5 @@
 #services .system-panel { min-block-size: 8.5rem; }
 .system-feed { list-style: none; padding: 0; }
 .system-feed li { padding: .4rem 0; border-block-end: 1px solid var(--edge); overflow-wrap: anywhere; }
-.home-status { display: block; margin-top: .25rem; color: var(--muted); font-size: .83rem; line-height: 1.3; min-block-size: 2lh; }
+.home-status { display: block; margin-top: .25rem; color: var(--muted); font-size: var(--text-md); line-height: 1.3; min-block-size: 2lh; }
 .home-tools { gap: .75rem; align-items: center; }
