@@ -2,12 +2,11 @@ import argparse
 import asyncio
 import hmac
 import json
-import logging
 import os
 import re
 import secrets
 import sys
-from logging.handlers import RotatingFileHandler
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from time import monotonic
 
@@ -23,6 +22,7 @@ from hardware_ownership import hold_hardware
 from local_home.backup import backup_database
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from local_home.request_log import RequestLog
+from local_home.service_log import service_log
 from local_home.supervision import serve_managed, service_health
 
 PORT = 38734
@@ -269,26 +269,27 @@ def main():
         if args.ip:
             parser.error("--ip requires --diagnose or --verify-brightness")
         settings: dict = {}
+        log: AbstractContextManager = nullcontext()
         if args.background:
             directory = Path(os.environ["LOCALAPPDATA"]) / "YeelightDiagnostics"
             directory.mkdir(parents=True, exist_ok=True)
-            handler = RotatingFileHandler(directory / "startup.log", maxBytes=262144, backupCount=1, encoding="utf-8")
-            logging.basicConfig(level=logging.INFO, handlers=[handler])
+            log = service_log(directory / "startup.log")
             settings = {"log_config": None}
         preflight = os.environ.get("HOMEHUB_PREFLIGHT") == "1"
-        config = uvicorn.Config(
-            create_app(args.port, args.data, preflight=preflight),
-            host="127.0.0.1",
-            port=args.port,
-            proxy_headers=False,
-            access_log=False,
-            timeout_keep_alive=5,
-            timeout_graceful_shutdown=10,
-            limit_concurrency=32,
-            ws_max_size=2048,
-            **settings,
-        )
-        asyncio.run(serve_managed(uvicorn.Server(config)), loop_factory=config.get_loop_factory())
+        with log:
+            config = uvicorn.Config(
+                create_app(args.port, args.data, preflight=preflight),
+                host="127.0.0.1",
+                port=args.port,
+                proxy_headers=False,
+                access_log=False,
+                timeout_keep_alive=5,
+                timeout_graceful_shutdown=10,
+                limit_concurrency=32,
+                ws_max_size=2048,
+                **settings,
+            )
+            asyncio.run(serve_managed(uvicorn.Server(config)), loop_factory=config.get_loop_factory())
 
 
 if __name__ == "__main__":

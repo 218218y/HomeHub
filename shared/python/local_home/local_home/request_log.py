@@ -92,5 +92,7 @@ class _ActivityHandler(logging.Handler):
 def report_warnings():
     """Warnings and errors of every library reach the activity log by name and kind."""
     root = logging.getLogger()
+    # The default configuration of uvicorn keeps the records of the server from the root logger.
+    logging.getLogger("uvicorn").propagate = True
     if not any(isinstance(handler, _ActivityHandler) for handler in root.handlers):
         root.addHandler(_ActivityHandler(logging.WARNING))

@@ -1,4 +1,4 @@
-"""Refusals raised by the Lighting services. The HTTP layer chooses the status code."""
+"""Refusals raised by the services. The HTTP layer of each application chooses the status code."""
 
 
 class NotFound(Exception):

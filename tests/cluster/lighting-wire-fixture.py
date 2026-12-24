@@ -8,7 +8,8 @@ from pathlib import Path
 from threading import Event
 from urllib.parse import urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "apps" / "lighting"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "apps/lighting"), str(ROOT / "shared/python/local_home")]
 
 from coordinated_power import PowerWire
 from power_execution import PowerProject

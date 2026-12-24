@@ -1,7 +1,5 @@
-import logging
 import os
 from collections.abc import Callable
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import ClassVar
 
@@ -9,6 +7,8 @@ import servicemanager
 import uvicorn
 import win32service
 import win32serviceutil
+
+from local_home.service_log import service_log
 
 
 class LightingService(win32serviceutil.ServiceFramework):
@@ -32,9 +32,7 @@ class LightingService(win32serviceutil.ServiceFramework):
     def SvcDoRun(self):
         path = Path(os.environ["ProgramData"]) / "HomeLighting"
         path.mkdir(parents=True, exist_ok=True)
-        handler = RotatingFileHandler(path / "service.log", maxBytes=1024 * 1024, backupCount=2, encoding="utf-8")
-        try:
-            logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+        with service_log(path / "service.log"):
             self.server = uvicorn.Server(
                 uvicorn.Config(
                     type(self).create_app(self.port, path / "lighting.sqlite3"),
@@ -49,9 +47,6 @@ class LightingService(win32serviceutil.ServiceFramework):
             )
             self.server.should_exit = self.stopping
             self.server.run()
-        finally:
-            logging.getLogger().removeHandler(handler)
-            handler.close()
 
 
 def dispatch(create_app, port):

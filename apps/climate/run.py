@@ -1,11 +1,9 @@
 import argparse
 import asyncio
 import json
-import logging
 import msvcrt
 import os
 import sys
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import servicemanager
@@ -17,6 +15,7 @@ from backend.app import create_app
 from backend.device_observation import observe
 from backend.lan import ERRORS
 from local_home.backup import backup_database
+from local_home.service_log import service_log
 from local_home.supervision import serve_managed
 
 PORT = 38733
@@ -28,12 +27,7 @@ def runtime(parent, port, server_ready=None):
     with (parent / "engine.lock").open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        handler = RotatingFileHandler(parent / "service.log", maxBytes=1024 * 1024, backupCount=2, encoding="utf-8")
-        try:
-            logging.basicConfig(level=logging.INFO, handlers=[handler])
-            for name in ("uvicorn", "uvicorn.error"):
-                logging.getLogger(name).handlers = []
-                logging.getLogger(name).propagate = True
+        with service_log(parent / "service.log"):
             key = os.environ.get("TADIRAN_API_KEY")
             app = create_app(
                 parent / "climate.sqlite3",
@@ -57,8 +51,6 @@ def runtime(parent, port, server_ready=None):
             if server_ready:
                 server_ready(server)
             asyncio.run(serve_managed(server), loop_factory=config.get_loop_factory())
-        finally:
-            handler.close()
 
 
 class ClimateService(win32serviceutil.ServiceFramework):

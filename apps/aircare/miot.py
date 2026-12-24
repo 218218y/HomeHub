@@ -14,10 +14,11 @@ from time import monotonic
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from local_home.private_network import private_address
+
 MODELS = frozenset({"zhimi.airp.mb5", "zhimi.airp.mb5a"})
 HEADER = struct.Struct("!HHIII")
 HELLO = b"\x21\x31\x00\x20" + b"\xff" * 28
-PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
 class ConnectionFailure(Exception):
@@ -33,10 +34,7 @@ class UnsupportedModel(ConnectionFailure):
 
 
 def local_address(value):
-    address = ipaddress.IPv4Address(value)
-    if not any(address in subnet for subnet in PRIVATE):
-        raise ValueError("Expected a private IPv4 address")
-    return str(address)
+    return private_address(value, "Expected a private IPv4 address")
 
 
 def exchange(sock, timeout, packet, identify):
