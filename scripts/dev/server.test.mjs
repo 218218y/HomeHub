@@ -89,7 +89,9 @@ test('All real source pages and entry modules are served by Vite', { timeout: 18
           await assertPresentation(c, recordingsHtml, recordings.url);
           const live = await module.text();
           assert.match(live, /refreshCatalog/);
-          assert.match(live, /import \{[^}]*\bmountLivePlayback\b[^}]*\} from '\.\/camera-shell\.js'/);
+          const card = await fetch(c.origin + '/assets/live-card.js');
+          assert.equal(card.status, 200);
+          assert.match(await card.text(), /import \{[^}]*\bmountLivePlayback\b[^}]*\} from '\.\/camera-shell\.js'/);
           const reviewPath = /<script type="module" src="([^"]*recordings\.js)"/.exec(recordingsHtml)?.[1];
           assert.equal(reviewPath, '../../assets/recordings.js');
           const reviewEntry = await fetch(new URL(reviewPath, recordings.url));
