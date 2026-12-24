@@ -27,39 +27,35 @@ begin
       (h,node_b,actor_b,decode(repeat('04',32),'hex'),clock_timestamp());
     set local role authenticated;
     perform test.actor(actor_a::text);
-    result := public.homehub_aircare_schedule_mutate(h,1,schedule,v,0,mutation,null);
+    result := public.homehub_aircare_schedule_mutate_v2(h,1,schedule,v,0,mutation,null);
     perform test.check(result->>'conflict'='false','first definition');
-    perform test.check(public.homehub_aircare_schedule_mutate(h,1,schedule,v,0,mutation,null)=result,'replay returns same revision');
-    perform test.check(public.homehub_aircare_schedule_claim(h,1,schedule,1,'12345678','zhimi.airp.mb5') is null,'future occurrence not admitted');
+    perform test.check(public.homehub_aircare_schedule_mutate_v2(h,1,schedule,v,0,mutation,null)=result,'replay returns same revision');
+    perform test.check(public.homehub_aircare_schedule_claim_v2(h,1,schedule,1,'12345678','zhimi.airp.mb5') is null,'future occurrence not admitted');
     reset role;
     update homehub_private.aircare_schedule set updated_at=occurrence-interval '1 day' where home_id=h and id=schedule;
-    result := homehub_private.aircare_claim_at(h,actor_a,schedule,1,'12345678','zhimi.airp.mb5',occurrence);
+    result := homehub_private.aircare_claim_at_v2(h,actor_a,schedule,1,'12345678','zhimi.airp.mb5',occurrence);
     permit := (result->>'permit')::uuid;
     perform test.check(permit is not null and result->>'power'='true', 'current occurrence admitted');
-    perform test.check(homehub_private.aircare_claim_at(h,actor_b,schedule,1,'12345678','zhimi.airp.mb5',occurrence) is null,
+    perform test.check(homehub_private.aircare_claim_at_v2(h,actor_b,schedule,1,'12345678','zhimi.airp.mb5',occurrence) is null,
         'second computer cannot take the same occurrence');
-    perform test.check(homehub_private.aircare_claim_at(h,actor_b,schedule,1,'12345678','zhimi.airp.mb5',occurrence+interval '1 day 15 seconds') is null,
+    perform test.check(homehub_private.aircare_claim_at_v2(h,actor_b,schedule,1,'12345678','zhimi.airp.mb5',occurrence+interval '1 day 15 seconds') is null,
         'late occurrence is not admitted');
     set local role authenticated;
     perform test.actor(actor_a::text);
     perform public.homehub_aircare_schedule_finish(h,1,permit,'verified');
     perform test.actor(actor_b::text);
-    perform test.check(public.homehub_aircare_schedule_read(h,1)->'items'->schedule::text->'value'=v,'second node reads schedule');
-    perform test.check(public.homehub_aircare_schedule_read(h,1)->'items'->schedule::text->'last'->>'outcome'='verified','verified outcome is shared');
-    perform test.check(public.homehub_aircare_schedule_mutate(h,1,gen_random_uuid(),v,0,gen_random_uuid(),null)->>'conflict'='true','overlapping device time is rejected');
-    perform test.check(public.homehub_aircare_schedule_mutate(h,1,schedule,null,0,gen_random_uuid(),mutation)->>'conflict'='true','stale deletion denied');
-    perform test.check(public.homehub_aircare_schedule_mutate(h,1,schedule,null,1,gen_random_uuid(),null)->'row'->'value'='null'::jsonb,'deletion leaves tombstone');
+    perform test.check(public.homehub_aircare_schedule_read_v2(h,1)->'items'->schedule::text->'value'=v,'second node reads schedule');
+    perform test.check(public.homehub_aircare_schedule_read_v2(h,1)->'items'->schedule::text->'last'->>'outcome'='verified','verified outcome is shared');
+    perform test.check(public.homehub_aircare_schedule_mutate_v2(h,1,gen_random_uuid(),v,0,gen_random_uuid(),null)->>'conflict'='true','overlapping device time is rejected');
+    perform test.check(public.homehub_aircare_schedule_mutate_v2(h,1,schedule,null,0,gen_random_uuid(),mutation)->>'conflict'='true','stale deletion denied');
+    perform test.check(public.homehub_aircare_schedule_mutate_v2(h,1,schedule,null,1,gen_random_uuid(),null)->'row'->'value'='null'::jsonb,'deletion leaves tombstone');
     result := public.homehub_aircare_schedule_mutate_v2(h,1,extended_id,rich,0,gen_random_uuid(),null);
     perform test.check(result->>'conflict'='false','extended definition accepted');
     perform test.check(public.homehub_aircare_schedule_read_v2(h,1)->'items'->extended_id::text->'value'=rich,'other node sees exact mode and intensity');
-    perform test.check(not (public.homehub_aircare_schedule_read(h,1)->'items' ? extended_id::text),'old clients cannot project a richer plan as power only');
-    perform test.check(public.homehub_aircare_schedule_mutate(h,1,extended_id,v,1,gen_random_uuid(),null)->>'conflict'='true','old client cannot overwrite richer settings');
-    perform test.check(public.homehub_aircare_schedule_mutate(h,1,extended_id,null,1,gen_random_uuid(),null)->>'conflict'='true','old client cannot delete richer settings');
     reset role;
     perform test.check(not homehub_private.valid_aircare_schedule(rich || '{"power":false}'::jsonb),'off cannot set a mode');
     perform test.check(not homehub_private.valid_aircare_schedule(rich || '{"settings":{"mode":1,"field":"favoriteLevel","value":7}}'::jsonb),'sleep cannot set favorite intensity');
     update homehub_private.aircare_schedule set updated_at=occurrence where home_id=h and id=extended_id;
-    perform test.check(homehub_private.aircare_claim_at(h,actor_a,extended_id,1,'12345678','zhimi.airp.mb5',occurrence+interval '1 day') is null,'old executor cannot consume extended occurrence');
     result := homehub_private.aircare_claim_at_v2(h,actor_b,extended_id,1,'12345678','zhimi.airp.mb5',occurrence+interval '1 day');
     perform test.check(result->'settings'=rich->'settings','extended permit binds the exact configuration');
     permit := (result->>'permit')::uuid;
@@ -69,7 +65,7 @@ begin
     perform public.homehub_aircare_schedule_finish(h,1,permit,'partial');
     perform test.check(public.homehub_aircare_schedule_read_v2(h,1)->'items'->extended_id::text->'last'->>'outcome'='partial','partial operation is visible to other nodes');
     begin
-        perform public.homehub_aircare_schedule_read(other_home,1);
+        perform public.homehub_aircare_schedule_read_v2(other_home,1);
         raise exception 'cross-home access accepted';
     exception when insufficient_privilege then null;
     end;
@@ -77,13 +73,15 @@ begin
     update homehub_private.nodes set revoked_at=clock_timestamp() where node_id=node_b;
     set local role authenticated;
     begin
-        perform public.homehub_aircare_schedule_claim(h,1,schedule,2,'12345678','zhimi.airp.mb5');
+        perform public.homehub_aircare_schedule_claim_v2(h,1,schedule,2,'12345678','zhimi.airp.mb5');
         raise exception 'revoked node accepted';
     exception when insufficient_privilege then null;
     end;
+    perform test.check(not exists(select from pg_catalog.pg_proc where proname in ('homehub_aircare_schedule_read','homehub_aircare_schedule_mutate',
+        'homehub_aircare_schedule_claim','aircare_claim_at')),'the functions of older computers are gone');
     perform test.check(not has_table_privilege('authenticated','homehub_private.aircare_occurrence','insert'),'direct claims denied');
-    perform test.check(not has_function_privilege('anon','public.homehub_aircare_schedule_read(uuid,integer)','execute'),'anonymous reads denied');
-    perform test.check(not has_function_privilege('authenticated','homehub_private.aircare_claim_at(uuid,uuid,uuid,integer,text,text,timestamptz)','execute'),'nodes cannot supply their own occurrence clock');
+    perform test.check(not has_function_privilege('anon','public.homehub_aircare_schedule_read_v2(uuid,integer)','execute'),'anonymous reads denied');
+    perform test.check(not has_function_privilege('authenticated','homehub_private.aircare_claim_at_v2(uuid,uuid,uuid,integer,text,text,timestamptz)','execute'),'nodes cannot supply their own occurrence clock');
     perform test.check(not has_function_privilege('anon','public.homehub_aircare_schedule_claim_v2(uuid,integer,uuid,integer,text,text)','execute'),'anonymous extended claims denied');
 end;
 $$;
