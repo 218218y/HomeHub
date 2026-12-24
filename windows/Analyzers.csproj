@@ -16,7 +16,7 @@
     <NoWarn>CA1016;CA1050;CA1861</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="*.cs;../scripts/dev/ChildHost.cs;../apps/camera/QuietStart.cs" />
+    <Compile Include="*.cs;../scripts/dev/ChildHost.cs" />
     <Reference Include="System.Windows.Forms;System.Drawing;System.Web.Extensions;System.Security" />
     <Reference Include="System.IO.Compression;System.IO.Compression.FileSystem" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

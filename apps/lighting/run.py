@@ -4,7 +4,6 @@ import json
 import os
 import re
 import sys
-from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from time import monotonic
 
@@ -21,7 +20,6 @@ from hardware_ownership import hold_hardware
 from local_home.backup import backup_database
 from local_home.navigation import home_redirect
 from local_home.request_log import RequestLog
-from local_home.service_log import service_log
 from local_home.supervision import serve_managed, service_health
 
 PORT = 38734
@@ -165,15 +163,9 @@ def main():
         except (OSError, ValueError):
             raise SystemExit("Lighting worker was unavailable.") from None
         return
-    if "--service" in sys.argv:
-        from windows_service import dispatch
-
-        dispatch(create_app, PORT)
-        return
     parser = argparse.ArgumentParser(description="Local Yeelight diagnostics")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path, help="Path to the lighting SQLite database")
-    parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnose", action="store_true", help="Print a hardware report as JSON")
     parser.add_argument("--ip", help="Probe one private IPv4 address")
     parser.add_argument(
@@ -226,28 +218,19 @@ def main():
     else:
         if args.ip:
             parser.error("--ip requires --diagnose or --verify-brightness")
-        settings: dict = {}
-        log: AbstractContextManager = nullcontext()
-        if args.background:
-            directory = Path(os.environ["LOCALAPPDATA"]) / "YeelightDiagnostics"
-            directory.mkdir(parents=True, exist_ok=True)
-            log = service_log(directory / "startup.log")
-            settings = {"log_config": None}
         preflight = os.environ.get("HOMEHUB_PREFLIGHT") == "1"
-        with log:
-            config = uvicorn.Config(
-                create_app(args.port, args.data, preflight=preflight),
-                host="127.0.0.1",
-                port=args.port,
-                proxy_headers=False,
-                access_log=False,
-                timeout_keep_alive=5,
-                timeout_graceful_shutdown=10,
-                limit_concurrency=32,
-                ws_max_size=2048,
-                **settings,
-            )
-            asyncio.run(serve_managed(uvicorn.Server(config)), loop_factory=config.get_loop_factory())
+        config = uvicorn.Config(
+            create_app(args.port, args.data, preflight=preflight),
+            host="127.0.0.1",
+            port=args.port,
+            proxy_headers=False,
+            access_log=False,
+            timeout_keep_alive=5,
+            timeout_graceful_shutdown=10,
+            limit_concurrency=32,
+            ws_max_size=2048,
+        )
+        asyncio.run(serve_managed(uvicorn.Server(config)), loop_factory=config.get_loop_factory())
 
 
 if __name__ == "__main__":

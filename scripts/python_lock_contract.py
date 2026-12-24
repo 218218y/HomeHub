@@ -43,8 +43,6 @@ def inputs_for(app, root=ROOT):
         *shared["project"]["dependencies"],
         *shared["build-system"]["requires"],
     ]
-    if app == "lighting":
-        extras.append("pywin32==312")
     requirements = project / ("requirements-dev.txt" if app == "switcher" else "requirements.txt")
     return ["-r", str(requirements), *extras]
 
