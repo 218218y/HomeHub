@@ -30,7 +30,7 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
     port > 65535 ||
     broker === location.origin
   ) {
-    return { active: () => false, enable(/** @type {boolean} */ _value) {}, close() {} };
+    return { active: () => false, enable(/** @type {boolean} */ _value) {}, close: () => undefined };
   }
   const pair = /** @type {HTMLInputElement} */ (panel.querySelector('.archive-native-pair'));
   const open = /** @type {HTMLButtonElement} */ (panel.querySelector('.archive-native-open'));
@@ -209,6 +209,7 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
     enable(value) {
       panel.hidden = !value;
     },
+    /** @returns {Promise<unknown> | undefined} */
     close() {
       const previous = session;
       clear();

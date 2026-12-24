@@ -232,7 +232,7 @@ export function playerAudioState(player) {
 
 /**
  * @param {{
- *   id: string, buttons: {talk: HTMLButtonElement}, owner?: string | undefined, player?: Player | undefined,
+ *   id: string, buttons: {talk: HTMLButtonElement}, owner?: string | undefined, player?: Player | null | undefined,
  *   features?: {talkPCMA?: boolean, talkWideband?: boolean} | undefined
  * }} camera
  * @param {HTMLElement} status
@@ -689,7 +689,7 @@ export function bindLiveTalk(
     /** @type {Turn} */
     const turn = {
       view: camera.owner,
-      player: camera.player,
+      player: camera.player ?? undefined,
       pcma,
       format: encoderFormat,
       frameDuration,

@@ -7,9 +7,9 @@ type Profile = keyof typeof labels;
 type Quality = {
   dimensions?: string;
   available?: boolean;
-  original?: boolean;
-  requested?: 'low' | 'high';
-  pending?: boolean;
+  original?: boolean | undefined;
+  requested?: 'low' | 'high' | undefined;
+  pending?: boolean | undefined;
   applying?: boolean;
   failed?: boolean;
 };
