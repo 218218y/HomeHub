@@ -183,7 +183,7 @@ pub(crate) async fn start(
         completed: Vec::new(),
     });
     {
-        let _definitions = app.map_views.lock().intact();
+        let _definitions = app.maps.definitions.lock().intact();
         // Sync/edit may change the definition during the network preflight.
         // Compare the original, not the temporary settings, under the same
         // lock used for definition mutations. Removal restores the held map.

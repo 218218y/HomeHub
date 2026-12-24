@@ -1,10 +1,19 @@
 use super::*;
+use crate::access::valid_shortcut_query;
 use crate::account::switch_device;
 use crate::command_api::{CommandRequest, execute};
 use crate::device_runtime::update_freshness;
+use crate::diagnostics::{camera_diagnostic_summary, dnd_presentation};
+use crate::web::asset_cache_control;
 use axum::body::Body;
+use axum::extract::{Path, Request};
+use axum::http::{Method, header};
+use axum::response::{IntoResponse, Response};
 use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
+use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 #[test]
 fn dnd_diagnostics_distinguish_snapshot_projection_from_raw_probe_without_exporting_times() {
@@ -1172,14 +1181,14 @@ async fn switches_while_previous_robot_is_busy_and_routes_coordinator_by_device(
     assert_eq!(
         ready["engine"],
         json!(Uuid::new_v5(
-            &first_runtime.dreame_boot,
+            &first_runtime.run.boot,
             &previous.to_be_bytes()
         ))
     );
     assert_ne!(
         ready["engine"],
         json!(Uuid::new_v5(
-            &second_runtime.dreame_boot,
+            &second_runtime.run.boot,
             &second_runtime.live.read().unwrap().epoch.to_be_bytes()
         ))
     );
@@ -1286,9 +1295,9 @@ async fn live_map_interest_lasts_only_as_long_as_the_scoped_events_response() {
         .await
         .into_response();
     let visible = events(State(app.clone()), uri).await.into_response();
-    assert_eq!(app.live_map_viewers.load(Ordering::Relaxed), 1);
+    assert_eq!(app.maps.viewers.load(Ordering::Relaxed), 1);
     drop(passive);
-    assert_eq!(app.live_map_viewers.load(Ordering::Relaxed), 1);
+    assert_eq!(app.maps.viewers.load(Ordering::Relaxed), 1);
     drop(visible);
-    assert_eq!(app.live_map_viewers.load(Ordering::Relaxed), 0);
+    assert_eq!(app.maps.viewers.load(Ordering::Relaxed), 0);
 }

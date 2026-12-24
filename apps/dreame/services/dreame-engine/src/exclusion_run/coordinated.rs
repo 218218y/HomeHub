@@ -9,7 +9,7 @@ pub(crate) async fn arm_coordinated(
     Path(device): Path<Uuid>,
 ) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let _binding = app.coordination_binding.lock().intact();
+    let _binding = app.run.binding.lock().intact();
     if app.live.read().intact().selected_device() != Some(device)
         || blocked(&app.data_dir, device)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
@@ -45,7 +45,7 @@ pub(crate) async fn disarm_coordinated(
     Path(device): Path<Uuid>,
 ) -> Api<Value> {
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let _binding = app.coordination_binding.lock().intact();
+    let _binding = app.run.binding.lock().intact();
     if app.live.read().intact().selected_device() != Some(device) || blocked(&app.data_dir, device)
     {
         return Err(StatusCode::CONFLICT);
@@ -65,7 +65,7 @@ pub(crate) async fn disarm_coordinated(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
         }
-        *app.dreame_run_lease.lock().intact() = None;
+        *app.run.lease.lock().intact() = None;
         app.manual_control.cancel_pending(device);
         live.epoch
     };
@@ -124,7 +124,7 @@ pub(crate) async fn set_execution_authority(
     if !idle || stopped(&stop).is_err() {
         return Err(StatusCode::CONFLICT);
     }
-    let _binding = app.coordination_binding.lock().intact();
+    let _binding = app.run.binding.lock().intact();
     {
         #[allow(clippy::readonly_write_lock)]
         let live = app.live.write().intact();
@@ -145,7 +145,7 @@ pub(crate) async fn set_execution_authority(
         };
         durable_json(&receipts, "coordinated.lock", &marker)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        *app.dreame_run_lease.lock().intact() = None;
+        *app.run.lease.lock().intact() = None;
         app.manual_control.cancel_pending(device);
     }
     app.update(epoch, |live| {
@@ -187,7 +187,7 @@ pub(crate) async fn grant_coordinated(
     if !coordination_bound(&app.data_dir, device) || live.selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
-    let mut current = app.dreame_run_lease.lock().intact();
+    let mut current = app.run.lease.lock().intact();
     let Some(grant) = grant else {
         *current = None;
         return Ok(Json(json!({"granted": false})));
@@ -387,7 +387,7 @@ pub(crate) async fn reconcile_closed_run(
     fs::remove_file(path(&app.data_dir, device)).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     drop(live);
     publish_lock(&app, device);
-    app.map_updates.send_modify(|n| *n += 1);
+    app.maps.updates.send_modify(|n| *n += 1);
     Ok(Json(json!({"state": "clear"})))
 }
 
@@ -806,7 +806,7 @@ pub(crate) async fn cleanup_coordinated(
                     // apply before the restriction is removed.
                     && (guard.admitted.is_none() || guard.stopped.is_some()
                         || (Activity::of(&live.snapshot) == Activity::Quiet
-                            && app.release_watch.lock().intact().allows(
+                            && app.run.release_watch.lock().intact().allows(
                                 run,
                                 guard,
                                 Instant::now(),
@@ -941,7 +941,7 @@ pub(crate) async fn cleanup_coordinated(
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         publish_lock(&app, device);
     }
-    app.map_updates.send_modify(|n| *n += 1);
+    app.maps.updates.send_modify(|n| *n += 1);
     Ok(Json(
         json!({"state": "restored", "nextMapSignature": next_signature}),
     ))

@@ -549,7 +549,7 @@ fn coordinated_dispatch_requires_its_device_stage_and_both_lease_clocks() {
         permit: Uuid::new_v4(),
     };
     assert!(check_lease(&app, device, Some(&link)).is_err());
-    *app.dreame_run_lease.lock().unwrap() = Some(LocalLease {
+    *app.run.lease.lock().unwrap() = Some(LocalLease {
         device,
         link: link.clone(),
         wall_deadline: timestamp() + 6000,
@@ -569,7 +569,8 @@ fn coordinated_dispatch_requires_its_device_stage_and_both_lease_clocks() {
         )
         .is_err()
     );
-    app.dreame_run_lease
+    app.run
+        .lease
         .lock()
         .unwrap()
         .as_mut()
@@ -577,7 +578,7 @@ fn coordinated_dispatch_requires_its_device_stage_and_both_lease_clocks() {
         .wall_deadline = 0;
     assert!(check_lease(&app, device, Some(&link)).is_err());
     {
-        let mut guard = app.dreame_run_lease.lock().unwrap();
+        let mut guard = app.run.lease.lock().unwrap();
         let lease = guard.as_mut().unwrap();
         lease.wall_deadline = timestamp() + 6000;
         lease.monotonic_deadline = Instant::now();
@@ -600,7 +601,7 @@ async fn shared_intent_acknowledgement_is_bound_to_the_local_attempt() {
         permit: Uuid::new_v4(),
     };
     let digest = "a".repeat(64);
-    *app.dreame_run_lease.lock().unwrap() = Some(LocalLease {
+    *app.run.lease.lock().unwrap() = Some(LocalLease {
         device,
         link: link.clone(),
         wall_deadline: timestamp() + 1000,
@@ -622,7 +623,7 @@ async fn shared_intent_acknowledgement_is_bound_to_the_local_attempt() {
             .await
             .is_err()
     );
-    *app.dreame_run_lease.lock().unwrap() = None;
+    *app.run.lease.lock().unwrap() = None;
     assert!(
         await_shared_intent(&app, device, &other, &digest, &stop)
             .await

@@ -67,19 +67,19 @@ async fn a_panic_under_any_lock_of_any_robot_is_a_fault_that_health_reports() {
             panic!("receipts");
         },
         |app| {
-            let _held = app.dreame_run_lease.lock().unwrap();
+            let _held = app.run.lease.lock().unwrap();
             panic!("run lease");
         },
         |app| {
-            let _held = app.stage_refusal.lock().unwrap();
+            let _held = app.run.refusal.lock().unwrap();
             panic!("stage refusal");
         },
         |app| {
-            let _held = app.shortcut_control.lock().unwrap();
+            let _held = app.run.controls.lock().unwrap();
             panic!("shortcut control");
         },
         |app| {
-            let _held = app.release_watch.lock().unwrap();
+            let _held = app.run.release_watch.lock().unwrap();
             panic!("release watch");
         },
         |app| {
@@ -87,11 +87,11 @@ async fn a_panic_under_any_lock_of_any_robot_is_a_fault_that_health_reports() {
             panic!("device gates");
         },
         |app| {
-            let _held = app.map_views.lock().unwrap();
+            let _held = app.maps.definitions.lock().unwrap();
             panic!("map views");
         },
         |app| {
-            let _held = app.coordination_binding.lock().unwrap();
+            let _held = app.run.binding.lock().unwrap();
             panic!("coordination binding");
         },
         |app| {

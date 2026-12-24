@@ -83,7 +83,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         input.command,
         commands::Request::Pause | commands::Request::Resume
     );
-    let in_shortcut = app.shortcut_control.lock().intact().is_some();
+    let in_shortcut = app.run.controls.lock().intact().is_some();
     let armed = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
     if let Some(run) = input.expected_hold
         && (!armed

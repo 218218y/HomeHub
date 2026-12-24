@@ -74,7 +74,7 @@ pub(crate) struct RefusedStage {
 }
 
 fn store(app: &Bridge, device: Uuid, link: &StageLink, reason: &'static str, permanent: bool) {
-    *app.stage_refusal.lock().intact() = Some(RefusedStage {
+    *app.run.refusal.lock().intact() = Some(RefusedStage {
         device,
         link: link.clone(),
         reason,
@@ -104,7 +104,7 @@ pub(super) fn record_unsupported(app: &Bridge, device: Uuid, link: &StageLink) {
 }
 
 pub(super) fn clear_refusal(app: &Bridge, link: &StageLink) {
-    let mut current = app.stage_refusal.lock().intact();
+    let mut current = app.run.refusal.lock().intact();
     if current.as_ref().is_some_and(|old| &old.link == link) {
         *current = None;
     }
@@ -116,7 +116,8 @@ pub(crate) async fn read_refusal(
     State(app): State<App>,
     Path(device): Path<Uuid>,
 ) -> Result<Json<RefusedStage>, StatusCode> {
-    app.stage_refusal
+    app.run
+        .refusal
         .lock()
         .intact()
         .clone()

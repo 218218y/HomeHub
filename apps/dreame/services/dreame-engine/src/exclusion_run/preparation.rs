@@ -25,7 +25,7 @@ pub(crate) fn coordinated_shortcut(
     expected: &living_kitchen::Saved,
     levels: &ShortcutOverrides,
 ) -> Result<living_kitchen::Saved, StatusCode> {
-    let _definitions = app.map_views.lock().intact();
+    let _definitions = app.maps.definitions.lock().intact();
     living_kitchen::active(
         &app.live.read().intact(),
         device,

@@ -347,17 +347,22 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
         )
     };
     let Some((run, guard)) = held else {
-        *app.release_watch.lock().intact() = ReleaseWatch::default();
+        *app.run.release_watch.lock().intact() = ReleaseWatch::default();
         return;
     };
     let Some(held_at) = guard.held else {
         return;
     };
     let now = Instant::now();
-    let wanted = app.release_watch.lock().intact().wants_dispatch_read(now);
+    let wanted = app
+        .run
+        .release_watch
+        .lock()
+        .intact()
+        .wants_dispatch_read(now);
     let sent = wanted.then(|| start_was_sent(&app.journal, device, held_at));
     let Some(Due { expected, .. }) = ({
-        let mut watch = app.release_watch.lock().intact();
+        let mut watch = app.run.release_watch.lock().intact();
         if let Some(sent) = sent {
             watch.note_dispatch(sent, now);
         }
@@ -394,7 +399,7 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
         // robot meanwhile, so it is looked up again before anything is requested.
         let removing = {
             let live = app.live.read().intact();
-            let mut watch = app.release_watch.lock().intact();
+            let mut watch = app.run.release_watch.lock().intact();
             if live.epoch != epoch
                 || live.selected_device() != Some(device)
                 || live.shortcut_hold != Some((run, guard))

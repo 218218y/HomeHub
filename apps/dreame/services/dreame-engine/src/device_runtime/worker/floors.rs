@@ -124,7 +124,7 @@ impl Worker<'_> {
 
     /// Follows the robot closely while somebody looks at the map.
     pub(super) fn follow_for_viewers(&mut self) {
-        if self.app.live_map_viewers.load(Ordering::Relaxed) == 0
+        if self.app.maps.viewers.load(Ordering::Relaxed) == 0
             || !idle(self.pending_progress.as_ref())
         {
             return;
@@ -188,7 +188,8 @@ impl Worker<'_> {
 
     fn refresh_result(&self, request: u64, status: &'static str) {
         self.app
-            .map_refresh_result
+            .maps
+            .refresh_result
             .send_replace(Some(crate::map_api::RefreshResult {
                 epoch: self.epoch,
                 request,

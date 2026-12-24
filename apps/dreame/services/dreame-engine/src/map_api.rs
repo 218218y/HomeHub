@@ -60,7 +60,7 @@ pub(super) struct RefreshResult {
 }
 
 pub(super) async fn refresh_map(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
-    let mut results = app.map_refresh_result.subscribe();
+    let mut results = app.maps.refresh_result.subscribe();
     let (epoch, request) = {
         let live = app.live.read().intact();
         if live.selected_device() != Some(device) {
@@ -70,7 +70,7 @@ pub(super) async fn refresh_map(State(app): State<App>, Path(device): Path<Uuid>
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
         let mut request = 0;
-        app.map_updates.send_modify(|n| {
+        app.maps.updates.send_modify(|n| {
             *n += 1;
             request = *n;
         });
@@ -148,7 +148,7 @@ pub(super) async fn save_view(
     Path((device, id)): Path<(Uuid, i64)>,
     Json(view): Json<views::View>,
 ) -> Result<Response, StatusCode> {
-    let _gate = app.map_views.lock().intact();
+    let _gate = app.maps.definitions.lock().intact();
     known_view(&app, device, id)?;
     if !view.valid() {
         return Err(StatusCode::BAD_REQUEST);
@@ -179,7 +179,7 @@ pub(super) async fn save_shortcuts(
     Path((device, id)): Path<(Uuid, i64)>,
     Json(change): Json<views::ShortcutChange>,
 ) -> Api<Vec<views::Shortcut>> {
-    let _gate = app.map_views.lock().intact();
+    let _gate = app.maps.definitions.lock().intact();
     known_view(&app, device, id)?;
     views::update_shortcuts(&app.data_dir, device, id, change)
         .map(Json)

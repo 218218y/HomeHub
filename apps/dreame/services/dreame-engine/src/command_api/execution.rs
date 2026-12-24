@@ -395,7 +395,7 @@ fn record(
         }
     }
     if receipt.is_ok() && matches!(input.command, Request::EditMap { .. }) {
-        app.map_updates.send_modify(|n| *n += 1);
+        app.maps.updates.send_modify(|n| *n += 1);
     }
     ledger::settle(app, input.id, receipt);
     receipt
