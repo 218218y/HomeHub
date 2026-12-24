@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import type { MapData } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
-import { localizedRoom } from './MapView';
+import { localizedRoom } from './map/roomNames';
 import { Modal } from './Modal';
 import { read } from './api';
 

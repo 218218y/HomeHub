@@ -7,7 +7,7 @@ import type {
   NativeShortcutTask,
 } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
-import { localizedRoom } from './MapView';
+import { localizedRoom } from './map/roomNames';
 import {
   appendNativeRooms,
   changeNativeMode,

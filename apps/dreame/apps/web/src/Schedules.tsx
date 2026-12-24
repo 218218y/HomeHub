@@ -11,7 +11,7 @@ import {
   type Snapshot,
 } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
-import { localizedRoom } from './MapView';
+import { localizedRoom } from './map/roomNames';
 import { Modal } from './Modal';
 import { demoMaps } from './demo';
 import type { MapRepository } from './map-repository';

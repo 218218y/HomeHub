@@ -4,7 +4,7 @@ import { SlidersHorizontal } from 'lucide-react';
 import type { Receipt, MapData, MapEdit, RoomProfilesReport } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { read } from './api';
-import { localizedRoom } from './MapView';
+import { localizedRoom } from './map/roomNames';
 import { Modal } from './Modal';
 
 const suctionKeys = ['quiet', 'standard', 'strong', 'turbo'] as const satisfies readonly TextKey[];
