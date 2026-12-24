@@ -1,5 +1,22 @@
 import { readJson } from './bounded-json.js';
+
+/**
+ * The picture that can be recorded now. `mediaMs` is the presented time, where the source has one.
+ * @typedef {{generation: string, audio: boolean, mediaMs?: number | undefined}} Live
+ * @typedef {Live & {camera: string, view: string | undefined}} Source
+ * @typedef {{
+ *   id: string, tab: string, camera: string, view: string | undefined, generation: string, audio: boolean,
+ *   mediaMs: number | undefined
+ * }} Operation
+ * @typedef {{
+ *   id: string, state: string, filename?: string, durationMs?: number, audio?: boolean, reason?: string,
+ *   error?: string, ticket?: unknown
+ * }} Receipt
+ */
+
+/** @type {Set<string | undefined>} */
 const working = new Set(['arming', 'recording', 'finalizing']);
+/** @type {Partial<Record<string, string>>} */
 const warnings = {
   recordingBusy: 'כבר פועלת הקלטה או שמספר ההקלטות המרבי הגיע.',
   recordingSourceBusy: 'המצלמה קוראת כרגע את רשימת ההקלטות. אפשר להתחיל להקליט כשהקריאה תסתיים.',
@@ -18,6 +35,7 @@ const warnings = {
   sourceClosed: 'חיבור המצלמה נסגר במהלך ההקלטה.',
 };
 
+/** @param {number} milliseconds */
 function elapsed(milliseconds) {
   const seconds = Math.floor(milliseconds / 1000);
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
@@ -25,8 +43,17 @@ function elapsed(milliseconds) {
     .join(':');
 }
 
+/**
+ * @param {{id: string, owner: string, card: HTMLElement, buttons: {record: HTMLButtonElement}}} camera
+ * @param {string} tab
+ * @param {{
+ *   source: () => Live | undefined, includeAudio: () => boolean,
+ *   unavailable: () => string | undefined, mount?: string
+ * }} options
+ */
 export function bindLiveRecording(camera, tab, { source, includeAudio, unavailable, mount = '' }) {
-  return bindMediaRecording(camera.buttons.record, camera.card.querySelector('.live-recording'), tab, {
+  const panel = /** @type {HTMLElement} */ (camera.card.querySelector('.live-recording'));
+  return bindMediaRecording(camera.buttons.record, panel, tab, {
     source() {
       const live = source();
       return live && { ...live, camera: camera.id, view: camera.owner };
@@ -38,6 +65,16 @@ export function bindLiveRecording(camera, tab, { source, includeAudio, unavailab
   });
 }
 
+/**
+ * @param {HTMLButtonElement} button
+ * @param {HTMLElement} panel
+ * @param {string} tab
+ * @param {{
+ *   source: () => Source | undefined, unavailable: () => string | undefined, label: string,
+ *   includeAudio?: () => boolean, signal?: AbortSignal, mount?: string, request?: typeof fetch,
+ *   downloadPath?: (ticket: string) => string, retryStart?: boolean
+ * }} options
+ */
 export function bindMediaRecording(
   button,
   panel,
@@ -54,19 +91,31 @@ export function bindMediaRecording(
     retryStart = true,
   },
 ) {
-  const status = panel.querySelector('.live-recording-status');
-  const clock = panel.querySelector('.live-recording-time');
-  const download = panel.querySelector('button');
-  let operation,
-    snapshot,
-    timer,
-    pending = false,
-    error,
-    closed = false,
-    automaticDownload,
-    downloadRequest,
-    stopping;
+  const status = /** @type {HTMLElement} */ (panel.querySelector('.live-recording-status'));
+  const clock = /** @type {HTMLOutputElement} */ (panel.querySelector('.live-recording-time'));
+  const download = /** @type {HTMLButtonElement} */ (panel.querySelector('button'));
+  const listening = signal ? { signal } : {};
+  /** @type {Operation | undefined} */
+  let operation;
+  /** @type {Receipt | undefined} */
+  let snapshot;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  let pending = false;
+  /** @type {string | undefined} */
+  let error;
+  let closed = false;
+  /** @type {Operation | undefined} */
+  let automaticDownload;
+  /** @type {Operation | undefined} */
+  let downloadRequest;
+  /** @type {{request: Operation, result: Promise<void>} | undefined} */
+  let stopping;
 
+  /**
+   * @param {'start' | 'status' | 'stop' | 'ticket'} action
+   * @param {Operation} request
+   */
   async function call(action, request, keepalive = false) {
     const { camera, ...body } = request;
     const signal = AbortSignal.timeout(4500);
@@ -77,22 +126,24 @@ export function bindMediaRecording(
       keepalive,
       signal,
     });
-    const data = await readJson(response, signal, 64 * 1024);
-    if (!response.ok) throw new Error(data.error);
+    const data = /** @type {Receipt | undefined} */ (await readJson(response, signal, 64 * 1024));
+    if (!response.ok) throw new Error(data?.error);
     if (
-      action !== 'ticket' &&
-      (data?.id !== request.id ||
-        (!working.has(data.state) && !['ready', 'partial', 'failed'].includes(data.state)) ||
-        (data.filename !== undefined &&
-          (!['ready', 'partial'].includes(data.state) ||
-            typeof data.filename !== 'string' ||
-            !/^[A-Za-z0-9_.-]{1,120}\.mp4$/.test(data.filename))))
+      !data ||
+      (action !== 'ticket' &&
+        (data.id !== request.id ||
+          (!working.has(data.state) && !['ready', 'partial', 'failed'].includes(data.state)) ||
+          (data.filename !== undefined &&
+            (!['ready', 'partial'].includes(data.state) ||
+              typeof data.filename !== 'string' ||
+              !/^[A-Za-z0-9_.-]{1,120}\.mp4$/.test(data.filename)))))
     ) {
       throw new Error('invalidRecordingReceipt');
     }
     return data;
   }
 
+  /** @param {Operation} request */
   function presented(request) {
     const available = source();
     if (available?.generation === request.generation && available.mediaMs !== undefined)
@@ -100,6 +151,7 @@ export function bindMediaRecording(
     return request;
   }
 
+  /** @param {Operation} request @param {string} filename */
   async function downloadFile(request, filename) {
     downloadRequest = request;
     render();
@@ -115,7 +167,7 @@ export function bindMediaRecording(
       link.click();
       link.remove();
     } catch (issue) {
-      if (operation === request && !closed) error = issue.message;
+      if (operation === request && !closed) error = /** @type {Error} */ (issue).message;
     } finally {
       if (downloadRequest === request) {
         downloadRequest = undefined;
@@ -124,10 +176,11 @@ export function bindMediaRecording(
     }
   }
 
+  /** @param {Receipt} next */
   function accept(next) {
     if (snapshot && !working.has(snapshot.state) && working.has(next.state)) return;
     snapshot = next;
-    if (closed || !next.filename || automaticDownload === operation) return;
+    if (closed || !next.filename || !operation || automaticDownload === operation) return;
     automaticDownload = operation;
     void downloadFile(operation, next.filename);
   }
@@ -147,6 +200,7 @@ export function bindMediaRecording(
     else button.removeAttribute('aria-description');
     button.title = description ? `${action} · ${description}` : action;
     panel.hidden = !snapshot && !error && !pending;
+    /** @type {Partial<Record<string, string>>} */
     const messages = {
       arming: 'ממתין לפריים מפתח…',
       recording: snapshot?.audio ? 'מקליט' : 'מקליט וידאו בלבד',
@@ -155,7 +209,7 @@ export function bindMediaRecording(
       partial: 'נשמרה הקלטה חלקית',
       failed: 'ההקלטה נכשלה',
     };
-    const message = messages[snapshot?.state] ?? (pending ? 'מתחיל הקלטה…' : '');
+    const message = messages[snapshot?.state ?? ''] ?? (pending ? 'מתחיל הקלטה…' : '');
     const issue = error || snapshot?.reason;
     const note = issue ? (warnings[issue] ?? 'אירעה תקלה בהקלטה.') : '';
     const text = [message, note].filter(Boolean).join(' · ');
@@ -172,13 +226,14 @@ export function bindMediaRecording(
     timer = setTimeout(
       async () => {
         const request = operation;
+        if (!request) return;
         try {
           const next = await call('status', presented(request));
           if (operation !== request || closed || pending) return;
           error = undefined;
           accept(next);
         } catch (issue) {
-          if (operation === request && !closed) error = issue.message;
+          if (operation === request && !closed) error = /** @type {Error} */ (issue).message;
         }
         if (operation === request && !closed) {
           render();
@@ -193,6 +248,7 @@ export function bindMediaRecording(
     if (!operation || (!pending && !working.has(snapshot?.state))) return;
     const request = operation;
     if (stopping?.request === request) return stopping.result;
+    /** @type {{request: Operation, result: Promise<void>}} */
     const current = {
       request,
       result: call('stop', presented(request), true)
@@ -200,7 +256,7 @@ export function bindMediaRecording(
           if (operation === request) accept(next);
         })
         .catch(issue => {
-          if (operation === request) error = issue.message;
+          if (operation === request) error = /** @type {Error} */ (issue).message;
         })
         .finally(() => {
           if (stopping === current) stopping = undefined;
@@ -224,7 +280,8 @@ export function bindMediaRecording(
       }
       const available = source();
       if (!available) return;
-      const request = (operation = {
+      /** @type {Operation} */
+      const request = {
         id: crypto.randomUUID(),
         tab,
         camera: available.camera,
@@ -232,7 +289,8 @@ export function bindMediaRecording(
         generation: available.generation,
         audio: includeAudio(),
         mediaMs: available.mediaMs,
-      });
+      };
+      operation = request;
       error = snapshot = undefined;
       pending = true;
       render();
@@ -245,7 +303,7 @@ export function bindMediaRecording(
         if (operation === request) accept(next);
         if (closed || source()?.generation !== request.generation) await stop();
       } catch (issue) {
-        error = issue.message;
+        error = /** @type {Error} */ (issue).message;
         void call('stop', request, true).catch(() => {});
       } finally {
         pending = false;
@@ -255,16 +313,16 @@ export function bindMediaRecording(
         }
       }
     },
-    { signal },
+    listening,
   );
 
   download.addEventListener(
     'click',
     () => {
-      if (closed || !snapshot?.filename || download.disabled) return;
+      if (closed || !operation || !snapshot?.filename || download.disabled) return;
       void downloadFile(operation, snapshot.filename);
     },
-    { signal },
+    listening,
   );
 
   return {
