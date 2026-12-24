@@ -405,8 +405,18 @@ test('a refused exit names the cause when the service knows it, and an unconfirm
   page,
 }) => {
   let uncertain = false;
-  let reply: { status?: number; json: unknown } = { status: 409, json: { reason: 'robotNotReady' } };
-  const { posts } = await dockedRobot(page, { post: () => reply, stopUncertain: () => uncertain });
+  let reply: { status?: number; json: unknown; uncertain?: boolean } = {
+    status: 409,
+    json: { reason: 'robotNotReady' },
+  };
+  const { posts } = await dockedRobot(page, {
+    // The page reads the status every three seconds: the stop is uncertain only once this exit was sent.
+    post() {
+      uncertain = reply.uncertain === true;
+      return { status: reply.status, json: reply.json };
+    },
+    stopUncertain: () => uncertain,
+  });
   await page.goto('/');
   const exit = page
     .locator('.dashboard .drive-header-actions')
@@ -421,8 +431,7 @@ test('a refused exit names the cause when the service knows it, and an unconfirm
   reply = { status: 409, json: {} };
   await exit.click();
   await expect(page.getByRole('alert').filter({ hasText: 'The leave-dock command was refused' })).toBeVisible();
-  uncertain = true;
-  reply = { json: { state: 'uncertain' } };
+  reply = { json: { state: 'uncertain' }, uncertain: true };
   await exit.click();
   await expect(page.getByRole('alert').filter({ hasText: 'Leaving the dock was not confirmed' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: 'Stop could not be verified' })).toBeVisible();
