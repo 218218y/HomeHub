@@ -40,6 +40,8 @@
     "../public/camera-device-settings.js",
     "../public/video-zoom.js",
     "../public/archive-native.js",
-    "../public/archive-presentation.js"
+    "../public/archive-presentation.js",
+    "../public/archive-export.js",
+    "../public/live-recording.js"
   ]
 }
