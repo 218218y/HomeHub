@@ -19,6 +19,10 @@ In a fresh Camera profile opened directly, an old Home-origin preference can bec
 
 `shared/ui/presentation.css` defines the colours of every application under nine names: `--page`, `--surface`, `--raised`, `--edge`, `--text`, `--muted`, `--accent`, `--accent-soft` and `--warn`. The comment at its top says what each one is for. An application picks its values with `data-presentation` on the `html` element, and shared components use these names without a fallback. A colour that one application alone needs stays in its own style sheet under another name. `tests/presentation-assets.test.mjs` refuses a second definition of a palette name and a name that nothing defines.
 
+## Screen readers and the keyboard
+
+`tests/accessibility.test.mjs` opens every screen in `tests/screens.mjs` in Edge, light and dark, at desktop and phone width. It refuses a broken rule of axe-core (WCAG 2.2 A and AA, and its best practices), a control that the Tab key reaches outside the screen, and a focus that cannot be seen. It also opens each menu, dialog and page that those screens offer without sending anything to a device. A new screen is added to `tests/screens.mjs`. axe-core cannot measure the contrast of text over a gradient or an image, and no check here replaces listening to a page with a real screen reader.
+
 ## Camera catalogue and map views
 
 - A cached Camera tile is presentation data. An unverified tile can show its existing layout and let the user stop a queued request, mute or leave an open view. New playback, retries and actions requiring current capabilities depend on catalogue verification. An existing player follows the playback policy and can close independently of the catalogue.

@@ -352,7 +352,7 @@ export function App() {
               <i />
             </span>
             <div className="identity">
-              <h3 dir="auto">{heading(device)}</h3>
+              <h2 dir="auto">{heading(device)}</h2>
               <p dir="auto">{[device.room, device.model].filter(Boolean).join(' · ')}</p>
             </div>
           </div>
@@ -494,7 +494,7 @@ export function App() {
                     </button>
                   </div>
                   <div className="identity">
-                    <h3 dir="auto">{heading(device)}</h3>
+                    <h2 dir="auto">{heading(device)}</h2>
                     <p dir="auto">{[device.room, device.model].filter(Boolean).join(' · ')}</p>
                   </div>
                   <div className="reading">
@@ -601,9 +601,9 @@ export function App() {
           </div>
           {!shown.length && (
             <div className="empty">
-              <h3>
+              <h2>
                 {!connected ? freshnessLabel(feed) : devices.length ? 'אין מכשירים בתצוגה זו' : 'ממתין לגילוי מכשירים'}
-              </h3>
+              </h2>
             </div>
           )}
         </section>

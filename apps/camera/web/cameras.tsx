@@ -63,6 +63,7 @@ export function LiveWorkspace() {
         </div>
       </header>
       <main className="cameras-main">
+        <h1 className="sr-only">מצלמות</h1>
         <div id="reorder-hint" className="workspace-note" hidden>
           <span id="edit-camera-guide">לחצו על שם כדי לערוך אותו. </span>לחצו לחיצה ארוכה על תמונת המצלמה, גררו ושחררו
           מעל החלונית המסומנת, או שנו את הסדר בעזרת החצים.

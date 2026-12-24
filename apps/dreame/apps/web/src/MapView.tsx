@@ -1288,10 +1288,10 @@ export function MapView(props: Props) {
               className="orientation"
               dir="ltr"
               title={t('resetAngle')}
-              aria-label={t('resetAngle')}
+              aria-label={`${t('resetAngle')} · ${angle}°`}
               onClick={() => updateView({ ...view, rotation: 0 })}
             >
-              <span>↑</span>
+              <span aria-hidden="true">↑</span>
               <b>{angle}°</b>
             </button>
             <svg

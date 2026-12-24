@@ -25,7 +25,7 @@ export function RecordingWorkspace() {
           </div>
         </div>
         <div className="review-layout">
-          <div className="review-grid" aria-label="חלוניות הקלטה"></div>
+          <div className="review-grid" role="group" aria-label="חלוניות הקלטה"></div>
           <template id="review-tile-template">
             <section className="review-video">
               <div className="review-tile-heading">
@@ -43,7 +43,7 @@ export function RecordingWorkspace() {
                   <span id="review-camera-count"></span>
                   <CameraIcon name="chevron-left" />
                 </summary>
-                <div id="review-camera" aria-label="מצלמות לצפייה"></div>
+                <div id="review-camera" role="group" aria-label="מצלמות לצפייה"></div>
                 <p className="review-camera-limit">עד ארבע מצלמות, עדשה אחת מכל מצלמה</p>
               </details>
               <p id="review-selection-message" className="archive-status" role="status"></p>

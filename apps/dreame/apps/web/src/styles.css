@@ -121,6 +121,7 @@ nav button:not([aria-current="page"]):hover { background: var(--raised); }
 .side-language { display: flex; align-items: center; justify-content: center; gap: 7px; background: none; border: 0; border-radius: 8px; padding: 7px; color: var(--control-text); font-size: 13px; }
 .side-language:hover { background: var(--accent-soft); }
 main { min-width: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .secondary-button:not(:disabled, [aria-pressed="true"]):hover { background: var(--accent-soft); }
 .content { max-width: 1740px; margin: auto; padding: 12px 18px; }
 h1 { font-size: clamp(28px, 3.08vw, 47px); letter-spacing: -.047em; line-height: 1.05; font-weight: 760; overflow-wrap: anywhere; }

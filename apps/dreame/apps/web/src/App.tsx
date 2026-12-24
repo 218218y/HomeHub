@@ -1614,6 +1614,7 @@ export function App() {
       </aside>
 
       <main>
+        {page === 'control' && <h1 className="sr-only">{t(page)}</h1>}
         <header className="mobile-brand">
           {brand}
           {themeButton}

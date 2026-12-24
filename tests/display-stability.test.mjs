@@ -8,31 +8,8 @@ import { components } from '../scripts/dev/config.mts';
 import { startComponent } from '../scripts/dev/server.mts';
 import { installMockLiveTransport } from './camera-playback-fixture.mjs';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
+import { readiness, screens } from './screens.mjs';
 import { testWorkspace } from './workspace.mjs';
-
-const screens = [
-  ['hub', '/', 'camera-hub.theme', 'light', '#f5f3ee'],
-  ['hub', '/manage/', 'camera-hub.theme', 'light', '#f5f3ee'],
-  ['camera', '/cameras/', 'camera-hub.theme', 'light', '#f5f3ee'],
-  ['camera', '/cameras/recordings/', 'camera-hub.theme', 'light', '#f5f3ee'],
-  ['lighting', '/', 'homehub.theme', 'light', '#f4f7f5'],
-  ['switcher', '/', 'switcher-theme', 'light', '#f3f5ed'],
-  ['aircare', '/', 'aircare-theme', 'light', '#edf4f3'],
-  ['climate', '/', 'climate.display-theme', 'dark', '#101c1b'],
-  // Dreame opens the real vacuum unless this browser chose the demonstration; the demonstration map is measured here.
-  ['dreame', '/', 'dreame.lang', 'en', '#f5f7f4', { 'dreame.mode': 'demo' }],
-];
-const readiness = {
-  'hub/': '#home-apps > a',
-  'hub/manage/': '#services [data-state="ready"]',
-  'camera/cameras/': '#camera-grid .camera-card:not([data-catalog-pending])',
-  'camera/cameras/recordings/': '#review-selection-message',
-  'lighting/': '.connection[data-online="true"]',
-  'switcher/': '.work .device',
-  'aircare/': '.panel.air',
-  'climate/': '.device-grid > *',
-  'dreame/': '.map-canvas',
-};
 
 function maximumSessionShift(entries) {
   let first = -Infinity,
