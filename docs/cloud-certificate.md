@@ -59,13 +59,13 @@ scripts\Prepare-CloudCertificate.bat -PackageDirectory "%USERPROFILE%\Downloads"
 
 ## 4. הפעלת HomeHub
 
-הפעילו `scripts\Setup-CloudLocal.bat` כמנהל **באותו חשבון** והקלידו `SETUP`. הוא מאמת את שרשרת התעודה, שם ה־SAN, תוקף וזוג המפתח; שומר גיבוי ל־lan.json הקודם, בוחר `tlsSource: "acme"`, מוסיף מיפוי hosts ל־127.0.0.1 רק לשם השער ומרענן DNS. הוא לא פותח פורטים או מתקין root CA. אם קיימת הגדרת LAN מרכזית, שימו לב שזו החלפה למצב מחשב עצמאי. להגדרת LAN מרכזית ידנית עם מקור ACME השתמשו ב־`scripts\Configure-CloudLan.bat --acme <local IPv4> <private CIDR>` והגדירו DNS פנימי וחומת אש בנפרד. אין לכתוב את כתובת האתר הציבורי ל־hosts.
+הפעילו `scripts\Setup-CloudLocal.bat` כמנהל **באותו חשבון** והקלידו `SETUP`. הוא מאמת את שרשרת התעודה, שם ה־SAN, תוקף וזוג המפתח; שומר גיבוי ל־gateways.json הקודם, בוחר `tlsSource: "acme"`, מוסיף מיפוי hosts ל־127.0.0.1 רק לשם השער ומרענן DNS. הוא לא פותח פורטים או מתקין root CA. אם קיימת הגדרת LAN מרכזית, שימו לב שזו החלפה למצב מחשב עצמאי. להגדרת LAN מרכזית ידנית עם מקור ACME השתמשו ב־`scripts\Configure-CloudLan.bat --acme <local IPv4> <private CIDR>` והגדירו DNS פנימי וחומת אש בנפרד. אין לכתוב את כתובת האתר הציבורי ל־hosts.
 
 קבצים ישנים `lan-cert.pem` ו־`lan-key.pem` נשארים ללא שינוי. התאימות הקודמת זמינה במפורש באמצעות `scripts\Setup-CloudLocal.bat -UseExistingPem` או `scripts\Configure-CloudLan.bat --this-pc`; אין fallback אוטומטי מתעודת ACME כושלת לתעודה פרטית. אין להסיר CA ישן באופן אוטומטי: אם הותקן בעבר mkcert, יש לבדוק שימושים אחרים לפני הסרתו.
 
 ## 5. בדיקת קבלה
 
-ודאו ש־HomeHub המעודכן פועל. הריצו `Manage.cmd lan-status` במשתמש הרגיל. צפוי `listening: true`, `certificateSource: "acme"`, `certificateExpiresAt` בתאריך עתידי, `error: null` וכתובת `127.0.0.1`. אם עדיין מופיע מקור local, בדקו שהגרסה החדשה של Platform מותקנת וש־lan.json אכן מעודכן. לאחר שינוי התצורה, אפשר לתת לשער לבצע את בדיקת התעודה המחזורית או להפעיל מחדש את השירות בדרך הרגילה.
+ודאו ש־HomeHub המעודכן פועל. הריצו `Manage.cmd lan-status` במשתמש הרגיל. צפוי `listening: true`, `certificateSource: "acme"`, `certificateExpiresAt` בתאריך עתידי, `error: null` וכתובת `127.0.0.1`. אם עדיין מופיע מקור local, בדקו שהגרסה החדשה של Platform מותקנת וש־gateways.json אכן מעודכן. לאחר שינוי התצורה, אפשר לתת לשער לבצע את בדיקת התעודה המחזורית או להפעיל מחדש את השירות בדרך הרגילה.
 
 הריצו `scripts\Test-CloudGateways.bat` במשתמש הרגיל, לא כמנהל. הוא קורא בלבד ובודק לכל שער באתר: DNS, HTTPS באמצעות curl ללא עקיפת אימות, תשובת `/homehub-probe` לשער המקומי, ותעודה תקינה לשער המרוחק (במחשב הבית צפוי 403, כי הוא עצמו אינו מכשיר מורשה); וגם שהאתר הציבורי עונה ושמדיניות האבטחה שלו מתירה את שני השערים. אם נכשל, אין לעקוף TLS. בדקו במידת הצורך `https://home-lan.bargig-furniture.com:38739/` ב־Edge. פתחו `https://home.bargig-furniture.com/` ולחצו התחברות לבית; אשרו Local network/Loopback network access אם נדרש. צרו חשבון רק אם אין: `Manage.cmd lan-account list` ואז `Manage.cmd lan-account set household control all` (מחליף מפתח אם שם כבר קיים). אין לשתף את מפתח הגישה. בדקו מצלמות, הקלטות, מעבר בין מכשירים וחזרה לבית. מסגרת האתר אמורה לשמור את הדומיין הציבורי בשורת הכתובת.
 

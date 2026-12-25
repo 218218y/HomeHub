@@ -1,6 +1,6 @@
 import type { Server } from 'node:https';
 import { join } from 'node:path';
-import { exists, optional } from './paths.mts';
+import { optional } from './paths.mts';
 import { gatewayHost } from './gateway-host.mts';
 import type { HostTls } from './gateway-host.mts';
 import { gatewayFailure, gatewayPath, gatewaySettings, listenerIdPattern } from './gateway-network.mts';
@@ -9,8 +9,7 @@ import type { GatewayNetworkSettings, GatewayPath } from './gateway-network.mts'
 // gateways.json (format 2) names up to four HTTPS listeners of one Platform process,
 // for example "local" on 127.0.0.1 and "remote" on the Tailscale address. Each has its
 // own lifecycle, certificate, status and session binding; the accounts are shared.
-// Without gateways.json, lan.json is the single legacy listener. lan.json is never
-// rewritten here, so an older Platform still finds its own configuration after a rollback.
+// Without gateways.json there is no HTTPS listener.
 
 export const maxListeners = 4;
 export interface ListenerEntry {
@@ -20,22 +19,15 @@ export interface ListenerEntry {
   readonly error: Error | null;
 }
 export interface GatewayConfiguration {
-  readonly source: 'gateways.json' | 'lan.json' | null;
-  readonly legacyConfigIgnored: boolean;
+  readonly source: 'gateways.json' | null;
   readonly listeners: ReadonlyMap<string, ListenerEntry>;
 }
 const plain = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 export const noGateway: GatewayConfiguration = Object.freeze({
   source: null,
-  legacyConfigIgnored: false,
   listeners: new Map(),
 });
-
-/** The listener name a legacy lan.json takes on: its scope decides, as it does for the cloud site's path. */
-export function legacyListenerId(value: unknown) {
-  return plain(value) && value.scope === 'tailnet' ? 'remote' : 'local';
-}
 
 /** Two listeners must not claim one socket, one hostname (one cookie host), or two different framing sites. */
 function conflicts(a: GatewayNetworkSettings, b: GatewayNetworkSettings) {
@@ -85,23 +77,11 @@ function entries(values: Record<string, unknown>, reserved: readonly number[]) {
 }
 
 /**
- * Parse the configuration. `gateways` is gateways.json, `undefined` when it does not exist; `lan` is
- * lan.json, read only without gateways.json; `legacyPresent` says that an unread lan.json exists.
- * A malformed gateways.json invalidates every listener; one invalid listener does not affect the others.
+ * Parse the contents of gateways.json, `undefined` when it does not exist.
+ * A malformed file invalidates every listener; one invalid listener does not affect the others.
  */
-export function gatewayConfiguration(
-  files: { gateways?: unknown; lan?: unknown; legacyPresent?: boolean },
-  reserved: readonly number[] = [],
-): GatewayConfiguration {
-  if (files.gateways === undefined) {
-    if (files.lan === undefined || files.lan === null) return noGateway;
-    return Object.freeze({
-      source: 'lan.json',
-      legacyConfigIgnored: false,
-      listeners: entries({ [legacyListenerId(files.lan)]: files.lan }, reserved),
-    });
-  }
-  const file = files.gateways;
+export function gatewayConfiguration(file: unknown, reserved: readonly number[] = []): GatewayConfiguration {
+  if (file === undefined) return noGateway;
   if (
     !plain(file) ||
     Object.keys(file).some(key => key !== 'format' && key !== 'listeners') ||
@@ -114,17 +94,13 @@ export function gatewayConfiguration(
   }
   return Object.freeze({
     source: 'gateways.json',
-    legacyConfigIgnored: files.legacyPresent === true,
     listeners: entries(file.listeners, reserved),
   });
 }
 
-/** The same reading for Platform and the configuration tools: gateways.json decides when it exists. */
+/** The same reading for Platform and the configuration tools. */
 export async function readGatewayConfiguration(directory: string, reserved: readonly number[] = []) {
-  const gateways: unknown = await optional(join(directory, 'gateways.json'), undefined);
-  if (gateways !== undefined)
-    return gatewayConfiguration({ gateways, legacyPresent: await exists(join(directory, 'lan.json')) }, reserved);
-  return gatewayConfiguration({ lan: await optional(join(directory, 'lan.json'), undefined) }, reserved);
+  return gatewayConfiguration(await optional(join(directory, 'gateways.json'), undefined), reserved);
 }
 
 type Settings = GatewayNetworkSettings;
@@ -241,7 +217,6 @@ export function gatewayListeners(services: ListenerServices, discoveryInterval =
       listening: listeners.some(listener => listener.listening),
       configuration: configuration.source,
       configError,
-      legacyConfigIgnored: configuration.legacyConfigIgnored,
       listeners,
     };
   }

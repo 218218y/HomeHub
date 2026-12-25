@@ -131,7 +131,7 @@ try {
     Write-Host "Renewal task: $($healthy[0].TaskName)"
     Write-Host 'PEM export and renewal task found.'
     if ($Gateway -eq 'local') { Write-Host 'Run scripts\Setup-CloudLocal.bat as Administrator to validate and activate the certificate.' }
-    else { Write-Host 'As the HomeHub user (not elevated), run scripts\Setup-Tailnet.bat check, then scripts\Setup-Tailnet.bat migrate (first time) or scripts\Setup-Tailnet.bat prepare --peer <device> --yes.' }
+    else { Write-Host 'As the HomeHub user (not elevated), run scripts\Setup-Tailnet.bat check, then scripts\Setup-Tailnet.bat prepare --peer <device> --yes.' }
     exit 0
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

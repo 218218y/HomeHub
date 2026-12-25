@@ -8,12 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { gatewayAccess, gatewaySettings } from '../platform/gateway-access.mts';
 import { loadFailureReason } from '../platform/gateway-host.mts';
-import {
-  gatewayConfiguration,
-  gatewayListeners,
-  legacyListenerId,
-  readGatewayConfiguration,
-} from '../platform/gateway-listeners.mts';
+import { gatewayConfiguration, gatewayListeners, readGatewayConfiguration } from '../platform/gateway-listeners.mts';
 import { gatewayBinding, gatewayFailure, gatewayPath, verifyGatewayInterface } from '../platform/gateway-network.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { testCertificate } from './tls-fixture.mjs';
@@ -83,25 +78,20 @@ test('A remote listener may take a sibling name of the site with its ACME certif
 });
 
 test('gateways.json names up to four listeners, keeps one bad listener from the others, and refuses ambiguous pairs', async t => {
-  const both = gatewayConfiguration({
-    gateways: { format: 2, listeners: { local: localConfig, remote: remoteConfig } },
-    legacyPresent: true,
-  });
+  const both = gatewayConfiguration({ format: 2, listeners: { local: localConfig, remote: remoteConfig } });
   assert.equal(both.source, 'gateways.json');
-  assert.equal(both.legacyConfigIgnored, true);
   assert.deepEqual([...both.listeners.keys()], ['local', 'remote']);
   assert.ok([...both.listeners.values()].every(entry => entry.settings && !entry.error && entry.requested));
   assert.equal(both.listeners.get('remote').settings.id, 'remote');
   // One listener that does not parse does not hold back the other one.
   const broken = gatewayConfiguration({
-    gateways: { format: 2, listeners: { local: localConfig, remote: { ...remoteConfig, subnets: ['100.64.0.0/10'] } } },
+    format: 2,
+    listeners: { local: localConfig, remote: { ...remoteConfig, subnets: ['100.64.0.0/10'] } },
   });
   assert.ok(broken.listeners.get('local').settings);
   assert.equal(broken.listeners.get('remote').settings, null);
   assert.equal(broken.listeners.get('remote').error.reason, 'configInvalid');
-  const disabled = gatewayConfiguration({
-    gateways: { format: 2, listeners: { local: { enabled: false }, remote: remoteConfig } },
-  });
+  const disabled = gatewayConfiguration({ format: 2, listeners: { local: { enabled: false }, remote: remoteConfig } });
   assert.equal(disabled.listeners.get('local').requested, false);
   assert.equal(disabled.listeners.get('local').settings, null);
   // Same socket, same name (one cookie host), or two different framing sites: every listener involved refuses.
@@ -109,10 +99,8 @@ test('gateways.json names up to four listeners, keeps one bad listener from the 
     const second = { ...localConfig, ...edit, scope: 'this-pc', subnets: ['127.0.0.1/32'], interfaceName: undefined };
     delete second.interfaceName;
     const conflict = gatewayConfiguration({
-      gateways: {
-        format: 2,
-        listeners: { local: localConfig, other: edit.hostname ? { ...localConfig, port: 38740 } : second },
-      },
+      format: 2,
+      listeners: { local: localConfig, other: edit.hostname ? { ...localConfig, port: 38740 } : second },
     });
     assert.deepEqual(
       [...conflict.listeners.values()].map(entry => [entry.settings, entry.error?.reason]),
@@ -123,12 +111,10 @@ test('gateways.json names up to four listeners, keeps one bad listener from the 
     );
   }
   const sites = gatewayConfiguration({
-    gateways: {
-      format: 2,
-      listeners: {
-        local: localConfig,
-        remote: { ...remoteConfig, hostname: 'home-remote.example.org', cloudOrigin: 'https://home.example.org' },
-      },
+    format: 2,
+    listeners: {
+      local: localConfig,
+      remote: { ...remoteConfig, hostname: 'home-remote.example.org', cloudOrigin: 'https://home.example.org' },
     },
   });
   assert.equal(sites.listeners.get('local').error.reason, 'conflict');
@@ -141,31 +127,20 @@ test('gateways.json names up to four listeners, keeps one bad listener from the 
     { format: 2, listeners: Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(id => [id, { enabled: false }])) },
   ]) {
     assert.throws(
-      () => gatewayConfiguration({ gateways: file }),
+      () => gatewayConfiguration(file),
       error => error.reason === 'configInvalid',
       JSON.stringify(file),
     );
   }
-  // Without gateways.json, lan.json is the one legacy listener, named by its scope.
-  assert.equal(legacyListenerId(tailscaleConfig), 'remote');
-  assert.equal(legacyListenerId(localConfig), 'local');
-  assert.deepEqual([...gatewayConfiguration({ lan: tailscaleConfig }).listeners.keys()], ['remote']);
-  assert.equal(gatewayConfiguration({ lan: localConfig }).source, 'lan.json');
-  assert.equal(gatewayConfiguration({}).source, null);
+  // Without gateways.json there is no listener; an older lan.json is not read.
+  assert.equal(gatewayConfiguration(undefined).source, null);
   const folder = await testWorkspace(t, 'gateway-files');
-  assert.equal((await readGatewayConfiguration(folder)).source, null);
-  await fs.writeFile(join(folder, 'lan.json'), JSON.stringify(tailscaleConfig));
-  const legacy = await readGatewayConfiguration(folder);
-  assert.deepEqual(
-    [legacy.source, legacy.legacyConfigIgnored, [...legacy.listeners.keys()]],
-    ['lan.json', false, ['remote']],
-  );
+  await fs.writeFile(join(folder, 'lan.json'), JSON.stringify(localConfig));
+  const none = await readGatewayConfiguration(folder);
+  assert.deepEqual([none.source, none.listeners.size], [null, 0]);
   await fs.writeFile(join(folder, 'gateways.json'), JSON.stringify({ format: 2, listeners: { local: localConfig } }));
   const current = await readGatewayConfiguration(folder);
-  assert.deepEqual(
-    [current.source, current.legacyConfigIgnored, [...current.listeners.keys()]],
-    ['gateways.json', true, ['local']],
-  );
+  assert.deepEqual([current.source, [...current.listeners.keys()]], ['gateways.json', ['local']]);
   await fs.writeFile(join(folder, 'gateways.json'), '{"format":2,');
   await assert.rejects(readGatewayConfiguration(folder));
 });
@@ -194,7 +169,7 @@ test('Each listener has its own lifecycle: a failing remote listener never holds
     events = [];
   const servers = new Map();
   const manager = gatewayListeners({
-    load: async () => gatewayConfiguration({ gateways: file }),
+    load: async () => gatewayConfiguration(file),
     verify: settings => verifyGatewayInterface(settings, interfaces),
     loadTls: async () => ({ options: {}, expiresAt: new Date(now + 90 * 86400000).toISOString() }),
     listen: async settings => {
@@ -639,10 +614,9 @@ test(
   },
 );
 
-test('The first gateways.json is proposed from lan.json and the kept backups, and is written only after every listener passes', async t => {
-  const { planGatewayMigration, applyGatewayMigration, currentListeners, saveGatewayListener } =
-    await import('../scripts/gateway-config.mts');
-  const folder = await testWorkspace(t, 'gateway-migration');
+test('A configuration tool refuses a listener that conflicts with the others and leaves the file as it was', async t => {
+  const { currentListeners, saveGatewayListener } = await import('../scripts/gateway-config.mts');
+  const folder = await testWorkspace(t, 'gateway-conflict');
   const local = {
     enabled: true,
     scope: 'this-pc',
@@ -652,43 +626,16 @@ test('The first gateways.json is proposed from lan.json and the kept backups, an
     subnets: ['127.0.0.1/32'],
     cloudOrigin: 'https://home.example.test',
   };
-  // The history a single listener left: Tailscale replaced lan.json and the tools kept the local listener as a backup.
-  await fs.writeFile(join(folder, 'lan.json'), JSON.stringify(tailscaleConfig));
-  const older = join(folder, 'lan-before-cloud-00000000-0000-4000-8000-000000000001.json');
-  const newer = join(folder, 'lan-before-tailnet-00000000-0000-4000-8000-000000000002.json');
-  await fs.writeFile(older, JSON.stringify({ ...local, port: 38740 }));
-  await fs.writeFile(newer, JSON.stringify(local));
-  await fs.utimes(older, new Date('2026-01-01'), new Date('2026-01-01'));
-  await fs.writeFile(join(folder, 'lan-before-tailnet-not-a-uuid.json'), JSON.stringify({ ...local, port: 38741 }));
-  assert.deepEqual(await currentListeners(folder), { source: 'lan.json', listeners: { remote: tailscaleConfig } });
-  const remote = { hostname: 'home-remote.example.test', port: 38739, cloudOrigin: 'https://home.example.test' };
-  const plan = await planGatewayMigration({ directory: folder, remote });
-  assert.deepEqual(plan.listeners, { local, remote: tailscaleConfig });
-  assert.match(plan.notes.join('\n'), /local: this-pc listener from lan-before-tailnet-00000000/);
-  // Without a valid certificate for the site's sibling name the remote listener keeps its Tailscale name.
-  assert.match(plan.notes.join('\n'), /No valid certificate for home-remote\.example\.test.*-Gateway remote/);
-  // Every listener passes its own preflight before anything is written.
-  await assert.rejects(applyGatewayMigration({ directory: folder, listeners: { local } }), /ENOENT|certificate/i);
+  assert.equal(await currentListeners(folder), undefined);
+  const save = (id, value) => saveGatewayListener({ directory: folder, id, value, interfaces: {} });
+  await assert.rejects(save('local', local), /ENOENT|certificate/i);
   assert.equal((await fs.readdir(folder)).includes('gateways.json'), false);
   await testCertificate(folder, 'DNS:lan.example.test');
-  const written = await applyGatewayMigration({ directory: folder, listeners: { local } });
-  assert.deepEqual(JSON.parse(await fs.readFile(written.path, 'utf8')), { format: 2, listeners: { local } });
-  assert.deepEqual(
-    JSON.parse(await fs.readFile(join(folder, 'lan.json'), 'utf8')),
-    tailscaleConfig,
-    'lan.json stays for a rollback',
-  );
-  await assert.rejects(planGatewayMigration({ directory: folder, remote }), /already exists/);
-  await assert.rejects(applyGatewayMigration({ directory: folder, listeners: { local } }), /appeared/);
-  // A listener that conflicts with the others is refused before the file changes.
-  const before = await fs.readFile(written.path, 'utf8');
-  await assert.rejects(
-    saveGatewayListener({ directory: folder, id: 'second', value: { ...local, port: 38742 }, interfaces: {} }),
-    /would not be valid.*conflict/,
-  );
-  assert.equal(await fs.readFile(written.path, 'utf8'), before);
-  const empty = await testWorkspace(t, 'gateway-migration-empty');
-  await assert.rejects(planGatewayMigration({ directory: empty, remote }), /No usable lan\.json/);
+  const { path } = await save('local', local);
+  const before = await fs.readFile(path, 'utf8');
+  assert.deepEqual(JSON.parse(before), { format: 2, listeners: { local } });
+  await assert.rejects(save('second', { ...local, port: 38742 }), /would not be valid.*conflict/);
+  assert.equal(await fs.readFile(path, 'utf8'), before);
 });
 
 test('Tailnet check names the DNS record, the ACME certificate and both listeners in the site mode', async () => {

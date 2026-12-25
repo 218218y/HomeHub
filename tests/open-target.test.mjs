@@ -39,7 +39,7 @@ const homeLan = {
   subnets: ['192.168.1.0/24'],
   cloudOrigin,
 };
-const gateways = listeners => gatewayConfiguration({ gateways: { format: 2, listeners } });
+const gateways = listeners => gatewayConfiguration({ format: 2, listeners });
 const open = (pin, configuration) => chooseOpenTarget(pin, local, configuration);
 const expected = (pin, target, reason, check = false, configured = site) => ({
   pin,
@@ -55,7 +55,7 @@ test('the shortcut checks the site regardless of gateway configuration', () => {
   for (const configuration of [
     gateways({ local: thisPc, remote }),
     gateways({ local: thisPc }),
-    gatewayConfiguration({ lan: thisPc }),
+    gateways({ local: thisPc }),
     gateways({ local: homeLan }),
     gateways({ remote }),
   ]) {

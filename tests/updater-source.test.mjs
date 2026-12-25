@@ -610,7 +610,6 @@ foreach ($scenario in $cases) {
         'scripts/gateway-config.mts',
         'scripts/configure-tailnet.mts',
         'scripts/tailnet-setup.mts',
-        'config/lan-tailnet.example.json',
         'config/gateways.example.json',
         'scripts/Configure-Tailnet.bat',
         'scripts/Setup-Tailnet.bat',

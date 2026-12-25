@@ -44,7 +44,7 @@ try {
         $hostname = ([uri]$remote).DnsSafeHost
         $listener = $config.listeners.remote
         $resolved = @(Resolve-Name $hostname)
-        if ($listener -and $listener.hostname -ne $hostname) { Note "The remote listener of this computer answers as $($listener.hostname), not $hostname (run scripts\Setup-Tailnet.bat migrate or prepare)." }
+        if ($listener -and $listener.hostname -ne $hostname) { Note "The remote listener of this computer answers as $($listener.hostname), not $hostname (run scripts\Setup-Tailnet.bat prepare)." }
         if ($listener -and $listener.hostname -eq $hostname) {
             if ($resolved.Count -eq 1 -and $resolved[0] -eq $listener.address) { Pass "Remote DNS: $hostname -> $($listener.address) (this computer's Tailscale address)" }
             else { Fail ("Remote DNS: $hostname resolves to " + ($(if ($resolved.Count) { $resolved -join ', ' } else { 'nothing' })) + "; the remote listener uses $($listener.address). Update the A record (DNS only).") }
