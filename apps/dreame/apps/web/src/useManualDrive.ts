@@ -49,6 +49,7 @@ const heartbeatMs = 200;
 export type Destination = { mapId: string; revision: string; point: Point };
 export type NavigationState =
   'ready' | 'navigationSending' | 'navigationAccepted' | 'navigationUnknown' | 'navigationStopping';
+// eslint-disable-next-line homehub/function-length -- Holding, stopping and docking share their states. Dividing them waits for a check with the robot itself.
 export function useManualDrive({
   device,
   csrf,
