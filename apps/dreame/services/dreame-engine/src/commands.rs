@@ -335,7 +335,39 @@ pub async fn execute(
         command = new_command;
         verify = new_verify;
     }
-    if let Err(error) = dispatch.record_check(&verify, &stop) {
+    let last = LastStep {
+        command: &command,
+        verify,
+        second_step: prerequisite.is_some(),
+        partial,
+    };
+    send_and_verify(robot, request, last, &mut stop, dispatch).await
+}
+
+/// The write that completes a request, and what the robot already did for it.
+struct LastStep<'a> {
+    command: &'a Command,
+    verify: Verify,
+    /// A switch was turned off first, so this is the second half of one change.
+    second_step: bool,
+    /// Something was already done, so a failure from here on is a partial result.
+    partial: bool,
+}
+
+async fn send_and_verify(
+    robot: &Robot,
+    request: &Request,
+    step: LastStep<'_>,
+    stop: &mut tokio::sync::watch::Receiver<u64>,
+    dispatch: &mut Dispatch<'_>,
+) -> anyhow::Result<Outcome> {
+    let LastStep {
+        command,
+        verify,
+        second_step,
+        partial,
+    } = step;
+    if let Err(error) = dispatch.record_check(&verify, stop) {
         return if partial {
             Ok(Outcome::Partial)
         } else {
@@ -345,13 +377,13 @@ pub async fn execute(
     // Once sending starts, transport errors and timeouts can both mean the command ran.
     let send_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let native_start = matches!(request, Request::StartNativeShortcut { .. });
-    let send_deadline = if prerequisite.is_some() || native_start {
+    let send_deadline = if second_step || native_start {
         send_deadline.min(dispatch.deadline)
     } else {
         send_deadline
     };
     let (code, uncertain) =
-        match tokio::time::timeout_at(send_deadline, send_once(robot, &command)).await {
+        match tokio::time::timeout_at(send_deadline, send_once(robot, command)).await {
             Ok(Ok(value)) => (value, false),
             Ok(Err(error))
                 if !native_start
@@ -382,7 +414,7 @@ pub async fn execute(
         3
     };
     let verify_deadline = tokio::time::Instant::now() + Duration::from_secs(verify_seconds);
-    let verify_deadline = if prerequisite.is_some() {
+    let verify_deadline = if second_step {
         verify_deadline.min(dispatch.deadline)
     } else {
         verify_deadline
@@ -397,7 +429,7 @@ pub async fn execute(
         (Some(Ok(Verification::OtherSettingsChanged)), _) => Outcome::SettingsChanged,
         // A completed first step and unverified final step are not a
         // successful composite action, even if transport acknowledged it.
-        _ if prerequisite.is_some() || partial && uncertain => Outcome::Partial,
+        _ if second_step || partial && uncertain => Outcome::Partial,
         _ if uncertain => Outcome::Unknown,
         (_, Some(0)) => Outcome::Accepted,
         _ => Outcome::Submitted,
@@ -823,6 +855,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sequence, each part of which starts from the state that the one before it left"
+    )]
     async fn composite_controls_confirm_shutdown_preserve_neighbors_and_persist_final_proof() {
         use dreame_cloud::http::BoxFuture;
         use dreame_cloud::{

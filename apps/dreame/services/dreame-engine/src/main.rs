@@ -91,7 +91,7 @@ fn routes(app: App) -> Router {
 }
 
 fn device_routes(app: App) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/health", get(health))
         .route("/api/v1/session", get(session))
         .route("/api/v1/events", get(events))
@@ -99,6 +99,43 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/logout", post(account::logout))
         .route("/api/v1/device", post(account::select_device))
         .route("/api/v1/default-device", post(default_device::change))
+        .route("/api/v1/history", get(history_api::get_history))
+        .route(
+            "/api/v1/history/{id}/map",
+            get(history_api::get_history_map),
+        )
+        .route(
+            "/api/v1/diagnostics/handoff-history",
+            get(history_api::handoff_history),
+        )
+        .route(
+            "/api/v1/schedules",
+            get(schedules::get_schedules).post(|| async { StatusCode::PRECONDITION_REQUIRED }),
+        )
+        .route("/api/v1/obstacles", get(get_obstacle_photos))
+        .route("/api/v1/obstacles/{id}/photo", get(get_obstacle_photo))
+        .route("/api/v1/diagnostics", get(diagnostics))
+        .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
+        .route("/api/v1/diagnostics/hardware", get(hardware_probe))
+        .route("/api/v1/drive", get(drive::status).post(drive::command))
+        .route(
+            "/api/v1/commands",
+            get(command_api::recent_receipts).post(command_api::issue),
+        )
+        .route(
+            "/api/v1/commands/{id}",
+            get(command_api::command_receipt).post(command_api::review_receipt),
+        );
+    coordination_routes(robot_routes(router))
+        .fallback(web)
+        .layer(DefaultBodyLimit::max(8192))
+        .layer(middleware::from_fn_with_state(app.clone(), protected))
+        .with_state(app)
+}
+
+/// The maps, shortcuts, runs and voice of one robot.
+fn robot_routes(router: Router<App>) -> Router<App> {
+    router
         .route(
             "/api/v1/devices/{device}/cleaning-defaults",
             get(cleaning_defaults::get).post(cleaning_defaults::change),
@@ -128,6 +165,45 @@ fn device_routes(app: App) -> Router {
             "/api/v1/devices/{device}/maps/{id}/exclusion-plans",
             get(living_kitchen::get).post(living_kitchen::change),
         )
+        .route(
+            "/api/v1/devices/{device}/maps/{id}/pass-presets",
+            get(pass_presets::list).post(pass_presets::change),
+        )
+        .route(
+            "/api/v1/devices/{device}/maps/{id}/exclusion-run",
+            get(exclusion_run::status).post(exclusion_run::start),
+        )
+        .route(
+            "/api/v1/devices/{device}/native-shortcuts",
+            get(native_shortcuts::list)
+                .post(native_shortcuts::editor::save)
+                .layer(DefaultBodyLimit::max(64 * 1024))
+                .layer(middleware::map_response(mark_native_write_refusals)),
+        )
+        .route(
+            "/api/v1/devices/{device}/native-shortcuts/{id}",
+            get(native_shortcuts::detail),
+        )
+        .route(
+            "/api/v1/devices/{device}/shortcut-aliases",
+            get(shortcut_aliases::list)
+                .post(shortcut_aliases::change)
+                .layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route("/api/v1/devices/{device}/voice", get(voice::status))
+        .route(
+            "/api/v1/devices/{device}/voice/official",
+            post(voice::official),
+        )
+        .route(
+            "/api/v1/devices/{device}/voice/custom",
+            post(voice::custom).layer(DefaultBodyLimit::max(voice::MAX_UPLOAD)),
+        )
+}
+
+/// What the HomeHub service on this computer asks of the engine. The page never calls these.
+fn coordination_routes(router: Router<App>) -> Router<App> {
+    router
         .route(
             "/internal/dreame/replica/{device}/{id}",
             get(living_kitchen::replica_get)
@@ -226,71 +302,6 @@ fn device_routes(app: App) -> Router {
             "/internal/dreame/run-backup-stop/{device}/{id}",
             post(exclusion_run::backup_stop).layer(DefaultBodyLimit::max(32 * 1024)),
         )
-        .route(
-            "/api/v1/devices/{device}/maps/{id}/pass-presets",
-            get(pass_presets::list).post(pass_presets::change),
-        )
-        .route(
-            "/api/v1/devices/{device}/maps/{id}/exclusion-run",
-            get(exclusion_run::status).post(exclusion_run::start),
-        )
-        .route(
-            "/api/v1/devices/{device}/native-shortcuts",
-            get(native_shortcuts::list)
-                .post(native_shortcuts::editor::save)
-                .layer(DefaultBodyLimit::max(64 * 1024))
-                .layer(middleware::map_response(mark_native_write_refusals)),
-        )
-        .route(
-            "/api/v1/devices/{device}/native-shortcuts/{id}",
-            get(native_shortcuts::detail),
-        )
-        .route(
-            "/api/v1/devices/{device}/shortcut-aliases",
-            get(shortcut_aliases::list)
-                .post(shortcut_aliases::change)
-                .layer(DefaultBodyLimit::max(4 * 1024)),
-        )
-        .route("/api/v1/history", get(history_api::get_history))
-        .route(
-            "/api/v1/history/{id}/map",
-            get(history_api::get_history_map),
-        )
-        .route(
-            "/api/v1/diagnostics/handoff-history",
-            get(history_api::handoff_history),
-        )
-        .route(
-            "/api/v1/schedules",
-            get(schedules::get_schedules).post(|| async { StatusCode::PRECONDITION_REQUIRED }),
-        )
-        .route("/api/v1/obstacles", get(get_obstacle_photos))
-        .route("/api/v1/obstacles/{id}/photo", get(get_obstacle_photo))
-        .route("/api/v1/diagnostics", get(diagnostics))
-        .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
-        .route("/api/v1/diagnostics/hardware", get(hardware_probe))
-        .route("/api/v1/drive", get(drive::status).post(drive::command))
-        .route(
-            "/api/v1/commands",
-            get(command_api::recent_receipts).post(command_api::issue),
-        )
-        .route(
-            "/api/v1/commands/{id}",
-            get(command_api::command_receipt).post(command_api::review_receipt),
-        )
-        .route("/api/v1/devices/{device}/voice", get(voice::status))
-        .route(
-            "/api/v1/devices/{device}/voice/official",
-            post(voice::official),
-        )
-        .route(
-            "/api/v1/devices/{device}/voice/custom",
-            post(voice::custom).layer(DefaultBodyLimit::max(voice::MAX_UPLOAD)),
-        )
-        .fallback(web)
-        .layer(DefaultBodyLimit::max(8192))
-        .layer(middleware::from_fn_with_state(app.clone(), protected))
-        .with_state(app)
 }
 
 fn lock_data_store(data_dir: &std::path::Path) -> anyhow::Result<std::fs::File> {

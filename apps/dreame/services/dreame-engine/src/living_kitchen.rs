@@ -345,138 +345,192 @@ pub(super) async fn change(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<Change>,
 ) -> Api<ResultView> {
-    if let Change::SaveZone {
+    match change {
+        Change::SaveZone {
+            revision,
+            bounds,
+            margin_mm,
+            previous,
+            expected,
+            name,
+        } => {
+            let zone = ZoneChange {
+                revision,
+                bounds,
+                margin_mm,
+                previous,
+                expected,
+                name,
+            };
+            save_zone(&app, device, floor, zone).await
+        }
+        Change::Rename { id, expected, name } => rename(&app, device, floor, id, &expected, &name),
+        Change::Remove { id, expected } => remove(&app, device, floor, id, expected.as_ref()),
+        Change::Preview { .. } | Change::Save { .. } => {
+            preview_or_save(&app, device, floor, change).await
+        }
+    }
+}
+
+struct ZoneChange {
+    revision: String,
+    bounds: Bounds,
+    margin_mm: u16,
+    previous: Option<Uuid>,
+    expected: Option<Saved>,
+    name: String,
+}
+
+/// Keeps one marked area, new or in place of an earlier one.
+async fn save_zone(app: &App, device: Uuid, floor: i64, zone: ZoneChange) -> Api<ResultView> {
+    let ZoneChange {
         revision,
         bounds,
         margin_mm,
         previous,
         expected,
         name,
-    } = &change
+    } = zone;
+    let (robot, epoch) = robot_context(app)?;
+    active(
+        &app.live.read().intact(),
+        device,
+        floor,
+        Some(&revision),
+        Some(epoch),
+    )?;
+    let (map, _) = tokio::time::timeout(
+        Duration::from_secs(10),
+        maps::read_exclusion_target(&robot, floor, &revision),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|_| StatusCode::CONFLICT)?;
+    let mut calibration = Calibration {
+        revision: revision.clone(),
+        room_ids: Vec::new(),
+        table_exclusion: bounds,
+        margin_mm,
+        mop_passes: 1,
+    };
+    calibration.room_ids =
+        zone_rooms(&map, &calibration).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let name = checked_name(&name)?;
+    let _gate = app.maps.definitions.lock().intact();
+    active(
+        &app.live.read().intact(),
+        device,
+        floor,
+        Some(&revision),
+        Some(epoch),
+    )?;
+    let mut entries = saved(app, device, floor)?;
+    if let Some(id) = previous {
+        if expected.is_none() {
+            return Err(StatusCode::CONFLICT);
+        }
+        check_edit(app, device, floor, &entries, id, expected.as_ref())?;
+    }
+    if entries
+        .iter()
+        .any(|entry| Some(entry.id) != previous && entry.name == name)
+        || previous.is_none() && entries.len() >= MAX_PLANS
     {
-        let (robot, epoch) = robot_context(&app)?;
-        active(
-            &app.live.read().intact(),
-            device,
-            floor,
-            Some(revision),
-            Some(epoch),
-        )?;
-        let (map, _) = tokio::time::timeout(
-            Duration::from_secs(10),
-            maps::read_exclusion_target(&robot, floor, revision),
-        )
-        .await
-        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-        .map_err(|_| StatusCode::CONFLICT)?;
-        let mut calibration = Calibration {
-            revision: revision.clone(),
-            room_ids: Vec::new(),
-            table_exclusion: *bounds,
-            margin_mm: *margin_mm,
-            mop_passes: 1,
-        };
-        calibration.room_ids =
-            zone_rooms(&map, &calibration).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
-        let name = checked_name(name)?;
-        let _gate = app.maps.definitions.lock().intact();
-        active(
-            &app.live.read().intact(),
-            device,
-            floor,
-            Some(revision),
-            Some(epoch),
-        )?;
-        let mut entries = saved(&app, device, floor)?;
-        if let Some(id) = previous {
-            if expected.is_none() {
-                return Err(StatusCode::CONFLICT);
-            }
-            check_edit(&app, device, floor, &entries, *id, expected.as_ref())?;
-        }
-        if entries
-            .iter()
-            .any(|entry| Some(entry.id) != *previous && entry.name == name)
-            || previous.is_none() && entries.len() >= MAX_PLANS
-        {
-            return Err(StatusCode::CONFLICT);
-        }
-        let entry = Saved {
-            format: FORMAT,
-            id: previous.unwrap_or_else(Uuid::new_v4),
-            name,
-            mode: PlanMode::Sweep,
-            sweep_passes: None,
-            settings: PlanSettings::default(),
-            base_signature: Some(
-                crate::exclusion_run::signature(&map)
-                    .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?,
-            ),
-            strategy: None,
-            calibration,
-        };
-        if let Some(id) = previous {
-            *entries
-                .iter_mut()
-                .find(|entry| entry.id == *id)
-                .ok_or(StatusCode::CONFLICT)? = entry;
-        } else {
-            entries.insert(0, entry);
-        }
-        persist(&app, device, floor, &entries)?;
-        return Ok(Json(ResultView {
-            preview: None,
-            saved: entries,
-        }));
+        return Err(StatusCode::CONFLICT);
     }
-    if let Change::Rename { id, expected, name } = &change {
-        let name = checked_name(name)?;
-        let _gate = app.maps.definitions.lock().intact();
-        let live = app.live.read().intact();
-        if live.selected_device() != Some(device) {
-            return Err(StatusCode::CONFLICT);
-        }
-        let mut entries = saved(&app, device, floor)?;
-        check_edit(&app, device, floor, &entries, *id, Some(expected))?;
-        if entries
-            .iter()
-            .any(|entry| entry.id != *id && entry.name == name)
-        {
-            return Err(StatusCode::CONFLICT);
-        }
-        let entry = entries
+    let entry = Saved {
+        format: FORMAT,
+        id: previous.unwrap_or_else(Uuid::new_v4),
+        name,
+        mode: PlanMode::Sweep,
+        sweep_passes: None,
+        settings: PlanSettings::default(),
+        base_signature: Some(
+            crate::exclusion_run::signature(&map).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?,
+        ),
+        strategy: None,
+        calibration,
+    };
+    if let Some(id) = previous {
+        *entries
             .iter_mut()
-            .find(|entry| entry.id == *id)
-            .ok_or(StatusCode::CONFLICT)?;
-        entry.name = name;
-        persist(&app, device, floor, &entries)?;
-        return Ok(Json(ResultView {
-            preview: None,
-            saved: entries,
-        }));
+            .find(|entry| entry.id == id)
+            .ok_or(StatusCode::CONFLICT)? = entry;
+    } else {
+        entries.insert(0, entry);
     }
-    if let Change::Remove { id, expected } = &change {
-        let _gate = app.maps.definitions.lock().intact();
-        let live = app.live.read().intact();
-        active(&live, device, floor, None, None)?;
-        let mut entries = saved(&app, device, floor)?;
-        check_edit(&app, device, floor, &entries, *id, expected.as_ref())?;
-        let before = entries.len();
-        entries.retain(|entry| entry.id != *id);
-        if before == entries.len() {
-            return Err(StatusCode::CONFLICT);
-        }
-        persist(&app, device, floor, &entries)?;
-        return Ok(Json(ResultView {
-            preview: None,
-            saved: entries,
-        }));
+    persist(app, device, floor, &entries)?;
+    Ok(Json(ResultView {
+        preview: None,
+        saved: entries,
+    }))
+}
+
+fn rename(
+    app: &App,
+    device: Uuid,
+    floor: i64,
+    id: Uuid,
+    expected: &Saved,
+    name: &str,
+) -> Api<ResultView> {
+    let name = checked_name(name)?;
+    let _gate = app.maps.definitions.lock().intact();
+    let live = app.live.read().intact();
+    if live.selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
     }
+    let mut entries = saved(app, device, floor)?;
+    check_edit(app, device, floor, &entries, id, Some(expected))?;
+    if entries
+        .iter()
+        .any(|entry| entry.id != id && entry.name == name)
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let entry = entries
+        .iter_mut()
+        .find(|entry| entry.id == id)
+        .ok_or(StatusCode::CONFLICT)?;
+    entry.name = name;
+    persist(app, device, floor, &entries)?;
+    Ok(Json(ResultView {
+        preview: None,
+        saved: entries,
+    }))
+}
+
+fn remove(
+    app: &App,
+    device: Uuid,
+    floor: i64,
+    id: Uuid,
+    expected: Option<&Saved>,
+) -> Api<ResultView> {
+    let _gate = app.maps.definitions.lock().intact();
+    let live = app.live.read().intact();
+    active(&live, device, floor, None, None)?;
+    let mut entries = saved(app, device, floor)?;
+    check_edit(app, device, floor, &entries, id, expected)?;
+    let before = entries.len();
+    entries.retain(|entry| entry.id != id);
+    if before == entries.len() {
+        return Err(StatusCode::CONFLICT);
+    }
+    persist(app, device, floor, &entries)?;
+    Ok(Json(ResultView {
+        preview: None,
+        saved: entries,
+    }))
+}
+
+/// Checks a plan against the map as it is now, and keeps it when that was asked.
+async fn preview_or_save(app: &App, device: Uuid, floor: i64, change: Change) -> Api<ResultView> {
     let calibration = match &change {
         Change::Preview { calibration } | Change::Save { calibration, .. } => calibration,
         Change::Remove { .. } | Change::Rename { .. } | Change::SaveZone { .. } => unreachable!(),
     };
-    let (robot, epoch) = robot_context(&app)?;
+    let (robot, epoch) = robot_context(app)?;
     active(
         &app.live.read().intact(),
         device,
@@ -502,7 +556,7 @@ pub(super) async fn change(
         Some(&calibration.revision),
         Some(epoch),
     )?;
-    let mut entries = saved(&app, device, floor)?;
+    let mut entries = saved(app, device, floor)?;
     if let Change::Save {
         calibration,
         previous,
@@ -521,7 +575,7 @@ pub(super) async fn change(
         }
         let name = checked_name(&name)?;
         if let Some(previous) = previous {
-            check_edit(&app, device, floor, &entries, previous, expected.as_ref())?;
+            check_edit(app, device, floor, &entries, previous, expected.as_ref())?;
             let index = entries
                 .iter()
                 .position(|entry| entry.id == previous)
@@ -562,7 +616,7 @@ pub(super) async fn change(
                 calibration,
             },
         );
-        persist(&app, device, floor, &entries)?;
+        persist(app, device, floor, &entries)?;
     }
     Ok(Json(ResultView {
         preview: Some(report),

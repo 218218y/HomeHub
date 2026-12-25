@@ -82,18 +82,7 @@ pub(crate) async fn start_local_program(
         return Err(StatusCode::CONFLICT);
     }
     if let Some((selection, _)) = &native {
-        if app
-            .journal
-            .get(selection.request)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .is_some()
-            || app
-                .journal
-                .for_device(device)
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                .iter()
-                .any(|(_, entry)| entry.blocks_native_shortcut())
-        {
+        if shortcut_already_sent(&app, device, selection.request)? {
             return Err(StatusCode::CONFLICT);
         }
         record.local_shortcut = Some(release::ShortcutHold {
@@ -167,6 +156,21 @@ pub(crate) async fn start_local_program(
         let _ = phase(&app, device, &mut record, label);
     });
     receipt
+}
+
+/// Whether this request, or another native shortcut of the device, may already be with the robot.
+fn shortcut_already_sent(app: &App, device: Uuid, request: Uuid) -> Result<bool, StatusCode> {
+    Ok(app
+        .journal
+        .get(request)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .is_some()
+        || app
+            .journal
+            .for_device(device)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .iter()
+            .any(|(_, entry)| entry.blocks_native_shortcut()))
 }
 
 async fn start_native(
