@@ -117,7 +117,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/apps/camera/public/talk-capture.js" -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts","$root/hub/frontend/dreame-shortcut-contract.mts","$root/hub/frontend/camera-shortcut-contract.mts" -Destination $frontend.FullName
                 Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
-                    Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
+                    Where-Object { $_.Extension -in '.html','.css' } |
                     Copy-Item -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png" -Destination $frontend.FullName
                 & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary -HubOutputDirectory $frontend.FullName -BuildOnly:(!$runTests)

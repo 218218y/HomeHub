@@ -1,10 +1,10 @@
 import { promises as fs } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { codeDir, exists, generation } from './paths.mts';
 import { trustedRelease as verifyRelease } from './release-trust.mts';
 import { copyRelease, repairRelease } from './release-store.mts';
 import { assertFree, isolatedRegistry } from './processes.mts';
-import { legacySource, snapshotData, validateSnapshot } from './data.mts';
+import { snapshotData, validateSnapshot } from './data.mts';
 import { manageBackups } from './backup-store.mts';
 import {
   dataLayout,
@@ -241,8 +241,6 @@ export function createLifecycle({
         await assertFree(id, registry.ports).catch(() => {
           throw rejected('Port conflict. Check legacy services with Manage.cmd doctor.');
         });
-        if ((await legacySource(id)).length)
-          throw rejected('Legacy data found. Use Manage.cmd migrate for the first activation.');
       }
       const record: ReleaseIdentity = await copyRelease(id, source);
       if (current?.active.buildId === record.buildId) return { unchanged: true, buildId: record.buildId };
@@ -357,68 +355,5 @@ export function createLifecycle({
     });
   }
 
-  async function migrate(id: ComponentId, sourcePackage: string, sourceDirectory?: string, engineConfig?: string) {
-    return runMaintenance([id], 'migrate', async () => {
-      if (await state(id)) throw rejected('Migration requires a component without an active HomeHub release');
-      const sources = sourceDirectory ? [resolve(sourceDirectory)] : await legacySource(id);
-      if (sources.length !== 1) throw rejected('Choose the legacy data directory explicitly');
-      await assertFree(id, registry.ports).catch(() => {
-        throw rejected('Stop the legacy launcher and service before migration');
-      });
-      const [source] = sources;
-      if (!source) throw rejected('Legacy data directory is missing');
-      const stat = await fs.stat(source);
-      if (!stat.isDirectory()) throw rejected('Legacy data directory is missing');
-      const spec = dataLayout(componentSpec(registry, id), 1);
-      if (spec.database && !(await exists(join(source, spec.database))))
-        throw rejected('Legacy SQLite database is missing');
-      if (id === 'camera' && !engineConfig) throw rejected('Supply the legacy go2rtc.yaml path');
-      const verified: ReleaseIdentity = await copyRelease(id, sourcePackage);
-      if (id === 'dreame' && (await exists(join(source, 'session.dpapi')))) {
-        const { execFile } = await import('node:child_process');
-        const { promisify } = await import('node:util');
-        const path = join(source, 'session.dpapi');
-        await promisify(execFile)(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            [
-              "$ErrorActionPreference='Stop'",
-              'Add-Type -AssemblyName System.Security',
-              '$blob=[IO.File]::ReadAllBytes($env:HOMEHUB_DPAPI_PROBE)',
-              '$value=[Security.Cryptography.ProtectedData]::Unprotect($blob,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)',
-              '[Array]::Clear($value,0,$value.Length)',
-            ].join('; '),
-          ],
-          { windowsHide: true, timeout: 10000, env: { ...process.env, HOMEHUB_DPAPI_PROBE: path } },
-        ).catch(() => {
-          throw rejected('The Dreame vault requires the original Windows account.');
-        });
-      }
-      const { restartPending } = await transition(
-        id,
-        null,
-        { buildId: verified.buildId, generation: idValue() },
-        verified,
-        source,
-        {
-          snapshotSchema: 1,
-          ...(id === 'camera' &&
-            engineConfig && {
-              prepare: (target: string) => fs.copyFile(resolve(engineConfig), join(target, 'go2rtc.yaml')),
-              sourceLayout: (spec: SnapshotSpec) => ({
-                ...spec,
-                requiredPersistent: (spec.requiredPersistent ?? []).filter(name => name !== 'go2rtc.yaml'),
-              }),
-            }),
-        },
-      );
-      await event(id, 'migrate', restartPending ? 'restartPending' : 'ready');
-      return { id, version: verified.version, ...(restartPending && { restartPending }) };
-    });
-  }
-
-  return { repair, transition, update, change, rollback, migrate, resume, verifyTrial };
+  return { repair, transition, update, change, rollback, resume, verifyTrial };
 }

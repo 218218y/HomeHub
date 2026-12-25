@@ -25,7 +25,6 @@ export const cameraPublicAssets = Object.freeze([
   'archive-view.js',
   'archive-window.js',
   'bounded-json.js',
-  'browser-state.js',
   'camera-card-review.js',
   'camera-http.js',
   'camera-inventory.js',

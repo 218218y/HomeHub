@@ -64,11 +64,6 @@ test('All real source pages and entry modules are served by Vite', { timeout: 18
           assert.equal(unavailable.status, 403);
           const sameSite = await fetch(c.origin + '/health', { headers: { 'Sec-Fetch-Site': 'same-site' } });
           assert.equal(sameSite.status, 403);
-          const bridge = await fetch(c.origin + '/camera-browser-state');
-          assert.ok(
-            bridge.headers.get('content-security-policy').includes('frame-ancestors ' + components.camera.origin),
-          );
-          assert.ok((await bridge.text()).includes('/assets/camera-browser-state.js'));
           const manage = await fetch(c.origin + '/manage/');
           assert.equal(manage.status, 200);
           const manageHtml = await manage.text();

@@ -287,15 +287,15 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   const workspace = await testWorkspace(t, 'lifecycle', () => shutdown?.());
   const data = join(workspace, 'data');
   const install = join(workspace, 'install');
-  const legacy = join(workspace, 'legacy');
+  const localAppData = join(workspace, 'local-app-data');
   const env = {
     ...process.env,
     HOMEHUB_DATA: data,
     HOMEHUB_INSTALL: install,
     HOMEHUB_TEST_LOCAL_ONLY: '1',
     HOMEHUB_LIGHTING_TEST_SCOPE: id(),
-    LOCALAPPDATA: legacy,
-    ProgramData: join(workspace, 'legacy-system'),
+    LOCALAPPDATA: localAppData,
+    ProgramData: join(workspace, 'program-data'),
   };
   // Use the source registry as the expected contract, not the installed runtime's response.
   // Registration, Home cards and LAN exposure are distinct policies.
@@ -1981,80 +1981,49 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     },
   );
 
-  await t.test('migrate a legacy SQLite database without modifying the source', async migration => {
-    const oldData = join(legacy, 'SwitcherLocal');
-    const oldDb = join(oldData, 'switcher.sqlite3');
-    await fs.mkdir(oldData, { recursive: true });
-    const seed = new DatabaseSync(oldDb);
-    try {
-      seed.exec(
-        "PRAGMA journal_mode=WAL; CREATE TABLE homehub_acceptance (value TEXT); INSERT INTO homehub_acceptance VALUES ('legacy');",
+  await t.test('restore a portable backup into an installation that never had the component', async restoring => {
+    assert.ok(portable, 'The portable backup of an earlier step is required');
+    await cli('shutdown');
+    await cli('wait-exit');
+    const newWorkspace = await testWorkspace(restoring, 'portable');
+    env.HOMEHUB_INSTALL = join(newWorkspace, 'install');
+    env.HOMEHUB_DATA = join(newWorkspace, 'data');
+    const activeRuntime = async () => {
+      const build = (await fs.readFile(join(env.HOMEHUB_INSTALL, 'platform.active'), 'utf8')).trim();
+      return join(env.HOMEHUB_INSTALL, 'runtime', build);
+    };
+    const readNode = async (cmd, ...args) => {
+      const runtime = await activeRuntime();
+      const { stdout } = await exec(
+        join(runtime, 'node.exe'),
+        ['--no-warnings', join(runtime, 'cli.mjs'), cmd, ...args],
+        { cwd: newWorkspace, env, windowsHide: true },
       );
-      await cli('shutdown');
-      await cli('wait-exit');
-      const newWorkspace = await testWorkspace(migration, 'migration');
-      env.HOMEHUB_INSTALL = join(newWorkspace, 'install');
-      env.HOMEHUB_DATA = join(newWorkspace, 'data');
-      const readNode = async (cmd, ...args) => {
-        const key = (await fs.readFile(join(env.HOMEHUB_INSTALL, 'platform.active'), 'utf8')).trim();
-        const runtime = join(env.HOMEHUB_INSTALL, 'runtime', key);
-        const { stdout } = await exec(
-          join(runtime, 'node.exe'),
-          ['--no-warnings', join(runtime, 'cli.mjs'), cmd, ...args],
-          {
-            cwd: newWorkspace,
-            env,
-            windowsHide: true,
-          },
-        );
-        return JSON.parse(stdout);
-      };
-      await fs.mkdir(env.HOMEHUB_DATA, { recursive: true });
-      await fs.writeFile(join(env.HOMEHUB_DATA, 'homehub.json'), JSON.stringify({ ports }));
+      return JSON.parse(stdout);
+    };
+    await fs.mkdir(env.HOMEHUB_DATA, { recursive: true });
+    await fs.writeFile(join(env.HOMEHUB_DATA, 'homehub.json'), JSON.stringify({ ports }));
+    try {
+      await ps('Install', ['hub', '-PackagesOnly']);
+      const pointer = join(env.HOMEHUB_DATA, 'state/switcher.json');
+      await assert.rejects(fs.access(pointer), { code: 'ENOENT' });
+      const imported = await archiveCli(await activeRuntime(), passphrase, 'backup-import', encryptedBackup);
+      assert.deepEqual(imported, { id: portable.id, portable: true, verified: true });
+      const restored = await readNode('restore-portable', 'all', portable.id);
+      assert.deepEqual(restored.restored, ['switcher']);
+      const current = JSON.parse(await fs.readFile(pointer, 'utf8'));
+      assert.equal(current.desired, 'stopped');
+      const restoredDb = new DatabaseSync(
+        join(env.HOMEHUB_DATA, 'apps', 'switcher', current.active.generation, 'switcher.sqlite3'),
+      );
       try {
-        await ps('Manage', ['migrate', 'switcher', oldData]);
-        const next = JSON.parse(await fs.readFile(join(env.HOMEHUB_DATA, 'state/switcher.json'), 'utf8'));
-        const db = new DatabaseSync(
-          join(env.HOMEHUB_DATA, 'apps', 'switcher', next.active.generation, 'switcher.sqlite3'),
-        );
-        try {
-          assert.equal(db.prepare('SELECT value FROM homehub_acceptance').get().value, 'legacy');
-          db.exec("UPDATE homehub_acceptance SET value='new';");
-          assert.equal(seed.prepare('SELECT value FROM homehub_acceptance').get().value, 'legacy');
-        } finally {
-          db.close();
-        }
-        if (portable) {
-          // Remove only the synthetic installation pointer and retain its data to test a missing component.
-          await readNode('stop', 'switcher');
-          await fs.unlink(join(env.HOMEHUB_DATA, 'state/switcher.json'));
-          const build = (await fs.readFile(join(env.HOMEHUB_INSTALL, 'platform.active'), 'utf8')).trim();
-          const imported = await archiveCli(
-            join(env.HOMEHUB_INSTALL, 'runtime', build),
-            passphrase,
-            'backup-import',
-            encryptedBackup,
-          );
-          assert.deepEqual(imported, { id: portable.id, portable: true, verified: true });
-          const restored = await readNode('restore-portable', 'all', portable.id);
-          assert.deepEqual(restored.restored, ['switcher']);
-          const pointer = JSON.parse(await fs.readFile(join(env.HOMEHUB_DATA, 'state/switcher.json'), 'utf8'));
-          assert.equal(pointer.desired, 'stopped');
-          const restoredDb = new DatabaseSync(
-            join(env.HOMEHUB_DATA, 'apps', 'switcher', pointer.active.generation, 'switcher.sqlite3'),
-          );
-          try {
-            assert.equal(restoredDb.prepare('SELECT value FROM homehub_portable_marker').get().value, 'portable');
-          } finally {
-            restoredDb.close();
-          }
-        }
+        assert.equal(restoredDb.prepare('SELECT value FROM homehub_portable_marker').get().value, 'portable');
       } finally {
-        await readNode('shutdown').catch(() => {});
-        await readNode('wait-exit').catch(() => {});
+        restoredDb.close();
       }
     } finally {
-      seed.close();
+      await readNode('shutdown').catch(() => {});
+      await readNode('wait-exit').catch(() => {});
     }
   });
 });

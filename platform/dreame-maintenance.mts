@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { codeDir, data, generation, safeId } from './paths.mts';
-import { legacySource, recoverShortcuts, shortcutFiles } from './data.mts';
+import { recoverShortcuts, shortcutFiles } from './data.mts';
 import { trustedRelease as verifyRelease } from './release-trust.mts';
 import { event } from './events.mts';
 import { state } from './state.mts';
@@ -17,8 +17,6 @@ async function shortcutSources() {
   const sources = generations
     .filter(entry => entry.isDirectory() && safeId(entry.name))
     .map(entry => ({ id: entry.name, directory: join(directory, entry.name) }));
-  const [legacy] = await legacySource('dreame');
-  if (legacy) sources.push({ id: 'legacy', directory: legacy });
   return (
     await Promise.all(
       sources.map(async source => ({

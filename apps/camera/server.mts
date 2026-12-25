@@ -95,7 +95,6 @@ const securityHeaders = {
     "font-src 'self'",
     "media-src 'self' blob:",
     ["connect-src 'self'", 'ws://' + host + ':' + port, nativeArchive?.broker].filter(Boolean).join(' '),
-    'frame-src ' + home,
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -399,9 +398,6 @@ const server = createServer((req, res) =>
           200,
           'text/javascript',
           "export const mount = new URL('../', import.meta.url).pathname.slice(0, -1);\n" +
-            'export const home = mount ? location.origin : ' +
-            JSON.stringify(home) +
-            ';\n' +
             'export const nativeArchive = mount ? null : ' +
             JSON.stringify(nativeArchive) +
             ';\n',

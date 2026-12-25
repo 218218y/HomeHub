@@ -1,5 +1,4 @@
 export const layoutKey = 'camera-hub.layout.v1';
-export const themeKey = 'camera-hub.theme';
 export const layoutLimit = 6;
 const storageLimit = 65536;
 
@@ -18,10 +17,6 @@ function record(value) {
 /** @param {unknown} value @returns {value is Columns} */
 function column(value) {
   return value === 'auto' || value === '1' || value === '2' || value === '3' || value === '4';
-}
-/** @param {unknown} value @returns {value is Policy} */
-function policy(value) {
-  return value === 'keep' || value === 'balanced' || value === 'economy';
 }
 /** @param {unknown} value @returns {value is number} */
 function volume(value) {
@@ -116,31 +111,6 @@ function savedLayouts(value) {
     if (result.length === layoutLimit) break;
   }
   return result;
-}
-
-// A partially valid legacy document can still supply its valid preferences.
-// An array containing only broken saved layouts is not proof of local state
-// and must not prevent browser-state migration.
-/** @param {unknown} raw */
-export function validLayout(raw) {
-  const layout = parseLayout(raw);
-  return (
-    layout !== null &&
-    (column(layout.columns) ||
-      ids(layout.order) ||
-      ids(layout.large) ||
-      ids(layout.selected) ||
-      (Array.isArray(layout.layouts) && (!layout.layouts.length || savedLayouts(layout.layouts).length > 0)) ||
-      policy(layout.policy) ||
-      layout.engine === 'xiaomi' ||
-      layout.engine === 'go2rtc' ||
-      typeof layout.audioByDefault === 'boolean' ||
-      typeof layout.dualView === 'boolean' ||
-      typeof layout.groupRooms === 'boolean' ||
-      typeof layout.resumeSelection === 'boolean' ||
-      Object.keys(roomOrders(layout.roomOrders)).length > 0 ||
-      volume(layout.volume))
-  );
 }
 
 /** @param {unknown} raw @returns {Preferences} */

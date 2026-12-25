@@ -178,72 +178,6 @@ test(
       });
     }
 
-    await t.test(
-      'Camera imports a missing preference without replacing a choice made during transfer',
-      { timeout: 15000 },
-      async t => {
-        for (const mode of ['missing', 'choice', 'invalid']) {
-          const chooseDark = mode === 'choice';
-          const page = await browser.newPage();
-          t.after(() => page.close());
-          if (mode === 'invalid')
-            await page.addInitScript(() => {
-              if (location.pathname.startsWith('/cameras/') && localStorage.getItem('camera-hub.theme') === null) {
-                localStorage.setItem('camera-hub.theme', 'invalid');
-                localStorage.setItem('camera-hub.layout.v1', '{unfinished');
-              }
-            });
-          const gate = Promise.withResolvers();
-          const requested = Promise.withResolvers();
-          t.after(gate.resolve);
-          await page.route('**/camera-browser-state', async route => {
-            requested.resolve();
-            await gate.promise;
-            await route.fulfill({
-              contentType: 'text/html',
-              body: `<!doctype html><script>
-          addEventListener('message', event => parent.postMessage({ type: 'homehub-camera-preferences', values: {
-            'camera-hub.theme': ${JSON.stringify(chooseDark ? 'light' : 'dark')},
-            'camera-hub.layout.v1': '{"columns":"3"}',
-          } }, event.origin));
-        </script>`,
-            });
-          });
-          await page.goto(components.camera.origin + '/cameras/recordings/', { waitUntil: 'domcontentloaded' });
-          const requestTimeout = AbortSignal.timeout(2200);
-          await Promise.race([
-            requested.promise,
-            new Promise((_, reject) =>
-              requestTimeout.addEventListener('abort', () => reject(new Error('Migration was not requested')), {
-                once: true,
-              }),
-            ),
-          ]);
-          assert.equal(
-            await page.evaluate(() => localStorage.getItem('camera-hub.theme')),
-            mode === 'invalid' ? 'invalid' : null,
-          );
-          if (chooseDark) {
-            await page.getByRole('button', { name: 'מעבר למצב כהה' }).click();
-            await page.waitForFunction(() => localStorage.getItem('camera-hub.theme') === 'dark');
-          }
-          gate.resolve();
-          await page.waitForFunction(() => localStorage.getItem('camera-hub.layout.v1') === '{"columns":"3"}');
-          assert.deepEqual(
-            await page.evaluate(() => [
-              localStorage.getItem('camera-hub.theme'),
-              document.documentElement.dataset.theme,
-              document.querySelector('meta[name=theme-color]').content,
-            ]),
-            ['dark', chooseDark ? 'dark' : 'light', chooseDark ? '#111417' : '#f5f3ee'],
-          );
-          await page.reload();
-          assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
-          await page.close();
-        }
-      },
-    );
-
     await t.test('Cached camera tiles keep their geometry and cannot act until the source is verified', async t => {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
       t.after(() => page.close());
@@ -300,12 +234,6 @@ test(
       await page.addInitScript(origin => {
         if (location.origin === origin) localStorage.setItem('camera-hub.theme', 'light');
       }, components.hub.origin);
-      const gate = Promise.withResolvers();
-      t.after(gate.resolve);
-      await page.route('**/camera-browser-state', async route => {
-        await gate.promise;
-        await route.abort();
-      });
       await page.goto(components.hub.origin);
       const camera = page.locator('#home-apps a[data-app="camera"]');
       await page.waitForFunction(

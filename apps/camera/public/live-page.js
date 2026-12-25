@@ -1,6 +1,5 @@
 // The live camera page: what it knows about its cameras, and the view that shows it.
 import { mount } from './runtime.js';
-import { layoutState } from './browser-state.js';
 import { mountLivePage } from './camera-shell.js';
 import { observeShortcutSize, shortcutMode } from './home-shortcuts.js';
 import { readCameraPreferences } from './layout-preference.js';
@@ -121,7 +120,6 @@ export const selectedLenses = new Map();
 /** @type {Map<string | undefined, string>} */
 export const xiaomiGroups = new Map();
 export const shortcut = shortcutMode();
-await layoutState;
 export const preferences = readCameraPreferences();
 /** @type {Storage | undefined} */
 export let qualityStorage;
