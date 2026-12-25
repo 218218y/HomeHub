@@ -314,6 +314,46 @@ test('dragging the entire day rail crosses midnight in both directions and seeks
   rail.dispose();
 });
 
+test('a mouse over the rail previews the exact time a click would choose, without choosing it', t => {
+  environment(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { track, rail, seeks, previews, show, state } = railFixture();
+  show();
+  const move = (x, extra) =>
+    event(track, 'pointermove', { pointerType: 'mouse', buttons: 0, pointerId: 1, clientX: x, clientY: 0, ...extra });
+  const chosen = { ...state.cursor };
+  move(123);
+  const hovered = previews.at(-1);
+  assert.equal(hovered, start + Math.floor((123 / 500) * 86400));
+  assert.ok(Math.abs(state.hover - 24.6) < 0.01);
+  assert.deepEqual(state.cursor, chosen);
+  assert.deepEqual(seeks, []);
+
+  event(track, 'pointerdown', { pointerType: 'mouse', button: 0, pointerId: 1, clientX: 123, clientY: 0 });
+  assert.equal(state.hover, null);
+  event(track, 'pointerup', { pointerId: 1 });
+  assert.deepEqual(seeks, [hovered]);
+  assert.equal(previews.at(-1), null);
+
+  move(200);
+  assert.notEqual(previews.at(-1), null);
+  event(track, 'pointerleave', { pointerType: 'mouse', pointerId: 1 });
+  assert.deepEqual([previews.at(-1), state.hover], [null, null]);
+
+  // A pointer that rests gives the picture back and keeps its line.
+  move(200);
+  t.mock.timers.tick(3000);
+  assert.equal(previews.at(-1), null);
+  assert.ok(Math.abs(state.hover - 40) < 0.01);
+
+  const before = previews.length;
+  move(210, { pointerType: 'touch' });
+  move(210, { buttons: 2 });
+  assert.equal(previews.length, before);
+  rail.dispose();
+  assert.equal(seeks.length, 1);
+});
+
 test('dragging a whole-day rail reaches every hour of the first and last recorded days', t => {
   environment(t);
   const { track, range, rail, seeks, previews, state } = railFixture();

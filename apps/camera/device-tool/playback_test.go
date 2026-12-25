@@ -34,13 +34,82 @@ func TestPlaybackCommandChecksSeekSpeedAndContinuation(t *testing.T) {
 		func(c *sessionCommand) { c.Speed = 2 },
 		func(c *sessionCommand) { c.Start = 0 },
 		func(c *sessionCommand) { c.Following = []recordings.Clip{{Start: start + 65, Duration: 60}} },
-		func(c *sessionCommand) { c.Following = []recordings.Clip{{Start: start + 60, Duration: 241}} },
+		func(c *sessionCommand) { c.Following = []recordings.Clip{{Start: start + 60, Duration: 841}} },
+		func(c *sessionCommand) {
+			c.Speed, c.Following = 1, []recordings.Clip{{Start: start + 60, Duration: 241}}
+		},
 	} {
 		invalid := command
 		change(&invalid)
 		if invalid.validPlayback() {
 			t.Fatalf("accepted invalid playback: %+v", invalid)
 		}
+	}
+}
+
+func TestScanWindowLastsAsLongOnScreenAtEverySpeed(t *testing.T) {
+	const start = 1794434100
+	run := func(seconds int64) (clips []recordings.Clip) {
+		for at := int64(60); at < seconds; at += 60 {
+			clips = append(clips, recordings.Clip{Start: start + at, Duration: 60})
+		}
+		return clips
+	}
+	for speed, seconds := range map[int]int64{1: 300, 4: 900, 16: 3600} {
+		command := sessionCommand{Start: start, Duration: 60, Speed: speed, Following: run(seconds)}
+		if !command.validPlayback() {
+			t.Fatalf("%d× rejected its own window", speed)
+		}
+		command.Following = run(seconds + 60)
+		if command.validPlayback() {
+			t.Fatalf("%d× accepted more than its window", speed)
+		}
+	}
+	scan := sessionCommand{Start: start, Duration: 60, Speed: 4, ScanFour: true, Following: run(360)}
+	if scan.validPlayback() {
+		t.Fatal("the HLC7 trial keeps its own five minute window")
+	}
+}
+
+func TestScanSeekStartsCloseToTheChosenPicture(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		speed int
+		lead  int64
+	}{
+		// The HLC9A returns the keyframe after the requested second, the others the one before it.
+		{"chuangmi.camera.046c04", 4, 0}, {"isa.camera.hlc9a", 4, 4},
+		{"chuangmi.camera.046c04", 16, 0}, {"isa.camera.hlc9a", 16, 4},
+		// One picture in twelve seconds: start early enough to have one before the requested second.
+		{"mxiang.camera.c301", 4, 0}, {"mxiang.camera.c301", 16, 13},
+	} {
+		seek := archiveReadSeek(tc.model, 40000, 60, tc.speed)
+		if seek.seconds != 40-tc.lead || seek.first > (40-tc.lead)*1000-4000 || seek.last < 40000 {
+			t.Fatalf("%s %d×: %+v", tc.model, tc.speed, seek)
+		}
+		if start := archiveReadSeek(tc.model, 2000, 60, tc.speed); tc.lead > 0 && start.seconds != 0 {
+			t.Fatalf("%s %d× near the start: %+v", tc.model, tc.speed, start)
+		}
+	}
+}
+
+func TestSparseScanCrossesAFileListedOneSecondLonger(t *testing.T) {
+	const start = 1794434100
+	// Measured on a C301 and a C500OS: 60 second files listed as 61, sampled every 12.02 seconds.
+	clip := newRecording(1, start, 61, (start+3600)*1000, 0)
+	clip.mux.fast.rate = 16
+	clip.fastTail, clip.fastJoin = sparseScanTail, sparseScanJoin
+	clip.extendFollowing([]recordings.Clip{{Start: start + 61, Duration: 60}, {Start: start + 121, Duration: 60}}, 3600000)
+	if pts, ok := clip.advance(&stream.Frame{Keyframe: true}, 48080); !ok || pts != 61000 {
+		t.Fatalf("the next file mapped to (%d, %v)", pts, ok)
+	}
+	// Close to a whole file without a picture, its place is no longer certain.
+	if _, ok := clip.advance(&stream.Frame{Keyframe: true, PTS: 24105}, 61000+24150); ok {
+		t.Fatal("two pictures 60 seconds apart were joined")
+	}
+	// Under load the C301 omitted the samples at 24, 36 and 48 seconds and went on with the next file.
+	if pts, ok := clip.advance(&stream.Frame{Keyframe: true}, 61000+12059); !ok || pts != 121000 {
+		t.Fatalf("the file after omitted pictures mapped to (%d, %v)", pts, ok)
 	}
 }
 

@@ -5,8 +5,10 @@ import {
   scanBufferDecision,
   archiveSeekOffset,
   archivePrefetchLead,
+  archiveWindowSeconds,
+  scanPace,
 } from '../public/archive-scan-buffer.js';
-import { archiveReadPolicy } from '../archive-request.mts';
+import { archiveReadPolicy, archiveWindowSeconds as serverWindow } from '../archive-request.mts';
 
 const ranges = (...entries) => ({ length: entries.length, start: i => entries[i][0], end: i => entries[i][1] });
 
@@ -23,6 +25,19 @@ test('fast startup requires only a short playable reserve, not a complete 60–3
       assert.equal(scanBufferDecision(ranges([0, 15 + reserve]), 15, end, speed).ready, true);
     }
   }
+});
+
+test('a short scan buffer slows the picture in steps before it is empty', () => {
+  assert.deepEqual([3, 1.5, 1.2, 0.8, 0.2, 0].map(scanPace), [1, 1, 0.85, 0.7, 0.5, 0.5]);
+});
+
+test('the page and the server agree on the longest window of every speed', () => {
+  for (const speed of [1, 4, 16]) assert.equal(archiveWindowSeconds(speed), serverWindow(speed));
+  // A join is never more frequent on the screen than it is at 1×, apart from the hour limit.
+  assert.deepEqual(
+    [1, 4, 16].map(speed => archiveWindowSeconds(speed) / speed),
+    [300, 225, 225],
+  );
 });
 
 test('refill hysteresis uses actual browser rate, including camera-compressed media', () => {

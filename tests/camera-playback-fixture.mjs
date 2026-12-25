@@ -66,6 +66,7 @@ export async function installMockLiveTransport(page, mount = '', recordingSource
         sessions.push(session);
         video.srcObject = stream; layer.append(video); void video.play().catch(() => {});
         return { video, recordingSource: direct ? ${JSON.stringify(recordingSource)} : undefined,
+          mediaAfter() { return !session.closed && !session.freeze; },
           resume() { void video.play().catch(() => {}); }, ondisconnect() {
           if (session.closed) return;
           session.closed = true; clearInterval(timer); stream.getTracks().forEach(track => track.stop());
@@ -378,6 +379,23 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await page.locator('#columns').selectOption('4');
   await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
   assert.ok((await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length)) > 5);
+  // A stream keeps running while another room is shown, so its tile returns as it was.
+  const unsettled = await page.evaluate(async () => {
+    const [everywhere, room] = document.querySelectorAll('.camera-room-tab');
+    const cards = [...document.querySelectorAll('.camera-card')];
+    room.click();
+    await new Promise(resolve => setTimeout(resolve, 600));
+    const away = cards.filter(card => card.hidden);
+    everywhere.click();
+    const seen = new Set();
+    const until = performance.now() + 600;
+    do {
+      for (const card of away) if (card.hidden || card.dataset.state !== 'live') seen.add(card.dataset.id);
+      await new Promise(requestAnimationFrame);
+    } while (performance.now() < until);
+    return { away: away.length, seen: [...seen] };
+  });
+  assert.deepEqual(unsettled, { away: allIds.length - 1, seen: [] });
   await page.route(
     url => url.pathname === mount + '/health',
     route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }),

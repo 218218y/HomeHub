@@ -1,5 +1,8 @@
 const sourceToleranceMs = 150;
 const maxSourceGapMs = 300;
+// A scan sends only some of the keyframes, so its last picture precedes the end
+// of the files by up to this much. The native reader accepts the same tail.
+const scanTailMs = 13500;
 
 /**
  * @typedef {{firstTick: number, endTick: number, largestGap: number, timescale: number}} Track
@@ -36,6 +39,22 @@ function trackRange(track) {
   };
 }
 
+/**
+ * A scan is not a copy of the recording and is never judged as one. It has
+ * covered its window when its last keyframe is as close to the end as the
+ * camera's own sampling allows. It may also end after an earlier file.
+ * @param {{start: number}} batch
+ * @param {number} candidate
+ * @param {Report} report
+ * @returns {Boundary}
+ */
+function scanBoundary(batch, candidate, report) {
+  const endMs = (candidate - batch.start) * 1000;
+  if (report.lastMs < endMs - scanTailMs) return { unverified: true, nextCandidate: candidate };
+  // The next file may already be on the screen when the camera stops.
+  return { verifiedEnd: Math.max(candidate, batch.start + Math.floor(report.lastMs / 1000)) };
+}
+
 // X closes a read command. The source timestamps and, when supplied, the
 // muxed track ranges determine whether that command actually covered its end.
 /**
@@ -43,9 +62,10 @@ function trackRange(track) {
  * @param {number} windowEnd
  * @param {number} requestedOffset
  * @param {import('./archive-stream.js').Completion} completion
+ * @param {number} [speed] The rate at which the camera itself read the files.
  * @returns {Boundary | undefined}
  */
-export function archiveBoundary(batch, windowEnd, requestedOffset, completion) {
+export function archiveBoundary(batch, windowEnd, requestedOffset, completion, speed = 1) {
   if (completion.terminal !== 'complete') return;
   const candidate = completion.next ?? windowEnd;
   if (!Number.isSafeInteger(candidate) || candidate <= batch.start || candidate > windowEnd)
@@ -56,17 +76,18 @@ export function archiveBoundary(batch, windowEnd, requestedOffset, completion) {
   if (
     !report ||
     report.start !== batch.start ||
-    report.speed !== 1 ||
+    report.speed !== speed ||
     report.reason !== (completion.next === undefined ? 'finished' : 'continuation') ||
     !(
       /** @type {const} */ (['firstMs', 'lastMs', 'maxGapMs']).every(
         key => Number.isSafeInteger(report[key]) && report[key] >= 0,
       )
     ) ||
-    report.lastMs < report.firstMs ||
-    report.maxGapMs > maxSourceGapMs
+    report.lastMs < report.firstMs
   )
     return unknown;
+  if (speed > 1) return scanBoundary(batch, candidate, report);
+  if (report.maxGapMs > maxSourceGapMs) return unknown;
 
   const lateLandingMs = report.firstMs - requestedOffset * 1000;
   const endMs = (candidate - batch.start) * 1000;

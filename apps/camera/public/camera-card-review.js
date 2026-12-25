@@ -75,6 +75,8 @@ export function bindCardReview(camera, host) {
     externalFullscreen: true,
     zoomMode: () => host.zoomMode(camera),
     async beforeRead(signal, purpose) {
+      // The next read of the same picture: the camera is already held for it.
+      if (purpose === 'continue' && ownerGroup !== undefined) return;
       setPhase(purpose === 'catalog' ? 'catalog' : 'opening');
       if (ownerGroup !== undefined) return;
       const group = camera.features?.group;

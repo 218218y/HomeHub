@@ -1,5 +1,5 @@
 import { mountArchiveTimeline } from './camera-shell.js';
-import { catalogNotice } from './camera-http.js';
+import { catalogNotice, passingFailure } from './camera-http.js';
 import { archiveEvents } from './archive-events.js';
 import { archiveRequests } from './archive-requests.js';
 import { recordingPlayer } from './recording-player.js';
@@ -24,9 +24,30 @@ import { savedCameraAudio } from './layout-preference.js';
  * @typedef {{id: string, features?: import('./camera-inventory.js').Features | undefined}} Target
  * @typedef {{
  *   clip?: Clip | undefined, person?: number | undefined, continuing?: boolean, force?: boolean, refresh?: boolean,
- *   restoring?: boolean, resume?: boolean, preservePrecision?: boolean, retryingRead?: boolean
- * }} SeekOptions
+ *   restoring?: boolean, resume?: boolean, preservePrecision?: boolean, retryingRead?: boolean,
+ *   sameMoment?: boolean, delay?: number
+ * }} SeekOptions `sameMoment`: the picture on the screen already shows this time, and only the read is replaced.
  */
+
+// A read that failed is opened again from the last picture. Viewing beyond that
+// point starts the count again; a fault that stays in one place is reported.
+const recoveryDelays = [0, 1000, 3000];
+const recoveryProgress = 2;
+
+/** @param {number} ms @param {AbortSignal} signal @returns {Promise<void>} */
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+}
 
 /** @param {number | undefined} at @returns {at is number} */
 const validTime = at => at !== undefined && Number.isFinite(at) && at >= 1 && at <= 0xffffffff;
@@ -40,7 +61,7 @@ const sameClip = (left, right) => left?.start === right?.start && left?.duration
  *   active?: boolean, externalFullscreen?: boolean, zoomMode?: () => 'page' | 'focus' | 'fullscreen' | undefined,
  *   claim?: (group: string | undefined) => void, blocked?: () => boolean,
  *   liveOwner?: (target: T) => string | undefined, releaseLive?: (target: T) => void,
- *   beforeRead?: (signal: AbortSignal, purpose?: 'catalog') => unknown,
+ *   beforeRead?: (signal: AbortSignal, purpose?: 'catalog' | 'continue') => unknown,
  *   onCatalog?: (catalog: Catalog, at?: number) => void, onRequest?: (at: number) => void,
  *   onPosition?: (at: number) => void, onFrame?: () => void, onReady?: () => void, onUnavailable?: () => void,
  *   onReadOutcome?: (outcome: 'catalog' | 'catalog-error' | 'gap' | 'ended' | 'error') => void,
@@ -165,7 +186,8 @@ export function archiveController(
   let lastCacheNotice;
   let playbackRevision = 0,
     selectionRevision = 0;
-  let retriedRead = false;
+  let recoveries = 0;
+  let recoveredAt = -Infinity;
 
   /** @param {number} at @param {{resume?: boolean, person?: number | undefined}} [options] */
   function navigateTo(at, { resume = false, person } = {}) {
@@ -217,20 +239,14 @@ export function archiveController(
     controls: element('.recording-controls'),
     status: element('.archive-player-status'),
     iconBase: mount,
-    onSeek: at => void seek(at, { clip: boundedClip, force: true, preservePrecision: true }),
+    onSeek: (at, { sameMoment = false } = {}) =>
+      void seek(at, { clip: boundedClip, force: true, preservePrecision: true, restoring: sameMoment, sameMoment }),
     onFrame,
     onReady,
     onTogglePlayback,
     signal: lifetime.signal,
-    onReadStalled(at) {
-      if (retriedRead || !validTime(at) || blocked()) return false;
-      retriedRead = true;
-      // Reopen the physical reader once, at the exact requested or last
-      // presented time. A cancelled seek cannot restart another selection.
-      releaseReader();
-      void seek(at, { clip: boundedClip, force: true, restoring: true, retryingRead: true });
-      return true;
-    },
+    // A read that timed out already waited for the camera, and is tried once more.
+    onReadStalled: (at, { timedOut }) => recoverRead(at, timedOut ? recoveryDelays.length : 1),
     onFailure(message) {
       onUnavailable();
       if (onReadOutcome) setNotice(message, true);
@@ -252,6 +268,12 @@ export function archiveController(
     },
     onEnded({ verifiedEnd, gapStart, nextCandidate, unverified, verifiedTail }) {
       if (mode !== 'continuous') return false;
+      if (unverified && !verifiedTail) {
+        const at = player.presentedInstant ?? player.instant;
+        // Everything up to the end was on the screen, so only the next read is missing.
+        const complete = at !== undefined && validTime(nextCandidate) && Math.abs(nextCandidate - at) <= 0.25;
+        if (at !== undefined && recoverRead(complete ? nextCandidate : at)) return true;
+      }
       if (gapStart !== undefined || unverified) {
         offer(nextCandidate, Math.max(requestedAt ?? 0, gapStart ?? 0));
         setNotice(
@@ -388,6 +410,29 @@ export function archiveController(
     requests.release();
   }
 
+  /**
+   * Opens the camera's reader again at the last picture that was shown.
+   * @param {number} at @param {number} [cost] How much of the allowance this attempt uses.
+   */
+  function recoverRead(at, cost = 1) {
+    if (!validTime(at) || !camera || blocked() || lifetime.signal.aborted) return false;
+    if (at > recoveredAt + recoveryProgress) recoveries = 0;
+    const delay = recoveryDelays[recoveries];
+    if (delay === undefined) return false;
+    recoveries += cost;
+    recoveredAt = Math.max(recoveredAt, at);
+    releaseReader();
+    void seek(at, {
+      clip: boundedClip,
+      force: true,
+      restoring: true,
+      retryingRead: true,
+      sameMoment: true,
+      delay,
+    });
+    return true;
+  }
+
   /** @param {'gap' | 'ended' | 'error'} outcome */
   function finishPlayback(outcome) {
     releaseReader();
@@ -415,6 +460,24 @@ export function archiveController(
     });
   }
 
+  /**
+   * The list on the screen already answers for a moment that is playing. Asking
+   * the server again would only lengthen the pause between two reads.
+   * @param {T} target @param {number} at @param {AbortSignal} signal
+   * @param {{known: boolean, refresh: boolean, replace: boolean}} options
+   */
+  async function findRecording(target, at, signal, { known, refresh, replace }) {
+    const match = known && data?.date === localParts(at).date ? coveringClip(data.clips, at) : undefined;
+    if (data && match) {
+      const owner = await requests.hold(target, replace);
+      signal.throwIfAborted();
+      return { result: { ...data, match, next: null }, owner, fromScreen: true };
+    }
+    const params = new URLSearchParams({ at: String(Math.floor(at)) });
+    if (refresh) params.set('refresh', '1');
+    return { ...(await requests.lookup(target, params, signal, replace)), fromScreen: false };
+  }
+
   /** @param {number} value @param {SeekOptions} [options] */
   async function seek(
     value,
@@ -428,16 +491,21 @@ export function archiveController(
       person,
       preservePrecision = false,
       retryingRead = false,
+      sameMoment = continuing,
+      delay = 0,
     } = {},
   ) {
     const precise = Math.round(value * 1000) / 1000;
-    const at = clip
+    let at = clip
       ? Math.min(precise, clip.start + clip.duration - 0.15)
       : restoring || preservePrecision
         ? precise
         : Math.floor(value);
     if (lifetime.signal.aborted || !camera || blocked() || !validTime(at)) return;
-    if (!retryingRead) retriedRead = false;
+    if (!retryingRead && !continuing) {
+      recoveries = 0;
+      recoveredAt = -Infinity;
+    }
     rail.setLiveReference(undefined);
     if (!continuing && !restoring) rail.anchorPerson(person);
     const { signal } = continuing || restoring ? begin() : navigate();
@@ -465,18 +533,26 @@ export function archiveController(
     mediaLease?.abort();
     const lease = (mediaLease = new AbortController());
     presentedAt = undefined;
-    player.prepareSeek();
-    status.textContent = retryingRead ? 'מחדש חיבור לאותה נקודת זמן…' : 'בודק הקלטות בשעה שנבחרה…';
+    player.prepareSeek(sameMoment);
+    status.textContent = retryingRead ? 'מחדש חיבור לאותה נקודת זמן…' : sameMoment ? '' : 'בודק הקלטות בשעה שנבחרה…';
     try {
-      await beforeRead?.(signal);
+      if (delay) await pause(delay, signal);
+      await beforeRead?.(signal, sameMoment ? 'continue' : undefined);
       signal.throwIfAborted();
-      const lookupParams = new URLSearchParams({ at: String(Math.floor(at)) });
-      if (refresh) lookupParams.set('refresh', '1');
-      const { result, owner } = await requests.lookup(target, lookupParams, signal);
+      const { result, owner, fromScreen } = await findRecording(target, at, signal, {
+        known: sameMoment && !clip,
+        refresh,
+        replace: retryingRead || player.sessionSpent,
+      });
       signal.throwIfAborted();
       // Do not substitute another overlapping entry for a specifically selected clip.
-      const match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
-      showCatalog({ ...result, match: match ?? null }, at);
+      let match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
+      if (!match && continuing) {
+        // Clip times are whole seconds, so consecutive files can be listed a second apart.
+        match = result.clips.find(item => item.start > at && item.start - at <= 1);
+        if (match) at = match.start;
+      }
+      if (!fromScreen) showCatalog({ ...result, match: match ?? null }, at);
       if (!match || at < match.start || at >= match.start + match.duration) {
         player.reset();
         selectClip(undefined);
@@ -510,11 +586,13 @@ export function archiveController(
         at - match.start,
         reopen,
         !mount && target.features?.archiveRecording ? target.id : undefined,
-        { nearestFrame: !clip && !continuing && !restoring && !preservePrecision },
+        { nearestFrame: !clip && !continuing && (sameMoment || (!restoring && !preservePrecision)) },
       );
     } catch (error) {
       const { name, message } = /** @type {Error} */ (error);
       if (!signal.aborted) {
+        if (sameMoment && passingFailure(error) && recoverRead(at)) return;
+        if (sameMoment) player.offerRetry(at);
         if (person !== undefined && data?.date !== localParts(person).date) rail.anchorPerson(undefined);
         status.dataset.important = '';
         status.textContent = name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : message;

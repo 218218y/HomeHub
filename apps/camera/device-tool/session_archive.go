@@ -31,6 +31,7 @@ type sessionRecording struct {
 	nextClip     int64
 	lastVideoAt  time.Time
 	fastTail     int64
+	fastJoin     int64
 	audioSeen    bool
 	nativeStop   *archiveNativeStop
 	epochs       *archiveNativeEpochs
@@ -183,7 +184,8 @@ func (r *sessionRecording) extendFollowing(clips []recordings.Clip, maxRunMs int
 func (r *sessionRecording) segmentEnd() int64 { return r.clock.begin + r.clock.length - r.origin }
 
 func (r *sessionRecording) advance(frame *stream.Frame, previous int64) (int64, bool) {
-	if len(r.following) == 0 || previous < r.segmentEnd()-max(1800, r.fastTail) {
+	tail := max(1800, r.fastTail, r.fastJoin)
+	if len(r.following) == 0 || previous < r.segmentEnd()-tail {
 		return 0, false
 	}
 	next := r.following[0]
@@ -192,7 +194,10 @@ func (r *sessionRecording) advance(frame *stream.Frame, previous int64) (int64, 
 	if absolute {
 		pts -= next.Start * 1000
 	}
-	if pts < 0 || pts > max(1800, r.fastTail) || pts >= int64(next.Duration)*1000 {
+	if pts < 0 || pts > tail || pts >= int64(next.Duration)*1000 {
+		return 0, false
+	}
+	if r.fastJoin > 0 && r.segmentEnd()-previous+pts > r.fastJoin {
 		return 0, false
 	}
 	if absolute && frame.PTS < r.clock.begin+r.clock.length-1500 {
@@ -415,8 +420,15 @@ func planArchiveSeek(model string, offset, duration int64) archiveSeek {
 
 func archiveReadSeek(model string, offset, duration int64, speed int) archiveSeek {
 	seek := planArchiveSeek(model, offset, duration)
-	if speed > 1 && seek.known {
-		// A fast camera may start at the next sampled keyframe, so allow
+	switch {
+	case !seek.known || speed <= 1:
+	case speed == 4 || !sparseScan(model):
+		// A scan that sends every keyframe lands as it does at full rate. A
+		// longer preroll only shows again what the viewer has already seen.
+		seek.first = seek.seconds*1000 - 4500
+		seek.last = seek.seconds*1000 + 4500
+	default:
+		// A sparse scan may start at the next sampled keyframe, so allow
 		// preroll before the requested instant and a wider arrival window.
 		seek.seconds = max(0, offset/1000-13)
 		seek.first = seek.seconds*1000 - 4000

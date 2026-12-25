@@ -221,8 +221,37 @@ export function playbackRecovery({
     }
     state.restartFrameWatch = restart;
     schedule();
+    /** @type {{wall: number, end: number} | undefined} */
+    let refill;
+    // A scan waits for its buffer while paused. A read that adds nothing to it
+    // is replaced from the last picture, as an ordinary stalled read is.
+    /** @param {number} now */
+    function watchRefill(now) {
+      const waiting =
+        Number(speed.value) > 1 &&
+        state.wantsPlay &&
+        state.readyToPlay &&
+        !state.streamFinished &&
+        !state.held &&
+        !document.hidden &&
+        !video.seeking &&
+        state.sourceGap === undefined &&
+        (video.paused || video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
+      if (!waiting || !state.clip) {
+        refill = undefined;
+        return;
+      }
+      const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
+      if (!refill || end > refill.end) refill = { wall: now, end };
+      else if (now - refill.wall >= firstFrameDeadlineMs) {
+        refill = undefined;
+        const at = state.lastPresented ?? state.clip.start + state.startOffset + video.currentTime * state.mediaSpeed;
+        recoverRead(state.request, at, 'scan-stalled');
+      }
+    }
     const monitor = setInterval(() => {
       const now = performance.now();
+      watchRefill(now);
       if (
         document.hidden ||
         !state.wantsPlay ||

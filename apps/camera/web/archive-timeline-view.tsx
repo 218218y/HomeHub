@@ -9,6 +9,7 @@ const initial: TimelineViewState = {
   dates: [],
   clock: '',
   cursor: { min: 0, max: 1, value: 0, markerHidden: true, markerLeft: 0, text: '' },
+  hover: null,
   projection: { segments: [], ticks: [] },
   previous: emptyStep,
   next: emptyStep,
@@ -188,6 +189,12 @@ export const mountArchiveTimeline: TimelineViewFactory = (container, controlsRoo
           <Step direction={-1} step={state.previous} icons={icons} choosePerson={choosePerson} />
           <div className="day-rail-track">
             <Coverage projection={state.projection} />
+            <div
+              className="day-rail-hover"
+              aria-hidden="true"
+              hidden={state.hover === null}
+              style={{ left: (state.hover ?? 0) + '%' }}
+            />
             <Cursor {...state.cursor} />
           </div>
           <Step direction={1} step={state.next} icons={icons} choosePerson={choosePerson} />

@@ -26,6 +26,20 @@ export function scanBufferDecision(ranges, at, end, rate, refilling = false, all
   return { ahead, reserve, ready: ahead > 0 && ahead + 0.015 >= reserve };
 }
 
+// A camera rarely sustains its nominal scan rate. Showing the picture a little
+// slower while the buffer is short replaces a stop with a steady picture.
+/** @param {number} ahead Buffered seconds of compressed media. */
+export function scanPace(ahead) {
+  if (ahead >= 1.5) return 1;
+  if (ahead >= 1) return 0.85;
+  return ahead >= 0.5 ? 0.7 : 0.5;
+}
+
+// The longest run of files one read may cover, in recorded seconds. Keep it
+// aligned with archiveWindowSeconds on the server and playbackWindow in the reader.
+/** @param {number} speed */
+export const archiveWindowSeconds = speed => (speed === 16 ? 3600 : speed === 4 ? 900 : 300);
+
 /** @param {{readSpeed: number, requestedSpeed: number, mediaSpeed: number, clientRate?: boolean, streamFinished?: boolean}} state */
 export function needsArchiveRead({ readSpeed, requestedSpeed, mediaSpeed, clientRate, streamFinished }) {
   // Never infer the camera's read mode from an uncompressed response alone.

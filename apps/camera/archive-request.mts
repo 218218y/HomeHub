@@ -33,6 +33,11 @@ export function archiveReadPolicy(model: string, speed: number, scanFour = false
   return { clientRate, readSpeed: clientRate ? 1 : speed };
 }
 
+// The longest run of files one read may cover, in recorded seconds. A scan uses
+// them faster, so its window is longer and a join is as rare as at full rate.
+// Keep it aligned with playbackWindow in the Go worker and with the page.
+export const archiveWindowSeconds = (speed: number) => (speed === 16 ? 3600 : speed === 4 ? 900 : 300);
+
 interface SessionIdentity {
   id: string;
   owner: string;
