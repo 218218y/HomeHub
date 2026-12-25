@@ -433,7 +433,7 @@ async function openTarget() {
 }
 
 const webUi = gatewayWebUi(data);
-// Every HTTPS listener of gateways.json (or the legacy lan.json) shares the accounts and
+// Every HTTPS listener of gateways.json shares the accounts and
 // the engines; each has its own certificate, retries and sessions, so a Tailscale adapter
 // that goes away stops only the listener bound to it.
 const lan = gatewayListeners({

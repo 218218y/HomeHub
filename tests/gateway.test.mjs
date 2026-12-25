@@ -1931,15 +1931,13 @@ test('Cloud deployment validates account project and production domain, uploads 
   assert.equal(await fs.readFile(join(folder, 'private.txt'), 'utf8'), token);
 });
 
-test('Cloud LAN configuration validates address subnet and certificate before writing the local listener and keeps lan.json for a rollback', async t => {
+test('Cloud LAN configuration validates address subnet and certificate before writing the local listener', async t => {
   const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mts');
   const folder = await testWorkspace(t, 'cloud-lan-config');
   const configPath = join(folder, 'cloud.json');
   const cloudOrigin = 'https://home.example.test',
     gatewayOrigin = 'https://home-lan.example.test:38739';
   await fs.writeFile(configPath, JSON.stringify({ cloudOrigin, gateways: { local: gatewayOrigin } }));
-  const old = '{"enabled":false}';
-  await fs.writeFile(join(folder, 'lan.json'), old);
   const options = {
     configPath,
     directory: folder,
@@ -1968,7 +1966,6 @@ test('Cloud LAN configuration validates address subnet and certificate before wr
     cloudOrigin,
   };
   assert.deepEqual(JSON.parse(await fs.readFile(result.path, 'utf8')), { format: 2, listeners: { local } });
-  assert.equal(await fs.readFile(join(folder, 'lan.json'), 'utf8'), old);
   assert.equal((await configureCloudLan(options)).backup, undefined);
   const before = await fs.readFile(result.path, 'utf8');
   const changed = await configureCloudLan({ ...options, subnet: '192.168.1.0/25' });
@@ -2313,12 +2310,11 @@ test(
         JSON.stringify({ cloudOrigin: 'https://home.example.test', gatewayOrigin: 'https://' + host + ':38739' }),
       );
       const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mts');
-      await fs.writeFile(join(folder, 'lan.json'), '{"enabled":false}');
       await assert.rejects(
         configureCloudLan({ configPath, directory: folder, thisPC: true, acme: true }),
         /public root/,
       );
-      assert.equal(await fs.readFile(join(folder, 'lan.json'), 'utf8'), '{"enabled":false}');
+      assert.equal((await fs.readdir(folder)).includes('gateways.json'), false);
       const value = {
         enabled: true,
         scope: 'this-pc',
@@ -3343,8 +3339,6 @@ test(
   async t => {
     const { configureTailnet } = await import('../scripts/configure-tailnet.mts');
     const folder = await testWorkspace(t, 'tailnet-config');
-    const old = '{"enabled":false}';
-    await fs.writeFile(join(folder, 'lan.json'), old);
     const options = {
       directory: folder,
       address: tailnetConfig.address,
@@ -3364,8 +3358,7 @@ test(
     await assert.rejects(configureTailnet(options), /Incomplete managed ACME certificate chain/);
     await fs.writeFile(join(folder, 'homehub.json'), JSON.stringify({ ports: { hub: options.port } }));
     await assert.rejects(configureTailnet(options), /port or subnets/);
-    assert.equal(await fs.readFile(join(folder, 'lan.json'), 'utf8'), old);
-    assert.ok(!(await fs.readdir(folder)).some(name => name.startsWith('lan-before-')));
+    assert.equal((await fs.readdir(folder)).includes('gateways.json'), false);
   },
 );
 

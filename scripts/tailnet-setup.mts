@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { gatewaySettings, gatewayTls, publishTailnetCertificate } from '../platform/gateway-access.mts';
 import { isTailnetHostname } from '../platform/gateway-network.mts';
 import { configureTailnet } from './configure-tailnet.mts';
-import { applyGatewayMigration, currentListeners, dataDirectory, planGatewayMigration } from './gateway-config.mts';
+import { currentListeners, dataDirectory } from './gateway-config.mts';
 import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mts';
 import type { CloudSite } from './cloud-web-artifact.mts';
 import { hasCode } from './error-code.mts';
@@ -466,7 +466,7 @@ const powershell = (command: string) =>
   run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 60000 });
 const liveStatus = async () => readTailscaleStatus(JSON.parse(await tailscale('status', '--json')));
 async function listener(directory: string, id: string) {
-  const value = (await currentListeners(directory)).listeners[id];
+  const value = (await currentListeners(directory))?.[id];
   return value === undefined ? null : gatewaySettings(value, [], id);
 }
 async function cloudRemote() {
@@ -549,7 +549,7 @@ function parse(argv: string[]) {
 }
 const usage =
   'Usage: scripts\\Setup-Tailnet.bat check | peers | prepare --peer <device name or address> [--peer ...] [--tls acme|tailscale] [--port N] [--add] [--firewall] [--yes]' +
-  ' | migrate [--yes] | renew [--force] --yes | install-renewal --yes';
+  ' | renew [--force] --yes | install-renewal --yes';
 
 export async function main(argv: string[], directory = dataDirectory(), log: (line: string) => void = console.log) {
   const { command, options } = parse(argv);
@@ -656,10 +656,7 @@ export async function main(argv: string[], directory = dataDirectory(), log: (li
       log('Certificate published, valid until ' + (await issueAndPublish(directory, plan.hostname)).expiresAt);
     const saved = await configureTailnet({ directory, ...plan });
     log(
-      'Remote listener saved: ' +
-        saved.origin +
-        (saved.backup ? ' (previous file kept in ' + saved.backup + ')' : '') +
-        (saved.tookOver?.length ? '; taken over from lan.json: ' + saved.tookOver.join(', ') : ''),
+      'Remote listener saved: ' + saved.origin + (saved.backup ? ' (previous file kept in ' + saved.backup + ')' : ''),
     );
     if (options.firewall) {
       await powershell(firewallScript(plan));
@@ -669,32 +666,6 @@ export async function main(argv: string[], directory = dataDirectory(), log: (li
         'No firewall change made. Run again with --firewall as administrator, or create the scoped rule yourself (see docs/tailnet.md).',
       );
     log('Next: wait about 30 seconds and run "check".');
-    return 0;
-  }
-  if (command === 'migrate') {
-    const plan = await planGatewayMigration({ directory, remote: await cloudRemote() });
-    log('Proposed gateways.json (lan.json and its backups stay as they are):');
-    for (const note of plan.notes) log('  - ' + note);
-    for (const [id, value] of Object.entries(plan.listeners))
-      log(
-        '  ' +
-          id +
-          ': https://' +
-          value.hostname +
-          ':' +
-          value.port +
-          ' on ' +
-          value.address +
-          ' (' +
-          (value.scope ?? 'lan') +
-          ')',
-      );
-    if (!options.yes) {
-      log('Nothing changed. Repeat with --yes to write gateways.json.');
-      return 0;
-    }
-    const written = await applyGatewayMigration({ directory, listeners: plan.listeners });
-    log('Saved ' + written.path + '. Wait about 30 seconds, then run Manage.cmd lan-status and "check".');
     return 0;
   }
   if (command === 'renew') {

@@ -3,8 +3,6 @@ import { pathToFileURL } from 'node:url';
 import { networkInterfaces } from 'node:os';
 import type { NetworkInterfaceInfo } from 'node:os';
 import { currentListeners, dataDirectory, saveGatewayListener } from './gateway-config.mts';
-import { hasCode } from './error-code.mts';
-import type { Listener } from './gateway-config.mts';
 import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mts';
 
 type CloudLanOptions = {
@@ -54,12 +52,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const directory = dataDirectory();
     if (!acme && args.length === 1 && args[0] === '--describe') {
       // The cloud configuration, and where this computer's listeners answer (none on a client computer).
-      const found = await currentListeners(directory).catch((error): { listeners: Record<string, Listener> } => {
-        if (hasCode(error, 'ENOENT')) return { listeners: {} };
-        throw error;
-      });
       const listeners = Object.fromEntries(
-        Object.entries(found.listeners).map(([id, value]) => [
+        Object.entries((await currentListeners(directory)) ?? {}).map(([id, value]) => [
           id,
           { address: value.address, hostname: value.hostname, port: value.port, scope: value.scope ?? 'lan' },
         ]),

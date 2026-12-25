@@ -203,7 +203,7 @@ async function writeBackup(
     if (!transfer && (await exists(config)))
       await retryFileAccess(() => fs.copyFile(config, join(stage, 'homehub.json')));
     if (portable) {
-      // For reference only: every valid listener of gateways.json (or lan.json), disabled.
+      // For reference only: every valid listener of gateways.json, disabled.
       // Keys, certificates and accounts never travel with a backup.
       const listeners = await readGatewayConfiguration(data, Object.values(registry.ports))
         .then(configuration =>

@@ -1,8 +1,0 @@
-{
-  "enabled": false,
-  "address": "192.168.1.20",
-  "hostname": "home-lan.bargig-furniture.com",
-  "port": 38739,
-  "subnets": ["192.168.1.0/24"],
-  "cloudOrigin": "https://home.bargig-furniture.com"
-}
