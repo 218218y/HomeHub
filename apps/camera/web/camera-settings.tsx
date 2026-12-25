@@ -292,9 +292,7 @@ export function CameraSettings({
 }) {
   const summary = useRef<HTMLElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const name = useRef<HTMLInputElement>(null);
   const volume = useRef<HTMLInputElement>(null);
-  const [layout, setLayout] = useState('');
   useLayoutEffect(() => {
     const details = dialog?.current,
       anchor = summary.current,
@@ -331,19 +329,6 @@ export function CameraSettings({
     field.addEventListener('change', save);
     return () => field.removeEventListener('change', save);
   }, [actions]);
-  function saveLayout(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const field = name.current;
-    if (!field || !actions) return;
-    const error = actions.saveLayout(field.value.trim());
-    if (error) {
-      field.setCustomValidity(error);
-      field.reportValidity();
-    } else {
-      event.currentTarget.reset();
-      setLayout('');
-    }
-  }
 
   return (
     <details
@@ -378,183 +363,9 @@ export function CameraSettings({
       </summary>
       <div className="view-options" ref={panel}>
         <ShortcutSettings devices={state.shortcuts} enabled={shortcuts} />
-        <label htmlFor="live-engine">מנוע צפייה חיה</label>
-        <select
-          id="live-engine"
-          value={state.engine}
-          onChange={event => actions?.engine(event.currentTarget.value as Preferences['engine'])}
-        >
-          <option value="go2rtc">go2rtc – צפייה מהירה</option>
-          <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
-        </select>
-        <DefaultQuality state={state} choose={actions?.quality} />
-        <SettingSwitch
-          inputId="live-dual-view"
-          title="צפייה בשתי עדשות C500os דרך Xiaomi"
-          detail="שידור מקביל במצלמות נתמכות"
-          checked={state.dualView}
-          change={actions?.dualView}
-        />
-        <label htmlFor="stream-policy">שידורים ברקע</label>
-        <select
-          id="stream-policy"
-          value={state.policy}
-          onChange={event => actions?.policy(event.currentTarget.value as Preferences['policy'])}
-        >
-          <option value="keep">שמירה על שידורים פתוחים</option>
-          <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
-          <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
-        </select>
-        <SettingSwitch
-          inputId="audio-by-default"
-          title="שמע פעיל כברירת מחדל"
-          detail="בכל מצלמה בצפייה חיה ובהקלטות"
-          checked={state.audioByDefault}
-          change={actions?.audio}
-        />
-        <label htmlFor="live-volume">עוצמת שמע חי</label>
-        <input
-          ref={volume}
-          id="live-volume"
-          type="range"
-          min="0"
-          max="100"
-          value={state.volume}
-          onInput={event => actions?.volume(event.currentTarget.valueAsNumber)}
-        />
-        <SettingSwitch
-          inputId="resume-selection"
-          title="הפעל את המצלמות שבחרתי בפתיחה הבאה"
-          detail="זכור את בחירת המצלמות"
-          checked={state.resumeSelection}
-          change={actions?.resume}
-        />
-        <button type="button" className="button" id="reorder" aria-pressed={state.editing} onClick={actions?.reorder}>
-          {state.editing ? 'סיום עריכת מצלמות' : state.canControl ? 'עריכת שמות וסדר מצלמות' : 'עריכת סדר מצלמות'}
-        </button>
-        <button type="button" className="button" id="reset-layout" onClick={actions?.resetLayout}>
-          איפוס פריסה
-        </button>
-        <label htmlFor="saved-layouts">פריסות שמורות</label>
-        <select
-          id="saved-layouts"
-          value={layout}
-          onChange={event => {
-            setLayout(event.currentTarget.value);
-            actions?.loadLayout(event.currentTarget.value);
-          }}
-        >
-          <option value="">בחרו פריסה</option>
-          {state.layouts.map(item => (
-            <option key={item.name} value={item.name}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className="button"
-          id="delete-layout"
-          disabled={!layout}
-          onClick={() => {
-            actions?.deleteLayout(layout);
-            name.current?.setCustomValidity('');
-            setLayout('');
-          }}
-        >
-          מחק פריסה שמורה
-        </button>
-        <form id="save-layout" className="save-layout" onSubmit={saveLayout}>
-          <input
-            ref={name}
-            type="text"
-            maxLength={32}
-            id="layout-name"
-            aria-label="שם לפריסה"
-            placeholder="שם לפריסה חדשה"
-            required
-            onInput={event => event.currentTarget.setCustomValidity('')}
-          />
-          <button type="submit" className="button">
-            שמור
-          </button>
-        </form>
-        <button
-          type="button"
-          className="button"
-          id="check-service"
-          disabled={state.serviceBusy}
-          onClick={actions?.checkService}
-        >
-          בדיקת שירותים
-        </button>
-        <button
-          type="button"
-          className="button"
-          id="xiaomi-account-open"
-          aria-haspopup="dialog"
-          hidden={!state.localAccount}
-          onClick={() => {
-            closeSettings(dialog?.current ?? null, true);
-            actions?.openAccount();
-          }}
-        >
-          חשבון Xiaomi
-        </button>
-        <output id="service-status" role="status" hidden={!state.serviceStatus}>
-          {state.serviceStatus}
-        </output>
-        <a
-          className="button"
-          id="save-service-report"
-          href="../health"
-          download="camera-hub-health.json"
-          hidden={!state.serviceReport}
-        >
-          הורדת דוח אבחון
-        </a>
-        <button
-          type="button"
-          className="button"
-          id="save-playback-report"
-          disabled={state.playbackBusy}
-          onClick={actions?.playbackReport}
-        >
-          הורדת מדדי צפייה חיה
-        </button>
-        <label htmlFor="talk-probe-mode">מעבדת שמע – לשיחה הבאה בלבד</label>
-        <select
-          id="talk-probe-mode"
-          value={state.talkProbe}
-          aria-describedby="talk-probe-note"
-          onChange={event => actions?.talkProbe(event.currentTarget.value as TalkProbe)}
-        >
-          <option value="off">כבוי (רגיל)</option>
-          <option value="20">בדיקת שמע גולמי – 20ms</option>
-          <option value="40">ניסוי השוואה – 40ms</option>
-        </select>
-        <small id="talk-probe-note">
-          לצורך בדיקה בהסכמת המשתתפים בלבד: עד 10 שניות קול משני הכיוונים בזיכרון. סיימו את השיחה והורידו בתוך שתי דקות,
-          או שהדגימה תימחק. לא נכלל בדוח הצפייה הרגיל.
-        </small>
-        <button
-          type="button"
-          className="button"
-          id="save-talk-probe"
-          disabled={!state.talkProbeAvailable}
-          onClick={actions?.saveTalkProbe}
-        >
-          הורדת דגימת מעבדת שמע
-        </button>
-        <SettingSwitch
-          inputId="record-source-audio"
-          title="כלול את שמע המצלמה בהקלטת וידאו"
-          detail="משפיע על הקובץ הנשמר, לא על השמע בצפייה"
-          checked={state.recordAudio}
-          change={actions?.recordAudio}
-          id="record-source-audio-setting"
-          hidden={!state.recordAudioAvailable}
-        />
+        <ViewingSettings state={state} actions={actions} volume={volume} />
+        <LayoutSettings state={state} actions={actions} />
+        <ServiceSettings state={state} actions={actions} dialog={dialog} />
       </div>
     </details>
   );
@@ -596,4 +407,234 @@ export function mountCameraSettings(
     },
     close: (focus = false) => closeSettings(details.current, focus),
   };
+}
+
+function ViewingSettings({
+  state,
+  actions,
+  volume,
+}: {
+  state: Settings;
+  actions: Actions | undefined;
+  volume: RefObject<HTMLInputElement | null>;
+}) {
+  return (
+    <>
+      <label htmlFor="live-engine">מנוע צפייה חיה</label>
+      <select
+        id="live-engine"
+        value={state.engine}
+        onChange={event => actions?.engine(event.currentTarget.value as Preferences['engine'])}
+      >
+        <option value="go2rtc">go2rtc – צפייה מהירה</option>
+        <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
+      </select>
+      <DefaultQuality state={state} choose={actions?.quality} />
+      <SettingSwitch
+        inputId="live-dual-view"
+        title="צפייה בשתי עדשות C500os דרך Xiaomi"
+        detail="שידור מקביל במצלמות נתמכות"
+        checked={state.dualView}
+        change={actions?.dualView}
+      />
+      <label htmlFor="stream-policy">שידורים ברקע</label>
+      <select
+        id="stream-policy"
+        value={state.policy}
+        onChange={event => actions?.policy(event.currentTarget.value as Preferences['policy'])}
+      >
+        <option value="keep">שמירה על שידורים פתוחים</option>
+        <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
+        <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
+      </select>
+      <SettingSwitch
+        inputId="audio-by-default"
+        title="שמע פעיל כברירת מחדל"
+        detail="בכל מצלמה בצפייה חיה ובהקלטות"
+        checked={state.audioByDefault}
+        change={actions?.audio}
+      />
+      <label htmlFor="live-volume">עוצמת שמע חי</label>
+      <input
+        ref={volume}
+        id="live-volume"
+        type="range"
+        min="0"
+        max="100"
+        value={state.volume}
+        onInput={event => actions?.volume(event.currentTarget.valueAsNumber)}
+      />
+      <SettingSwitch
+        inputId="resume-selection"
+        title="הפעל את המצלמות שבחרתי בפתיחה הבאה"
+        detail="זכור את בחירת המצלמות"
+        checked={state.resumeSelection}
+        change={actions?.resume}
+      />
+    </>
+  );
+}
+
+function LayoutSettings({ state, actions }: { state: Settings; actions: Actions | undefined }) {
+  const name = useRef<HTMLInputElement>(null);
+  const [layout, setLayout] = useState('');
+  function saveLayout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const field = name.current;
+    if (!field || !actions) return;
+    const error = actions.saveLayout(field.value.trim());
+    if (error) {
+      field.setCustomValidity(error);
+      field.reportValidity();
+    } else {
+      event.currentTarget.reset();
+      setLayout('');
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="button" id="reorder" aria-pressed={state.editing} onClick={actions?.reorder}>
+        {state.editing ? 'סיום עריכת מצלמות' : state.canControl ? 'עריכת שמות וסדר מצלמות' : 'עריכת סדר מצלמות'}
+      </button>
+      <button type="button" className="button" id="reset-layout" onClick={actions?.resetLayout}>
+        איפוס פריסה
+      </button>
+      <label htmlFor="saved-layouts">פריסות שמורות</label>
+      <select
+        id="saved-layouts"
+        value={layout}
+        onChange={event => {
+          setLayout(event.currentTarget.value);
+          actions?.loadLayout(event.currentTarget.value);
+        }}
+      >
+        <option value="">בחרו פריסה</option>
+        {state.layouts.map(item => (
+          <option key={item.name} value={item.name}>
+            {item.name}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className="button"
+        id="delete-layout"
+        disabled={!layout}
+        onClick={() => {
+          actions?.deleteLayout(layout);
+          name.current?.setCustomValidity('');
+          setLayout('');
+        }}
+      >
+        מחק פריסה שמורה
+      </button>
+      <form id="save-layout" className="save-layout" onSubmit={saveLayout}>
+        <input
+          ref={name}
+          type="text"
+          maxLength={32}
+          id="layout-name"
+          aria-label="שם לפריסה"
+          placeholder="שם לפריסה חדשה"
+          required
+          onInput={event => event.currentTarget.setCustomValidity('')}
+        />
+        <button type="submit" className="button">
+          שמור
+        </button>
+      </form>
+    </>
+  );
+}
+
+function ServiceSettings({
+  state,
+  actions,
+  dialog,
+}: {
+  state: Settings;
+  actions: Actions | undefined;
+  dialog: RefObject<HTMLDetailsElement | null> | undefined;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        id="check-service"
+        disabled={state.serviceBusy}
+        onClick={actions?.checkService}
+      >
+        בדיקת שירותים
+      </button>
+      <button
+        type="button"
+        className="button"
+        id="xiaomi-account-open"
+        aria-haspopup="dialog"
+        hidden={!state.localAccount}
+        onClick={() => {
+          closeSettings(dialog?.current ?? null, true);
+          actions?.openAccount();
+        }}
+      >
+        חשבון Xiaomi
+      </button>
+      <output id="service-status" role="status" hidden={!state.serviceStatus}>
+        {state.serviceStatus}
+      </output>
+      <a
+        className="button"
+        id="save-service-report"
+        href="../health"
+        download="camera-hub-health.json"
+        hidden={!state.serviceReport}
+      >
+        הורדת דוח אבחון
+      </a>
+      <button
+        type="button"
+        className="button"
+        id="save-playback-report"
+        disabled={state.playbackBusy}
+        onClick={actions?.playbackReport}
+      >
+        הורדת מדדי צפייה חיה
+      </button>
+      <label htmlFor="talk-probe-mode">מעבדת שמע – לשיחה הבאה בלבד</label>
+      <select
+        id="talk-probe-mode"
+        value={state.talkProbe}
+        aria-describedby="talk-probe-note"
+        onChange={event => actions?.talkProbe(event.currentTarget.value as TalkProbe)}
+      >
+        <option value="off">כבוי (רגיל)</option>
+        <option value="20">בדיקת שמע גולמי – 20ms</option>
+        <option value="40">ניסוי השוואה – 40ms</option>
+      </select>
+      <small id="talk-probe-note">
+        לצורך בדיקה בהסכמת המשתתפים בלבד: עד 10 שניות קול משני הכיוונים בזיכרון. סיימו את השיחה והורידו בתוך שתי דקות,
+        או שהדגימה תימחק. לא נכלל בדוח הצפייה הרגיל.
+      </small>
+      <button
+        type="button"
+        className="button"
+        id="save-talk-probe"
+        disabled={!state.talkProbeAvailable}
+        onClick={actions?.saveTalkProbe}
+      >
+        הורדת דגימת מעבדת שמע
+      </button>
+      <SettingSwitch
+        inputId="record-source-audio"
+        title="כלול את שמע המצלמה בהקלטת וידאו"
+        detail="משפיע על הקובץ הנשמר, לא על השמע בצפייה"
+        checked={state.recordAudio}
+        change={actions?.recordAudio}
+        id="record-source-audio-setting"
+        hidden={!state.recordAudioAvailable}
+      />
+    </>
+  );
 }
