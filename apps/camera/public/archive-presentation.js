@@ -421,8 +421,18 @@ export function archivePresentation(
     /** @param {number | null} at @param {(at: number) => string} format */
     preview(at, format) {
       if (lifetime.signal.aborted) return;
+      delete timePreview.dataset.notice;
       timePreview.hidden = at === null;
       if (at !== null) timePreview.textContent = format(at);
+    },
+    /** Shows a short notice over the picture until it is cleared or the viewer points at a time.
+     * @param {string} text */
+    announce(text) {
+      if (!text && !('notice' in timePreview.dataset)) return;
+      timePreview.dataset.notice = '';
+      timePreview.textContent = text;
+      timePreview.hidden = !text;
+      if (!text) delete timePreview.dataset.notice;
     },
     exitFullscreen() {
       void viewer?.close();

@@ -165,6 +165,13 @@ export function needsPlaybackCatalog(
   return !index?.starts.has(start) && needsRefresh(index);
 }
 
+/** A list never holds the minute that is being recorded, so a moment after its
+ * last file asks the card again sooner than an ordinary refresh. */
+export function recordedSinceList(index: RecordingIndex | undefined, at: number, now = Date.now()) {
+  const last = index?.ordered.at(-1);
+  return Boolean(index && last && at >= last.start + last.duration && now - index.attemptedAt >= 15000);
+}
+
 /** Finding a recording well before the newest one does not depend on what was
  * recorded in the last minutes. Reading the whole card again first added about
  * a second to every jump on the ruler. */
@@ -174,7 +181,7 @@ export function needsLookupCatalog(
   needsRefresh: (index: RecordingIndex | undefined) => boolean,
   now = Date.now(),
 ) {
-  if (!needsRefresh(index)) return false;
+  if (!needsRefresh(index)) return recordedSinceList(index, at, now);
   if (!index || now - index.verifiedAt >= 600000) return true;
   const newest = index.ordered.at(-1);
   return (
