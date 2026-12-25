@@ -1,5 +1,5 @@
-// The recording player: the picture, its controls, and moving to a chosen moment. Reading from the camera, recovery
-// and recording are parts of their own, joined here around one state.
+// The recording player: the picture, what its buttons do, and moving to a chosen moment. Reading from the camera,
+// recovery and recording are parts of their own, joined here around one state. The page draws the buttons and texts.
 import { archiveSeekOffset } from './archive-scan-buffer.js';
 import { attachZoom } from './video-zoom.js';
 import { archiveCapture } from './recording-capture.js';
@@ -9,43 +9,39 @@ import { playbackControls } from './recording-playback.js';
 import { playbackRecovery } from './recording-recovery.js';
 import { playerSeek } from './recording-seek.js';
 import { recordingSource } from './recording-source.js';
-import { playbackSpeed } from './recording-speed.js';
 import { playerState } from './recording-state.js';
 
 /** @typedef {import('./recording-state.js').Batch} Batch */
 
-/** @param {HTMLElement} screen @param {HTMLElement} controls @param {HTMLElement} status */
-function playerElements(screen, controls, status) {
-  const video = /** @type {HTMLVideoElement} */ (screen.querySelector('video'));
-  const placeholder = /** @type {HTMLElement} */ (screen.querySelector('.archive-placeholder'));
-  const prompt = /** @type {HTMLElement} */ (placeholder.querySelector('p'));
-  const playPause = /** @type {HTMLButtonElement} */ (controls.querySelector('.recording-play'));
-  const recoveryButton = document.createElement('button');
-  recoveryButton.type = 'button';
-  recoveryButton.className = 'button archive-recovery';
-  recoveryButton.hidden = true;
-  status.after(recoveryButton);
-  const sound = /** @type {HTMLButtonElement} */ (controls.querySelector('.recording-audio'));
-  const volume = /** @type {HTMLInputElement} */ (controls.querySelector('.recording-volume'));
-  return { video, placeholder, prompt, playPause, recoveryButton, sound, volume };
+/** @param {import('./recording-parts.js').ShowPlayer} show @returns {import('./recording-parts.js').PlayerStatus} */
+function playerStatus(show) {
+  let text = '';
+  return {
+    get text() {
+      return text;
+    },
+    set text(message) {
+      text = message;
+      show({ message });
+    },
+  };
 }
 
 /**
  * @param {{
- *   screen: HTMLElement, controls: HTMLElement, status: HTMLElement,
+ *   screen: HTMLElement, show: import('./recording-parts.js').ShowPlayer, recordAudio?: (() => boolean) | undefined,
  *   onSeek: (at: number, options?: {sameMoment?: boolean}) => void,
  *   onPosition?: (at: number) => void, onStopped?: () => void, onFrame?: () => void,
  *   onEnded?: (boundary: import('./archive-coverage.js').Boundary) => boolean,
  *   onReady?: (() => void) | undefined, onFailure?: (message: string | null) => void,
  *   onReadStalled?: (at: number, options: {timedOut: boolean}) => boolean, onTogglePlayback?: (() => void) | undefined,
- *   signal?: AbortSignal, iconBase?: string, iconAsset?: string, fetcher?: typeof fetch,
- *   firstFrameDeadlineMs?: number
- * }} options
+ *   signal?: AbortSignal, fetcher?: typeof fetch, firstFrameDeadlineMs?: number
+ * }} options `screen` has the video. With `recordAudio`, what is watched can be recorded, with sound when it says so.
  */
 export function recordingPlayer({
   screen,
-  controls,
-  status,
+  show,
+  recordAudio,
   onSeek,
   onPosition = () => {},
   onEnded = () => false,
@@ -56,50 +52,24 @@ export function recordingPlayer({
   onReadStalled = () => false,
   onTogglePlayback = undefined,
   signal,
-  iconBase = '',
-  iconAsset = iconBase + '/assets/icons.svg',
   fetcher = fetch,
   firstFrameDeadlineMs = 18000,
 }) {
   const lifetime = new AbortController();
   const state = playerState();
-  /**
-   * @template {keyof HTMLElementEventMap} T
-   * @param {HTMLElement} target
-   * @param {T} name
-   * @param {(event: HTMLElementEventMap[T]) => void} listener
-   */
-  const listen = (target, name, listener) => target.addEventListener(name, listener, { signal: lifetime.signal });
-  const { video, placeholder, prompt, playPause, recoveryButton, sound, volume } = playerElements(
-    screen,
-    controls,
-    status,
-  );
-  const speed = playbackSpeed(controls, () => player.changeSpeed(), lifetime.signal);
-  listen(volume, 'input', () => {
-    video.volume = Number(volume.value) / 100;
-  });
+  const status = playerStatus(show);
+  const video = /** @type {HTMLVideoElement} */ (screen.querySelector('video'));
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0, lifetime.signal);
-  const initialPrompt = prompt.textContent;
-  const capture = archiveCapture({ state, screen, controls, speed, signal: lifetime.signal });
+  const capture = archiveCapture({ state, show, recordAudio, signal: lifetime.signal });
   // The parts call each other, so they share one object and each adds what it offers.
   const player = /** @type {import('./recording-parts.js').Player} */ ({
     state,
     video,
+    show,
     status,
-    prompt,
-    placeholder,
-    controls,
-    speed,
-    sound,
-    volume,
-    playPause,
-    recoveryButton,
     capture,
-    iconAsset,
     firstFrameDeadlineMs,
     lifetime,
-    listen,
     prepareSeek,
     onSeek,
     onPosition,
@@ -115,7 +85,6 @@ export function recordingPlayer({
     state,
     video,
     status,
-    speed,
     capture,
     firstFrameDeadlineMs,
     renderIntent: () => player.renderIntent(),
@@ -126,7 +95,7 @@ export function recordingPlayer({
   });
   Object.assign(player, playbackControls(player), playerPicture(player), playerSeek(player));
   const { resumeFilledGap, interruptDecoderRecovery } = player.recovery;
-  const { renderIntent, syncSound, setPlaybackRate, pauseVideo, playVideo, currentOffset } = player;
+  const { renderIntent, syncSound, setSpeed, setPlaybackRate, pauseVideo, playVideo, currentOffset } = player;
   const read = recordingSource({
     ...player,
     fetcher,
@@ -138,7 +107,6 @@ export function recordingPlayer({
       state.heldFrame?.remove();
       state.heldFrame = undefined;
     }
-    if (!state.heldFrame) speed.close();
     if (state.request && !state.clientRate) {
       const rate = state.sharedRate ? 1 : state.continuous ? state.continuousRate : state.clipRate;
       state.sessionSpent ||=
@@ -179,11 +147,10 @@ export function recordingPlayer({
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
     state.objectUrl = undefined;
     if (!keepZoom) zoom.reset();
-    placeholder.hidden = state.heldFrame !== undefined;
-    prompt.textContent = initialPrompt;
-    controls.hidden = state.heldFrame === undefined;
+    const held = state.heldFrame !== undefined;
+    show({ placeholder: !held, prompt: undefined, controls: held });
     renderIntent();
-    status.textContent = '';
+    status.text = '';
   }
 
   /** @param {boolean} [sameMoment] The new read shows the moment that is already on the screen. */
@@ -192,7 +159,7 @@ export function recordingPlayer({
     if (sameMoment) player.holdFrame();
     reset(true, sameMoment);
     state.wantsPlay = intent;
-    prompt.textContent = 'טוען את נקודת הזמן שנבחרה…';
+    show({ prompt: 'טוען את נקודת הזמן שנבחרה…' });
   }
 
   /**
@@ -240,38 +207,37 @@ export function recordingPlayer({
     renderIntent();
     const url = new URL(path, location.href);
     state.continuous = url.searchParams.get('continuous') === '1';
-    speed.allowFast(state.continuous);
-    speed.value = String(state.sharedRate ? 1 : state.continuous ? state.continuousRate : state.clipRate);
+    show({ fast: state.continuous });
+    setSpeed(state.sharedRate ? 1 : state.continuous ? state.continuousRate : state.clipRate);
     const framesReported = typeof video.requestVideoFrameCallback === 'function';
     if (captureCamera)
       state.captureHint = framesReported ? 'ממתין לתמונה מההקלטה' : 'הדפדפן אינו מספק אישור הצגת תמונה';
     capture.render();
     syncSound();
-    state.requestedSpeed = Math.max(1, Number(speed.value));
+    state.requestedSpeed = Math.max(1, state.speed);
     if (state.requestedSpeed > 1) url.searchParams.set('speed', String(state.requestedSpeed));
     url.searchParams.set('stream', '1');
     url.searchParams.set('receipt', '1');
     if (offset > 0) url.searchParams.set('offset', String(Math.round(offset * 1000)));
-    status.textContent = 'טוען הקלטה מהכרטיס…';
-    prompt.textContent = 'טוען את נקודת הזמן שנבחרה…';
-    controls.hidden = false;
+    status.text = 'טוען הקלטה מהכרטיס…';
+    show({ prompt: 'טוען את נקודת הזמן שנבחרה…', controls: true });
     player.update();
     await read({ next, url, offset, reopen, captureCamera, framesReported, controller });
   }
 
-  bindPlayerEvents(player);
+  const controls = bindPlayerEvents(player);
 
   function dispose() {
     if (lifetime.signal.aborted) return;
     reset();
     lifetime.abort();
     capture.suspend();
-    recoveryButton.remove();
     signal?.removeEventListener('abort', dispose);
   }
   if (signal?.aborted) dispose();
   else signal?.addEventListener('abort', dispose, { once: true });
   return {
+    controls,
     play,
     prepareSeek,
     reset,
@@ -301,7 +267,7 @@ export function recordingPlayer({
     set rates(value) {
       state.continuousRate = value.continuous;
       state.clipRate = value.clip;
-      speed.value = String(state.continuous ? state.continuousRate : state.clipRate);
+      setSpeed(state.continuous ? state.continuousRate : state.clipRate);
       syncSound();
       setPlaybackRate();
     },
@@ -315,7 +281,7 @@ export function recordingPlayer({
       state.retryAt = at;
       state.wantsPlay = false;
       renderIntent();
-      controls.hidden = false;
+      show({ controls: true });
     },
     /** Whether the next read needs a new session, as the last one ended. */
     get sessionSpent() {
@@ -344,8 +310,7 @@ export function recordingPlayer({
     set sound({ enabled, volume: level }) {
       state.soundOn = enabled;
       state.autoplayMuted = false;
-      video.volume = level;
-      volume.value = String(Math.round(level * 100));
+      controls.setVolume(level);
       syncSound();
     },
     get instant() {

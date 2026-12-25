@@ -33,7 +33,7 @@ import { createLiveQualityPreference } from './live-quality-preference.js';
  *   wanted: boolean, live: boolean, inView: boolean, soundEnabled: boolean, desiredNative: boolean, retries: number,
  *   moveState: {busy: boolean, status: string}, player: Player | null,
  *   talk: ReturnType<typeof import('./live-talk.js').bindLiveTalk>, recording: ReturnType<typeof import('./live-recording.js').bindLiveRecording>,
- *   fullscreen: ReturnType<typeof import('./archive-presentation.js').bindFullscreen>, zoom: ReturnType<typeof import('./video-zoom.js').attachZoom>, cancelMove: () => void,
+ *   fullscreen: ReturnType<typeof import('./fullscreen.js').bindFullscreen>, zoom: ReturnType<typeof import('./video-zoom.js').attachZoom>, cancelMove: () => void,
  *   review?: ReturnType<typeof import('./camera-card-review.js').bindCardReview<Camera>>, session?: ReturnType<typeof import('./live-session.js').startLiveSession<Player>> | undefined,
  *   features?: import('./camera-inventory.js').Features | undefined, membership?: CameraRow['membership'],
  *   go2rtcAvailable?: boolean | undefined, go2rtcConfigured?: boolean | undefined, catalogPending?: boolean,

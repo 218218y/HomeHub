@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { archiveTimeline, localSeconds } from '../public/archive-timeline.js';
 import { dayBounds, mergeCoverage, timelineDates, timelineProjection } from '../public/archive-timeline-model.js';
-import { archiveEventImages } from '../public/archive-event-images.js';
 import { archivePresentation } from '../public/archive-presentation.js';
 import { archiveExport } from '../public/archive-export.js';
 
@@ -165,9 +164,7 @@ function event(target, type, props = {}) {
 }
 function environment(t) {
   const frames = new Map(),
-    observers = [],
-    mutations = [],
-    intersections = [];
+    observers = [];
   let next = 0;
   class Observer {
     constructor(callback) {
@@ -181,18 +178,6 @@ function environment(t) {
       this.observing = false;
     }
   }
-  class Mutation extends Observer {
-    constructor(callback) {
-      super(callback);
-      mutations.push(this);
-    }
-  }
-  class Intersection extends Observer {
-    constructor(callback) {
-      super(callback);
-      intersections.push(this);
-    }
-  }
   const document = new Element();
   document.createElement = tag => new Element(tag.toUpperCase());
   const window = new Element();
@@ -201,8 +186,6 @@ function environment(t) {
     window,
     Node: Element,
     ResizeObserver: Observer,
-    MutationObserver: Mutation,
-    IntersectionObserver: Intersection,
     requestAnimationFrame: callback => {
       frames.set(++next, callback);
       return next;
@@ -215,11 +198,9 @@ function environment(t) {
       previous ? Object.defineProperty(globalThis, key, previous) : Reflect.deleteProperty(globalThis, key),
     );
   }
-  return { frames, observers, mutations, intersections, window };
+  return { frames, observers, window };
 }
 function railFixture() {
-  const root = new Element();
-  root.hidden = true;
   const track = new Element(),
     range = new Element('INPUT');
   const seeks = [],
@@ -227,10 +208,11 @@ function railFixture() {
     dates = [],
     wanted = [];
   let chooseDate,
+    shown = false,
     disposed = false;
   const state = {};
-  const rail = archiveTimeline(root, {
-    createView(_container, _controlsRoot, actions) {
+  const rail = archiveTimeline({
+    createView(actions) {
       chooseDate = actions.chooseDate;
       return {
         track,
@@ -244,6 +226,9 @@ function railFixture() {
         },
       };
     },
+    onShown: value => {
+      shown = value;
+    },
     onSeek: at => seeks.push(at),
     onDate: date => dates.push(date),
     onPerson() {},
@@ -252,7 +237,6 @@ function railFixture() {
   });
   const show = () => rail.setDay({ date: day, days: [day, '2026-11-23'], clips: [{ start, duration: 100 }] }, start);
   return {
-    root,
     track,
     range,
     seeks,
@@ -263,13 +247,14 @@ function railFixture() {
     show,
     state,
     chooseDate,
+    shown: () => shown,
     disposed: () => disposed,
   };
 }
 
 test('hidden timeline cancels pending paint and pointer gesture without seeking; reopen stays usable', t => {
   const { frames, observers } = environment(t);
-  const { root, track, range, seeks, rail, show } = railFixture();
+  const { track, range, seeks, rail, show, shown } = railFixture();
   show();
   event(track, 'pointerdown', { pointerType: 'mouse', button: 0, pointerId: 1, clientX: 100, clientY: 0 });
   assert.equal(track.hasPointerCapture(1), true);
@@ -285,7 +270,7 @@ test('hidden timeline cancels pending paint and pointer gesture without seeking;
   range.value = String(start + 12);
   event(range, 'change');
   assert.deepEqual(seeks, [start + 12]);
-  assert.equal(root.hidden, false);
+  assert.equal(shown(), true);
   rail.dispose();
 });
 
@@ -439,7 +424,7 @@ test('dragging into another day shows its coverage and markers before the pointe
 
 test('disposed timeline cannot reopen or react to detached controls or queued resize', t => {
   const { frames, observers } = environment(t);
-  const { root, range, seeks, dates, rail, show, state, chooseDate, disposed } = railFixture();
+  const { range, seeks, dates, rail, show, state, chooseDate, shown, disposed } = railFixture();
   show();
   rail.dispose();
   show();
@@ -448,7 +433,7 @@ test('disposed timeline cannot reopen or react to detached controls or queued re
   chooseDate('2026-11-23');
   assert.equal(state.day, '');
   assert.equal(disposed(), true);
-  assert.equal(root.hidden, true);
+  assert.equal(shown(), false);
   assert.equal(frames.size, 0);
   assert.deepEqual(seeks, []);
   assert.deepEqual(dates, []);
@@ -456,128 +441,76 @@ test('disposed timeline cannot reopen or react to detached controls or queued re
 
 test('invalid day hides an already displayed timeline instead of throwing during cleanup', t => {
   environment(t);
-  const { root, rail, show } = railFixture();
+  const { rail, show, shown } = railFixture();
   show();
+  assert.equal(shown(), true);
   rail.setDay({ date: 'invalid', clips: [] });
-  assert.equal(root.hidden, true);
+  assert.equal(shown(), false);
   rail.dispose();
 });
 
-test('event image observer is disconnected permanently on disposal', t => {
-  const { intersections } = environment(t);
-  const panel = new Element();
-  panel.open = true;
-  panel.fields.set('ul', new Element());
-  panel.fields.set('.archive-event-content', new Element());
-  const images = archiveEventImages(panel);
-  event(panel, 'toggle');
-  assert.equal(intersections.length, 1);
-  images.dispose();
-  event(panel, 'toggle');
-  images.watch();
-  assert.equal(intersections.length, 1);
-  assert.equal(intersections[0].observing, false);
-});
-
-test('presentation disposal disconnects information observer and cannot reopen', t => {
-  const { mutations, observers } = environment(t);
-  const workspace = new Element(),
-    screen = new Element(),
-    overlay = new Element(),
-    trigger = new Element(),
-    transport = new Element();
-  for (const [name, node] of [
-    ['archive-screen', screen],
-    ['archive-overlay', overlay],
-    ['archive-timeline-trigger', trigger],
-    ['archive-time-preview', new Element()],
-  ])
-    workspace.fields.set('.' + name, node);
-  overlay.fields.set('.recording-controls', transport);
-  overlay.append(transport);
-  const info = new Element();
-  info.fields.set('summary', new Element());
-  overlay.fields.set('.camera-archive-information', info);
-  for (const name of [
-    'archive-navigation-status',
-    'archive-player-status',
-    'camera-archive-alert',
-    'camera-archive-announcement',
-  ])
-    overlay.fields.set('.' + name, new Element());
-  const presentation = archivePresentation(workspace, { initiallyActive: false, externalFullscreen: true });
+test('a disposed presentation observes nothing and cannot reopen its timeline or a panel', t => {
+  const { observers } = environment(t);
+  const state = {};
+  const presentation = archivePresentation(
+    {
+      host: new Element(),
+      screen: new Element(),
+      overlay: new Element(),
+      trigger: new Element(),
+      fullscreen: null,
+      update: patch => Object.assign(state, patch),
+    },
+    { initiallyActive: false, externalFullscreen: true },
+  );
   presentation.open();
+  assert.deepEqual([state.timelineOpen, state.folded, state.floating], [false, true, true]);
   presentation.revealTimeline();
   assert.equal(presentation.timelineVisible, true);
+  assert.deepEqual([state.timelineOpen, state.folded], [true, false]);
+  presentation.chooseMenu('information');
+  assert.equal(state.menu, 'information');
+  assert.ok(observers.some(observer => observer.observing));
   presentation.dispose();
-  assert.equal(mutations[0].observing, false);
+  assert.equal(state.menu, undefined);
   presentation.open();
   presentation.revealTimeline();
+  presentation.chooseMenu('information');
   assert.equal(presentation.timelineVisible, false);
+  assert.deepEqual([state.timelineOpen, state.menu, state.floating], [false, undefined, false]);
   assert.ok(observers.every(observer => !observer.observing));
 });
 
 test('export disposal cancels scheduled gesture cleanup and disables removed controls', t => {
   const { frames } = environment(t);
-  const workspace = new Element();
-  for (const name of [
-    'archive-export',
-    'archive-download',
-    'archive-download-status',
-    'archive-export-confirm',
-    'archive-clip-continue',
-    'recording-progress input',
-    'archive-export-stamp',
-    'archive-export-prepare',
-    'archive-export-cancel',
-    'archive-clip-play',
-    'recording-elapsed',
-    'recording-total',
-  ])
-    workspace.fields.set('.' + name, new Element());
-  const download = workspace.querySelector('.archive-download');
-  download.fields.set('span', new Element());
-  const progress = workspace.querySelector('.recording-progress input');
+  const range = new Element();
+  const state = {};
   const played = [];
-  const strip = archiveExport(workspace, {
+  const strip = archiveExport({
+    range,
+    show: patch => Object.assign(state, patch),
     play: (clip, at) => played.push(at),
     continuePlayback: () => played.push('continue'),
   });
   const clip = { start, duration: 60 };
   strip.select(clip, start, { explicit: true });
-  event(progress, 'pointerdown');
-  event(progress, 'pointerup');
+  assert.equal(state.clip, clip);
+  event(range, 'pointerdown');
+  event(range, 'pointerup');
   assert.equal(frames.size, 1);
   strip.dispose();
   assert.equal(frames.size, 0);
-  assert.equal(workspace.querySelector('.archive-export').hidden, true);
-  event(workspace.querySelector('.archive-clip-continue'), 'click');
-  event(workspace.querySelector('.archive-clip-play'), 'click');
-  event(progress, 'change');
+  assert.equal(state.clip, undefined);
+  strip.actions.play();
+  strip.actions.download();
+  event(range, 'change');
   assert.deepEqual(played, []);
+  assert.equal(state.preparing, false);
 });
 
 test('export UI never downloads on a contradictory receipt and downloads once on clean success', async t => {
   environment(t);
-  const workspace = new Element();
-  for (const name of [
-    'archive-export',
-    'archive-download',
-    'archive-download-status',
-    'archive-export-confirm',
-    'archive-clip-continue',
-    'recording-progress input',
-    'archive-export-stamp',
-    'archive-export-prepare',
-    'archive-export-cancel',
-    'archive-clip-play',
-    'recording-elapsed',
-    'recording-total',
-  ])
-    workspace.fields.set('.' + name, new Element());
-  const download = workspace.querySelector('.archive-download');
-  download.fields.set('span', new Element());
-  const status = workspace.querySelector('.archive-download-status');
+  const state = {};
   const oldFetch = globalThis.fetch,
     oldLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
   t.after(() => {
@@ -596,21 +529,24 @@ test('export UI never downloads on a contradictory receipt and downloads once on
   };
   let body = '{"ready":true}\n{"error":"archiveUnverified"}\n';
   globalThis.fetch = async () => new Response(body);
-  const strip = archiveExport(workspace, { reading: () => true });
+  const strip = archiveExport({
+    range: new Element(),
+    show: patch => Object.assign(state, patch),
+    reading: () => true,
+  });
   t.after(() => strip.dispose());
   strip.select({ start, duration: 60 }, start, { explicit: true, path: '/api/devices/test/archive/' + start });
-  const settle = async () => {
-    for (let i = 0; i < 100 && download.getAttribute('aria-label') !== 'הורדת קטע'; i++)
-      await new Promise(resolve => setTimeout(resolve, 5));
-    assert.equal(download.getAttribute('aria-label'), 'הורדת קטע');
+  const download = async () => {
+    strip.actions.download();
+    assert.equal(state.preparing, true);
+    for (let i = 0; i < 100 && state.preparing; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(state.preparing, false);
   };
-  event(download, 'click');
-  await settle();
+  await download();
   assert.equal(clicks, 0);
-  assert.match(status.textContent, /חלק/);
+  assert.match(state.message, /חלק/);
   body = '{"ready":true}\n';
-  event(download, 'click');
-  await settle();
+  await download();
   assert.equal(clicks, 1);
-  assert.match(status.textContent, /אומת/);
+  assert.match(state.message, /אומת/);
 });

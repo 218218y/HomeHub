@@ -341,12 +341,11 @@ async function exerciseStableZoom(browser) {
 }
 
 // Exercise the painted pixels of a continuously playing video, not just the
-// transform of an empty layer. A strict CSP also checks CSSOM zoom updates and
-// the timeline slots (server markup must not carry an inline style).
+// transform of an empty layer. A strict CSP also checks CSSOM zoom updates, and
+// refuses an inline style in the pages that the server sends.
 async function exercisePlayingZoom(browser) {
   const read = path => readFileSync(join(__dirname, path), 'utf8').replace(/\r\n/g, '\n');
-  const archiveMarkup = read('../web/archive-player.tsx');
-  assert.doesNotMatch(archiveMarkup, /style=\{\{ display: "contents" \}\}/);
+  for (const name of ['cameras.html', 'recordings.html']) assert.doesNotMatch(read('../.web/' + name), / style=/);
   const hash = source => `'sha256-${createHash('sha256').update(source).digest('base64')}'`;
   const css =
     read('../../../shared/ui/presentation.css') +

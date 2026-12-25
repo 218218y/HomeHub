@@ -5,7 +5,7 @@ const sparseLeadSeconds = 17.5; // At 16× some cameras send one keyframe of eve
 
 /** @param {import('./recording-parts.js').Player} player */
 export function playerSeek(player) {
-  const { state, video, status, prompt, capture, onPosition, onFailure } = player;
+  const { state, video, show, status, capture, onPosition, onFailure } = player;
   const { invalidatePresentedFrame } = player.recovery;
 
   function currentOffset() {
@@ -40,7 +40,7 @@ export function playerSeek(player) {
       state.readyToPlay = true;
       const target = Math.max(start, wanted);
       if (Math.abs(video.currentTime - target) > 0.015) video.currentTime = target;
-      status.textContent = '';
+      status.text = '';
       player.showFrame();
       player.playVideo();
       return;
@@ -74,8 +74,8 @@ export function playerSeek(player) {
       player.waitForFirstFrame(state.request, state.firstFrameTarget, true);
       const remaining = Math.ceil(state.pendingSeek - state.startOffset - bufferedEnd);
       if (remaining > 2) {
-        status.textContent = `טוען עד נקודת הזמן שנבחרה · נותרו ${remaining} שניות הקלטה`;
-        prompt.textContent = status.textContent;
+        status.text = `טוען עד נקודת הזמן שנבחרה · נותרו ${remaining} שניות הקלטה`;
+        show({ prompt: status.text });
       }
     }
   }
@@ -96,8 +96,8 @@ export function playerSeek(player) {
     state.retryAt = state.clip.start + state.pendingSeek;
     state.wantsPlay = false;
     player.renderIntent();
-    status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
-    onFailure(status.textContent);
+    status.text = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
+    onFailure(status.text);
   }
 
   /** @param {number} instant */
@@ -133,7 +133,7 @@ export function playerSeek(player) {
     player.waitForFirstFrame(state.request, state.clip.start + offset);
     invalidatePresentedFrame();
     if (!covered) player.pauseVideo();
-    status.textContent = 'טוען את נקודת הזמן…';
+    status.text = 'טוען את נקודת הזמן…';
     applySeek();
     update();
     return true;

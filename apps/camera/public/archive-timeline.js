@@ -1,3 +1,5 @@
+// The ruler of the day: which part of the day it shows, and how pointing, dragging, zooming and the keyboard choose a
+// time on it.
 import {
   clamp,
   dayBounds,
@@ -33,33 +35,36 @@ export {
 /** @typedef {{min: number, max: number, value: number, text: string, markerLeft: number, markerHidden: boolean}} TimelineCursor */
 /** @typedef {{day: string, dates: ReturnType<typeof timelineDates>, clock: string, cursor: TimelineCursor, hover: number | null,
  * projection: ReturnType<typeof timelineProjection>, previous: PersonStep, next: PersonStep}} TimelineViewState */
-/** @typedef {(container: HTMLElement, controlsRoot: HTMLElement, actions: {
- * chooseDate: (day: string) => void, choosePerson: (direction: number) => void
- * }) => {track: HTMLElement, range: HTMLInputElement, update: (change: Partial<TimelineViewState>) => void, dispose: () => void}} TimelineViewFactory */
+/** @typedef {{chooseDate: (day: string) => void, choosePerson: (direction: number) => void}} TimelineActions */
+/** @typedef {{track: HTMLElement, range: HTMLInputElement, update: (change: Partial<TimelineViewState>) => void,
+ * dispose: () => void}} TimelineView */
 
 // A resting pointer gives the picture back after this long. Moving shows the time again.
 const hoverRestMs = 3000;
 
-/** @param {HTMLElement} container
- * @param {{onSeek: (at: number) => void, onDate: (date: string, position: number) => void, onPerson: (at: number) => void, onPersonSearch?: (direction: number, reference: number, anchor: number | undefined, day: string | undefined) => void, onPreview?: (at: number | null) => void, onDays?: (days: string[]) => void, controlsRoot?: HTMLElement, createView: TimelineViewFactory}} options */
-export function archiveTimeline(
-  container,
-  {
-    onSeek,
-    onDate,
-    onPerson,
-    onPersonSearch,
-    onPreview = () => {},
-    onDays = () => {},
-    controlsRoot = container,
-    createView,
-  },
-) {
+/**
+ * @param {{
+ *   createView: (actions: TimelineActions) => TimelineView, onShown: (shown: boolean) => void,
+ *   onSeek: (at: number) => void, onDate: (date: string, position: number) => void, onPerson: (at: number) => void,
+ *   onPersonSearch?: (direction: number, reference: number, anchor: number | undefined, day: string | undefined) => void,
+ *   onPreview?: (at: number | null) => void, onDays?: (days: string[]) => void
+ * }} options `onShown` shows the ruler at once, because what is drawn on it depends on its width.
+ */
+export function archiveTimeline({
+  createView,
+  onShown,
+  onSeek,
+  onDate,
+  onPerson,
+  onPersonSearch,
+  onPreview = () => {},
+  onDays = () => {},
+}) {
   const lifetime = new AbortController();
   /** @template {keyof HTMLElementEventMap} K @param {HTMLElement} target @param {K} type @param {(event: HTMLElementEventMap[K]) => void} handler @param {AddEventListenerOptions} [options] */
   const listen = (target, type, handler, options = {}) =>
     target.addEventListener(type, handler, { ...options, signal: lifetime.signal });
-  const view = createView(container, controlsRoot, { chooseDate, choosePerson: jumpToPerson });
+  const view = createView({ chooseDate, choosePerson: jumpToPerson });
   const { track, range } = view;
   /** @type {Map<number, PointerPosition>} */
   const pointers = new Map();
@@ -92,7 +97,8 @@ export function archiveTimeline(
   /** @type {number | undefined} */ let personAfter;
   /** @type {number | undefined} */ let personAnchor;
   /** @type {number | undefined} */ let liveReference;
-  let earlierPersonDay = false,
+  let shown = false,
+    earlierPersonDay = false,
     laterPersonDay = false,
     personSupported = false,
     personReady = false,
@@ -153,7 +159,7 @@ export function archiveTimeline(
   }
   function paint() {
     frame = undefined;
-    if (lifetime.signal.aborted || container.hidden || !Number.isFinite(from)) return;
+    if (lifetime.signal.aborted || !shown || !Number.isFinite(from)) return;
     view.update({
       projection: timelineProjection({
         start,
@@ -173,7 +179,7 @@ export function archiveTimeline(
     requestDays();
   }
   function schedulePaint() {
-    if (!lifetime.signal.aborted && !container.hidden && frame === undefined) frame = requestAnimationFrame(paint);
+    if (!lifetime.signal.aborted && shown && frame === undefined) frame = requestAnimationFrame(paint);
   }
 
   function personReference() {
@@ -303,7 +309,7 @@ export function archiveTimeline(
     return { x: (a.x + b.x) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
   }
   listen(track, 'pointerdown', event => {
-    if (container.hidden || pointers.size >= 2 || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (!shown || pointers.size >= 2 || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     if (event.pointerType === 'mouse') range.focus({ preventScroll: true });
     if (!pointers.size) {
@@ -320,7 +326,7 @@ export function archiveTimeline(
   });
   listen(track, 'pointermove', event => {
     if (!pointers.has(event.pointerId)) {
-      if (event.pointerType !== 'mouse' || event.buttons || pointers.size || container.hidden) return;
+      if (event.pointerType !== 'mouse' || event.buttons || pointers.size || !shown) return;
       hoverX = event.clientX;
       clearTimeout(hoverTimer);
       hoverTimer = setTimeout(() => {
@@ -361,7 +367,7 @@ export function archiveTimeline(
     track,
     'wheel',
     event => {
-      if (container.hidden || pointers.size) return;
+      if (!shown || pointers.size) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? track.clientWidth : 1;
       if (!event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY))) {
@@ -377,7 +383,7 @@ export function archiveTimeline(
     { passive: false },
   );
   listen(range, 'keydown', event => {
-    if (container.hidden || pointers.size) return;
+    if (!shown || pointers.size) return;
     const delta =
       event.key === 'ArrowRight'
         ? 15
@@ -413,7 +419,7 @@ export function archiveTimeline(
   });
   // Support assistive technology that changes the native slider directly.
   listen(range, 'change', () => {
-    if (!container.hidden && !pointers.size && Number.isFinite(Number(range.value))) {
+    if (shown && !pointers.size && Number.isFinite(Number(range.value))) {
       showPreview(Number(range.value));
       clearPreview(true);
     }
@@ -425,7 +431,8 @@ export function archiveTimeline(
     resize.disconnect();
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
-    container.hidden = true;
+    shown = false;
+    onShown(shown);
     view.update({ day: '', dates: [], clock: '' });
     day = personAnchor = liveReference = undefined;
     setPersonEvents([]);
@@ -471,19 +478,19 @@ export function archiveTimeline(
       combine();
       schedulePaint();
     },
-    /** @param {{date?: string | null, days?: readonly string[], clips: readonly Clip[], catalogStatus?: string}} catalog @param {number | undefined} [at] */
-    setDay({ date, days, clips: dayClips, catalogStatus }, at, { preservePosition = false } = {}) {
+    /** @param {{date?: string | null, days?: readonly string[], clips: readonly Clip[]}} catalog
+     * @param {number | undefined} [at] */
+    setDay({ date, days, clips: dayClips }, at, { preservePosition = false } = {}) {
       if (lifetime.signal.aborted) return;
       if (!date) return hide();
       const bounds = dayBounds(date);
       if (!bounds.every(Number.isFinite)) return hide();
-      const sameDay = day === date && !container.hidden;
-      const previousWidth = container.hidden ? NaN : width();
+      const sameDay = day === date && shown;
+      const previousWidth = shown ? width() : NaN;
       const dates = timelineDates(date, days);
       // A catalog refresh during a gesture must not replace its viewport or preview.
       if (!sameDay) cancelGesture();
       day = date;
-      container.dataset.catalogStatus = catalogStatus ?? 'complete';
       [start, end] = bounds;
       const first = dates[0]?.value ?? date;
       const last = dates.at(-1)?.value ?? date;
@@ -506,8 +513,9 @@ export function archiveTimeline(
         });
       combine();
       view.update({ day, dates });
-      if (container.hidden) resize.observe(track);
-      container.hidden = false;
+      if (!shown) resize.observe(track);
+      shown = true;
+      onShown(shown);
       if (!sameDay) {
         // Keep the zoom across midnight.
         const duration = Number.isFinite(previousWidth) ? Math.min(previousWidth, end - start) : end - start;
@@ -518,7 +526,7 @@ export function archiveTimeline(
     },
     /** @param {number} at */
     position(at) {
-      if (lifetime.signal.aborted || container.hidden || !Number.isFinite(at) || at < start || at >= end) return;
+      if (lifetime.signal.aborted || !shown || !Number.isFinite(at) || at < start || at >= end) return;
       const old = position;
       position = valid(at);
       if (old === position) return;

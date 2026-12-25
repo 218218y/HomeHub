@@ -1,7 +1,33 @@
-import { Fragment, memo, useLayoutEffect, useRef } from 'react';
+// The ruler of the day: what was recorded, the chosen time, and the days beside it. It follows the playback, so it is
+// drawn apart from the workspace around it, in the two places that the workspace keeps for it.
+import { Fragment, memo, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import type { PersonStep, TimelineCursor, TimelineViewFactory, TimelineViewState } from '../public/archive-timeline.js';
+import { Icon, IconAsset } from '../../../shared/ui/react/Icon.tsx';
+import type {
+  PersonStep,
+  TimelineActions,
+  TimelineCursor,
+  TimelineView,
+  TimelineViewState,
+} from '../public/archive-timeline.js';
+import { icons } from './mounted-view.tsx';
+
+/** The place of the ruler, with what stands above it and below it. */
+export function Rail({ shown, header, children }: { shown: boolean; header?: ReactNode; children?: ReactNode }) {
+  return (
+    <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden={!shown}>
+      {header && <div className="day-rail-header">{header}</div>}
+      <div data-timeline-view="" />
+      {children}
+    </section>
+  );
+}
+
+/** The place of the days and of the clock. A compact list opens from one field. */
+export function TimelineDates({ compact }: { compact: boolean }) {
+  return <div data-timeline-dates={compact ? 'compact' : 'buttons'} />;
+}
 
 const emptyStep = { hidden: true, disabled: true, busy: false, title: '' };
 const initial: TimelineViewState = {
@@ -135,14 +161,8 @@ function Cursor({ min, max, value, text, markerLeft, markerHidden }: TimelineCur
 function Step({
   direction,
   step,
-  icons,
   choosePerson,
-}: {
-  direction: -1 | 1;
-  step: PersonStep;
-  icons: string;
-  choosePerson: (direction: number) => void;
-}) {
+}: Pick<TimelineActions, 'choosePerson'> & { direction: -1 | 1; step: PersonStep }) {
   const previous = direction < 0;
   return (
     <button
@@ -155,18 +175,15 @@ function Step({
       disabled={step.disabled}
       onClick={() => choosePerson(direction)}
     >
-      <svg aria-hidden="true">
-        <use href={icons + (previous ? '#chevron-left' : '#chevron-right')} />
-      </svg>
+      <Icon name={previous ? 'chevron-left' : 'chevron-right'} />
     </button>
   );
 }
 
-const icons = new URL('icons.svg', new URL(/* @vite-ignore */ '.', import.meta.url)).href;
-
-export const mountArchiveTimeline: TimelineViewFactory = (container, controlsRoot, { chooseDate, choosePerson }) => {
-  const slot = container.querySelector('[data-timeline-view]');
-  const dates = controlsRoot.querySelector<HTMLElement>('[data-timeline-dates]');
+/** @param overlay The part of a workspace that keeps the places of the ruler and of the days. */
+export function mountArchiveTimeline(overlay: Element, { chooseDate, choosePerson }: TimelineActions): TimelineView {
+  const slot = overlay.querySelector('[data-timeline-view]');
+  const dates = overlay.querySelector<HTMLElement>('[data-timeline-dates]');
   if (!slot || !dates) throw new Error('Missing archive timeline slots');
   const compact = dates.dataset.timelineDates === 'compact';
   const root = createRoot(slot);
@@ -174,7 +191,7 @@ export const mountArchiveTimeline: TimelineViewFactory = (container, controlsRoo
   let disposed = false;
   const render = () => {
     root.render(
-      <>
+      <IconAsset.Provider value={icons}>
         {createPortal(
           <DateControls
             compact={compact}
@@ -186,7 +203,7 @@ export const mountArchiveTimeline: TimelineViewFactory = (container, controlsRoo
           dates,
         )}
         <div className="day-rail-navigation" dir="ltr">
-          <Step direction={-1} step={state.previous} icons={icons} choosePerson={choosePerson} />
+          <Step direction={-1} step={state.previous} choosePerson={choosePerson} />
           <div className="day-rail-track">
             <Coverage projection={state.projection} />
             <div
@@ -197,9 +214,9 @@ export const mountArchiveTimeline: TimelineViewFactory = (container, controlsRoo
             />
             <Cursor {...state.cursor} />
           </div>
-          <Step direction={1} step={state.next} icons={icons} choosePerson={choosePerson} />
+          <Step direction={1} step={state.next} choosePerson={choosePerson} />
         </div>
-      </>,
+      </IconAsset.Provider>,
     );
   };
   flushSync(render);
@@ -222,4 +239,4 @@ export const mountArchiveTimeline: TimelineViewFactory = (container, controlsRoo
       root.unmount();
     },
   };
-};
+}

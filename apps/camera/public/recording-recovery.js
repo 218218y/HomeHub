@@ -7,9 +7,9 @@ const bufferedGapLookahead = 0.25; // The decoder can stall before the end of th
 
 /**
  * @param {{
- *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement, status: HTMLElement,
- *   speed: {value: number}, capture: import('./recording-capture.js').Capture, firstFrameDeadlineMs: number,
- *   renderIntent: () => void, pauseVideo: () => void, playVideo: () => void,
+ *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement,
+ *   status: import('./recording-parts.js').PlayerStatus, capture: import('./recording-capture.js').Capture,
+ *   firstFrameDeadlineMs: number, renderIntent: () => void, pauseVideo: () => void, playVideo: () => void,
  *   recoverRead: (controller: AbortController | undefined, at: number, reason: string) => void,
  *   playbackDiagnostic: (reason: string, detail?: object) => void
  * }} player
@@ -18,7 +18,6 @@ export function playbackRecovery({
   state,
   video,
   status,
-  speed,
   capture,
   firstFrameDeadlineMs,
   renderIntent,
@@ -58,7 +57,7 @@ export function playbackRecovery({
     };
     playbackDiagnostic('buffered-gap', { from: state.sourceGap.from, to: state.sourceGap.to });
     renderIntent();
-    status.textContent = gapMessage;
+    status.text = gapMessage;
   }
 
   function resumeFilledGap() {
@@ -82,7 +81,7 @@ export function playbackRecovery({
     if (Math.abs(at - cursor) > 0.015 || !bufferedThrough(Math.min(at, from), Math.max(at, to))) return;
     state.sourceGap = undefined;
     if (interrupted) state.wantsPlay = false;
-    if (status.textContent === gapMessage) status.textContent = '';
+    if (status.text === gapMessage) status.text = '';
     playbackDiagnostic('buffered-gap-filled', { from, to });
     renderIntent();
     playVideo();
@@ -109,7 +108,7 @@ export function playbackRecovery({
         ? undefined
         : 'דלג לטווח הבא';
     const seconds = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(to - from);
-    status.textContent = replay
+    status.text = replay
       ? 'אפשר לחדש מהתמונה האחרונה שהוצגה.'
       : state.decoderRecovery.contiguous
         ? 'הטווח כבר אינו זמין במאגר. בחרו שוב נקודת זמן.'
@@ -131,7 +130,7 @@ export function playbackRecovery({
       video.seeking ||
       video.ended ||
       !state.readyToPlay ||
-      Number(speed.value) > 1 ||
+      state.speed > 1 ||
       video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
       (state.lastAutomaticRecovery !== undefined && recovery.from <= state.lastAutomaticRecovery + 0.25) ||
       !bufferedThrough(recovery.from, recovery.to)
@@ -140,7 +139,7 @@ export function playbackRecovery({
     state.lastAutomaticRecovery = recovery.from;
     pauseVideo();
     recovery.phase = Math.abs(video.currentTime - recovery.from) > 0.015 ? 'seeking' : 'playing';
-    status.textContent = recoveringMessage;
+    status.text = recoveringMessage;
     renderIntent();
     playbackDiagnostic('decoder-recovery-start', { from: recovery.from, to: recovery.to });
     recovery.started = performance.now();
@@ -205,7 +204,7 @@ export function playbackRecovery({
                 elapsedMs: Math.round(now - (state.decoderRecovery.started ?? now)),
               });
               state.decoderRecovery = undefined;
-              if (status.textContent === recoveringMessage) status.textContent = '';
+              if (status.text === recoveringMessage) status.text = '';
               renderIntent();
             } else interruptDecoderRecovery();
           }
@@ -228,7 +227,7 @@ export function playbackRecovery({
     /** @param {number} now */
     function watchRefill(now) {
       const waiting =
-        Number(speed.value) > 1 &&
+        state.speed > 1 &&
         state.wantsPlay &&
         state.readyToPlay &&
         !state.streamFinished &&
@@ -261,7 +260,7 @@ export function playbackRecovery({
         video.seeking ||
         state.sourceGap !== undefined ||
         state.decoderRecovery !== undefined ||
-        Number(speed.value) > 1
+        state.speed > 1
       ) {
         lastFrame = undefined;
         return;

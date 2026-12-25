@@ -13,30 +13,28 @@ export const slowScanMessage = 'מאגר הצפייה המהירה התרוקן.
 
 /** @param {import('./recording-parts.js').Player} player */
 export function playbackControls(player) {
-  const { state, video, status, speed, sound, volume, playPause, recoveryButton, capture, iconAsset, onSeek } = player;
+  const { state, video, show, status, capture, onSeek } = player;
   const { showBufferedGap, interruptDecoderRecovery } = player.recovery;
 
   function syncSound() {
-    sound.disabled = Number(speed.value) > 1;
-    video.muted = sound.disabled || !state.soundOn || state.autoplayMuted;
-    volume.hidden = video.muted;
-    sound.setAttribute('aria-pressed', String(!video.muted));
-    sound.title = sound.disabled
-      ? 'צפייה מהירה ללא שמע'
-      : state.autoplayMuted
-        ? 'הדפדפן חסם שמע אוטומטי — לחצו להפעלה'
-        : '';
-    sound.setAttribute('aria-label', sound.title || (video.muted ? 'הפעל שמע' : 'השתק'));
-    sound.querySelector('use')?.setAttribute('href', iconAsset + '#' + (video.muted ? 'mute' : 'volume'));
+    const fast = state.speed > 1;
+    video.muted = fast || !state.soundOn || state.autoplayMuted;
+    show({ muted: video.muted, silence: fast ? 'fast' : state.autoplayMuted ? 'blocked' : undefined });
+  }
+
+  /** @param {number} rate */
+  function setSpeed(rate) {
+    state.speed = rate;
+    show({ speed: rate });
   }
 
   function setPlaybackRate() {
     state.buildingReserve = false;
     try {
-      video.playbackRate = Number(speed.value) / state.mediaSpeed;
+      video.playbackRate = state.speed / state.mediaSpeed;
       video.defaultPlaybackRate = video.playbackRate;
     } catch {
-      status.textContent = 'הדפדפן אינו תומך במהירות שנבחרה.';
+      status.text = 'הדפדפן אינו תומך במהירות שנבחרה.';
     }
   }
 
@@ -48,8 +46,7 @@ export function playbackControls(player) {
       const steady =
         state.streamFinished || state.held || state.sharedRate || !state.readyToPlay || last < 0 || video.paused;
       const rate =
-        (Number(speed.value) / state.mediaSpeed) *
-        (steady ? 1 : scanPace(video.buffered.end(last) - video.currentTime));
+        (state.speed / state.mediaSpeed) * (steady ? 1 : scanPace(video.buffered.end(last) - video.currentTime));
       if (Math.abs(video.playbackRate - rate) > 0.01) video.playbackRate = rate;
       return;
     }
@@ -59,7 +56,7 @@ export function playbackControls(player) {
       !state.held &&
       !state.sharedRate &&
       state.mediaSpeed === 1 &&
-      Number(speed.value) === 1 &&
+      state.speed === 1 &&
       state.readyToPlay &&
       !state.decoderRecovery &&
       last >= 0 &&
@@ -68,14 +65,16 @@ export function playbackControls(player) {
     const building = ahead < (state.buildingReserve ? reserveFull : reserveLow);
     if (building === state.buildingReserve) return;
     state.buildingReserve = building;
-    video.playbackRate = building ? reserveRate : Number(speed.value) / state.mediaSpeed;
+    video.playbackRate = building ? reserveRate : state.speed / state.mediaSpeed;
   }
 
-  function changeSpeed() {
+  /** The viewer chose a speed. @param {number} rate */
+  function chooseSpeed(rate) {
+    if (rate === state.speed) return;
+    setSpeed(rate);
     capture.retire();
     capture.render();
     interruptDecoderRecovery();
-    const rate = Number(speed.value);
     if (state.continuous) state.continuousRate = rate;
     else state.clipRate = rate;
     syncSound();
@@ -88,7 +87,7 @@ export function playbackControls(player) {
       streamFinished: state.streamFinished,
     });
     state.scanRefilling = false;
-    if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
+    if (status.text === scanMessage || status.text === slowScanMessage) status.text = '';
     if (state.clip && state.request && !state.request.signal.aborted && needsNewMedia) {
       const instant = state.clip.start + player.currentOffset();
       player.prepareSeek(true);
@@ -103,13 +102,11 @@ export function playbackControls(player) {
     const action = state.decoderRecovery?.phase
       ? undefined
       : (state.decoderRecovery?.action ?? (state.sourceGap !== undefined ? 'המשך אחרי הפער' : undefined));
-    recoveryButton.hidden = action === undefined;
-    recoveryButton.textContent = action ?? '';
-    const playing = state.sharedPlaying ?? state.wantsPlay;
-    const label = (playing ? 'השהה' : 'נגן') + (state.sharedPlaying === undefined ? '' : ' הכול');
-    if (playPause.getAttribute('aria-label') === label) return;
-    playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use')?.setAttribute('href', iconAsset + '#' + (playing ? 'pause' : 'play'));
+    show({
+      recovery: action,
+      playing: state.sharedPlaying ?? state.wantsPlay,
+      shared: state.sharedPlaying !== undefined,
+    });
   }
 
   /** @param {string} reason */
@@ -145,7 +142,7 @@ export function playbackControls(player) {
       (state.decoderRecovery && state.decoderRecovery.phase !== 'playing')
     )
       return;
-    if (Number(speed.value) > 1 && !state.streamFinished) {
+    if (state.speed > 1 && !state.streamFinished) {
       // A real gap is not a shortage of bytes. Preserve the explicit gap
       // action even during accelerated playback instead of waiting forever.
       showBufferedGap();
@@ -160,17 +157,17 @@ export function playbackControls(player) {
       );
       if (!decision.ready) {
         if (
-          !status.textContent ||
-          status.textContent === waitingMessage ||
-          status.textContent === scanMessage ||
-          status.textContent === slowScanMessage
+          !status.text ||
+          status.text === waitingMessage ||
+          status.text === scanMessage ||
+          status.text === slowScanMessage
         ) {
-          status.textContent = state.scanRefilling ? slowScanMessage : scanMessage;
+          status.text = state.scanRefilling ? slowScanMessage : scanMessage;
         }
         return;
       }
     }
-    if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
+    if (status.text === scanMessage || status.text === slowScanMessage) status.text = '';
     const current = state.request;
     const revision = ++state.playAttempt;
     const attempt = state.decoderRecovery?.phase === 'playing' ? state.decoderRecovery : undefined;
@@ -193,9 +190,10 @@ export function playbackControls(player) {
 
   return {
     syncSound,
+    setSpeed,
     setPlaybackRate,
     keepReserve,
-    changeSpeed,
+    chooseSpeed,
     renderIntent,
     playbackDiagnostic,
     pauseVideo,

@@ -1,10 +1,18 @@
-import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Icon, IconAsset } from '../../shared/ui/react/Icon.tsx';
+import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
+import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { checked } from '../../apps/camera/public/camera-http.js';
 import { decodeArchiveCatalog, readArchiveJson } from '../../apps/camera/public/archive-contracts.js';
 import { recordingConnection } from '../../apps/camera/public/archive-media-lifecycle.js';
 import { localParts } from '../../apps/camera/public/archive-timeline-model.js';
 import { recordingPlayer } from '../../apps/camera/public/recording-player.js';
+import { idlePlayer, type PlayerView } from '../../apps/camera/public/recording-state.js';
+import {
+  PlayButton,
+  PlayerMessage,
+  SoundButton,
+  SpeedMenu,
+  VolumeSlider,
+} from '../../apps/camera/web/recording-transport.tsx';
 import { shortcutFetch } from './shortcut-request.mts';
 
 type Catalog = ReturnType<typeof decodeArchiveCatalog>;
@@ -26,12 +34,11 @@ const clock = new Intl.DateTimeFormat('he-IL', {
   timeZoneName: 'short',
 });
 const pageSize = 50;
+const updated = (view: PlayerView, patch: Partial<PlayerView>) => ({ ...view, ...patch });
 
 export function CameraShortcutArchive({ camera, direct, expanded, local, mount, gateway, close }: Props) {
-  const iconAsset = useContext(IconAsset);
   const screen = useRef<HTMLDivElement>(null);
-  const controls = useRef<HTMLDivElement>(null);
-  const status = useRef<HTMLParagraphElement>(null);
+  const [view, show] = useReducer(updated, idlePlayer);
   const binding = useRef<
     { player: ReturnType<typeof recordingPlayer>; connection: ReturnType<typeof recordingConnection> } | undefined
   >(undefined);
@@ -46,7 +53,7 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
   const path = gateway ? mount + '/api/devices/' + camera + '/archive' : local + '/archive';
 
   useEffect(() => {
-    if (!screen.current || !controls.current || !status.current) return;
+    if (!screen.current) return;
     const lifetime = new AbortController();
     const connection = recordingConnection(gateway ? mount : '', {
       fetcher: (address, init) => {
@@ -58,10 +65,8 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
     });
     const player = recordingPlayer({
       screen: screen.current,
-      controls: controls.current,
-      status: status.current,
+      show,
       fetcher: shortcutFetch,
-      iconAsset,
       signal: lifetime.signal,
       onSeek: (at: number) => {
         if (selected.current) void play(selected.current, at);
@@ -75,11 +80,11 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
       binding.current = undefined;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- The player calls play later, when it is assigned; it reads its state from refs.
-  }, [camera, gateway, iconAsset, local, mount]);
+  }, [camera, gateway, local, mount]);
 
   useEffect(() => {
     binding.current?.player.setZoomMode(expanded ? 'fullscreen' : 'page');
-  }, [expanded, camera, gateway, iconAsset, local, mount]);
+  }, [expanded, camera, gateway, local, mount]);
 
   async function read(event: FormEvent) {
     event.preventDefault();
@@ -142,12 +147,13 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
     }
   }
 
+  const controls = () => binding.current?.player.controls;
   return (
     <section className="camera-shortcut-archive" aria-label="הקלטות מכרטיס זיכרון" data-no-reorder="">
       <div ref={screen} className="camera-shortcut-archive-screen">
-        <div className="archive-placeholder">
+        <div className="archive-placeholder" hidden={!view.placeholder}>
           <Icon name="play" />
-          <p>בחרו הקלטה לצפייה</p>
+          <p>{view.prompt ?? 'בחרו הקלטה לצפייה'}</p>
         </div>
         <video playsInline muted preload="none" hidden />
       </div>
@@ -202,34 +208,13 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
             )}
           </div>
         )}
-        <div ref={controls} className="recording-controls native-shortcut-actions" hidden>
-          <button className="recording-play" type="button" aria-label="נגן">
-            <Icon name="play" />
-          </button>
-          <button className="recording-audio" type="button" aria-label="הפעל שמע">
-            <Icon name="mute" />
-          </button>
-          <input
-            type="range"
-            className="recording-volume"
-            min="0"
-            max="100"
-            defaultValue="100"
-            aria-label="עוצמת שמע בהקלטה"
-            hidden
-          />
-          <button className="recording-speed" type="button">
-            1×
-          </button>
-          <div className="recording-speed-menu" popover="auto" aria-label="מהירות צפייה">
-            {[0.5, 1].map(rate => (
-              <button key={rate} type="button" value={rate}>
-                {rate}×
-              </button>
-            ))}
-          </div>
+        <div className="native-shortcut-actions" role="group" aria-label="פקדי ניגון" hidden={!view.controls}>
+          <PlayButton view={view} press={() => controls()?.togglePlayback()} />
+          <SoundButton view={view} press={() => controls()?.toggleSound()} />
+          <VolumeSlider view={view} change={level => controls()?.setVolume(level)} />
+          <SpeedMenu view={view} speeds={[0.5, 1]} choose={rate => controls()?.chooseSpeed(rate)} />
         </div>
-        <p ref={status} role="status" />
+        <PlayerMessage view={view} recover={() => controls()?.recover()} />
       </div>
     </section>
   );

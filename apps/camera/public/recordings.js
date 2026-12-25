@@ -1,16 +1,18 @@
+// The recordings page: up to four cameras that are watched at the same time, on one clock.
+import { archiveController } from './archive-controller.js';
+import { bindNativeArchive } from './archive-native.js';
+import { claimArchives } from './archive-presence.js';
+import { archiveHours, localInstants, localParts } from './archive-timeline.js';
+import { emptyWorkspace } from './archive-view.js';
 import { catalogNotice } from './camera-http.js';
 import { createInventoryReader, initialRecordingSelection, recordingSelectionBlock } from './camera-inventory.js';
-import { archiveController } from './archive-controller.js';
-import { archiveHours, localInstants, localParts } from './archive-timeline.js';
-import { claimArchives } from './archive-presence.js';
+import { mountRecordingsPage, mountReviewTile } from './camera-shell.js';
 import * as runtime from './runtime.js';
-import { bindNativeArchive } from './archive-native.js';
-import { mountReviewControls } from './camera-shell.js';
 
 /**
  * @typedef {import('./camera-inventory.js').CameraRow} CameraRow
  * @typedef {{
- *   camera: CameraRow, root: HTMLElement, clock: HTMLTimeElement, catalog?: import('./archive-contracts.js').Catalog,
+ *   camera: CameraRow, view: ReturnType<typeof mountReviewTile>, catalog?: import('./archive-contracts.js').Catalog,
  *   archive: ReturnType<typeof archiveController<CameraRow>>, native: ReturnType<typeof bindNativeArchive>
  * }} Tile
  * @typedef {{
@@ -20,18 +22,7 @@ import { mountReviewControls } from './camera-shell.js';
  */
 
 const { mount, nativeArchive } = runtime;
-/** @param {string} selector */
-const element = selector => /** @type {HTMLElement} */ (document.querySelector(selector));
-const date = /** @type {HTMLInputElement} */ (element('#review-date'));
-const time = /** @type {HTMLInputElement} */ (element('#review-time'));
-const occurrence = /** @type {HTMLSelectElement} */ (element('#review-occurrence'));
-const message = element('#review-selection-message');
-const position = /** @type {HTMLTimeElement} */ (element('#review-position'));
-const available = element('#review-available');
-const grid = element('.review-grid');
-const template = /** @type {HTMLTemplateElement} */ (element('#review-tile-template'));
-const sidebar = element('#review-navigation');
-const show = /** @type {HTMLButtonElement} */ (element('#review-show'));
+const invalidTime = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.';
 /** @type {Map<string, Tile>} */
 const tiles = new Map();
 /** @type {Map<string, CameraRow>} */
@@ -52,7 +43,10 @@ let batch;
 /** @type {Pick<Tile['archive'], 'rates'> | undefined} */
 let singlePreferences;
 let inventoryReady = false;
+let sidebar = true;
+/** The person changed the fields of the time, and did not send them yet. */
 let editedTime = false;
+let writtenTimes = 0;
 let requestRevision = 0;
 /** @type {Promise<unknown> | undefined} */
 let nativeRelease;
@@ -66,54 +60,62 @@ const multi = () => tiles.size > 1;
 const cameraName = camera => camera.alias || camera.name.replaceAll('_', ' ');
 /** @param {number | undefined} at @returns {at is number} */
 const validInstant = at => at !== undefined && Number.isSafeInteger(at) && at > 0 && at <= 0xffffffff;
-const requestedInstant = () => localInstants(date.value, time.value)[Number(occurrence.value)];
-const review = mountReviewControls(
-  {
-    picker: element('#review-camera'),
-    count: element('#review-camera-count'),
-    hours: /** @type {HTMLElement} */ (available.querySelector('.archive-timeline')),
-    toolbar: element('#review-toolbar'),
-    icons: mount + '/assets/icons.svg',
+const page = mountRecordingsPage(/** @type {HTMLElement} */ (document.getElementById('recordings-page')), {
+  camera(id, checked) {
+    const camera = choices.get(id);
+    if (camera) changeSelection(camera, checked);
   },
-  {
-    camera(id, checked) {
-      const camera = choices.get(id);
-      if (camera) changeSelection(camera, checked);
-    },
-    seek: at => void seekAll(at),
-    togglePlayback,
-    refresh: () => void refreshCatalogues(),
-    toggleSidebar() {
-      sidebar.hidden = !sidebar.hidden;
-      paintToolbar();
-    },
+  edit() {
+    editedTime = true;
+    page.update({ twice: fieldInstants().length > 1 });
   },
-);
+  show() {
+    const requested = requestedInstant();
+    const valid = validInstant(requested);
+    say(valid ? '' : invalidTime);
+    if (valid) void seekAll(requested);
+  },
+  seek: at => void seekAll(at),
+  togglePlayback,
+  refresh: () => void refreshCatalogues(),
+  toggleSidebar() {
+    sidebar = !sidebar;
+    page.update({ sidebar });
+  },
+});
 
-/** @param {number} at @param {boolean} withDate */
-function positionText(at, withDate) {
-  const local = localParts(Math.floor(at));
-  return withDate ? local.date + ' ' + local.time : local.time;
+/** @param {string} message */
+const say = message => page.update({ message });
+
+/** The times that the fields can mean. An hour that comes twice has two. */
+function fieldInstants() {
+  const { date, time } = page.fields();
+  return localInstants(date, time);
 }
 
-/** @param {HTMLTimeElement} target @param {number} at */
-function showPosition(target, at, withDate = true) {
-  target.dateTime = new Date(Math.floor(at) * 1000).toISOString();
-  target.textContent = positionText(at, withDate);
-  target.hidden = false;
+function requestedInstant() {
+  const instants = fieldInstants();
+  return instants[instants.length > 1 ? page.fields().occurrence : 0];
+}
+
+/** @param {number} at */
+function moment(at, withDate = true) {
+  const second = Math.floor(at);
+  const { date, time } = localParts(second);
+  return { iso: new Date(second * 1000).toISOString(), text: withDate ? date + ' ' + time : time };
 }
 
 /** @param {number} value */
 function setInstant(value) {
   instant = value;
   editedTime = false;
-  const local = localParts(value);
-  date.value = local.date;
-  time.value = local.time;
-  const instants = localInstants(local.date, local.time);
-  element('#review-occurrence-field').hidden = instants.length < 2;
-  occurrence.value = String(Math.max(0, instants.indexOf(value)));
-  showPosition(position, value, false);
+  const { date, time } = localParts(value);
+  const instants = localInstants(date, time);
+  page.update({
+    chosen: { revision: ++writtenTimes, date, time, occurrence: Math.max(0, instants.indexOf(value)) },
+    twice: instants.length > 1,
+    position: moment(value, false),
+  });
 }
 
 /** @param {number | undefined} at */
@@ -128,18 +130,18 @@ function showHours() {
   const at = instant;
   const day = at ? localParts(at).date : undefined;
   const clips = [...tiles.values()].flatMap(tile => (tile.catalog?.date === day && tile.catalog?.clips) || []);
-  available.hidden = !clips.length;
-  review.showHours(
-    at && day && clips.length
-      ? archiveHours(day, clips).map(hour => ({
-          start: hour.start,
-          label: hour.label,
-          availableAt: hour.clips.length ? Math.min(...hour.clips.map(entry => entry.at)) : undefined,
-          event: hour.clips.some(entry => entry.clip.event),
-          selected: at >= hour.start && at < hour.end,
-        }))
-      : [],
-  );
+  page.update({
+    hours:
+      at && day && clips.length
+        ? archiveHours(day, clips).map(hour => ({
+            start: hour.start,
+            label: hour.label,
+            availableAt: hour.clips.length ? Math.min(...hour.clips.map(entry => entry.at)) : undefined,
+            event: hour.clips.some(entry => entry.clip.event),
+            selected: at >= hour.start && at < hour.end,
+          }))
+        : [],
+  });
 }
 
 /** @param {Tile} tile @param {string | undefined} group */
@@ -151,18 +153,12 @@ function claim(tile, group) {
 
 /** @param {CameraRow} camera */
 function addTile(camera) {
-  const content = /** @type {HTMLElement} */ (template.content.firstElementChild);
-  const root = /** @type {HTMLElement} */ (content.cloneNode(true));
-  const clock = /** @type {HTMLTimeElement} */ (root.querySelector('.review-tile-time'));
-  const heading = /** @type {HTMLElement} */ (root.querySelector('h2'));
-  heading.id = 'review-' + camera.id;
-  heading.textContent = cameraName(camera);
-  heading.dir = 'auto';
-  root.setAttribute('aria-labelledby', heading.id);
+  const view = mountReviewTile(page.grid, { id: camera.id, name: cameraName(camera) }, emptyWorkspace);
   // The reader and the native player are bound below; both report back to this tile.
-  const tile = /** @type {Tile} */ ({ camera, root, clock });
+  const tile = /** @type {Tile} */ ({ camera, view });
   /** @type {Tile['archive']} */
-  const archive = archiveController(root, {
+  const archive = archiveController(view, {
+    recordAudio: () => true,
     claim: group => claim(tile, group),
     blocked: () => native.active(),
     emptyMessage: 'אין הקלטה במצלמה הזו ברגע שנבחר.',
@@ -191,7 +187,7 @@ function addTile(camera) {
       showHours();
     },
     onPosition(at) {
-      showPosition(clock, at, false);
+      view.showClock(moment(at, false));
       if (multi()) return;
       const second = Math.floor(at);
       const local = localParts(second);
@@ -200,7 +196,7 @@ function addTile(camera) {
         writeLocation(second);
       }
       lastPresentDay = local.date;
-      showPosition(position, second);
+      page.update({ position: moment(second) });
     },
     onReady: () => settleTile(tile, true),
     onUnavailable: () => settleTile(tile, false),
@@ -208,18 +204,19 @@ function addTile(camera) {
     sharedInstant: () => (multi() ? batchTime() : undefined),
   });
   tile.archive = archive;
-  const native = bindNativeArchive(root, {
+  const native = bindNativeArchive({
+    show: patch => view.updatePart('native', patch),
     endpoint: nativeArchive,
     selection: () => ({ camera: camera.layoutId, at: Math.floor(archive.instant ?? instant ?? NaN) }),
     beforeOpen: at => archive.suspendForNative(at),
   });
   tile.native = native;
+  view.update({ nativeActions: native.actions });
   archive.setCamera(camera);
   if (!tiles.size && singlePreferences) {
     archive.rates = singlePreferences.rates;
   }
   tiles.set(camera.id, tile);
-  grid.append(root);
 }
 
 function batchTime(current = batch) {
@@ -242,7 +239,7 @@ function cancelBatch() {
 /** @param {Batch} current */
 function updateClock(current) {
   const at = batchTime(current) ?? current.at;
-  showPosition(position, at);
+  page.update({ position: moment(at) });
   if (current.started === undefined || document.hidden) return;
   for (const tile of current.ready) tile.archive.catchUp(at);
 }
@@ -297,7 +294,7 @@ async function seekAll(at, { force = false, refreshCatalog = false, paused = fal
   paintTransport();
   await Promise.all(
     [...tiles.values()].map(tile => {
-      tile.clock.hidden = true;
+      tile.view.showClock(undefined);
       tile.archive.hold(shared);
       return tile.archive.seek(at, {
         force,
@@ -325,7 +322,7 @@ function togglePlayback() {
 
 function updateCatalogueSummary() {
   const first = tiles.values().next().value;
-  element('#review-catalog-notice').textContent = !multi() && first?.catalog ? catalogNotice(first.catalog) : '';
+  page.update({ notice: !multi() && first?.catalog ? catalogNotice(first.catalog) : '' });
   showHours();
 }
 
@@ -333,12 +330,7 @@ function paintToolbar() {
   const busy = refreshing || inventoryLoading;
   const transport =
     batch && multi() && (batch.pending.size || batch.ready.size) ? (batch.paused ? 'paused' : 'playing') : undefined;
-  review.showToolbar({
-    busy,
-    refreshDisabled: busy || (inventoryReady && !tiles.size),
-    transport,
-    sidebar: !sidebar.hidden,
-  });
+  page.update({ busy, refreshDisabled: busy || (inventoryReady && !tiles.size), transport });
 }
 
 async function refreshCatalogues() {
@@ -349,7 +341,7 @@ async function refreshCatalogues() {
   }
   if (!tiles.size) return;
   if ([...tiles.values()].some(tile => tile.native.active())) {
-    message.textContent = 'חזרו לנגן הדפדפן לפני רענון ההקלטות.';
+    say('חזרו לנגן הדפדפן לפני רענון ההקלטות.');
     return;
   }
   refreshing = true;
@@ -361,13 +353,13 @@ async function refreshCatalogues() {
     if (validInstant(lastRequested)) {
       const at = editedTime ? requestedInstant() : Math.floor(batchTime() ?? first?.archive.instant ?? lastRequested);
       if (!validInstant(at)) {
-        message.textContent = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.';
+        say(invalidTime);
         return;
       }
-      message.textContent = '';
+      say('');
       await seekAll(at, { force: true, refreshCatalog: true, paused: batch?.paused ?? false });
     } else {
-      const day = date.value;
+      const day = page.fields().date;
       const selected = requestedInstant();
       if (validInstant(selected)) setInstant(selected);
       await Promise.all([...tiles.values()].map(tile => tile.archive.load({ date: day, refresh: true })));
@@ -380,7 +372,7 @@ async function refreshCatalogues() {
 
 function updatePicker() {
   const selected = [...tiles.values()].map(tile => tile.camera);
-  /** @type {Map<string, Parameters<typeof review.showPicker>[0][number]['cameras']>} */
+  /** @type {Map<string, {id: string, name: string, checked: boolean, unavailable: string | undefined}[]>} */
   const rooms = new Map();
   for (const [id, camera] of choices) {
     const room = camera.room || '';
@@ -395,12 +387,7 @@ function updatePicker() {
           : undefined;
     members.push({ id, name: cameraName(camera), checked: tiles.has(id), unavailable });
   }
-  review.showPicker(
-    [...rooms].map(([name, cameras]) => ({ name, cameras })),
-    tiles.size,
-  );
-  date.disabled = time.disabled = show.disabled = !tiles.size;
-  grid.dataset.multiple = String(multi());
+  page.update({ rooms: [...rooms].map(([name, cameras]) => ({ name, cameras })), count: tiles.size });
   paintToolbar();
 }
 
@@ -425,7 +412,7 @@ function changeSelection(camera, checked) {
     if (!wasMulti) singlePreferences = { rates: tile.archive.rates };
     releases.push(tile.native.close());
     tile.archive.destroy();
-    tile.root.remove();
+    tile.view.dispose();
     tiles.delete(camera.id);
     batch?.pending.delete(tile);
     batch?.ready.delete(tile);
@@ -457,27 +444,6 @@ function changeSelection(camera, checked) {
     void seekAll(at, { force: !wasMulti && multi() });
   }
 }
-
-element('#review-time-form').addEventListener('submit', event => {
-  event.preventDefault();
-  const requested = requestedInstant();
-  if (!validInstant(requested)) {
-    message.textContent = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.';
-    return;
-  }
-  message.textContent = '';
-  void seekAll(requested);
-});
-for (const input of [date, time])
-  input.addEventListener('input', () => {
-    editedTime = true;
-    const ambiguous = localInstants(date.value, time.value).length > 1;
-    element('#review-occurrence-field').hidden = !ambiguous;
-    if (!ambiguous) occurrence.value = '0';
-  });
-occurrence.addEventListener('change', () => {
-  editedTime = true;
-});
 
 window.addEventListener('pagehide', () => {
   pageActive = false;
@@ -511,17 +477,16 @@ async function load() {
   paintToolbar();
   let cancelled = false;
   try {
-    message.textContent = 'טוען מצלמות…';
+    say('טוען מצלמות…');
     cancelled =
       (await inventoryReader.read(8000, catalog => {
         if (!catalog.inventoryAvailable) {
-          message.textContent =
-            'מנוע ההקלטות לא הצליח לקרוא את קטלוג המצלמות. אפשר לבדוק את מצב השירותים במסך המצלמות.';
+          say('מנוע ההקלטות לא הצליח לקרוא את קטלוג המצלמות. אפשר לבדוק את מצב השירותים במסך המצלמות.');
           return;
         }
         const items = catalog.cameras.filter(item => item.features?.recordings);
         if (!items.length) {
-          message.textContent = 'אין מצלמות זמינות עם גישה לכרטיס זיכרון.';
+          say('אין מצלמות זמינות עם גישה לכרטיס זיכרון.');
           return;
         }
         for (const camera of items) choices.set(camera.id, camera);
@@ -535,12 +500,12 @@ async function load() {
         setInstant(validInstant(requested) ? requested : Math.floor(Date.now() / 1000));
         updatePicker();
         inventoryReady = true;
-        message.textContent = '';
+        say('');
         if (validInstant(requested)) void seekAll(requested);
         else if (!multi()) void tiles.values().next().value?.archive.load();
       })) === 'cancelled';
   } catch (error) {
-    message.textContent = /** @type {Error} */ (error).message;
+    say(/** @type {Error} */ (error).message);
   } finally {
     inventoryLoading = false;
     paintToolbar();

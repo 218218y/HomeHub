@@ -1,13 +1,22 @@
 // Recording what a camera shows: the button and the message with the file, on the camera page and on the home page.
 import type { RecordingView } from '../public/live-recording.js';
 
-export function RecordButton({ view, press }: { view: RecordingView; press: () => void }) {
+export function RecordButton({
+  view,
+  press,
+  archive = false,
+}: {
+  view: RecordingView;
+  press: () => void;
+  /** What is watched is a recording itself. The live picture beside it can have a button of its own. */
+  archive?: boolean;
+}) {
   const { label, description } = view;
   return (
     <button
       type="button"
-      className="tile-button action-record"
-      data-action="record"
+      className={archive ? 'icon-button action-record recording-capture' : 'tile-button action-record'}
+      data-action={archive ? undefined : 'record'}
       title={description ? `${label} · ${description}` : label}
       aria-label={label}
       aria-description={description}

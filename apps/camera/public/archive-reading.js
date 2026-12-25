@@ -46,11 +46,9 @@ export function archiveReading(archive) {
     lifetime,
     blocked,
     onRequest,
-    status,
     beforeRead,
     emptyMessage,
     onUnavailable,
-    gap,
     onReadOutcome,
   } = archive;
 
@@ -98,12 +96,9 @@ export function archiveReading(archive) {
     archive.player.reset();
     archive.selectClip(undefined);
     archive.offer(result.next?.start, at);
-    status.dataset.important = '';
-    if (result.catalogStatus === 'partial' || result.catalogStatus === 'stale') {
-      status.textContent = 'אין כיסוי מאומת בשעה שנבחרה.';
-    } else if (continuing) {
-      status.textContent = state.nextAt === undefined ? 'הגעתם לסוף ההקלטות הזמינות.' : 'יש פער עד ההקלטה הבאה.';
-    } else status.textContent = emptyMessage;
+    const unverified = result.catalogStatus === 'partial' || result.catalogStatus === 'stale';
+    const ended = state.nextAt === undefined ? 'הגעתם לסוף ההקלטות הזמינות.' : 'יש פער עד ההקלטה הבאה.';
+    archive.setNotice(unverified ? 'אין כיסוי מאומת בשעה שנבחרה.' : continuing ? ended : emptyMessage, true);
     onUnavailable();
     finishPlayback('gap');
   }
@@ -140,8 +135,7 @@ export function archiveReading(archive) {
     if (sameMoment && passingFailure(error) && recoverRead(at)) return;
     if (sameMoment) archive.player.offerRetry(at);
     if (person !== undefined && state.data?.date !== localParts(person).date) archive.rail.anchorPerson(undefined);
-    status.dataset.important = '';
-    status.textContent = name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : message;
+    archive.setNotice(name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : message, true);
     onUnavailable();
     finishPlayback('error');
   }
@@ -205,11 +199,9 @@ export function archiveReading(archive) {
     archive.player.prepareSeek(sameMoment);
     state.skipNotice = skipped;
     if (skipped) archive.presentation.announce(skipped);
-    status.textContent = retryingRead
-      ? 'מחדש חיבור לאותה נקודת זמן…'
-      : sameMoment
-        ? (skipped ?? '')
-        : 'בודק הקלטות בשעה שנבחרה…';
+    archive.setNotice(
+      retryingRead ? 'מחדש חיבור לאותה נקודת זמן…' : sameMoment ? (skipped ?? '') : 'בודק הקלטות בשעה שנבחרה…',
+    );
     try {
       if (delay) await pause(delay, signal);
       if (skipped) await sharedClockReaches(at, signal);
@@ -247,7 +239,7 @@ export function archiveReading(archive) {
         return;
       }
       archive.selectClip(match, at, Boolean(clip) && !restoring && state.selectionRevision === exportRevision);
-      status.textContent = state.skipNotice ?? '';
+      archive.setNotice(state.skipNotice ?? '');
       openStream(target, match, at, {
         lease,
         owner,
@@ -288,8 +280,7 @@ export function archiveReading(archive) {
     state.catalogRequest?.abort();
     state.rollover?.abort();
     state.rollover = undefined;
-    gap.hidden = true;
-    state.nextAt = undefined;
+    archive.offer(undefined, 0);
     archive.setNotice('');
     return (state.operation = new AbortController());
   }

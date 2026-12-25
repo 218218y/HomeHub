@@ -104,10 +104,16 @@ test('All real source pages and entry modules are served by Vite', { timeout: 18
           assert.equal(shell.status, 200);
           assert.match(shell.headers.get('content-type'), /javascript/);
           const entry = await shell.text();
-          assert.match(entry, /mountArchiveTimeline/);
-          assert.match(entry, /mountCameraCard/);
-          assert.match(entry, /mountLivePage/);
-          assert.match(entry, /mountReviewControls/);
+          for (const view of [
+            'mountArchiveDialog',
+            'mountArchiveTimeline',
+            'mountCameraCard',
+            'mountCardWorkspace',
+            'mountLivePage',
+            'mountRecordingsPage',
+            'mountReviewTile',
+          ])
+            assert.ok(entry.includes(view), view);
         }
         if (id === 'aircare') {
           const data = await fetch(c.origin + '/api/devices').then(r => r.json());

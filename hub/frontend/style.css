@@ -391,4 +391,4 @@ html.viewer-scroll-lock { overflow:hidden; }
 .camera-shortcut-archive-panel :is(button,select,input) { color:#fff; background:#202730; border:1px solid #ffffff52; border-radius:var(--radius-sm); }
 .camera-shortcut-archive-panel button { min-height:30px; padding:3px 7px; }
 .camera-shortcut-archive-panel label { display:flex; align-items:center; gap:4px; }
-.camera-shortcut-archive-panel .recording-speed-menu { position:fixed; padding:4px; border:1px solid #ffffff52; background:#181e25; }
+.camera-shortcut-archive-panel .recording-speed-menu { position:fixed; inset:auto; margin:0; padding:4px; border:1px solid #ffffff52; background:#181e25; }

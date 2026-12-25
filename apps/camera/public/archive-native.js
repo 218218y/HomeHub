@@ -1,3 +1,5 @@
+// The trial of watching a recording in VLC. A small program on the same computer opens it, and the browser gives up its
+// own viewing until that player is closed.
 import { readJson } from './bounded-json.js';
 
 /**
@@ -7,41 +9,56 @@ import { readJson } from './bounded-json.js';
  *   operation: string, key: string, at: number, restore: (at?: number) => void,
  *   id?: string | undefined, recoveryAt?: number, finished?: boolean, closing?: boolean
  * }} Session
+ *
+ * What the page shows of it.
+ * @typedef {{
+ *   offered: boolean, opening: boolean, session: boolean, recoverable: boolean, closing: boolean, message: string
+ * }} NativeView
+ * @typedef {{
+ *   open: (pairCode: string) => Promise<void>, back: () => Promise<void>, recover: () => Promise<void>
+ * }} NativeActions `back` returns to the time that was chosen, and `recover` to the last time that VLC reported.
  */
+/** Where no such program is known. @type {NativeView} */
+export const noNativePlayer = {
+  offered: false,
+  opening: false,
+  session: false,
+  recoverable: false,
+  closing: false,
+  message: 'יש להפעיל במחשב את רכיב VLC של HomeHub ולהדביק ממנו את קוד הצימוד.',
+};
+
+const sourceTime = new Intl.DateTimeFormat('he-IL', {
+  timeZone: 'Asia/Jerusalem',
+  dateStyle: 'short',
+  timeStyle: 'medium',
+});
 
 /**
- * @param {Element} root
  * @param {{
+ *   show: (patch: Partial<NativeView>) => void,
  *   selection: () => {camera?: string | undefined, at?: number | undefined},
  *   beforeOpen: (at: number) => (at?: number) => void,
  *   endpoint?: {origin: string, broker: string} | null
  * }} options
  */
-export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
-  /** @type {HTMLElement | null} */
-  const panel = root.querySelector('.archive-native-option');
+export function bindNativeArchive({ show, selection, beforeOpen, endpoint }) {
   const broker = endpoint?.broker;
   const port = Number(/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(broker ?? '')?.[1]);
   if (
-    !panel ||
     endpoint?.origin !== location.origin ||
     !Number.isInteger(port) ||
     port < 1024 ||
     port > 65535 ||
     broker === location.origin
   ) {
-    return { active: () => false, enable(/** @type {boolean} */ _value) {}, close: () => undefined };
+    return {
+      actions: undefined,
+      active: () => false,
+      enable(/** @type {boolean} */ _value) {},
+      close: () => undefined,
+    };
   }
-  const pair = /** @type {HTMLInputElement} */ (panel.querySelector('.archive-native-pair'));
-  const open = /** @type {HTMLButtonElement} */ (panel.querySelector('.archive-native-open'));
-  const back = /** @type {HTMLButtonElement} */ (panel.querySelector('.archive-native-return'));
-  const recover = /** @type {HTMLButtonElement} */ (panel.querySelector('.archive-native-recover'));
-  const status = /** @type {HTMLElement} */ (panel.querySelector('.archive-native-status'));
-  const sourceTime = new Intl.DateTimeFormat('he-IL', {
-    timeZone: 'Asia/Jerusalem',
-    dateStyle: 'short',
-    timeStyle: 'medium',
-  });
   /** @type {Session | undefined} */
   let session;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -93,9 +110,10 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
           recoveryAt * 1000 <= Date.now()
         ) {
           current.recoveryAt = recoveryAt;
-          recover.hidden = false;
-          status.textContent =
-            'ניגון VLC נעצר. הזמן האחרון שדווח מההקלטה הוא ' + sourceTime.format(recoveryAt * 1000) + '.';
+          show({
+            recoverable: true,
+            message: 'ניגון VLC נעצר. הזמן האחרון שדווח מההקלטה הוא ' + sourceTime.format(recoveryAt * 1000) + '.',
+          });
         } else {
           /** @type {Partial<Record<string, string>>} */
           const reasons = {
@@ -104,19 +122,20 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
             'time-limit': 'ניגון VLC הגיע למגבלת הזמן של ההפעלה הניסיונית.',
             'continuation-unverified': 'חלון VLC הסתיים וההמשך האוטומטי לא אומת.',
           };
-          status.textContent = (reasons[state ?? ''] ?? 'ניגון VLC הסתיים.') + ' אפשר לחזור לדפדפן מהזמן שנבחר.';
+          show({ message: (reasons[state ?? ''] ?? 'ניגון VLC הסתיים.') + ' אפשר לחזור לדפדפן מהזמן שנבחר.' });
         }
         return;
       }
-      status.textContent = state === 'opening' ? 'פותח נגן VLC מקומי…' : 'נגן VLC מקומי · 1× (ניסיוני)';
+      show({ message: state === 'opening' ? 'פותח נגן VLC מקומי…' : 'נגן VLC מקומי · 1× (ניסיוני)' });
     } catch {
       if (session !== current) return;
-      status.textContent = 'החיבור לנגן המקומי אבד. אפשר לנסות לחזור לדפדפן.';
+      show({ message: 'החיבור לנגן המקומי אבד. אפשר לנסות לחזור לדפדפן.' });
     }
     timer = setTimeout(() => void poll(current), 2500);
   }
 
-  open.addEventListener('click', async () => {
+  /** @param {string} pairCode */
+  async function open(pairCode) {
     const { camera, at } = selection();
     if (opening || session) return;
     if (
@@ -125,17 +144,17 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
       !Number.isSafeInteger(at) ||
       at * 1000 > Date.now() - 900000
     ) {
-      status.textContent = 'בחרו הקלטה מלפני 15 דקות לפחות במצלמה הנתמכת.';
+      show({ message: 'בחרו הקלטה מלפני 15 דקות לפחות במצלמה הנתמכת.' });
       return;
     }
-    const key = pair.value.trim();
+    const key = pairCode.trim();
     if (!/^[a-f0-9]{48}$/.test(key)) {
-      status.textContent = 'הדביקו את קוד הצימוד של הנגן המקומי.';
+      show({ message: 'הדביקו את קוד הצימוד של הנגן המקומי.' });
       return;
     }
     const attempt = ++revision;
     opening = true;
-    open.disabled = true;
+    show({ opening });
     try {
       const { state, handoff } = await command('/status?handoff=1', key);
       if (attempt !== revision) return;
@@ -146,7 +165,7 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
       /** @type {Session} */
       const current = { operation, key, at, restore };
       session = current;
-      back.hidden = false;
+      show({ session: true });
       const { id } = await command('/open', key, { camera, at, operation });
       if (session !== current || current.closing) return;
       if (!/^[a-f0-9]{32}$/.test(id ?? '')) throw new Error('רכיב VLC החזיר מזהה הפעלה שגוי.');
@@ -157,24 +176,24 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
       if (session) await restoreBrowser(session, undefined, 'פתיחת VLC נכשלה. הניגון חזר לדפדפן.');
       else {
         const { name, message } = /** @type {Error} */ (error);
-        status.textContent =
-          name === 'TypeError' || name === 'TimeoutError'
-            ? 'הרכיב המקומי אינו זמין. הפעילו אותו במחשב ובדקו שמותקן VLC x64 הנתמך.'
-            : message;
+        const missing = name === 'TypeError' || name === 'TimeoutError';
+        show({
+          message: missing ? 'הרכיב המקומי אינו זמין. הפעילו אותו במחשב ובדקו שמותקן VLC x64 הנתמך.' : message,
+        });
       }
     } finally {
       if (attempt === revision) {
         opening = false;
-        open.disabled = Boolean(session);
+        show({ opening });
       }
     }
-  });
+  }
 
   /** @param {Session | undefined} current @param {number} [at] @param {string} [message] */
   async function restoreBrowser(current, at, message = 'נגן דפדפן') {
     if (!current || current.closing) return;
     current.closing = true;
-    back.disabled = recover.disabled = true;
+    show({ closing: true });
     try {
       if (!current.finished) {
         const reply = await command('/stop', current.key, { operation: current.operation });
@@ -182,32 +201,35 @@ export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
       }
       if (session !== current) return;
       clear();
-      status.textContent = message;
+      show({ message });
       current.restore(at);
     } catch {
       if (session === current)
-        status.textContent = 'שחרור קורא VLC לא אושר. הפעילו את הרכיב המקומי ונסו שוב לחזור לדפדפן.';
+        show({ message: 'שחרור קורא VLC לא אושר. הפעילו את הרכיב המקומי ונסו שוב לחזור לדפדפן.' });
     } finally {
       current.closing = false;
-      back.disabled = recover.disabled = false;
+      show({ closing: false });
     }
   }
-  back.addEventListener('click', () => void restoreBrowser(session));
-  recover.addEventListener('click', () => void restoreBrowser(session, session?.recoveryAt));
 
   function clear() {
     ++revision;
     clearTimeout(timer);
     session = undefined;
     opening = false;
-    open.disabled = false;
-    back.hidden = recover.hidden = true;
+    show({ opening, session: false, recoverable: false });
   }
   return {
+    /** @type {NativeActions} */
+    actions: {
+      open,
+      back: () => restoreBrowser(session),
+      recover: () => restoreBrowser(session, session?.recoveryAt),
+    },
     active: () => opening || Boolean(session),
-    /** @param {boolean} value */
-    enable(value) {
-      panel.hidden = !value;
+    /** @param {boolean} offered */
+    enable(offered) {
+      show({ offered });
     },
     /** @returns {Promise<unknown> | undefined} */
     close() {

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { usePopoverMenu } from './popover-menu.tsx';
 
 const labels = { auto: 'Auto', high: 'High', low: 'Low' };
 export type Profile = keyof typeof labels;
@@ -12,6 +12,16 @@ export type Quality = {
   failed?: boolean;
 };
 
+/** Under the button, or above it when there is no room. */
+function besideQuality(button: DOMRect, menu: { width: number; height: number }) {
+  const below = button.bottom + 6,
+    above = button.top - menu.height - 6;
+  return {
+    left: button.right - menu.width,
+    top: below + menu.height <= innerHeight - 8 || above < 8 ? below : above,
+  };
+}
+
 export function LiveQualityControls({
   quality,
   value,
@@ -21,11 +31,8 @@ export function LiveQualityControls({
   value: Profile;
   choose: (value: Profile) => void;
 }) {
-  const id = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const [expanded, expand] = useState(false);
-  const { dimensions, available, original, requested, pending, applying, failed } = quality;
+  const { dimensions, available = false, original, requested, pending, applying, failed } = quality;
+  const { id, trigger, menu, expanded, close } = usePopoverMenu(besideQuality, available);
   const descriptions = { auto: 'אוטומטית', high: original ? 'איכות מקורית' : 'איכות גבוהה', low: 'חסכונית' };
   const message = applying
     ? 'שולח שינוי איכות למצלמה…'
@@ -36,64 +43,6 @@ export function LiveQualityControls({
         : requested
           ? 'התבקשה בחיבור הנוכחי: ' + descriptions[requested]
           : 'הבחירה תוחל בחיבור הבא';
-
-  useLayoutEffect(() => {
-    const popup = menu.current,
-      anchor = trigger.current;
-    if (!popup || !anchor) return;
-    const lifetime = new AbortController();
-    let tracking: AbortController | undefined;
-    const stopTracking = () => {
-      tracking?.abort();
-      tracking = undefined;
-    };
-    function position() {
-      if (!popup || !anchor || !popup.matches(':popover-open')) return;
-      const bounds = anchor.getBoundingClientRect();
-      const { width, height } = popup.getBoundingClientRect();
-      const below = bounds.bottom + 6,
-        above = bounds.top - height - 6;
-      const top = below + height <= innerHeight - 8 || above < 8 ? below : above;
-      popup.style.left = Math.max(8, Math.min(bounds.right - width, innerWidth - width - 8)) + 'px';
-      popup.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px';
-    }
-    popup.addEventListener(
-      'beforetoggle',
-      event => {
-        popup.style.visibility = event.newState === 'open' ? 'hidden' : '';
-        if (event.newState === 'closed') stopTracking();
-      },
-      { signal: lifetime.signal },
-    );
-    popup.addEventListener(
-      'toggle',
-      () => {
-        const open = popup.matches(':popover-open');
-        expand(open);
-        if (!open) return;
-        stopTracking();
-        tracking = new AbortController();
-        const observer = new ResizeObserver(position);
-        observer.observe(anchor.parentElement ?? anchor);
-        observer.observe(popup);
-        tracking.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
-        window.addEventListener('resize', position, { signal: tracking.signal });
-        window.addEventListener('scroll', position, { capture: true, passive: true, signal: tracking.signal });
-        position();
-        popup.style.visibility = '';
-        popup.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
-      },
-      { signal: lifetime.signal },
-    );
-    return () => {
-      lifetime.abort();
-      stopTracking();
-    };
-  }, []);
-  // A choice that can no longer be made does not stay open.
-  useLayoutEffect(() => {
-    if (!available && menu.current?.matches(':popover-open')) menu.current.hidePopover();
-  }, [available]);
 
   return (
     <>
@@ -127,8 +76,7 @@ export function LiveQualityControls({
             aria-pressed={profile === value}
             onClick={() => {
               if (!available) return;
-              menu.current?.hidePopover();
-              trigger.current?.focus({ preventScroll: true });
+              close();
               choose(profile);
             }}
           >

@@ -196,8 +196,9 @@ function failureText({ name, message }, typeError) {
 
 /**
  * @param {{
- *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement, status: HTMLElement,
- *   prompt: HTMLElement, speed: {value: number}, capture: import('./recording-capture.js').Capture,
+ *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement,
+ *   show: import('./recording-parts.js').ShowPlayer, status: import('./recording-parts.js').PlayerStatus,
+ *   capture: import('./recording-capture.js').Capture,
  *   fetcher: typeof fetch, recovery: Pick<ReturnType<typeof import('./recording-recovery.js').playbackRecovery>,
  *     'showBufferedGap' | 'resumeFilledGap' | 'watchFrames'>,
  *   renderIntent: () => void, setPlaybackRate: () => void, playVideo: () => void, applySeek: () => void,
@@ -208,9 +209,8 @@ function failureText({ name, message }, typeError) {
 export function recordingSource({
   state,
   video,
+  show,
   status,
-  prompt,
-  speed,
   capture,
   fetcher,
   recovery: { showBufferedGap, resumeFilledGap, watchFrames },
@@ -336,14 +336,14 @@ export function recordingSource({
 
     /** @param {AbortSignal} signal @param {boolean} initial */
     async function fetchWindow(signal, initial) {
-      const capturing = initial && captureCamera && capture.available && framesReported && Number(speed.value) === 1;
+      const capturing = initial && captureCamera && capture.available && framesReported && state.speed === 1;
       /** @type {RequestInit} */
       const options = { signal, ...(capturing && { headers: { 'X-Camera-Capture-Tab': capture.tab } }) };
       try {
         return await checked(fetcher(windowUrl, options));
       } catch (error) {
         if (/** @type {{code?: string}} */ (error).code !== 'sessionExpired' || !reopen || signal.aborted) throw error;
-        status.textContent = 'מחדש את החיבור להקלטות…';
+        status.text = 'מחדש את החיבור להקלטות…';
         const view = await reopen();
         signal.throwIfAborted();
         if (view) {
@@ -436,7 +436,7 @@ export function recordingSource({
           (windowEnd - batch.start) * 1000 - report.lastMs > 1500 ||
           report.firstMs > from * 1000 + 1500)
       ) {
-        status.textContent = 'המצלמה העבירה קטע חלקי או עם פערים.';
+        status.text = 'המצלמה העבירה קטע חלקי או עם פערים.';
       }
     }
 
@@ -554,7 +554,7 @@ export function recordingSource({
         applySeek();
         owner.throwIfAborted();
         resumeFilledGap();
-        if (status.textContent === waitingMessage) showBufferedGap();
+        if (status.text === waitingMessage) showBufferedGap();
         playVideo();
         update();
       }
@@ -637,11 +637,11 @@ export function recordingSource({
       if (!state.readyToPlay) {
         state.wantsPlay = false;
         renderIntent();
-        prompt.textContent = 'ההקלטה לא נטענה';
+        show({ prompt: 'ההקלטה לא נטענה' });
       } else playVideo();
-      status.textContent = failureText(failure, error instanceof TypeError);
-      if (state.retryAt !== undefined) status.textContent += ' בסוף הקטע אפשר ללחוץ על נגן כדי לנסות שוב.';
-      onFailure(status.textContent);
+      const retry = state.retryAt === undefined ? '' : ' בסוף הקטע אפשר ללחוץ על נגן כדי לנסות שוב.';
+      status.text = failureText(failure, error instanceof TypeError) + retry;
+      onFailure(status.text);
     } finally {
       // A header/setup failure can occur before a reader takes ownership.
       // Never wait for cancellation of a superseded source before settling UI.

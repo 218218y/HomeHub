@@ -1,3 +1,5 @@
+// The clip that can be saved: which one it is, the place in it, and its download. The download reads from the same card
+// as the viewing, so it stops the viewing only after the viewer agreed.
 import { cameraErrors, checked } from './camera-http.js';
 import { readExportReceipt } from './archive-contracts.js';
 
@@ -8,42 +10,48 @@ import { readExportReceipt } from './archive-contracts.js';
  *   owner: (replace: boolean) => string | undefined | Promise<string | undefined>
  * }} Selection A recording on the strip, with the time to play from and the way to read it.
  * @typedef {{explicit: boolean, path: string | undefined, owner: Selection['owner']}} Origin
+ *
+ * What the page shows of it.
+ * @typedef {{
+ *   clip: Clip | undefined, stamp: string, offset: number, bounded: boolean, preparing: boolean, asking: boolean,
+ *   message: string
+ * }} ClipView
+ * `offset` is the place in the clip, in seconds. While the viewing is `bounded` it stops at the end of the clip.
+ * `asking` waits for the viewer to agree that the viewing stops.
+ *
+ * @typedef {{
+ *   download: () => void, prepare: () => void, keepWatching: () => void, play: () => void, continuePlayback: () => void
+ * }} ClipActions `download` also cancels a download that is being prepared.
  */
+/** Without a recording that can be saved. @type {ClipView} */
+export const noClip = {
+  clip: undefined,
+  stamp: '',
+  offset: 0,
+  bounded: false,
+  preparing: false,
+  asking: false,
+  message: '',
+};
 
 const stamp = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'medium' });
 const mb = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 });
-/** @param {number} seconds */
-function elapsed(seconds) {
-  const at = Math.max(0, Math.floor(seconds));
-  return Math.floor(at / 60) + ':' + String(at % 60).padStart(2, '0');
-}
 
 /**
- * @param {Element} workspace
  * @param {{
+ *   range: HTMLInputElement, show: (patch: Partial<ClipView>) => void,
  *   play: (clip: Clip, at: number) => void, continuePlayback: () => void,
  *   reading: () => boolean, suspend: () => () => void, onSettled?: () => void
- * }} options
+ * }} options `range` is the place in the clip. Its own events tell moving it from choosing with it.
  */
-export function archiveExport(workspace, { play, continuePlayback, reading, suspend, onSettled }) {
+export function archiveExport({ range, show, play, continuePlayback, reading, suspend, onSettled }) {
   const lifetime = new AbortController();
   /**
    * @template {keyof HTMLElementEventMap} T
-   * @param {HTMLElement} target
    * @param {T} type
    * @param {(event: HTMLElementEventMap[T]) => void} handler
    */
-  const listen = (target, type, handler) => target.addEventListener(type, handler, { signal: lifetime.signal });
-  /** @param {string} selector */
-  const element = selector => /** @type {HTMLElement} */ (workspace.querySelector(selector));
-  const strip = element('.archive-export');
-  const download = element('.archive-download');
-  const span = /** @type {HTMLElement} */ (download.querySelector('span'));
-  const status = element('.archive-download-status');
-  const confirm = element('.archive-export-confirm');
-  const resume = element('.archive-clip-continue');
-  const progress = /** @type {HTMLInputElement} */ (element('.recording-progress input'));
-  const time = /** @type {HTMLTimeElement} */ (element('.archive-export-stamp'));
+  const listen = (type, handler) => range.addEventListener(type, handler, { signal: lifetime.signal });
   /** @type {Selection | undefined} */
   let selected;
   /** @type {{controller: AbortController, cachedOnly: boolean, revision: number} | undefined} */
@@ -58,21 +66,8 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   /** @type {number | undefined} */
   let gestureFrame;
 
-  /** @param {string} value */
-  function label(value) {
-    span.textContent = value;
-    download.setAttribute('aria-label', value);
-    download.title = value;
-  }
-  /** @param {number} value */
-  function renderOffset(value) {
-    if (!selected) return;
-    const offset = Math.min(Math.max(value, 0), selected.clip.duration);
-    progress.value = String(offset);
-    progress.style.setProperty('--played', (100 * offset) / selected.clip.duration + '%');
-    progress.setAttribute('aria-valuetext', elapsed(offset) + ' מתוך ' + elapsed(selected.clip.duration));
-    element('.recording-elapsed').textContent = elapsed(offset);
-  }
+  /** @param {Clip} clip @param {number} value */
+  const within = (clip, value) => Math.min(Math.max(value, 0), clip.duration);
 
   /** @param {Clip | undefined} clip @param {number | undefined} at @param {Origin} origin */
   function select(clip, at, { explicit, path, owner }) {
@@ -86,14 +81,14 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       owner,
       at: (explicit ? at : undefined) ?? clip.start,
     };
-    strip.hidden = !selected;
-    resume.hidden = true;
-    if (!clip || !selected) return;
-    progress.max = String(clip.duration);
-    time.dateTime = new Date(clip.start * 1000).toISOString();
-    time.textContent = stamp.format(clip.start * 1000);
-    element('.recording-total').textContent = elapsed(clip.duration);
-    renderOffset((at ?? clip.start) - clip.start);
+    show({
+      clip,
+      bounded: false,
+      ...(clip && {
+        stamp: stamp.format(clip.start * 1000),
+        offset: within(clip, (at ?? clip.start) - clip.start),
+      }),
+    });
   }
 
   /** @param {Selection} snapshot @param {boolean} allowRead */
@@ -108,8 +103,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     url.searchParams.set('duration', String(snapshot.clip.duration));
     if (cachedOnly) url.searchParams.set('cached', '1');
     const restore = allowRead ? suspend() : undefined;
-    label('ביטול הורדה');
-    status.textContent = 'מכין קטע מ־' + stamp.format(snapshot.clip.start * 1000) + '…';
+    show({ preparing: true, message: 'מכין קטע מ־' + stamp.format(snapshot.clip.start * 1000) + '…' });
     /** @param {boolean} replace */
     async function run(replace) {
       signal.throwIfAborted();
@@ -123,10 +117,10 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       );
       await readExportReceipt(response.body, signal, update => {
         if (request !== transfer || signal.aborted) return;
-        if (update.phase === 'waiting') status.textContent = 'ממתין לגישה לכרטיס הזיכרון…';
+        if (update.phase === 'waiting') show({ message: 'ממתין לגישה לכרטיס הזיכרון…' });
         if (update.phase === 'reading')
-          status.textContent = 'קורא מהכרטיס · ' + mb.format(update.bytes / 1048576) + ' MiB';
-        if (update.phase === 'verifying') status.textContent = 'מאמת את הקובץ…';
+          show({ message: 'קורא מהכרטיס · ' + mb.format(update.bytes / 1048576) + ' MiB' });
+        if (update.phase === 'verifying') show({ message: 'מאמת את הקובץ…' });
       });
     }
     try {
@@ -144,26 +138,27 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       link.href = url.href;
       link.download = '';
       link.click();
-      status.textContent = 'הקובץ אומת ונשלח להורדה.';
+      show({ message: 'הקובץ אומת ונשלח להורדה.' });
     } catch (error) {
       if (request !== transfer) return;
       const { code, name, message } = /** @type {Error & {code?: string}} */ (error);
       if (code === 'exportNeedsReader') {
         if (transfer.revision === revision) {
           pending = snapshot;
-          confirm.hidden = false;
-          status.textContent = '';
-        } else status.textContent = 'הקטע הקודם אינו זמין במטמון.';
+          show({ asking: true, message: '' });
+        } else show({ message: 'הקטע הקודם אינו זמין במטמון.' });
       } else
-        status.textContent = controller.signal.aborted
-          ? 'הכנת ההורדה בוטלה.'
-          : name === 'TimeoutError'
-            ? (cameraErrors.timedOut ?? message)
-            : message;
+        show({
+          message: controller.signal.aborted
+            ? 'הכנת ההורדה בוטלה.'
+            : name === 'TimeoutError'
+              ? (cameraErrors.timedOut ?? message)
+              : message,
+        });
     } finally {
       if (request === transfer) {
         request = undefined;
-        label('הורדת קטע');
+        show({ preparing: false });
         if (!cachedOnly) onSettled?.();
         restore?.();
       }
@@ -172,21 +167,25 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
 
   function clearConfirmation() {
     pending = undefined;
-    confirm.hidden = true;
+    show({ asking: false });
   }
-  listen(download, 'click', () => {
-    if (request) request.controller.abort();
-    else if (selected && !pending) void prepare(selected, false);
-  });
-  listen(element('.archive-export-prepare'), 'click', () => {
-    const snapshot = pending;
-    clearConfirmation();
-    if (snapshot) void prepare(snapshot, true);
-  });
-  listen(element('.archive-export-cancel'), 'click', clearConfirmation);
-  listen(element('.archive-clip-play'), 'click', () => {
-    if (selected) play(selected.clip, selected.at);
-  });
+  /** @type {ClipActions} */
+  const actions = {
+    download() {
+      if (request) request.controller.abort();
+      else if (selected && !pending) void prepare(selected, false);
+    },
+    prepare() {
+      const snapshot = pending;
+      clearConfirmation();
+      if (snapshot) void prepare(snapshot, true);
+    },
+    keepWatching: clearConfirmation,
+    play() {
+      if (selected) play(selected.clip, selected.at);
+    },
+    continuePlayback,
+  };
   function beginGesture() {
     discardChange = false;
     if (selected) gesture ??= { selection: selected };
@@ -198,28 +197,28 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     discardChange = true;
   }
 
-  listen(progress, 'pointerdown', beginGesture);
-  listen(progress, 'keydown', event => {
+  listen('pointerdown', beginGesture);
+  listen('keydown', event => {
     if (event.key === 'Escape') cancelGesture();
     else if (
       ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)
     )
       beginGesture();
   });
-  listen(progress, 'input', () => {
-    if (discardChange) return;
-    if (selected) gesture ??= { selection: selected };
-    renderOffset(Number(progress.value));
+  listen('input', () => {
+    if (discardChange || !selected) return;
+    gesture ??= { selection: selected };
+    show({ offset: within(selected.clip, Number(range.value)) });
   });
-  listen(progress, 'change', () => {
+  listen('change', () => {
     const snapshot = gesture?.selection ?? selected;
     gesture = undefined;
     if (snapshot && !discardChange) {
-      play(snapshot.clip, snapshot.clip.start + Math.min(Number(progress.value), snapshot.clip.duration - 0.15));
+      play(snapshot.clip, snapshot.clip.start + Math.min(Number(range.value), snapshot.clip.duration - 0.15));
     }
   });
-  for (const event of /** @type {const} */ (['pointercancel', 'blur'])) listen(progress, event, cancelGesture);
-  listen(progress, 'pointerup', () => {
+  for (const event of /** @type {const} */ (['pointercancel', 'blur'])) listen(event, cancelGesture);
+  listen('pointerup', () => {
     // A native range commits change before the next rendering opportunity.
     const pointerSelection = gesture;
     if (gestureFrame !== undefined) cancelAnimationFrame(gestureFrame);
@@ -228,21 +227,18 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       if (!lifetime.signal.aborted && gesture === pointerSelection) gesture = undefined;
     });
   });
-  listen(resume, 'click', continuePlayback);
 
   function reset() {
     if (gestureFrame !== undefined) cancelAnimationFrame(gestureFrame);
     gestureFrame = undefined;
     request?.controller.abort();
-    selected = request = undefined;
-    clearConfirmation();
+    selected = request = pending = undefined;
     cancelGesture();
     discardChange = pinned = false;
-    label('הורדת קטע');
-    status.textContent = '';
-    strip.hidden = true;
+    show(noClip);
   }
   return {
+    actions,
     select,
     dispose() {
       if (!lifetime.signal.aborted) {
@@ -261,8 +257,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       if (request && !request.cachedOnly) {
         request.controller.abort();
         request = undefined;
-        label('הורדת קטע');
-        status.textContent = 'הכנת ההורדה בוטלה בעקבות שינוי הזמן.';
+        show({ preparing: false, message: 'הכנת ההורדה בוטלה בעקבות שינוי הזמן.' });
       }
     },
     /** @param {Clip | undefined} clip @param {number | undefined} at @param {Origin} source */
@@ -275,10 +270,9 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     },
     /** @param {number} at @param {Clip | undefined} clip */
     position(at, clip) {
-      resume.hidden = !clip;
-      if (selected && !gesture && at >= selected.clip.start && at <= selected.clip.start + selected.clip.duration) {
-        renderOffset(at - selected.clip.start);
-      }
+      const shown = selected?.clip;
+      const inside = shown && !gesture && at >= shown.start && at <= shown.start + shown.duration;
+      show({ bounded: Boolean(clip), ...(inside && { offset: at - shown.start }) });
     },
     reset,
   };

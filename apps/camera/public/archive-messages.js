@@ -4,25 +4,25 @@ import { validTime } from './archive-parts.js';
 
 /** @template {import('./archive-controller.js').Target} T @param {import('./archive-parts.js').Archive<T>} archive */
 export function archiveMessages(archive) {
-  const { state, gap, status, requests, claim } = archive;
+  const { state, view, requests, claim } = archive;
 
   /** @param {number | undefined} at @param {number} after */
   function offer(at, after) {
     state.nextAt = validTime(at) && at > after ? at : undefined;
-    gap.hidden = state.nextAt === undefined;
+    view.update({ later: state.nextAt !== undefined });
   }
 
   /** @param {string | null} text */
   function setNotice(text, important = false) {
-    status.toggleAttribute('data-important', important);
-    status.textContent = text;
+    state.notice = text ?? '';
+    view.update({ notice: { text: state.notice, important } });
   }
 
   function clearSkipNotice() {
     clearTimeout(state.skipNoticeTimer);
     state.skipNoticeTimer = undefined;
     if (state.skipNotice === undefined) return;
-    if (status.textContent === state.skipNotice) status.textContent = '';
+    if (state.notice === state.skipNotice) setNotice('');
     state.skipNotice = undefined;
     archive.presentation.announce('');
   }

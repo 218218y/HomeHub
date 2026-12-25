@@ -4,8 +4,6 @@ import type { RefObject } from 'react';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import { localShortcutSettings } from '../../../shared/ui/home-shortcuts.js';
-import { ArchiveOverlay, ArchiveSurface, ArchiveTimePreview } from './archive-player.tsx';
-import { ArchiveDialog } from './archive-dialog.tsx';
 import {
   CameraColumns,
   CameraSettings,
@@ -75,12 +73,7 @@ export function LiveWorkspace() {
       <div id="camera-edit-controls" />
       <div id="camera-device-controls" />
       <div id="camera-power-controls" />
-      <ArchiveDialog />
-      <template id="camera-archive-template">
-        <ArchiveSurface embedded />
-        <ArchiveTimePreview />
-        <ArchiveOverlay embedded />
-      </template>
+      <div id="camera-archive-controls" />
     </>
   );
 }
