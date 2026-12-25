@@ -42,7 +42,7 @@
 
 כל פרויקטי TypeScript יורשים מ־`tsconfig.base.json` את רמת הקפדנות, כולל `noUncheckedIndexedAccess`: איבר שנשלף ממערך לפי אינדקס עשוי להיות חסר, והקוד צריך לטפל בזה. ממשקי הדפדפן יורשים אותה דרך `tsconfig.web.json`.
 
-`npm run format` מעצב את כל קוד ה־JavaScript וה־TypeScript באמצעות Prettier, ו־`npm run lint` בודק אותו. שניהם נבדקים גם ב־GitHub (`javascript-lint`). הכללים נמצאים ב־`eslint.config.mjs`. החשובים שבהם: Promise שלא טופל, תלויות חסרות ב־React hooks ומשתנים שאינם בשימוש. חריגה נרשמת בשורה עצמה עם הסיבה, וחריגה שכבר אינה נחוצה נחשבת לשגיאה.
+`npm run format` מעצב את כל קוד ה־JavaScript וה־TypeScript באמצעות Prettier, ו־`npm run lint` בודק אותו. שניהם נבדקים גם ב־GitHub (`javascript-lint`). הכללים נמצאים ב־`eslint.config.mjs`. החשובים שבהם: Promise שלא טופל, תלויות חסרות ב־React hooks, משתנים שאינם בשימוש, ופונקציה שמחזיקה בעצמה יותר מ־150 שורות (בלי הפונקציות שבתוכה). חריגה נרשמת בשורה עצמה עם הסיבה, וחריגה שכבר אינה נחוצה נחשבת לשגיאה.
 
 קוד ה־Python נבדק באותה צורה באמצעות Ruff (`python-lint`). התקינו פעם אחת עם `python -m pip install -r .github/python-lint.txt`, והריצו מהשורש `ruff format .`, ‏`ruff check .` ו־`python scripts/check-python-types.py` (mypy על כל חבילה בנפרד, כולל גוף של פונקציות ללא הצהרת טיפוסים). בדיקת הטיפוסים צריכה גם את הספריות של היישומים, בגרסאות הנעולות בלבד: `python -m pip install --require-hashes -r apps/<app>/python-build.lock`. הכללים נמצאים ב־`pyproject.toml` הראשי. התחביר נשמר תואם ל־Python 3.12, כי סקריפטי הבנייה רצים גם על שרתי Linux של GitHub.
 

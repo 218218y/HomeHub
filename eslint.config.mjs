@@ -7,6 +7,7 @@ import js from '@eslint/js';
 import { defineConfig } from 'eslint/config';
 import hooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
+import { functionLength } from './scripts/lint/function-length.mjs';
 
 const here = (/** @type {string} */ path) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -66,6 +67,12 @@ export default defineConfig(
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
     },
+  },
+  {
+    // A test tells one story from its beginning to its end, and is read that way.
+    ignores: ['**/tests/**', '**/contract-tests/**', '**/*.test.*'],
+    plugins: { homehub: { rules: { 'function-length': functionLength } } },
+    rules: { 'homehub/function-length': 'error' },
   },
   {
     files: declared,
