@@ -1,3 +1,21 @@
+/* The typeface of the applications, declared as in shared/ui/presentation.css (Heebo by The Heebo
+   Project Authors, SIL Open Font License 1.1, https://openfontlicense.org). */
+@font-face {
+  font-family: 'Heebo Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: fallback;
+  src: url('./heebo-hebrew.woff2') format('woff2');
+  unicode-range: U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F;
+}
+@font-face {
+  font-family: 'Heebo Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: fallback;
+  src: url('./heebo-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 /* Only style HomeHub's own elements. Other frames and controls (including
    browser/network-provider UI) must keep their own size and positioning. */
 body.homehub-cloud-page { margin: 0; }
@@ -5,7 +23,8 @@ body.homehub-cloud-page { margin: 0; }
    in the frame keep the light or dark choice made there. */
 #homehub-shell {
   color-scheme: light;
-  font: 16px system-ui;
+  font: 16px var(--font);
+  --font: 'Heebo Variable', 'Segoe UI', Arial, sans-serif;
   --page: #f5f3ee;
   --surface: #fffdf9;
   --edge: #d6d0c6;
@@ -123,7 +142,7 @@ body.homehub-cloud-page { margin: 0; }
   border-radius: 999px;
   background: var(--surface);
   color: CanvasText;
-  font: 600 .9rem system-ui;
+  font: 600 .9rem var(--font);
   cursor: pointer;
   opacity: .92;
 }
@@ -143,7 +162,7 @@ body.homehub-cloud-page { margin: 0; }
   border-radius: .6rem;
   background: var(--surface);
   color: CanvasText;
-  font: 14px system-ui;
+  font: 14px var(--font);
   box-shadow: 0 4px 16px rgb(0 0 0 / .18);
 }
 #homehub-content > #path-menu {
@@ -161,7 +180,7 @@ body.homehub-cloud-page { margin: 0; }
   border-radius: .75rem;
   background: var(--surface);
   color: CanvasText;
-  font: 15px system-ui;
+  font: 15px var(--font);
   box-shadow: 0 6px 24px rgb(0 0 0 / .25);
 }
 #path-menu > div { display: flex; flex-direction: column; margin-top: .3rem; padding-top: .3rem; border-top: 1px solid var(--edge); }
@@ -182,7 +201,7 @@ body.homehub-cloud-page { margin: 0; }
   border-radius: .75rem;
   background: var(--surface);
   color: CanvasText;
-  font: 15px system-ui;
+  font: 15px var(--font);
 }
 #lost-banner > #lost-text { flex: 1 1 12rem; }
 #lost-banner > button { min-height: 40px; padding: .4rem .8rem; border: 1px solid var(--edge); border-radius: .5rem; background: none; color: inherit; font: inherit; cursor: pointer; }

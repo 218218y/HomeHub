@@ -7,6 +7,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from local_home.navigation import shortcut_frame_ancestor
+from local_home.web_assets import cache_control
 
 
 class Access:
@@ -51,8 +52,8 @@ def register_boundary(app, api, access, *, preflight):
         response = await next_handler(request)
         response.headers.update(
             {
-                "Cache-Control": "no-store",
-                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                "Cache-Control": cache_control(request.url.path, response.status_code),
+                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
                 f"connect-src 'self' ws://{access.host}; style-src-attr 'unsafe-inline'; "
                 f"manifest-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
                 "Cross-Origin-Resource-Policy": "same-origin",

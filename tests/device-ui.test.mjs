@@ -632,6 +632,7 @@ test(
             js: 'text/javascript',
             css: 'text/css',
             svg: 'image/svg+xml',
+            woff2: 'font/woff2',
             webmanifest: 'application/manifest+json',
           }[asset.split('.').at(-1)];
           // The gateway marks every page it mounts with the signed-in account's role.
@@ -1194,7 +1195,13 @@ test(
         group: [1, 2].includes(index) ? 'fixture-dual' : 'fixture-' + camera.id,
       },
     }));
-    const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
+    const types = {
+      html: 'text/html',
+      js: 'text/javascript',
+      css: 'text/css',
+      svg: 'image/svg+xml',
+      woff2: 'font/woff2',
+    };
     const server = createServer((req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
       const rawPath = url.pathname;
@@ -1241,7 +1248,7 @@ test(
           : path === '/cameras/recordings/'
             ? 'recordings.html'
             : path.split('/').at(-1);
-      if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
+      if (!name || !/^[-\w]+\.(?:html|js|css|svg|woff2)$/.test(name)) return res.writeHead(404).end();
       const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name)
         ? workspace
         : [
@@ -1250,6 +1257,8 @@ test(
               'favicon.svg',
               'presentation.css',
               'presentation.js',
+              'heebo-hebrew.woff2',
+              'heebo-latin.woff2',
               'pointer-reorder.js',
               'floating-notice.css',
               'home-shortcuts.js',
@@ -1257,7 +1266,7 @@ test(
             ].includes(name)
           ? 'shared/ui'
           : 'apps/camera/public';
-      void readFile(join(dir, name), 'utf8').then(
+      void readFile(join(dir, name), name.endsWith('.woff2') ? undefined : 'utf8').then(
         content => {
           const extension = name.split('.').at(-1);
           const body = extension === 'html' ? withoutManifest(content) : content;

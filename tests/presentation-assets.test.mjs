@@ -12,7 +12,10 @@ test('Dreame bootstrap URLs bypass legacy immutable entries and match emitted co
   const result = plugin.transformIndexHtml.handler(html);
   const emitted = new Map();
   plugin.generateBundle.handler.call({ emitFile: asset => emitted.set(asset.fileName, asset.source) });
-  assert.equal(emitted.size, 2);
+  assert.deepEqual(
+    [...emitted.keys()].map(name => name.slice('assets/'.length)),
+    ['presentation.css', 'presentation.js', 'heebo-hebrew.woff2', 'heebo-latin.woff2'],
+  );
   let middleware;
   plugin.configureServer({
     middlewares: {
@@ -24,9 +27,11 @@ test('Dreame bootstrap URLs bypass legacy immutable entries and match emitted co
   for (const [name, content] of emitted) {
     const hash = createHash('sha256').update(content).digest('hex').slice(0, 24);
     const url = `/${name}?v=${hash}`;
-    assert.ok(result.includes(`"${url}"`));
-    assert.ok(!result.includes(`"/${name}"`));
-    assert.equal(content, readFileSync(new URL('../shared/ui/' + name.split('/').pop(), import.meta.url), 'utf8'));
+    // The page asks for the typeface early, under the plain name that the style sheet gives it.
+    assert.equal(result.includes(`"${url}"`), !name.endsWith('.woff2'));
+    assert.equal(result.includes(`<link rel="preload" href="/${name}" as="font"`), name.endsWith('.woff2'));
+    assert.equal(result.includes(`"/${name}"`), name.endsWith('.woff2'));
+    assert.deepEqual(content, readFileSync(new URL('../shared/ui/' + name.split('/').pop(), import.meta.url)));
     const headers = new Map();
     let response;
     middleware(
@@ -39,8 +44,9 @@ test('Dreame bootstrap URLs bypass legacy immutable entries and match emitted co
       },
       () => assert.fail('asset was not served'),
     );
-    assert.equal(response, content);
-    assert.equal(headers.get('Cache-Control'), 'no-store');
+    assert.deepEqual(response, content);
+    assert.equal(headers.get('Content-Type') === 'font/woff2', name.endsWith('.woff2'));
+    assert.equal(headers.get('Cache-Control'), name.endsWith('.woff2') ? 'max-age=604800' : 'no-store');
   }
   assert.match(result, /<link[^>]+>\s*<script[^>]+blocking="render"/);
   assert.match(presentationAssets().transformIndexHtml.handler(html), /src="\/assets\/presentation\.js"/);
@@ -101,7 +107,7 @@ test('one palette names the colours of every application, and every used name is
     .map(([, selector, body]) => ({ selector, names: [...body.matchAll(/(--[\w-]+):/g)].map(match => match[1]) }))
     .filter(({ names }) => names.includes('--page'));
   // The sizes stand beside the palette and are the same for every application.
-  const sizes = [...read('shared/ui/presentation.css').matchAll(/(--(?:text|weight|radius)-[\w-]+):/g)].map(
+  const sizes = [...read('shared/ui/presentation.css').matchAll(/(--(?:font|(?:text|weight|radius)-[\w-]+)):/g)].map(
     ([, name]) => name,
   );
   // The shared default and four applications of their own (Lighting has the palette of Climate), light and dark.
@@ -139,6 +145,42 @@ test('one palette names the colours of every application, and every used name is
     for (const [, body] of css.matchAll(/(?:^|\})\s*(?::root|html)[^{}]*\{([^}]*)\}/g))
       for (const name of [...palette, ...sizes])
         assert.ok(!new RegExp(name + '\\s*:').test(body), `${id} defines ${name} beside the shared palette`);
+  }
+});
+
+test('every page has the one typeface, from files beside its style sheet', () => {
+  const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const faces = css => css.match(/@font-face \{[^}]*\}/g);
+  const shared = faces(read('shared/ui/presentation.css'));
+  assert.deepEqual(
+    shared.map(face => /url\('([^']+)'\)/.exec(face)[1]),
+    ['./heebo-hebrew.woff2', './heebo-latin.woff2'],
+  );
+  assert.deepEqual(faces(read('cloud-web/site.css')), shared);
+  // Every page asks for both files before it can paint; the marker-based pages receive this from the build.
+  for (const [file, folder] of [
+    ['hub/frontend/index.html', '/assets/'],
+    ['hub/frontend/manage.html', '/assets/'],
+    ['cloud-web/index.html', '/'],
+    ['platform/gateway-page.mts', '/assets/'],
+  ])
+    for (const name of ['heebo-hebrew.woff2', 'heebo-latin.woff2'])
+      assert.ok(read(file).includes(`<link rel="preload" href="${folder}${name}" as="font"`), file);
+  const pages = [
+    'shared/ui/base.css',
+    'hub/frontend/style.css',
+    'hub/frontend/manage.css',
+    'cloud-web/site.css',
+    'apps/camera/public/style.css',
+    'apps/lighting/web/app.css',
+    'apps/switcher/web/style.css',
+    'apps/aircare/web/style.css',
+    'apps/climate/frontend/style.css',
+    'apps/dreame/apps/web/src/styles.css',
+  ];
+  for (const file of pages) {
+    const css = read(file).replace(/@font-face \{[^}]*\}/g, '');
+    assert.doesNotMatch(css, /(?<![\w-])font(?:-family)?:[^;]*(?:Segoe|Arial|Heebo|system-ui|(?<!-)sans-serif)/, file);
   }
 });
 

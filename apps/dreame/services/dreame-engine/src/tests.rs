@@ -43,6 +43,7 @@ fn dnd_diagnostics_distinguish_snapshot_projection_from_raw_probe_without_export
 fn shared_presentation_assets_are_never_immutable() {
     assert_eq!(asset_cache_control("presentation.js"), "no-store");
     assert_eq!(asset_cache_control("presentation.css"), "no-store");
+    assert_eq!(asset_cache_control("heebo-hebrew.woff2"), "max-age=604800");
     assert_eq!(
         asset_cache_control("index-C0ntentHash.js"),
         "public, max-age=31536000, immutable"

@@ -70,7 +70,7 @@ def create_app(
 
     @app.get("/assets/{name}")
     async def assets(name):
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.(?:js|css|svg)", name) or not (web / "assets" / name).is_file():
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.(?:js|css|svg|woff2)", name) or not (web / "assets" / name).is_file():
             raise HTTPException(404)
         return FileResponse(web / "assets" / name)
 

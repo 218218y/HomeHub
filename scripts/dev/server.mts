@@ -28,6 +28,8 @@ const sharedAssets = [
   'icons.svg',
   'favicon.svg',
   'presentation.css',
+  'heebo-hebrew.woff2',
+  'heebo-latin.woff2',
   'presentation.js',
   'pointer-reorder.js',
   'home-shortcuts.js',
@@ -47,12 +49,13 @@ const types: Record<string, string> = {
   css: 'text/css',
   js: 'text/javascript',
   svg: 'image/svg+xml',
+  woff2: 'font/woff2',
   html: 'text/html',
 };
 function send(res: ServerResponse, status: number, body: unknown, type = 'application/json') {
   res.writeHead(status, {
-    'Content-Type': `${type}; charset=utf-8`,
-    'Cache-Control': 'no-store',
+    'Content-Type': type.startsWith('font/') ? type : `${type}; charset=utf-8`,
+    'Cache-Control': type.startsWith('font/') ? 'max-age=604800' : 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
   });

@@ -1,5 +1,6 @@
 :root {
-  font: var(--text-lg)/1.55 'Segoe UI', Arial, sans-serif;
+  font-size: var(--text-lg);
+  line-height: 1.55;
   --header-width: min(1120px, 100% - 2 * clamp(12px, 3vw, 32px));
 }
 * { box-sizing: border-box; }

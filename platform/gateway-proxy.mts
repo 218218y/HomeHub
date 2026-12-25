@@ -84,6 +84,9 @@ function responseHeaders(source: import('node:http').IncomingHttpHeaders, target
     const value = source[name];
     if (typeof value === 'string') headers[name] = value;
   }
+  // The typeface is the same for everyone. For any other answer the gateway's own "no-store" stands.
+  if (/^font\//.test(headers['content-type'] ?? '') && source['cache-control'])
+    headers['cache-control'] = source['cache-control'];
   // An application's statement that it refused a request before acting on it.
   if (source['x-homehub-dispatch'] === 'none') headers['x-homehub-dispatch'] = 'none';
   if (source.location) {

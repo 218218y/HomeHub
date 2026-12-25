@@ -152,6 +152,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
           css: ['text/css'],
           js: ['text/javascript', 'application/javascript'],
           svg: ['image/svg+xml'],
+          woff2: ['font/woff2'],
         };
         assert.ok(expected[extension]?.includes(mime), `${url.pathname} responded with ${mime}`);
       }

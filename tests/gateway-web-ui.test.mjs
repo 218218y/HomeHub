@@ -108,6 +108,7 @@ test(
     const initial = await page();
     assert.ok(initial.includes('name="homehub-dashboard" content="' + base(first) + '"'));
     assert.ok(initial.includes(base(first) + 'gateway-presentation.css'));
+    assert.ok(initial.includes('href="' + base(first) + 'heebo-hebrew.woff2"'));
     assert.ok(initial.includes('src="/portal.js"'));
     assert.match((await send('/portal.js')).bytes.toString(), /dashboardBase \+ 'gateway-home\.js'/);
     assert.match((await send(base(first) + 'gateway-style.css')).bytes.toString(), /signed sequence 1/);

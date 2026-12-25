@@ -42,7 +42,7 @@ try {
     $licenses = Join-Path $bundle 'licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
     Copy-Item "$project/backend/ewpe/LICENSE" (Join-Path $licenses 'EWPE-Smart-MIT.txt')
-    Copy-Item 'licenses/Heebo-OFL.txt','licenses/Lucide.txt','licenses/React-MIT.txt' -Destination $licenses
+    Copy-Item 'licenses/Lucide.txt','licenses/React-MIT.txt' -Destination $licenses
     $sitePackages = Join-Path (Split-Path -Parent (Split-Path -Parent $python)) 'Lib/site-packages'
     foreach ($meta in Get-ChildItem -Path $sitePackages -Directory -Filter '*.dist-info') {
         if (Test-Path (Join-Path $meta.FullName 'licenses')) {

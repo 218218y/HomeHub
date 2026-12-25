@@ -55,7 +55,7 @@ interface Resources {
 }
 
 const portalPolicy =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const errors = {
   400: 'Bad Request',
   401: 'Unauthorized',
@@ -208,6 +208,8 @@ export async function listenGateway(
     ['homehub.webmanifest', 'application/manifest+json'],
     ['homehub-192.png', 'image/png'],
     ['homehub-512.png', 'image/png'],
+    ['heebo-hebrew.woff2', 'font/woff2'],
+    ['heebo-latin.woff2', 'font/woff2'],
   ] as const) {
     const body = await readFile(new URL('./' + name, import.meta.url)).catch(error => {
       if (error.code !== 'ENOENT') throw error;
@@ -291,9 +293,16 @@ export async function listenGateway(
           return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
         if (safe(req.method) && url.pathname === '/favicon.svg')
           return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
-        const installAsset = installAssets.get(url.pathname);
+        // The typeface lies beside the style sheet that names it, whichever release that came from.
+        const installAsset = installAssets.get(
+          url.pathname.replace(/^\/(?:assets|ui\/[a-f0-9]{64})(?=\/heebo-[a-z]+\.woff2$)/, ''),
+        );
         if (safe(req.method) && installAsset) {
-          res.writeHead(200, { 'Content-Type': installAsset.type, 'Content-Length': installAsset.body.length });
+          res.writeHead(200, {
+            'Content-Type': installAsset.type,
+            'Content-Length': installAsset.body.length,
+            ...(installAsset.type.startsWith('font/') && { 'Cache-Control': 'max-age=604800' }),
+          });
           return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
         }
         const session = access.current(req, binding());

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from local_home.errors import Conflict, Invalid, NotFound
 from local_home.navigation import shortcut_frame_ancestor
+from local_home.web_assets import cache_control
 
 from .models import InvalidAction
 
@@ -75,8 +76,8 @@ def register_boundary(app, access, *, preflight):
         if ancestor == "'none'":
             response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
-        if request.url.path.startswith("/api/") or request.url.path == "/":
-            response.headers["Cache-Control"] = "no-store"
+        if request.url.path.startswith("/api/") or request.url.path == "/" or request.url.path.endswith(".woff2"):
+            response.headers["Cache-Control"] = cache_control(request.url.path, response.status_code)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
             f"connect-src 'self' ws://{access.host}; object-src 'none'; base-uri 'none'; frame-ancestors {ancestor}"

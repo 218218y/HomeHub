@@ -14,6 +14,8 @@ export function renderPage(page: 'cameras' | 'recordings') {
           <meta charSet="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <meta name="theme-color" content="#111417" />
+          <link rel="preload" href={prefix + 'assets/heebo-hebrew.woff2'} as="font" type="font/woff2" crossOrigin="" />
+          <link rel="preload" href={prefix + 'assets/heebo-latin.woff2'} as="font" type="font/woff2" crossOrigin="" />
           <link rel="stylesheet" href={prefix + 'assets/presentation.css'} />
           <script src={prefix + 'assets/presentation.js'} blocking="render" />
           <title>{live ? 'מצלמות' : 'הקלטות מצלמות'}</title>

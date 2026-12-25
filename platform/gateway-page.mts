@@ -4,6 +4,8 @@ const page =
   '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>מרכז הבית</title>' +
   '<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#111417"><link rel="icon" href="/homehub-192.png" type="image/png" sizes="192x192"><link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any"><link rel="manifest" href="/homehub.webmanifest">' +
+  '<link rel="preload" href="/assets/heebo-hebrew.woff2" as="font" type="font/woff2" crossorigin>' +
+  '<link rel="preload" href="/assets/heebo-latin.woff2" as="font" type="font/woff2" crossorigin>' +
   '<link rel="stylesheet" href="/assets/presentation.css"><script src="/portal-presentation.js" blocking="render"></script>' +
   '<link rel="stylesheet" href="/assets/base.css"><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/portal.css"><script src="/portal.js" type="module"></script></head>' +
   '<body class="home-page"><main class="home-main"><header class="home-heading"><h1>מרכז הבית</h1><div class="home-tools"><button id="theme" type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא">◐</button><button id="logout" class="button" hidden>יציאה</button></div></header>' +
@@ -19,6 +21,7 @@ export function portalPage(cloudOrigin: string | undefined, releaseId: string | 
   let body = page;
   if (/^[a-f0-9]{64}$/.test(releaseId ?? '')) {
     const base = '/ui/' + releaseId + '/';
+    body = body.replaceAll('/assets/heebo-', base + 'heebo-');
     for (const name of ['presentation', 'base', 'style']) {
       body = body.replace('/assets/' + name + '.css', base + 'gateway-' + name + '.css');
     }

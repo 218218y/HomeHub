@@ -204,8 +204,16 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     if (req.url === '/api/lighting/devices/fixture/state') return res.writeHead(401).end();
     if (req.url === '/assets/dreame.css') {
       const body = '@font-face{src:url(./heebo-hebrew-wght-normal-BPH8bhzJ.woff2)}';
-      return res.writeHead(200, { 'Content-Type': 'text/css', 'Content-Length': Buffer.byteLength(body) }).end(body);
+      return res
+        .writeHead(200, {
+          'Content-Type': 'text/css',
+          'Content-Length': Buffer.byteLength(body),
+          'Cache-Control': 'max-age=60',
+        })
+        .end(body);
     }
+    if (req.url === '/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2')
+      return res.writeHead(200, { 'Content-Type': 'font/woff2', 'Cache-Control': 'max-age=604800' }).end('font');
     if (/^\/api\/v1\/devices\/a8ca7f58-93e9-40af-b467-995639bba9b8\/maps\/7\/exclusion-(plans|run)$/.test(req.url)) {
       if (req.method === 'POST' && req.headers['x-dreame-csrf'] !== 'csrf-proof') return res.writeHead(403).end();
       const run = req.url.endsWith('exclusion-run');
@@ -355,6 +363,14 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   for (const path of ['/assets/base.css', '/assets/style.css', '/assets/icons.svg', '/assets/presentation.css']) {
     assert.equal((await send(path)).status, 200);
   }
+  // The typeface lies beside the style sheet, also beside that of a downloaded release.
+  for (const folder of ['/assets/', '/ui/' + 'a'.repeat(64) + '/']) {
+    const font = await send(folder + 'heebo-hebrew.woff2');
+    assert.equal(font.status, 200);
+    assert.equal(font.headers['content-type'], 'font/woff2');
+    assert.equal(font.headers['cache-control'], 'max-age=604800');
+  }
+  assert.match(portal.headers['content-security-policy'], /font-src 'self'/);
   assert.equal((await send('/assets/manage.js')).status, 401);
   const reader = await send('/portal-json.js');
   assert.equal(reader.status, 200);
@@ -719,7 +735,10 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const css = await send('/apps/dreame/assets/dreame.css', { headers: withSession(readOnly) });
   assert.equal(css.status, 200);
   const font = new URL(/url\(([^)]+)\)/.exec(css.body)[1], 'https://localhost/apps/dreame/assets/dreame.css').pathname;
-  assert.equal((await send(font, { headers: withSession(control) })).status, 200);
+  const typeface = await send(font, { headers: withSession(control) });
+  assert.equal(typeface.status, 200);
+  assert.equal(typeface.headers['cache-control'], 'max-age=604800');
+  assert.equal(css.headers['cache-control'], 'no-store');
   assert.equal(
     (await send('/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2', { headers: withSession(control) })).status,
     403,
@@ -1060,6 +1079,8 @@ test('Cloud build contains only public assets and rejects unsafe configuration w
     [
       '_headers',
       'favicon.svg',
+      'heebo-hebrew.woff2',
+      'heebo-latin.woff2',
       'homehub-192.png',
       'homehub-512.png',
       'homehub.webmanifest',
@@ -2995,7 +3016,7 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
     verifyCloudArtifact(output, { ...origins, gateways: { local: origins.gateways.local } }),
     /configuration mismatch/,
   );
-  assert.equal(Object.keys(receipt).length, 9);
+  assert.equal(Object.keys(receipt).length, 11);
   const edits = [
     ['index.html', bytes => bytes.toString().replace('/site.js', '/missing.js'), /public path/],
     [

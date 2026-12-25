@@ -20,6 +20,8 @@ const routes: Record<string, [string, string]> = {
   '/assets/style.css': ['style.css', 'text/css'],
   '/assets/base.css': ['base.css', 'text/css'],
   '/assets/presentation.css': ['presentation.css', 'text/css'],
+  '/assets/heebo-hebrew.woff2': ['heebo-hebrew.woff2', 'font/woff2'],
+  '/assets/heebo-latin.woff2': ['heebo-latin.woff2', 'font/woff2'],
   '/assets/presentation.js': ['presentation.js', 'text/javascript'],
   '/assets/manage.css': ['manage.css', 'text/css'],
   '/assets/floating-notice.css': ['floating-notice.css', 'text/css'],
@@ -43,7 +45,7 @@ const shortcutOrigins = Object.values(shortcutPorts).map(value => 'http://127.0.
 const manageable = (id: string | undefined) => !!id && id !== 'hub' && Object.hasOwn(registry.apps, id);
 const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
 const csp =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; " +
+  "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; manifest-src 'self'; " +
   `connect-src 'self' ws://127.0.0.1:${port}; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors `;
 const headers = {
   'Cache-Control': 'no-store',
@@ -124,6 +126,8 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, path: string
         'homehub.webmanifest',
         'homehub-192.png',
         'homehub-512.png',
+        'heebo-hebrew.woff2',
+        'heebo-latin.woff2',
         'presentation.css',
         'presentation.js',
         'floating-notice.css',
@@ -138,7 +142,8 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, path: string
     ...(path === '/' && shortcutOrigins.length
       ? { 'Content-Security-Policy': csp + "'none'; frame-src " + shortcutOrigins.join(' ') }
       : {}),
-    'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
+    ...(type.startsWith('font/') && { 'Cache-Control': 'max-age=604800' }),
+    'Content-Type': /^(?:font|image)\//.test(type) ? type : type + '; charset=utf-8',
   });
   const body =
     path === '/' || path === '/manage/'

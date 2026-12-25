@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { readFactoryWebUi, webUiPreviewAssets } from './web-ui-preview.mts';
 import type { openWebUiPreviewCache } from './web-ui-preview-cache.mts';
@@ -46,7 +47,7 @@ export async function startWebUiPreviewOrigin({ cache, factory, port = 0 }: Prev
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     );
     const send = (status: number, type: string, content: string | Uint8Array) => {
       if (res.destroyed) return;
@@ -62,12 +63,14 @@ export async function startWebUiPreviewOrigin({ cache, factory, port = 0 }: Prev
         res.writeHead(302, { Location: '/ui/' + selection.id + '/' }).end();
         return;
       }
-      const match = /^\/ui\/([a-f0-9]{64})\/([a-z.-]*)$/.exec(req.url ?? '');
+      const match = /^\/ui\/([a-f0-9]{64})\/([a-z0-9.-]*)$/.exec(req.url ?? '');
       const generation = match?.[1] && pinned.get(match[1]);
       if (!generation) return send(404, 'text/plain', 'Not found');
       const file = match[2];
       if (!file) return send(200, 'text/html; charset=utf-8', page);
       if (file === 'preview.js') return send(200, 'text/javascript; charset=utf-8', bootstrap);
+      if (/^heebo-(?:hebrew|latin)\.woff2$/.test(file))
+        return send(200, 'font/woff2', await readFile(new URL('../shared/ui/' + file, import.meta.url)));
       if (assetNames.has(file)) {
         const content = generation.files.get(file);
         if (content) return send(200, types[file.split('.').at(-1) ?? ''] ?? 'application/octet-stream', content);
