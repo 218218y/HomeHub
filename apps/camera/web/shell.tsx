@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { IconAsset } from '../../../shared/ui/react/Icon.tsx';
 import { LiveWorkspace } from './cameras.tsx';
 import { RecordingWorkspace } from './recordings.tsx';
-import { CameraAssetPrefix } from './page-assets.tsx';
 
 export function renderPage(page: 'cameras' | 'recordings') {
   const live = page === 'cameras';
@@ -24,9 +24,9 @@ export function renderPage(page: 'cameras' | 'recordings') {
           <script type="module" src={prefix + (live ? 'assets/cameras.js' : 'assets/recordings.js')} />
         </head>
         <body className="cameras-page">
-          <CameraAssetPrefix.Provider value={prefix}>
+          <IconAsset.Provider value={prefix + 'assets/icons.svg'}>
             {live ? <LiveWorkspace /> : <RecordingWorkspace />}
-          </CameraAssetPrefix.Provider>
+          </IconAsset.Provider>
         </body>
       </html>,
     )

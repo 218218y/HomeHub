@@ -32,16 +32,18 @@ Camera מגיש שידור חי, כיוון והקלטות מכרטיס הזיכ
 
 **השרת** (`apps/camera`): ‏`device-service.mts` מחזיק את המצב המשותף ומחבר את החלקים: `device-routes` (הנתיבים), `device-live` (פתיחת צפייה ושידור), `device-occupancy` (מי מחזיק כל מצלמה), `device-addressing` (כתובת וחיפוש כתובת חדשה), `device-settings` ו־`device-failures`.
 
-**המסך החי** (`public`): ‏`cameras.js` מחבר את החלקים לדף ולדפדפן בלבד. `live-page.js` מחזיק את המצב היחיד שמשותף להם (`page`, ‏`devices`, ‏`preferences`).
+**המסך החי** מחולק לתצוגה (`web`, ב־React) ולמודולים שמחזיקים את המצב ואת המדיה (`public`). ‏`web/cameras.tsx` הוא הדף ו־`web/camera-card.tsx` הוא הכרטיס של מצלמה אחת. מודול שולח לתצוגה רק את מה שהשתנה, דרך `pageView.update` או `camera.tile.update` (‏`web/mounted-view.tsx`), והכפתורים קוראים בחזרה לפעולות שהמודולים מסרו. מודול אינו משנה כיתוב, מצב או כפתור בעצמו. הוא מקבל מהכרטיס רק את המקום שבו הוא מנגן את התמונה ואת ההקלטות.
+
+‏`cameras.js` מחבר את החלקים לדף ולדפדפן בלבד. ‏`live-page.js` מחזיק את המצב היחיד שמשותף להם (`page`, ‏`devices`, ‏`preferences`) ואת `pageView`.
 
 - `live-choice` – כללים בלבד: איזה מנוע, האם מותר לנגן ומה חוסם. אינו משנה דבר.
 - `live-player` ו־`live-recovery` – פתיחה וסגירה של שידורים, ומה קורה אחרי ניתוק.
-- `live-catalog`, ‏`live-card`, ‏`live-tile` – רשימת המצלמות, בניית הכרטיס והצגת מצבו.
+- `live-catalog`, ‏`live-card`, ‏`live-tile` – רשימת המצלמות, חיבור הכרטיס למצלמה, ומה הכרטיס מציג עכשיו (`tileView`).
 - `live-order`, ‏`live-names`, ‏`live-focus`, ‏`live-power`, ‏`live-settings`, ‏`live-review`, ‏`live-warmup`, ‏`live-report` – נושא אחד בכל קובץ.
 
 **ההקלטות** (`public`): ‏`recordings.js` הוא הדף, `archive-controller.js` מנהל מצלמה אחת, `archive-requests.js` פונה לשרת ו־`archive-events.js` מציג סימונים ומחפש אדם. הנגן `recording-player.js` נשען על `recording-source` (קריאה מהכרטיס), `recording-recovery` (פערים), `recording-speed`, ‏`recording-capture` ו־`recording-state`.
 
-קובץ חדש ב־`public` נרשם ב־`camera-public-assets.mts`. אם גם דף הבית משתמש בו, הוא נרשם גם ב־`scripts/dev/server.mts` וב־`scripts/Get-Affected.ps1`.
+קובץ חדש ב־`public` נרשם ב־`camera-public-assets.mts`. קובץ של `web` או של `public` שגם דף הבית משתמש בו (למשל כפתורי הדיבור, ההקלטה והכיוון) נרשם גם ב־`scripts/Get-Affected.ps1`, וקובץ של `web` גם ב־`scripts/dev/server.mts`.
 
 ## מבנה והרחבה
 

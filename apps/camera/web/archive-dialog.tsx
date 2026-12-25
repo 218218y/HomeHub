@@ -1,76 +1,20 @@
-// The windows of the live page. Their buttons and fields are filled and wired by the page scripts.
-import { CameraIcon } from './page-assets.tsx';
+// The window of the recordings on the live page. Its buttons and fields are filled and wired by the page scripts.
+import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import { ArchivePlayer } from './archive-player.tsx';
-
-export function DeviceSettingsDialog() {
-  return (
-    <dialog className="camera-edit" id="camera-device-settings" aria-labelledby="camera-device-settings-title">
-      <h2 id="camera-device-settings-title">הגדרות מצלמה</h2>
-      <p id="camera-device-settings-name" dir="auto" />
-      <p id="camera-device-settings-status" role="status" />
-      <label className="setting-switch" id="camera-device-settings-power-row" hidden>
-        <span className="setting-switch-copy">
-          <strong>מצלמה פעילה</strong>
-          <small id="camera-device-settings-power-detail">הפעלת המצלמה והשידור שלה</small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="מצלמה פעילה"
-          aria-describedby="camera-device-settings-power-detail"
-          id="camera-device-settings-power"
-        />
-      </label>
-      <div id="camera-device-settings-fields" className="camera-device-settings-fields" />
-      <form method="dialog" className="camera-edit-actions">
-        <button type="button" className="button" id="camera-device-settings-refresh">
-          רענון
-        </button>
-        <button type="submit" className="button primary">
-          סגירה
-        </button>
-      </form>
-    </dialog>
-  );
-}
-
-export function PowerDialog() {
-  return (
-    <dialog
-      className="camera-edit"
-      id="camera-power-confirm"
-      aria-labelledby="camera-power-heading"
-      aria-describedby="camera-power-message"
-    >
-      <form method="dialog">
-        <h2 id="camera-power-heading">שינוי מצב המצלמה</h2>
-        <p id="camera-power-message" />
-        <div className="camera-edit-actions">
-          <button type="submit" className="button primary" value="confirm">
-            אישור
-          </button>
-          <button type="submit" className="button" value="cancel">
-            ביטול
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
-}
 
 export function ArchiveDialog() {
   return (
     <dialog className="archive-dialog" id="camera-archive" aria-labelledby="archive-title">
       <header className="archive-header">
         <span className="archive-icon">
-          <CameraIcon name="sd-card" />
+          <Icon name="sd-card" />
         </span>
         <div className="archive-heading">
           <h2 id="archive-title">הקלטות מכרטיס הזיכרון</h2>
           <p id="archive-camera" dir="auto"></p>
         </div>
         <button type="button" className="icon-button archive-close" aria-label="סגירת הקלטות">
-          <CameraIcon name="close" />
+          <Icon name="close" />
         </button>
       </header>
       <div className="archive-body">
@@ -83,7 +27,7 @@ export function ArchiveDialog() {
   );
 }
 
-export function ArchivePicker() {
+function ArchivePicker() {
   return (
     <section className="archive-picker" aria-label="בחירת הקלטה">
       <div className="archive-filters">
@@ -95,7 +39,7 @@ export function ArchivePicker() {
             aria-label="יום הקלטה קודם"
             disabled
           >
-            <CameraIcon name="chevron-right" />
+            <Icon name="chevron-right" />
           </button>
           <button
             type="button"
@@ -104,7 +48,7 @@ export function ArchivePicker() {
             aria-expanded="false"
             disabled
           >
-            <CameraIcon name="calendar" />
+            <Icon name="calendar" />
             <span>תאריך</span>
           </button>
           <button
@@ -114,11 +58,11 @@ export function ArchivePicker() {
             aria-label="יום הקלטה הבא"
             disabled
           >
-            <CameraIcon name="chevron-left" />
+            <Icon name="chevron-left" />
           </button>
         </div>
         <button type="button" className="icon-button archive-refresh" aria-label="רענון הקלטות" title="רענון הקלטות">
-          <CameraIcon name="refresh" />
+          <Icon name="refresh" />
         </button>
       </div>
       <ArchiveCalendar />
@@ -126,7 +70,7 @@ export function ArchivePicker() {
         <div className="archive-time-header">
           <h3>שעת הקלטה</h3>
           <button type="button" className="button archive-events" aria-pressed="false">
-            <CameraIcon name="event" />
+            <Icon name="event" />
             אירועים בלבד
           </button>
         </div>
@@ -138,12 +82,12 @@ export function ArchivePicker() {
       </div>
       <div className="archive-event-nav" role="group" aria-label="דילוג בין אירועים" hidden>
         <button type="button" className="button archive-event-older">
-          <CameraIcon name="chevron-right" />
+          <Icon name="chevron-right" />
           אירוע קודם
         </button>
         <button type="button" className="button archive-event-newer">
           אירוע הבא
-          <CameraIcon name="chevron-left" />
+          <Icon name="chevron-left" />
         </button>
       </div>
       <p className="archive-status" role="status"></p>
@@ -152,16 +96,16 @@ export function ArchivePicker() {
   );
 }
 
-export function ArchiveCalendar() {
+function ArchiveCalendar() {
   return (
     <div id="archive-calendar" className="archive-calendar" hidden>
       <div className="calendar-nav">
         <button type="button" className="icon-button calendar-older" aria-label="חודש קודם">
-          <CameraIcon name="chevron-right" />
+          <Icon name="chevron-right" />
         </button>
         <strong className="calendar-month" aria-live="polite"></strong>
         <button type="button" className="icon-button calendar-newer" aria-label="חודש הבא">
-          <CameraIcon name="chevron-left" />
+          <Icon name="chevron-left" />
         </button>
       </div>
       <div className="calendar-week" aria-hidden="true">

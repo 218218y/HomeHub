@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 
 type Kind = 'success' | 'info' | 'warning' | 'pending';
 type Action = { label: string; run: () => void };
-type Entry = { key: number; message: string; kind: Kind; source?: string; action?: Action };
+type Entry = { key: number; message: string; kind: Kind; source: string | undefined; action: Action | undefined };
 
 export function NoticeStack({
   children,
@@ -39,7 +39,7 @@ function NoticeCard({
   closeLabel,
 }: {
   entry: Entry;
-  id?: string;
+  id: string | undefined;
   dismiss: () => void;
   acknowledge: string;
   closeLabel: string;

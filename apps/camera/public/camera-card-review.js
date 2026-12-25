@@ -9,7 +9,7 @@ import { localParts } from './archive-timeline.js';
  * @typedef {'live' | 'catalog' | 'opening' | 'archive'} Phase
  * @typedef {import('./archive-controller.js').Target & {
  *   card: HTMLElement, layer: HTMLElement, live: boolean, wanted: boolean, soundEnabled: boolean,
- *   audioBlocked?: boolean, archiveVolume?: number | undefined, quality: {close: () => void},
+ *   audioBlocked?: boolean, archiveVolume?: number | undefined, tile: {closeQuality: () => void},
  *   talk: {stopAndConfirm: () => Promise<boolean>}, cancelMove: () => void,
  *   controlOpening?: AbortController | undefined
  * }} ReviewCamera
@@ -81,7 +81,7 @@ export function bindCardReview(camera, host) {
       if (ownerGroup !== undefined) return;
       const group = camera.features?.group;
       if (!group) throw new Error('פרטי החיבור למצלמה אינם זמינים.');
-      camera.quality.close();
+      camera.tile.closeQuality();
       camera.card.classList.add('archive-handoff');
       const siblings = host.siblings(camera);
       const stopped = await Promise.all(siblings.map(item => item.talk.stopAndConfirm()));

@@ -138,6 +138,12 @@ export function canMoveCamera(camera) {
   );
 }
 
+/** How much of the page the picture has. @param {Camera} camera @returns {'page' | 'focus' | 'fullscreen'} */
+export function shownIn(camera) {
+  if (camera.id === page.fullscreenId) return 'fullscreen';
+  return !page.fullscreenId && camera.id === page.focusId ? 'focus' : 'page';
+}
+
 /** @param {Camera} camera */
 export const matchesRoom = camera => !page.roomFilter || camera.room === page.roomFilter;
 

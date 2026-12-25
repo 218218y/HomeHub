@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
+import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import {
-  localShortcutSettings,
   readShortcuts,
   setShortcut,
   shortcutLimit,
@@ -10,22 +8,24 @@ import {
   validShortcutId,
 } from '../../../shared/ui/home-shortcuts.js';
 import { decodeCameraPreferences } from '../public/layout-preference.js';
-import { CameraIcon } from './page-assets.tsx';
 
 type Preferences = ReturnType<typeof decodeCameraPreferences>;
 type Quality = 'auto' | 'high' | 'low';
 type TalkProbe = 'off' | '20' | '40';
 type Shortcut = { id: string; name: string };
-type Settings = Pick<
+export type Settings = Pick<
   Preferences,
   'columns' | 'engine' | 'dualView' | 'policy' | 'audioByDefault' | 'volume' | 'resumeSelection' | 'layouts'
 > & {
   quality: Quality;
   qualityMessage: string;
   canControl: boolean;
+  /** Whether this page may keep shortcuts for the home page, and the cameras to choose from. */
+  shortcutsAvailable: boolean;
   shortcuts: Shortcut[];
   localAccount: boolean;
   editing: boolean;
+  reorderDisabled: boolean;
   recordAudio: boolean;
   recordAudioAvailable: boolean;
   talkProbe: TalkProbe;
@@ -35,7 +35,7 @@ type Settings = Pick<
   serviceReport: boolean;
   playbackBusy: boolean;
 };
-type Actions = {
+export type SettingsActions = {
   columns: (value: Preferences['columns']) => void;
   engine: (value: Preferences['engine']) => void;
   quality: (value: Quality) => void;
@@ -57,14 +57,16 @@ type Actions = {
   saveTalkProbe: () => void;
   recordAudio: (value: boolean) => void;
 };
-const defaults: Settings = {
+export const initialSettings: Settings = {
   ...decodeCameraPreferences(null),
   quality: 'auto',
   qualityMessage: '',
   canControl: false,
+  shortcutsAvailable: false,
   shortcuts: [],
   localAccount: false,
   editing: false,
+  reorderDisabled: true,
   recordAudio: true,
   recordAudioAvailable: false,
   talkProbe: 'off',
@@ -78,21 +80,13 @@ const defaults: Settings = {
 export function CameraColumns({
   value,
   change,
-  icon,
 }: {
   value: Preferences['columns'];
-  change?: Actions['columns'];
-  icon?: string;
+  change: SettingsActions['columns'] | undefined;
 }) {
   return (
     <label className="layout-select icon-button toolbar-icon" title="מספר מצלמות בשורה">
-      {icon ? (
-        <svg aria-hidden="true">
-          <use href={icon + '#grid'} />
-        </svg>
-      ) : (
-        <CameraIcon name="grid" />
-      )}
+      <Icon name="grid" />
       <select
         id="columns"
         aria-label="מצלמות בשורה"
@@ -213,7 +207,7 @@ const qualityChoices = [
   ['low', 'Low', 'חסכונית'],
 ] as const;
 
-function DefaultQuality({ state, choose }: { state: Settings; choose?: Actions['quality'] | undefined }) {
+function DefaultQuality({ state, choose }: { state: Settings; choose: SettingsActions['quality'] | undefined }) {
   return (
     <section className="quality-setting" aria-labelledby="default-live-quality-heading" hidden={!state.canControl}>
       <div className="quality-setting-heading">
@@ -271,24 +265,20 @@ function positionSettings(anchor: HTMLElement, panel: HTMLElement) {
   panel.dataset.positioned = '';
 }
 
-function closeSettings(details: HTMLDetailsElement | null, returnFocus = false) {
+export function closeSettings(details: HTMLDetailsElement | null | undefined, returnFocus = false) {
   if (!details?.open) return;
   details.open = false;
   if (returnFocus) details.querySelector('summary')?.focus({ preventScroll: true });
 }
 
 export function CameraSettings({
-  state = defaults,
+  state,
   actions,
   dialog,
-  shortcuts = false,
-  icon,
 }: {
-  state?: Settings;
-  actions?: Actions;
-  dialog?: RefObject<HTMLDetailsElement | null>;
-  shortcuts?: boolean;
-  icon?: string;
+  state: Settings;
+  actions: SettingsActions | undefined;
+  dialog: RefObject<HTMLDetailsElement | null> | undefined;
 }) {
   const summary = useRef<HTMLElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -353,16 +343,10 @@ export function CameraSettings({
           if (!dialog?.current?.open && panel.current) positionSettings(event.currentTarget, panel.current);
         }}
       >
-        {icon ? (
-          <svg aria-hidden="true">
-            <use href={icon + '#settings'} />
-          </svg>
-        ) : (
-          <CameraIcon name="settings" />
-        )}
+        <Icon name="settings" />
       </summary>
       <div className="view-options" ref={panel}>
-        <ShortcutSettings devices={state.shortcuts} enabled={shortcuts} />
+        <ShortcutSettings devices={state.shortcuts} enabled={state.shortcutsAvailable} />
         <ViewingSettings state={state} actions={actions} volume={volume} />
         <LayoutSettings state={state} actions={actions} />
         <ServiceSettings state={state} actions={actions} dialog={dialog} />
@@ -371,51 +355,13 @@ export function CameraSettings({
   );
 }
 
-const icons = new URL('icons.svg', new URL(/* @vite-ignore */ '.', import.meta.url)).href;
-
-export function mountCameraSettings(
-  menu: HTMLElement,
-  columns: HTMLElement,
-  initial: Partial<Settings>,
-  actions: Actions,
-) {
-  const menuRoot = createRoot(menu);
-  const columnRoot = createRoot(columns);
-  const details = { current: null as HTMLDetailsElement | null };
-  const shortcuts = localShortcutSettings();
-  let state = { ...defaults, ...initial };
-  function renderMenu() {
-    menuRoot.render(
-      <CameraSettings state={state} actions={actions} dialog={details} shortcuts={shortcuts} icon={icons} />,
-    );
-  }
-  function renderColumns() {
-    columnRoot.render(<CameraColumns icon={icons} value={state.columns} change={actions.columns} />);
-  }
-  flushSync(() => {
-    renderMenu();
-    renderColumns();
-  });
-  return {
-    update(patch: Partial<Settings>) {
-      const next = { ...state, ...patch };
-      if (state.columns !== next.columns) {
-        state = next;
-        renderColumns();
-      } else state = next;
-      renderMenu();
-    },
-    close: (focus = false) => closeSettings(details.current, focus),
-  };
-}
-
 function ViewingSettings({
   state,
   actions,
   volume,
 }: {
   state: Settings;
-  actions: Actions | undefined;
+  actions: SettingsActions | undefined;
   volume: RefObject<HTMLInputElement | null>;
 }) {
   return (
@@ -475,7 +421,7 @@ function ViewingSettings({
   );
 }
 
-function LayoutSettings({ state, actions }: { state: Settings; actions: Actions | undefined }) {
+function LayoutSettings({ state, actions }: { state: Settings; actions: SettingsActions | undefined }) {
   const name = useRef<HTMLInputElement>(null);
   const [layout, setLayout] = useState('');
   function saveLayout(event: FormEvent<HTMLFormElement>) {
@@ -494,7 +440,14 @@ function LayoutSettings({ state, actions }: { state: Settings; actions: Actions 
 
   return (
     <>
-      <button type="button" className="button" id="reorder" aria-pressed={state.editing} onClick={actions?.reorder}>
+      <button
+        type="button"
+        className="button"
+        id="reorder"
+        aria-pressed={state.editing}
+        disabled={state.reorderDisabled}
+        onClick={actions?.reorder}
+      >
         {state.editing ? 'סיום עריכת מצלמות' : state.canControl ? 'עריכת שמות וסדר מצלמות' : 'עריכת סדר מצלמות'}
       </button>
       <button type="button" className="button" id="reset-layout" onClick={actions?.resetLayout}>
@@ -554,7 +507,7 @@ function ServiceSettings({
   dialog,
 }: {
   state: Settings;
-  actions: Actions | undefined;
+  actions: SettingsActions | undefined;
   dialog: RefObject<HTMLDetailsElement | null> | undefined;
 }) {
   return (
@@ -575,7 +528,7 @@ function ServiceSettings({
         aria-haspopup="dialog"
         hidden={!state.localAccount}
         onClick={() => {
-          closeSettings(dialog?.current ?? null, true);
+          closeSettings(dialog?.current, true);
           actions?.openAccount();
         }}
       >

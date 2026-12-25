@@ -29,6 +29,16 @@ import { readJson } from './bounded-json.js';
  * }} Turn
  */
 
+/**
+ * What the talk button and its message show. Without a label there is no conversation to act on, and the
+ * button says how to open one.
+ * @typedef {{
+ *   active: boolean, busy: boolean, label: string | undefined, recovery: boolean, message: string, warning: boolean
+ * }} TalkView
+ */
+/** Before any conversation. @type {TalkView} */
+export const noTalk = { active: false, busy: false, label: undefined, recovery: false, message: '', warning: false };
+
 /** @param {{talkPCMA?: boolean}} [features] */
 export const supportsLiveTalk = features =>
   Boolean(
@@ -232,20 +242,18 @@ export function playerAudioState(player) {
 
 /**
  * @param {{
- *   id: string, buttons: {talk: HTMLButtonElement}, owner?: string | undefined, player?: Player | null | undefined,
+ *   id: string, owner?: string | undefined, player?: Player | null | undefined,
  *   features?: {talkPCMA?: boolean, talkWideband?: boolean} | undefined
  * }} camera
- * @param {HTMLElement} status
+ * @param {(view: TalkView) => void} show
  * @param {(on: boolean) => void} listen
  * @param {() => void} reconnect
  * @param {{consume?: () => number | undefined, received?: (probe: unknown) => void}} [lab]
- * @param {{
- *   request?: typeof fetch, worklet?: string, signal?: AbortSignal | undefined, prepare?: () => boolean
- * }} [options]
+ * @param {{request?: typeof fetch, worklet?: string, prepare?: () => boolean}} [options]
  */
 export function bindLiveTalk(
   camera,
-  status,
+  show,
   listen,
   reconnect,
   allowed = () => true,
@@ -254,8 +262,7 @@ export function bindLiveTalk(
   mount = '',
   options = {},
 ) {
-  const { request = fetch, worklet = mount + '/assets/talk-capture.js', signal, prepare = () => false } = options;
-  const button = camera.buttons.talk;
+  const { request = fetch, worklet = mount + '/assets/talk-capture.js', prepare = () => false } = options;
   const address = mount + '/api/devices/' + camera.id + '/talk';
   /** @type {Turn | undefined} */
   let current;
@@ -264,12 +271,14 @@ export function bindLiveTalk(
   let generation = 0;
   /** @type {ReturnType<typeof turnMetrics> | undefined} */
   let lastMetrics;
-  /** @param {string} text */
-  const message = (text, warning = false) => {
-    status.toggleAttribute('data-warning', warning);
-    status.textContent = text;
-    status.hidden = !text;
+  let view = noTalk;
+  /** @param {Partial<TalkView>} change */
+  const publish = change => {
+    view = { ...view, ...change };
+    show(view);
   };
+  /** @param {string} text */
+  const say = (text, warning = false) => publish({ message: text, warning });
   /**
    * @param {Lease & {pcma?: boolean, cancel?: AbortController}} turn
    * @param {'start' | 'frames' | 'stop'} action
@@ -317,30 +326,25 @@ export function bindLiveTalk(
     });
   };
 
-  /** @param {string} label */
-  function showAction(label, recovery = false) {
-    button.title = label;
-    button.setAttribute('aria-label', label);
-    if (recovery) button.setAttribute('data-recovery', 'true');
-    else button.removeAttribute('data-recovery');
-  }
-
   /** @param {string} text */
   function clearStop(text) {
     coordinator.release(stopping?.reservation);
     stopping = undefined;
-    button.removeAttribute('aria-busy');
-    showAction('פתח דיבור דו־צדדי');
-    message(text);
+    publish({ busy: false, label: undefined, recovery: false, message: text, warning: false });
   }
 
   /** @param {Stopping} turn */
   async function confirmStop(turn) {
     turn.phase = 'closing';
     turn.attempts++;
-    button.setAttribute('aria-busy', 'true');
-    showAction('סוגר את הדיבור');
-    message('ממתין לסיום פקודת סגירת הרמקול…');
+    publish({
+      active: false,
+      busy: true,
+      label: 'סוגר את הדיבור',
+      recovery: false,
+      message: 'ממתין לסיום פקודת סגירת הרמקול…',
+      warning: false,
+    });
     try {
       const reply = await command(turn, 'stop');
       if (stopping === turn) {
@@ -352,7 +356,7 @@ export function bindLiveTalk(
           try {
             lab.received?.(reply.probe);
           } catch {
-            message('השיחה נסגרה; דגימת המעבדה אינה זמינה');
+            say('השיחה נסגרה; דגימת המעבדה אינה זמינה');
           }
         }
       }
@@ -362,12 +366,15 @@ export function bindLiveTalk(
         clearStop(turn.message);
         return;
       }
-      button.removeAttribute('aria-busy');
       const { reconnect: replace } = /** @type {{reconnect?: boolean}} */ (error);
       turn.phase = replace || turn.attempts >= 2 ? 'reconnect' : 'retry';
-      if (turn.phase === 'retry') showAction('נסה שוב לסגור את הדיבור', true);
-      else showAction('חדש את חיבור המצלמה', true);
-      message('המיקרופון נסגר. לא התקבל אישור לעצירת רמקול המצלמה.');
+      publish({
+        busy: false,
+        label: turn.phase === 'retry' ? 'נסה שוב לסגור את הדיבור' : 'חדש את חיבור המצלמה',
+        recovery: true,
+        message: 'המיקרופון נסגר. לא התקבל אישור לעצירת רמקול המצלמה.',
+        warning: false,
+      });
     }
   }
 
@@ -420,8 +427,6 @@ export function bindLiveTalk(
     if (!expected || current !== expected) return;
     current = undefined;
     expected.cancel.abort();
-    button.setAttribute('aria-pressed', 'false');
-    showAction('פתח דיבור דו־צדדי');
     // Stop the actual microphone before touching optional/disposed audio nodes.
     // No local teardown exception may prevent the speaker stop request.
     /** @param {() => void} fn */
@@ -451,7 +456,7 @@ export function bindLiveTalk(
     if (expected.listening) cleanup(() => listen(false));
     if (!speaker) {
       coordinator.release(expected.reservation);
-      message(text);
+      publish({ active: false, label: undefined, recovery: false, message: text, warning: false });
       return;
     }
     const { lease, generation, view, probe } = speaker;
@@ -477,7 +482,7 @@ export function bindLiveTalk(
   // Silence never ends or delays a call: people pause, and some microphones
   // deliver nothing at all between words. The status only says what is heard.
   /** @param {Turn} turn */
-  function show(turn) {
+  function report(turn) {
     const notice =
       turn.waiting ??
       (!turn.speaker?.open
@@ -490,7 +495,7 @@ export function bindLiveTalk(
     const text = notice ? notices[notice] : turn.speaker?.open ? 'השיחה פתוחה' : 'מתחבר לרמקול המצלמה…';
     if (turn.shown === text) return;
     turn.shown = text;
-    message(text, Boolean(notice));
+    say(text, Boolean(notice));
   }
 
   /** @param {Turn} turn */
@@ -519,7 +524,7 @@ export function bindLiveTalk(
     };
     turn.speaker = speaker;
     turn.probe = undefined;
-    show(turn);
+    report(turn);
     try {
       if (!turn.pcma) {
         speaker.encoder = new AudioEncoder({
@@ -550,7 +555,7 @@ export function bindLiveTalk(
       turn.returnAudio.start = reply.metrics;
       speaker.open = true;
       speaker.firstBatch = setTimeout(() => failed(turn), 1000);
-      show(turn);
+      report(turn);
     } catch {
       if (!speaker.closing) stop('פתיחת השיחה נכשלה', turn);
     }
@@ -579,7 +584,7 @@ export function bindLiveTalk(
   function waitForMicrophone(turn, reason) {
     if (!turn.waiting) turn.waitedMs = turn.captureMs = 0;
     turn.waiting = reason;
-    show(turn);
+    report(turn);
     void closeSpeaker(turn);
   }
 
@@ -589,7 +594,7 @@ export function bindLiveTalk(
     if (peak > (turn.track?.muted ? unmutedPeak : silentPeak)) {
       turn.quietMs = 0;
       turn.renewed = false;
-      show(turn);
+      report(turn);
     }
     if (peak <= silentPeak)
       for (let i = 0; i < samples.length; i++) samples[i] = backgroundLevel * (2 * Math.random() - 1);
@@ -600,7 +605,7 @@ export function bindLiveTalk(
     if (current !== turn || turn.capturing) return;
     if (!turn.waiting) {
       turn.quietMs += checkMs;
-      show(turn);
+      report(turn);
       // Some computers bring the sound back only to a newly opened stream.
       if (turn.quietMs >= silentMs && !turn.renewed) {
         turn.renewed = true;
@@ -678,8 +683,7 @@ export function bindLiveTalk(
   }
 
   async function start() {
-    if (current || stopping || !allowed() || button.disabled || document.hidden || !supportsLiveTalk(camera.features))
-      return;
+    if (current || stopping || !allowed() || document.hidden || !supportsLiveTalk(camera.features)) return;
     const pcma = camera.features?.talkPCMA === true;
     const encoderFormat = camera.features?.talkWideband ? widebandFormat : format;
     const sampleRate = pcma ? 8000 : encoderFormat.sampleRate;
@@ -708,15 +712,19 @@ export function bindLiveTalk(
       returnAudio: {},
     };
     if (!coordinator.acquire(turn.reservation)) {
-      message('יש לסיים את השיחה הקודמת תחילה');
+      say('יש לסיים את השיחה הקודמת תחילה');
       return;
     }
     current = turn;
     window.addEventListener('pagehide', loseFocus);
     window.addEventListener('offline', loseFocus);
-    button.setAttribute('aria-pressed', 'true');
-    showAction('סגור דיבור דו־צדדי');
-    message('פותח מיקרופון…');
+    publish({
+      active: true,
+      label: 'סגור דיבור דו־צדדי',
+      recovery: false,
+      message: 'פותח מיקרופון…',
+      warning: false,
+    });
     try {
       // Enable return audio in the original click activation, not after the
       // permission prompt or speaker ACK. Restore preferences on every exit.
@@ -808,24 +816,14 @@ export function bindLiveTalk(
     }
   }
 
-  button.addEventListener(
-    'click',
-    () => {
+  return {
+    /** The person pressed the talk button: a conversation opens, closes, or its closing is tried again. */
+    press() {
       if (current) stop();
       else if (stopping?.phase === 'retry') stopping.confirmed = confirmStop(stopping);
       else if (stopping?.phase === 'reconnect') reconnect();
-      else if (!stopping && !button.disabled && allowed() && !prepare()) void start();
+      else if (!stopping && allowed() && !prepare()) void start();
     },
-    { ...(signal && { signal }) },
-  );
-  button.addEventListener(
-    'keydown',
-    event => {
-      if (event.key === 'Enter' && event.repeat) event.preventDefault();
-    },
-    { ...(signal && { signal }) },
-  );
-  return {
     stop,
     active: () => current !== undefined,
     async stopAndConfirm() {
@@ -840,7 +838,7 @@ export function bindLiveTalk(
       // The person closed the picture, so there is nothing left to report or retry.
       if (!stopping || !player || stopping.player !== player) return;
       stopping.detached = true;
-      if (stopping.phase === 'closing') message(stopping.message);
+      if (stopping.phase === 'closing') say(stopping.message);
       else clearStop(stopping.message);
     },
     /** @param {Player | undefined} player */

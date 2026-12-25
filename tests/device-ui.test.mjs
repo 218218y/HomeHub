@@ -90,8 +90,15 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
           throw error;
         }
       } });
-      const call = bindLiveTalk({ id: 'fixture', owner: crypto.randomUUID(), player: {}, buttons: { talk: button } },
-        status, () => {}, () => { throw new Error('unexpected reconnect'); });
+      const show = view => {
+        button.setAttribute('aria-label', view.label ?? 'פתח דיבור דו־צדדי');
+        button.setAttribute('aria-pressed', view.active);
+        status.textContent = view.message;
+        status.hidden = !view.message;
+      };
+      const call = bindLiveTalk({ id: 'fixture', owner: crypto.randomUUID(), player: {} },
+        show, () => {}, () => { throw new Error('unexpected reconnect'); });
+      button.addEventListener('click', call.press);
       window.talkFixtureDiagnostics = () => ({ trace, microphoneRequests: window.microphoneRequests,
         status: status.textContent, button: button.getAttribute('aria-label'), hidden: document.hidden,
         focused: document.hasFocus(), secure: isSecureContext, encoder: typeof AudioEncoder,

@@ -167,8 +167,8 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .ptz-controls {
   position: absolute; right: var(--tile-inset); bottom: var(--tile-inset); z-index: 4; cursor: default;
 }
-.camera-card:not(.is-expanded) .ptz-arrows { --key: clamp(19px, 6.8cqw, 34px); }
-.camera-card:not(.is-expanded) .ptz-arrows svg { width: clamp(12px, 4cqw, 17px); height: clamp(12px, 4cqw, 17px); }
+.camera-card:not(.viewer-fullscreen) .ptz-arrows { --key: clamp(19px, 6.8cqw, 34px); }
+.camera-card:not(.viewer-fullscreen) .ptz-arrows svg { width: clamp(12px, 4cqw, 17px); height: clamp(12px, 4cqw, 17px); }
 .ptz-arrows {
   --key: clamp(29px, 4vw, 44px);
   position: relative; width: calc(3 * var(--key)); aspect-ratio: 1; overflow: hidden;

@@ -3,7 +3,7 @@ import { readJson } from './bounded-json.js';
 import { checked, decodeControlTicket } from './camera-http.js';
 import { canUseNativeActions, handoffRequired } from './live-choice.js';
 import { paintOrder, reorder } from './live-order.js';
-import { byId, devices, grid, liveTab, page } from './live-page.js';
+import { byId, devices, grid, liveTab, page, pageView } from './live-page.js';
 import { setWanted, syncPresentation } from './live-player.js';
 import { syncCardReviewFullscreen } from './live-review.js';
 import { closeTileActions, updateSizeAvailability, updateTile } from './live-tile.js';
@@ -93,9 +93,7 @@ export function setFocus(id) {
     if (!target.wanted) target.focusAutoplay = true;
     setWanted(target, true, previous !== id && Boolean(target.nativeFailed || target.recoveryBlocked));
   }
-  byId('focus-bar').hidden = !id;
-  byId('reorder-hint').hidden = !page.editing || !!id;
-  grid.classList.toggle('is-focused', !!id);
+  pageView.update({ focused: !!id });
   paintOrder();
   syncCardReviewFullscreen();
   syncPresentation();
@@ -103,8 +101,8 @@ export function setFocus(id) {
     byId('leave-focus').focus({ preventScroll: true });
     grid.scrollIntoView({ block: 'nearest' });
   } else if (leaving) {
-    const { focus, fullscreen } = leaving.buttons;
-    (focus.hidden ? fullscreen : focus).focus({ preventScroll: true });
+    const focus = leaving.tile.button('focus');
+    (focus.hidden ? leaving.tile.button('fullscreen') : focus).focus({ preventScroll: true });
   }
 }
 

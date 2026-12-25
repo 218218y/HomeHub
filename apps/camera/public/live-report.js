@@ -1,7 +1,6 @@
 // Files for diagnosis: how playback went, and a sample of a conversation.
 import { readJson } from './bounded-json.js';
-import { camerasOf, devices, page } from './live-page.js';
-import { settings } from './live-settings.js';
+import { camerasOf, devices, page, pageView } from './live-page.js';
 import { addPlaybackTotals, playbackMetrics } from './playback-metrics.js';
 import { mount } from './runtime.js';
 
@@ -16,14 +15,14 @@ let talkProbeTimer;
 export function discardTalkProbe() {
   clearTimeout(talkProbeTimer);
   talkProbe = undefined;
-  settings.update({ talkProbeAvailable: false });
+  pageView.update({ talkProbeAvailable: false });
 }
 /** @param {unknown} probe */
 export function receiveTalkProbe(probe) {
   if (!page.active) return;
   discardTalkProbe();
   talkProbe = probe;
-  settings.update({ talkProbeAvailable: true });
+  pageView.update({ talkProbeAvailable: true });
   talkProbeTimer = setTimeout(discardTalkProbe, 120000);
 }
 export function saveTalkProbe() {
@@ -56,7 +55,7 @@ export async function savePlaybackReport() {
   });
   const request = new AbortController();
   page.playbackRequest = request;
-  settings.update({ playbackBusy: true });
+  pageView.update({ playbackBusy: true });
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(4500)]);
     const go2rtcVersion = await fetch(mount + '/health', { signal })
@@ -97,7 +96,7 @@ export async function savePlaybackReport() {
   } finally {
     if (page.playbackRequest === request) {
       page.playbackRequest = undefined;
-      settings.update({ playbackBusy: false });
+      pageView.update({ playbackBusy: false });
     }
   }
 }

@@ -1,6 +1,7 @@
-// The live camera page: what it knows about its cameras, and the elements it works on.
+// The live camera page: what it knows about its cameras, and the view that shows it.
 import { mount } from './runtime.js';
 import { layoutState } from './browser-state.js';
+import { mountLivePage } from './camera-shell.js';
 import { observeShortcutSize, shortcutMode } from './home-shortcuts.js';
 import { readCameraPreferences } from './layout-preference.js';
 import { createLiveQualityPreference } from './live-quality-preference.js';
@@ -21,18 +22,16 @@ import { createLiveQualityPreference } from './live-quality-preference.js';
  *   play: () => void
  * }} CameraStream The element of go2rtc, used only when the browser has no MediaSource.
  * @typedef {ReturnType<typeof setTimeout>} Timer
- * @typedef {'more' | 'settings' | 'edit' | 'fullscreen' | 'focus' | 'size' | 'talk' | 'record' | 'previous' | 'next'} ButtonName
  */
 
 /**
  * One camera on the page: its card, what the person asked for, and the connection that is open now.
  * @typedef {{
  *   id: string, layoutId: string, sourceName: string, name: string, alias: string, room: string, owner: string,
- *   card: HTMLElement, layer: HTMLElement, timeline: HTMLElement, actionPanel: HTMLElement,
- *   buttons: Record<ButtonName, HTMLButtonElement>, controlsLifetime: AbortController,
+ *   tile: ReturnType<typeof import('./camera-shell.js').mountCameraCard>,
+ *   card: HTMLElement, layer: HTMLElement, timeline: HTMLElement, controlsLifetime: AbortController,
  *   wanted: boolean, live: boolean, inView: boolean, soundEnabled: boolean, desiredNative: boolean, retries: number,
  *   moveState: {busy: boolean, status: string}, player: Player | null,
- *   playbackView: ReturnType<typeof import('./camera-shell.js').mountLivePlayback>, quality: ReturnType<typeof import('./camera-shell.js').mountLiveQuality>,
  *   talk: ReturnType<typeof import('./live-talk.js').bindLiveTalk>, recording: ReturnType<typeof import('./live-recording.js').bindLiveRecording>,
  *   fullscreen: ReturnType<typeof import('./archive-presentation.js').bindFullscreen>, zoom: ReturnType<typeof import('./video-zoom.js').attachZoom>, cancelMove: () => void,
  *   review?: ReturnType<typeof import('./camera-card-review.js').bindCardReview<Camera>>, session?: ReturnType<typeof import('./live-session.js').startLiveSession<Player>> | undefined,
@@ -54,12 +53,6 @@ import { createLiveQualityPreference } from './live-quality-preference.js';
  */
 /** @param {string} id */
 export const byId = id => /** @type {HTMLElement} */ (document.getElementById(id));
-/** @param {string} id */
-export const button = id => /** @type {HTMLButtonElement} */ (document.getElementById(id));
-/** @param {string} id */
-export const dialog = id => /** @type {HTMLDialogElement} */ (document.getElementById(id));
-/** @param {string} id */
-export const templateOf = id => /** @type {HTMLTemplateElement} */ (document.getElementById(id));
 /** @type {HTMLMetaElement | null} */
 export const role = document.querySelector('meta[name="homehub-gateway-role"]');
 
@@ -118,7 +111,6 @@ export const page = {
   // The last request to start all cameras, and how long its pictures took.
   allStreams: undefined,
 };
-export const grid = byId('camera-grid');
 // Looking up no camera, or the group of a camera without one, finds nothing.
 /** @type {Map<string | undefined, Camera>} */
 export const devices = new Map();
@@ -141,12 +133,6 @@ try {
 export const liveQualityPreference = createLiveQualityPreference(qualityStorage);
 if (shortcut) {
   document.documentElement.dataset.homeShortcut = 'true';
-  const surface = /** @type {HTMLElement} */ (document.querySelector('.cameras-main'));
-  let stopSizing = observeShortcutSize(surface);
-  window.addEventListener('pagehide', () => stopSizing());
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) stopSizing = observeShortcutSize(surface);
-  });
   Object.assign(preferences, {
     columns: '1',
     order: [],
@@ -159,6 +145,39 @@ if (shortcut) {
   });
 }
 export const liveTab = crypto.randomUUID();
+
+/** The list of cameras that the server left in the page, shown until the present one arrives. */
+export const savedCatalog = byId('camera-grid').dataset.cachedCatalog;
+export const pageView = mountLivePage(byId('live-page'), {
+  columns: preferences.columns,
+  engine: preferences.engine,
+  policy: preferences.policy,
+  audioByDefault: preferences.audioByDefault,
+  volume: preferences.volume,
+  dualView: preferences.dualView,
+  resumeSelection: preferences.resumeSelection,
+  layouts: preferences.layouts,
+  quality: liveQualityPreference.defaultValue,
+  canControl: page.canControl,
+  localAccount: !mount,
+});
+/** Holds the cards of the cameras. The page shows it, and the cards move in it by themselves. */
+export const grid = byId('camera-grid');
+
+if (shortcut) {
+  const surface = /** @type {HTMLElement} */ (document.querySelector('.cameras-main'));
+  let stopSizing = observeShortcutSize(surface);
+  window.addEventListener('pagehide', () => stopSizing());
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) stopSizing = observeShortcutSize(surface);
+  });
+}
+
+let announcements = 0;
+/** Tells people who do not see the page what changed. @param {string} text */
+export function announce(text) {
+  pageView.update({ announcement: { id: ++announcements, text } });
+}
 
 /** The cameras of these ids that are on the page. @param {string[]} ids */
 export function camerasOf(ids) {

@@ -1,10 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
 const labels = { auto: 'Auto', high: 'High', low: 'Low' };
-type Profile = keyof typeof labels;
-type Quality = {
+export type Profile = keyof typeof labels;
+export type Quality = {
   dimensions?: string;
   available?: boolean;
   original?: boolean | undefined;
@@ -13,7 +11,6 @@ type Quality = {
   applying?: boolean;
   failed?: boolean;
 };
-const isProfile = (value: unknown): value is Profile => typeof value === 'string' && Object.hasOwn(labels, value);
 
 export function LiveQualityControls({
   quality,
@@ -93,6 +90,10 @@ export function LiveQualityControls({
       stopTracking();
     };
   }, []);
+  // A choice that can no longer be made does not stay open.
+  useLayoutEffect(() => {
+    if (!available && menu.current?.matches(':popover-open')) menu.current.hidePopover();
+  }, [available]);
 
   return (
     <>
@@ -149,74 +150,4 @@ export function LiveQualityControls({
       </div>
     </>
   );
-}
-
-export function mountLiveQuality(
-  panel: HTMLElement,
-  {
-    initial,
-    change,
-    signal,
-  }: {
-    initial: unknown;
-    change: (value: Profile) => void;
-    signal: AbortSignal;
-  },
-) {
-  const root = createRoot(panel);
-  let value: Profile = isProfile(initial) ? initial : 'auto';
-  let current: Quality = {};
-  function close() {
-    panel.querySelector<HTMLElement>('.tile-quality-menu:popover-open')?.hidePopover();
-  }
-  function paint() {
-    if (signal.aborted) return;
-    root.render(
-      <LiveQualityControls
-        quality={current}
-        value={value}
-        choose={next => {
-          value = next;
-          paint();
-          change(next);
-        }}
-      />,
-    );
-  }
-  signal.addEventListener(
-    'abort',
-    () => {
-      close();
-      root.unmount();
-    },
-    { once: true },
-  );
-  flushSync(paint);
-  return {
-    get value() {
-      return value;
-    },
-    close,
-    setValue(next: unknown) {
-      if (!isProfile(next) || next === value) return;
-      value = next;
-      paint();
-    },
-    render(quality: Quality) {
-      if (!quality.available) close();
-      panel.hidden = !quality.available && !quality.dimensions;
-      if (
-        quality.available === current.available &&
-        quality.dimensions === current.dimensions &&
-        quality.original === current.original &&
-        quality.requested === current.requested &&
-        quality.pending === current.pending &&
-        quality.applying === current.applying &&
-        quality.failed === current.failed
-      )
-        return;
-      current = quality;
-      paint();
-    },
-  };
 }

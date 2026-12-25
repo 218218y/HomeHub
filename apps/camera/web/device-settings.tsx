@@ -1,0 +1,261 @@
+// The settings that a camera keeps itself. A field always shows what the camera reported: a change is sent, the
+// camera is read again, and only then the field moves.
+import { createRef, useLayoutEffect, useRef, type RefObject } from 'react';
+import { mountView } from './mounted-view.tsx';
+
+const labels: Record<string, [string, string]> = {
+  surveillance: ['ניטור ביתי (Home Surveillance)', 'זיהוי אירועים במצלמה'],
+  motionTracking: ['מעקב אחר תנועה', 'מעקב אוטומטי אחר תנועה בתמונה'],
+  humanTracking: ['מעקב אחר אנשים', 'מעקב אוטומטי אחר אנשים'],
+  indicatorLight: ['נורית חיווי', 'נורית המצב הפיזית של המצלמה'],
+  timeWatermark: ['חותמת תאריך ושעה', 'הצגת השעה על התמונה'],
+  wideDynamicRange: ['טווח דינמי רחב', 'שיפור התמונה בתאורה עם ניגודיות גבוהה'],
+  lowLightColor: ['תמונה צבעונית בתאורה חלשה', 'מצב צבע בתנאי תאורה חלשה'],
+  distortionCorrection: ['תיקון עיוות תמונה', 'תיקון עיוותי העדשה'],
+  aiFrame: ['מסגרת זיהוי', 'הצגת מסגרת סביב עצמים שזוהו'],
+  nightShot: ['ראיית לילה', 'מצב תאורה אינפרא־אדומה'],
+  imageRollover: ['סיבוב התמונה', 'התאמת כיוון התמונה למיקום ההתקנה'],
+  hdrMode: ['HDR', 'שיפור פרטים באזורים בהירים וחשוכים'],
+};
+const optionLabels: Partial<Record<string, string>> = { on: 'פעיל', off: 'כבוי', automatic: 'אוטומטי' };
+
+type Value = boolean | number;
+type Option = { value: number; label: string };
+export type DeviceReply = { values?: Record<string, unknown>; writable?: string[]; options?: Record<string, Option[]> };
+type Change = { setting: string; expected: Value } & ({ on: boolean } | { value: number });
+type Field = { key: string; label: string; detail: string; value: Value; options: Option[]; writable: boolean };
+type Host<Camera> = {
+  allowed: (camera: Camera) => boolean;
+  /** The settings that the camera reports now, or its answer to a change. */
+  settings: (camera: Camera, signal: AbortSignal, change?: Change) => Promise<DeviceReply | undefined>;
+  /** Whether the camera is on. */
+  power: (camera: Camera, signal: AbortSignal) => Promise<boolean>;
+  switchPower: (camera: Camera, on: boolean, expected: boolean) => Promise<void>;
+};
+type Session<Camera> = { camera: Camera; lifetime: AbortController; busy: boolean; power?: boolean | undefined };
+type View = {
+  name: string;
+  status: string;
+  busy: boolean;
+  fields: Field[];
+  /** The switch of the camera, once it was read. It may have been read without an answer. */
+  power: { on: boolean | undefined } | undefined;
+};
+type Actions = {
+  closed: () => void;
+  refresh: () => void;
+  change: (field: Field, value: Value) => void;
+  switchPower: (on: boolean) => void;
+};
+
+/** The settings of this camera that can be shown. A choice without the list it was made from cannot. */
+function readFields(reply: DeviceReply | undefined) {
+  return Object.entries(labels).flatMap(([key, [label, detail]]): Field[] => {
+    const value = reply?.values?.[key];
+    const offered = reply?.options?.[key];
+    const writable = reply?.writable?.includes(key) === true;
+    const field = { key, label, detail: writable ? detail : `${detail} · לקריאה בלבד`, writable };
+    if (typeof value === 'boolean') return [{ ...field, value, options: [] }];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || !Array.isArray(offered)) return [];
+    return offered.some(option => option.value === value) ? [{ ...field, value, options: offered }] : [];
+  });
+}
+
+export function mountDeviceSettings<Camera extends { name: string }>(element: HTMLElement, host: Host<Camera>) {
+  const dialog = createRef<HTMLDialogElement>();
+  let current: Session<Camera> | undefined;
+  const actions: Actions = {
+    closed() {
+      current?.lifetime.abort();
+      current = undefined;
+    },
+    refresh: () => void load(current),
+    change: (field, value) => void change(field, value),
+    switchPower: on => void switchPower(on),
+  };
+  const blank: View = { name: '', status: '', busy: true, fields: [], power: undefined };
+  const view = mountView(element, DeviceSettings, { ...blank, dialog, actions });
+
+  const valid = (session: Session<Camera> | undefined): session is Session<Camera> =>
+    session !== undefined && session === current && dialog.current?.open === true && host.allowed(session.camera);
+
+  function hold(session: Session<Camera>, shown: Partial<View> = {}) {
+    session.busy = true;
+    view.update({ ...shown, busy: true });
+  }
+
+  async function load(session: Session<Camera> | undefined) {
+    if (!valid(session) || session.busy) return;
+    const { camera, lifetime } = session;
+    hold(session, { fields: [], status: 'קורא הגדרות מהמצלמה…' });
+    const [settings, power] = await Promise.allSettled([
+      host.settings(camera, lifetime.signal),
+      host.power(camera, lifetime.signal),
+    ]);
+    if (!valid(session)) return;
+    const fields = settings.status === 'fulfilled' ? readFields(settings.value) : [];
+    const problem =
+      settings.status === 'rejected' ? (settings.reason as Error).message : 'לא התקבלו הגדרות שניתן לאמת במצלמה זו.';
+    session.power = power.status === 'fulfilled' ? power.value : undefined;
+    session.busy = false;
+    view.update({ busy: false, fields, status: fields.length ? '' : problem, power: { on: session.power } });
+  }
+
+  async function change(field: Field, value: Value) {
+    const session = current;
+    if (!valid(session) || session.busy) return;
+    const { key: setting, value: expected } = field;
+    hold(session);
+    let problem = '';
+    try {
+      const wanted = typeof value === 'boolean' ? { on: value } : { value };
+      const reply = await host.settings(session.camera, session.lifetime.signal, { setting, expected, ...wanted });
+      if (reply?.values?.[setting] !== value) throw new Error('השינוי לא אומת במצלמה.');
+    } catch (error) {
+      problem = (error as Error).message;
+    }
+    if (!valid(session)) return;
+    session.busy = false;
+    await load(session);
+    if (!valid(session)) return;
+    if (problem) view.update({ status: problem });
+    const part = (selector: string) => dialog.current?.querySelector<HTMLElement>(selector);
+    (part(`[name="${setting}"]:enabled`) ?? part('#camera-device-settings-refresh'))?.focus({ preventScroll: true });
+  }
+
+  async function switchPower(on: boolean) {
+    const session = current;
+    if (!valid(session) || session.busy || session.power === undefined) return;
+    hold(session);
+    try {
+      await host.switchPower(session.camera, on, session.power);
+    } finally {
+      session.busy = false;
+      await load(session);
+    }
+  }
+
+  return {
+    open(camera: Camera) {
+      if (!host.allowed(camera) || dialog.current?.open) return;
+      current = { camera, lifetime: new AbortController(), busy: false };
+      view.update({ ...blank, name: camera.name });
+      dialog.current?.showModal();
+      void load(current);
+    },
+    close: () => dialog.current?.close(),
+  };
+}
+
+function DeviceSettings({
+  dialog,
+  name,
+  status,
+  busy,
+  fields,
+  power,
+  actions,
+}: View & { dialog: RefObject<HTMLDialogElement | null>; actions: Actions }) {
+  return (
+    <dialog
+      ref={dialog}
+      className="camera-edit"
+      id="camera-device-settings"
+      aria-labelledby="camera-device-settings-title"
+      onClose={actions.closed}
+    >
+      <h2 id="camera-device-settings-title">הגדרות מצלמה</h2>
+      <p id="camera-device-settings-name" dir="auto">
+        {name}
+      </p>
+      <p id="camera-device-settings-status" role="status">
+        {status}
+      </p>
+      {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
+      <div id="camera-device-settings-fields" className="camera-device-settings-fields">
+        {fields.map(field => (
+          <SettingField key={field.key} field={field} busy={busy} change={value => actions.change(field, value)} />
+        ))}
+      </div>
+      <form method="dialog" className="camera-edit-actions">
+        <button
+          type="button"
+          className="button"
+          id="camera-device-settings-refresh"
+          disabled={busy}
+          onClick={actions.refresh}
+        >
+          רענון
+        </button>
+        <button type="submit" className="button primary">
+          סגירה
+        </button>
+      </form>
+    </dialog>
+  );
+}
+
+function PowerSwitch({ on, busy, change }: { on: boolean | undefined; busy: boolean; change: (on: boolean) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const unknown = on === undefined;
+  useLayoutEffect(() => {
+    if (input.current) input.current.indeterminate = unknown;
+  }, [unknown]);
+  return (
+    <label className="setting-switch" id="camera-device-settings-power-row">
+      <span className="setting-switch-copy">
+        <strong>מצלמה פעילה</strong>
+        <small id="camera-device-settings-power-detail">
+          {unknown ? 'מצב המצלמה לא אומת. נסו לרענן.' : 'כיבוי מפסיק את השידור מהמצלמה.'}
+        </small>
+      </span>
+      <input
+        ref={input}
+        type="checkbox"
+        role="switch"
+        id="camera-device-settings-power"
+        aria-label="מצלמה פעילה"
+        aria-describedby="camera-device-settings-power-detail"
+        checked={on === true}
+        disabled={busy || unknown}
+        onChange={event => change(event.currentTarget.checked)}
+      />
+    </label>
+  );
+}
+
+function SettingField({ field, busy, change }: { field: Field; busy: boolean; change: (value: Value) => void }) {
+  const { key, label, detail, value, options, writable } = field;
+  const choice = typeof value === 'number';
+  const control = {
+    name: key,
+    'aria-label': label,
+    'aria-describedby': `camera-setting-${key}-detail`,
+    disabled: busy || !writable,
+  };
+  return (
+    <label className={choice ? 'setting-switch setting-select' : 'setting-switch'} data-readonly={!writable}>
+      <span className="setting-switch-copy">
+        <strong>{label}</strong>
+        <small id={control['aria-describedby']}>{detail}</small>
+      </span>
+      {choice ? (
+        <select {...control} value={value} onChange={event => change(Number(event.currentTarget.value))}>
+          {options.map(option => (
+            <option key={option.value} value={option.value}>
+              {optionLabels[option.label] ?? option.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          {...control}
+          type="checkbox"
+          role="switch"
+          checked={value}
+          onChange={event => change(event.currentTarget.checked)}
+        />
+      )}
+    </label>
+  );
+}

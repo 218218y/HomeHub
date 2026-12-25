@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { Icon, IconAsset } from '../../../shared/ui/react/Icon.tsx';
 
 type Toolbar = {
   busy: boolean;
@@ -19,7 +20,7 @@ type Actions = {
   toggleSidebar: () => void;
 };
 
-export function ReviewToolbar({ icons, state, actions }: { icons: string; state: Toolbar; actions?: Actions }) {
+export function ReviewToolbar({ state, actions }: { state: Toolbar; actions?: Actions }) {
   const sidebarLabel = state.sidebar ? 'קפל סרגל בחירה' : 'פתח סרגל בחירה';
   return (
     <>
@@ -31,9 +32,7 @@ export function ReviewToolbar({ icons, state, actions }: { icons: string; state:
         aria-busy={state.busy || undefined}
         onClick={actions?.refresh}
       >
-        <svg aria-hidden="true">
-          <use href={icons + '#refresh'} />
-        </svg>
+        <Icon name="refresh" />
         <span>{state.busy ? 'מרענן הקלטות…' : 'רענן הקלטות'}</span>
       </button>
       <button
@@ -43,9 +42,7 @@ export function ReviewToolbar({ icons, state, actions }: { icons: string; state:
         hidden={!state.transport}
         onClick={actions?.togglePlayback}
       >
-        <svg aria-hidden="true">
-          <use href={icons + (state.transport === 'paused' ? '#play' : '#pause')} />
-        </svg>
+        <Icon name={state.transport === 'paused' ? 'play' : 'pause'} />
         <span>{state.transport === 'paused' ? 'נגן הכול' : 'השהה הכול'}</span>
       </button>
       <button
@@ -57,9 +54,7 @@ export function ReviewToolbar({ icons, state, actions }: { icons: string; state:
         title={sidebarLabel}
         onClick={actions?.toggleSidebar}
       >
-        <svg aria-hidden="true">
-          <use href={icons + '#review-sidebar'} />
-        </svg>
+        <Icon name="review-sidebar" />
         <span>{sidebarLabel}</span>
       </button>
     </>
@@ -129,7 +124,11 @@ export function mountReviewControls(
       );
     },
     showToolbar(state: Toolbar) {
-      toolbarRoot.render(<ReviewToolbar icons={icons} state={state} actions={actions} />);
+      toolbarRoot.render(
+        <IconAsset.Provider value={icons}>
+          <ReviewToolbar state={state} actions={actions} />
+        </IconAsset.Provider>,
+      );
     },
   };
 }

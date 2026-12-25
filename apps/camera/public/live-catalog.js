@@ -6,22 +6,18 @@ import { releaseControl, setFocus } from './live-focus.js';
 import { editor, presentationConflict, setPresentation, updateShortcutChoices } from './live-names.js';
 import { renderOrder, reorder, savePreferences } from './live-order.js';
 import {
-  button,
-  byId,
   cameraPower,
   camerasOf,
   devices,
-  liveQualityPreference,
   page,
+  pageView,
   preferences,
   selectedLenses,
   shortcut,
-  templateOf,
   xiaomiGroups,
 } from './live-page.js';
 import { clearPlayback, reconcile, syncPresentation } from './live-player.js';
 import { archive, closeCardReview, syncCardReviewFullscreen } from './live-review.js';
-import { settings } from './live-settings.js';
 import { closeTileActions, updateTile } from './live-tile.js';
 import { scheduleCatalogueRefresh } from './live-warmup.js';
 import { mount } from './runtime.js';
@@ -33,7 +29,6 @@ import { mount } from './runtime.js';
 
 export const inventoryReader = createInventoryReader(mount, undefined, cameraLayoutId(shortcut) ? shortcut : undefined);
 let catalogNeedsRefresh = false;
-let catalogIssue = '';
 
 /** @param {CameraRow[]} cameras @param {import('./camera-inventory.js').Inventory['sources']} sources */
 export function applyCatalogRows(cameras, sources, preview = false) {
@@ -58,8 +53,7 @@ export function applyCatalogRows(cameras, sources, preview = false) {
     void camera.fullscreen.close(false);
     camera.review?.dispose();
     camera.controlsLifetime.abort();
-    camera.playbackView.dispose();
-    camera.card.remove();
+    camera.tile.dispose();
     devices.delete(id);
   }
   for (const row of cameras) {
@@ -68,13 +62,9 @@ export function applyCatalogRows(cameras, sources, preview = false) {
     let camera = devices.get(id);
     if (!camera) {
       camera = buildCard(id, name, layoutId, { alias, room });
-      camera.card.hidden = !!page.focusId;
       devices.set(id, camera);
     } else {
-      if (camera.layoutId !== layoutId) {
-        camera.layoutId = layoutId;
-        camera.quality.setValue(liveQualityPreference.valueFor(layoutId));
-      }
+      camera.layoutId = layoutId;
       camera.sourceName = name.replaceAll('_', ' ');
       setPresentation(camera, { alias, room });
     }
@@ -101,15 +91,13 @@ export function applyCatalogRows(cameras, sources, preview = false) {
   );
   renderOrder();
   updateShortcutChoices();
-  byId('empty').hidden = !!page.order.length;
+  if (page.order.length) pageView.update({ empty: undefined });
 }
 
 /** @param {Camera} camera @param {boolean} pending */
 function setCatalogPending(camera, pending) {
   const changed = camera.catalogPending !== pending;
   camera.catalogPending = pending;
-  camera.card.toggleAttribute('data-catalog-pending', pending);
-  camera.timeline.hidden = !canUseNativeActions(camera) || !camera.features?.recordings;
   if (!canUseNativeActions(camera)) {
     camera.cancelMove();
     camera.talk.stop();
@@ -129,17 +117,12 @@ function setCatalogPending(camera, pending) {
 
 /** @param {string} message */
 export function reportCatalogIssue(message) {
-  if (message === catalogIssue) return;
-  catalogIssue = message;
-  if (!message) return;
-  const stack = byId('catalog-status');
-  if (Array.from(stack.querySelectorAll('.toast-copy')).some(item => item.textContent === message)) return;
-  if (stack.childElementCount >= 4) stack.firstElementChild?.remove();
-  const content = templateOf('catalog-notice-template').content.firstElementChild;
-  const notice = /** @type {HTMLElement} */ (content?.cloneNode(true));
-  notice.querySelector('button')?.addEventListener('click', () => notice.remove());
-  stack.append(notice);
-  /** @type {HTMLElement} */ (notice.querySelector('.toast-copy')).textContent = message;
+  pageView.update({ issue: message });
+}
+
+/** Says why there are no cameras, when there are none. @param {string} title @param {string} detail */
+function explainEmpty(title, detail) {
+  pageView.update({ empty: page.order.length ? undefined : { title, detail, retry: true } });
 }
 
 export async function refreshCatalog() {
@@ -147,7 +130,7 @@ export async function refreshCatalog() {
   clearTimeout(page.catalogRetry);
   page.catalogRetry = undefined;
   page.refreshing = true;
-  button('refresh').disabled = true;
+  pageView.update({ refreshing: true });
   let cancelled = false;
   try {
     cancelled =
@@ -159,7 +142,7 @@ export async function refreshCatalog() {
             [...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id),
           );
           page.inventoryAvailable = inventoryReady;
-          settings.update({
+          pageView.update({
             recordAudioAvailable:
               page.canControl &&
               inventoryReady &&
@@ -201,28 +184,21 @@ export async function refreshCatalog() {
                       : '',
           );
           if (page.focusId && !devices.has(page.focusId)) setFocus(undefined);
-          byId('empty').hidden = !!page.order.length;
-          byId('empty-title').textContent = catalogNeedsRefresh
-            ? 'רשימת המצלמות אינה זמינה במלואה'
-            : 'אין ערוצים מוגדרים';
-          byId('empty-detail').textContent = catalogNeedsRefresh
-            ? 'נסו לרענן את הרשימה לאחר שהשירותים יהיו זמינים.'
-            : 'לאחר הגדרת מצלמות, רעננו את הרשימה.';
+          if (catalogNeedsRefresh)
+            explainEmpty('רשימת המצלמות אינה זמינה במלואה', 'נסו לרענן את הרשימה לאחר שהשירותים יהיו זמינים.');
+          else explainEmpty('אין ערוצים מוגדרים', 'לאחר הגדרת מצלמות, רעננו את הרשימה.');
         },
       )) === 'cancelled';
   } catch {
     catalogNeedsRefresh = true;
     page.inventoryAvailable = false;
-    settings.update({ recordAudioAvailable: false });
+    pageView.update({ recordAudioAvailable: false });
     page.focusRequest?.abort();
     reorder.cancel();
     for (const camera of devices.values()) setCatalogPending(camera, true);
     reportCatalogIssue(page.order.length ? 'רשימת המצלמות לא התעדכנה.' : '');
-    byId('empty').hidden = !!page.order.length;
-    byId('empty-title').textContent = 'רשימת המצלמות אינה זמינה';
-    byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
+    explainEmpty('רשימת המצלמות אינה זמינה', 'הפעילו את Start.cmd במחשב ונסו שוב.');
   } finally {
-    byId('try-again').hidden = false;
     page.refreshing = false;
     if (page.active && !document.hidden)
       page.catalogRetry = setTimeout(refreshCatalog, cancelled ? 0 : catalogNeedsRefresh ? 15000 : 45000);

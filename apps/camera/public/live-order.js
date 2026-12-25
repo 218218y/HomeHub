@@ -4,7 +4,7 @@ import { bindCameraLayout } from './camera-layout.js';
 import { bindCameraReorder } from './camera-reorder.js';
 import { encodeCameraPreferences, layoutKey as storageKey } from './layout-preference.js';
 import { alternateLens, matchesRoom } from './live-choice.js';
-import { byId, camerasOf, devices, grid, page, preferences, shortcut } from './live-page.js';
+import { announce, camerasOf, devices, grid, page, pageView, preferences, shortcut } from './live-page.js';
 import { closeTileActions } from './live-tile.js';
 
 export function savePreferences() {
@@ -56,7 +56,6 @@ export function roomOrder() {
     cameras.map(camera => camera.id),
   );
 }
-export const roomNavigation = byId('camera-room-filter');
 
 function renderRoomNavigation() {
   const rooms = [
@@ -67,22 +66,7 @@ function renderRoomNavigation() {
     ),
   ].sort((a, b) => a.localeCompare(b, 'he'));
   if (!rooms.includes(page.roomFilter)) page.roomFilter = '';
-  roomNavigation.hidden = !!shortcut || !page.order.length;
-  const tabs = /** @type {HTMLButtonElement[]} */ ([...roomNavigation.children]);
-  const buttons = new Map(tabs.map(tab => [tab.dataset.room ?? '', tab]));
-  const choices = ['', ...rooms];
-  for (const [name, button] of buttons) if (!choices.includes(name)) button.remove();
-  choices.forEach((name, index) => {
-    const button = buttons.get(name) ?? document.createElement('button');
-    button.type = 'button';
-    button.className = 'camera-room-tab';
-    button.dataset.room = name;
-    button.textContent = name || 'הכל';
-    button.dir = 'auto';
-    button.setAttribute('aria-pressed', String(page.roomFilter === name));
-    if (roomNavigation.children[index] !== button)
-      roomNavigation.insertBefore(button, roomNavigation.children[index] ?? null);
-  });
+  pageView.update({ rooms: shortcut || !page.order.length ? undefined : rooms, room: page.roomFilter });
 }
 
 export function renderOrder() {
@@ -96,9 +80,12 @@ export function paintOrder() {
   const positions = new Map(ids.map((id, index) => [id, index]));
   for (const camera of devices.values()) {
     const index = positions.get(camera.id);
-    camera.card.hidden = index === undefined;
-    camera.buttons.previous.disabled = !index || Boolean(camera.catalogPending);
-    camera.buttons.next.disabled = index === undefined || index === ids.length - 1 || Boolean(camera.catalogPending);
+    const pending = Boolean(camera.catalogPending);
+    camera.tile.update({
+      hidden: index === undefined,
+      previousDisabled: pending || !index,
+      nextDisabled: pending || index === undefined || index === ids.length - 1,
+    });
   }
   if (page.tileActionsCamera?.card.hidden) closeTileActions();
   /** @param {Element | null} card */
@@ -145,8 +132,8 @@ function commitOrder(ids, id) {
   renderOrder();
   if (!moved) return;
   if (activeControl instanceof HTMLButtonElement && activeControl.disabled) {
-    const { previous, next } = moved.buttons;
-    (activeControl === previous ? next : previous).focus();
+    const previous = moved.tile.button('previous');
+    (activeControl === previous ? moved.tile.button('next') : previous).focus();
   }
-  byId('layout-announcement').textContent = moved.name + ' · מיקום ' + (ids.indexOf(id) + 1);
+  announce(moved.name + ' · מיקום ' + (ids.indexOf(id) + 1));
 }
