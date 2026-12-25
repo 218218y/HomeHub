@@ -41,6 +41,7 @@ function fixture(changes = {}) {
       (_id, action) => recovered.push(action.replace('loop:', '')),
       () => state.now,
     ),
+    state.wait,
   );
   return { turn, state, calls, failed, recovered };
 }
@@ -129,6 +130,41 @@ test('a detached step does not hold the turn and never runs twice at once', asyn
   await settle();
   await turn.run();
   assert.equal(calls.filter(name => name === 'backup').length, 2);
+});
+
+test('a step that never ends is reported, left behind and not started again', async () => {
+  let finish;
+  const { turn, state, calls, failed, recovered } = fixture({
+    wait: 20,
+    run: name => (name === 'schedules' ? new Promise(resolve => (finish = resolve)) : undefined),
+  });
+  await turn.run();
+  assert.deepEqual(calls, ['gateway', 'recovery', ...ordinary]);
+  assert.deepEqual(failed, [['schedules', 'schedules has not finished and is no longer waited for']]);
+  calls.length = 0;
+  await turn.run();
+  assert.deepEqual(calls, ['gateway', 'agent', 'backup', 'components']);
+  assert.equal(failed.length, 1);
+  state.run = undefined;
+  state.now += 60_000;
+  finish();
+  await settle();
+  assert.deepEqual(recovered, ['schedules']);
+  calls.length = 0;
+  await turn.run();
+  assert.deepEqual(calls, ['gateway', ...ordinary]);
+});
+
+test('no component is touched while recovery never ends', async () => {
+  const { turn, calls, failed } = fixture({
+    wait: 20,
+    run: name => (name === 'recovery' ? new Promise(() => {}) : undefined),
+  });
+  await turn.run();
+  await turn.run();
+  assert.deepEqual(calls, ['gateway', 'recovery', 'gateway']);
+  assert.equal(failed.length, 1);
+  assert.equal(turn.recoveryDone, false);
 });
 
 test('a shutdown that begins during a turn starts no further step', async () => {

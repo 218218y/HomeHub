@@ -17,15 +17,20 @@ export interface TurnPlan {
   ordinary: readonly TurnStep[];
 }
 
+// Longer than any step takes when it still works, a slow start of a component included.
+const longestWait = 300_000;
+
 export class SupervisorTurn {
   readonly #plan: TurnPlan;
-  readonly #incidents: Pick<Incidents, 'watch'>;
+  readonly #incidents: Pick<Incidents, 'watch' | 'failed'>;
+  readonly #longestWait: number;
   readonly #running = new Set<string>();
   #recoveryDone = false;
 
-  constructor(plan: TurnPlan, incidents: Pick<Incidents, 'watch'>) {
+  constructor(plan: TurnPlan, incidents: Pick<Incidents, 'watch' | 'failed'>, wait = longestWait) {
     this.#plan = plan;
     this.#incidents = incidents;
+    this.#longestWait = wait;
   }
 
   get recoveryDone(): boolean {
@@ -64,13 +69,27 @@ export class SupervisorTurn {
     }
   }
 
+  /**
+   * A step that never ends is reported and left behind. It is not started again while it is still
+   * running, so its component waits for it, and only its component.
+   */
   async #contain(name: string, run: () => unknown): Promise<boolean> {
     if (this.#running.has(name)) return false;
     this.#running.add(name);
+    const action = 'loop:' + name;
+    const attempt = this.#incidents.watch('system', action, run).finally(() => this.#running.delete(name));
+    let timer: NodeJS.Timeout | undefined;
+    const stuck = new Promise<false>(resolve => {
+      timer = setTimeout(() => {
+        this.#incidents.failed('system', action, new Error(name + ' has not finished and is no longer waited for'));
+        resolve(false);
+      }, this.#longestWait);
+      timer.unref();
+    });
     try {
-      return await this.#incidents.watch('system', 'loop:' + name, run);
+      return await Promise.race([attempt, stuck]);
     } finally {
-      this.#running.delete(name);
+      clearTimeout(timer);
     }
   }
 }
