@@ -14,7 +14,14 @@ export type CloudSite = {
 /** The digest of every public file of a verified build. */
 export type CloudReceipt = Readonly<Record<string, string>>;
 
-export const cloudAssets = Object.freeze(['favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png']);
+export const cloudAssets = Object.freeze([
+  'favicon.svg',
+  'homehub.webmanifest',
+  'homehub-192.png',
+  'homehub-512.png',
+  'heebo-hebrew.woff2',
+  'heebo-latin.woff2',
+]);
 export const cloudSources = Object.freeze(['index.html', 'site.css', 'site.js']);
 export const publicFiles = Object.freeze([...cloudSources, ...cloudAssets, 'site-config.js', '_headers']);
 /** The gateway paths a site may have; this is also their order when the configuration gives none. */
@@ -34,7 +41,7 @@ export function cloudGeneratedFiles({ cloudOrigin, gateways, preferredOrder, loc
   const delegated = (feature: string) => `${feature}=(self ${origins.map(origin => `"${origin}"`).join(' ')})`;
   // The site's local assets are explicitly scoped. Network filters can append
   // their own default-src sources, so avoid a contradictory 'none' list.
-  const csp = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src ${listed}; frame-src ${listed}; font-src 'none'; media-src 'none'; worker-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
+  const csp = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src ${listed}; frame-src ${listed}; font-src 'self'; media-src 'none'; worker-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
   const permissions = ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network']
     .map(delegated)
     .join(', ');
@@ -81,7 +88,14 @@ export async function verifyCloudArtifact(folder: string, origins: CloudSite): P
     if (text(name) !== expected) throw new Error('Cloud configuration mismatch: ' + name);
   }
   const html = text('index.html');
-  const expectedRefs = ['/favicon.svg', '/homehub.webmanifest', '/site.css', '/site.js'];
+  const expectedRefs = [
+    '/favicon.svg',
+    '/heebo-hebrew.woff2',
+    '/heebo-latin.woff2',
+    '/homehub.webmanifest',
+    '/site.css',
+    '/site.js',
+  ];
   const refs = [...html.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)].map(
     match => match[1] ?? match[2] ?? match[3] ?? '',
   );

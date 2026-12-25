@@ -1,6 +1,5 @@
 /* Climate's palette, with separate physical light/color controls. */
 :root {
-  font-family: "Segoe UI", Arial, sans-serif;
   --button: #176649; --button-hover: #12563d; --button-active: #104632; --button-text: #fff; --warm: #a95927;
   --shadow: 0 9px 28px #143d2110;
   --header-width: min(100% - 40px, 1280px);

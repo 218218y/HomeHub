@@ -1,6 +1,5 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/heebo';
 import { App } from './App';
 import { documentLanguage, preloadTranslations } from './useTranslations';
 import { establishPageRole } from '../../../../../shared/ui/react/device-client';

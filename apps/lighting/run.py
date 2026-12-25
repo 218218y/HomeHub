@@ -86,7 +86,7 @@ def create_app(
 
     @app.get("/assets/{name}", include_in_schema=False)
     async def asset(name: str):
-        if not re.fullmatch(r"[\w-]+\.(?:js|css|svg)", name, re.ASCII):
+        if not re.fullmatch(r"[\w-]+\.(?:js|css|svg|woff2)", name, re.ASCII):
             raise HTTPException(404)
         path = web_directory / "assets" / name
         if not path.is_file():

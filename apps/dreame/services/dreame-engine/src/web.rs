@@ -8,6 +8,7 @@ use serde_json::Value;
 pub(super) fn asset_cache_control(asset: &str) -> &'static str {
     match asset {
         "presentation.css" | "presentation.js" => "no-store",
+        "heebo-hebrew.woff2" | "heebo-latin.woff2" => "max-age=604800",
         _ => "public, max-age=31536000, immutable",
     }
 }

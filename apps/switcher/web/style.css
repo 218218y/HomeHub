@@ -1,5 +1,4 @@
 :root {
-  font-family: "Segoe UI", Arial, sans-serif;
   --accent-text: #fff;
   --header-width: min(1080px, 100% - 64px);
 }

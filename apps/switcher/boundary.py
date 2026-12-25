@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from control import DeviceError
 from local_home.navigation import shortcut_frame_ancestor
+from local_home.web_assets import cache_control
 
 
 def register_boundary(app, port, *, preflight):
@@ -42,7 +43,7 @@ def register_boundary(app, port, *, preflight):
             ):
                 return JSONResponse({"detail": "body_size"}, status_code=413)
         response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = cache_control(request.url.path, response.status_code)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"

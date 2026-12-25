@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 const assets = {
   'presentation.css': 'text/css',
   'presentation.js': 'text/javascript',
+  'heebo-hebrew.woff2': 'font/woff2',
+  'heebo-latin.woff2': 'font/woff2',
 };
-const source = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+const source = name => readFileSync(new URL(name, import.meta.url));
 
 export function presentationAssets({ brandIcon = false, versioned = false, relative = false } = {}) {
   const files = brandIcon ? { ...assets, 'favicon.svg': 'image/svg+xml' } : assets;
@@ -22,8 +24,9 @@ export function presentationAssets({ brandIcon = false, versioned = false, relat
         const path = req.url?.split('?', 1)[0];
         const name = path?.startsWith('/assets/') && path.slice(8);
         if (!Object.hasOwn(files, name)) return next();
-        res.setHeader('Content-Type', files[name] + '; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-store');
+        const font = files[name].startsWith('font/');
+        res.setHeader('Content-Type', font ? files[name] : files[name] + '; charset=utf-8');
+        res.setHeader('Cache-Control', font ? 'max-age=604800' : 'no-store');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.end(source(name));
       });
@@ -36,7 +39,15 @@ export function presentationAssets({ brandIcon = false, versioned = false, relat
           throw new Error('Expected exactly one HomeHub presentation bootstrap marker');
         return html.replace(
           marker,
-          `<link rel="stylesheet" href="${url('presentation.css')}">\n` +
+          // Under the name that the style sheet gives them, so that the letters are there for the first paint.
+          Object.keys(files)
+            .filter(name => name.endsWith('.woff2'))
+            .map(
+              name =>
+                `<link rel="preload" href="${relative ? './assets/' : '/assets/'}${name}" as="font" type="font/woff2" crossorigin>\n`,
+            )
+            .join('') +
+            `<link rel="stylesheet" href="${url('presentation.css')}">\n` +
             `<script src="${url('presentation.js')}" blocking="render"></script>`,
         );
       },

@@ -1,5 +1,4 @@
 :root {
-  font-family: "Segoe UI", "Arial", sans-serif;
   --live: #26714d;
   --control: #fbf8f2;
   --control-hover: #f0e8dc;
@@ -95,7 +94,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .tile-quality :is(.tile-resolution, .tile-quality-choice) {
   display: grid; place-items: center; min-width: var(--tile-key); min-height: var(--tile-key); padding: 0 8px;
   border: 1px solid #dceaf87a; border-radius: var(--radius-lg); background: #15232de0; color: #fff;
-  box-shadow: 0 2px 10px #0004; font: var(--weight-strong) clamp(11px, 3.5cqw, 14px)/1 system-ui, sans-serif;
+  box-shadow: 0 2px 10px #0004; font: var(--weight-strong) clamp(11px, 3.5cqw, 14px)/1 var(--font);
   font-variant-numeric: tabular-nums; letter-spacing: .01em;
 }
 .tile-quality-choice:enabled:is(:hover, :focus-visible, [aria-expanded="true"]) { border-color: #b3e5f7; background: #263e4c; }
@@ -114,7 +113,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .tile-quality-menu > button:hover { border-color: #92c2d7; }
 .tile-quality-menu > button[aria-pressed="true"] { background: #b7e5f3; color: #17323d; border-color: #c9effa; }
 .tile-quality-menu > button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
-.quality-code { font: var(--weight-strong) var(--text-sm)/1 system-ui, sans-serif; }
+.quality-code { font: var(--weight-strong) var(--text-sm)/1 var(--font); }
 .quality-details { display: grid; gap: 4px; padding: 6px 7px 2px; color: #becdd6; font-size: var(--text-xs); border-top: 1px solid #ffffff20; }
 .quality-details > span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; }
 .quality-details output { color: #fff; font-variant-numeric: tabular-nums; }

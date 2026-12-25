@@ -1326,6 +1326,8 @@ test(
         '/site.js': 'site.js',
         '/site-config.js': 'site-config.js',
         '/favicon.svg': 'favicon.svg',
+        '/heebo-hebrew.woff2': 'heebo-hebrew.woff2',
+        '/heebo-latin.woff2': 'heebo-latin.woff2',
       };
       const assets = names[path];
       return assets ? route.fulfill({ path: join(publicFolder, assets), headers }) : route.abort();
@@ -1465,6 +1467,8 @@ async function openCloudShell(t, browser, { preferredOrder, permissions = {}, st
     '/site.js': 'site.js',
     '/site-config.js': 'site-config.js',
     '/favicon.svg': 'favicon.svg',
+    '/heebo-hebrew.woff2': 'heebo-hebrew.woff2',
+    '/heebo-latin.woff2': 'heebo-latin.woff2',
   };
   await page.route(cloudOrigin + '/**', route => {
     const name = names[new URL(route.request().url()).pathname];

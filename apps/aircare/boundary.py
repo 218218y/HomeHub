@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, Response
 
 from devices import DeviceError
 from local_home.navigation import shortcut_frame_ancestor
+from local_home.web_assets import cache_control
 from xiaomi_cloud import CloudError
 
 
@@ -54,10 +55,10 @@ def register_boundary(app, port, cookie, session, *, preflight):
         reply = await call_next(request)
         reply.headers.update(
             {
-                "Cache-Control": "no-store",
+                "Cache-Control": cache_control(request.url.path, reply.status_code),
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
-                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+                "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
                 f"img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
             }
         )

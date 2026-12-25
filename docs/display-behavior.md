@@ -7,19 +7,19 @@ Every application opens light in a browser or origin where nothing was chosen ye
 | Page | Startup | While the page is open |
 | --- | --- | --- |
 | Home, management, Lighting, Switcher, AirCare | Valid preference in that application's browser storage, then light. | An explicit user choice updates the controls, document and theme color. Changes from another tab apply within the same origin. |
-| Camera and recordings | Camera's own valid preference, then the light/dark fragment from Home, then light. The fragment is removed after reading. | The old Home-origin preference is validated and saved for the next visit. An existing valid preference or an explicit choice on the current page wins. A late import keeps the color already shown. |
+| Camera and recordings | Camera's own valid preference, then the light/dark fragment from Home, then light. The fragment is removed after reading. | A choice on the page is saved for the next visit and wins over the fragment. |
 | Climate | A light or dark theme stored by the service (cached in the browser), then light. The service's stored "system" is the historical default and is not treated as a choice. | The service is authoritative. A pending selection applies immediately to the current page. The cache changes only on accepted data, and a rejected write restores the confirmed theme. |
 | Dreame | Local language and direction, with the light palette. | Language changes apply to the document and are saved when storage is available. |
 | LAN portal | Light, unless a palette was chosen in the portal. | Its application list is populated after authentication. |
 | Cloud site shell | Always light, including the opening screen and the installed app's splash (`homehub.webmanifest`). | The gateway pages in its frame keep the theme chosen there; the shell does not follow them. |
 
-In a fresh Camera profile opened directly, an old Home-origin preference can become available after first paint. The current document keeps its starting theme. A normal navigation or reload uses the imported preference. Navigation from a hydrated Home page carries only the two supported palette values.
+Navigation from a hydrated Home page to Camera carries only the two supported palette values.
 
 ## Palette
 
 `shared/ui/presentation.css` defines the colours of every application under nine names: `--page`, `--surface`, `--raised`, `--edge`, `--text`, `--muted`, `--accent`, `--accent-soft` and `--warn`. The comment at its top says what each one is for. An application picks its values with `data-presentation` on the `html` element, and shared components use these names without a fallback. A colour that one application alone needs stays in its own style sheet under another name. `tests/presentation-assets.test.mjs` refuses a second definition of a palette name and a name that nothing defines.
 
-The same file holds one scale for text (`--text-2xs` to `--text-4xl`, 10 to 24px), weight (`--weight-medium` to `--weight-bold`) and corners (`--radius-xs` to `--radius-pill`). Only sizes of 28px or more, fluid sizes (`clamp`, `em`), circles and the corners of a drawing keep a value of their own; `tests/presentation-assets.test.mjs` rejects any other. The scale is in `rem`, so text follows the text size that the browser is set to. Spacing has no scale: the dense screens of the cameras and of Dreame were tuned one by one. The typeface still differs: Climate and Dreame ship Heebo, and the others use Segoe UI.
+The same file holds one scale for text (`--text-2xs` to `--text-4xl`, 10 to 24px), weight (`--weight-medium` to `--weight-bold`) and corners (`--radius-xs` to `--radius-pill`). Only sizes of 28px or more, fluid sizes (`clamp`, `em`), circles and the corners of a drawing keep a value of their own; `tests/presentation-assets.test.mjs` rejects any other. The scale is in `rem`, so text follows the text size that the browser is set to. Spacing has no scale: the dense screens of the cameras and of Dreame were tuned one by one. The typeface of every page is Heebo, under the name `--font`. Its two files lie beside `presentation.css` on every server, and browsers keep them for a week. `cloud-web/site.css` declares it again, because the cloud site does not load the shared style sheet. Only the clocks of the recordings use a monospaced font.
 
 ## Screen readers and the keyboard
 

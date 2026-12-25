@@ -77,6 +77,8 @@ const assets = new Map<string, [file: string, type: string]>([
   ['/assets/floating-notice.css', ['floating-notice.css', 'text/css']],
   ['/assets/base.css', ['base.css', 'text/css']],
   ['/assets/presentation.css', ['presentation.css', 'text/css']],
+  ['/assets/heebo-hebrew.woff2', ['heebo-hebrew.woff2', 'font/woff2']],
+  ['/assets/heebo-latin.woff2', ['heebo-latin.woff2', 'font/woff2']],
   ['/assets/presentation.js', ['presentation.js', 'text/javascript']],
   ['/assets/theme.js', ['theme.js', 'text/javascript']],
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
@@ -209,7 +211,11 @@ function send(
   content: string | Buffer = '',
   extraHeaders: OutgoingHttpHeaders = {},
 ) {
-  res.writeHead(status, { ...securityHeaders, ...extraHeaders, 'Content-Type': type + '; charset=utf-8' });
+  res.writeHead(status, {
+    ...securityHeaders,
+    ...extraHeaders,
+    'Content-Type': type.startsWith('font/') ? type : type + '; charset=utf-8',
+  });
   res.end(content);
 }
 
@@ -477,6 +483,8 @@ const server = createServer((req, res) =>
             'theme.js',
             'icons.svg',
             'favicon.svg',
+            'heebo-hebrew.woff2',
+            'heebo-latin.woff2',
             'presentation.css',
             'presentation.js',
             'pointer-reorder.js',
@@ -514,7 +522,7 @@ const server = createServer((req, res) =>
             : {},
         );
       }
-      return send(res, 200, type, content);
+      return send(res, 200, type, content, type.startsWith('font/') ? { 'Cache-Control': 'max-age=604800' } : {});
     } catch {
       return send(res, 503, 'application/json', '{"error":"unavailable"}');
     }

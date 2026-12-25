@@ -27,16 +27,16 @@ function CompareSource([string]$Revision) {
         '^shared/ui/(react/(device-client\.ts|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx|WeekdayPicker\.tsx|weekday-picker\.css)|home-shortcuts\.(js|d\.ts)|pointer-reorder\.(js|d\.ts)|floating-notice\.css)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
-        '^shared/ui/((vite-)?presentation\.(css|js|mjs|d\.mts)|react/presentation\.ts)$' {
+        '^shared/(ui/((vite-)?presentation\.(css|js|mjs|d\.mts)|react/presentation\.ts|heebo-\w+\.woff2)|licenses/Heebo-OFL\.txt)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/homehub(?:-192\.png|-512\.png|\.webmanifest)$' { $null = $selected.Add('platform'); $null = $selected.Add('hub') }
         '^shared/ui/favicon\.svg$' { $null = $selected.Add('platform'); $null = $selected.Add('switcher') }
-        '^(platform/|windows/|config/(apps|home)\.json$|tsconfig\.platform\.json$|scripts/(Build-Tools|Common|Watch|Provision-FFprobe|Assert-FFprobe)\.ps1$|shared/node/(atomic-json|request-log)\.mts$|shared/licenses/node-)' {
+        '^(platform/|windows/|config/(apps|home)\.json$|tsconfig\.platform\.json$|scripts/(Build-Tools|Common|Watch|Provision-FFprobe|Assert-FFprobe)\.ps1$|shared/node/(atomic-json|request-log)\.mts$|shared/licenses/(node|Heebo)-)' {
             $null = $selected.Add('platform')
         }
         '^(hub/(frontend/|build-gateway\.mts$|tsconfig\.json$)|shared/ui/)' { $null = $selected.Add('platform') }
-        '^(hub/|platform/(rpc|upstream-websocket)\.mts$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
+        '^(hub/|platform/(rpc|upstream-websocket)\.mts$|shared/(ui|node)/|shared/licenses/Heebo-)' { $null = $selected.Add('hub') }
         '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet|gateways)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config|error-code)\.mts$|scripts/tailnet-setup\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|scripts/(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway(?:-listeners)?\.test\.mjs$)' { $null = $selected.Add('platform') }
         '^(package(-lock)?\.json|tsconfig\.(base|web)\.json|scripts/(Build-Dependencies\.ps1|dev/dependencies\.mts))$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
@@ -44,7 +44,7 @@ function CompareSource([string]$Revision) {
         '^scripts/(Provision-FFprobe|Test-Evidence)\.ps1$' { $null = $selected.Add('camera') }
         '^scripts/Build-Cache\.ps1$' { $null = $selected.Add('dreame') }
         '^scripts/render-web\.mts$' { $null = $selected.Add('hub'); $null = $selected.Add('camera') }
-        '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
+        '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer|Heebo)-)' { $null = $selected.Add('camera') }
         '^shared/python/local_home/' {
             foreach ($id in $pythonApps) { $null = $selected.Add($id) }
         }

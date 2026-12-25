@@ -1,7 +1,6 @@
 /* Colours that only Dreame needs; the palette itself is in shared/ui/presentation.css.
    Room artwork retains its own map colors. */
 :root {
-  font-family: 'Heebo Variable', Heebo, Arial, sans-serif;
   font-synthesis: none;
   --green-dark: #194c39;
   --shadow-color: #213e2c09;
