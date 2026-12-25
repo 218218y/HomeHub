@@ -91,7 +91,7 @@ test('All real source pages and entry modules are served by Vite', { timeout: 18
           assert.match(live, /refreshCatalog/);
           const card = await fetch(c.origin + '/assets/live-card.js');
           assert.equal(card.status, 200);
-          assert.match(await card.text(), /import \{[^}]*\bmountLivePlayback\b[^}]*\} from '\.\/camera-shell\.js'/);
+          assert.match(await card.text(), /import \{[^}]*\bmountCameraCard\b[^}]*\} from '\.\/camera-shell\.js'/);
           const reviewPath = /<script type="module" src="([^"]*recordings\.js)"/.exec(recordingsHtml)?.[1];
           assert.equal(reviewPath, '../../assets/recordings.js');
           const reviewEntry = await fetch(new URL(reviewPath, recordings.url));
@@ -105,8 +105,8 @@ test('All real source pages and entry modules are served by Vite', { timeout: 18
           assert.match(shell.headers.get('content-type'), /javascript/);
           const entry = await shell.text();
           assert.match(entry, /mountArchiveTimeline/);
-          assert.match(entry, /mountLivePlayback/);
-          assert.match(entry, /mountLiveQuality/);
+          assert.match(entry, /mountCameraCard/);
+          assert.match(entry, /mountLivePage/);
           assert.match(entry, /mountReviewControls/);
         }
         if (id === 'aircare') {

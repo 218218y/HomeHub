@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Icon } from '../../../shared/ui/react/Icon.tsx';
 
 const directions = [
   ['up', 'up', 'הזזה למעלה', 'ArrowUp'],
@@ -13,13 +13,11 @@ export function MovementPad({
   disabled,
   busy,
   status,
-  icon,
   move,
 }: {
   disabled: boolean;
   busy: boolean;
   status: string;
-  icon: (name: string) => ReactNode;
   move: (direction: Direction) => void;
 }) {
   return (
@@ -49,7 +47,7 @@ export function MovementPad({
               if (event.detail <= 1) move(direction);
             }}
           >
-            {icon(glyph)}
+            <Icon name={glyph} />
           </button>
         ))}
       </div>

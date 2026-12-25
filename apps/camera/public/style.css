@@ -23,7 +23,6 @@
 
 .cameras-main { max-width: 1640px; margin-inline: auto; padding: 24px clamp(14px, 3.9vw, 54px) 44px; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
-.settings-slot { display: contents; }
 .layout-select { position: relative; padding: 0; }
 .layout-select svg { color: var(--muted); }
 .layout-select select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }

@@ -1,27 +1,27 @@
-import { useContext } from 'react';
+import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import { ArchivePlayer } from './archive-player.tsx';
-import { ThemeSlot } from './theme.tsx';
-import { CameraAssetPrefix, CameraIcon } from './page-assets.tsx';
 import { initialReviewToolbar, ReviewToolbar } from './review-controls.tsx';
+import { ThemeToggle } from './theme.tsx';
 
 export function RecordingWorkspace() {
-  const icons = useContext(CameraAssetPrefix) + 'assets/icons.svg';
   return (
     <>
       <header className="sitebar">
         <div className="sitebar-inner">
           <a className="button" href="../">
-            <CameraIcon name="grid" />
+            <Icon name="grid" />
             מצלמות
           </a>
-          <ThemeSlot />
+          <span id="camera-theme" className="camera-theme-slot">
+            <ThemeToggle />
+          </span>
         </div>
       </header>
       <main className="review-main">
         <div className="review-heading">
           <h1 data-page-entry>הקלטות מצלמות</h1>
           <div id="review-toolbar">
-            <ReviewToolbar icons={icons} state={initialReviewToolbar} />
+            <ReviewToolbar state={initialReviewToolbar} />
           </div>
         </div>
         <div className="review-layout">
@@ -41,7 +41,7 @@ export function RecordingWorkspace() {
                 <summary>
                   <span>מצלמות</span>
                   <span id="review-camera-count"></span>
-                  <CameraIcon name="chevron-left" />
+                  <Icon name="chevron-left" />
                 </summary>
                 <div id="review-camera" role="group" aria-label="מצלמות לצפייה"></div>
                 <p className="review-camera-limit">עד ארבע מצלמות, עדשה אחת מכל מצלמה</p>
@@ -65,7 +65,7 @@ export function RecordingWorkspace() {
                 </select>
               </label>
               <button type="submit" className="button primary" id="review-show" disabled>
-                <CameraIcon name="play" />
+                <Icon name="play" />
                 הצג בשעה שנבחרה
               </button>
             </form>

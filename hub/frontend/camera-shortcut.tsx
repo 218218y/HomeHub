@@ -1,4 +1,3 @@
-import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { AppArtwork } from './home-grid.tsx';
 import { LiveQualityControls } from '../../apps/camera/web/live-quality.tsx';
 import { MovementPad } from '../../apps/camera/web/movement-pad.tsx';
@@ -109,7 +108,6 @@ export function CameraShortcutView({
             disabled={!current || !playing || busy}
             busy={busy}
             status={actionStatus}
-            icon={name => <Icon name={name} />}
             move={direction => void send({ kind: 'step', direction })}
           />
         )}

@@ -1,8 +1,10 @@
 import { useContext } from 'react';
 import { useTheme } from '../../../shared/ui/react/device-ui.tsx';
-import { CameraAssetPrefix } from './page-assets.tsx';
+import { IconAsset } from '../../../shared/ui/react/Icon.tsx';
 
-function Toggle({ light, icons, toggle }: { light?: boolean; icons: string; toggle?: () => void }) {
+/** The theme button. Before its page runs, it only holds the place. */
+export function ThemeToggle({ light, toggle }: { light?: boolean; toggle?: () => void }) {
+  const icons = useContext(IconAsset);
   const label = light === undefined ? 'החלפת ערכת נושא' : light ? 'מעבר למצב כהה' : 'מעבר למצב בהיר';
   return (
     <button
@@ -20,17 +22,8 @@ function Toggle({ light, icons, toggle }: { light?: boolean; icons: string; togg
   );
 }
 
-export function ThemeSlot() {
-  const prefix = useContext(CameraAssetPrefix);
-  return (
-    <span id="camera-theme" className="camera-theme-slot">
-      <Toggle icons={prefix + 'assets/icons.svg'} />
-    </span>
-  );
-}
-
-export function CameraTheme({ icons }: { icons: string }) {
+export function CameraTheme() {
   const { theme, setTheme } = useTheme();
   const light = theme === 'light';
-  return <Toggle light={light} icons={icons} toggle={() => setTheme(light ? 'dark' : 'light')} />;
+  return <ThemeToggle light={light} toggle={() => setTheme(light ? 'dark' : 'light')} />;
 }

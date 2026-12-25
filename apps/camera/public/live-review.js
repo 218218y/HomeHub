@@ -2,9 +2,9 @@
 import { claimArchive } from './archive-presence.js';
 import { bindCardReview } from './camera-card-review.js';
 import { createArchive } from './camera-tools.js';
-import { canUseNativeActions, samePhysical } from './live-choice.js';
+import { canUseNativeActions, samePhysical, shownIn } from './live-choice.js';
 import { releaseControl } from './live-focus.js';
-import { devices, dialog, page, preferences, templateOf } from './live-page.js';
+import { byId, devices, page, preferences } from './live-page.js';
 import { syncCameraSessions } from './live-player.js';
 import { updateToolbar } from './live-tile.js';
 import { scheduleCatalogueRefresh } from './live-warmup.js';
@@ -14,7 +14,7 @@ import { scheduleCatalogueRefresh } from './live-warmup.js';
  */
 
 export const archive = createArchive(
-  dialog('camera-archive'),
+  /** @type {HTMLDialogElement} */ (byId('camera-archive')),
   (/** @type {Camera | undefined} */ camera) => {
     const group = camera?.features?.group;
     if (page.archiveGroup === group) return;
@@ -57,15 +57,8 @@ export function syncCardReviewFullscreen() {
 
 /** @type {Parameters<typeof bindCardReview<Camera>>[1]} */
 const cardReviewHost = {
-  get template() {
-    return templateOf('camera-archive-template');
-  },
-  zoomMode: camera =>
-    camera.id === page.fullscreenId
-      ? 'fullscreen'
-      : !page.fullscreenId && camera.id === page.focusId
-        ? 'focus'
-        : 'page',
+  template: /** @type {HTMLTemplateElement} */ (byId('camera-archive-template')),
+  zoomMode: shownIn,
   siblings: camera => [...devices.values()].filter(item => samePhysical(camera, item)),
   cancelFocusRequest: () => page.focusRequest?.abort(),
   releaseControl: camera => releaseControl(camera, camera.controlTicket, true),

@@ -6,17 +6,16 @@ import { applyCatalogRows, inventoryReader, refreshCatalog } from './live-catalo
 import { alternateLens, engineChoice, isDisplayed } from './live-choice.js';
 import { releaseControl, requestFocus, setFocus } from './live-focus.js';
 import { editor, refreshPresentation } from './live-names.js';
-import { renderOrder, roomNavigation, roomOrder, savePreferences } from './live-order.js';
+import { renderOrder, roomOrder, savePreferences } from './live-order.js';
 import {
-  byId,
   camerasOf,
   devices,
-  dialog,
-  grid,
   liveQualityPreference,
   page,
+  pageView,
   preferences,
   qualityStorage,
+  savedCatalog,
 } from './live-page.js';
 import {
   clearPlayback,
@@ -26,11 +25,11 @@ import {
   syncPresentation,
   syncVisibility,
 } from './live-player.js';
-import { deviceSettings } from './live-power.js';
+import { deviceSettings, powerConfirmation } from './live-power.js';
 import { liveQualityKey } from './live-quality-preference.js';
 import { discardTalkProbe } from './live-report.js';
 import { archive, closeCardReview, syncCardReviewFullscreen } from './live-review.js';
-import { refreshLiveQualityPreferences, serviceCheck, settings } from './live-settings.js';
+import { refreshLiveQualityPreferences, serviceCheck, settingsActions } from './live-settings.js';
 import { closeTileActions, compactCameraGrid, updateSizeAvailability, updateTile } from './live-tile.js';
 import { clearCatalogueWakeup, scheduleCatalogueRefresh } from './live-warmup.js';
 import { mount } from './runtime.js';
@@ -38,14 +37,12 @@ import { mount } from './runtime.js';
 if (mount && page.canControl)
   watchControl(() => {
     page.canControl = false;
-    const confirmation = dialog('camera-power-confirm');
-    if (confirmation.open) confirmation.close('cancel');
+    powerConfirmation.close();
     deviceSettings.close();
-    byId('edit-camera-guide').hidden = true;
-    settings.update({ canControl: false });
+    pageView.update({ canControl: false });
     for (const camera of devices.values()) {
-      camera.talk?.stop();
-      camera.cancelMove?.();
+      camera.talk.stop();
+      camera.cancelMove();
       updateTile(camera);
     }
   });
@@ -62,19 +59,6 @@ compactCameraGrid.addEventListener('change', () => {
 
 setInterval(refreshPresentation, 5000);
 
-roomNavigation.addEventListener('click', event => {
-  /** @type {HTMLElement | null} */
-  const tab = /** @type {Element} */ (event.target).closest('button[data-room]');
-  const room = tab?.dataset.room;
-  if (room === undefined || room === page.roomFilter) return;
-  page.roomFilter = room;
-  page.focusRequest?.abort();
-  if (page.focusId) setFocus(undefined);
-  renderOrder();
-  syncPresentation();
-});
-if (!page.canControl) byId('edit-camera-guide').hidden = true;
-grid.dataset.columns = preferences.columns;
 window.addEventListener('storage', event => {
   if (event.storageArea !== qualityStorage || (event.key !== liveQualityKey && event.key !== null)) return;
   // Read the latest record rather than an older queued storage event.
@@ -85,9 +69,14 @@ window.addEventListener('storage', event => {
     /* Keep the current view usable. */
   }
 });
-byId('start-all').addEventListener('click', () => {
+/** Back to all the cameras, before a choice that is about all of them. */
+function leaveFocus() {
   page.focusRequest?.abort();
   if (page.focusId) setFocus(undefined);
+}
+
+function startAll() {
+  leaveFocus();
   page.allStreams = undefined;
   for (const camera of devices.values()) setWanted(camera, true);
   const available = camerasOf(page.order).filter(camera => engineChoice(camera).available);
@@ -106,8 +95,9 @@ byId('start-all').addEventListener('click', () => {
   for (const camera of devices.values()) updateTile(camera);
   if (preferences.resumeSelection) savePreferences();
   reconcile();
-});
-byId('stop-all').addEventListener('click', () => {
+}
+
+function stopAll() {
   page.focusRequest?.abort();
   closeCardReview();
   for (const camera of devices.values()) {
@@ -116,27 +106,42 @@ byId('stop-all').addEventListener('click', () => {
   }
   if (preferences.resumeSelection) savePreferences();
   reconcile();
-});
-byId('leave-focus').addEventListener('click', () => {
-  page.focusRequest?.abort();
-  setFocus(undefined);
-});
-byId('focus-previous').addEventListener('click', () => {
+}
+
+/** @param {string} name */
+function chooseRoom(name) {
+  if (name === page.roomFilter) return;
+  page.roomFilter = name;
+  leaveFocus();
+  renderOrder();
+  syncPresentation();
+}
+
+/** @param {number} offset */
+function moveFocus(offset) {
   const ids = roomOrder();
-  void requestFocus(ids[ids.indexOf(page.focusId ?? '') - 1]);
-});
-byId('focus-next').addEventListener('click', () => {
-  const ids = roomOrder();
-  void requestFocus(ids[ids.indexOf(page.focusId ?? '') + 1]);
-});
-byId('retry-direct').addEventListener('click', () => {
+  void requestFocus(ids[ids.indexOf(page.focusId ?? '') + offset]);
+}
+
+function retryDirect() {
   const camera = devices.get(page.focusId);
   if (!camera) return;
   setWanted(camera, true, true);
   syncPresentation();
+}
+
+pageView.update({
+  actions: {
+    ...settingsActions,
+    room: chooseRoom,
+    startAll,
+    stopAll,
+    refresh: () => void refreshCatalog(),
+    leaveFocus,
+    moveFocus,
+    retryDirect,
+  },
 });
-byId('refresh').addEventListener('click', refreshCatalog);
-byId('try-again').addEventListener('click', refreshCatalog);
 document.addEventListener('visibilitychange', syncVisibility);
 window.addEventListener('focus', () => {
   page.cardReview?.checkCache();
@@ -149,7 +154,7 @@ for (const type of ['pointerdown', 'focusin'])
     if (
       page.tileActionsCamera &&
       event.target instanceof Element &&
-      event.target.closest('.tile-action-stack') !== page.tileActionsCamera.actionPanel.parentElement
+      !page.tileActionsCamera.card.contains(event.target.closest('.tile-action-stack'))
     )
       closeTileActions();
   });
@@ -173,14 +178,14 @@ window.addEventListener('pagehide', () => {
   closeTileActions();
   deviceSettings.close();
   editor?.close();
-  settings.close();
+  pageView.closeSettings();
   serviceCheck.cancel();
   page.playbackRequest?.abort();
   page.playbackRequest = undefined;
-  settings.update({ playbackBusy: false });
+  pageView.update({ playbackBusy: false });
   discardTalkProbe();
   inventoryReader.cancel();
-  if (dialog('camera-power-confirm').open) dialog('camera-power-confirm').close('cancel');
+  powerConfirmation.close();
   page.catalogueWarmup?.controller.abort();
   clearCatalogueWakeup();
   closeCardReview();
@@ -214,13 +219,11 @@ window.addEventListener('pageshow', event => {
     syncVisibility();
   }
 });
-if (grid.dataset.cachedCatalog) {
+if (savedCatalog) {
   try {
-    const cameras = decodeInventoryPreview(JSON.parse(grid.dataset.cachedCatalog));
-    applyCatalogRows(cameras, undefined, true);
+    applyCatalogRows(decodeInventoryPreview(JSON.parse(savedCatalog)), undefined, true);
   } catch {
     /* The current catalogue remains authoritative. */
   }
-  delete grid.dataset.cachedCatalog;
 }
 void refreshCatalog();

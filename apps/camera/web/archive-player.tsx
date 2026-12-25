@@ -1,4 +1,4 @@
-import { CameraIcon } from './page-assets.tsx';
+import { Icon } from '../../../shared/ui/react/Icon.tsx';
 
 function TimelineDates({ compact }: { compact: boolean }) {
   return <div data-timeline-dates={compact ? 'compact' : 'buttons'} />;
@@ -8,7 +8,7 @@ function EventPanel({ compact = false }: { compact?: boolean }) {
   return (
     <details className="archive-person-events" data-archive-popover="" hidden>
       <summary aria-label="אירועי אדם ותנועה" title="אירועי אדם ותנועה">
-        {compact ? <CameraIcon name="event" /> : 'אירועי אדם ותנועה'}
+        {compact ? <Icon name="event" /> : 'אירועי אדם ותנועה'}
       </summary>
       <div className="archive-event-content" popover="manual">
         <p className="archive-events-notice" role="status">
@@ -27,7 +27,7 @@ export function ArchiveRail({ embedded = false, review = false }: { embedded?: b
         {!embedded && <TimelineDates compact={review} />}
         <div className="recording-controls" role="group" aria-label="פקדי ניגון" hidden>
           <button className="icon-button recording-play" type="button" aria-label="נגן">
-            <CameraIcon name="play" />
+            <Icon name="play" />
           </button>
           <div className="recording-side-controls">
             <button
@@ -50,7 +50,7 @@ export function ArchiveRail({ embedded = false, review = false }: { embedded?: b
               ))}
             </div>
             <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע" aria-pressed="false">
-              <CameraIcon name="mute" />
+              <Icon name="mute" />
             </button>
           </div>
           <input
@@ -75,7 +75,7 @@ export function ArchiveSurface({ review = false, embedded = false }: { review?: 
   return (
     <div className="archive-screen" data-no-reorder hidden={embedded}>
       <div className="archive-placeholder">
-        <CameraIcon name={review ? 'sd-card' : 'play'} />
+        <Icon name={review ? 'sd-card' : 'play'} />
         <p>{review ? 'בחרו תאריך ושעה לצפייה' : 'בחרו הקלטה כדי לצפות בה'}</p>
       </div>
       <video playsInline muted preload="none" hidden></video>
@@ -89,7 +89,7 @@ export function ArchiveSurface({ review = false, embedded = false }: { review?: 
       {!embedded && <ArchiveTimePreview />}
       {!embedded && (
         <button className="tile-button archive-fullscreen" type="button" aria-label="מסך מלא" title="מסך מלא">
-          <CameraIcon name="expand-diagonal" />
+          <Icon name="expand-diagonal" />
         </button>
       )}
     </div>
@@ -113,7 +113,7 @@ function ExportStrip() {
           <time className="recording-total">0:00</time>
         </div>
         <button type="button" className="button archive-download" aria-label="הורדת קטע" title="הורדת קטע">
-          <CameraIcon name="download" />
+          <Icon name="download" />
           <span>הורדת קטע</span>
         </button>
       </div>
@@ -155,7 +155,7 @@ export function ArchiveOverlay({ embedded = false, review = false }: { embedded?
             <span className="sr-only camera-archive-announcement" role="status" aria-live="polite" />
             <div className="camera-archive-actions">
               <button type="button" className="button camera-archive-load" hidden>
-                <CameraIcon name="refresh" />
+                <Icon name="refresh" />
                 <span>טען הקלטות</span>
               </button>
               <button
@@ -165,7 +165,7 @@ export function ArchiveOverlay({ embedded = false, review = false }: { embedded?
                 title="חזרה לשידור חי"
                 hidden
               >
-                <CameraIcon name="camera" />
+                <Icon name="camera" />
               </button>
               <TimelineDates compact />
               <span className="camera-archive-mode" role="status">
@@ -179,7 +179,7 @@ export function ArchiveOverlay({ embedded = false, review = false }: { embedded?
                 title="המשך להקלטה הבאה"
                 hidden
               >
-                <CameraIcon name="chevron-right" />
+                <Icon name="chevron-right" />
               </button>
               <details className="camera-archive-information" data-archive-popover>
                 <summary
@@ -203,7 +203,7 @@ export function ArchiveOverlay({ embedded = false, review = false }: { embedded?
                   <p className="archive-navigation-status" role="status"></p>
                   <details className="camera-archive-calendar" hidden>
                     <summary className="button" aria-label="בחירת יום אחר" title="בחירת יום אחר">
-                      <CameraIcon name="calendar" />
+                      <Icon name="calendar" />
                       בחירת יום אחר
                     </summary>
                     <label>

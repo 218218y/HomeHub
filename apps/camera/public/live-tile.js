@@ -9,18 +9,19 @@ import {
   engineNotice,
   isArchived,
   isSuspended,
+  shownIn,
   usesNative,
   wantsNative,
 } from './live-choice.js';
 import { roomOrder } from './live-order.js';
 import {
-  button,
-  byId,
   cameraPower,
   camerasOf,
   devices,
+  liveQualityPreference,
   liveTab,
   page,
+  pageView,
   preferences,
   shortcut,
   xiaomiGroups,
@@ -35,45 +36,43 @@ import { mount } from './runtime.js';
 
 export const compactCameraGrid = matchMedia('(max-width: 560px)');
 
-/** @param {HTMLButtonElement} button @param {string} name */
-function icon(button, name) {
-  button.querySelector('use')?.setAttribute('href', mount + '/assets/icons.svg#' + name);
-}
-
-/** @param {HTMLButtonElement} button @param {string} text */
-export function label(button, text, name = '') {
-  button.title = text;
-  button.setAttribute('aria-label', name ? text + ' – ' + name : text);
+/** What was chosen for the quality of the picture, and what plays. @param {Camera} camera */
+function qualityView(camera) {
+  const { player, attempt } = camera;
+  const video = player?.video;
+  const wanted = requestedLiveQuality(camera);
+  const requested = player ? attempt?.quality : undefined;
+  return {
+    qualityChoice: liveQualityPreference.valueFor(camera.layoutId),
+    quality: {
+      dimensions:
+        camera.live && video?.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '',
+      requested,
+      original: camera.features?.originalHighProfile,
+      pending: requested !== undefined && requested !== wanted,
+      applying: Boolean(attempt?.qualityApplying),
+      failed: attempt?.qualityError !== undefined && attempt.qualityError === wanted,
+      available: Boolean(
+        page.canControl &&
+        camera.features?.liveQuality &&
+        (player ? camera.native : usesNative(camera)) &&
+        !camera.catalogPending &&
+        !camera.card.classList.contains('archive-handoff'),
+      ),
+    },
+  };
 }
 
 /** @param {Camera} camera */
 export function updateQuality(camera) {
-  const { player, quality } = camera;
-  const video = player?.video;
-  const dimensions =
-    camera.live && video?.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '';
-  const requested = player ? camera.attempt?.quality : undefined;
-  quality.render({
-    dimensions,
-    requested,
-    original: camera.features?.originalHighProfile,
-    pending: requested && requested !== requestedLiveQuality(camera),
-    applying: Boolean(camera.attempt?.qualityApplying),
-    failed: Boolean(camera.attempt?.qualityError && camera.attempt.qualityError === requestedLiveQuality(camera)),
-    available: Boolean(
-      page.canControl &&
-      camera.features?.liveQuality &&
-      (player ? camera.native : usesNative(camera)) &&
-      !camera.catalogPending &&
-      !camera.card.classList.contains('archive-handoff'),
-    ),
-  });
+  camera.tile.update(qualityView(camera));
 }
 
 /** @param {Camera} camera */
 export function requestedLiveQuality(camera) {
   if (!camera.features?.liveQuality) return;
-  if (camera.quality.value !== 'auto') return camera.quality.value;
+  const chosen = liveQualityPreference.valueFor(camera.layoutId);
+  if (chosen !== 'auto') return chosen;
   const width = camera.layer.clientWidth * Math.min(2, window.devicePixelRatio || 1);
   return width > 0 && width <= 520 && page.focusId !== camera.id && page.fullscreenId !== camera.id ? 'low' : 'high';
 }
@@ -136,176 +135,198 @@ export async function applyLiveQuality(camera, retry = false) {
   }
 }
 
-/** @param {Camera} camera */
-export function updateTile(camera) {
-  camera.recording?.render();
-  const { card, buttons, name, wanted, player, live } = camera;
+/** Whether the camera itself is on, as far as it is known. @param {Camera} camera */
+function powerState(camera) {
   const power = cameraPower.get(camera.features?.group);
-  const off = power?.on === false || (!power && camera.features?.poweredOff === true);
-  const powerPending = power?.on === null || (!power && camera.features?.powerPending);
-  buttons.settings.hidden = !(page.canControl && canUseNativeActions(camera) && camera.features?.power);
-  const choice = engineChoice(camera);
-  const pausedLens = alternateLens(camera);
-  const groupBlocked = choice.reason === 'groupGo2rtc';
-  const error = camera.error || (wanted && !player && !pausedLens && !groupBlocked ? engineIssue(choice) : '');
-  if (camera.zoom) {
-    const mode =
-      camera.id === page.fullscreenId
-        ? 'fullscreen'
-        : !page.fullscreenId && camera.id === page.focusId
-          ? 'focus'
-          : 'page';
-    camera.zoom.setMode(mode);
-    camera.review?.setZoomMode(mode);
-  }
-  const state = off
-    ? 'off'
-    : error
-      ? 'error'
-      : live
-        ? 'live'
-        : groupBlocked || pausedLens
-          ? 'idle'
-          : player || camera.retryTimer || camera.locating
-            ? 'loading'
-            : wanted
-              ? 'waiting'
-              : 'idle';
-  const stateLabels = {
-    off: 'המצלמה כבויה',
-    error: 'החיבור נקטע',
-    live: 'בשידור חי',
-    loading: 'מתחבר…',
-    waiting: 'ממתין להתחברות',
-    idle: 'מושהה',
+  return {
+    off: power?.on === false || (!power && camera.features?.poweredOff === true),
+    unknown: power?.on === null || (!power && Boolean(camera.features?.powerPending)),
+    busy: Boolean(power?.busy),
   };
-  card.dataset.state = state;
-  card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
-  const status = off
-    ? stateLabels.off
-    : power?.busy
-      ? 'בודק מצב הפעלה…'
-      : powerPending
-        ? 'מצב ההפעלה טרם אומת'
-        : camera.locating?.checkingNetwork
-          ? 'בודק חיבור רשת…'
-          : camera.locating
-            ? 'בודק כתובת מצלמה…'
-            : isArchived(camera) && wanted
-              ? 'מושהה לצפייה בהקלטות'
-              : groupBlocked
-                ? engineIssue(choice)
-                : pausedLens
-                  ? 'בחרו בעדשה זו כדי לעבור אליה'
-                  : isSuspended(camera) && wanted
-                    ? 'מושהה זמנית'
-                    : camera.autoplayBlocked
-                      ? 'לחצו לנגן כדי להתחיל צפייה'
-                      : camera.stalled
-                        ? 'ממתין לחידוש הווידאו…'
-                        : error || stateLabels[state];
-  card.toggleAttribute('data-interrupted', Boolean(camera.autoplayBlocked || camera.stalled || camera.archivePaused));
-  card.toggleAttribute('data-wanted', wanted);
-  const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : choice.engine;
-  card.dataset.engine = actualEngine;
-  const showPad = page.canControl && camera.features?.move && usesNative(camera);
-  const pending = Boolean(camera.catalogPending);
-  buttons.edit.disabled = !page.canControl || pending;
-  buttons.fullscreen.disabled = pending && !player && page.fullscreenId !== camera.id && page.focusId !== camera.id;
-  const retryNative = wantsNative(camera) && camera.nativeFailed;
-  const retry =
-    !camera.catalogPending && wanted && !groupBlocked && !pausedLens && (error || retryNative)
-      ? retryNative
-        ? 'נסה שוב את מנוע שיאומי'
-        : 'נסה לנגן שוב'
-      : undefined;
-  const groupOverride = xiaomiGroups.get(camera.features?.group);
-  const groupEngine =
-    canUseNativeActions(camera) && (groupOverride === camera.id || (groupBlocked && camera.features?.direct))
-      ? groupOverride === camera.id
-        ? 'חזור ל־go2rtc'
-        : 'עבור ל־Xiaomi'
-      : undefined;
-  const talkAvailable =
+}
+
+/** Whether a conversation may open through the camera now. @param {Camera} camera */
+export function talkState(camera) {
+  const available =
     page.canControl &&
     canUseNativeActions(camera) &&
     supportsLiveTalk(camera.features) &&
     camera.features?.talk === true;
-  const talkFocus = talkAvailable && camera.features?.talkWideband === true && page.focusId !== camera.id;
-  if (buttons.talk.hasAttribute('data-talk-focus') !== talkFocus) {
-    buttons.talk.toggleAttribute('data-talk-focus', talkFocus);
-    label(buttons.talk, talkFocus ? 'פתח מצלמה לדיבור' : 'פתח דיבור דו־צדדי', name);
-  }
-  buttons.talk.hidden = !talkAvailable;
-  buttons.talk.disabled = !(
-    talkAvailable && (talkFocus ? !off && !powerPending : camera.native && live && !camera.sharedNative)
-  );
-  if (buttons.talk.disabled) camera.talk.stop();
-  const hasSound = liveSound(camera, page.talkSoundId);
-  camera.playbackView.update({
-    name,
-    status: camera.catalogPending ? (live ? 'שידור פעיל · הקטלוג לא אומת' : 'ממתין לאימות המצלמה') : status,
-    engine:
-      camera.catalogPending && !live ? '' : (actualEngine === 'xiaomi' ? 'Xiaomi' : 'go2rtc') + engineNotice(camera),
-    playing: camera.catalogPending ? wanted : wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked,
-    playDisabled: off || !!power?.busy || (camera.catalogPending ? !wanted : groupBlocked),
-    retry,
-    groupEngine,
-    sound: !live ? undefined : hasSound ? 'on' : camera.audioBlocked ? 'blocked' : 'off',
-    soundDisabled: (camera.catalogPending ? !hasSound : !live) || page.talkSoundId !== undefined,
-    movement: showPad ? { ...camera.moveState, disabled: !canMoveCamera(camera) } : undefined,
-  });
-  label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
-  icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
-  buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
-  updateSizeAvailability(camera);
-  buttons.focus.hidden = actualEngine === 'xiaomi' || page.focusId === camera.id;
-  buttons.focus.disabled = pending;
-  label(buttons.focus, 'פתח מצלמה עם שליטה', name);
-  const enlarged = page.fullscreenId === camera.id;
-  card.classList.toggle('is-expanded', enlarged);
-  label(buttons.fullscreen, enlarged ? 'צא ממסך מלא' : 'מסך מלא', name);
-  icon(buttons.fullscreen, enlarged ? 'contract-diagonal' : 'expand-diagonal');
-  camera.review?.updateLive();
-  updateQuality(camera);
-  if (player?.video) {
-    player.video.muted = !hasSound;
-    player.video.volume = camera.archiveVolume ?? preferences.volume / 100;
-  }
-  if (camera.catalogPending) {
-    card.dataset.state = camera.live ? 'live' : wanted ? 'waiting' : 'idle';
-  }
+  // A wideband conversation needs the whole camera, so it first opens alone on the page.
+  const opensCamera = available && camera.features?.talkWideband === true && page.focusId !== camera.id;
+  const { off, unknown } = powerState(camera);
+  const ready = opensCamera ? !off && !unknown : camera.native && camera.live && !camera.sharedNative;
+  return { available, opensCamera, ready: Boolean(available && ready) };
+}
+
+const stateLabels = {
+  off: 'המצלמה כבויה',
+  error: 'החיבור נקטע',
+  live: 'בשידור חי',
+  loading: 'מתחבר…',
+  waiting: 'ממתין להתחברות',
+  idle: 'מושהה',
+};
+
+/** What stands between the camera and its picture. @param {Camera} camera */
+function playbackFacts(camera) {
+  const choice = engineChoice(camera);
+  const issue = engineIssue(choice);
+  // The other lens of the camera plays now, or this lens cannot play in the engine of its camera.
+  const pausedLens = Boolean(alternateLens(camera));
+  const blocked = choice.reason === 'groupGo2rtc';
+  const held = pausedLens || blocked;
+  const error = camera.error || (camera.wanted && !camera.player && !held ? issue : '');
+  return { choice, issue, pausedLens, blocked, held, error };
+}
+
+/** @typedef {ReturnType<typeof playbackFacts>} Facts */
+
+/** @param {Camera} camera @param {Facts} facts @returns {keyof typeof stateLabels} */
+function playbackState(camera, { held, error }) {
+  const { live, player, wanted } = camera;
+  if (camera.catalogPending) return live ? 'live' : wanted ? 'waiting' : 'idle';
+  if (powerState(camera).off) return 'off';
+  if (error) return 'error';
+  if (live) return 'live';
+  if (held) return 'idle';
+  if (player || camera.retryTimer || camera.locating) return 'loading';
+  return wanted ? 'waiting' : 'idle';
+}
+
+/** @param {Camera} camera @param {Facts} facts @param {keyof typeof stateLabels} state */
+function playbackStatus(camera, { issue, pausedLens, blocked, error }, state) {
+  const { live, wanted, locating } = camera;
+  if (camera.catalogPending) return live ? 'שידור פעיל · הקטלוג לא אומת' : 'ממתין לאימות המצלמה';
+  const { off, unknown, busy } = powerState(camera);
+  if (off) return stateLabels.off;
+  if (busy) return 'בודק מצב הפעלה…';
+  if (unknown) return 'מצב ההפעלה טרם אומת';
+  if (locating) return locating.checkingNetwork ? 'בודק חיבור רשת…' : 'בודק כתובת מצלמה…';
+  if (isArchived(camera) && wanted) return 'מושהה לצפייה בהקלטות';
+  if (blocked) return issue;
+  if (pausedLens) return 'בחרו בעדשה זו כדי לעבור אליה';
+  if (isSuspended(camera) && wanted) return 'מושהה זמנית';
+  if (camera.autoplayBlocked) return 'לחצו לנגן כדי להתחיל צפייה';
+  if (camera.stalled) return 'ממתין לחידוש הווידאו…';
+  return error || stateLabels[state];
+}
+
+/** What can be done about the engine of the whole camera from this card. @param {Camera} camera @param {Facts} facts */
+function engineSwitch(camera, { blocked }) {
+  if (!canUseNativeActions(camera)) return;
+  if (xiaomiGroups.get(camera.features?.group) === camera.id) return 'חזור ל־go2rtc';
+  return blocked && camera.features?.direct ? 'עבור ל־Xiaomi' : undefined;
+}
+
+/** What the card shows of the camera now. @param {Camera} camera @returns {Parameters<Camera['tile']['update']>[0]} */
+function tileView(camera) {
+  const { player, live, wanted, features } = camera;
+  const pending = Boolean(camera.catalogPending);
+  const facts = playbackFacts(camera);
+  const { blocked, held, error, choice } = facts;
+  const state = playbackState(camera, facts);
+  const power = powerState(camera);
+  const talk = talkState(camera);
+  const native = player ? Boolean(camera.native) : choice.engine === 'xiaomi';
+  const nativeFailed = wantsNative(camera) && camera.nativeFailed;
+  const heard = liveSound(camera, page.talkSoundId);
+  const alone = page.focusId === camera.id;
+  const fullscreen = page.fullscreenId === camera.id;
+  const usable = canUseNativeActions(camera);
+  return {
+    name: camera.name,
+    room: camera.room,
+    canControl: page.canControl,
+    catalogPending: pending,
+    state,
+    status: playbackStatus(camera, facts, state),
+    engine: native ? 'xiaomi' : 'go2rtc',
+    engineText: pending && !live ? '' : (native ? 'Xiaomi' : 'go2rtc') + engineNotice(camera),
+    wanted,
+    interrupted: Boolean(camera.autoplayBlocked || camera.stalled || camera.archivePaused),
+    recordings: Boolean(usable && features?.recordings),
+    settings: Boolean(page.canControl && usable && features?.power),
+    large: preferences.large.has(camera.layoutId),
+    sizeHidden: sizeHidden(camera),
+    fullscreen,
+    fullscreenDisabled: pending && !player && !fullscreen && !alone,
+    focusHidden: native || alone,
+    playing: pending ? wanted : wanted && !camera.autoplayBlocked && !held,
+    playDisabled: power.off || power.busy || (pending ? !wanted : blocked),
+    retry:
+      !pending && wanted && !held && (error || nativeFailed)
+        ? nativeFailed
+          ? 'נסה שוב את מנוע שיאומי'
+          : 'נסה לנגן שוב'
+        : undefined,
+    groupEngine: engineSwitch(camera, facts),
+    sound: !live ? undefined : heard ? 'on' : camera.audioBlocked ? 'blocked' : 'off',
+    soundDisabled: (pending ? !heard : !live) || page.talkSoundId !== undefined,
+    talkAvailable: talk.available,
+    talkDisabled: !talk.ready,
+    talkOpensCamera: talk.opensCamera,
+    movement:
+      page.canControl && features?.move && usesNative(camera)
+        ? { ...camera.moveState, disabled: !canMoveCamera(camera) }
+        : undefined,
+    ...qualityView(camera),
+  };
 }
 
 /** @param {Camera} camera */
-export function updateSizeAvailability(camera) {
-  camera.buttons.size.hidden =
+export function updateTile(camera) {
+  camera.recording.render();
+  // A conversation that lost its picture ends first, and with it what is heard on the page.
+  if (!talkState(camera).ready) camera.talk.stop();
+  camera.tile.update(tileView(camera));
+  const mode = shownIn(camera);
+  camera.zoom.setMode(mode);
+  camera.review?.setZoomMode(mode);
+  camera.review?.updateLive();
+  const video = camera.player?.video;
+  if (video) {
+    video.muted = !liveSound(camera, page.talkSoundId);
+    video.volume = camera.archiveVolume ?? preferences.volume / 100;
+  }
+}
+
+/** Whether a larger card would look the same. @param {Camera} camera */
+function sizeHidden(camera) {
+  return (
     !!shortcut ||
     preferences.columns === '1' ||
     compactCameraGrid.matches ||
     page.focusId === camera.id ||
-    page.fullscreenId === camera.id;
+    page.fullscreenId === camera.id
+  );
+}
+
+/** @param {Camera} camera */
+export function updateSizeAvailability(camera) {
+  camera.tile.update({ sizeHidden: sizeHidden(camera) });
 }
 
 export function closeTileActions(restoreFocus = false) {
   const camera = page.tileActionsCamera;
   if (!camera) return;
   page.tileActionsCamera = undefined;
-  camera.actionPanel.hidden = true;
-  camera.buttons.more.setAttribute('aria-expanded', 'false');
-  if (restoreFocus) camera.buttons.more.focus({ preventScroll: true });
+  camera.tile.update({ menuOpen: false });
+  if (restoreFocus) camera.tile.button('more').focus({ preventScroll: true });
 }
 
 export function updateToolbar() {
-  const all = Array.from(devices.values());
-  button('start-all').disabled = !all.some(camera => !camera.wanted && engineChoice(camera).available);
-  button('stop-all').disabled = !page.cardReview?.engaged && !all.some(camera => camera.wanted);
-  button('refresh').disabled = page.refreshing;
+  const all = [...devices.values()];
   const visible = roomOrder();
-  button('reorder').disabled = !camerasOf(visible).some(camera => !camera.catalogPending) || !!page.focusId;
   const index = visible.indexOf(page.focusId ?? '');
-  button('focus-previous').disabled = index <= 0;
-  button('focus-next').disabled = index < 0 || index >= visible.length - 1;
   const focused = devices.get(page.focusId);
-  byId('retry-direct').hidden = !(focused && !focused.catalogPending && wantsNative(focused) && focused.nativeFailed);
+  pageView.update({
+    startDisabled: !all.some(camera => !camera.wanted && engineChoice(camera).available),
+    stopDisabled: !page.cardReview?.engaged && !all.some(camera => camera.wanted),
+    refreshing: page.refreshing,
+    reorderDisabled: !camerasOf(visible).some(camera => !camera.catalogPending) || !!page.focusId,
+    previousDisabled: index <= 0,
+    nextDisabled: index < 0 || index >= visible.length - 1,
+    directRetry: Boolean(focused && !focused.catalogPending && wantsNative(focused) && focused.nativeFailed),
+  });
 }

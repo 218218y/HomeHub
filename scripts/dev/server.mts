@@ -379,8 +379,9 @@ export async function startComponent(
           ...(c.id === 'hub'
             ? [
                 join(root, 'hub/camera-inventory.js'),
-                join(root, 'apps/camera/web/live-quality.tsx'),
-                join(root, 'apps/camera/web/movement-pad.tsx'),
+                ...['live-quality', 'movement-pad', 'recording-controls', 'talk-controls'].map(view =>
+                  join(root, `apps/camera/web/${view}.tsx`),
+                ),
                 ...cameraPublicAssets.map(file => join(cameraPublic, file)),
               ]
             : []),

@@ -4,10 +4,9 @@ import { checked, decodePresentation } from './camera-http.js';
 import { mountCameraEditor } from './camera-shell.js';
 import { reportCatalogIssue } from './live-catalog.js';
 import { renderOrder } from './live-order.js';
-import { byId, devices, page } from './live-page.js';
+import { byId, devices, page, pageView } from './live-page.js';
 import { syncPresentation } from './live-player.js';
-import { settings } from './live-settings.js';
-import { label, updateTile } from './live-tile.js';
+import { updateTile } from './live-tile.js';
 import { mount } from './runtime.js';
 
 /**
@@ -24,14 +23,6 @@ export function setPresentation(camera, { alias = '', room = '' }) {
   camera.alias = alias;
   camera.room = room;
   camera.name = alias || camera.sourceName;
-  camera.card.setAttribute('aria-label', camera.name);
-  camera.card.dataset.room = room;
-  camera.buttons.edit.textContent = camera.name;
-  if (page.canControl) label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
-  label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
-  label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
-  label(camera.buttons.more, 'פעולות מצלמה', camera.name);
-  label(camera.buttons.settings, 'הגדרות', camera.name);
 }
 
 /** @param {Camera} camera */
@@ -111,5 +102,5 @@ export async function refreshPresentation() {
 }
 
 export function updateShortcutChoices() {
-  settings.update({ shortcuts: [...devices.values()].map(camera => ({ id: camera.layoutId, name: camera.name })) });
+  pageView.update({ shortcuts: [...devices.values()].map(camera => ({ id: camera.layoutId, name: camera.name })) });
 }
