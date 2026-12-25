@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { rpc } from './rpc.mts';
 import { cameraShortcutStreams, handleShortcut } from './shortcut-http.mts';
@@ -54,17 +54,138 @@ const headers = {
   'Content-Security-Policy': csp + "'none'",
 };
 
-function json(res: import('node:http').ServerResponse, code: number, value: unknown) {
+function json(res: ServerResponse, code: number, value: unknown) {
   res.writeHead(code, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
 }
-function redirect(res: import('node:http').ServerResponse, target: string) {
+function redirect(res: ServerResponse, target: string) {
   res.writeHead(302, { ...headers, Location: target }).end();
 }
 function call(command: string, args: string[], timeout = 10000) {
   const { HOMEHUB_PIPE: pipe, HOMEHUB_WEB_TOKEN: token } = process.env;
   if (!pipe || !token) throw new Error('Missing supervisor configuration');
   return rpc(pipe, token, command, args, timeout);
+}
+
+/** Starts, stops, restores or backs up, once the request proves that it came from the management page. */
+async function runOperation(
+  req: IncomingMessage,
+  res: ServerResponse,
+  action: RegExpExecArray | null,
+  restore: RegExpExecArray | null,
+) {
+  if (req.headers.origin !== origin || req.headers['x-homehub-client'] !== 'management') {
+    return json(res, 403, { error: 'forbidden' });
+  }
+  const command = action ? [action[2], action[1]] : restore ? ['restore', restore[2], restore[1]] : ['backup', 'all'];
+  if (!command.every(value => typeof value === 'string') || !command[0])
+    return json(res, 400, { error: 'invalidRequest' });
+  const key = req.headers['idempotency-key'];
+  if (
+    key !== undefined &&
+    (req.headers.prefer !== 'respond-async' || typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key))
+  ) {
+    return json(res, 400, { error: 'invalidRequestId' });
+  }
+  if (req.headers.prefer === 'respond-async') {
+    const job = key ? await call('queue-operation-clock', [...command, key]) : await call('queue-operation', command);
+    if (
+      !job ||
+      typeof job !== 'object' ||
+      !('id' in job) ||
+      typeof job.id !== 'string' ||
+      !/^[a-f0-9]{32}$/.test(job.id)
+    )
+      throw new Error('Invalid operation receipt');
+    logActivity({ action: 'operation', code: 'queued', run: job.id });
+    res.setHeader('Location', '/api/v1/system/operations/' + job.id);
+    return json(res, 202, job);
+  }
+  const result = await call(command[0], command.slice(1), 120000);
+  return json(res, 200, result);
+}
+
+/** A page of the Hub, or a file it loads. */
+async function serveFile(req: IncomingMessage, res: ServerResponse, path: string) {
+  const get = req.method === 'GET' || req.method === 'HEAD';
+  const chunk = /^\/assets\/(hub-[\w-]{8,32}\.js)$/.exec(path);
+  const assetRoute = Object.hasOwn(routes, path) ? routes[path] : chunk && [chunk[1], 'text/javascript'];
+  if (!get || !assetRoute) return json(res, 404, { error: 'notFound' });
+  const [file, type] = assetRoute;
+  if (!file || !type) return json(res, 404, { error: 'notFound' });
+  const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
+    if (error.code === 'ENOENT' && file === 'talk-capture.js')
+      return readFile(new URL('../apps/camera/public/talk-capture.js', import.meta.url));
+    if (
+      error.code === 'ENOENT' &&
+      [
+        'base.css',
+        'theme.js',
+        'icons.svg',
+        'favicon.svg',
+        'homehub.webmanifest',
+        'homehub-192.png',
+        'homehub-512.png',
+        'presentation.css',
+        'presentation.js',
+        'floating-notice.css',
+      ].includes(file)
+    ) {
+      return readFile(new URL('../shared/ui/' + file, import.meta.url));
+    }
+    throw error;
+  });
+  res.writeHead(200, {
+    ...headers,
+    ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
+    ...(path === '/' && shortcutOrigins.length
+      ? { 'Content-Security-Policy': csp + "'none'; frame-src " + shortcutOrigins.join(' ') }
+      : {}),
+    'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
+  });
+  const body =
+    path === '/' || path === '/manage/'
+      ? asset.toString('utf8').replace(
+          'data-presentation="hub"',
+          `data-presentation="hub" data-shortcut-ports="${Object.entries(shortcutPorts)
+            .map(([id, value]) => id + ':' + value)
+            .join(',')}" data-theme-ports="${[
+            port,
+            ...Object.keys(registry.apps)
+              .filter(id => id !== 'hub')
+              .map(id => (id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])),
+          ]
+            .map(Number)
+            .filter(p => Number.isInteger(p) && p > 0 && p <= 65535)
+            .join(',')}"`,
+        )
+      : asset;
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+/** A failure that the supervisor named is passed on with its name; any other is only "unavailable". */
+function reportFailure(res: ServerResponse, error: unknown) {
+  if (
+    !error ||
+    typeof error !== 'object' ||
+    !('status' in error) ||
+    !('errorCode' in error) ||
+    typeof error.errorCode !== 'string'
+  )
+    return json(res, 503, { error: 'unavailable' });
+  const reference =
+    'errorId' in error && typeof error.errorId === 'string' && /^[a-f0-9]{32}$/.test(error.errorId)
+      ? error.errorId
+      : undefined;
+  const outcomeUnavailable = ['responseUnavailable', 'diagnosticsUnavailable'].includes(error?.errorCode);
+  if (error?.status === 409 && (outcomeUnavailable || (reference && /^[a-zA-Z]+$/.test(error.errorCode ?? '')))) {
+    return json(res, 409, {
+      error: 'operationFailed',
+      errorCode: error.errorCode,
+      ...(reference && { errorId: reference }),
+    });
+  }
+  return json(res, 503, { error: 'unavailable' });
 }
 
 const server = createServer((req, res) =>
@@ -137,117 +258,11 @@ const server = createServer((req, res) =>
       if ((action && !manageable(action[1])) || (restore && !manageable(restore[2])))
         return json(res, 404, { error: 'notFound' });
       if (req.method === 'POST' && (action || restore || path === '/api/v1/system/backups')) {
-        if (req.headers.origin !== origin || req.headers['x-homehub-client'] !== 'management') {
-          return json(res, 403, { error: 'forbidden' });
-        }
-        const command = action
-          ? [action[2], action[1]]
-          : restore
-            ? ['restore', restore[2], restore[1]]
-            : ['backup', 'all'];
-        if (!command.every(value => typeof value === 'string') || !command[0])
-          return json(res, 400, { error: 'invalidRequest' });
-        const key = req.headers['idempotency-key'];
-        if (
-          key !== undefined &&
-          (req.headers.prefer !== 'respond-async' || typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key))
-        ) {
-          return json(res, 400, { error: 'invalidRequestId' });
-        }
-        if (req.headers.prefer === 'respond-async') {
-          const job = key
-            ? await call('queue-operation-clock', [...command, key])
-            : await call('queue-operation', command);
-          if (
-            !job ||
-            typeof job !== 'object' ||
-            !('id' in job) ||
-            typeof job.id !== 'string' ||
-            !/^[a-f0-9]{32}$/.test(job.id)
-          )
-            throw new Error('Invalid operation receipt');
-          logActivity({ action: 'operation', code: 'queued', run: job.id });
-          res.setHeader('Location', '/api/v1/system/operations/' + job.id);
-          return json(res, 202, job);
-        }
-        const result = await call(command[0], command.slice(1), 120000);
-        return json(res, 200, result);
+        return await runOperation(req, res, action, restore);
       }
-      const chunk = /^\/assets\/(hub-[\w-]{8,32}\.js)$/.exec(path);
-      const assetRoute = Object.hasOwn(routes, path) ? routes[path] : chunk && [chunk[1], 'text/javascript'];
-      if (!get || !assetRoute) return json(res, 404, { error: 'notFound' });
-      const [file, type] = assetRoute;
-      if (!file || !type) return json(res, 404, { error: 'notFound' });
-      const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
-        if (error.code === 'ENOENT' && file === 'talk-capture.js')
-          return readFile(new URL('../apps/camera/public/talk-capture.js', import.meta.url));
-        if (
-          error.code === 'ENOENT' &&
-          [
-            'base.css',
-            'theme.js',
-            'icons.svg',
-            'favicon.svg',
-            'homehub.webmanifest',
-            'homehub-192.png',
-            'homehub-512.png',
-            'presentation.css',
-            'presentation.js',
-            'floating-notice.css',
-          ].includes(file)
-        ) {
-          return readFile(new URL('../shared/ui/' + file, import.meta.url));
-        }
-        throw error;
-      });
-      res.writeHead(200, {
-        ...headers,
-        ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
-        ...(path === '/' && shortcutOrigins.length
-          ? { 'Content-Security-Policy': csp + "'none'; frame-src " + shortcutOrigins.join(' ') }
-          : {}),
-        'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
-      });
-      const body =
-        path === '/' || path === '/manage/'
-          ? asset.toString('utf8').replace(
-              'data-presentation="hub"',
-              `data-presentation="hub" data-shortcut-ports="${Object.entries(shortcutPorts)
-                .map(([id, value]) => id + ':' + value)
-                .join(',')}" data-theme-ports="${[
-                port,
-                ...Object.keys(registry.apps)
-                  .filter(id => id !== 'hub')
-                  .map(id => (id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])),
-              ]
-                .map(Number)
-                .filter(p => Number.isInteger(p) && p > 0 && p <= 65535)
-                .join(',')}"`,
-            )
-          : asset;
-      res.end(req.method === 'HEAD' ? undefined : body);
+      return await serveFile(req, res, path);
     } catch (error) {
-      if (
-        !error ||
-        typeof error !== 'object' ||
-        !('status' in error) ||
-        !('errorCode' in error) ||
-        typeof error.errorCode !== 'string'
-      )
-        return json(res, 503, { error: 'unavailable' });
-      const reference =
-        'errorId' in error && typeof error.errorId === 'string' && /^[a-f0-9]{32}$/.test(error.errorId)
-          ? error.errorId
-          : undefined;
-      const outcomeUnavailable = ['responseUnavailable', 'diagnosticsUnavailable'].includes(error?.errorCode);
-      if (error?.status === 409 && (outcomeUnavailable || (reference && /^[a-zA-Z]+$/.test(error.errorCode ?? '')))) {
-        return json(res, 409, {
-          error: 'operationFailed',
-          errorCode: error.errorCode,
-          ...(reference && { errorId: reference }),
-        });
-      }
-      return json(res, 503, { error: 'unavailable' });
+      return reportFailure(res, error);
     }
   }),
 );

@@ -73,6 +73,11 @@ export async function setupOwnerMfa(args: string[], input: unknown) {
 
 export async function manageOwner(args: string[], input: unknown) {
   if (['enroll-mfa', 'verify-mfa', 'cancel-mfa'].includes(args[0] ?? '')) return setupOwnerMfa(args, input);
+  return performOwnerCommand(ownerCommand(args), input);
+}
+
+/** The checked words of one command. */
+function ownerCommand(args: string[]) {
   const [action, address, home, key, email, target, proof, revision, permission] = args;
   const counts = new Map([
     ['list', 5],
@@ -146,6 +151,47 @@ export async function manageOwner(args: string[], input: unknown) {
   ) {
     throw new Error('Invalid cluster-owner command or arguments. See the installed cluster pilot guide.');
   }
+  return {
+    action,
+    address,
+    home,
+    key,
+    email,
+    target,
+    proof,
+    revision,
+    permission,
+    binding,
+    dreame,
+    dreameWriter,
+    dreameLan,
+    cloudPilot,
+    dreameHistory,
+    dreameOrder,
+    orderedNodes,
+    editingOrder,
+    order,
+    revisionNumber,
+  };
+}
+type OwnerCommand = ReturnType<typeof ownerCommand>;
+
+async function performOwnerCommand(command: OwnerCommand, input: unknown) {
+  const {
+    action,
+    address,
+    home,
+    key,
+    email,
+    target,
+    proof,
+
+    dreame,
+    dreameWriter,
+    cloudPilot,
+    dreameHistory,
+    dreameOrder,
+  } = command;
   if (!Array.isArray(input) || input.length !== (action === 'approve' || dreame ? 3 : 2))
     throw new Error('Invalid owner credentials.');
   const [password, totp, code] = input as unknown[];
@@ -190,56 +236,14 @@ export async function manageOwner(args: string[], input: unknown) {
     activeToken = await auth.verifyOwner(session, totp);
     const api = new ControlPlane({ origin, home, publishableKey, accessToken: activeToken });
     if (action === 'list') return await api.listNodes();
-    if (editingOrder) return { nodeOrder: await api.lightingExecutorOrder(order) };
+    if (command.editingOrder) return { nodeOrder: await api.lightingExecutorOrder(command.order) };
     if (seed) return initialImportReceipt(await api.publishInitialImport(seed));
     if (adapter)
       return { format: 1, origin, home, ...definitionPage(await api.readDefinitions(adapter, null), adapter, null) };
     if (mutation) return definitionReceipt(await api.mutateDefinitions(mutation));
     if (staged) return dreameReceipt(await api.mutateDreameShortcut(staged.scope, staged.mutation));
     if (scope && syncKey) return dreameSnapshot(await api.readDreameShortcuts(scope, null), scope, syncKey);
-    if (scope && dreameWriter && isUuid(revision)) {
-      const allow = permission === 'allow';
-      if (action !== 'dreame-pass-writer') await api.dreameWriter(scope, revision, allow);
-      if (action !== 'dreame-writer') await api.dreameWriter(dreamePassScope(scope), revision, allow);
-      return { device: scope.device, floor: scope.floor, nodeId: revision, canEdit: allow };
-    }
-    if (dreameLan && isUuid(target) && isUuid(proof)) {
-      const allow = revision === 'allow';
-      await api.dreameLanBind(target, proof, allow);
-      return { device: target, nodeId: proof, canSimulateHandoff: allow };
-    }
-    if (cloudPilot && isUuid(target)) {
-      const allow = proof === 'allow';
-      const nodes = isUuid(revision) ? [target, revision] : [target];
-      for (const node of nodes) await api.dreameLanBind(productionDreamePilotDevice, node, allow);
-      return { simulation: true, nodes, allowed: allow };
-    }
-    if (dreameHistory && isUuid(target) && isUuid(proof) && revision) {
-      await api.dreameHistoryBind(target, proof, revision);
-      return { device: target, node: proof, capability: revision };
-    }
-    if (dreameOrder && isUuid(target)) {
-      await api.dreameSetExecutorPriority(target, orderedNodes);
-      return { device: target, nodeOrder: orderedNodes };
-    }
-    if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
-    if (action === 'lighting-review' && isUuid(target)) {
-      const reviewed = await api.reviewLightingPower(target, proof === 'on');
-      if (!reviewed) throw new Error('The occurrence is unavailable for owner review.');
-      return reviewed;
-    }
-    if (binding && isUuid(target) && isUuid(proof)) {
-      const catalogRevision = action === 'lighting-bind' ? revisionNumber : null;
-      await api.lightingPowerBinding(target, proof, catalogRevision);
-      return { nodeId: target, deviceId: proof, catalogRevision };
-    }
-    if (action === 'revoke' && isUuid(target)) {
-      await api.revoke(target);
-      return { nodeId: target, revoked: true };
-    }
-    if (!isUuid(target) || !isUuid(code) || !isPublicKey(proof)) throw new Error('Invalid pairing proof.');
-    await api.approve({ nodeId: target, publicKey: proof, code });
-    return { nodeId: target, approved: true };
+    return await changeHome(api, command, { scope, code });
   } catch (error) {
     if (error instanceof AuthRejected) throw new Error('Owner sign-in or MFA was rejected.', { cause: error });
     throw error;
@@ -247,4 +251,69 @@ export async function manageOwner(args: string[], input: unknown) {
     syncKey?.fill(0);
     if (activeToken) await auth.signOut(activeToken).catch(() => {});
   }
+}
+
+/** Changes who may do what in the home: a computer, a robot, or a lamp. */
+async function changeHome(
+  api: ControlPlane,
+  {
+    action,
+    target,
+    proof,
+    revision,
+    permission,
+    binding,
+    dreameWriter,
+    dreameLan,
+    cloudPilot,
+    dreameHistory,
+    dreameOrder,
+    orderedNodes,
+    revisionNumber,
+  }: OwnerCommand,
+  { scope, code }: { scope: ReturnType<typeof dreameScope> | null; code: unknown },
+) {
+  if (scope && dreameWriter && isUuid(revision)) {
+    const allow = permission === 'allow';
+    if (action !== 'dreame-pass-writer') await api.dreameWriter(scope, revision, allow);
+    if (action !== 'dreame-writer') await api.dreameWriter(dreamePassScope(scope), revision, allow);
+    return { device: scope.device, floor: scope.floor, nodeId: revision, canEdit: allow };
+  }
+  if (dreameLan && isUuid(target) && isUuid(proof)) {
+    const allow = revision === 'allow';
+    await api.dreameLanBind(target, proof, allow);
+    return { device: target, nodeId: proof, canSimulateHandoff: allow };
+  }
+  if (cloudPilot && isUuid(target)) {
+    const allow = proof === 'allow';
+    const nodes = isUuid(revision) ? [target, revision] : [target];
+    for (const node of nodes) await api.dreameLanBind(productionDreamePilotDevice, node, allow);
+    return { simulation: true, nodes, allowed: allow };
+  }
+  if (dreameHistory && isUuid(target) && isUuid(proof) && revision) {
+    await api.dreameHistoryBind(target, proof, revision);
+    return { device: target, node: proof, capability: revision };
+  }
+  if (dreameOrder && isUuid(target)) {
+    await api.dreameSetExecutorPriority(target, orderedNodes);
+    return { device: target, nodeOrder: orderedNodes };
+  }
+  if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
+  if (action === 'lighting-review' && isUuid(target)) {
+    const reviewed = await api.reviewLightingPower(target, proof === 'on');
+    if (!reviewed) throw new Error('The occurrence is unavailable for owner review.');
+    return reviewed;
+  }
+  if (binding && isUuid(target) && isUuid(proof)) {
+    const catalogRevision = action === 'lighting-bind' ? revisionNumber : null;
+    await api.lightingPowerBinding(target, proof, catalogRevision);
+    return { nodeId: target, deviceId: proof, catalogRevision };
+  }
+  if (action === 'revoke' && isUuid(target)) {
+    await api.revoke(target);
+    return { nodeId: target, revoked: true };
+  }
+  if (!isUuid(target) || !isUuid(code) || !isPublicKey(proof)) throw new Error('Invalid pairing proof.');
+  await api.approve({ nodeId: target, publicKey: proof, code });
+  return { nodeId: target, approved: true };
 }
