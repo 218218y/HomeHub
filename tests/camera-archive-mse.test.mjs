@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { archiveOutput } from '../apps/camera/archive-output.mts';
+import { cameraPublicAssets } from '../apps/camera/camera-public-assets.mts';
 
 const start = 1796040000;
 const type = 'video/mp4; codecs="avc1.42c00a"';
@@ -539,25 +540,7 @@ test(
         return res
           .writeHead(200, { 'Content-Type': 'text/javascript' })
           .end(await readFile(new URL('../shared/ui/bounded-json.js', import.meta.url)));
-      if (
-        [
-          '/recording-capture.js',
-          '/recording-player.js',
-          '/recording-recovery.js',
-          '/recording-source.js',
-          '/recording-speed.js',
-          '/recording-state.js',
-          '/live-recording.js',
-          '/video-zoom.js',
-          '/archive-coverage.js',
-          '/archive-scan-buffer.js',
-          '/archive-stream.js',
-          '/camera-http.js',
-          '/archive-media-lifecycle.js',
-          '/archive-window.js',
-          '/layout-preference.js',
-        ].includes(pathname)
-      ) {
+      if (cameraPublicAssets.includes(pathname.slice(1))) {
         return res
           .writeHead(200, { 'Content-Type': 'text/javascript' })
           .end(await readFile(new URL('../apps/camera/public' + pathname, import.meta.url)));

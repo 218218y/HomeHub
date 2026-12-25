@@ -187,6 +187,13 @@ async function holdWindow(chunks, completion, { signal, owner, probation }) {
   return { held, reason: undefined };
 }
 
+/** @param {Error} error @param {boolean} typeError */
+function failureText({ name, message }, typeError) {
+  if (name === 'TimeoutError') return cameraErrors.timedOut ?? message;
+  if (name === 'QuotaExceededError') return 'מאגר הניגון מלא. נסו להפעיל מחדש מהנקודה הנוכחית.';
+  return typeError ? (cameraErrors.clipIncomplete ?? message) : message;
+}
+
 /**
  * @param {{
  *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement, status: HTMLElement,
@@ -300,13 +307,6 @@ export function recordingSource({
     return { source, opened };
   }
 
-  /** @param {Error} error @param {boolean} typeError */
-  function failureText({ name, message }, typeError) {
-    if (name === 'TimeoutError') return cameraErrors.timedOut ?? message;
-    if (name === 'QuotaExceededError') return 'מאגר הניגון מלא. נסו להפעיל מחדש מהנקודה הנוכחית.';
-    return typeError ? (cameraErrors.clipIncomplete ?? message) : message;
-  }
-
   /**
    * @param {{
    *   next: Batch, url: URL, offset: number, reopen: false | (() => Promise<string | undefined>) | undefined,
@@ -365,6 +365,81 @@ export function recordingSource({
       return Math.max(330, (archiveWindowSeconds(rate) / rate) * 2);
     }
 
+    /** The time one window may take. A window that was not promised must arrive before the picture runs out.
+     * @param {boolean} initial */
+    function windowDeadline(initial) {
+      const playbackSignal = AbortSignal.any([
+        owner,
+        AbortSignal.timeout((Math.max(batch.duration + 25, state.continuous ? windowTimeout() : 85) + 6) * 1000),
+      ]);
+      /** @type {AbortSignal | undefined} */
+      let probation;
+      let signal = playbackSignal;
+      if (!initial && !batch.progressive) {
+        const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
+        const lead = ((end - video.currentTime) / video.playbackRate) * 1000;
+        if (lead <= previousFetchMs) return undefined;
+        probation = AbortSignal.timeout(Math.ceil(lead));
+        signal = AbortSignal.any([playbackSignal, probation]);
+      }
+      return { playbackSignal, probation, signal };
+    }
+
+    /** @param {number} windowEnd */
+    function extendProgress(windowEnd) {
+      state.clip = { ...next, duration: windowEnd - next.start };
+    }
+
+    /**
+     * Prepares the picture for the first window. A file that cannot be continued is loaded whole, and the answer is false.
+     * @param {WindowInfo} info @param {ReadableStream<Chunk>} body @param {Completion} received
+     * @param {number} receiptLimit @param {AbortSignal} signal
+     */
+    async function openFirst(info, body, received, receiptLimit, signal) {
+      const { batchOffset, windowEnd, type } = info;
+      offerCapture(info, captureCamera, windowUrl.searchParams.get('view'), framesReported);
+      state.absoluteMediaClock = info.absoluteClock;
+      watchFrames(owner, state.absoluteMediaClock && info.monitorGaps);
+      state.startOffset = batchOffset;
+      state.mediaSpeed = info.batchSpeed;
+      state.clientRate = info.batchClientRate;
+      setPlaybackRate();
+      extendProgress(windowEnd);
+      const attaching = () =>
+        trace?.emit('source', { speed: state.mediaSpeed, sourceAt: next.start + state.startOffset });
+      if (type === 'video/mp4') {
+        const chunks = mediaChunks(body, info.framed, received, receiptLimit, false, cameraErrors);
+        state.objectUrl = URL.createObjectURL(await wholeFile(chunks, signal, type));
+        attaching();
+        video.src = state.objectUrl;
+        if (state.continuous) state.completed = archiveBoundary(batch, windowEnd, offset, received);
+        return false;
+      }
+      const media = openMedia(type, signal, attaching);
+      source = media.source;
+      await media.opened;
+      signal.throwIfAborted();
+      buffer = mediaBuffer(source.addSourceBuffer(/** @type {string} */ (type)));
+      firstType = /** @type {string} */ (type);
+      source.duration = Math.max(0.1, mediaEnd(windowEnd));
+      return true;
+    }
+
+    /** @param {Completion} received @param {number} windowEnd @param {number} from The first second that was asked for. */
+    function reportHoles(received, windowEnd, from) {
+      const report = /** @type {import('./archive-coverage.js').Report | undefined} */ (
+        /** @type {unknown} */ (received.report)
+      );
+      if (
+        report?.speed === 1 &&
+        (report.maxGapMs > 750 ||
+          (windowEnd - batch.start) * 1000 - report.lastMs > 1500 ||
+          report.firstMs > from * 1000 + 1500)
+      ) {
+        status.textContent = 'המצלמה העבירה קטע חלקי או עם פערים.';
+      }
+    }
+
     // Reads one window. It returns the next one, or nothing when the picture ends here.
     /** @returns {Promise<Batch | undefined>} */
     async function readWindow() {
@@ -380,20 +455,10 @@ export function recordingSource({
         return undefined;
       };
 
-      const playbackSignal = AbortSignal.any([
-        owner,
-        AbortSignal.timeout((Math.max(batch.duration + 25, state.continuous ? windowTimeout() : 85) + 6) * 1000),
-      ]);
-      /** @type {AbortSignal | undefined} */
-      let probation;
-      let signal = playbackSignal;
-      if (!initial && !batch.progressive) {
-        const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
-        const lead = ((end - video.currentTime) / video.playbackRate) * 1000;
-        if (lead <= previousFetchMs) return refuse('insufficient-probation-lead');
-        probation = AbortSignal.timeout(Math.ceil(lead));
-        signal = AbortSignal.any([playbackSignal, probation]);
-      }
+      const deadline = windowDeadline(initial);
+      if (!deadline) return refuse('insufficient-probation-lead');
+      const { playbackSignal, probation } = deadline;
+      let { signal } = deadline;
       let response;
       try {
         response = await fetchWindow(signal, initial);
@@ -428,36 +493,8 @@ export function recordingSource({
         }
       }
 
-      function extendProgress() {
-        state.clip = { ...next, duration: windowEnd - next.start };
-      }
-
       if (initial) {
-        offerCapture(info, captureCamera, windowUrl.searchParams.get('view'), framesReported);
-        state.absoluteMediaClock = info.absoluteClock;
-        watchFrames(owner, state.absoluteMediaClock && info.monitorGaps);
-        state.startOffset = batchOffset;
-        state.mediaSpeed = info.batchSpeed;
-        state.clientRate = info.batchClientRate;
-        setPlaybackRate();
-        extendProgress();
-        const attaching = () =>
-          trace?.emit('source', { speed: state.mediaSpeed, sourceAt: next.start + state.startOffset });
-        if (type === 'video/mp4') {
-          const chunks = mediaChunks(body, info.framed, received, receiptLimit, false, cameraErrors);
-          state.objectUrl = URL.createObjectURL(await wholeFile(chunks, signal, type));
-          attaching();
-          video.src = state.objectUrl;
-          if (state.continuous) state.completed = archiveBoundary(batch, windowEnd, offset, received);
-          return undefined;
-        }
-        const media = openMedia(type, signal, attaching);
-        source = media.source;
-        await media.opened;
-        signal.throwIfAborted();
-        buffer = mediaBuffer(source.addSourceBuffer(/** @type {string} */ (type)));
-        firstType = /** @type {string} */ (type);
-        source.duration = Math.max(0.1, mediaEnd(windowEnd));
+        if (!(await openFirst(info, body, received, receiptLimit, signal))) return undefined;
       }
       if (!source || !buffer) throw new Error(cameraErrors.clipIncomplete);
 
@@ -496,7 +533,7 @@ export function recordingSource({
             state.clientRate = state.clientRate && info.batchClientRate;
             target.timestampOffset = newOrigin;
             if (state.captureSource && state.captureEnd === undefined) state.captureEnd = newOrigin;
-            extendProgress();
+            extendProgress(windowEnd);
             source.duration = mediaEnd(windowEnd);
           }
         }
@@ -528,19 +565,9 @@ export function recordingSource({
         return undefined;
       }
 
-      const report = /** @type {import('./archive-coverage.js').Report | undefined} */ (
-        /** @type {unknown} */ (received.report)
-      );
       trace?.receipt(received, batch, windowEnd, batchOffset);
       resumeFilledGap();
-      if (
-        report?.speed === 1 &&
-        (report.maxGapMs > 750 ||
-          (windowEnd - batch.start) * 1000 - report.lastMs > 1500 ||
-          report.firstMs > (initial ? offset : 0) * 1000 + 1500)
-      ) {
-        status.textContent = 'המצלמה העבירה קטע חלקי או עם פערים.';
-      }
+      reportHoles(received, windowEnd, initial ? offset : 0);
       if (state.continuous)
         state.completed = archiveBoundary(batch, windowEnd, initial ? offset : 0, received, state.mediaSpeed);
       previousFetchMs = performance.now() - started;
