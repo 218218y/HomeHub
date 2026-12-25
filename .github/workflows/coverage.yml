@@ -1,6 +1,7 @@
 name: Coverage
 
-# Measures only. It is not part of the checks that an update relies on.
+# Fails when the tests of an area run less of it than the least that coverage-summary.mts names. It is not part of the
+# checks that an update relies on.
 on:
   workflow_dispatch:
   schedule:
