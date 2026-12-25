@@ -1234,7 +1234,7 @@ test(
       if (path === '/assets/runtime.js')
         return res
           .writeHead(200, { 'Content-Type': types.js })
-          .end('export const mount = ' + JSON.stringify(mount) + '; export const home = location.origin;');
+          .end('export const mount = ' + JSON.stringify(mount) + ';');
       const name =
         path === '/cameras/'
           ? 'cameras.html'

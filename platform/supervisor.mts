@@ -204,7 +204,7 @@ function historyContext() {
   };
 }
 // Actions after which an installed version may no longer be selected.
-const versionActions = new Set(['update', 'rollback', 'migrate', 'repair', 'restore']);
+const versionActions = new Set(['update', 'rollback', 'repair', 'restore']);
 function runMaintenance<T>(targets: readonly ComponentId[], action: string, task: () => T | Promise<T>) {
   return coordinator
     .run(targets, action, async () => {

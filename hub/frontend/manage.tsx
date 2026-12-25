@@ -31,7 +31,6 @@ const actions: Readonly<Record<string, string>> = {
   backup: 'גיבוי',
   rollback: 'חזרה לגרסה',
   restore: 'שחזור',
-  migrate: 'העברה',
   activate: 'החלפת גרסה',
   preflight: 'בדיקת גרסה',
   watchdog: 'פיקוח',

@@ -191,35 +191,6 @@ async function inventory(source: string, roots: readonly string[]) {
   return items;
 }
 
-export function legacyCandidates(id: string) {
-  const roots: Record<string, [string | undefined, string, string][]> = {
-    dreame: [
-      [process.env.LOCALAPPDATA, 'DreameWebControl', 'session.dpapi'],
-      [process.env.LOCALAPPDATA, 'DreameWebControl', 'room-shortcuts'],
-    ],
-    climate: [
-      [process.env.LOCALAPPDATA, 'TadiranSmartClimate', 'climate.sqlite3'],
-      [process.env.ProgramData, 'TadiranSmartClimate', 'climate.sqlite3'],
-    ],
-    lighting: [
-      [process.env.LOCALAPPDATA, 'YeelightDiagnostics', 'lighting.sqlite3'],
-      [process.env.ProgramData, 'HomeLighting', 'lighting.sqlite3'],
-    ],
-    switcher: [[process.env.LOCALAPPDATA, 'SwitcherLocal', 'switcher.sqlite3']],
-  };
-  return (roots[id] || []).flatMap(([root, folder, marker]) =>
-    root ? [{ directory: join(root, folder), marker }] : [],
-  );
-}
-
-export async function legacySource(id: string) {
-  const found: string[] = [];
-  for (const candidate of legacyCandidates(id)) {
-    if (await exists(join(candidate.directory, candidate.marker))) found.push(candidate.directory);
-  }
-  return [...new Set(found)];
-}
-
 export async function shortcutFiles(directory: string) {
   const root = join(directory, 'room-shortcuts');
   if (!(await exists(root))) return [];

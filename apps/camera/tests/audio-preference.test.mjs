@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   defaultCameraAudio,
   savedCameraAudio,
-  validLayout,
   decodeCameraPreferences,
   encodeCameraPreferences,
   readCameraPreferences,
@@ -15,7 +14,6 @@ test('audio defaults on for old and missing layouts; only explicit false disable
     assert.equal(defaultCameraAudio(value), true);
   }
   assert.equal(defaultCameraAudio({ audioByDefault: false }), false);
-  assert.equal(validLayout('{"audioByDefault":false}'), true);
 });
 
 test('live sound is independent per feed; talk, archive pause and browser block are temporary', () => {
@@ -55,12 +53,6 @@ test('saved preference survives reload and missing or malformed storage defaults
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else delete globalThis.localStorage;
   }
-});
-
-test('malformed saved-layout arrays do not prevent migration of camera preferences', () => {
-  assert.equal(validLayout(JSON.stringify({ layouts: [null, { name: 'broken' }] })), false);
-  assert.equal(validLayout(JSON.stringify({ layouts: [] })), true);
-  assert.equal(validLayout(JSON.stringify({ layouts: [null], audioByDefault: false })), true);
 });
 
 test('camera preferences normalize one typed model and preserve versioned choices and saved layouts', () => {

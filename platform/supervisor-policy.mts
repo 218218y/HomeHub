@@ -84,7 +84,6 @@ export const commandPolicies = {
   stop: { group: 'lifecycle', arity: [1], web: 'action' },
   restart: { group: 'lifecycle', arity: [1], web: 'action', shadow: 'hub' },
   rollback: { group: 'lifecycle', arity: [1, 2], web: 'action', shadow: 'hub' },
-  migrate: { group: 'lifecycle', arity: [2, 3, 4], shadow: 'deny' },
 } as const satisfies Record<string, Policy>;
 export type Command = keyof typeof commandPolicies;
 export type CommandGroup = Group;

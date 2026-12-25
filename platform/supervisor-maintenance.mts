@@ -105,6 +105,5 @@ export function lifecycleCommands(
     stop: args => lifecycle.change(component(args), 'stop'),
     restart: args => lifecycle.change(component(args), 'restart'),
     rollback: (args, mode) => lifecycle.rollback(component(args), mode === 'operator' ? args[1] : undefined),
-    migrate: args => lifecycle.migrate(component(args), source(args), args[2], args[3]),
   };
 }

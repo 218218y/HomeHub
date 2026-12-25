@@ -32,8 +32,6 @@ const routes: Record<string, [string, string]> = {
   '/assets/home.js': ['home.js', 'text/javascript'],
   '/assets/manage.js': ['manage.js', 'text/javascript'],
   '/assets/talk-capture.js': ['talk-capture.js', 'text/javascript'],
-  '/camera-browser-state': ['camera-browser-state.html', 'text/html'],
-  '/assets/camera-browser-state.js': ['camera-browser-state.js', 'text/javascript'],
 };
 const appPorts = { ...registry.ports, ...JSON.parse(process.env.HOMEHUB_APP_PORTS || '{}') };
 const shortcutPorts = Object.fromEntries(
@@ -137,7 +135,6 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, path: string
   });
   res.writeHead(200, {
     ...headers,
-    ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
     ...(path === '/' && shortcutOrigins.length
       ? { 'Content-Security-Policy': csp + "'none'; frame-src " + shortcutOrigins.join(' ') }
       : {}),
@@ -201,15 +198,10 @@ const server = createServer((req, res) =>
     const appLink = /^\/apps\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];
     const linked = appLink && appLink !== 'camera' && manageable(appLink);
     const foreign = ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site']));
-    const transfer =
-      (path === '/camera-browser-state' && get && req.headers['sec-fetch-dest'] === 'iframe') ||
-      (path === '/assets/camera-browser-state.js' && get && req.headers['sec-fetch-dest'] === 'script');
     if (
       req.headers.host !== '127.0.0.1:' + port ||
       (req.headers.origin && req.headers.origin !== origin) ||
-      (foreign &&
-        !transfer &&
-        !(get && req.headers['sec-fetch-mode'] === 'navigate' && (pageRequests.has(path) || linked)))
+      (foreign && !(get && req.headers['sec-fetch-mode'] === 'navigate' && (pageRequests.has(path) || linked)))
     ) {
       return json(res, 403, { error: 'forbidden' });
     }

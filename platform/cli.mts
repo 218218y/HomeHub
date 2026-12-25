@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { codeDir, data, exists, ffprobePath, generation, pipe, registry as loadRegistry, runtime } from './paths.mts';
 import { trustedRelease as release } from './release-trust.mts';
-import { databaseOk, legacySource } from './data.mts';
+import { databaseOk } from './data.mts';
 import { listeners } from './processes.mts';
 import { init, state, token } from './state.mts';
 import { events } from './events.mts';
@@ -14,7 +14,7 @@ import { processEvents } from './diagnostics.mts';
 import { faults } from './faults.mts';
 import { readActivity } from './activity.mts';
 import { manageBackups } from './backup-store.mts';
-import { dataLayout, requireDataSchema } from './data-schema.mts';
+import { requireDataSchema } from './data-schema.mts';
 
 const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);
@@ -93,25 +93,19 @@ async function doctor() {
       const launchable = current ? installed?.buildId === current.active.buildId : null;
       let database;
       try {
-        database = (current ? installed && requireDataSchema(app, installed) : dataLayout(app, 1))?.database;
+        database = (installed && requireDataSchema(app, installed))?.database;
       } catch {
         database = undefined;
       }
       let sqlite = null;
-      const legacy = await legacySource(id);
-      if (database) {
-        const roots = current ? [generation(id, current.active.generation)] : legacy;
-        sqlite = await Promise.all(
-          roots.map(async folder => {
-            const file = join(folder, database);
-            if (!(await exists(file))) return { present: false, integrity: null };
-            try {
-              return { present: true, integrity: databaseOk(file) };
-            } catch {
-              return { present: true, integrity: false };
-            }
-          }),
-        );
+      if (database && current) {
+        const file = join(generation(id, current.active.generation), database);
+        const present = await exists(file);
+        try {
+          sqlite = { present, integrity: present ? databaseOk(file) : null };
+        } catch {
+          sqlite = { present, integrity: false };
+        }
       }
       const listening = rows.filter(row => row.protocol === 'TCP' && row.port === ports[id]);
       return {
@@ -123,7 +117,6 @@ async function doctor() {
             : details?.status || (listening.length ? 'unmanagedListener' : current?.desired || 'missing'),
         releaseVerified: launchable,
         sqlite,
-        legacyLocations: legacy.length,
         listeners: listening.map(row => ({ loopback: row.loopback, processId: row.pid })),
       };
     }),

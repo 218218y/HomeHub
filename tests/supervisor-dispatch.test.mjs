@@ -38,7 +38,6 @@ const shadowDenied = [
   'restore',
   'restore-portable',
   'restore-disaster',
-  'migrate',
 ];
 const shadowHubOnly = ['install', 'update', 'repair', 'start', 'restart', 'rollback'];
 function argsFor(command) {
@@ -135,7 +134,7 @@ test('typed lifecycle routes preserve package, rollback and component arguments 
   const registry = { apps: { hub: {}, camera: {}, 'fixture-device': {} } };
   const calls = [];
   const lifecycle = Object.fromEntries(
-    ['update', 'repair', 'change', 'rollback', 'migrate'].map(action => [
+    ['update', 'repair', 'change', 'rollback'].map(action => [
       action,
       (...args) => {
         calls.push([action, ...args]);
@@ -153,7 +152,6 @@ test('typed lifecycle routes preserve package, rollback and component arguments 
   await handlers.restart(['camera'], 'web');
   await handlers.rollback(['camera', 'code-only'], 'operator');
   await handlers.rollback(['camera'], 'web');
-  await handlers.migrate(['camera', path, 'old-data', 'old-yaml'], 'operator');
   assert.deepEqual(calls, [
     ['update', 'fixture-device', path, false],
     ['update', 'camera', path, true],
@@ -163,7 +161,6 @@ test('typed lifecycle routes preserve package, rollback and component arguments 
     ['change', 'camera', 'restart'],
     ['rollback', 'camera', 'code-only'],
     ['rollback', 'camera', undefined],
-    ['migrate', 'camera', path, 'old-data', 'old-yaml'],
   ]);
   assert.throws(() => handlers.start(['constructor'], 'operator'), /Unknown component/);
   assert.throws(() => handlers.install(['camera', ''], 'operator'), /source package/);

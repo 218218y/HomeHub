@@ -94,8 +94,7 @@ function staticFile(c: DevComponent, path: string, sharedDirectory: string) {
   if (sharedAssets.includes(name)) return join(sharedDirectory, name);
   if (c.id === 'camera' && cameraPublicAssets.includes(name)) return join(cameraPublic, name);
   if (c.id === 'hub' && name === 'talk-capture.js') return join(cameraPublic, name);
-  if (c.id === 'hub' && ['style.css', 'manage.css', 'camera-browser-state.js'].includes(name))
-    return join(c.source, name);
+  if (c.id === 'hub' && ['style.css', 'manage.css'].includes(name)) return join(c.source, name);
   return null;
 }
 export async function startComponent(
@@ -121,11 +120,9 @@ export async function startComponent(
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    ...(c.id === 'camera'
-      ? ['frame-src ' + hub.origin]
-      : c.id === 'hub' && shortcutComponents.length
-        ? ['frame-src ' + shortcutComponents.map(app => app.origin).join(' ')]
-        : []),
+    ...(c.id === 'hub' && shortcutComponents.length
+      ? ['frame-src ' + shortcutComponents.map(app => app.origin).join(' ')]
+      : []),
   ].join('; ');
   function withViteCss(html: string, page: string) {
     return html.replace(/href="((?:\/|(?:\.\.\/)+)assets\/[^"]+\.css)"/g, (match, href: string) => {
@@ -167,21 +164,12 @@ export async function startComponent(
           standalone.add(join(cameraPublic, asset));
       }
       if (c.id === 'hub') {
-        for (const asset of ['index.html', 'manage.html', 'home-render.tsx', 'camera-browser-state.js'])
-          standalone.add(join(c.source, asset));
+        for (const asset of ['index.html', 'manage.html', 'home-render.tsx']) standalone.add(join(c.source, asset));
       }
       async function serveHubPage(res: ServerResponse, path: string) {
-        const name = path === '/' ? 'index' : path === '/camera-browser-state' ? 'camera-browser-state' : 'manage';
+        const name = path === '/' ? 'index' : 'manage';
         let html = await readFile(join(c.source, name + '.html'), 'utf8');
         html = html.replace('/assets/home.js', '/home-client.tsx').replace('/assets/manage.js', '/manage-client.tsx');
-        if (name === 'camera-browser-state') {
-          const ancestor = selected.includes('camera') ? componentOf(map, 'camera').origin : "'none'";
-          res.setHeader(
-            'Content-Security-Policy',
-            csp.replace("frame-ancestors 'none'", 'frame-ancestors ' + ancestor),
-          );
-          return send(res, 200, html, 'text/html');
-        }
         const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
         html = renderHubPage(name, html).replace(
           'data-presentation="hub"',
@@ -310,12 +298,7 @@ export async function startComponent(
             return;
           }
           if (c.id === 'camera' && ['/assets/runtime.js', '/runtime.js'].includes(path)) {
-            return send(
-              res,
-              200,
-              `export const mount = ''; export const home = ${JSON.stringify(hub.origin)}; export const nativeArchive = null;`,
-              'text/javascript',
-            );
+            return send(res, 200, `export const mount = ''; export const nativeArchive = null;`, 'text/javascript');
           }
           if (c.id === 'camera' && path === '/assets/camera-shell.js') {
             req.url = '/client.tsx' + url.search;
@@ -329,7 +312,7 @@ export async function startComponent(
               req.method === 'HEAD' ? '' : await readFile(file),
               types[file.split('.').at(-1) ?? ''],
             );
-          if (c.id === 'hub' && ['/', '/manage', '/manage/', '/manage.html', '/camera-browser-state'].includes(path))
+          if (c.id === 'hub' && ['/', '/manage', '/manage/', '/manage.html'].includes(path))
             return await serveHubPage(res, path);
           if (c.id === 'camera' && ['/cameras', '/cameras/recordings'].includes(path))
             return redirect(res, path + '/' + url.search);
