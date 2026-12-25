@@ -1,6 +1,8 @@
 import { ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useCallback, useEffect, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import type { Reading } from '../../../shared/ui/react/usePolling.ts';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
@@ -198,27 +200,7 @@ export function App() {
         </div>
       </AppHeader>
       <main>
-        {!device && (
-          <section className="panel empty">
-            <h2>
-              {stream.freshness === 'loading'
-                ? 'טוען את רשימת המטהרים…'
-                : stream.freshness === 'current'
-                  ? 'אין מטהרים ברשימה'
-                  : 'לא ניתן לקרוא את רשימת המטהרים'}
-            </h2>
-            {stream.freshness === 'current' && (
-              <>
-                <p>
-                  {mount
-                    ? 'יש לחבר מטהר מתוך HomeHub המקומי ב־Windows.'
-                    : 'יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.'}
-                </p>
-                {!mount && <button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button>}
-              </>
-            )}
-          </section>
-        )}
+        {!device && <NoDevice stream={stream} setShowXiaomi={setShowXiaomi} />}
         {panel && device && (
           <>
             <div className="dashboard">
@@ -318,5 +300,33 @@ export function App() {
         />
       </NoticeStack>
     </>
+  );
+}
+
+function NoDevice({
+  stream,
+  setShowXiaomi,
+}: {
+  stream: Reading<{ devices: Device[]; selection: string | null }>;
+  setShowXiaomi: Dispatch<SetStateAction<boolean>>;
+}) {
+  return (
+    <section className="panel empty">
+      <h2>
+        {stream.freshness === 'loading'
+          ? 'טוען את רשימת המטהרים…'
+          : stream.freshness === 'current'
+            ? 'אין מטהרים ברשימה'
+            : 'לא ניתן לקרוא את רשימת המטהרים'}
+      </h2>
+      {stream.freshness === 'current' && (
+        <>
+          <p>
+            {mount ? 'יש לחבר מטהר מתוך HomeHub המקומי ב־Windows.' : 'יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.'}
+          </p>
+          {!mount && <button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button>}
+        </>
+      )}
+    </section>
   );
 }

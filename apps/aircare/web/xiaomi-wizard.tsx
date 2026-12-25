@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { array, bool, decode, deviceClient, num, object, str } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
@@ -459,104 +460,21 @@ export function XiaomiWizard({
         <p role="status">ניסיון ההתחברות הסתיים כשהשירות חזר לפעול. התחברו מחדש.</p>
       )}
       {flow === null && !localOffline && (
-        <>
-          <p>ייבאו מטהרים שכבר משויכים ל־Xiaomi Home. לאחר החיבור, השליטה במטהרים מתבצעת ברשת הביתית.</p>
-          <label>
-            אזור החשבון
-            <select value={region} onChange={event => setRegion(event.target.value)} disabled={operation.busy}>
-              {regions.map(([value, name]) => (
-                <option key={value} value={value}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="muted">בחרו את האזור שמוגדר באפליקציית Xiaomi Home.</p>
-          <label>
-            דרך ההתחברות
-            <select
-              value={method}
-              disabled={operation.busy}
-              onChange={event => {
-                setMethod(event.target.value === 'qr' ? 'qr' : 'password');
-                setPassword('');
-                setShowPassword(false);
-              }}
-            >
-              <option value="password">שם משתמש וסיסמה (מומלץ)</option>
-              <option value="qr">סריקת QR (חלופה)</option>
-            </select>
-          </label>
-          {method === 'password' ? (
-            <form
-              onSubmit={event => {
-                event.preventDefault();
-                if (operation.busy || !username.trim() || !password) return;
-                const credentials = { region, username: username.trim(), password };
-                setPassword('');
-                setShowPassword(false);
-                perform(async () => {
-                  reload(await api('/password', attempt, 'POST', credentials));
-                });
-              }}
-            >
-              <label>
-                חשבון Xiaomi (דוא״ל, טלפון או מזהה משתמש)
-                <input
-                  dir="ltr"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={username}
-                  onChange={event => setUsername(event.target.value)}
-                  maxLength={256}
-                  disabled={operation.busy}
-                  required
-                />
-              </label>
-              <label>
-                סיסמה
-                <input
-                  dir="ltr"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={event => setPassword(event.target.value)}
-                  maxLength={256}
-                  disabled={operation.busy}
-                  required
-                />
-              </label>
-              <button
-                type="button"
-                disabled={operation.busy}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword(value => !value)}
-              >
-                {showPassword ? 'הסתרת סיסמה' : 'הצגת סיסמה'}
-              </button>
-              <p className="muted">
-                הסיסמה נשלחת לשירות AirCare המקומי בלבד ואינה נשמרת בדיסק. פרטי ההתחברות הזמניים נמחקים עם סיום האימות
-                או ביטולו.
-              </p>
-              <button className="primary" disabled={operation.busy || !username.trim() || !password}>
-                התחברות לחשבון Xiaomi
-              </button>
-            </form>
-          ) : (
-            <button
-              className="primary"
-              disabled={operation.busy}
-              onClick={() =>
-                perform(async () => {
-                  reload(await api('', attempt, 'POST', { region }));
-                })
-              }
-            >
-              קבלת קוד QR
-            </button>
-          )}
-        </>
+        <SignIn
+          region={region}
+          setRegion={setRegion}
+          operation={operation}
+          method={method}
+          setMethod={setMethod}
+          setPassword={setPassword}
+          setShowPassword={setShowPassword}
+          username={username}
+          password={password}
+          perform={perform}
+          reload={reload}
+          setUsername={setUsername}
+          showPassword={showPassword}
+        />
       )}
       {flow?.phase === 'qr' && reachable && !localOffline && (
         <Qr key={flow.id} id={flow.id} seconds={flow.seconds ?? 0} />
@@ -596,147 +514,19 @@ export function XiaomiWizard({
           {progress[flow.phase]} {flow.phase === 'importing' && `(${flow.results.length})`}
         </p>
       )}
-      {flow?.phase === 'failed' && (
-        <div role="alert">
-          {flow.errorStage && stages[flow.errorStage] && (
-            <p>
-              <strong>{stages[flow.errorStage]}</strong>
-            </p>
-          )}
-          <p>{flow.error ? (problems[flow.error] ?? 'ההתחברות נכשלה.') : 'ההתחברות נכשלה.'}</p>
-          {flow.errorStatus && flow.errorTarget && (
-            <p dir="ltr">
-              <code>
-                HTTP {flow.errorStatus} · {flow.errorTarget}
-              </code>
-            </p>
-          )}
-          {flow.errorAt && (
-            <p>
-              שעת התקלה: <bdi>{flow.errorAt}</bdi> (UTC)
-            </p>
-          )}
-          {flow.errorResponseType && <p>סוג התשובה: {responseTypes[flow.errorResponseType] ?? 'לא ידוע'}</p>}
-          {flow.errorViaNetFree && <p>זוהתה תעודת TLS של נטפרי בחיבור. נתון זה אינו קובע מי יצר את השגיאה.</p>}
-          {flow.error === 'xiaomiForbidden' && (
-            <p>
-              <a href="https://www.mi.com/global/support/contact/" target="_blank" rel="noreferrer">
-                תמיכת Xiaomi
-              </a>
-              {flow.errorViaNetFree && (
-                <>
-                  {' '}
-                  ·{' '}
-                  <a href="https://netfree.link/quick-support" target="_blank" rel="noreferrer">
-                    בירור תעבורה מול נטפרי
-                  </a>
-                </>
-              )}
-            </p>
-          )}
-          {flow.error === 'xiaomiNetFree' && (
-            <p>
-              <a href="https://netfree.link/quick-support" target="_blank" rel="noreferrer">
-                תמיכת נטפרי
-              </a>
-            </p>
-          )}
-        </div>
-      )}
+      {flow?.phase === 'failed' && <FailedAttempt flow={flow} />}
       {flow && (flow.phase === 'ready' || flow.phase === 'done') && (
-        <>
-          {flow.restricted && <p className="muted">לחשבון יש גישה מוגבלת לחלק מהמכשירים המשותפים.</p>}
-          {flow.devices.length ? (
-            <fieldset className="xiaomi-list">
-              <legend>בחירת מטהרים</legend>
-              {flow.devices.map(item => {
-                const result = flow.results.find(row => row.key === item.key);
-                const status = result
-                  ? outcomes[result.code]
-                  : !item.selectable && (item.availability === 'reachable' || item.availability === 'offline')
-                    ? 'אין הרשאה מקומית זמינה בחשבון'
-                    : statuses[item.availability];
-                return (
-                  <label key={item.key} className="xiaomi-device">
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(item.key)}
-                      disabled={
-                        operation.busy || !item.selectable || (selected.length === 16 && !selected.includes(item.key))
-                      }
-                      onChange={event => {
-                        const checked = event.target.checked;
-                        select(old => (checked ? [...old, item.key] : old.filter(key => key !== item.key)));
-                      }}
-                    />
-                    <span>
-                      <strong>{item.name}</strong>
-                      {item.room && <span className="muted"> · {item.room}</span>}
-                      <small>
-                        <bdi>{item.model}</bdi>
-                        {item.shared && ' · משותף'}
-                        {item.registered && ' · נוסף בעבר'}
-                      </small>
-                      <small>{status ?? 'הייבוא לא הושלם'}</small>
-                    </span>
-                  </label>
-                );
-              })}
-            </fieldset>
-          ) : (
-            <p>לא נמצאו מטהרים נתמכים באזור הזה. אפשר לבחור אזור אחר לאחר ניתוק החשבון.</p>
-          )}
-          {flow.results.length > 0 && (
-            <ul className="xiaomi-results" aria-label="תוצאות הייבוא">
-              {flow.results.map(item => (
-                <li key={item.key}>
-                  <strong>{item.name}</strong> · {outcomes[item.code] ?? 'הייבוא לא הושלם'}
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="actions">
-            <button
-              className="primary"
-              disabled={
-                operation.busy || !selected.some(key => flow.devices.some(item => item.key === key && item.selectable))
-              }
-              onClick={() =>
-                perform(async () => {
-                  reload(await api(`/${flow.id}/import`, attempt, 'POST', { keys: selected }));
-                  select([]);
-                })
-              }
-            >
-              ייבוא המטהרים שנבחרו
-            </button>
-            <button
-              disabled={operation.busy}
-              onClick={() =>
-                perform(async () => {
-                  select([]);
-                  reload(await api(`/${flow.id}/refresh`, attempt, 'POST'));
-                })
-              }
-            >
-              רענון רשימה
-            </button>
-            {flow.phase === 'done' && (
-              <button
-                disabled={operation.busy}
-                onClick={() =>
-                  perform(async () => {
-                    await disconnect();
-                    imported(flow.results.find(result => result.id)?.id ?? undefined);
-                    close();
-                  })
-                }
-              >
-                סיום ומעבר למטהרים
-              </button>
-            )}
-          </div>
-        </>
+        <DeviceChoice
+          flow={flow}
+          selected={selected}
+          operation={operation}
+          select={select}
+          perform={perform}
+          reload={reload}
+          disconnect={disconnect}
+          imported={imported}
+          close={close}
+        />
       )}
       {operation.notice && <p role="alert">{operation.notice}</p>}
       <div className="xiaomi-footer">
@@ -759,5 +549,304 @@ export function XiaomiWizard({
         </button>
       </div>
     </DeviceDialog>
+  );
+}
+
+function SignIn({
+  region,
+  setRegion,
+  operation,
+  method,
+  setMethod,
+  setPassword,
+  setShowPassword,
+  username,
+  password,
+  perform,
+  reload,
+  setUsername,
+  showPassword,
+}: {
+  region: string;
+  setRegion: Dispatch<SetStateAction<string>>;
+  operation: ReturnType<typeof useOperation>;
+  method: 'password' | 'qr';
+  setMethod: Dispatch<SetStateAction<'password' | 'qr'>>;
+  setPassword: Dispatch<SetStateAction<string>>;
+  setShowPassword: Dispatch<SetStateAction<boolean>>;
+  username: string;
+  password: string;
+  perform: (action: () => Promise<void>) => void;
+  reload: (next?: Attempt | null | undefined) => void;
+  setUsername: Dispatch<SetStateAction<string>>;
+  showPassword: boolean;
+}) {
+  return (
+    <>
+      <p>ייבאו מטהרים שכבר משויכים ל־Xiaomi Home. לאחר החיבור, השליטה במטהרים מתבצעת ברשת הביתית.</p>
+      <label>
+        אזור החשבון
+        <select value={region} onChange={event => setRegion(event.target.value)} disabled={operation.busy}>
+          {regions.map(([value, name]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="muted">בחרו את האזור שמוגדר באפליקציית Xiaomi Home.</p>
+      <label>
+        דרך ההתחברות
+        <select
+          value={method}
+          disabled={operation.busy}
+          onChange={event => {
+            setMethod(event.target.value === 'qr' ? 'qr' : 'password');
+            setPassword('');
+            setShowPassword(false);
+          }}
+        >
+          <option value="password">שם משתמש וסיסמה (מומלץ)</option>
+          <option value="qr">סריקת QR (חלופה)</option>
+        </select>
+      </label>
+      {method === 'password' ? (
+        <form
+          onSubmit={event => {
+            event.preventDefault();
+            if (operation.busy || !username.trim() || !password) return;
+            const credentials = { region, username: username.trim(), password };
+            setPassword('');
+            setShowPassword(false);
+            perform(async () => {
+              reload(await api('/password', attempt, 'POST', credentials));
+            });
+          }}
+        >
+          <label>
+            חשבון Xiaomi (דוא״ל, טלפון או מזהה משתמש)
+            <input
+              dir="ltr"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={username}
+              onChange={event => setUsername(event.target.value)}
+              maxLength={256}
+              disabled={operation.busy}
+              required
+            />
+          </label>
+          <label>
+            סיסמה
+            <input
+              dir="ltr"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              value={password}
+              onChange={event => setPassword(event.target.value)}
+              maxLength={256}
+              disabled={operation.busy}
+              required
+            />
+          </label>
+          <button
+            type="button"
+            disabled={operation.busy}
+            aria-pressed={showPassword}
+            onClick={() => setShowPassword(value => !value)}
+          >
+            {showPassword ? 'הסתרת סיסמה' : 'הצגת סיסמה'}
+          </button>
+          <p className="muted">
+            הסיסמה נשלחת לשירות AirCare המקומי בלבד ואינה נשמרת בדיסק. פרטי ההתחברות הזמניים נמחקים עם סיום האימות או
+            ביטולו.
+          </p>
+          <button className="primary" disabled={operation.busy || !username.trim() || !password}>
+            התחברות לחשבון Xiaomi
+          </button>
+        </form>
+      ) : (
+        <button
+          className="primary"
+          disabled={operation.busy}
+          onClick={() =>
+            perform(async () => {
+              reload(await api('', attempt, 'POST', { region }));
+            })
+          }
+        >
+          קבלת קוד QR
+        </button>
+      )}
+    </>
+  );
+}
+
+function FailedAttempt({ flow }: { flow: Attempt }) {
+  return (
+    <div role="alert">
+      {flow.errorStage && stages[flow.errorStage] && (
+        <p>
+          <strong>{stages[flow.errorStage]}</strong>
+        </p>
+      )}
+      <p>{flow.error ? (problems[flow.error] ?? 'ההתחברות נכשלה.') : 'ההתחברות נכשלה.'}</p>
+      {flow.errorStatus && flow.errorTarget && (
+        <p dir="ltr">
+          <code>
+            HTTP {flow.errorStatus} · {flow.errorTarget}
+          </code>
+        </p>
+      )}
+      {flow.errorAt && (
+        <p>
+          שעת התקלה: <bdi>{flow.errorAt}</bdi> (UTC)
+        </p>
+      )}
+      {flow.errorResponseType && <p>סוג התשובה: {responseTypes[flow.errorResponseType] ?? 'לא ידוע'}</p>}
+      {flow.errorViaNetFree && <p>זוהתה תעודת TLS של נטפרי בחיבור. נתון זה אינו קובע מי יצר את השגיאה.</p>}
+      {flow.error === 'xiaomiForbidden' && (
+        <p>
+          <a href="https://www.mi.com/global/support/contact/" target="_blank" rel="noreferrer">
+            תמיכת Xiaomi
+          </a>
+          {flow.errorViaNetFree && (
+            <>
+              {' '}
+              ·{' '}
+              <a href="https://netfree.link/quick-support" target="_blank" rel="noreferrer">
+                בירור תעבורה מול נטפרי
+              </a>
+            </>
+          )}
+        </p>
+      )}
+      {flow.error === 'xiaomiNetFree' && (
+        <p>
+          <a href="https://netfree.link/quick-support" target="_blank" rel="noreferrer">
+            תמיכת נטפרי
+          </a>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DeviceChoice({
+  flow,
+  selected,
+  operation,
+  select,
+  perform,
+  reload,
+  disconnect,
+  imported,
+  close,
+}: {
+  flow: Attempt;
+  selected: string[];
+  operation: ReturnType<typeof useOperation>;
+  select: Dispatch<SetStateAction<string[]>>;
+  perform: (action: () => Promise<void>) => void;
+  reload: (next?: Attempt | null | undefined) => void;
+  disconnect: () => Promise<void>;
+  imported: (id?: string | undefined) => void;
+  close: () => void;
+}) {
+  return (
+    <>
+      {flow.restricted && <p className="muted">לחשבון יש גישה מוגבלת לחלק מהמכשירים המשותפים.</p>}
+      {flow.devices.length ? (
+        <fieldset className="xiaomi-list">
+          <legend>בחירת מטהרים</legend>
+          {flow.devices.map(item => {
+            const result = flow.results.find(row => row.key === item.key);
+            const status = result
+              ? outcomes[result.code]
+              : !item.selectable && (item.availability === 'reachable' || item.availability === 'offline')
+                ? 'אין הרשאה מקומית זמינה בחשבון'
+                : statuses[item.availability];
+            return (
+              <label key={item.key} className="xiaomi-device">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(item.key)}
+                  disabled={
+                    operation.busy || !item.selectable || (selected.length === 16 && !selected.includes(item.key))
+                  }
+                  onChange={event => {
+                    const checked = event.target.checked;
+                    select(old => (checked ? [...old, item.key] : old.filter(key => key !== item.key)));
+                  }}
+                />
+                <span>
+                  <strong>{item.name}</strong>
+                  {item.room && <span className="muted"> · {item.room}</span>}
+                  <small>
+                    <bdi>{item.model}</bdi>
+                    {item.shared && ' · משותף'}
+                    {item.registered && ' · נוסף בעבר'}
+                  </small>
+                  <small>{status ?? 'הייבוא לא הושלם'}</small>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+      ) : (
+        <p>לא נמצאו מטהרים נתמכים באזור הזה. אפשר לבחור אזור אחר לאחר ניתוק החשבון.</p>
+      )}
+      {flow.results.length > 0 && (
+        <ul className="xiaomi-results" aria-label="תוצאות הייבוא">
+          {flow.results.map(item => (
+            <li key={item.key}>
+              <strong>{item.name}</strong> · {outcomes[item.code] ?? 'הייבוא לא הושלם'}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="actions">
+        <button
+          className="primary"
+          disabled={
+            operation.busy || !selected.some(key => flow.devices.some(item => item.key === key && item.selectable))
+          }
+          onClick={() =>
+            perform(async () => {
+              reload(await api(`/${flow.id}/import`, attempt, 'POST', { keys: selected }));
+              select([]);
+            })
+          }
+        >
+          ייבוא המטהרים שנבחרו
+        </button>
+        <button
+          disabled={operation.busy}
+          onClick={() =>
+            perform(async () => {
+              select([]);
+              reload(await api(`/${flow.id}/refresh`, attempt, 'POST'));
+            })
+          }
+        >
+          רענון רשימה
+        </button>
+        {flow.phase === 'done' && (
+          <button
+            disabled={operation.busy}
+            onClick={() =>
+              perform(async () => {
+                await disconnect();
+                imported(flow.results.find(result => result.id)?.id ?? undefined);
+                close();
+              })
+            }
+          >
+            סיום ומעבר למטהרים
+          </button>
+        )}
+      </div>
+    </>
   );
 }

@@ -140,30 +140,7 @@ export function Devices({
             </button>
           ))}
         </div>
-        <div className="climate-summary" role="group" aria-label="מצב כלל המזגנים">
-          <span>
-            <LayoutGrid size={14} aria-hidden="true" />
-            <strong>{data.devices.length}</strong> מזגנים
-          </span>
-          {connected && (
-            <>
-              <span>
-                <Power size={14} aria-hidden="true" />
-                <strong>{data.devices.filter(d => d.online && d.state.power === 1).length}</strong> פועלים
-              </span>
-              <span>
-                <i className="offline-dot" aria-hidden="true" />
-                <strong>{data.devices.filter(d => !d.online).length}</strong> לא זמינים
-              </span>
-            </>
-          )}
-          {!connected && (
-            <span role="status">
-              <i className="offline-dot" aria-hidden="true" />
-              ממתין לחיבור לשירות המקומי
-            </span>
-          )}
-        </div>
+        <Summary data={data} connected={connected} />
         <div className="device-view-tools">
           <label className="search">
             <Search size={17} />
@@ -247,33 +224,80 @@ export function Devices({
           ))}
         </div>
       )}
-      <div className="bulk-actions">
-        <div className="row-actions">
-          {!mount && (
-            <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}>
-              <Radar size={18} />
-              {scanning ? 'מחפש…' : 'גילוי מזגנים'}
-            </button>
-          )}
-          <button
-            className="secondary"
-            onClick={() => powerAll(0)}
-            disabled={viewOnlyPage() || !data.devices.length || !connected}
-          >
-            <Power size={16} />
-            כיבוי הכול
-          </button>
-          <button
-            className="primary"
-            onClick={() => powerAll(1)}
-            disabled={viewOnlyPage() || !data.devices.length || !connected}
-          >
-            <CirclePower size={16} />
-            הפעלת הכול
-          </button>
-        </div>
-        {data.discovery && <small>גילוי אחרון · {clock(data.discovery.time, true)}</small>}
-      </div>
+      <BulkActions scan={scan} scanning={scanning} connected={connected} powerAll={powerAll} data={data} />
     </section>
+  );
+}
+
+function Summary({ data, connected }: { data: Overview; connected: boolean }) {
+  return (
+    <div className="climate-summary" role="group" aria-label="מצב כלל המזגנים">
+      <span>
+        <LayoutGrid size={14} aria-hidden="true" />
+        <strong>{data.devices.length}</strong> מזגנים
+      </span>
+      {connected && (
+        <>
+          <span>
+            <Power size={14} aria-hidden="true" />
+            <strong>{data.devices.filter(d => d.online && d.state.power === 1).length}</strong> פועלים
+          </span>
+          <span>
+            <i className="offline-dot" aria-hidden="true" />
+            <strong>{data.devices.filter(d => !d.online).length}</strong> לא זמינים
+          </span>
+        </>
+      )}
+      {!connected && (
+        <span role="status">
+          <i className="offline-dot" aria-hidden="true" />
+          ממתין לחיבור לשירות המקומי
+        </span>
+      )}
+    </div>
+  );
+}
+
+function BulkActions({
+  scan,
+  scanning,
+  connected,
+  powerAll,
+  data,
+}: {
+  scan: () => Promise<void>;
+  scanning: boolean;
+  connected: boolean;
+  powerAll: (power: number) => void;
+  data: Overview;
+}) {
+  return (
+    <div className="bulk-actions">
+      <div className="row-actions">
+        {!mount && (
+          <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}>
+            <Radar size={18} />
+            {scanning ? 'מחפש…' : 'גילוי מזגנים'}
+          </button>
+        )}
+        <button
+          className="secondary"
+          onClick={() => powerAll(0)}
+          disabled={viewOnlyPage() || !data.devices.length || !connected}
+        >
+          <Power size={16} />
+          כיבוי הכול
+        </button>
+        <button
+          className="primary"
+          onClick={() => powerAll(1)}
+          disabled={viewOnlyPage() || !data.devices.length || !connected}
+        >
+          <CirclePower size={16} />
+          הפעלת הכול
+        </button>
+      </div>
+      {data.discovery && <small>גילוי אחרון · {clock(data.discovery.time, true)}</small>}
+    </div>
   );
 }

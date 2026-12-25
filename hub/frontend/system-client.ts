@@ -96,7 +96,7 @@ export interface AppStatus {
   dependency?: { ready: boolean };
 }
 
-interface SystemStatus {
+export interface SystemStatus {
   apiVersion: 1;
   apps: AppStatus[];
   operationJournal?: string;
