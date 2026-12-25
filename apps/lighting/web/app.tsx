@@ -1,6 +1,7 @@
 import { ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useState } from 'react';
+import type { Reading } from '../../../shared/ui/react/usePolling.ts';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
@@ -15,7 +16,7 @@ import {
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { Channels } from './Channels.tsx';
 import { api, clock, connect, mount, overview, result } from './contracts.ts';
-import type { Action, Profile, Rule, Schedule } from './contracts.ts';
+import type { Action, Overview, Profile, Rule, Schedule } from './contracts.ts';
 import { LampShortcut } from './LampShortcut.tsx';
 import { Profiles, icon } from './Profiles.tsx';
 import { Schedules } from './Schedules.tsx';
@@ -234,28 +235,46 @@ export function App() {
           />
         )}
       </main>
-      <NoticeStack>
-        <FloatingNotice kind="warning" message={freshnessWarning(feed)} />
-        <FloatingNotice
-          kind="warning"
-          message={
-            data?.health.components.scheduler?.state && data.health.components.scheduler.state !== 'running'
-              ? 'מנוע התזמונים אינו פעיל כרגע.'
-              : undefined
-          }
-        />
-        <FloatingNotice
-          kind="warning"
-          message={pending > 0 ? `${pending} ביצועי תזמון דורשים בדיקה` : undefined}
-          action={{ label: 'לתזמונים', run: () => changeTab('schedules') }}
-        />
-        <FloatingNotice
-          id="notice"
-          message={operation.notice}
-          kind={operation.important ? 'warning' : 'success'}
-          onDismiss={() => operation.setNotice('')}
-        />
-      </NoticeStack>
+      <Notices feed={feed} data={data} pending={pending} changeTab={changeTab} operation={operation} />
     </>
+  );
+}
+
+function Notices({
+  feed,
+  data,
+  pending,
+  changeTab,
+  operation,
+}: {
+  feed: Reading<Overview>;
+  data: Overview | undefined;
+  pending: number;
+  changeTab: (next: 'light' | 'profiles' | 'schedules' | 'settings') => void;
+  operation: ReturnType<typeof useOperation>;
+}) {
+  return (
+    <NoticeStack>
+      <FloatingNotice kind="warning" message={freshnessWarning(feed)} />
+      <FloatingNotice
+        kind="warning"
+        message={
+          data?.health.components.scheduler?.state && data.health.components.scheduler.state !== 'running'
+            ? 'מנוע התזמונים אינו פעיל כרגע.'
+            : undefined
+        }
+      />
+      <FloatingNotice
+        kind="warning"
+        message={pending > 0 ? `${pending} ביצועי תזמון דורשים בדיקה` : undefined}
+        action={{ label: 'לתזמונים', run: () => changeTab('schedules') }}
+      />
+      <FloatingNotice
+        id="notice"
+        message={operation.notice}
+        kind={operation.important ? 'warning' : 'success'}
+        onDismiss={() => operation.setNotice('')}
+      />
+    </NoticeStack>
   );
 }

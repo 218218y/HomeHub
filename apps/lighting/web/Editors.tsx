@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import { WeekdayPicker, weekOrder } from '../../../shared/ui/react/WeekdayPicker.tsx';
 import { actions, colorNumber, hex } from './contracts.ts';
 import type { Action, LampState, Profile, Rule, Schedule } from './contracts.ts';
@@ -108,115 +108,16 @@ export function ProfileEditor({
           </label>
         </div>
         <div className="fields two">
-          <fieldset>
-            <legend>ראשית</legend>
-            <label className="check">
-              <input type="checkbox" checked={main} onChange={e => setMain(e.target.checked)} />
-              דולקת
-            </label>
-            <label>
-              עוצמה
-              <input
-                name="main_brightness"
-                type="number"
-                min="1"
-                max="100"
-                required
-                disabled={!main}
-                defaultValue={initial.main_brightness ?? 50}
-              />
-            </label>
-            <label>
-              גוון בקלוין
-              <input
-                name="main_kelvin"
-                type="number"
-                min="2700"
-                max="6500"
-                required
-                disabled={!main || night}
-                defaultValue={initial.main_kelvin ?? 3800}
-              />
-            </label>
-            <label className="check">
-              <input type="checkbox" disabled={!main} checked={night} onChange={e => setNight(e.target.checked)} />
-              מצב לילה
-            </label>
-          </fieldset>
-          <fieldset>
-            <legend>הילה</legend>
-            <label className="check">
-              <input type="checkbox" checked={ambient} onChange={e => setAmbient(e.target.checked)} />
-              דולקת
-            </label>
-            <label>
-              עוצמה
-              <input
-                name="ambient_brightness"
-                type="number"
-                min="1"
-                max="100"
-                required
-                disabled={!ambient}
-                defaultValue={initial.ambient_brightness ?? 35}
-              />
-            </label>
-            <label>
-              מצב צבע
-              <select disabled={!ambient} value={color} onChange={e => setColor(e.target.value)}>
-                <option value="rgb">RGB</option>
-                <option value="white">לבן</option>
-                <option value="hsv">גוון ורוויה</option>
-              </select>
-            </label>
-            <label hidden={color !== 'rgb'}>
-              צבע
-              <input
-                type="color"
-                disabled={!ambient || color !== 'rgb'}
-                value={swatch}
-                onChange={e => setSwatch(e.target.value)}
-              />
-            </label>
-            <label hidden={color !== 'white'}>
-              גוון בקלוין
-              <input
-                name="ambient_kelvin"
-                type="number"
-                min="2700"
-                max="6500"
-                required
-                disabled={!ambient || color !== 'white'}
-                defaultValue={initial.ambient_kelvin ?? 4000}
-              />
-            </label>
-            <div hidden={color !== 'hsv'}>
-              <label>
-                גוון
-                <input
-                  name="ambient_hue"
-                  type="number"
-                  min="0"
-                  max="359"
-                  required
-                  disabled={!ambient || color !== 'hsv'}
-                  defaultValue={initial.ambient_hue ?? 30}
-                />
-              </label>
-              <label>
-                רוויה
-                <input
-                  name="ambient_saturation"
-                  type="number"
-                  min="0"
-                  max="100"
-                  required
-                  disabled={!ambient || color !== 'hsv'}
-                  defaultValue={initial.ambient_saturation ?? 65}
-                />
-              </label>
-            </div>
-          </fieldset>
+          <MainLightFields main={main} setMain={setMain} initial={initial} night={night} setNight={setNight} />
+          <AmbientLightFields
+            ambient={ambient}
+            setAmbient={setAmbient}
+            initial={initial}
+            color={color}
+            setColor={setColor}
+            swatch={swatch}
+            setSwatch={setSwatch}
+          />
         </div>
         <div className="footrow">
           <label>
@@ -441,5 +342,178 @@ export function ScheduleEditor({
         <button className="primary">שמירת התזמון</button>
       </fieldset>
     </form>
+  );
+}
+
+function MainLightFields({
+  main,
+  setMain,
+  initial,
+  night,
+  setNight,
+}: {
+  main: boolean;
+  setMain: Dispatch<SetStateAction<boolean>>;
+  initial: Partial<
+    Record<'main_power' | 'main_night' | 'ambient_power', boolean> &
+      Record<
+        | 'main_brightness'
+        | 'main_kelvin'
+        | 'ambient_brightness'
+        | 'ambient_kelvin'
+        | 'ambient_rgb'
+        | 'ambient_hue'
+        | 'ambient_saturation'
+        | 'transition_ms',
+        number
+      >
+  >;
+  night: boolean;
+  setNight: Dispatch<SetStateAction<boolean>>;
+}) {
+  return (
+    <fieldset>
+      <legend>ראשית</legend>
+      <label className="check">
+        <input type="checkbox" checked={main} onChange={e => setMain(e.target.checked)} />
+        דולקת
+      </label>
+      <label>
+        עוצמה
+        <input
+          name="main_brightness"
+          type="number"
+          min="1"
+          max="100"
+          required
+          disabled={!main}
+          defaultValue={initial.main_brightness ?? 50}
+        />
+      </label>
+      <label>
+        גוון בקלוין
+        <input
+          name="main_kelvin"
+          type="number"
+          min="2700"
+          max="6500"
+          required
+          disabled={!main || night}
+          defaultValue={initial.main_kelvin ?? 3800}
+        />
+      </label>
+      <label className="check">
+        <input type="checkbox" disabled={!main} checked={night} onChange={e => setNight(e.target.checked)} />
+        מצב לילה
+      </label>
+    </fieldset>
+  );
+}
+
+function AmbientLightFields({
+  ambient,
+  setAmbient,
+  initial,
+  color,
+  setColor,
+  swatch,
+  setSwatch,
+}: {
+  ambient: boolean;
+  setAmbient: Dispatch<SetStateAction<boolean>>;
+  initial: Partial<
+    Record<'main_power' | 'main_night' | 'ambient_power', boolean> &
+      Record<
+        | 'main_brightness'
+        | 'main_kelvin'
+        | 'ambient_brightness'
+        | 'ambient_kelvin'
+        | 'ambient_rgb'
+        | 'ambient_hue'
+        | 'ambient_saturation'
+        | 'transition_ms',
+        number
+      >
+  >;
+  color: string;
+  setColor: Dispatch<SetStateAction<string>>;
+  swatch: string;
+  setSwatch: Dispatch<SetStateAction<string>>;
+}) {
+  return (
+    <fieldset>
+      <legend>הילה</legend>
+      <label className="check">
+        <input type="checkbox" checked={ambient} onChange={e => setAmbient(e.target.checked)} />
+        דולקת
+      </label>
+      <label>
+        עוצמה
+        <input
+          name="ambient_brightness"
+          type="number"
+          min="1"
+          max="100"
+          required
+          disabled={!ambient}
+          defaultValue={initial.ambient_brightness ?? 35}
+        />
+      </label>
+      <label>
+        מצב צבע
+        <select disabled={!ambient} value={color} onChange={e => setColor(e.target.value)}>
+          <option value="rgb">RGB</option>
+          <option value="white">לבן</option>
+          <option value="hsv">גוון ורוויה</option>
+        </select>
+      </label>
+      <label hidden={color !== 'rgb'}>
+        צבע
+        <input
+          type="color"
+          disabled={!ambient || color !== 'rgb'}
+          value={swatch}
+          onChange={e => setSwatch(e.target.value)}
+        />
+      </label>
+      <label hidden={color !== 'white'}>
+        גוון בקלוין
+        <input
+          name="ambient_kelvin"
+          type="number"
+          min="2700"
+          max="6500"
+          required
+          disabled={!ambient || color !== 'white'}
+          defaultValue={initial.ambient_kelvin ?? 4000}
+        />
+      </label>
+      <div hidden={color !== 'hsv'}>
+        <label>
+          גוון
+          <input
+            name="ambient_hue"
+            type="number"
+            min="0"
+            max="359"
+            required
+            disabled={!ambient || color !== 'hsv'}
+            defaultValue={initial.ambient_hue ?? 30}
+          />
+        </label>
+        <label>
+          רוויה
+          <input
+            name="ambient_saturation"
+            type="number"
+            min="0"
+            max="100"
+            required
+            disabled={!ambient || color !== 'hsv'}
+            defaultValue={initial.ambient_saturation ?? 65}
+          />
+        </label>
+      </div>
+    </fieldset>
   );
 }

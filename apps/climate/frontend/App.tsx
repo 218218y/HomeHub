@@ -1,10 +1,24 @@
 import { ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
+import type { Dispatch, SetStateAction } from 'react';
+import type { ResolvedTheme } from '../../../shared/ui/react/presentation';
+import type { Reading } from '../../../shared/ui/react/usePolling';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarClock, LayoutGrid, Settings2, Snowflake, Zap } from 'lucide-react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader';
 import { freshnessWarning } from '../../../shared/ui/react/device-ui';
-import { api, decodeScan, mount, status, type Group, type Schedule } from './api';
+import {
+  api,
+  decodeScan,
+  mount,
+  status,
+  type Action,
+  type Device,
+  type Display,
+  type Group,
+  type Overview,
+  type Schedule,
+} from './api';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
 import { usePageRole } from '../../../shared/ui/react/usePageRole';
@@ -14,46 +28,25 @@ import { Devices, useDeviceSearch } from './Devices';
 import { GroupEditor, Groups } from './Groups';
 import { ScheduleEditor, Schedules } from './Schedules';
 import { Settings } from './Settings';
-import { useCommands } from './useCommands';
+import { useCommands, type Report } from './useCommands';
 import { useOverview } from './useOverview';
 import '../../../shared/ui/floating-notice.css';
 import './style.css';
 
 const pages = { devices: 'מזגנים', schedules: 'תזמונים', groups: 'תרחישים', settings: 'הגדרות' } as const;
 type Page = keyof typeof pages;
+const nav = { devices: LayoutGrid, schedules: CalendarClock, groups: Zap, settings: Settings2 };
 
 function initialPage(): Page {
   const key = location.hash.slice(1);
   return Object.hasOwn(pages, key) ? (key as Page) : 'devices';
 }
 
-export function App() {
-  const shortcut = shortcutMode();
-  usePageRole();
+/** The screen that the address names. Focus follows a change that was made from inside the page. */
+function usePages() {
   const [page, setPage] = useState<Page>(initialPage);
-  const [activeDevice, setActiveDevice] = useState<string | null>(null);
-  const [scheduleDevice, setScheduleDevice] = useState('');
-  const [editor, setEditor] = useState<Partial<Schedule> | null>(null);
-  const [groupEditor, setGroupEditor] = useState<Partial<Group> | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [message, setMessage] = useState('');
-  const [failure, setFailure] = useState('');
-  const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
-  const search = useDeviceSearch();
   const main = useRef<HTMLElement>(null);
   const moveFocus = useRef(false);
-  function fail(error: unknown) {
-    setFailure(error instanceof Error ? error.message : 'הפעולה לא הושלמה');
-  }
-  const { data, snapshot, theme, connected, connectedNow, freshness, refresh, changeDisplay } = useOverview(fail);
-  const { pending, commandWarnings, dismissWarning, report, closeReport, command, execute } = useCommands({
-    connectedNow,
-    refresh,
-    fail,
-    setMessage,
-    setFailure,
-  });
-
   useEffect(() => {
     const navigate = () => setPage(initialPage());
     window.addEventListener('hashchange', navigate);
@@ -70,6 +63,48 @@ export function App() {
     if (moveFocus.current) main.current?.focus({ preventScroll: true });
     moveFocus.current = false;
   }, [page]);
+  return { main, page, navigate };
+}
+
+/** How many schedules did not finish well in their latest run. */
+function runsToReview(history: NonNullable<Overview['history']>) {
+  const seenRuns = new Set<string>();
+  return history.filter(entry => {
+    if (!entry.schedule) return false; // Manual commands are not failed scheduled executions.
+    const key = entry.schedule + '/' + entry.device;
+    if (seenRuns.has(key)) return false;
+    seenRuns.add(key);
+    return ['unverified', 'clean_reverted', 'offline', 'missed', 'conflict', 'unknown', 'unsupported'].includes(
+      entry.status,
+    );
+  }).length;
+}
+
+export function App() {
+  const shortcut = shortcutMode();
+  usePageRole();
+  const [activeDevice, setActiveDevice] = useState<string | null>(null);
+  const [scheduleDevice, setScheduleDevice] = useState('');
+  const [editor, setEditor] = useState<Partial<Schedule> | null>(null);
+  const [groupEditor, setGroupEditor] = useState<Partial<Group> | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [message, setMessage] = useState('');
+  const [failure, setFailure] = useState('');
+  const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
+  const search = useDeviceSearch();
+  const { main, page, navigate } = usePages();
+  function fail(error: unknown) {
+    setFailure(error instanceof Error ? error.message : 'הפעולה לא הושלמה');
+  }
+  const { data, snapshot, theme, connected, connectedNow, freshness, refresh, changeDisplay } = useOverview(fail);
+  const { pending, commandWarnings, dismissWarning, report, closeReport, command, execute } = useCommands({
+    connectedNow,
+    refresh,
+    fail,
+    setMessage,
+    setFailure,
+  });
+
   async function mutate(path: string, method: string, body?: unknown) {
     try {
       const result = await api(path, jsonObject, method, body);
@@ -93,7 +128,6 @@ export function App() {
     }
   }
   const selected = data.devices.find(d => d.id === activeDevice);
-  const nav = { devices: LayoutGrid, schedules: CalendarClock, groups: Zap, settings: Settings2 };
   function powerAll(power: number) {
     const actions = Object.fromEntries(data.devices.map(d => [d.id, { power }]));
     setConfirm({
@@ -104,76 +138,19 @@ export function App() {
     });
   }
 
-  const seenRuns = new Set<string>();
-  const needsReview = (data.history ?? []).filter(entry => {
-    if (!entry.schedule) return false; // Manual commands are not failed scheduled executions.
-    const key = entry.schedule + '/' + entry.device;
-    if (seenRuns.has(key)) return false;
-    seenRuns.add(key);
-    return ['unverified', 'clean_reverted', 'offline', 'missed', 'conflict', 'unknown', 'unsupported'].includes(
-      entry.status,
-    );
-  }).length;
+  const needsReview = runsToReview(data.history ?? []);
   if (shortcut) {
     const device = data.devices.find(item => item.id === shortcut);
     if (!device) return <ShortcutCard name="מזגן" state={snapshot ? 'המכשיר אינו זמין' : 'טוען…'} />;
     const notice = commandWarnings.get(device.id) || failure || message;
-    return (
-      <ShortcutSurface>
-        <DeviceCard
-          device={device}
-          list={false}
-          shortcut
-          connected={connected}
-          pending={pending.includes(device.id)}
-          control={action => void command(device.id, action)}
-          scheduling={[]}
-        />
-        {notice && (
-          <p className="shortcut-card-notice" role="status">
-            {notice}
-          </p>
-        )}
-      </ShortcutSurface>
-    );
+    return <ShortcutDevice device={device} connected={connected} pending={pending} command={command} notice={notice} />;
   }
   return (
     <>
-      <AppHeader
-        title="בקרת אקלים"
-        home={mount ? '/' : '/home'}
-        theme={theme}
-        toggleTheme={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}
-      >
-        <nav aria-label="ניווט ראשי">
-          {(Object.keys(pages) as Page[]).map(key => {
-            const Icon = nav[key];
-            return (
-              <a
-                key={key}
-                href={`#${key}`}
-                aria-current={page === key ? 'page' : undefined}
-                onClick={e => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                  e.preventDefault();
-                  navigate(key);
-                }}
-              >
-                <Icon size={17} />
-                {pages[key]}
-              </a>
-            );
-          })}
-        </nav>
-      </AppHeader>
+      <Header theme={theme} changeDisplay={changeDisplay} page={page} navigate={navigate} />
       <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
         <ViewOnlyNote />
-        {page === 'devices' && !snapshot && (
-          <section className="device-loading" aria-label="מזגנים" role="status">
-            <Snowflake size={32} aria-hidden="true" />
-            <strong>{freshness === 'unavailable' ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'}</strong>
-          </section>
-        )}
+        {page === 'devices' && !snapshot && <LoadingDevices freshness={freshness} />}
         {page === 'devices' && snapshot && (
           <Devices
             data={data}
@@ -309,104 +286,274 @@ export function App() {
           }}
         />
       )}
-      {confirm && (
-        <Modal title={confirm.text} close={() => setConfirm(null)}>
-          <div className="row-actions">
-            <button
-              className="primary"
-              onClick={() => {
-                confirm.run();
-                setConfirm(null);
+      {confirm && <Confirmation confirm={confirm} setConfirm={setConfirm} />}
+      {report && (
+        <CommandReport
+          closeReport={closeReport}
+          report={report}
+          data={data}
+          connected={connected}
+          pending={pending}
+          execute={execute}
+        />
+      )}
+      <Notices
+        dialog={Boolean(selected || editor || groupEditor || confirm || report)}
+        sending={Boolean(selected && pending.includes(selected.id))}
+        freshness={freshness}
+        connected={connected}
+        data={data}
+        page={page}
+        needsReview={needsReview}
+        setScheduleDevice={setScheduleDevice}
+        navigate={navigate}
+        message={message}
+        setMessage={setMessage}
+        failure={failure}
+        setFailure={setFailure}
+        commandWarnings={commandWarnings}
+        dismissWarning={dismissWarning}
+      />
+    </>
+  );
+}
+
+function ShortcutDevice({
+  device,
+  connected,
+  pending,
+  command,
+  notice,
+}: {
+  device: Device;
+  connected: boolean;
+  pending: string[];
+  command: (id: string, action: Action) => Promise<void>;
+  notice: string;
+}) {
+  return (
+    <ShortcutSurface>
+      <DeviceCard
+        device={device}
+        list={false}
+        shortcut
+        connected={connected}
+        pending={pending.includes(device.id)}
+        control={action => void command(device.id, action)}
+        scheduling={[]}
+      />
+      {notice && (
+        <p className="shortcut-card-notice" role="status">
+          {notice}
+        </p>
+      )}
+    </ShortcutSurface>
+  );
+}
+
+function Header({
+  theme,
+  changeDisplay,
+  page,
+  navigate,
+}: {
+  theme: ResolvedTheme;
+  changeDisplay: ({ theme, ...patch }: Partial<Display>) => void;
+  page: Page;
+  navigate: (next: Page) => void;
+}) {
+  return (
+    <AppHeader
+      title="בקרת אקלים"
+      home={mount ? '/' : '/home'}
+      theme={theme}
+      toggleTheme={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}
+    >
+      <nav aria-label="ניווט ראשי">
+        {(Object.keys(pages) as Page[]).map(key => {
+          const Icon = nav[key];
+          return (
+            <a
+              key={key}
+              href={`#${key}`}
+              aria-current={page === key ? 'page' : undefined}
+              onClick={e => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                navigate(key);
               }}
             >
-              אישור
-            </button>
-            <button className="secondary" onClick={() => setConfirm(null)}>
-              ביטול
-            </button>
-          </div>
-        </Modal>
-      )}
-      {report && (
-        <Modal title="תוצאות הפעולה" close={closeReport}>
-          <div className="history-list">
-            {report.rows.map(row => (
-              <div key={row.device}>
-                <span>{data.devices.find(d => d.id === row.device)?.name || row.device.slice(-4)}</span>
-                <strong data-status={row.status}>{status[row.status] ?? row.status}</strong>
-              </div>
-            ))}
-          </div>
-          {report.rows.some(row => row.status !== 'verified' && row.outcome?.state !== 'rejected') && (
-            <p className="report-note" role="note">
-              כשהתוצאה לא אומתה, ייתכן שהפקודה כבר הגיעה למזגן. בדקו את מצבו לפני שליחת פקודה נוספת.
-            </p>
-          )}
-          {/* Only a failure the service proved happened before dispatch may be sent again. */}
-          {report.rows.some(row => row.outcome?.retryable) && (
-            <button
-              className="secondary"
-              disabled={viewOnlyPage() || !connected || report.rows.some(row => pending.includes(row.device))}
-              onClick={() =>
-                void execute(
-                  report.actions,
-                  report.group,
-                  report.rows.filter(row => row.outcome?.retryable).map(row => row.device),
-                )
-              }
-            >
-              ניסיון חוזר למזגנים שלא היו זמינים
-            </button>
-          )}
-        </Modal>
-      )}
-      <NoticeStack dialog={Boolean(selected || editor || groupEditor || confirm || report)}>
-        <FloatingNotice kind="warning" message={freshnessWarning({ freshness })} />
-        <FloatingNotice
-          kind="warning"
-          message={
-            connected && data.health && !data.health.running
-              ? data.health.components.scheduler?.state === 'running'
-                ? 'השירות מנסה להתאושש מתקלה ברקע.'
-                : 'מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.'
-              : undefined
-          }
-        />
-        <FloatingNotice
-          kind="warning"
-          message={
-            page === 'devices' && needsReview > 0 ? `${needsReview} ביצועי תזמון אחרונים דורשים בדיקה` : undefined
-          }
-          action={{
-            label: 'לתזמונים',
-            run: () => {
-              setScheduleDevice('');
-              navigate('schedules');
-            },
-          }}
-        />
-        <FloatingNotice message={message} onDismiss={() => setMessage('')} />
-        <FloatingNotice kind="warning" message={failure} onDismiss={() => setFailure('')} />
-        {/* A command warning is an explicitly owned notice. Removing its entry
-          unmounts that notice, rather than relying on FloatingNotice's retained
-          warning queue to interpret an empty message as an acknowledgement. */}
-        {[...commandWarnings].map(([id, warning]) => {
-          const source = data.devices.find(device => device.id === id)?.name || id;
-          return (
-            <FloatingNotice
-              key={JSON.stringify([id, warning, source])}
-              kind="warning"
-              message={warning}
-              source={source}
-              onDismiss={() => dismissWarning(id, warning)}
-            />
+              <Icon size={17} />
+              {pages[key]}
+            </a>
           );
         })}
-        <FloatingNotice
-          kind="pending"
-          message={selected && pending.includes(selected.id) ? 'שולח פקודה וממתין לאימות…' : undefined}
-        />
-      </NoticeStack>
-    </>
+      </nav>
+    </AppHeader>
+  );
+}
+
+function CommandReport({
+  closeReport,
+  report,
+  data,
+  connected,
+  pending,
+  execute,
+}: {
+  closeReport: () => void;
+  report: Report;
+  data: Overview;
+  connected: boolean;
+  pending: string[];
+  execute: (actions: Record<string, Action>, group?: Group | undefined, only?: string[] | undefined) => Promise<void>;
+}) {
+  return (
+    <Modal title="תוצאות הפעולה" close={closeReport}>
+      <div className="history-list">
+        {report.rows.map(row => (
+          <div key={row.device}>
+            <span>{data.devices.find(d => d.id === row.device)?.name || row.device.slice(-4)}</span>
+            <strong data-status={row.status}>{status[row.status] ?? row.status}</strong>
+          </div>
+        ))}
+      </div>
+      {report.rows.some(row => row.status !== 'verified' && row.outcome?.state !== 'rejected') && (
+        <p className="report-note" role="note">
+          כשהתוצאה לא אומתה, ייתכן שהפקודה כבר הגיעה למזגן. בדקו את מצבו לפני שליחת פקודה נוספת.
+        </p>
+      )}
+      {/* Only a failure the service proved happened before dispatch may be sent again. */}
+      {report.rows.some(row => row.outcome?.retryable) && (
+        <button
+          className="secondary"
+          disabled={viewOnlyPage() || !connected || report.rows.some(row => pending.includes(row.device))}
+          onClick={() =>
+            void execute(
+              report.actions,
+              report.group,
+              report.rows.filter(row => row.outcome?.retryable).map(row => row.device),
+            )
+          }
+        >
+          ניסיון חוזר למזגנים שלא היו זמינים
+        </button>
+      )}
+    </Modal>
+  );
+}
+
+function Notices({
+  dialog,
+  sending,
+  freshness,
+  connected,
+  data,
+  page,
+  needsReview,
+  setScheduleDevice,
+  navigate,
+  message,
+  setMessage,
+  failure,
+  setFailure,
+  commandWarnings,
+  dismissWarning,
+}: {
+  dialog: boolean;
+  sending: boolean;
+  freshness: Reading<unknown>['freshness'];
+  connected: boolean;
+  data: Overview;
+  page: Page;
+  needsReview: number;
+  setScheduleDevice: Dispatch<SetStateAction<string>>;
+  navigate: (next: Page) => void;
+  message: string;
+  setMessage: Dispatch<SetStateAction<string>>;
+  failure: string;
+  setFailure: Dispatch<SetStateAction<string>>;
+  commandWarnings: ReadonlyMap<string, string>;
+  dismissWarning: (id: string, warning: string) => void;
+}) {
+  return (
+    <NoticeStack dialog={dialog}>
+      <FloatingNotice kind="warning" message={freshnessWarning({ freshness })} />
+      <FloatingNotice
+        kind="warning"
+        message={
+          connected && data.health && !data.health.running
+            ? data.health.components.scheduler?.state === 'running'
+              ? 'השירות מנסה להתאושש מתקלה ברקע.'
+              : 'מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.'
+            : undefined
+        }
+      />
+      <FloatingNotice
+        kind="warning"
+        message={page === 'devices' && needsReview > 0 ? `${needsReview} ביצועי תזמון אחרונים דורשים בדיקה` : undefined}
+        action={{
+          label: 'לתזמונים',
+          run: () => {
+            setScheduleDevice('');
+            navigate('schedules');
+          },
+        }}
+      />
+      <FloatingNotice message={message} onDismiss={() => setMessage('')} />
+      <FloatingNotice kind="warning" message={failure} onDismiss={() => setFailure('')} />
+      {/* A command warning is an explicitly owned notice. Removing its entry
+          unmounts that notice, rather than relying on FloatingNotice's retained
+          warning queue to interpret an empty message as an acknowledgement. */}
+      {[...commandWarnings].map(([id, warning]) => {
+        const source = data.devices.find(device => device.id === id)?.name || id;
+        return (
+          <FloatingNotice
+            key={JSON.stringify([id, warning, source])}
+            kind="warning"
+            message={warning}
+            source={source}
+            onDismiss={() => dismissWarning(id, warning)}
+          />
+        );
+      })}
+      <FloatingNotice kind="pending" message={sending ? 'שולח פקודה וממתין לאימות…' : undefined} />
+    </NoticeStack>
+  );
+}
+
+function Confirmation({
+  confirm,
+  setConfirm,
+}: {
+  confirm: { text: string; run: () => void };
+  setConfirm: Dispatch<SetStateAction<{ text: string; run: () => void } | null>>;
+}) {
+  return (
+    <Modal title={confirm.text} close={() => setConfirm(null)}>
+      <div className="row-actions">
+        <button
+          className="primary"
+          onClick={() => {
+            confirm.run();
+            setConfirm(null);
+          }}
+        >
+          אישור
+        </button>
+        <button className="secondary" onClick={() => setConfirm(null)}>
+          ביטול
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function LoadingDevices({ freshness }: { freshness: 'loading' | 'unavailable' | 'current' | 'refreshing' | 'stale' }) {
+  return (
+    <section className="device-loading" aria-label="מזגנים" role="status">
+      <Snowflake size={32} aria-hidden="true" />
+      <strong>{freshness === 'unavailable' ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'}</strong>
+    </section>
   );
 }

@@ -15,7 +15,7 @@ import {
   refreshTime,
   validId,
 } from './system-client.ts';
-import type { AppStatus, JobStatus, SystemBackup } from './system-client.ts';
+import type { AppStatus, JobStatus, MaintenanceJob, SystemBackup, SystemEvent, SystemStatus } from './system-client.ts';
 import { useMaintenance } from './useMaintenance.ts';
 
 const date = (value: number | string | null) => (value ? new Date(value).toLocaleString('he-IL') : '—');
@@ -440,44 +440,12 @@ export function Management() {
         ))}
       </NoticeStack>
       {shadow && (
-        <section className="system-panel" aria-labelledby="shadow-title">
-          <h2 id="shadow-title">בית משותף במצב תצוגה</h2>
-          {shadow.name && <p>{shadow.name}</p>}
-          <p>
-            {new Map([
-              ['configurationError', 'הגדרות המחשב אינן תקינות.'],
-              ['signInRequired', 'נדרשת התחברות של חשבון המחשב.'],
-              ['pending', 'המחשב ממתין לאישור בעל הבית.'],
-              ['offline', 'הסנכרון כרגע אינו זמין.'],
-              ['denied', 'למחשב אין הרשאה לבית.'],
-              ['synced', 'תמונת המצב הביתית מסונכרנת.'],
-            ]).get(shadow.state) ?? 'מצב הסנכרון אינו זמין.'}
-          </p>
-          {shadow.lastSync && <p>סנכרון אחרון {new Date(shadow.lastSync).toLocaleString('he-IL')}</p>}
-          {lightingPilot && lightingPilot.state !== 'disabled' ? (
-            <p>
-              {new Map([
-                ['configurationError', 'הגדרות פיילוט התאורה אינן תקינות.'],
-                ['waitingForSync', 'פיילוט התאורה ממתין לסנכרון של המחשב והמנורה.'],
-                ['waitingForApproval', 'פיילוט התאורה ממתין לאישור.'],
-                ['checkingDevice', 'החיבור למנורה נבדק.'],
-                ['maintenance', 'תזמון מנורת הפיילוט מושהה עד להשלמת תחזוקת התאורה.'],
-                ['deviceUnavailable', 'פיילוט התאורה אינו יכול לאמת את המנורה או את החיבור לתיאום.'],
-                ['uncertain', 'פיילוט התאורה ממתין לבירור פעולה של בעל הבית.'],
-                [
-                  'ready',
-                  lightingPilot.writeReady
-                    ? 'המחשב כשיר לתזמון הדלקה וכיבוי של מנורת הפיילוט.'
-                    : 'כשירות התאורה נבדקת.',
-                ],
-              ]).get(lightingPilot.state)}
-            </p>
-          ) : (
-            <p>פעולות חומרה מושהות במחשב הזה.</p>
-          )}
-          {uncertainLightingEvidence && <p>{uncertainLightingEvidence}</p>}
-          {system.freshness === 'current' && shadow.state === 'synced' && <SharedConfiguration />}
-        </section>
+        <ShadowPanel
+          shadow={shadow}
+          lightingPilot={lightingPilot}
+          uncertainLightingEvidence={uncertainLightingEvidence}
+          system={system}
+        />
       )}
       <section aria-labelledby="services-title">
         <h2 id="services-title">רכיבים</h2>
@@ -536,49 +504,110 @@ export function Management() {
             </ul>
           )}
         </section>
-        <section className="system-panel" aria-labelledby="events-title">
-          <h2 id="events-title">יומן פעולות</h2>
-          <Freshness reading={events} />
-          {events.value && (
-            <ul className="system-feed" id="events">
-              {!events.value.length && <li>אין פעולות ביומן.</li>}
-              {events.value
-                .slice(-10)
-                .reverse()
-                .map((entry, index) => (
-                  <li key={entry.date + entry.id + index}>
-                    {[
-                      date(entry.date),
-                      entry.id,
-                      actionLabel(entry.action),
-                      outcomes[entry.outcome] ?? entry.outcome,
-                    ].join(' · ')}
-                  </li>
-                ))}
-            </ul>
-          )}
-        </section>
-        <section className="system-panel" aria-labelledby="operations-title">
-          <h2 id="operations-title">משימות תחזוקה</h2>
-          <Freshness reading={operations} />
-          {operations.value && (
-            <ul className="system-feed" id="operations">
-              {!jobs.length && <li>אין משימות תחזוקה.</li>}
-              {jobs.slice(0, 8).map(job => (
-                <li key={job.id}>
-                  {[date(job.queuedAt), actions[job.action] ?? job.action, job.args[0], states[job.status]].join(' · ')}
-                  {' · '}
-                  <bdi dir="ltr">{job.id.slice(0, 8)}</bdi>
-                  {!pendingJob(job) && <div>{operationResult(job)}</div>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <EventsPanel events={events} />
+        <OperationsPanel operations={operations} jobs={jobs} />
       </div>
       <a href="/api/v1/system/support" download="homehub-support.json">
         הורדת דוח תמיכה מצונזר
       </a>
     </>
+  );
+}
+
+type ShadowStatus = NonNullable<SystemStatus['cluster']>;
+function ShadowPanel({
+  shadow,
+  lightingPilot,
+  uncertainLightingEvidence,
+  system,
+}: {
+  shadow: ShadowStatus;
+  lightingPilot: ShadowStatus['lightingPilot'];
+  uncertainLightingEvidence: string | null | undefined;
+  system: Reading<SystemStatus>;
+}) {
+  return (
+    <section className="system-panel" aria-labelledby="shadow-title">
+      <h2 id="shadow-title">בית משותף במצב תצוגה</h2>
+      {shadow.name && <p>{shadow.name}</p>}
+      <p>
+        {new Map([
+          ['configurationError', 'הגדרות המחשב אינן תקינות.'],
+          ['signInRequired', 'נדרשת התחברות של חשבון המחשב.'],
+          ['pending', 'המחשב ממתין לאישור בעל הבית.'],
+          ['offline', 'הסנכרון כרגע אינו זמין.'],
+          ['denied', 'למחשב אין הרשאה לבית.'],
+          ['synced', 'תמונת המצב הביתית מסונכרנת.'],
+        ]).get(shadow.state) ?? 'מצב הסנכרון אינו זמין.'}
+      </p>
+      {shadow.lastSync && <p>סנכרון אחרון {new Date(shadow.lastSync).toLocaleString('he-IL')}</p>}
+      {lightingPilot && lightingPilot.state !== 'disabled' ? (
+        <p>
+          {new Map([
+            ['configurationError', 'הגדרות פיילוט התאורה אינן תקינות.'],
+            ['waitingForSync', 'פיילוט התאורה ממתין לסנכרון של המחשב והמנורה.'],
+            ['waitingForApproval', 'פיילוט התאורה ממתין לאישור.'],
+            ['checkingDevice', 'החיבור למנורה נבדק.'],
+            ['maintenance', 'תזמון מנורת הפיילוט מושהה עד להשלמת תחזוקת התאורה.'],
+            ['deviceUnavailable', 'פיילוט התאורה אינו יכול לאמת את המנורה או את החיבור לתיאום.'],
+            ['uncertain', 'פיילוט התאורה ממתין לבירור פעולה של בעל הבית.'],
+            [
+              'ready',
+              lightingPilot.writeReady ? 'המחשב כשיר לתזמון הדלקה וכיבוי של מנורת הפיילוט.' : 'כשירות התאורה נבדקת.',
+            ],
+          ]).get(lightingPilot.state)}
+        </p>
+      ) : (
+        <p>פעולות חומרה מושהות במחשב הזה.</p>
+      )}
+      {uncertainLightingEvidence && <p>{uncertainLightingEvidence}</p>}
+      {system.freshness === 'current' && shadow.state === 'synced' && <SharedConfiguration />}
+    </section>
+  );
+}
+
+function EventsPanel({ events }: { events: Reading<SystemEvent[]> }) {
+  return (
+    <section className="system-panel" aria-labelledby="events-title">
+      <h2 id="events-title">יומן פעולות</h2>
+      <Freshness reading={events} />
+      {events.value && (
+        <ul className="system-feed" id="events">
+          {!events.value.length && <li>אין פעולות ביומן.</li>}
+          {events.value
+            .slice(-10)
+            .reverse()
+            .map((entry, index) => (
+              <li key={entry.date + entry.id + index}>
+                {[date(entry.date), entry.id, actionLabel(entry.action), outcomes[entry.outcome] ?? entry.outcome].join(
+                  ' · ',
+                )}
+              </li>
+            ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function OperationsPanel({ operations, jobs }: { operations: Reading<MaintenanceJob[]>; jobs: MaintenanceJob[] }) {
+  return (
+    <section className="system-panel" aria-labelledby="operations-title">
+      <h2 id="operations-title">משימות תחזוקה</h2>
+      <Freshness reading={operations} />
+      {operations.value && (
+        <ul className="system-feed" id="operations">
+          {!jobs.length && <li>אין משימות תחזוקה.</li>}
+          {jobs.slice(0, 8).map(job => (
+            <li key={job.id}>
+              {[date(job.queuedAt), actions[job.action] ?? job.action, job.args[0], states[job.status]].join(' · ')}
+              {' · '}
+              <bdi dir="ltr">{job.id.slice(0, 8)}</bdi>
+              {!pendingJob(job) && <div>{operationResult(job)}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
