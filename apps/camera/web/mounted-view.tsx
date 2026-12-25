@@ -5,7 +5,11 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { IconAsset } from '../../../shared/ui/react/Icon.tsx';
 
-const icons = new URL('icons.svg', new URL(/* @vite-ignore */ '.', import.meta.url)).href;
+/** The drawings of the icons stand beside this script. */
+export const icons = new URL('icons.svg', new URL(/* @vite-ignore */ '.', import.meta.url)).pathname;
+
+/** An attribute that says something only by being there. */
+export const flag = (set: boolean) => (set ? '' : undefined);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
@@ -29,14 +33,19 @@ export function mountView<State extends object>(element: Element, View: Componen
         </IconAsset.Provider>,
       ),
     );
+  function update(patch: Partial<State>) {
+    const next = { ...state, ...patch };
+    const changed = (Object.keys(patch) as (keyof State)[]).some(key => !same(state[key], next[key]));
+    if (!mounted || !changed) return;
+    state = next;
+    paint();
+  }
   paint();
   return {
-    update(patch: Partial<State>) {
-      const next = { ...state, ...patch };
-      const changed = (Object.keys(patch) as (keyof State)[]).some(key => !same(state[key], next[key]));
-      if (!mounted || !changed) return;
-      state = next;
-      paint();
+    update,
+    /** Changes some of the values that belong together under one name. */
+    updatePart<Key extends keyof State>(key: Key, patch: Partial<State[Key]>) {
+      update({ [key]: { ...state[key], ...patch } } as unknown as Partial<State>);
     },
     dispose() {
       mounted = false;

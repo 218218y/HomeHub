@@ -1,4 +1,5 @@
-import { mount } from './runtime.js';
+// One workspace of recordings: it joins the ruler of the day, the player, the events and the clip that can be saved, and
+// reads the card of the camera for them.
 import { archiveRequests } from './archive-requests.js';
 import { archiveEvents } from './archive-events.js';
 import { neighbourDays } from './archive-neighbours.js';
@@ -28,7 +29,7 @@ import { archiveState } from './archive-parts.js';
 
 /**
  * @template {Target} T
- * @param {HTMLElement} workspace
+ * @param {import('./camera-shell.js').ArchiveWorkspace} view
  * @param {{
  *   active?: boolean, externalFullscreen?: boolean, zoomMode?: () => 'page' | 'focus' | 'fullscreen' | undefined,
  *   claim?: (group: string | undefined) => void, blocked?: () => boolean,
@@ -38,11 +39,12 @@ import { archiveState } from './archive-parts.js';
  *   onPosition?: (at: number) => void, onFrame?: () => void, onReady?: () => void, onUnavailable?: () => void,
  *   onReadOutcome?: (outcome: 'catalog' | 'catalog-error' | 'gap' | 'ended' | 'error') => void,
  *   onNavigate?: (at: number, options: {person?: number | undefined}) => boolean,
- *   onTogglePlayback?: () => void, sharedInstant?: () => number | undefined, emptyMessage?: string
+ *   onTogglePlayback?: () => void, onTimeline?: (open: boolean) => void, sharedInstant?: () => number | undefined,
+ *   recordAudio?: () => boolean, emptyMessage?: string
  * }} [options]
  */
 export function archiveController(
-  workspace,
+  view,
   {
     active = true,
     externalFullscreen,
@@ -61,19 +63,12 @@ export function archiveController(
     onReadOutcome,
     onNavigate,
     onTogglePlayback,
+    onTimeline = () => {},
     sharedInstant = () => undefined,
+    recordAudio,
     emptyMessage = 'אין הקלטה בשעה שנבחרה.',
   } = {},
 ) {
-  /** @param {string} selector */
-  const element = selector => /** @type {HTMLElement} */ (workspace.querySelector(selector));
-  /** @param {string} selector @returns {HTMLElement | null} */
-  const optional = selector => workspace.querySelector(selector);
-  const status = element('.archive-navigation-status');
-  const captureNote = optional('.archive-capture-local-only');
-  if (captureNote && mount) captureNote.hidden = false;
-  const gap = element('.archive-gap-next');
-  const screen = element('.archive-screen');
   /** @type {string[]} */
   let nearbyDays = [];
   const lifetime = new AbortController();
@@ -83,8 +78,7 @@ export function archiveController(
   // The parts call each other, so they share one object and each adds what it offers.
   const archive = /** @type {import('./archive-parts.js').Archive<T>} */ ({
     state,
-    status,
-    gap,
+    view,
     lifetime,
     requests,
     externalFullscreen,
@@ -101,7 +95,9 @@ export function archiveController(
   });
   Object.assign(archive, archiveCatalog(archive), archiveReading(archive), archiveMessages(archive));
   // The presentation reports whether the timeline is visible while it is being created.
-  archive.events = archiveEvents(workspace, {
+  archive.events = archiveEvents({
+    show: patch => view.updatePart('events', patch),
+    closePanel: () => archive.presentation.closeMenu('events'),
     rail: () => archive.rail,
     signal: lifetime.signal,
     camera: () => state.camera,
@@ -121,31 +117,26 @@ export function archiveController(
     ...neighbourReads(archive),
     // The selected day and an explicit search come first.
     mayReadPeople: () =>
-      Boolean(
-        archive.events.supported &&
-        state.camera?.features?.eventMetadata &&
-        timelineVisible &&
-        !document.hidden &&
-        !archive.events.busy,
-      ),
+      Boolean(state.camera?.features?.eventMetadata && timelineVisible && !document.hidden && !archive.events.busy),
     show: days => archive.rail.setNeighbours(days),
   });
 
-  archive.presentation = archivePresentation(workspace, {
+  archive.presentation = archivePresentation(view, {
     onFullscreenChange: full => createdPlayer?.setZoomMode(zoomMode?.() ?? (full ? 'fullscreen' : 'page')),
     initiallyActive: active,
     externalFullscreen,
     onTimelineVisibility: visible => {
       timelineVisible = visible;
+      onTimeline(visible);
       if (visible) {
         archive.events.schedule();
         archive.neighbours.want(nearbyDays);
       } else archive.events.pause();
     },
   });
-  archive.rail = archiveTimeline(element('.archive-day-rail'), {
-    createView: mountArchiveTimeline,
-    controlsRoot: externalFullscreen ? element('.camera-archive-actions') : element('.archive-day-rail'),
+  archive.rail = archiveTimeline({
+    createView: actions => mountArchiveTimeline(view.overlay, actions),
+    onShown: rail => view.update({ rail }),
     onSeek: at => void archive.navigateTo(at),
     onPerson: archive.navigateToPerson,
     onPersonSearch: (...search) => archive.events.search(...search),
@@ -169,7 +160,7 @@ export function archiveController(
         void archive.navigateTo(chosen);
         return;
       }
-      const loaded = await (beforeRead && screen.hidden
+      const loaded = await (beforeRead && view.screen.hidden
         ? archive.readCached({ date: day })
         : archive.load({ date: day }));
       if (!lifetime.signal.aborted && loaded?.date === day)
@@ -178,10 +169,9 @@ export function archiveController(
   });
 
   archive.player = recordingPlayer({
-    screen,
-    controls: element('.recording-controls'),
-    status: element('.archive-player-status'),
-    iconBase: mount,
+    screen: view.screen,
+    show: patch => view.updatePart('player', patch),
+    recordAudio,
     onSeek: (at, { sameMoment = false } = {}) =>
       void archive.seek(at, {
         clip: state.boundedClip,
@@ -200,14 +190,27 @@ export function archiveController(
   createdPlayer = archive.player;
   archive.player.setZoomMode(zoomMode?.() ?? (archive.presentation.fullscreen ? 'fullscreen' : 'page'));
 
-  archive.exportStrip = optional('.archive-export') && archiveExport(workspace, exportHost(archive));
-  gap.addEventListener(
-    'click',
-    () => {
-      if (state.nextAt !== undefined) void archive.navigateTo(state.nextAt);
+  const { clipRange } = view;
+  archive.exportStrip =
+    clipRange &&
+    archiveExport({
+      range: clipRange,
+      show: patch => view.updatePart('clip', patch),
+      ...exportHost(archive),
+    });
+  view.update({
+    actions: {
+      player: archive.player.controls,
+      clip: archive.exportStrip?.actions,
+      menu: menu => archive.presentation.chooseMenu(menu),
+      timeline: archive.presentation.toggleTimeline,
+      fullscreen: archive.presentation.toggleFullscreen,
+      later() {
+        if (state.nextAt !== undefined) void archive.navigateTo(state.nextAt);
+      },
+      event: archive.events.choose,
     },
-    { signal: lifetime.signal },
-  );
+  });
 
   return {
     presentation: archive.presentation,
@@ -239,7 +242,6 @@ export function archiveController(
       if (lifetime.signal.aborted) return;
       archive.stop();
       archive.rail.dispose();
-      archive.events.dispose();
       archive.exportStrip?.dispose();
       archive.presentation.dispose();
       lifetime.abort();

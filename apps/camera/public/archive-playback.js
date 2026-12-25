@@ -72,7 +72,7 @@ export function playbackReports(archive, onPosition) {
  * What the strip for saving a clip asks of the workspace.
  * @template {import('./archive-controller.js').Target} T
  * @param {import('./archive-parts.js').Archive<T>} archive
- * @returns {Parameters<typeof import('./archive-export.js').archiveExport>[1]}
+ * @returns {Omit<Parameters<typeof import('./archive-export.js').archiveExport>[0], 'range' | 'show'>}
  */
 export function exportHost(archive) {
   const { state, requests } = archive;

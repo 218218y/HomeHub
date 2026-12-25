@@ -1764,10 +1764,13 @@ async function exerciseContinuous(browser) {
     assert.equal(await page.locator('.view-settings').evaluate(panel => panel.open), false);
     const scrub = await page.evaluate(async at => {
       const { archiveExport } = await import('/assets/archive-export.js');
-      const root = document.querySelector('#camera-archive .archive-playback').cloneNode(true);
       const selections = [];
-      const strip = archiveExport(root, { play: (clip, timestamp) => selections.push({ clip, timestamp }) });
-      const slider = root.querySelector('.recording-progress input');
+      const slider = Object.assign(document.createElement('input'), { type: 'range' });
+      const strip = archiveExport({
+        range: slider,
+        show: () => undefined,
+        play: (clip, timestamp) => selections.push({ clip, timestamp }),
+      });
       const a = { start: at, duration: 2 },
         b = { start: at + 2, duration: 4 };
       strip.select(a, at, {});
@@ -2228,10 +2231,7 @@ async function exerciseContinuous(browser) {
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
     if (await tile.locator('.archive-screen video').evaluate(video => video.muted))
       await clickTransient(page, tile.locator('.recording-audio'));
-    await tile.locator('.recording-volume').evaluate(input => {
-      input.value = '43';
-      input.dispatchEvent(new Event('input'));
-    });
+    await tile.locator('.recording-volume').fill('43');
     await trigger.focus();
     await page.keyboard.press('Escape');
     await dock.waitFor({ state: 'hidden' });

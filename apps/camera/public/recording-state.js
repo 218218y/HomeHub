@@ -1,6 +1,7 @@
 // What one recording player knows about its picture. Its parts read and change this object only,
 // so that a stop or a new choice is seen by all of them at once.
 import { savedCameraAudio } from './layout-preference.js';
+import { noRecording } from './live-recording.js';
 
 /**
  * @typedef {{start: number, duration: number, event?: boolean}} Clip
@@ -25,6 +26,7 @@ import { savedCameraAudio } from './layout-preference.js';
  * @property {number} startOffset
  * @property {number} mediaSpeed Camera seconds in one second of the received media.
  * @property {number} requestedSpeed
+ * @property {number} speed The speed of the viewing now.
  * @property {number} continuousRate The speed chosen for continuous viewing.
  * @property {number} clipRate The speed chosen for single clips.
  * @property {boolean} continuous
@@ -59,6 +61,35 @@ import { savedCameraAudio } from './layout-preference.js';
  * @property {number} playAttempt
  */
 
+/**
+ * What the page shows of the player: its buttons, the line under the picture, and the text in place of a picture.
+ * The video itself stays with the player.
+ * @typedef {{
+ *   controls: boolean, playing: boolean, shared: boolean, recovery: string | undefined, message: string,
+ *   placeholder: boolean, prompt: string | undefined, muted: boolean, silence: 'fast' | 'blocked' | undefined,
+ *   volume: number, speed: number, fast: boolean, recording: import('./live-recording.js').RecordingView
+ * }} PlayerView
+ * `shared` means that the play button belongs to several cameras on one clock. `recovery` is what the button that
+ * continues after a stop does. Without a `prompt`, the page says what can be chosen. `silence` is why there is no sound
+ * although it was asked for, and `fast` allows the speeds that only a continuous recording has.
+ */
+/** Before anything was chosen. @type {PlayerView} */
+export const idlePlayer = {
+  controls: false,
+  playing: false,
+  shared: false,
+  recovery: undefined,
+  message: '',
+  placeholder: true,
+  prompt: undefined,
+  muted: true,
+  silence: undefined,
+  volume: 1,
+  speed: 1,
+  fast: true,
+  recording: noRecording,
+};
+
 export const gapMessage = 'הניגון נעצר בין טווחים שנטענו. אפשר להמשיך מהתמונה הזמינה הבאה.';
 export const waitingMessage = 'ממתין להמשך ההקלטה…';
 export const recoveringMessage = 'מחדש ניגון מהתמונה האחרונה…';
@@ -78,6 +109,7 @@ export function playerState() {
     startOffset: 0,
     mediaSpeed: 1,
     requestedSpeed: 1,
+    speed: 1,
     continuousRate: 1,
     clipRate: 1,
     continuous: true,

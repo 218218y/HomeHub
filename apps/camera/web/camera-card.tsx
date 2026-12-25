@@ -5,8 +5,9 @@ import { createPortal } from 'react-dom';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import type { RecordingView } from '../public/live-recording.js';
 import type { TalkView } from '../public/live-talk.js';
+import { cardTimeline } from './archive-workspace.tsx';
 import { LiveQualityControls, type Profile, type Quality } from './live-quality.tsx';
-import { mountView } from './mounted-view.tsx';
+import { flag, mountView } from './mounted-view.tsx';
 import { MovementPad, type Direction } from './movement-pad.tsx';
 import { RecordButton, RecordingStatus } from './recording-controls.tsx';
 import { TalkButton, TalkStatus } from './talk-controls.tsx';
@@ -35,6 +36,8 @@ type CardView = Identity & {
   catalogPending: boolean;
   /** The camera has recordings to look at. */
   recordings: boolean;
+  /** Whether their timeline is open, once the card has one. */
+  timelineOpen: boolean | undefined;
   menuOpen: boolean;
   settings: boolean;
   large: boolean;
@@ -93,6 +96,7 @@ const unread: Omit<CardView, keyof Identity> = {
   interrupted: false,
   catalogPending: false,
   recordings: false,
+  timelineOpen: undefined,
   menuOpen: false,
   settings: false,
   large: false,
@@ -145,9 +149,6 @@ export function mountCameraCard(grid: Element, identity: Identity, actions: Acti
   };
 }
 
-/** An attribute that says something only by being there. */
-const flag = (set: boolean) => (set ? '' : undefined);
-
 /** The card stands directly in the grid, where the layout and the reordering move it. */
 function CameraCard(view: CardProps) {
   const { actions, quality } = view;
@@ -170,7 +171,8 @@ function CameraCard(view: CardProps) {
         type="button"
         className="archive-timeline-trigger"
         aria-label="ציר הקלטות"
-        aria-expanded="false"
+        aria-expanded={view.timelineOpen ?? false}
+        aria-controls={view.timelineOpen === undefined ? undefined : cardTimeline(view.id)}
         hidden={!view.recordings}
         onPointerEnter={event => {
           if (event.pointerType === 'mouse') actions.approachTimeline();

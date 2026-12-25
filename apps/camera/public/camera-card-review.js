@@ -3,26 +3,57 @@
 // which card is under review and owns the archive claim; `host` is that boundary.
 import { archiveController } from './archive-controller.js';
 import { localParts } from './archive-timeline.js';
+import { emptyWorkspace } from './archive-view.js';
+import { mountCardWorkspace } from './camera-shell.js';
 
 /**
  * @typedef {import('./archive-contracts.js').Catalog} Catalog
  * @typedef {'live' | 'catalog' | 'opening' | 'archive'} Phase
  * @typedef {import('./archive-controller.js').Target & {
- *   card: HTMLElement, layer: HTMLElement, live: boolean, wanted: boolean, soundEnabled: boolean,
- *   audioBlocked?: boolean, archiveVolume?: number | undefined, tile: {closeQuality: () => void},
- *   talk: {stopAndConfirm: () => Promise<boolean>}, cancelMove: () => void,
+ *   card: HTMLElement, live: boolean, wanted: boolean, soundEnabled: boolean, audioBlocked?: boolean,
+ *   archiveVolume?: number | undefined, talk: {stopAndConfirm: () => Promise<boolean>}, cancelMove: () => void,
+ *   tile: {screen: HTMLElement, closeQuality: () => void, update: (patch: {timelineOpen: boolean}) => void},
  *   controlOpening?: AbortController | undefined
  * }} ReviewCamera
+ *
+ * What the card shows of the review itself, beside the workspace of the recordings.
+ * @typedef {{
+ *   shown: boolean, picture: boolean, phase: Phase, ready: boolean, working: boolean, mode: string, catalog: string,
+ *   clock: string, day: string
+ * }} DockView
+ * `picture` shows the recording over the live picture. The list of recordings is `ready` once it was read, and `catalog`
+ * says how old it is. `clock` is the time of the live picture.
+ *
+ * @typedef {{
+ *   load: () => void, returnLive: () => void, browse: () => void, day: (day: string) => void
+ * }} DockActions
  */
+/** Before the review of the camera is opened. @type {DockView} */
+const closedDock = {
+  shown: false,
+  picture: false,
+  phase: 'live',
+  ready: false,
+  working: false,
+  mode: '',
+  catalog: '',
+  clock: '',
+  day: '',
+};
 
 /** @type {Partial<Record<string, string>>} */
 const catalogLabels = { stale: 'רשימה שמורה', partial: 'רשימה חלקית' };
+const checkedAt = new Intl.DateTimeFormat('he-IL', {
+  timeZone: 'Asia/Jerusalem',
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
 
 /**
  * @template {ReviewCamera} T
  * @param {T} camera
  * @param {{
- *   readonly template: HTMLTemplateElement, zoomMode: (camera: T) => 'page' | 'focus' | 'fullscreen',
+ *   zoomMode: (camera: T) => 'page' | 'focus' | 'fullscreen', recordAudio: () => boolean,
  *   siblings: (camera: T) => T[], cancelFocusRequest: () => void, releaseControl: (camera: T) => Promise<void>,
  *   defaultVolume: () => number, warmingUp: (camera: T) => boolean, phaseChanged: () => void,
  *   scheduleCatalogueRefresh: (delay: number) => void, claim: (group: string) => void,
@@ -30,29 +61,12 @@ const catalogLabels = { stale: 'רשימה שמורה', partial: 'רשימה ח�
  * }} host
  */
 export function bindCardReview(camera, host) {
-  const fragment = /** @type {DocumentFragment} */ (host.template.content.cloneNode(true));
-  const surface = /** @type {HTMLElement} */ (fragment.querySelector('.archive-screen'));
-  const dock = /** @type {HTMLElement} */ (fragment.querySelector('.archive-overlay'));
-  /** @param {string} selector */
-  const part = selector => /** @type {HTMLElement} */ (dock.querySelector(selector));
-  const current = part('.camera-archive-mode');
-  const browse = part('.camera-archive-browse');
-  const load = /** @type {HTMLButtonElement} */ (part('.camera-archive-load'));
-  const live = part('.camera-archive-return');
-  const catalogInfo = part('.camera-archive-catalog-info');
-  const calendar = /** @type {HTMLDetailsElement} */ (part('.camera-archive-calendar'));
-  const day = /** @type {HTMLInputElement} */ (calendar.querySelector('input'));
-  const liveClock = part('.camera-archive-live-clock');
-  const information = /** @type {HTMLDetailsElement} */ (part('.camera-archive-information'));
-  const screen = /** @type {HTMLElement} */ (camera.layer.parentElement);
-  screen.append(surface, /** @type {HTMLElement} */ (fragment.querySelector('.archive-time-preview')));
-  camera.card.append(dock);
-  dock.hidden = true;
-  const checkedAt = new Intl.DateTimeFormat('he-IL', {
-    timeZone: 'Asia/Jerusalem',
-    dateStyle: 'short',
-    timeStyle: 'short',
-  });
+  const view = mountCardWorkspace(
+    { id: camera.id, card: camera.card, screen: camera.tile.screen },
+    closedDock,
+    { load: loadRecordings, returnLive: () => returnLive(true), browse: () => host.browse(camera), day: chooseDay },
+    emptyWorkspace,
+  );
   /** @type {string | undefined} */
   let ownerGroup;
   let opened = false;
@@ -70,10 +84,12 @@ export function bindCardReview(camera, host) {
   let cacheOperation;
   /** @type {string | undefined} */
   let today;
-  const controller = archiveController(camera.card, {
+  const controller = archiveController(view, {
     active: false,
     externalFullscreen: true,
     zoomMode: () => host.zoomMode(camera),
+    recordAudio: host.recordAudio,
+    onTimeline: timelineOpen => camera.tile.update({ timelineOpen }),
     async beforeRead(signal, purpose) {
       // The next read of the same picture: the camera is already held for it.
       if (purpose === 'continue' && ownerGroup !== undefined) return;
@@ -104,11 +120,11 @@ export function bindCardReview(camera, host) {
     },
     onCatalog(data) {
       catalog = data;
-      day.value = data.date ?? '';
-      updateControls();
+      view.showDock({ day: data.date ?? '' });
+      showCatalog();
     },
     onFrame() {
-      surface.hidden = false;
+      view.showDock({ picture: true });
       setPhase('archive');
     },
     onReadOutcome(outcome) {
@@ -117,27 +133,14 @@ export function bindCardReview(camera, host) {
         restoreLive();
         return;
       }
-      surface.hidden = false;
+      view.showDock({ picture: true });
       setPhase('archive');
       controller.presentation.revealTimeline();
     },
   });
 
-  function updateControls() {
-    const working = host.warmingUp(camera) || catalog?.refreshing;
-    const ready = Boolean(catalog && catalog.catalogStatus !== 'miss');
-    dock.toggleAttribute('data-catalog-ready', ready);
-    dock.toggleAttribute('data-catalog-working', Boolean(working || phase === 'catalog'));
-    live.hidden = phase === 'live';
-    calendar.hidden = phase !== 'live';
-    if (calendar.hidden) calendar.open = false;
-    load.hidden = phase !== 'catalog' && phase !== 'live';
-    load.disabled = phase === 'catalog' || Boolean(working);
-    const loadLabel = load.disabled ? 'טוען הקלטות…' : ready ? 'רענן הקלטות' : 'טען הקלטות';
-    /** @type {HTMLElement} */ (load.querySelector('span')).textContent = loadLabel;
-    load.title = loadLabel;
-    load.setAttribute('aria-label', loadLabel);
-    browse.hidden = phase !== 'live' || controller.presentation.fullscreen;
+  function showCatalog() {
+    const working = host.warmingUp(camera) || Boolean(catalog?.refreshing);
     const stamp = catalog?.checkedAt && new Date(catalog.checkedAt);
     const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
     const label = catalogLabels[catalog?.catalogStatus ?? ''];
@@ -146,13 +149,18 @@ export function bindCardReview(camera, host) {
       : catalog?.lastRefresh === 'partial' && label !== 'רשימה חלקית'
         ? 'העדכון האחרון היה חלקי'
         : '';
-    catalogInfo.textContent = [activity, label, age].filter(Boolean).join(' · ');
+    view.showDock({
+      ready: catalog !== undefined && catalog.catalogStatus !== 'miss',
+      working: working || phase === 'catalog',
+      catalog: [activity, label, age].filter(Boolean).join(' · '),
+    });
   }
 
   /** @param {Phase} value */
   function setPhase(value) {
     phase = value;
-    updateControls();
+    view.showDock({ phase });
+    showCatalog();
     updateLive();
     host.phaseChanged();
   }
@@ -179,7 +187,7 @@ export function bindCardReview(camera, host) {
   }
 
   function restoreLive() {
-    surface.hidden = true;
+    view.showDock({ picture: false });
     camera.card.classList.remove('archive-selected', 'archive-handoff');
     const releasedGroup = ownerGroup;
     ownerGroup = undefined;
@@ -202,33 +210,22 @@ export function bindCardReview(camera, host) {
   }
 
   function updateClock() {
-    liveClock.hidden = phase !== 'live' || !camera.live;
+    if (phase !== 'live' || !camera.live) view.showDock({ clock: '' });
     if (phase !== 'live' || !opened) return;
     const instant = Math.floor(Date.now() / 1000);
     controller.setLiveEventTime(instant);
-    if (liveClock.hidden) return;
+    if (!camera.live) return;
     const now = localParts(instant);
-    liveClock.textContent = now.time;
+    view.showDock({ clock: now.time });
     if (today && today !== now.date && !selectedDay && catalog?.date === today) void cache(now.date, true);
     today = now.date;
   }
 
   function updateLive() {
     updateClock();
-    const text =
-      phase === 'archive'
-        ? 'הקלטות'
-        : phase === 'catalog'
-          ? 'טוען הקלטות מהכרטיס…'
-          : phase === 'opening'
-            ? 'פותח הקלטה…'
-            : camera.live
-              ? 'חי'
-              : camera.wanted
-                ? 'מתחבר לשידור חי…'
-                : 'השידור מושהה';
-    if (current.textContent !== text) current.textContent = text;
-    current.title = text;
+    const live = camera.live ? 'חי' : camera.wanted ? 'מתחבר לשידור חי…' : 'השידור מושהה';
+    const modes = { live, catalog: 'טוען הקלטות מהכרטיס…', opening: 'פותח הקלטה…', archive: 'הקלטות' };
+    view.showDock({ mode: modes[phase] });
   }
 
   function loadRecordings() {
@@ -239,22 +236,13 @@ export function bindCardReview(camera, host) {
       date: catalog?.catalogStatus === 'miss' && !selectedDay ? undefined : (catalog?.date ?? selectedDay),
     });
   }
-  day.addEventListener('change', () => {
-    selectedDay = day.value || undefined;
-    const summary = /** @type {HTMLElement} */ (information.querySelector('summary'));
-    summary.focus({ preventScroll: true });
-    calendar.open = false;
-    information.open = false;
-    void cache(selectedDay);
-  });
-  load.addEventListener('click', loadRecordings);
-  live.addEventListener('click', () => returnLive(true));
-  browse.addEventListener('click', () => host.browse(camera));
 
-  /** @param {boolean} full */
-  function setFullscreen(full) {
-    controller.presentation.setFullscreen(full);
-    updateControls();
+  /** @param {string} day */
+  function chooseDay(day) {
+    selectedDay = day || undefined;
+    view.showDock({ day });
+    controller.presentation.closeMenu('information', true);
+    void cache(selectedDay);
   }
 
   return {
@@ -266,7 +254,7 @@ export function bindCardReview(camera, host) {
       return phase !== 'live';
     },
     updateLive,
-    setFullscreen,
+    setFullscreen: controller.presentation.setFullscreen,
     setZoomMode: controller.setZoomMode,
     /** @param {boolean} enabled */
     setDefaultAudio(enabled) {
@@ -279,7 +267,7 @@ export function bindCardReview(camera, host) {
     toggleTimeline: controller.presentation.toggleTimeline,
     backgroundChanged(readCache = false) {
       if (!opened || phase !== 'live') return;
-      updateControls();
+      showCatalog();
       if (readCache) void cache(selectedDay, true);
     },
     checkCache() {
@@ -289,9 +277,9 @@ export function bindCardReview(camera, host) {
     /** @param {boolean} full */
     open(full) {
       opened = true;
-      dock.hidden = false;
+      view.showDock({ shown: true });
       controller.setCamera(camera);
-      setFullscreen(full);
+      controller.presentation.setFullscreen(full);
       controller.presentation.open();
       setPhase('live');
       clockTimer = setInterval(updateClock, 1000);
@@ -300,6 +288,7 @@ export function bindCardReview(camera, host) {
     dispose() {
       // The reusable close path has already stopped active review before removal.
       controller.destroy();
+      view.dispose();
     },
     close() {
       opened = false;
@@ -308,8 +297,7 @@ export function bindCardReview(camera, host) {
       clearInterval(clockTimer);
       returnLive(false);
       controller.presentation.close();
-      calendar.open = false;
-      dock.hidden = true;
+      view.showDock({ shown: false });
     },
   };
 }

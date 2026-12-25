@@ -70,29 +70,42 @@ function frame(kind, body = Buffer.alloc(0)) {
   return Buffer.concat([header, body]);
 }
 
+// A plain page in place of the React one: the player only says what to show, and is told what was pressed.
 const markup =
-  '<div id="screen"><video muted playsinline hidden></video><div class="archive-placeholder"><p>בחרו הקלטה</p></div></div>' +
-  '<div id="controls"><input class="recording-volume" type="range"><button class="recording-speed"></button>' +
-  '<div class="recording-speed-menu" popover="auto"><button value="0.5">0.5</button><button value="1">1</button>' +
-  '<button value="4">4</button><button value="16">16</button></div>' +
-  '<button class="recording-play"><svg><use></use></svg></button><button class="recording-audio"><svg><use></use></svg></button></div>' +
-  '<p id="status"></p>';
+  '<div id="screen"><video muted playsinline hidden></video><div class="archive-placeholder">בחרו הקלטה</div></div>' +
+  '<div id="controls" hidden><button class="recording-play">נגן</button><div class="recording-speed-menu">' +
+  [0.5, 1, 4, 16].map(rate => '<button value="' + rate + '">' + rate + '×</button>').join('') +
+  '</div></div><p id="status"></p><button id="recover" hidden></button>';
 const bootstrap = String.raw`
 import { recordingPlayer } from '/recording-player.js';
+const element = selector => document.querySelector(selector);
+function show(view) {
+  if ('message' in view) element('#status').textContent = view.message;
+  if ('controls' in view) element('#controls').hidden = !view.controls;
+  if ('placeholder' in view) element('.archive-placeholder').hidden = !view.placeholder;
+  if ('recovery' in view) {
+    element('#recover').hidden = !view.recovery;
+    element('#recover').textContent = view.recovery ?? '';
+  }
+}
 window.homehubArchiveDiagnostics = true;
 window.decisions = [];
 document.querySelector('video').addEventListener('homehub-archive-measurement', event => window.decisions.push(event.detail));
 window.ends = [];
 window.positions = [];
 window.player = recordingPlayer({
-  screen: document.querySelector('#screen'), controls: document.querySelector('#controls'),
-  status: document.querySelector('#status'),
+  screen: element('#screen'), show,
   onPosition: value => window.positions.push(value),
   onSeek: value => { window.seekedTo = value; },
   firstFrameDeadlineMs: location.search === '?startup-test' ? 1500 : 18000,
   onReadStalled: value => { window.stalledAt = value; return false; },
   onEnded: result => { window.boundary = result; window.ends.push(result.verifiedEnd ?? result.nextCandidate); return false; },
 });
+const { togglePlayback, recover, chooseSpeed } = window.player.controls;
+element('.recording-play').addEventListener('click', togglePlayback);
+element('#recover').addEventListener('click', recover);
+for (const option of document.querySelectorAll('.recording-speed-menu button'))
+  option.addEventListener('click', () => chooseSpeed(Number(option.value)));
 `;
 
 test(

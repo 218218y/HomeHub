@@ -4,19 +4,8 @@ const heldFrameWidth = 1920;
 
 /** @param {import('./recording-parts.js').Player} player */
 export function playerPicture(player) {
-  const {
-    state,
-    video,
-    status,
-    prompt,
-    placeholder,
-    firstFrameDeadlineMs,
-    lifetime,
-    onFrame,
-    onReady,
-    onFailure,
-    onReadStalled,
-  } = player;
+  const { state, video, show, status, firstFrameDeadlineMs, lifetime, onFrame, onReady, onFailure, onReadStalled } =
+    player;
 
   // While a new read opens at the same moment, the last picture stays on the screen.
   function holdFrame() {
@@ -51,7 +40,7 @@ export function playerPicture(player) {
     if (!state.readyToPlay || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     if (video.hidden) {
       video.hidden = false;
-      placeholder.hidden = true;
+      show({ placeholder: false });
       releaseHeldFrame();
       const current = state.request;
       onFrame();
@@ -94,9 +83,9 @@ export function playerPicture(player) {
     if (onReadStalled(at, { timedOut: true })) return;
     state.wantsPlay = false;
     player.renderIntent();
-    status.textContent = 'ההקלטה לא התקדמה. לחצו על נגן כדי לנסות שוב מאותה נקודה.';
-    prompt.textContent = status.textContent;
-    onFailure(status.textContent);
+    status.text = 'ההקלטה לא התקדמה. לחצו על נגן כדי לנסות שוב מאותה נקודה.';
+    show({ prompt: status.text });
+    onFailure(status.text);
   }
 
   return { holdFrame, releaseHeldFrame, showFrame, waitForFirstFrame, recoverRead };

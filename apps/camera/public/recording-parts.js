@@ -1,4 +1,4 @@
-// What the parts of the recording player share: its elements, its state, and what each part offers the others.
+// What the parts of the recording player share: its video, its state, and what each part offers the others.
 
 /**
  * @typedef {{
@@ -9,21 +9,19 @@
  *   onReadStalled: (at: number, options: {timedOut: boolean}) => boolean, onTogglePlayback: (() => void) | undefined,
  * }} PlayerCallbacks
  *
+ * @typedef {(patch: Partial<import('./recording-state.js').PlayerView>) => void} ShowPlayer
+ * @typedef {{text: string}} PlayerStatus The line under the picture.
+ *
  * @typedef {{
- *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement, status: HTMLElement, prompt: HTMLElement,
- *   placeholder: HTMLElement, controls: HTMLElement, playPause: HTMLButtonElement, recoveryButton: HTMLButtonElement,
- *   sound: HTMLButtonElement, volume: HTMLInputElement, iconAsset: string, firstFrameDeadlineMs: number,
- *   lifetime: AbortController,
- *   listen: <T extends keyof HTMLElementEventMap>(
- *     target: HTMLElement, name: T, listener: (event: HTMLElementEventMap[T]) => void) => void,
- *   speed: ReturnType<typeof import('./recording-speed.js').playbackSpeed>,
+ *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement, show: ShowPlayer, status: PlayerStatus,
+ *   firstFrameDeadlineMs: number, lifetime: AbortController,
  *   capture: import('./recording-capture.js').Capture,
  *   recovery: ReturnType<typeof import('./recording-recovery.js').playbackRecovery>
  * }} PlayerElements
  *
  * @typedef {{
- *   syncSound: () => void, setPlaybackRate: () => void, keepReserve: () => void, changeSpeed: () => void,
- *   renderIntent: () => void, pauseVideo: () => void, playVideo: () => void,
+ *   syncSound: () => void, setSpeed: (rate: number) => void, setPlaybackRate: () => void, keepReserve: () => void,
+ *   chooseSpeed: (rate: number) => void, renderIntent: () => void, pauseVideo: () => void, playVideo: () => void,
  *   playbackDiagnostic: (reason: string, detail?: object) => void
  * }} PlaybackPart
  *
@@ -40,6 +38,12 @@
  *
  * @typedef {PlayerElements & PlayerCallbacks & PlaybackPart & PicturePart & SeekPart &
  *   {prepareSeek: (sameMoment?: boolean) => void}} Player
+ *
+ * What the buttons beside the picture do.
+ * @typedef {{
+ *   togglePlayback: () => void, recover: () => void, toggleSound: () => void, setVolume: (level: number) => void,
+ *   chooseSpeed: (rate: number) => void, record: () => void, download: () => void
+ * }} PlayerControls
  */
 
 export {};

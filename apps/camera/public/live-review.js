@@ -1,7 +1,7 @@
 // Recordings that are watched on the live page, on the card of the camera or in the window of the archive.
+import { createArchive } from './archive-dialog.js';
 import { claimArchive } from './archive-presence.js';
 import { bindCardReview } from './camera-card-review.js';
-import { createArchive } from './camera-tools.js';
 import { canUseNativeActions, samePhysical, shownIn } from './live-choice.js';
 import { releaseControl } from './live-focus.js';
 import { byId, devices, page, preferences } from './live-page.js';
@@ -13,9 +13,9 @@ import { scheduleCatalogueRefresh } from './live-warmup.js';
  * @typedef {import('./live-page.js').Camera} Camera
  */
 
-export const archive = createArchive(
-  /** @type {HTMLDialogElement} */ (byId('camera-archive')),
-  (/** @type {Camera | undefined} */ camera) => {
+export const archive = createArchive(byId('camera-archive-controls'), {
+  recordAudio: () => page.recordAudio,
+  setCamera(/** @type {Camera | undefined} */ camera) {
     const group = camera?.features?.group;
     if (page.archiveGroup === group) return;
     page.archiveGroup = group;
@@ -24,12 +24,12 @@ export const archive = createArchive(
     syncCameraSessions();
     if (!group) scheduleCatalogueRefresh(1800);
   },
-  camera => {
+  releaseLive(camera) {
     if (page.archiveLiveId !== camera.id) return;
     page.archiveLiveId = undefined;
     syncCameraSessions();
   },
-);
+});
 
 export function closeCardReview() {
   const review = page.cardReview;
@@ -57,8 +57,8 @@ export function syncCardReviewFullscreen() {
 
 /** @type {Parameters<typeof bindCardReview<Camera>>[1]} */
 const cardReviewHost = {
-  template: /** @type {HTMLTemplateElement} */ (byId('camera-archive-template')),
   zoomMode: shownIn,
+  recordAudio: () => page.recordAudio,
   siblings: camera => [...devices.values()].filter(item => samePhysical(camera, item)),
   cancelFocusRequest: () => page.focusRequest?.abort(),
   releaseControl: camera => releaseControl(camera, camera.controlTicket, true),

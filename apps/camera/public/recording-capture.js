@@ -5,57 +5,21 @@ const archiveRecordingTab = crypto.randomUUID();
 
 /** @typedef {ReturnType<typeof archiveCapture>} Capture */
 
-/** Shows a recording on the controls of the player. @param {HTMLButtonElement} button @param {HTMLElement} panel */
-function painter(button, panel) {
-  const status = /** @type {HTMLElement} */ (panel.querySelector('.live-recording-status'));
-  const clock = /** @type {HTMLOutputElement} */ (panel.querySelector('.live-recording-time'));
-  const file = /** @type {HTMLButtonElement} */ (panel.querySelector('button'));
-  /** @param {import('./live-recording.js').RecordingView} view */
-  return view => {
-    const { label, description } = view;
-    button.hidden = view.hidden;
-    button.disabled = view.disabled;
-    button.title = description ? `${label} · ${description}` : label;
-    button.setAttribute('aria-label', label);
-    button.setAttribute('aria-pressed', String(view.active));
-    button.setAttribute('aria-disabled', String(view.disabled || view.unavailable));
-    if (description) button.setAttribute('aria-description', description);
-    else button.removeAttribute('aria-description');
-    panel.hidden = !view.open;
-    if (status.textContent !== view.message) status.textContent = view.message;
-    clock.hidden = !view.time;
-    clock.value = view.time;
-    file.hidden = !view.file;
-    file.disabled = view.downloading;
-  };
-}
-
 /**
  * @param {{
- *   state: import('./recording-state.js').PlayerState, screen: HTMLElement, controls: HTMLElement,
- *   speed: {value: number}, signal: AbortSignal
- * }} options
+ *   state: import('./recording-state.js').PlayerState, show: import('./recording-parts.js').ShowPlayer,
+ *   recordAudio: (() => boolean) | undefined, signal: AbortSignal
+ * }} options Without `recordAudio`, what is watched here cannot be recorded.
  */
-export function archiveCapture({ state, screen, controls, speed, signal }) {
-  /** @type {HTMLButtonElement | null} */
-  const captureButton = controls.querySelector('.recording-capture');
-  /** @type {HTMLElement | null} */
-  const capturePanel = screen.querySelector('.archive-capture-status');
+export function archiveCapture({ state, show, recordAudio, signal }) {
   const recording =
-    captureButton &&
-    capturePanel &&
-    bindMediaRecording(painter(captureButton, capturePanel), archiveRecordingTab, {
+    recordAudio &&
+    bindMediaRecording(view => show({ recording: view }), archiveRecordingTab, {
       source: () => (state.captureSource?.mediaMs === undefined ? undefined : state.captureSource),
-      includeAudio: () =>
-        /** @type {HTMLInputElement | null} */ (document.getElementById('record-source-audio'))?.checked ?? true,
-      unavailable: () =>
-        state.captureHint && (Number(speed.value) === 1 ? state.captureHint : 'הקלטה זמינה במהירות 1×'),
+      includeAudio: recordAudio,
+      unavailable: () => state.captureHint && (state.speed === 1 ? state.captureHint : 'הקלטה זמינה במהירות 1×'),
       label: 'הקלט צפייה מהארכיון',
     });
-  if (recording) {
-    captureButton.addEventListener('click', recording.press, { signal });
-    capturePanel.querySelector('button')?.addEventListener('click', recording.download, { signal });
-  }
 
   function retireCapture() {
     if (!state.captureSource || !recording) return;
@@ -82,5 +46,7 @@ export function archiveCapture({ state, screen, controls, speed, signal }) {
     retire: retireCapture,
     render: () => recording?.render(),
     suspend: () => recording?.suspend(),
+    record: () => void recording?.press(),
+    download: () => recording?.download(),
   };
 }

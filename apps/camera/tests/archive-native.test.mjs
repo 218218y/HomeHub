@@ -1,24 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindNativeArchive } from '../public/archive-native.js';
+import { bindNativeArchive, noNativePlayer } from '../public/archive-native.js';
 
 const testOrigin = 'http://127.0.0.1:43537';
 const testBroker = 'http://127.0.0.1:43545';
 
+const pairCode = 'e'.repeat(48);
+
 function bind(t, request, endpoint = { origin: testOrigin, broker: testBroker }) {
-  const controls = new Map();
-  const field = selector => {
-    if (!controls.has(selector))
-      controls.set(selector, {
-        value: 'e'.repeat(48),
-        hidden: true,
-        disabled: false,
-        addEventListener(_event, onClick) {
-          this.click = onClick;
-        },
-      });
-    return controls.get(selector);
-  };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const parsed = new URL(url);
     assert.equal(parsed.origin, testBroker);
@@ -30,18 +19,17 @@ function bind(t, request, endpoint = { origin: testOrigin, broker: testBroker })
     previous ? Object.defineProperty(globalThis, 'location', previous) : Reflect.deleteProperty(globalThis, 'location'),
   );
   const transitions = [];
-  const binding = bindNativeArchive(
-    { querySelector: () => ({ querySelector: field }) },
-    {
-      endpoint,
-      selection: () => ({ camera: 'device-' + 'a'.repeat(24), at: 1750000000 }),
-      beforeOpen: at => {
-        transitions.push(['suspended', at]);
-        return recovery => transitions.push(['restored', recovery ?? at]);
-      },
+  const view = { ...noNativePlayer };
+  const binding = bindNativeArchive({
+    show: patch => Object.assign(view, patch),
+    endpoint,
+    selection: () => ({ camera: 'device-' + 'a'.repeat(24), at: 1750000000 }),
+    beforeOpen: at => {
+      transitions.push(['suspended', at]);
+      return recovery => transitions.push(['restored', recovery ?? at]);
     },
-  );
-  return { binding, transitions, field };
+  });
+  return { binding, transitions, view };
 }
 
 test('Native playback stays unavailable without a trusted matching loopback endpoint', t => {
@@ -51,10 +39,11 @@ test('Native playback stays unavailable without a trusted matching loopback endp
     { origin: testOrigin, broker: 'http://127.0.0.1:99999' },
     { origin: testOrigin, broker: testBroker + '/extra' },
   ]) {
-    const { binding, field } = bind(t, () => assert.fail('Unexpected broker request'), endpoint);
+    const { binding, view } = bind(t, () => assert.fail('Unexpected broker request'), endpoint);
     binding.enable(true);
     assert.equal(binding.active(), false);
-    assert.equal(field('.archive-native-open').click, undefined);
+    assert.equal(binding.actions, undefined);
+    assert.deepEqual(view, noNativePlayer);
   }
 });
 
@@ -62,7 +51,7 @@ test('lost VLC open reply restores playback only after the broker releases the s
   const released = Promise.withResolvers();
   const stopping = Promise.withResolvers();
   let operation;
-  const { field, transitions } = bind(t, async (path, body) => {
+  const { binding, transitions, view } = bind(t, async (path, body) => {
     if (path === '/status') return Response.json({ handoff: 1, state: 'ready' });
     if (path === '/open') {
       operation = body.operation;
@@ -75,22 +64,24 @@ test('lost VLC open reply restores playback only after the broker releases the s
     await released.promise;
     return Response.json({ state: 'ready' });
   });
-  const clicked = field('.archive-native-open').click();
+  const opened = binding.actions.open(pairCode);
   await stopping.promise;
   assert.deepEqual(transitions, [['suspended', 1750000000]]);
+  assert.deepEqual([view.session, view.closing], [true, true]);
   released.resolve();
-  await clicked;
+  await opened;
   assert.deepEqual(transitions, [
     ['suspended', 1750000000],
     ['restored', 1750000000],
   ]);
+  assert.deepEqual([view.opening, view.session, view.closing], [false, false, false]);
 });
 
 test('closing a view during native open cancels even before it has a broker ID', async t => {
   const open = Promise.withResolvers();
   const opening = Promise.withResolvers();
   let operation;
-  const { binding, field, transitions } = bind(t, async (path, body) => {
+  const { binding, transitions, view } = bind(t, async (path, body) => {
     if (path === '/status') return Response.json({ handoff: 1, state: 'ready' });
     if (path === '/open') {
       operation = body.operation;
@@ -100,11 +91,12 @@ test('closing a view during native open cancels even before it has a broker ID',
     assert.deepEqual(body, { operation });
     return Response.json({ state: 'ready' });
   });
-  const clicked = field('.archive-native-open').click();
+  const opened = binding.actions.open(pairCode);
   await opening.promise;
   await binding.close();
   open.resolve(Response.json({ id: '6'.repeat(32) }));
-  await clicked;
+  await opened;
   assert.equal(binding.active(), false);
+  assert.deepEqual([view.opening, view.session], [false, false]);
   assert.deepEqual(transitions, [['suspended', 1750000000]]);
 });

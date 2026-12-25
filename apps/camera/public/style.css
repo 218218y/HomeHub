@@ -522,7 +522,6 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
-.camera-theme-slot { display: contents; }
 
 @media (min-width: 711px) and (max-height: 480px) { .archive-body { flex: none; min-height: 350px; } }
 
@@ -746,7 +745,6 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 }
 .camera-archive-dock .camera-archive-information > summary { position: relative; }
 .camera-card > .camera-archive-dock .archive-day-rail { margin: 0; padding: 0; background: transparent; }
-.camera-archive-dock .day-rail-header { display: none; }
 .camera-archive-dock .day-rail-navigation, .camera-archive-dock .day-rail-navigation:has(.day-rail-person-step:not([hidden])) { gap: 3px; padding: 0; align-items: center; }
 :is(.camera-archive-dock, .review-archive-dock) .day-rail-track { --rail-band-height: 10px; --rail-scale-height: 20px; margin: 0; }
 .viewer-fullscreen :is(.camera-archive-dock, .review-archive-dock) .day-rail-track { --rail-band-height: 14px; --rail-scale-height: 22px; }
@@ -872,7 +870,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .shortcut-choice input:checked ~ .shortcut-choice-mark::after { content:''; width:6px; height:10px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) translate(-1px,-1px); }
 [data-home-shortcut] .sitebar, [data-home-shortcut] .tile-action-stack,
 [data-home-shortcut] .open-camera, [data-home-shortcut] .archive-timeline-trigger,
-[data-home-shortcut] .action-record, [data-home-shortcut] .action-talk, [data-home-shortcut] .action-power { display:none !important; }
+[data-home-shortcut] .action-talk { display:none !important; }
 [data-home-shortcut] .cameras-main { margin:0; padding:6px; max-width:none; }
 [data-home-shortcut] .camera-grid { grid-template-columns:minmax(0,1fr); gap:0; }
 [data-home-shortcut] .camera-card { min-width:0; }

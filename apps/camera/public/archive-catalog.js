@@ -9,8 +9,7 @@ import { catalogNotice } from './camera-http.js';
 
 /** @template {import('./archive-controller.js').Target} T @param {import('./archive-parts.js').Archive<T>} archive */
 export function archiveCatalog(archive) {
-  const { state, externalFullscreen, onCatalog, requests, lifetime, blocked, status, beforeRead, onReadOutcome } =
-    archive;
+  const { state, externalFullscreen, onCatalog, requests, lifetime, blocked, beforeRead, onReadOutcome } = archive;
 
   /** @param {Catalog} result @param {number | undefined} at */
   function showCatalog(result, at, preservePosition = false) {
@@ -44,7 +43,7 @@ export function archiveCatalog(archive) {
     const request = Object.assign(new AbortController(), { date });
     state.rollover = request;
     // While the refreshed day is pending, draw only coverage already known across midnight.
-    archive.rail.setDay({ ...state.data, date, catalogStatus: 'partial' }, at);
+    archive.rail.setDay({ ...state.data, date }, at);
     const target = state.camera;
     if (!target) return;
     void requests
@@ -116,7 +115,7 @@ export function archiveCatalog(archive) {
     const { signal } = (state.catalogRequest = new AbortController());
     const params = new URLSearchParams();
     if (date) params.set('date', date);
-    const updateNotice = !quiet || status.textContent === state.lastCacheNotice;
+    const updateNotice = !quiet || state.notice === state.lastCacheNotice;
     if (!quiet) archive.setNotice('בודק זמינות הקלטות…');
     try {
       const result = await requests.lookupCache(target, params, signal);

@@ -6,18 +6,19 @@ import { waitingMessage } from './recording-state.js';
 
 const boundaryFrameLookback = 0.25; // A final frame precedes the exclusive source end.
 
-/** @param {import('./recording-parts.js').Player} player */
+/**
+ * Follows the video, and returns what the buttons beside it do.
+ * @param {import('./recording-parts.js').Player} player
+ * @returns {import('./recording-parts.js').PlayerControls}
+ */
 export function bindPlayerEvents(player) {
   const {
     state,
     video,
+    show,
     status,
-    speed,
-    sound,
-    playPause,
-    recoveryButton,
+    lifetime,
     capture,
-    listen,
     onSeek,
     onEnded,
     onStopped,
@@ -34,6 +35,13 @@ export function bindPlayerEvents(player) {
     bufferedThrough,
   } = player.recovery;
 
+  /**
+   * @template {keyof HTMLMediaElementEventMap} T
+   * @param {T} name
+   * @param {() => void} listener
+   */
+  const listen = (name, listener) => video.addEventListener(name, listener, { signal: lifetime.signal });
+
   // The button that continues after a gap or after a decoder that stopped.
   function recover() {
     if (!state.clip) return;
@@ -47,7 +55,7 @@ export function bindPlayerEvents(player) {
       if (!player.seekBuffered(state.clip.start + state.startOffset + target * state.mediaSpeed)) {
         state.wantsPlay = false;
         player.renderIntent();
-        status.textContent = 'טווח ההמשך כבר אינו זמין במאגר. בחרו נקודת זמן או המשיכו מהמיקום הנוכחי.';
+        status.text = 'טווח ההמשך כבר אינו זמין במאגר. בחרו נקודת זמן או המשיכו מהמיקום הנוכחי.';
       }
       return;
     }
@@ -94,6 +102,19 @@ export function bindPlayerEvents(player) {
     } else if (state.readyToPlay) player.playVideo();
   }
 
+  function toggleSound() {
+    state.soundOn = video.muted;
+    state.autoplayMuted = false;
+    player.syncSound();
+    if (state.soundOn && state.wantsPlay && state.readyToPlay) player.playVideo();
+  }
+
+  /** @param {number} level */
+  function setVolume(level) {
+    video.volume = level;
+    show({ volume: level });
+  }
+
   // Reports where viewing ended. An end that was not shown on the screen is not a verified one.
   function ended() {
     if (!video.ended || !state.clip) return;
@@ -105,8 +126,8 @@ export function bindPlayerEvents(player) {
       if (state.retryAt !== undefined && onReadStalled(state.retryAt, { timedOut: false })) return;
       state.wantsPlay = false;
       player.renderIntent();
-      status.textContent = 'הקריאה מהכרטיס נקטעה. לחצו על נגן כדי להמשיך מאותה נקודה.';
-      onFailure(status.textContent);
+      status.text = 'הקריאה מהכרטיס נקטעה. לחצו על נגן כדי להמשיך מאותה נקודה.';
+      onFailure(status.text);
       return;
     }
     let result = state.completed;
@@ -145,21 +166,12 @@ export function bindPlayerEvents(player) {
     }
   }
 
-  listen(recoveryButton, 'click', recover);
-
-  listen(playPause, 'click', togglePlayback);
-  listen(sound, 'click', () => {
-    state.soundOn = video.muted;
-    state.autoplayMuted = false;
-    player.syncSound();
-    if (state.soundOn && state.wantsPlay && state.readyToPlay) player.playVideo();
-  });
-  listen(video, 'seeking', () => {
+  listen('seeking', () => {
     if (state.captureSource?.mediaMs !== undefined) capture.retire();
     if (state.sourceGap) state.sourceGap.interrupted = true;
     invalidatePresentedFrame();
   });
-  listen(video, 'seeked', () => {
+  listen('seeked', () => {
     if (state.decoderRecovery?.phase !== 'seeking' || state.request?.signal.aborted) return;
     const { from, to } = state.decoderRecovery;
     if (
@@ -175,10 +187,10 @@ export function bindPlayerEvents(player) {
     player.playVideo();
   });
   for (const event of /** @type {const} */ (['timeupdate', 'play', 'pause', 'ended']))
-    listen(video, event, () => player.update());
-  listen(video, 'timeupdate', () => player.keepReserve());
-  listen(video, 'waiting', () => {
-    if (Number(speed.value) > 1 && state.wantsPlay && state.readyToPlay && !state.streamFinished && !video.seeking) {
+    listen(event, () => player.update());
+  listen('timeupdate', () => player.keepReserve());
+  listen('waiting', () => {
+    if (state.speed > 1 && state.wantsPlay && state.readyToPlay && !state.streamFinished && !video.seeking) {
       // A queued waiting event may arrive after an append has already restored
       // future data. Do not pause a healthy decoder because of that old event.
       if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
@@ -188,7 +200,7 @@ export function bindPlayerEvents(player) {
       state.scanRefilling = true;
       player.pauseVideo();
       player.setPlaybackRate();
-      status.textContent = slowScanMessage;
+      status.text = slowScanMessage;
       return;
     }
     clearTimeout(state.waitingTimer);
@@ -199,24 +211,24 @@ export function bindPlayerEvents(player) {
       if (
         state.wantsPlay &&
         state.readyToPlay &&
-        !status.textContent &&
+        !status.text &&
         video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
       ) {
-        status.textContent = waitingMessage;
+        status.text = waitingMessage;
       }
     }, 450);
   });
-  listen(video, 'canplay', resumeFilledGap);
-  listen(video, 'playing', () => {
+  listen('canplay', resumeFilledGap);
+  listen('playing', () => {
     state.scanRefilling = false;
   });
   for (const event of /** @type {const} */ (['playing', 'pause']))
-    listen(video, event, () => {
+    listen(event, () => {
       clearTimeout(state.waitingTimer);
-      if (status.textContent === waitingMessage) status.textContent = '';
+      if (status.text === waitingMessage) status.text = '';
     });
-  listen(video, 'ended', ended);
-  listen(video, 'error', () => {
+  listen('ended', ended);
+  listen('error', () => {
     if (!state.request || state.request.signal.aborted || !video.error) return;
     capture.retire();
     const at = player.stoppedAt();
@@ -225,15 +237,24 @@ export function bindPlayerEvents(player) {
     state.retryAt = at;
     state.wantsPlay = false;
     player.renderIntent();
-    status.textContent = cameraErrors.clipIncomplete ?? '';
-    onFailure(status.textContent);
+    status.text = cameraErrors.clipIncomplete ?? '';
+    onFailure(status.text);
   });
   for (const event of /** @type {const} */ (['loadedmetadata', 'loadeddata', 'progress', 'canplay', 'seeked']))
-    listen(video, event, () => {
+    listen(event, () => {
       player.applySeek();
       player.rejectUncoveredSeek();
       player.showFrame();
       player.playVideo();
       player.update();
     });
+  return {
+    togglePlayback,
+    recover,
+    toggleSound,
+    setVolume,
+    chooseSpeed: player.chooseSpeed,
+    record: capture.record,
+    download: capture.download,
+  };
 }

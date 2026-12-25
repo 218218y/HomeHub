@@ -1,7 +1,7 @@
 // Builds the card of one camera and joins its controls.
-import { bindFullscreen } from './archive-presentation.js';
+import { cameraMovement } from './camera-movement.js';
 import { mountCameraCard } from './camera-shell.js';
-import { cameraMovement } from './camera-tools.js';
+import { bindFullscreen } from './fullscreen.js';
 import {
   alternateLens,
   canMoveCamera,

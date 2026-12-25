@@ -1,4 +1,4 @@
-// What the parts of the archive workspace share: its state, its elements, and what each part offers the others.
+// What the parts of the archive workspace share: its state, its view, and what each part offers the others.
 
 /** @param {number | undefined} at @returns {at is number} */
 export const validTime = at => at !== undefined && Number.isFinite(at) && at >= 1 && at <= 0xffffffff;
@@ -26,6 +26,7 @@ export const sameClip = (left, right) => left?.start === right?.start && left?.d
  * @property {Clip | undefined} boundedClip
  * @property {number | undefined} nextAt The recording the viewer can continue to after a gap.
  * @property {number | undefined} lastBoundary
+ * @property {string} notice What the line about the chosen time says.
  * @property {string | undefined} lastCacheNotice
  * @property {number} playbackRevision
  * @property {number} selectionRevision
@@ -49,6 +50,7 @@ export const archiveState = () => ({
   boundedClip: undefined,
   nextAt: undefined,
   lastBoundary: undefined,
+  notice: '',
   lastCacheNotice: undefined,
   playbackRevision: 0,
   selectionRevision: 0,
@@ -61,7 +63,7 @@ export const archiveState = () => ({
 /**
  * @template {Target} T
  * @typedef {{
- *   state: ArchiveState<T>, status: HTMLElement, gap: HTMLElement, lifetime: AbortController,
+ *   state: ArchiveState<T>, view: import('./camera-shell.js').ArchiveWorkspace, lifetime: AbortController,
  *   requests: ReturnType<typeof import('./archive-requests.js').archiveRequests<T>>,
  *   externalFullscreen: boolean | undefined, emptyMessage: string, claim: ((group: string | undefined) => void) | undefined,
  *   beforeRead: ((signal: AbortSignal, purpose?: 'catalog' | 'continue') => unknown) | undefined,

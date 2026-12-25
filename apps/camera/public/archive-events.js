@@ -1,6 +1,5 @@
 // Events that Xiaomi marked on the shown day, and the search for a person on other days.
 import { decodeArchiveEvents, readArchiveJson } from './archive-contracts.js';
-import { archiveEventImages } from './archive-event-images.js';
 import { coveredPersonTimes, coveringClip, dayBounds, findPersonAcrossDays, localParts } from './archive-timeline.js';
 import { checked } from './camera-http.js';
 import { mount } from './runtime.js';
@@ -13,12 +12,26 @@ import { mount } from './runtime.js';
  *   events: import('./archive-contracts.js').CameraEvent[], partial: boolean,
  *   scope?: 'device' | 'lens', checkedAt?: number
  * }} DayEvents
+ *
+ * One row of the list. It is `available` when the card has a recording of that time.
+ * @typedef {{
+ *   id: number, at: number, kind: import('./archive-contracts.js').CameraEvent['kind'], time: string,
+ *   picture: string | undefined, available: boolean
+ * }} EventRow
+ * @typedef {{supported: boolean, day: string | undefined, notice: string, rows: readonly EventRow[]}} EventsView
  */
+/** Before a day is shown. @type {EventsView} */
+export const noEvents = {
+  supported: false,
+  day: undefined,
+  notice: 'אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.',
+  rows: [],
+};
 
 /**
  * @template {Target} T
- * @param {HTMLElement} workspace
  * @param {{
+ *   show: (patch: Partial<EventsView>) => void, closePanel: () => void,
  *   rail: () => ReturnType<typeof import('./archive-timeline.js').archiveTimeline>, signal: AbortSignal,
  *   camera: () => T | undefined, catalog: () => Catalog | undefined, visible: () => boolean, blocked: () => boolean,
  *   lookupCache: (target: T, params: URLSearchParams, signal: AbortSignal) => Promise<Catalog>,
@@ -27,27 +40,22 @@ import { mount } from './runtime.js';
  *   navigateToPerson: (at: number) => unknown, resumeNeighbours: () => void
  * }} host
  */
-export function archiveEvents(
-  workspace,
-  {
-    rail,
-    signal: lifetime,
-    camera,
-    catalog,
-    visible,
-    blocked,
-    lookupCache,
-    notice,
-    navigate,
-    navigateToPerson,
-    resumeNeighbours,
-  },
-) {
-  const eventPanel = /** @type {HTMLDetailsElement | null} */ (workspace.querySelector('.archive-person-events'));
-  const eventSummary = eventPanel?.querySelector('summary');
-  const eventList = eventPanel?.querySelector('ul');
-  /** @type {HTMLElement | null | undefined} */
-  const eventNotice = eventPanel?.querySelector('.archive-events-notice');
+export function archiveEvents({
+  show,
+  closePanel,
+  rail,
+  signal: lifetime,
+  camera,
+  catalog,
+  visible,
+  blocked,
+  lookupCache,
+  notice,
+  navigate,
+  navigateToPerson,
+  resumeNeighbours,
+}) {
+  let supported = false;
   /** @type {(AbortController & {day: string, result?: Promise<DayEvents>}) | undefined} */
   let eventRequest;
   /** @type {DayEvents | undefined} */
@@ -65,75 +73,36 @@ export function archiveEvents(
   let personSearch;
   /** @type {string | undefined} */
   let eventScope;
-  const eventImages = archiveEventImages(eventPanel);
 
   function render() {
-    const content = eventPanel?.querySelector('.archive-event-content');
-    if (!eventList || !eventNotice || !eventSummary || !content) return;
-    eventImages.stop();
-    const scroll = content.scrollTop;
-    eventList.replaceChildren();
     if (!eventResult || !eventDay) {
       rail().setPersonEvents([]);
-      eventNotice.textContent = eventError ?? 'סימוני Xiaomi נטענים כשהציר פתוח.';
-      eventSummary.title = eventNotice.textContent;
+      show({ day: eventDay ?? undefined, notice: eventError ?? 'סימוני Xiaomi נטענים כשהציר פתוח.', rows: [] });
       return;
     }
-    const entries = eventResult.events.map(event => {
-      const at = Math.floor(event.atMs / 1000);
-      return { at, kind: event.kind, imageRef: event.imageRef, available: !!coveringClip(catalog()?.clips ?? [], at) };
+    const { events, partial, scope } = eventResult;
+    const clips = catalog()?.clips ?? [];
+    rail().setPersonEvents(coveredPersonTimes(eventDay, clips, events), { ready: !partial });
+    const target = camera();
+    const rows = events.map(({ atMs, kind, imageRef }, id) => {
+      const at = Math.floor(atMs / 1000);
+      const picture =
+        target && imageRef ? mount + '/api/devices/' + target.id + '/event-image?ref=' + imageRef : undefined;
+      return { id, at, kind, time: localParts(at).time, picture, available: !!coveringClip(clips, at) };
     });
-    rail().setPersonEvents(coveredPersonTimes(eventDay, catalog()?.clips ?? [], eventResult.events), {
-      ready: !eventResult.partial,
+    show({
+      day: eventDay,
+      notice: [
+        rows.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.',
+        scope === 'device' && 'לכל המצלמה',
+        partial && 'מידע חלקי',
+        eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      // The newest event stands first.
+      rows: rows.reverse(),
     });
-    const source = entries.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.';
-    eventNotice.textContent = [
-      source,
-      eventResult.scope === 'device' && 'לכל המצלמה',
-      eventResult.partial && 'מידע חלקי',
-      eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    eventSummary.title = eventNotice.textContent;
-    for (const { at, kind, imageRef, available } of entries.toReversed()) {
-      const row = document.createElement('li');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'button';
-      button.dataset.kind = kind;
-      button.disabled = !available;
-      const time = document.createElement('time');
-      time.dir = 'ltr';
-      time.textContent = localParts(at).time;
-      const label = document.createElement('span');
-      label.className = 'archive-event-label';
-      label.append(time, { person: 'אדם', motion: 'תנועה', unknown: 'סוג לא ידוע' }[kind]);
-      if (!available) label.append(' · אין כיסוי בכרטיס');
-      button.append(label);
-      const shown = camera();
-      if (shown && /^[a-f0-9]{64}$/.test(imageRef ?? '')) {
-        const thumbnail = document.createElement('span');
-        thumbnail.className = 'archive-event-thumbnail';
-        const image = document.createElement('img');
-        image.alt = '';
-        image.decoding = 'async';
-        image.dataset.url = mount + '/api/devices/' + shown.id + '/event-image?ref=' + imageRef;
-        const fallback = document.createElement('span');
-        fallback.textContent = 'תמונה לא זמינה';
-        fallback.className = 'archive-event-image-fallback';
-        thumbnail.append(image, fallback);
-        button.append(thumbnail);
-      }
-      button.addEventListener(
-        'click',
-        () => void (kind === 'person' ? navigateToPerson(at) : navigate(at, { resume: true })),
-      );
-      row.append(button);
-      eventList.append(row);
-    }
-    content.scrollTop = scroll;
-    eventImages.watch();
   }
 
   function schedule() {
@@ -191,7 +160,7 @@ export function archiveEvents(
     /** @type {NonNullable<typeof eventRequest>} */
     const request = Object.assign(new AbortController(), { day });
     eventRequest = request;
-    if (!eventResult && eventNotice) eventNotice.textContent = 'בודק סימוני אירועים…';
+    if (!eventResult) show({ notice: 'בודק סימוני אירועים…' });
     try {
       const result = await (request.result = fetchDay(target, day, request.signal));
       if (eventRequest !== request) return;
@@ -302,20 +271,19 @@ export function archiveEvents(
     clearTimeout(eventTimer);
     eventDay = eventRequest = eventResult = eventError = undefined;
     eventRetryAt = 0;
-    if (!eventPanel) return;
-    eventPanel.open = false;
+    closePanel();
     render();
   }
 
   return {
-    supported: Boolean(eventPanel),
+    /** Watches the recording of an event from the list. @param {EventRow} event */
+    choose: ({ at, kind }) => void (kind === 'person' ? navigateToPerson(at) : navigate(at, { resume: true })),
     fetchDay,
     schedule,
     search,
     cancelSearch,
     clear,
     pause: () => clearTimeout(eventTimer),
-    dispose: eventImages.dispose,
     get scope() {
       return eventScope;
     },
@@ -347,7 +315,7 @@ export function archiveEvents(
       eventResult && eventDay === day ? coveredPersonTimes(day, clips, eventResult.events) : undefined,
     /** @param {string | null | undefined} day @param {boolean} unavailable */
     showDay(day, unavailable) {
-      if (!eventPanel || eventPanel.hidden) return;
+      if (!supported) return;
       if (unavailable) {
         cancelSearch();
         clear();
@@ -363,18 +331,18 @@ export function archiveEvents(
       } else if (eventResult) render();
       schedule();
     },
-    /** @param {boolean} supported */
-    setSupported(supported) {
+    /** @param {boolean} available The camera reports events. */
+    setSupported(available) {
+      supported = available;
       if (!supported) {
-        if (eventPanel) eventPanel.open = false;
-        eventImages.stop();
+        closePanel();
         cancelSearch();
         eventRequest?.abort();
         clearTimeout(eventTimer);
         eventRequest = undefined;
       }
-      if (eventPanel) eventPanel.hidden = !supported;
-      rail().setPersonNavigation({ supported: Boolean(eventPanel && supported) });
+      show({ supported });
+      rail().setPersonNavigation({ supported });
     },
   };
 }
