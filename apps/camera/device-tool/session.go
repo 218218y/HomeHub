@@ -76,7 +76,10 @@ func (cmd sessionCommand) validPlayback() bool {
 		cmd.Offset < 0 || cmd.Offset >= cmd.Duration*1000 || (cmd.Speed != 1 && cmd.Speed != 4 && cmd.Speed != 16) {
 		return false
 	}
-	limit := int64(300)
+	limit := playbackWindow(cmd.Speed)
+	if cmd.ScanFour {
+		limit = playbackWindow(1)
+	}
 	if cmd.ScanFour && (cmd.LongNative || cmd.HLC7OpenEnded || cmd.HLC7StayInArchive || cmd.Offset != 0 || cmd.Speed != 4) {
 		return false
 	}
@@ -97,6 +100,43 @@ func (cmd sessionCommand) validPlayback() bool {
 	}
 	return true
 }
+
+// playbackWindow is the longest run of files, in recorded seconds, that one
+// command reads. A scan consumes them faster than they were recorded, so the
+// same five minutes would interrupt the picture every nineteen seconds at 16×.
+// Keep it aligned with archiveWindowSeconds in archive-request.mts.
+func playbackWindow(speed int) int64 {
+	switch speed {
+	case 4:
+		return 900
+	case 16:
+		return 3600
+	default:
+		return 300
+	}
+}
+
+// sparseScan reports the cameras whose 16× scan sends one keyframe per four
+// GOPs. The others send every keyframe.
+func sparseScan(model string) bool {
+	switch model {
+	case "mxiang.camera.moc006", "mxiang.camera.c500os", "mxiang.camera.c301":
+		return true
+	default:
+		return false
+	}
+}
+
+// sparseScanTail is how far from the end of a file the last picture of a 16×
+// scan can be. The measured interval is 12.02 to 12.1 seconds, and a 60 second
+// file can be listed as 61, so its last keyframe at 48.08 is 12.92 before the end.
+const sparseScanTail = 13500
+
+// sparseScanJoin is the widest distance between two pictures across a file
+// change. A busy C301 omitted up to three samples in a row, and the picture
+// from the next file is itself the evidence that the scan went on. It stays
+// below one 60 second file, so a picture is never placed a whole file off.
+const sparseScanJoin = sparseScanTail + 3*12100
 
 func catalogIssue(err error) string {
 	if errors.Is(err, stream.ErrArchiveCatalogEmpty) {
@@ -356,9 +396,8 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			current.mux.fast.rate = cmd.Speed
 			// Allow an omitted GOP and the index's whole-second precision.
 			current.fastTail = 5200
-			if cmd.Speed == 16 && (model == "mxiang.camera.moc006" || model == "mxiang.camera.c500os") {
-				// These cameras' 16× scan sends one keyframe per four GOPs.
-				current.fastTail = 12500
+			if cmd.Speed == 16 && sparseScan(model) {
+				current.fastTail, current.fastJoin = sparseScanTail, sparseScanJoin
 			}
 		}
 		if model == "isa.camera.hlc7" && !policy.OpenEnded && len(cmd.Following) > 0 {
@@ -375,7 +414,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				}
 			}
 		} else {
-			current.setFollowing(cmd.Following)
+			current.extendFollowing(cmd.Following, max(recordingFollowingLimitMs, playbackWindow(cmd.Speed)*1000))
 		}
 		current.seek = seek
 		current.outgoing = outgoing

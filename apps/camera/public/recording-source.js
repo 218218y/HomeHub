@@ -2,10 +2,10 @@
 // into one picture only when every part of the join is proven.
 import { archiveBoundary } from './archive-coverage.js';
 import { waitForMedia } from './archive-media-lifecycle.js';
-import { archivePrefetchLead } from './archive-scan-buffer.js';
+import { archivePrefetchLead, archiveWindowSeconds } from './archive-scan-buffer.js';
 import { mediaChunks } from './archive-stream.js';
 import { boundaryTolerance, identicalInit, nextWindow, verifiedWindow } from './archive-window.js';
-import { cameraErrors, checked } from './camera-http.js';
+import { cameraErrors, checked, passingFailure } from './camera-http.js';
 import { waitingMessage } from './recording-state.js';
 
 /**
@@ -124,7 +124,7 @@ function describeWindow({ headers }, batch, continuous) {
       continuous &&
       Number.isSafeInteger(declaredEnd) &&
       declaredEnd > batch.start + batch.duration &&
-      declaredEnd - batch.start <= 300
+      declaredEnd - batch.start <= archiveWindowSeconds(batchSpeed)
         ? declaredEnd
         : batch.start + batch.duration,
   };
@@ -194,7 +194,8 @@ async function holdWindow(chunks, completion, { signal, owner, probation }) {
  *   fetcher: typeof fetch, recovery: Pick<ReturnType<typeof import('./recording-recovery.js').playbackRecovery>,
  *     'showBufferedGap' | 'resumeFilledGap' | 'watchFrames'>,
  *   renderIntent: () => void, setPlaybackRate: () => void, playVideo: () => void, applySeek: () => void,
- *   rejectUncoveredSeek: () => void, update: () => void, onFailure: (message: string | null) => void
+ *   rejectUncoveredSeek: () => void, update: () => void, onFailure: (message: string | null) => void,
+ *   resumeRead: (at: number) => boolean
  * }} player
  */
 export function recordingSource({
@@ -213,6 +214,7 @@ export function recordingSource({
   rejectUncoveredSeek,
   update,
   onFailure,
+  resumeRead,
 }) {
   // Keeps the player's buffer within what the browser allows.
   /** @param {SourceBuffer} target */
@@ -284,7 +286,8 @@ export function recordingSource({
   /** @param {string | null} type @param {AbortSignal} signal @param {() => void} attaching */
   function openMedia(type, signal, attaching) {
     const Source = window.MediaSource || window.ManagedMediaSource;
-    if (!type || !Source?.isTypeSupported(type)) throw new Error('הדפדפן אינו תומך בפורמט ההקלטה.');
+    if (!type || !Source?.isTypeSupported(type))
+      throw Object.assign(new Error('הדפדפן אינו תומך בפורמט ההקלטה.'), { code: 'unsupported' });
     const source = new Source();
     const opened = waitForMedia(source, 'sourceopen', signal);
     video.disableRemotePlayback = true;
@@ -355,6 +358,13 @@ export function recordingSource({
     /** @param {number} end */
     const mediaEnd = end => (end - next.start - state.startOffset) / state.mediaSpeed;
 
+    // A scan window is longer than an ordinary one, but the camera sends it faster.
+    // The slowest measured scan needs a third more than its nominal time.
+    function windowTimeout() {
+      const rate = state.requestedSpeed;
+      return Math.max(330, (archiveWindowSeconds(rate) / rate) * 2);
+    }
+
     // Reads one window. It returns the next one, or nothing when the picture ends here.
     /** @returns {Promise<Batch | undefined>} */
     async function readWindow() {
@@ -372,7 +382,7 @@ export function recordingSource({
 
       const playbackSignal = AbortSignal.any([
         owner,
-        AbortSignal.timeout((Math.max(batch.duration + 25, state.continuous ? 330 : 85) + 6) * 1000),
+        AbortSignal.timeout((Math.max(batch.duration + 25, state.continuous ? windowTimeout() : 85) + 6) * 1000),
       ]);
       /** @type {AbortSignal | undefined} */
       let probation;
@@ -531,7 +541,8 @@ export function recordingSource({
       ) {
         status.textContent = 'המצלמה העבירה קטע חלקי או עם פערים.';
       }
-      if (state.continuous) state.completed = archiveBoundary(batch, windowEnd, initial ? offset : 0, received);
+      if (state.continuous)
+        state.completed = archiveBoundary(batch, windowEnd, initial ? offset : 0, received, state.mediaSpeed);
       previousFetchMs = performance.now() - started;
       const previousFirstMediaMs = firstMediaMs ?? previousFetchMs;
       const decision = nextWindow(nextHeader, windowEnd, received, batch, batchOffset);
@@ -575,15 +586,27 @@ export function recordingSource({
       });
       state.streamFinished = true;
       state.completed = undefined;
-      if (source?.readyState === 'open' && !buffer?.target.updating) {
+      const endStream = () => {
         try {
-          source.endOfStream();
+          if (source?.readyState === 'open') source.endOfStream();
         } catch {
           /* An append may be ending. */
         }
-      }
+      };
+      if (buffer?.target.updating) buffer.target.addEventListener('updateend', endStream, { once: true });
+      else endStream();
       if (batch !== next && !appendStarted) state.retryAt = batch.start;
       controller.abort();
+      if (passingFailure(failure)) {
+        if (!state.readyToPlay) {
+          if (state.clip && resumeRead(state.clip.start + (state.pendingSeek ?? offset))) return;
+        } else {
+          // The received part plays to its end, and the read resumes from there.
+          state.interrupted = true;
+          playVideo();
+          return;
+        }
+      }
       if (!state.readyToPlay) {
         state.wantsPlay = false;
         renderIntent();

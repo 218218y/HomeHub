@@ -317,7 +317,7 @@ test(
         return;
       }
       const match =
-        /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|scan-client|scan-offset|scan-start-4|scan-start-16|scan-native|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(
+        /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|scan-client|scan-offset|scan-start-4|scan-start-16|scan-native|scan-finish|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(
           pathname,
         );
       if (match) {
@@ -437,6 +437,18 @@ test(
             await fill.promise;
             if (!res.destroyed) await output.media(Buffer.concat(fragments.slice(2, 4)));
           }
+          output.end();
+          return;
+        }
+        if (mode === 'scan-finish') {
+          const output = archiveOutput(res, {}, true, false);
+          output.format(type + '\t0\t' + (at + 32) + '\t16', {
+            run: { clip: { start: at, duration: 16 }, clipEnd: at + 16, following: [], end: at + 32 },
+          });
+          await output.media(init);
+          await output.media(media);
+          // The last sampled keyframe precedes the end of the files.
+          output.report({ start: at, firstMs: 0, lastMs: 24000, maxGapMs: 0, speed: 16, reason: 'finished' });
           output.end();
           return;
         }
@@ -573,7 +585,11 @@ test(
           if (!MediaSource.isTypeSupported(type)) throw new Error('Chromium needs H.264 fMP4 support');
           const slowScan = mode === 'slow-scan';
           const initialRate =
-            slowScan || mode === 'scan-start-4' || mode === 'scan-native' ? 4 : mode === 'scan-start-16' ? 16 : 1;
+            slowScan || mode === 'scan-start-4' || mode === 'scan-native'
+              ? 4
+              : mode === 'scan-start-16' || mode === 'scan-finish'
+                ? 16
+                : 1;
           if (initialRate !== 1)
             document.querySelector('.recording-speed-menu button[value="' + initialRate + '"]').click();
           if (mode === 'frame-clock') {
@@ -667,13 +683,15 @@ test(
               duration:
                 mode === 'scan-native'
                   ? 160
-                  : mode.startsWith('scan-')
-                    ? 60
-                    : slowScan
-                      ? 4
-                      : mode === 'gap-resume' || mode.startsWith('decoder-stall') || mode.startsWith('transient-gap')
-                        ? 3
-                        : 2,
+                  : mode === 'scan-finish'
+                    ? 16
+                    : mode.startsWith('scan-')
+                      ? 60
+                      : slowScan
+                        ? 4
+                        : mode === 'gap-resume' || mode.startsWith('decoder-stall') || mode.startsWith('transient-gap')
+                          ? 3
+                          : 2,
             },
             '/' + mode + '/' + start + '?continuous=1',
             mode === 'scan-offset' ? 1.234999895 : 0,
@@ -1186,6 +1204,35 @@ test(
         );
         await page.evaluate(() => document.querySelector('.recording-speed-menu button[value="16"]').click());
         assert.ok(await page.evaluate(() => window.seekedTo >= 1796040000));
+        // The last picture stays in place while the camera opens the other rate.
+        const held = await page.evaluate(() => {
+          const frame = document.querySelector('.archive-held-frame');
+          const pixel = frame?.getContext('2d').getImageData(frame.width / 2, frame.height / 2, 1, 1).data;
+          return {
+            painted: Boolean(pixel?.[3]),
+            placeholder: document.querySelector('.archive-placeholder').hidden,
+            controls: document.querySelector('#controls').hidden,
+            spent: window.player.sessionSpent,
+          };
+        });
+        assert.deepEqual(held, { painted: true, placeholder: true, controls: false, spent: true });
+        await page.evaluate(() => window.player.prepareSeek());
+        assert.equal(
+          await page.locator('.archive-held-frame').count(),
+          0,
+          'another moment never shows the old picture',
+        );
+      } finally {
+        await page.close();
+      }
+    });
+
+    await t.test('a finished 16× scan continues at the end of its files instead of stopping', async () => {
+      const page = await open('scan-finish');
+      try {
+        await page.waitForFunction(() => window.boundary);
+        assert.deepEqual(await page.evaluate(() => window.boundary), { verifiedEnd: start + 32 });
+        assert.equal(await page.evaluate(() => window.stalledAt), undefined);
       } finally {
         await page.close();
       }
@@ -1229,7 +1276,13 @@ test(
           requests.filter(([mode]) => mode === 'missing-terminal'),
           [['missing-terminal', start]],
         );
+        // What arrived is played, and the read is offered again from its last picture.
+        await page.waitForFunction(() => window.stalledAt !== undefined);
+        const stalledAt = await page.evaluate(() => window.stalledAt);
+        assert.ok(stalledAt >= start + 1.7 && stalledAt <= start + 2, String(stalledAt - start));
         assert.deepEqual(await page.evaluate(() => window.ends), []);
+        await page.locator('.recording-play').click();
+        assert.equal(await page.evaluate(() => window.seekedTo), stalledAt);
       } finally {
         await page.close();
       }

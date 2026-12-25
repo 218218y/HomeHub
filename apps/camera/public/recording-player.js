@@ -2,7 +2,7 @@
 // and recording are parts of their own, joined here around one state.
 import { cameraErrors } from './camera-http.js';
 import { boundaryTolerance } from './archive-window.js';
-import { needsArchiveRead, scanBufferDecision, archiveSeekOffset } from './archive-scan-buffer.js';
+import { needsArchiveRead, scanBufferDecision, scanPace, archiveSeekOffset } from './archive-scan-buffer.js';
 import { attachZoom } from './video-zoom.js';
 import { archiveCapture } from './recording-capture.js';
 import { playbackRecovery } from './recording-recovery.js';
@@ -20,14 +20,17 @@ const reserveRate = 0.94;
 const reserveLow = 1.2;
 const reserveFull = 2;
 const keyframeLeadSeconds = 4.5; // The longest measured keyframe group, with its seek margin.
+const sparseLeadSeconds = 17.5; // At 16× some cameras send one keyframe of every four.
+const heldFrameWidth = 1920;
 
 /**
  * @param {{
- *   screen: HTMLElement, controls: HTMLElement, status: HTMLElement, onSeek: (at: number) => void,
+ *   screen: HTMLElement, controls: HTMLElement, status: HTMLElement,
+ *   onSeek: (at: number, options?: {sameMoment?: boolean}) => void,
  *   onPosition?: (at: number) => void, onStopped?: () => void, onFrame?: () => void,
  *   onEnded?: (boundary: import('./archive-coverage.js').Boundary) => boolean,
  *   onReady?: (() => void) | undefined, onFailure?: (message: string | null) => void,
- *   onReadStalled?: (at: number) => boolean, onTogglePlayback?: (() => void) | undefined,
+ *   onReadStalled?: (at: number, options: {timedOut: boolean}) => boolean, onTogglePlayback?: (() => void) | undefined,
  *   signal?: AbortSignal, iconBase?: string, iconAsset?: string, fetcher?: typeof fetch,
  *   firstFrameDeadlineMs?: number
  * }} options
@@ -118,7 +121,13 @@ export function recordingPlayer({
     rejectUncoveredSeek,
     update,
     onFailure,
+    resumeRead: at => onReadStalled(at, { timedOut: false }),
   });
+
+  // Where viewing stopped: the last picture on the screen, not the clock beyond it.
+  function stoppedAt() {
+    return state.clip && (state.lastPresented ?? state.clip.start + currentOffset());
+  }
 
   function currentOffset() {
     if (state.pendingSeek !== undefined) return state.pendingSeek;
@@ -152,10 +161,19 @@ export function recordingPlayer({
     }
   }
 
-  // Only for ordinary single-camera viewing: a shared clock, a scan or a stream
-  // that has already arrived keeps its exact rate.
+  // Only for ordinary single-camera viewing: a shared clock, a scan of full media
+  // or a stream that has already arrived keeps its exact rate.
   function keepReserve() {
     const last = video.buffered.length - 1;
+    if (state.mediaSpeed > 1) {
+      const steady =
+        state.streamFinished || state.held || state.sharedRate || !state.readyToPlay || last < 0 || video.paused;
+      const rate =
+        (Number(speed.value) / state.mediaSpeed) *
+        (steady ? 1 : scanPace(video.buffered.end(last) - video.currentTime));
+      if (Math.abs(video.playbackRate - rate) > 0.01) video.playbackRate = rate;
+      return;
+    }
     const applies =
       state.continuous &&
       !state.streamFinished &&
@@ -194,8 +212,8 @@ export function recordingPlayer({
     if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
     if (state.clip && state.request && !state.request.signal.aborted && needsNewMedia) {
       const instant = state.clip.start + currentOffset();
-      prepareSeek();
-      onSeek(instant);
+      prepareSeek(true);
+      onSeek(instant, { sameMoment: true });
       return;
     }
     setPlaybackRate();
@@ -221,11 +239,41 @@ export function recordingPlayer({
       onPosition(state.clip.start + Math.min(currentOffset(), state.clip.duration));
   }
 
+  // While a new read opens at the same moment, the last picture stays on the screen.
+  function holdFrame() {
+    if (video.hidden || !video.videoWidth || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    const frame = document.createElement('canvas');
+    frame.width = Math.min(heldFrameWidth, video.videoWidth);
+    frame.height = Math.round((frame.width * video.videoHeight) / video.videoWidth);
+    frame.className = 'archive-held-frame';
+    frame.setAttribute('data-video-zoom-picture', '');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.transform = video.style.transform;
+    try {
+      frame.getContext('2d')?.drawImage(video, 0, 0, frame.width, frame.height);
+    } catch {
+      return;
+    }
+    state.heldFrame?.remove();
+    state.heldFrame = frame;
+    video.after(frame);
+  }
+
+  function releaseHeldFrame() {
+    const frame = state.heldFrame;
+    if (!frame) return;
+    state.heldFrame = undefined;
+    const remove = () => frame.remove();
+    if (typeof video.requestVideoFrameCallback === 'function') video.requestVideoFrameCallback(remove);
+    setTimeout(remove, typeof video.requestVideoFrameCallback === 'function' ? 400 : 0);
+  }
+
   function showFrame() {
     if (!state.readyToPlay || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     if (video.hidden) {
       video.hidden = false;
       placeholder.hidden = true;
+      releaseHeldFrame();
       const current = state.request;
       onFrame();
       if (state.request !== current || lifetime.signal.aborted) return;
@@ -245,7 +293,7 @@ export function recordingPlayer({
     controller.abort();
     state.readyToPlay = false;
     pauseVideo();
-    if (onReadStalled(at)) return;
+    if (onReadStalled(at, { timedOut: true })) return;
     state.wantsPlay = false;
     renderIntent();
     status.textContent = 'ההקלטה לא התקדמה. לחצו על נגן כדי לנסות שוב מאותה נקודה.';
@@ -374,7 +422,8 @@ export function recordingPlayer({
     if (state.startNearby && !state.held && !state.streamFinished && video.buffered.length === 1) {
       const start = video.buffered.start(0);
       const early = (wanted - start) * state.mediaSpeed;
-      if (early > 0 && early <= keyframeLeadSeconds && video.buffered.end(0) - start >= 0.3 / state.mediaSpeed) {
+      const lead = state.mediaSpeed === 16 ? sparseLeadSeconds : keyframeLeadSeconds;
+      if (early > 0 && early <= lead && video.buffered.end(0) - start >= 0.3 / state.mediaSpeed) {
         state.startNearby = false;
         state.pendingSeek = state.startOffset + start * state.mediaSpeed;
         applySeek();
@@ -422,8 +471,17 @@ export function recordingPlayer({
     onFailure(status.textContent);
   }
 
-  function reset(keepZoom = false) {
-    speed.close();
+  function reset(keepZoom = false, keepFrame = false) {
+    if (!keepFrame) {
+      state.heldFrame?.remove();
+      state.heldFrame = undefined;
+    }
+    if (!state.heldFrame) speed.close();
+    if (state.request && !state.clientRate) {
+      const rate = state.sharedRate ? 1 : state.continuous ? state.continuousRate : state.clipRate;
+      state.sessionSpent ||=
+        Math.max(1, rate) !== state.requestedSpeed || (state.requestedSpeed > 1 && !state.streamFinished);
+    }
     capture.retire();
     state.captureHint = undefined;
     capture.render();
@@ -433,6 +491,7 @@ export function recordingPlayer({
     state.request?.abort();
     state.request = state.clip = state.pendingSeek = state.completed = undefined;
     state.streamFinished =
+      state.interrupted =
       state.rejectedSeek =
       state.absoluteMediaClock =
       state.clientRate =
@@ -458,16 +517,18 @@ export function recordingPlayer({
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
     state.objectUrl = undefined;
     if (!keepZoom) zoom.reset();
-    placeholder.hidden = false;
+    placeholder.hidden = state.heldFrame !== undefined;
     prompt.textContent = initialPrompt;
-    controls.hidden = true;
+    controls.hidden = state.heldFrame === undefined;
     renderIntent();
     status.textContent = '';
   }
 
-  function prepareSeek() {
+  /** @param {boolean} [sameMoment] The new read shows the moment that is already on the screen. */
+  function prepareSeek(sameMoment = false) {
     const intent = video.ended || state.wantsPlay;
-    reset(true);
+    if (sameMoment) holdFrame();
+    reset(true, sameMoment);
     state.wantsPlay = intent;
     prompt.textContent = 'טוען את נקודת הזמן שנבחרה…';
   }
@@ -482,8 +543,9 @@ export function recordingPlayer({
   async function play(next, path, offset = 0, reopen, captureCamera, { nearestFrame = false } = {}) {
     if (lifetime.signal.aborted) return;
     const intent = video.ended || state.wantsPlay;
-    reset(true);
+    reset(true, true);
     const controller = (state.request = new AbortController());
+    state.sessionSpent = false;
     document.addEventListener(
       'visibilitychange',
       () => {
@@ -607,6 +669,12 @@ export function recordingPlayer({
       onTogglePlayback?.();
       return;
     }
+    if (!state.clip && state.retryAt !== undefined) {
+      state.wantsPlay = true;
+      renderIntent();
+      onSeek(state.retryAt, { sameMoment: true });
+      return;
+    }
     if ((video.ended || (!state.readyToPlay && state.request?.signal.aborted)) && state.clip) {
       state.wantsPlay = true;
       renderIntent();
@@ -662,6 +730,7 @@ export function recordingPlayer({
       playbackDiagnostic('scan-buffering');
       state.scanRefilling = true;
       pauseVideo();
+      setPlaybackRate();
       status.textContent = slowScanMessage;
       return;
     }
@@ -692,10 +761,22 @@ export function recordingPlayer({
   listen(video, 'ended', () => {
     if (!video.ended || !state.clip) return;
     capture.retire();
+    const at = stoppedAt();
+    if (state.interrupted) {
+      state.interrupted = false;
+      state.retryAt ??= at;
+      if (state.retryAt !== undefined && onReadStalled(state.retryAt, { timedOut: false })) return;
+      state.wantsPlay = false;
+      renderIntent();
+      status.textContent = 'הקריאה מהכרטיס נקטעה. לחצו על נגן כדי להמשיך מאותה נקודה.';
+      onFailure(status.textContent);
+      return;
+    }
     let result = state.completed;
     state.completed = undefined;
     if (
       result?.verifiedEnd !== undefined &&
+      state.mediaSpeed === 1 &&
       (!state.readyToPlay ||
         video.seeking ||
         state.decoderRecovery ||
@@ -705,7 +786,7 @@ export function recordingPlayer({
     ) {
       result = { unverified: true, nextCandidate: result.verifiedEnd };
     }
-    if (result?.unverified) state.retryAt ??= state.clip.start + state.startOffset;
+    if (result?.unverified) state.retryAt ??= at;
     if (window.homehubArchiveDiagnostics === true) {
       const reason = result?.unverified
         ? 'unverified'
@@ -729,7 +810,10 @@ export function recordingPlayer({
   listen(video, 'error', () => {
     if (!state.request || state.request.signal.aborted || !video.error) return;
     capture.retire();
+    const at = stoppedAt();
     state.request.abort();
+    if (at !== undefined && onReadStalled(at, { timedOut: false })) return;
+    state.retryAt = at;
     state.wantsPlay = false;
     renderIntent();
     status.textContent = cameraErrors.clipIncomplete ?? '';
@@ -812,6 +896,19 @@ export function recordingPlayer({
     },
     releaseRead() {
       state.request?.abort();
+    },
+    /** Lets the play button try again when opening a read failed.
+     * @param {number} at */
+    offerRetry(at) {
+      if (state.clip) return;
+      state.retryAt = at;
+      state.wantsPlay = false;
+      renderIntent();
+      controls.hidden = false;
+    },
+    /** Whether the next read needs a new session, as the last one ended. */
+    get sessionSpent() {
+      return state.sessionSpent;
     },
     get presentedInstant() {
       return state.lastPresented;

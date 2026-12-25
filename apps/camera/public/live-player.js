@@ -42,6 +42,7 @@ const streamTimeout = 22000;
 const directStreamTimeout = 25000;
 const stalledTimeout = 8000;
 const streamStartInterval = 160;
+const steadyMediaMs = 2000;
 let lastStreamStart = -Infinity;
 /** @type {Promise<void> | undefined} */
 let modulePromise;
@@ -363,7 +364,14 @@ export function reconcile() {
         finishWatching(camera.attempt);
       } else if (!camera.displayed) {
         if (camera.stalled && camera.attempt) camera.attempt.stalledSince = performance.now();
-        if (camera.live) {
+        const now = performance.now();
+        if (camera.live && camera.player?.mediaAfter?.(now - steadyMediaMs)) {
+          // The stream went on while the tile was out of view, so its picture is
+          // current. Calling it unconfirmed would flash the waiting state on every
+          // room change; the frame watchdog still reports a picture that stops.
+          if (camera.attempt) camera.attempt.playingSince ??= now;
+          void applyLiveQuality(camera);
+        } else if (camera.live) {
           // The next presented frame still has to confirm the picture, but an open
           // conversation is not closed because the page was out of view meanwhile.
           if (!camera.talk?.active()) camera.live = false;

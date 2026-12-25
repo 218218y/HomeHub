@@ -89,6 +89,25 @@ export async function checked(response) {
   throw cameraFailure(payload && typeof payload === 'object' && 'error' in payload ? payload.error : undefined);
 }
 
+// Faults that a new connection to the same camera can solve. The others need the
+// viewer: another view holds the camera, the recording is gone, or access is denied.
+const passing = new Set([
+  'sessionExpired',
+  'cameraBusy',
+  'cameraUnavailable',
+  'clipIncomplete',
+  'transport',
+  'timedOut',
+  'archiveUnavailable',
+]);
+
+/** @param {unknown} error */
+export function passingFailure(error) {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  // A lost network or gateway reports no camera code.
+  return typeof code === 'string' ? passing.has(code) : true;
+}
+
 /** @param {unknown} reported */
 export function cameraFailure(reported) {
   const code = typeof reported === 'string' ? reported : undefined;

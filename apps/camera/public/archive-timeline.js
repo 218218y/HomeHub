@@ -31,11 +31,14 @@ export {
 /** @typedef {{x: number, pan: Pan, width: number, moved: boolean, pinch: boolean}} Gesture */
 /** @typedef {{hidden: boolean, disabled: boolean, busy: boolean, title: string}} PersonStep */
 /** @typedef {{min: number, max: number, value: number, text: string, markerLeft: number, markerHidden: boolean}} TimelineCursor */
-/** @typedef {{day: string, dates: ReturnType<typeof timelineDates>, clock: string, cursor: TimelineCursor,
+/** @typedef {{day: string, dates: ReturnType<typeof timelineDates>, clock: string, cursor: TimelineCursor, hover: number | null,
  * projection: ReturnType<typeof timelineProjection>, previous: PersonStep, next: PersonStep}} TimelineViewState */
 /** @typedef {(container: HTMLElement, controlsRoot: HTMLElement, actions: {
  * chooseDate: (day: string) => void, choosePerson: (direction: number) => void
  * }) => {track: HTMLElement, range: HTMLInputElement, update: (change: Partial<TimelineViewState>) => void, dispose: () => void}} TimelineViewFactory */
+
+// A resting pointer gives the picture back after this long. Moving shows the time again.
+const hoverRestMs = 3000;
 
 /** @param {HTMLElement} container
  * @param {{onSeek: (at: number) => void, onDate: (date: string, position: number) => void, onPerson: (at: number) => void, onPersonSearch?: (direction: number, reference: number, anchor: number | undefined, day: string | undefined) => void, onPreview?: (at: number | null) => void, onDays?: (days: string[]) => void, controlsRoot?: HTMLElement, createView: TimelineViewFactory}} options */
@@ -72,6 +75,8 @@ export function archiveTimeline(
   /** @type {string | undefined} */ let day;
   /** @type {number | undefined} */ let preview;
   /** @type {number | undefined} */ let wheelTimer;
+  /** @type {number | undefined} */ let hoverX;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */ let hoverTimer;
   /** @type {number | undefined} */ let frame;
   /** @type {Gesture | undefined} */ let gesture;
   /** @type {Span[]} */ let coverage = [];
@@ -163,6 +168,8 @@ export function archiveTimeline(
       }),
     });
     place(preview ?? position);
+    // The ruler may move under a pointer that stays still.
+    if (hoverX !== undefined) showHover();
     requestDays();
   }
   function schedulePaint() {
@@ -248,9 +255,24 @@ export function archiveTimeline(
   }
   /** @param {number} at */
   function showPreview(at) {
+    clearHover();
     preview = valid(at);
     place(preview);
     onPreview(preview);
+  }
+  /** The time a click at the pointer would choose. It never becomes the chosen time by itself. */
+  function showHover() {
+    if (hoverX === undefined || preview !== undefined || pointers.size) return;
+    const at = valid(atX(hoverX));
+    view.update({ hover: percent(at) });
+    if (hoverTimer !== undefined) onPreview(at);
+  }
+  function clearHover() {
+    if (hoverX === undefined) return;
+    clearTimeout(hoverTimer);
+    hoverX = hoverTimer = undefined;
+    view.update({ hover: null });
+    if (preview === undefined) onPreview(null);
   }
   function clearPreview(commit = false) {
     clearTimeout(wheelTimer);
@@ -268,6 +290,7 @@ export function archiveTimeline(
     } else if (Number.isFinite(position)) place(position);
   }
   function cancelGesture() {
+    clearHover();
     gesture = undefined;
     const ids = [...pointers.keys()];
     pointers.clear();
@@ -296,7 +319,17 @@ export function archiveTimeline(
     }
   });
   listen(track, 'pointermove', event => {
-    if (!pointers.has(event.pointerId)) return;
+    if (!pointers.has(event.pointerId)) {
+      if (event.pointerType !== 'mouse' || event.buttons || pointers.size || container.hidden) return;
+      hoverX = event.clientX;
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => {
+        hoverTimer = undefined;
+        if (preview === undefined) onPreview(null);
+      }, hoverRestMs);
+      showHover();
+      return;
+    }
     const before = pointers.size === 2 ? pair() : null;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (before) {
@@ -319,6 +352,7 @@ export function archiveTimeline(
     gesture = undefined;
     clearPreview(commit);
   });
+  listen(track, 'pointerleave', clearHover);
   for (const name of /** @type {const} */ (['pointercancel', 'lostpointercapture']))
     listen(track, name, event => {
       if (pointers.has(event.pointerId)) cancelGesture();

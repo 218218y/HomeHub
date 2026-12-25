@@ -12,7 +12,7 @@ import {
 } from './archive-files.mts';
 import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './archive-output.mts';
 import type { archiveQueue } from './archive-queue.mts';
-import { archiveReadPolicy, playbackOptions, requireArchiveSession } from './archive-request.mts';
+import { archiveReadPolicy, archiveWindowSeconds, playbackOptions, requireArchiveSession } from './archive-request.mts';
 import type { backgroundConnectionRecovery } from './connection-recovery.mts';
 import { cameraInventory, type CameraTarget, type Inventory } from './device-inventory.mts';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
@@ -450,7 +450,9 @@ export function createArchiveRoutes({
         if (trace) trace.queuedMs = Math.round(performance.now() - trace.started);
         if (owner) currentSession(target, session, id, owner);
         const capture = speed === 1 && !continuous && !offset && !files.get(key) ? await files.begin(key) : null;
-        const run = continuous ? archiveRun(listing, clip, longNative ? 660 : 300) : null;
+        const run = continuous
+          ? archiveRun(listing, clip, longNative ? 660 : scanFour ? 300 : archiveWindowSeconds(readSpeed))
+          : null;
         const scanBoundary =
           scanFour && run && !listing.stale ? listing.ordered.find(entry => entry.start === run.end) : undefined;
         let report: ArchiveReport | null | undefined;

@@ -39,8 +39,15 @@ export function archiveRequests({ claim, liveOwner, releaseLive }) {
     return readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, date === null ? {} : { date }));
   }
 
+  /** Holds the camera for playback without reading its list.
+   * @param {T} target @param {boolean} replace */
+  function hold(target, replace) {
+    claim?.(target.features?.group);
+    return ownerFor(target, replace);
+  }
+
   /** @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
-  async function lookup(target, params, signal) {
+  async function lookup(target, params, signal, fresh = false) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
     const date = params.get('date');
     const at = params.get('at');
@@ -48,8 +55,7 @@ export function archiveRequests({ claim, liveOwner, releaseLive }) {
     /** @param {boolean} replace */
     const run = async replace => {
       deadline.throwIfAborted();
-      claim?.(target.features?.group);
-      const owner = await ownerFor(target, replace);
+      const owner = await hold(target, replace);
       deadline.throwIfAborted();
       if (owner) params.set('view', owner);
       const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
@@ -58,7 +64,7 @@ export function archiveRequests({ claim, liveOwner, releaseLive }) {
       return { result, owner };
     };
     try {
-      return await run(false);
+      return await run(fresh);
     } catch (error) {
       if (/** @type {{code?: string}} */ (error).code !== 'sessionExpired' || !target.features?.direct) throw error;
       return run(true);
@@ -70,5 +76,5 @@ export function archiveRequests({ claim, liveOwner, releaseLive }) {
     claim?.(undefined);
   }
 
-  return { pathFor, ownerFor, lookupCache, lookup, release };
+  return { pathFor, ownerFor, hold, lookupCache, lookup, release };
 }

@@ -1465,7 +1465,7 @@ async function exerciseContinuous(browser) {
   let cacheMissing = true,
     failRefresh = true,
     cacheStatus = 'complete';
-  let failMedia = false,
+  let failMedia = 0,
     shortTail = false;
   const dialogs = [];
   page.on('dialog', async dialog => {
@@ -1635,7 +1635,7 @@ async function exerciseContinuous(browser) {
     const continuous = searchParams.get('continuous') === '1';
     media.push({ start, continuous });
     if (failMedia) {
-      failMedia = false;
+      failMedia--;
       return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
     }
     if (!continuous && holdBoundedRead) await holdBoundedRead;
@@ -2038,7 +2038,22 @@ async function exerciseContinuous(browser) {
     assert.equal(await tile.locator('select.day-rail-dates option').count(), 2);
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, recentLive), true);
     assert.equal(physicalLookups, readsBeforeFocus);
-    failMedia = true;
+    // One lost read is opened again at the same moment without the viewer.
+    failMedia = 1;
+    const beforeLoss = media.length;
+    await track.evaluate((input, at) => {
+      input.value = at;
+      input.dispatchEvent(new Event('change'));
+    }, begin);
+    await tile.locator('.archive-screen video').waitFor();
+    assert.deepEqual(
+      media.slice(beforeLoss, beforeLoss + 2).map(read => read.start),
+      [begin, begin],
+    );
+    await tile.locator('.camera-archive-return').click();
+    await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
+    // A fault that stays in one place is reported after the bounded attempts.
+    failMedia = 4;
     await track.evaluate((input, at) => {
       input.value = at;
       input.dispatchEvent(new Event('change'));

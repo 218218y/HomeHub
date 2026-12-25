@@ -29,6 +29,9 @@ import { savedCameraAudio } from './layout-preference.js';
  * @property {number} clipRate The speed chosen for single clips.
  * @property {boolean} continuous
  * @property {boolean} streamFinished
+ * @property {boolean} sessionSpent Frames of an earlier scan, or of another rate, can still arrive in this session.
+ * @property {boolean} interrupted The read failed, and what was received is still playing.
+ * @property {HTMLCanvasElement | undefined} heldFrame The last picture, while a new read opens at the same moment.
  * @property {boolean} clientRate
  * @property {boolean} scanRefilling
  * @property {boolean} soundOn
@@ -79,6 +82,9 @@ export function playerState() {
     clipRate: 1,
     continuous: true,
     streamFinished: false,
+    sessionSpent: false,
+    interrupted: false,
+    heldFrame: undefined,
     clientRate: false,
     scanRefilling: false,
     soundOn: savedCameraAudio(),
