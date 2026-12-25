@@ -71,20 +71,7 @@ pub(crate) async fn backup_stop(
     };
     let _gate = if let Some(deadline) = expiry {
         if local_stage {
-            let live = app.live.read().intact();
-            if live.epoch != epoch || live.selected_device() != Some(device) {
-                return Err(StatusCode::CONFLICT);
-            }
-            let mut lease = app.run.lease.lock().intact();
-            if lease.as_ref().is_some_and(|lease| {
-                lease.device != device
-                    || lease.link.run != snapshot.link.run
-                    || lease.link.stage != snapshot.link.stage
-            }) {
-                return Err(StatusCode::CONFLICT);
-            }
-            *lease = None;
-            app.stop.send_modify(|generation| *generation += 1);
+            withdraw_lease(&app, device, epoch, &snapshot.link)?;
         }
         let gate = tokio::time::timeout_at(deadline.into(), app.commands.lock())
             .await
@@ -172,17 +159,54 @@ pub(crate) async fn backup_stop(
     dispatch
         .before_send(None)
         .map_err(|_| StatusCode::CONFLICT)?;
+    let verified = stop_and_confirm(&robot, deadline, &same_device).await;
+    entry.outcome = Some(if verified {
+        commands::Outcome::Verified
+    } else {
+        commands::Outcome::StopUnconfirmed
+    });
+    app.journal
+        .finish(authority.permit, &entry)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(
+        json!({"state": if verified { "verified" } else { "unconfirmed" }}),
+    ))
+}
+
+/// Ends the permission of the stage that runs on this computer, and tells it to stop.
+fn withdraw_lease(app: &App, device: Uuid, epoch: u64, link: &StageLink) -> Result<(), StatusCode> {
+    let live = app.live.read().intact();
+    if live.epoch != epoch || live.selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let mut lease = app.run.lease.lock().intact();
+    if lease.as_ref().is_some_and(|lease| {
+        lease.device != device || lease.link.run != link.run || lease.link.stage != link.stage
+    }) {
+        return Err(StatusCode::CONFLICT);
+    }
+    *lease = None;
+    app.stop.send_modify(|generation| *generation += 1);
+    Ok(())
+}
+
+/// Sends the stop once, and waits until the robot is seen idle twice in a row.
+async fn stop_and_confirm(
+    robot: &Robot,
+    deadline: Instant,
+    same_device: &(impl Fn() -> bool + Sync),
+) -> bool {
     // This path only stops the matched cleaning task. The generic station
     // cancellation path can also stop pad drying and is inappropriate here.
     let _ = tokio::time::timeout_at(
         deadline.min(Instant::now() + Duration::from_secs(7)).into(),
-        commands::send_once(&robot, &dreame_model::commands::stop()),
+        commands::send_once(robot, &dreame_model::commands::stop()),
     )
     .await;
-    let verified = tokio::time::timeout_at(deadline.into(), async {
+    tokio::time::timeout_at(deadline.into(), async {
         let mut idle_reads = 0;
         while same_device() {
-            if commands::recovered_map_observation(&robot).await.is_ok() {
+            if commands::recovered_map_observation(robot).await.is_ok() {
                 idle_reads += 1;
                 if idle_reads == 2 {
                     return true;
@@ -196,18 +220,7 @@ pub(crate) async fn backup_stop(
     })
     .await
     .unwrap_or(false)
-        && same_device();
-    entry.outcome = Some(if verified {
-        commands::Outcome::Verified
-    } else {
-        commands::Outcome::StopUnconfirmed
-    });
-    app.journal
-        .finish(authority.permit, &entry)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    Ok(Json(
-        json!({"state": if verified { "verified" } else { "unconfirmed" }}),
-    ))
+        && same_device()
 }
 
 pub(crate) async fn stop_coordinated(

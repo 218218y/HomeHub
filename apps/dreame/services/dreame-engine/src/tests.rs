@@ -173,6 +173,10 @@ async fn refusals_made_before_any_handler_say_that_nothing_was_sent() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sequence, each part of which starts from the state that the one before it left"
+)]
 async fn shortcut_replica_requires_supervisor_and_cannot_overwrite_new_local_state() {
     let address = "127.0.0.1:38731";
     let dir = std::env::temp_dir().join(format!("dreame-replica-test-{}", Uuid::new_v4()));
@@ -876,6 +880,10 @@ async fn the_home_default_robot_is_a_protected_choice_that_switches_nothing() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one sequence, each part of which starts from the state that the one before it left"
+)]
 async fn switches_while_previous_robot_is_busy_and_routes_coordinator_by_device() {
     use dreame_cloud::http::BoxFuture;
     use dreame_cloud::{HttpRequest, HttpResponse, HttpTransport};

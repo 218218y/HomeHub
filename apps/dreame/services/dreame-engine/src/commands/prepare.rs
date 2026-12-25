@@ -22,21 +22,21 @@ use areas::{Floor, Passes, ZoneTarget, independent_mode_guard};
 pub(crate) use areas::{MAX_CLEANING_ZONES, build_zone_command};
 pub(super) use station::station_command;
 
-pub(super) async fn prepare(
+/// The commands that read what they need by themselves.
+async fn prepare_alone(
     robot: &Robot,
     request: &Request,
     after_cancel: bool,
-) -> anyhow::Result<(Command, Verify)> {
+) -> anyhow::Result<Option<(Command, Verify)>> {
     use Request::*;
-    // These read what they need by themselves.
-    match request {
+    Ok(match request {
         StartAllStage {
             map_id,
             revision,
             expected_mode,
         } => {
             anyhow::ensure!(!after_cancel, "coordinated plan cannot replace work");
-            return native::start_stage(robot, map_id.0, revision, expected_mode).await;
+            Some(native::start_stage(robot, map_id.0, revision, expected_mode).await?)
         }
         StartNativeShortcut {
             shortcut_id,
@@ -54,7 +54,7 @@ pub(super) async fn prepare(
                 revision,
                 stages: *stages,
             };
-            return native::start_shortcut(robot, start).await;
+            Some(native::start_shortcut(robot, start).await?)
         }
         GoTo {
             map_id,
@@ -62,20 +62,21 @@ pub(super) async fn prepare(
             point,
         } => {
             anyhow::ensure!(!after_cancel, "invalid destination");
-            return native::go_to(robot, map_id.0, revision, *point).await;
+            Some(native::go_to(robot, map_id.0, revision, *point).await?)
         }
         DrainRobotWater | CleanStation => {
             anyhow::ensure!(!after_cancel, "maintenance cannot replace work");
-            return super::station_maintenance::prepare(robot, request).await;
+            Some(super::station_maintenance::prepare(robot, request).await?)
         }
-        ResetConsumable { id } => return settings::reset_consumable(robot, *id).await,
-        _ => {}
-    }
-    let setting_properties = match request {
-        Setting { setting } => settings::preflight_properties(setting),
-        _ => Vec::new(),
-    };
-    let extras: &[PropId] = match request {
+        ResetConsumable { id } => Some(settings::reset_consumable(robot, *id).await?),
+        _ => None,
+    })
+}
+
+/// What to read, beside the activity of the robot, before the request is checked.
+fn extra_properties<'a>(request: &Request, setting_properties: &'a [PropId]) -> &'a [PropId] {
+    use Request::*;
+    match request {
         Suction { value } if value == "maximum" => {
             &[MODE, WATER, WETNESS, SUCTION, ROUTE, CUSTOMIZED_CLEANING]
         }
@@ -86,13 +87,29 @@ pub(super) async fn prepare(
         Rooms { .. } => &[ROUTE],
         CleanGenius { .. } => &[ROUTE, MODE, WATER, WETNESS],
         CleanGeniusMode { .. } => &[ROUTE, GENIUS_MODE],
-        Setting { .. } => &setting_properties,
+        Setting { .. } => setting_properties,
         Locate { .. } => &[settings::LOCATE_VOLUME],
         Water { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Wetness { .. } => &[WETNESS],
         Wash | Empty => STATION_READINESS,
         _ => &[],
+    }
+}
+
+pub(super) async fn prepare(
+    robot: &Robot,
+    request: &Request,
+    after_cancel: bool,
+) -> anyhow::Result<(Command, Verify)> {
+    use Request::*;
+    if let Some(ready) = prepare_alone(robot, request, after_cancel).await? {
+        return Ok(ready);
+    }
+    let setting_properties = match request {
+        Setting { setting } => settings::preflight_properties(setting),
+        _ => Vec::new(),
     };
+    let extras = extra_properties(request, &setting_properties);
     // Repeat-cleaning configuration requires an identified saved map, not a
     // temporary or ambiguous floor. Read it before the final activity check.
     if let Setting { setting } = request {

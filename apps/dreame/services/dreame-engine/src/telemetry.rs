@@ -355,6 +355,36 @@ pub fn mqtt_reports_state(status: &Status, changed: &[PropId]) -> bool {
         || (changed.contains(&TASK) && status.task_status.is_some())
 }
 
+/// The given settings that this robot documents as readable and did not report as absent.
+fn readable(robot: &Robot, ids: &[PropId], settings: &[PropId]) -> Vec<PropId> {
+    settings
+        .iter()
+        .copied()
+        .filter(|id| {
+            ids.contains(id)
+                && robot
+                    .profile()
+                    .prop(*id)
+                    .is_none_or(|prop| !prop.access.documented_unreadable())
+                && robot.capabilities().is_none_or(|caps| caps.present(*id))
+        })
+        .collect()
+}
+
+/// A read that may fail or be late without taking the core telemetry with it.
+async fn optional(robot: &Robot, settings: &[PropId], seconds: u64) -> Option<Status> {
+    if settings.is_empty() {
+        return None;
+    }
+    tokio::time::timeout(
+        Duration::from_secs(seconds),
+        crate::commands::fresh(robot, settings),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+}
+
 pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let ids = robot.profile().prop_ids();
     let core: Vec<_> = ids
@@ -395,44 +425,11 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     }
     // A dedicated optional group keeps unsupported extended levels isolated
     // from core telemetry and never promotes a cloud-cache value to a control.
-    let advanced_levels: Vec<_> = device_settings::ADVANCED_CLEANING_SETTINGS
-        .iter()
-        .copied()
-        .filter(|id| {
-            ids.contains(id)
-                && robot
-                    .profile()
-                    .prop(*id)
-                    .is_none_or(|prop| !prop.access.documented_unreadable())
-                && robot.capabilities().is_none_or(|caps| caps.present(*id))
-        })
-        .collect();
+    let advanced_levels = readable(robot, &ids, device_settings::ADVANCED_CLEANING_SETTINGS);
     // Keep new optional station reads separate so an unsupported property or
     // slow station reply cannot take down core telemetry or other settings.
-    let station_settings: Vec<_> = device_settings::ADVANCED_STATION_SETTINGS
-        .iter()
-        .copied()
-        .filter(|id| {
-            ids.contains(id)
-                && robot
-                    .profile()
-                    .prop(*id)
-                    .is_none_or(|prop| !prop.access.documented_unreadable())
-                && robot.capabilities().is_none_or(|caps| caps.present(*id))
-        })
-        .collect();
-    let carpet_settings: Vec<_> = device_settings::ADVANCED_CARPET_SETTINGS
-        .iter()
-        .copied()
-        .filter(|id| {
-            ids.contains(id)
-                && robot
-                    .profile()
-                    .prop(*id)
-                    .is_none_or(|prop| !prop.access.documented_unreadable())
-                && robot.capabilities().is_none_or(|caps| caps.present(*id))
-        })
-        .collect();
+    let station_settings = readable(robot, &ids, device_settings::ADVANCED_STATION_SETTINGS);
+    let carpet_settings = readable(robot, &ids, device_settings::ADVANCED_CARPET_SETTINGS);
     // DND is readable on both the legacy and task-list protocols. Discovery
     // presence is not a negative capability: a missing/failed initial probe
     // must not permanently exclude a documented setting. The fresh reader
@@ -442,63 +439,11 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let (cache, direct, settings, advanced_station, advanced_carpet, dnd, levels) = tokio::join!(
         link.client.cached_properties(&link.device.did, &ids),
         crate::commands::fresh(robot, &core),
-        async {
-            if cleaning_settings.is_empty() {
-                return None;
-            }
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                crate::commands::fresh(robot, &cleaning_settings),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-        },
-        async {
-            if station_settings.is_empty() {
-                return None;
-            }
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                crate::commands::fresh(robot, &station_settings),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-        },
-        async {
-            if carpet_settings.is_empty() {
-                return None;
-            }
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                crate::commands::fresh(robot, &carpet_settings),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-        },
-        async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                crate::commands::fresh(robot, dnd_settings),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-        },
-        async {
-            if advanced_levels.is_empty() {
-                return None;
-            }
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                crate::commands::fresh(robot, &advanced_levels),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-        },
+        optional(robot, &cleaning_settings, 3),
+        optional(robot, &station_settings, 3),
+        optional(robot, &carpet_settings, 3),
+        optional(robot, dnd_settings, 5),
+        optional(robot, &advanced_levels, 3),
     );
     let mut status = direct?;
     for report in [settings, advanced_station, advanced_carpet, dnd, levels]

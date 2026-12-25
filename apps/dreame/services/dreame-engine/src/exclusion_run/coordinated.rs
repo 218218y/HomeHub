@@ -772,12 +772,7 @@ pub(crate) async fn cleanup_coordinated(
     if input.permit.is_nil()
         || remaining == 0
         || remaining > 9_000
-        || snapshot.schema != 1
-        || snapshot.floor != floor.to_string()
-        || !coordination_bound(&app.data_dir, device)
-        || app.live.read().intact().selected_device() != Some(device)
-        || crate::drive::MotionRecord::blocked(&app.data_dir, device)
-        || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
+        || !cleanup_fits(&app, device, floor, &snapshot)
     {
         return Err(StatusCode::CONFLICT);
     }
@@ -788,35 +783,16 @@ pub(crate) async fn cleanup_coordinated(
     {
         return Err(StatusCode::CONFLICT);
     }
+    let after_cleaning = local.as_ref().is_some_and(|r| r.release_after_cleaning);
     let released = || {
-        let live = app.live.read().intact();
-        let run = snapshot.link.run;
-        match input.shortcut {
-            Some(guard) => {
-                snapshot.map_only
-                    && input.engine == Some(app.runtime_generation(epoch))
-                    && live.snapshot["coordinationUnknown"] != true
-                    && live.snapshot["coordinationUpdatedAt"]
-                        .as_u64()
-                        .is_some_and(|at| timestamp().abs_diff(at) < 15_000)
-                    && live.shortcut_hold == Some((run, guard))
-                    // Cleanup authority exists only after cancellation closed
-                    // admission. An unadmitted start cannot have been sent by
-                    // HomeHub; the fresh idle and exact map checks below still
-                    // apply before the restriction is removed.
-                    && (guard.admitted.is_none() || guard.stopped.is_some()
-                        || (Activity::of(&live.snapshot) == Activity::Quiet
-                            && app.run.release_watch.lock().intact().allows(
-                                run,
-                                guard,
-                                Instant::now(),
-                            )))
-            }
-            None => {
-                !local.as_ref().is_some_and(|r| r.release_after_cleaning)
-                    && !live.shortcut_hold.is_some_and(|(id, _)| id == run)
-            }
-        }
+        shortcut_released(
+            &app,
+            epoch,
+            &snapshot,
+            input.shortcut,
+            input.engine,
+            after_cleaning,
+        )
     };
     if !released() {
         return Ok(Json(json!({"state": "shortcutPending"})));
@@ -930,16 +906,81 @@ pub(crate) async fn cleanup_coordinated(
     if app.live.read().intact().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
-    let next_signature = signature(&verified_map).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    record_restored(
+        &app,
+        device,
+        floor,
+        &snapshot.link,
+        local.is_some(),
+        &verified_map,
+    )
+}
+
+/// Whether the snapshot belongs to the device and the floor, and nobody drives the device by hand.
+fn cleanup_fits(app: &App, device: Uuid, floor: i64, snapshot: &RecoverySnapshot) -> bool {
+    snapshot.schema == 1
+        && snapshot.floor == floor.to_string()
+        && coordination_bound(&app.data_dir, device)
+        && app.live.read().intact().selected_device() == Some(device)
+        && !crate::drive::MotionRecord::blocked(&app.data_dir, device)
+        && !crate::drive::NavigationRecord::blocked(&app.data_dir, device)
+}
+
+/// Whether no native shortcut can still be working inside the temporary restriction.
+fn shortcut_released(
+    app: &App,
+    epoch: u64,
+    snapshot: &RecoverySnapshot,
+    shortcut: Option<ShortcutHold>,
+    engine: Option<Uuid>,
+    after_cleaning: bool,
+) -> bool {
+    let live = app.live.read().intact();
+    let run = snapshot.link.run;
+    match shortcut {
+        Some(guard) => {
+            snapshot.map_only
+                && engine == Some(app.runtime_generation(epoch))
+                && live.snapshot["coordinationUnknown"] != true
+                && live.snapshot["coordinationUpdatedAt"]
+                    .as_u64()
+                    .is_some_and(|at| timestamp().abs_diff(at) < 15_000)
+                && live.shortcut_hold == Some((run, guard))
+                // Cleanup authority exists only after cancellation closed
+                // admission. An unadmitted start cannot have been sent by
+                // HomeHub; the fresh idle and exact map checks of the caller
+                // still apply before the restriction is removed.
+                && (guard.admitted.is_none() || guard.stopped.is_some()
+                    || (Activity::of(&live.snapshot) == Activity::Quiet
+                        && app.run.release_watch.lock().intact().allows(
+                            run,
+                            guard,
+                            Instant::now(),
+                        )))
+        }
+        None => !after_cleaning && !live.shortcut_hold.is_some_and(|(id, _)| id == run),
+    }
+}
+
+/// The map is as it was before the run: keep that, and let go of the device.
+fn record_restored(
+    app: &App,
+    device: Uuid,
+    floor: i64,
+    link: &StageLink,
+    held_here: bool,
+    map: &Map,
+) -> Api<Value> {
+    let next_signature = signature(map).map_err(|_| StatusCode::BAD_GATEWAY)?;
     let directory = dir(&app.data_dir);
     fs::create_dir_all(&directory).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     durable_json(&directory, &format!("{device}.last.json"), &json!({
-        "phase": "restored", "floor": floor.to_string(), "link": snapshot.link, "nextMapSignature": next_signature,
+        "phase": "restored", "floor": floor.to_string(), "link": link, "nextMapSignature": next_signature,
     })).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    if local.is_some() {
+    if held_here {
         fs::remove_file(path(&app.data_dir, device))
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        publish_lock(&app, device);
+        publish_lock(app, device);
     }
     app.maps.updates.send_modify(|n| *n += 1);
     Ok(Json(
