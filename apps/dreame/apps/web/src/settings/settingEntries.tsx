@@ -1,0 +1,286 @@
+import { RotateCw, SlidersHorizontal, Waves } from 'lucide-react';
+import {
+  batteryChargeLimits,
+  carpetStrategies,
+  mopExtendFrequencies,
+  mopPadSwingModes,
+  mopPressures,
+  mopTemperatures,
+  observedDndTaskList,
+  secondCleaningModes,
+} from '../../../../packages/api-contracts';
+import { DailySchedule } from './DailySchedule';
+import { LegacyDnd } from './LegacyDnd';
+import { LevelRow } from './LevelRow';
+import { levelNames } from './levelNames';
+import { QuietWindows } from './QuietWindows';
+import { switchEntries } from './SwitchEntry';
+import type { RobotSettingsProps, RowProps, SettingEntry } from './types';
+
+const idleRow = ({ disabled, idle, t, save }: RobotSettingsProps): RowProps => ({
+  disabled: disabled || !idle,
+  t,
+  save,
+});
+
+function moppingEntries(props: RobotSettingsProps): SettingEntry[] {
+  const { settings, t } = props;
+  const row = idleRow(props);
+  const entries: SettingEntry[] = [];
+  const pressure = settings?.mopPressure;
+  if (pressure != null && mopPressures.includes(pressure))
+    entries.push({
+      group: 'cleaning',
+      id: 'mop-pressure',
+      keys: ['mopPressure', 'mopPressureHint'],
+      whenIdle: true,
+      content: (
+        <LevelRow
+          {...row}
+          id="mop-pressure"
+          icon={SlidersHorizontal}
+          label="mopPressure"
+          hint="mopPressureHint"
+          current={pressure}
+          options={mopPressures}
+          optionLabel={value => t(levelNames.mopPressure[value])}
+          change={value => ({ kind: 'mopPressure', value })}
+        />
+      ),
+    });
+  const temperature = settings?.mopTemperature;
+  if (temperature != null && mopTemperatures.includes(temperature))
+    entries.push({
+      group: 'cleaning',
+      id: 'mop-temperature',
+      keys: ['mopTemperature', 'mopTemperatureHint'],
+      whenIdle: true,
+      content: (
+        <LevelRow
+          {...row}
+          id="mop-temperature"
+          icon={SlidersHorizontal}
+          label="mopTemperature"
+          hint="mopTemperatureHint"
+          current={temperature}
+          options={mopTemperatures}
+          optionLabel={value => t(levelNames.mopTemperature[value])}
+          change={value => ({ kind: 'mopTemperature', value })}
+        />
+      ),
+    });
+  return entries;
+}
+
+/** The charge limit, the charging window and the quiet hours. */
+function quietEntries(props: RobotSettingsProps): SettingEntry[] {
+  const { settings, t } = props;
+  const row = idleRow(props);
+  const entries: SettingEntry[] = [];
+  const limit = batteryChargeLimits.find(value => value === settings?.batteryChargeLimit);
+  if (limit != null)
+    entries.push({
+      group: 'quiet',
+      id: 'battery-charge-limit',
+      keys: ['batteryChargeLimit', 'batteryChargeLimitHint'],
+      whenIdle: true,
+      content: (
+        <LevelRow
+          {...row}
+          id="battery-charge-limit"
+          icon={SlidersHorizontal}
+          label="batteryChargeLimit"
+          hint="batteryChargeLimitHint"
+          current={limit}
+          options={batteryChargeLimits}
+          optionLabel={value => `${value}%`}
+          change={value => ({ kind: 'batteryChargeLimit', value })}
+        />
+      ),
+    });
+  const charging = settings?.offPeakCharging;
+  if (charging != null)
+    entries.push({
+      group: 'quiet',
+      id: 'charging',
+      keys: ['offPeakCharging', 'offPeakChargingHint'],
+      whenIdle: true,
+      content: (
+        <DailySchedule key={`${charging.enabled}/${charging.start}/${charging.end}`} current={charging} {...row} />
+      ),
+    });
+  const list = observedDndTaskList(settings);
+  const dnd = list == null ? settings?.dndSchedule : undefined;
+  if (dnd == null && list == null && settings?.dndReadUnavailable === true)
+    entries.push({
+      group: 'quiet',
+      id: 'dndUnavailable',
+      keys: ['dndSchedule', 'dndReadUnavailable'],
+      whenIdle: false,
+      content: (
+        <div className="info-copy">
+          <strong>{t('dndSchedule')}</strong>
+          <p>{t('dndReadUnavailable')}</p>
+        </div>
+      ),
+    });
+  if (dnd != null)
+    entries.push({
+      group: 'quiet',
+      id: 'dnd',
+      keys: ['dndSchedule', 'dndScheduleHint'],
+      whenIdle: true,
+      content:
+        dnd.source === 'task' ? (
+          <DailySchedule key={`dnd/${dnd.enabled}/${dnd.start}/${dnd.end}`} current={dnd} dnd {...row} />
+        ) : (
+          <LegacyDnd key="dnd-legacy" current={dnd} {...row} />
+        ),
+    });
+  if (list != null)
+    entries.push({
+      group: 'quiet',
+      id: 'dndList',
+      keys: [
+        'dndSchedule',
+        'dndTaskListHint',
+        ...(list.managementSupported === true ? (['dndNewTask', 'dndDeleteTask'] as const) : []),
+      ],
+      whenIdle: true,
+      content: <QuietWindows key={list.revision} list={list} {...row} />,
+    });
+  return entries;
+}
+
+function carpetEntries(props: RobotSettingsProps): SettingEntry[] {
+  const { settings, t } = props;
+  const strategy = settings?.carpetStrategy;
+  if (strategy == null) return [];
+  const row = idleRow(props);
+  // Leaving the pads at the station needs automatic pad mounting.
+  const unavailable = (value: typeof strategy) => value === 'removeMop' && settings?.autoMountMop !== true;
+  const options = carpetStrategies.filter(value => !unavailable(value) || strategy === value);
+  return [
+    {
+      group: 'carpet',
+      id: 'carpetStrategy',
+      keys: ['carpetStrategy', 'carpetStrategyHint'],
+      whenIdle: true,
+      content: (
+        <LevelRow
+          {...row}
+          id="carpet-strategy"
+          icon={SlidersHorizontal}
+          label="carpetStrategy"
+          hint="carpetStrategyHint"
+          current={strategy}
+          options={options}
+          optionLabel={value => t(levelNames.carpetStrategy[value])}
+          change={value => ({ kind: 'carpetStrategy', value })}
+          optionDisabled={unavailable}
+        />
+      ),
+    },
+  ];
+}
+
+function edgeEntries(props: RobotSettingsProps): SettingEntry[] {
+  const { settings, t } = props;
+  const row = idleRow(props);
+  const entries: SettingEntry[] = [];
+  const frequency = settings?.mopExtend === true ? settings.mopExtendFrequency : undefined;
+  if (frequency != null)
+    entries.push({
+      group: 'edges',
+      id: 'mopExtendFrequency',
+      keys: ['mopExtendFrequency', 'mopExtendFrequencyHint'],
+      whenIdle: true,
+      content: (
+        <LevelRow
+          {...row}
+          id="mop-extend-frequency"
+          icon={Waves}
+          label="mopExtendFrequency"
+          hint="mopExtendFrequencyHint"
+          current={frequency}
+          options={mopExtendFrequencies}
+          optionLabel={value => t(levelNames.mopExtendFrequency[value])}
+          change={value => ({ kind: 'mopExtendFrequency', value })}
+        />
+      ),
+    });
+  const swing = settings?.mopExtend == null && settings?.mopExtendFrequency == null ? settings?.mopPadSwing : undefined;
+  if (swing != null)
+    entries.push({
+      group: 'edges',
+      id: 'mopPadSwing',
+      keys: ['mopPadSwing', 'mopPadSwingHint'],
+      whenIdle: true,
+      content: (
+        <LevelRow
+          {...row}
+          id="mop-pad-swing"
+          icon={Waves}
+          label="mopPadSwing"
+          hint="mopPadSwingHint"
+          current={swing}
+          options={mopPadSwingModes}
+          optionLabel={value => t(levelNames.mopPadSwing[value])}
+          change={value => ({ kind: 'mopPadSwing', value })}
+        />
+      ),
+    });
+  return entries;
+}
+
+/** Cleaning again after a first pass. It needs a saved map. */
+function secondCleaningEntries(props: RobotSettingsProps): SettingEntry[] {
+  const { settings, savedMapReady, t } = props;
+  const row = idleRow(props);
+  const entries = (['autoRecleaning', 'autoRewashing'] as const).flatMap((key): SettingEntry[] => {
+    const current = settings?.[key];
+    if (current == null) return [];
+    const hint = key === 'autoRecleaning' ? 'autoRecleaningHint' : 'autoRewashingHint';
+    return [
+      {
+        group: 'smart',
+        id: key,
+        keys: [key, hint],
+        whenIdle: true,
+        content: (
+          <LevelRow
+            {...row}
+            disabled={row.disabled || !savedMapReady}
+            id={`robot-${key}`}
+            icon={key === 'autoRecleaning' ? RotateCw : Waves}
+            label={key}
+            hint={hint}
+            current={current}
+            options={secondCleaningModes}
+            optionLabel={value => t(levelNames.autoRecleaning[value])}
+            change={value => ({ kind: key, value })}
+          />
+        ),
+      },
+    ];
+  });
+  if (entries.length > 0 && !savedMapReady)
+    entries.push({
+      group: 'smart',
+      id: 'mapRequired',
+      keys: [],
+      whenIdle: false,
+      content: <p className="info-copy">{t('secondCleaningMapRequired')}</p>,
+    });
+  return entries;
+}
+
+/** Everything the robot reports as a setting, in the order it is shown inside each group. */
+export const settingEntries = (props: RobotSettingsProps): SettingEntry[] => [
+  ...moppingEntries(props),
+  ...quietEntries(props),
+  ...carpetEntries(props),
+  ...switchEntries(props),
+  ...edgeEntries(props),
+  ...secondCleaningEntries(props),
+];
