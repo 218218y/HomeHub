@@ -28,7 +28,8 @@ import {
 } from './home-shortcut-source.mts';
 
 import { DreameShortcut } from './dreame-shortcut.tsx';
-import { CameraShortcutView, cameraMediaSource } from './camera-shortcut.tsx';
+import { CameraShortcutView } from './camera-shortcut.tsx';
+import { cameraMediaSource } from './camera-shortcut-stream.ts';
 import { createCameraGroups } from './camera-shortcut-power.tsx';
 import { cameraShortcutIdentity } from './camera-shortcut-contract.mts';
 import { NativeShortcut } from './native-shortcut.tsx';
