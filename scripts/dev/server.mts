@@ -127,7 +127,7 @@ export async function startComponent(
         ? ['frame-src ' + shortcutComponents.map(app => app.origin).join(' ')]
         : []),
   ].join('; ');
-  function useViteCss(html: string, page: string) {
+  function withViteCss(html: string, page: string) {
     return html.replace(/href="((?:\/|(?:\.\.\/)+)assets\/[^"]+\.css)"/g, (match, href: string) => {
       const file = staticFile(c, new URL(href, c.origin + page).pathname, sharedDirectory);
       return file ? 'href="/@fs/' + normalizePath(file) + '"' : match;
@@ -169,6 +169,62 @@ export async function startComponent(
       if (c.id === 'hub') {
         for (const asset of ['index.html', 'manage.html', 'home-render.tsx', 'camera-browser-state.js'])
           standalone.add(join(c.source, asset));
+      }
+      async function serveHubPage(res: ServerResponse, path: string) {
+        const name = path === '/' ? 'index' : path === '/camera-browser-state' ? 'camera-browser-state' : 'manage';
+        let html = await readFile(join(c.source, name + '.html'), 'utf8');
+        html = html.replace('/assets/home.js', '/home-client.tsx').replace('/assets/manage.js', '/manage-client.tsx');
+        if (name === 'camera-browser-state') {
+          const ancestor = selected.includes('camera') ? componentOf(map, 'camera').origin : "'none'";
+          res.setHeader(
+            'Content-Security-Policy',
+            csp.replace("frame-ancestors 'none'", 'frame-ancestors ' + ancestor),
+          );
+          return send(res, 200, html, 'text/html');
+        }
+        const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
+        html = renderHubPage(name, html).replace(
+          'data-presentation="hub"',
+          `data-presentation="hub" data-shortcut-ports="${shortcutComponents.map(app => app.id + ':' + app.port).join(',')}" data-theme-ports="${Object.values(
+            map,
+          )
+            .map(app => app.port)
+            .join(',')}"`,
+        );
+        return send(res, 200, await server.transformIndexHtml(path, withViteCss(html, path)), 'text/html');
+      }
+      async function serveCameraPage(req: IncomingMessage, res: ServerResponse, url: URL) {
+        const path = url.pathname;
+        const choices = url.searchParams.getAll('homeShortcut');
+        const [chosen = ''] = choices;
+        const { renderPage } = await server.ssrLoadModule('/shell.tsx');
+        const live = !path.includes('recordings');
+        const shortcut =
+          live &&
+          req.headers['sec-fetch-dest'] === 'iframe' &&
+          req.headers['sec-fetch-site'] === 'same-site' &&
+          choices.length === 1 &&
+          cameraLayoutId(chosen) &&
+          url.searchParams.get('shortcutParent') === hub.origin
+            ? chosen
+            : undefined;
+        let html = renderPage(live ? 'cameras' : 'recordings');
+        if (live && fixture) {
+          const { cameras } = fixture.handle('GET', new URL('/api/cameras', c.origin)).body as {
+            cameras: CameraFixture[];
+          };
+          html = catalogShell(
+            html,
+            { cameras: new Map(cameras.map(row => [row.id, row])) },
+            new Map(cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])),
+            shortcut,
+          );
+        }
+        // Keep the production camera scripts' relative imports intact.
+        const name = live ? 'cameras.js' : 'recordings.js';
+        const tag = '<script type="module" src="' + (live ? '../' : '../../') + 'assets/' + name + '"></script>';
+        html = await server.transformIndexHtml(path, withViteCss(html.replace(tag, '<!-- camera-entry -->'), path));
+        return send(res, 200, html.replace('<!-- camera-entry -->', tag), 'text/html');
       }
       function reloadStatic(file: string) {
         if (standalone.has(join(file))) (server.hot ?? server.ws).send({ type: 'full-reload', path: '*' });
@@ -273,64 +329,12 @@ export async function startComponent(
               req.method === 'HEAD' ? '' : await readFile(file),
               types[file.split('.').at(-1) ?? ''],
             );
-          if (c.id === 'hub' && ['/', '/manage', '/manage/', '/manage.html', '/camera-browser-state'].includes(path)) {
-            const name = path === '/' ? 'index' : path === '/camera-browser-state' ? 'camera-browser-state' : 'manage';
-            let html = await readFile(join(c.source, name + '.html'), 'utf8');
-            html = html
-              .replace('/assets/home.js', '/home-client.tsx')
-              .replace('/assets/manage.js', '/manage-client.tsx');
-            if (name === 'camera-browser-state') {
-              const ancestor = selected.includes('camera') ? componentOf(map, 'camera').origin : "'none'";
-              res.setHeader(
-                'Content-Security-Policy',
-                csp.replace("frame-ancestors 'none'", 'frame-ancestors ' + ancestor),
-              );
-              return send(res, 200, html, 'text/html');
-            }
-            const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
-            html = renderHubPage(name, html).replace(
-              'data-presentation="hub"',
-              `data-presentation="hub" data-shortcut-ports="${shortcutComponents.map(app => app.id + ':' + app.port).join(',')}" data-theme-ports="${Object.values(
-                map,
-              )
-                .map(app => app.port)
-                .join(',')}"`,
-            );
-            return send(res, 200, await server.transformIndexHtml(path, useViteCss(html, path)), 'text/html');
-          }
+          if (c.id === 'hub' && ['/', '/manage', '/manage/', '/manage.html', '/camera-browser-state'].includes(path))
+            return await serveHubPage(res, path);
           if (c.id === 'camera' && ['/cameras', '/cameras/recordings'].includes(path))
             return redirect(res, path + '/' + url.search);
-          if (c.id === 'camera' && ['/cameras/', '/cameras/recordings/'].includes(path)) {
-            const { renderPage } = await server.ssrLoadModule('/shell.tsx');
-            const live = !path.includes('recordings');
-            const choices = ids;
-            const shortcut =
-              live &&
-              req.headers['sec-fetch-dest'] === 'iframe' &&
-              req.headers['sec-fetch-site'] === 'same-site' &&
-              choices.length === 1 &&
-              cameraLayoutId(chosen) &&
-              url.searchParams.get('shortcutParent') === hub.origin
-                ? chosen
-                : undefined;
-            let html = renderPage(live ? 'cameras' : 'recordings');
-            if (live && fixture) {
-              const { cameras } = fixture.handle('GET', new URL('/api/cameras', c.origin)).body as {
-                cameras: CameraFixture[];
-              };
-              html = catalogShell(
-                html,
-                { cameras: new Map(cameras.map(row => [row.id, row])) },
-                new Map(cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])),
-                shortcut,
-              );
-            }
-            // Keep the production camera scripts' relative imports intact.
-            const name = live ? 'cameras.js' : 'recordings.js';
-            const tag = '<script type="module" src="' + (live ? '../' : '../../') + 'assets/' + name + '"></script>';
-            html = await server.transformIndexHtml(path, useViteCss(html.replace(tag, '<!-- camera-entry -->'), path));
-            return send(res, 200, html.replace('<!-- camera-entry -->', tag), 'text/html');
-          }
+          if (c.id === 'camera' && ['/cameras/', '/cameras/recordings/'].includes(path))
+            return await serveCameraPage(req, res, url);
           return next();
         } catch (error) {
           server.config.logger.error(`[${c.id}] ${(error instanceof Error && error.stack) || error}`);
