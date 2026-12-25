@@ -422,6 +422,7 @@ async function startFixture() {
     await exercisePointerDuringLoad(browser);
     await exerciseNearestFrame(browser);
     await exerciseMultipleCameras(browser);
+    await exerciseSharedHole(browser);
     await exerciseReviewRefresh(browser);
     await exerciseContinuous(browser);
     await exerciseRecordingControl(browser);
@@ -955,6 +956,81 @@ async function exerciseMultipleCameras(browser) {
   }
 }
 
+// Cameras shown together share one clock. A hole in one of them must not move it ahead of the others.
+async function exerciseSharedHole(browser) {
+  const page = await browser.newPage();
+  const ids = ['1', '2'].map(value => value.repeat(24));
+  const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
+  const entries = [
+    [0, 2, 4, 6, 8, 10],
+    [0, 7],
+  ].map(offsets => offsets.map(offset => ({ start: start + offset, duration: 2 })));
+  const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4'));
+  const packet = (kind, body = Buffer.alloc(0)) => {
+    const header = Buffer.alloc(5);
+    header.write(kind);
+    header.writeUInt32BE(body.length, 1);
+    return Buffer.concat([header, body]);
+  };
+  const resumed = Promise.withResolvers();
+  try {
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: ids.map((id, index) => ({
+            id,
+            name: `מצלמה ${index + 1}`,
+            features: { recordings: true, group: id },
+          })),
+        },
+      }),
+    );
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const url = new URL(route.request().url());
+        const clips = entries[ids.indexOf(url.pathname.split('/').at(-2))];
+        const at = Number(url.searchParams.get('at'));
+        return route.fulfill({
+          json: {
+            date: '2026-11-24',
+            days: ['2026-11-24'],
+            clips,
+            catalogStatus: 'complete',
+            match: clips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+            next: clips.find(clip => clip.start > at) ?? null,
+          },
+        });
+      },
+    );
+    await page.route(/\/archive\/\d+/, async route => {
+      const from = Number(new URL(route.request().url()).pathname.split('/').at(-1));
+      if (from === start + 7) resumed.resolve(Date.now());
+      const report = { start: from, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
+      return route
+        .fulfill({
+          body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
+          headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' },
+        })
+        .catch(() => {});
+    });
+    await page.goto(origin + '/cameras/recordings/?camera=' + ids.join('&camera=') + '&at=' + start);
+    await page.waitForFunction(() => {
+      const videos = [...document.querySelectorAll('.review-video video')];
+      return videos.length === 2 && videos.every(video => !video.paused);
+    });
+    const began = Date.now();
+    const second = page.getByRole('region', { name: 'מצלמה 2' });
+    await second.locator('.archive-time-preview').getByText('אין הקלטה במשך 5 שניות.').waitFor();
+    const waited = (await resumed.promise) - began;
+    assert.ok(waited > 6000 && waited < 9000, `the next recording opened after ${waited} ms`);
+    await second.locator('video:not([hidden])').waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
 async function exerciseReviewRefresh(browser) {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -1449,7 +1525,7 @@ async function exerciseContinuous(browser) {
   const group = '1'.repeat(24);
   const begin = Date.parse('2026-11-25T23:59:58+02:00') / 1000;
   const dates = ['2026-11-26', '2026-11-25'];
-  const clips = [0, 2, 4, 9].map(offset => ({ start: begin + offset, duration: 2 }));
+  const clips = [0, 2, 4, 60].map(offset => ({ start: begin + offset, duration: 2 }));
   const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4'));
   const packet = (kind, body = Buffer.alloc(0)) => {
     const header = Buffer.alloc(5);
@@ -1550,7 +1626,7 @@ async function exerciseContinuous(browser) {
     const query = new URL(route.request().url()).searchParams;
     const atMs = Math.max(begin * 1000, Number(query.get('begin')));
     const events = [{ atMs, kind: 'person' }];
-    if (atMs === (begin + 2) * 1000) events.push({ atMs: (begin + 9) * 1000, kind: 'person' });
+    if (atMs === (begin + 2) * 1000) events.push({ atMs: (begin + 60) * 1000, kind: 'person' });
     return route.fulfill({
       json: {
         scope: 'lens',
@@ -1768,6 +1844,21 @@ async function exerciseContinuous(browser) {
     );
     assert.equal(await page.locator('select.day-rail-dates').inputValue(), '2026-11-26');
     await clickTransient(page, page.getByRole('button', { name: 'צא ממסך מלא' }));
+
+    // A short hole in the list is passed over by itself, and the viewer is told so.
+    clips.splice(3, 0, { start: begin + 10, duration: 2 });
+    const beforeHole = media.length;
+    await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + (begin + 4));
+    const skipNotice = page.locator('.archive-time-preview').getByText('אין הקלטה במשך 4 שניות. ממשיכים מ־00:00:08.');
+    await skipNotice.waitFor();
+    await page.locator('.archive-gap-next').waitFor();
+    assert.equal(await skipNotice.count(), 0, 'the notice leaves with the read it described');
+    assert.deepEqual(
+      media.slice(beforeHole).map(read => read.start),
+      [begin + 4, begin + 10],
+      'the next recording opens once, and a long hole still waits for the viewer',
+    );
+    clips.splice(3, 1);
 
     // A source-reported short tail stops in the media player without a second catalogue lookup.
     shortTail = true;
@@ -2367,11 +2458,11 @@ async function exerciseContinuous(browser) {
       true,
     );
     await earlier.click();
-    await track.and(tile.locator('input[aria-valuetext="00:00:07"]')).waitFor();
+    await track.and(tile.locator('input[aria-valuetext="00:00:58"]')).waitFor();
     await earlier.click();
     await track.and(tile.locator('input[aria-valuetext="00:00:00"]')).waitFor();
     await later.click();
-    await track.and(tile.locator('input[aria-valuetext="00:00:07"]')).waitFor();
+    await track.and(tile.locator('input[aria-valuetext="00:00:58"]')).waitFor();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     await infoSummary.click();

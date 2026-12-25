@@ -205,6 +205,7 @@ function addTile(camera) {
     onReady: () => settleTile(tile, true),
     onUnavailable: () => settleTile(tile, false),
     onTogglePlayback: togglePlayback,
+    sharedInstant: () => (multi() ? batchTime() : undefined),
   });
   tile.archive = archive;
   const native = bindNativeArchive(root, {

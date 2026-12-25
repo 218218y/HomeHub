@@ -25,14 +25,20 @@ import { savedCameraAudio } from './layout-preference.js';
  * @typedef {{
  *   clip?: Clip | undefined, person?: number | undefined, continuing?: boolean, force?: boolean, refresh?: boolean,
  *   restoring?: boolean, resume?: boolean, preservePrecision?: boolean, retryingRead?: boolean,
- *   sameMoment?: boolean, delay?: number
+ *   sameMoment?: boolean, delay?: number, skipped?: string
  * }} SeekOptions `sameMoment`: the picture on the screen already shows this time, and only the read is replaced.
+ *   `skipped`: what to tell the viewer about the time without a recording that this read passes over.
  */
 
 // A read that failed is opened again from the last picture. Viewing beyond that
 // point starts the count again; a fault that stays in one place is reported.
 const recoveryDelays = [0, 1000, 3000];
 const recoveryProgress = 2;
+// Clip times are whole seconds, so consecutive files can be listed a second apart.
+const listedGapSeconds = 1;
+// Continuous viewing passes over a hole in the recordings up to this long by itself.
+const skippedGapSeconds = 30;
+const skipNoticeMs = 3000;
 
 /** @param {number} ms @param {AbortSignal} signal @returns {Promise<void>} */
 function pause(ms, signal) {
@@ -66,7 +72,7 @@ const sameClip = (left, right) => left?.start === right?.start && left?.duration
  *   onPosition?: (at: number) => void, onFrame?: () => void, onReady?: () => void, onUnavailable?: () => void,
  *   onReadOutcome?: (outcome: 'catalog' | 'catalog-error' | 'gap' | 'ended' | 'error') => void,
  *   onNavigate?: (at: number, options: {person?: number | undefined}) => boolean,
- *   onTogglePlayback?: () => void, emptyMessage?: string
+ *   onTogglePlayback?: () => void, sharedInstant?: () => number | undefined, emptyMessage?: string
  * }} [options]
  */
 export function archiveController(
@@ -89,6 +95,7 @@ export function archiveController(
     onReadOutcome,
     onNavigate,
     onTogglePlayback,
+    sharedInstant = () => undefined,
     emptyMessage = 'אין הקלטה בשעה שנבחרה.',
   } = {},
 ) {
@@ -188,6 +195,10 @@ export function archiveController(
     selectionRevision = 0;
   let recoveries = 0;
   let recoveredAt = -Infinity;
+  /** @type {string | undefined} */
+  let skipNotice;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let skipNoticeTimer;
 
   /** @param {number} at @param {{resume?: boolean, person?: number | undefined}} [options] */
   function navigateTo(at, { resume = false, person } = {}) {
@@ -258,6 +269,7 @@ export function archiveController(
     },
     onPosition(at) {
       presentedAt = at;
+      if (skipNotice !== undefined) skipNoticeTimer ??= setTimeout(clearSkipNotice, skipNoticeMs);
       updateRail(at);
       if (exportStrip) {
         const current = boundedClip ?? coveringClip(data?.clips ?? [], at);
@@ -380,7 +392,24 @@ export function archiveController(
     status.textContent = text;
   }
 
+  function clearSkipNotice() {
+    clearTimeout(skipNoticeTimer);
+    skipNoticeTimer = undefined;
+    if (skipNotice === undefined) return;
+    if (status.textContent === skipNotice) status.textContent = '';
+    skipNotice = undefined;
+    presentation.announce('');
+  }
+
+  // Cameras shown together share one clock, so a hole in one of them is waited out.
+  /** @param {number} at @param {AbortSignal} signal */
+  async function sharedClockReaches(at, signal) {
+    for (let now = sharedInstant(); now !== undefined && now < at; now = sharedInstant())
+      await pause(Math.min(500, Math.max(20, (at - now) * 1000)), signal);
+  }
+
   function begin() {
+    clearSkipNotice();
     operation?.abort();
     catalogRequest?.abort();
     rollover?.abort();
@@ -401,6 +430,7 @@ export function archiveController(
   }
 
   function releaseReader() {
+    clearSkipNotice();
     operation?.abort();
     mediaLease?.abort();
     mediaLease = undefined;
@@ -493,6 +523,7 @@ export function archiveController(
       retryingRead = false,
       sameMoment = continuing,
       delay = 0,
+      skipped,
     } = {},
   ) {
     const precise = Math.round(value * 1000) / 1000;
@@ -534,9 +565,16 @@ export function archiveController(
     const lease = (mediaLease = new AbortController());
     presentedAt = undefined;
     player.prepareSeek(sameMoment);
-    status.textContent = retryingRead ? 'מחדש חיבור לאותה נקודת זמן…' : sameMoment ? '' : 'בודק הקלטות בשעה שנבחרה…';
+    skipNotice = skipped;
+    if (skipped) presentation.announce(skipped);
+    status.textContent = retryingRead
+      ? 'מחדש חיבור לאותה נקודת זמן…'
+      : sameMoment
+        ? (skipped ?? '')
+        : 'בודק הקלטות בשעה שנבחרה…';
     try {
       if (delay) await pause(delay, signal);
+      if (skipped) await sharedClockReaches(at, signal);
       await beforeRead?.(signal, sameMoment ? 'continue' : undefined);
       signal.throwIfAborted();
       const { result, owner, fromScreen } = await findRecording(target, at, signal, {
@@ -548,11 +586,24 @@ export function archiveController(
       // Do not substitute another overlapping entry for a specifically selected clip.
       let match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
       if (!match && continuing) {
-        // Clip times are whole seconds, so consecutive files can be listed a second apart.
-        match = result.clips.find(item => item.start > at && item.start - at <= 1);
+        match = result.clips.find(item => item.start > at && item.start - at <= listedGapSeconds);
         if (match) at = match.start;
       }
       if (!fromScreen) showCatalog({ ...result, match: match ?? null }, at);
+      const following = result.next?.start;
+      // Only a complete list proves that nothing was recorded in between.
+      if (
+        !match &&
+        continuing &&
+        result.catalogStatus === 'complete' &&
+        following !== undefined &&
+        following > at &&
+        following - at <= skippedGapSeconds
+      ) {
+        const text = `אין הקלטה במשך ${following - at} שניות. ממשיכים מ־${localParts(following).time}.`;
+        void seek(following, { continuing: true, force: true, skipped: text });
+        return;
+      }
       if (!match || at < match.start || at >= match.start + match.duration) {
         player.reset();
         selectClip(undefined);
@@ -568,7 +619,7 @@ export function archiveController(
         return;
       }
       selectClip(match, at, Boolean(clip) && !restoring && selectionRevision === exportRevision);
-      status.textContent = '';
+      status.textContent = skipNotice ?? '';
       const params = new URLSearchParams();
       if (!clip) params.set('continuous', '1');
       if (owner) params.set('view', owner);

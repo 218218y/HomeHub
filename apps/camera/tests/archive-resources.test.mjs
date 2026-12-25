@@ -380,6 +380,11 @@ test('jumping to a settled recording does not read the card again, while a recen
   store.replace('lens', { clips, partial: false });
   const needed = at => needsLookupCatalog(store.get('lens'), at, store.needsRefresh, now);
   assert.equal(needed(clips[0].start - 5), false, 'a list just read is never read again');
+  const afterLast = clips.at(-1).start + 60;
+  assert.equal(needed(afterLast), false, 'a list just read is never read again');
+  now = 15000;
+  assert.equal(needed(afterLast), true, 'a minute that ended since then is asked for');
+  assert.equal(needed(afterLast - 1), false);
   now = 120000;
   assert.equal(needed(clips[3].start + 7), false);
   assert.equal(needed(clips.at(-2).start), true, 'the newest recordings may have continued');

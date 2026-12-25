@@ -22,7 +22,13 @@ import { bindDeviceSession, type ViewingSession } from './device-session.mts';
 import { runTool, startTool } from './device-tool.mts';
 import type { idleCatalog } from './idle-catalog.mts';
 import type { liveRecordings } from './live-recording.mts';
-import { catalogDay, needsLookupCatalog, needsPlaybackCatalog, type Clip } from './recording-catalog.mts';
+import {
+  catalogDay,
+  needsLookupCatalog,
+  recordedSinceList,
+  needsPlaybackCatalog,
+  type Clip,
+} from './recording-catalog.mts';
 import type { createRecordingCatalogService } from './recording-catalog-service.mts';
 
 type Sources = Inventory['sources'];
@@ -577,7 +583,7 @@ export function createArchiveRoutes({
         ? catalogs.needsRefresh(index)
         : needsLookupCatalog(index, Number(instant), catalogs.needsRefresh))
     )
-      index = await refreshIndex(undefined, refresh);
+      index = await refreshIndex(undefined, refresh || (instant !== null && recordedSinceList(index, Number(instant))));
     if (abort.signal.aborted) return;
     catalogs.touch(indexKey, index);
     // A list that only aged, without a failed read, is still the complete list

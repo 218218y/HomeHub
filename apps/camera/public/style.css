@@ -346,6 +346,7 @@
 .review-grid[data-multiple="true"] .review-video:not(.viewer-fullscreen) .recording-play { display: none; }
 
 .archive-time-preview { position: absolute; z-index: 4; inset: 50% auto auto 50%; transform: translate(-50%, -50%); padding: 12px 24px; border-radius: var(--radius-xl); color: #fff; background: #101418db; font: var(--weight-semibold) clamp(26px, 5vw, 56px) ui-monospace, monospace; font-variant-numeric: tabular-nums; pointer-events: none; }
+.archive-time-preview[data-notice] { direction: rtl; width: max-content; max-width: calc(100% - 24px); padding: 8px 16px; font-family: inherit; font-size: var(--text-md); text-align: center; }
 .archive-fullscreen { --tile-key: 38px; --tile-surface: #202932d9; position: absolute; z-index: 5; top: 10px; left: 10px; }
 .viewer-fullscreen, .camera-card > .archive-overlay {
   --surface: #20262c; --raised: #171c21; --control: #282f36; --edge: #47515a; --text: #fff; --muted: #ced4da; --accent: #f1c18c; --accent-text: #171c21;
