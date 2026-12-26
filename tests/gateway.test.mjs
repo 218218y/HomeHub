@@ -1868,6 +1868,14 @@ test('Cloud dist rejects unrelated files and concurrent builders without deletin
   assert.equal(await fs.readFile(join(output, 'private.txt'), 'utf8'), 'do not delete');
   assert.equal(await fs.readFile(join(output, 'site-config.js'), 'utf8'), original);
   await fs.unlink(join(output, 'private.txt'));
+  // A build of an earlier version had fewer files.
+  await fs.unlink(join(output, 'heebo-latin.woff2'));
+  await buildCloudWeb(config, folder);
+  assert.ok((await fs.readdir(output)).includes('heebo-latin.woff2'));
+  // Without the two files that only a build writes, the folder may belong to another tool.
+  await fs.unlink(join(output, '_headers'));
+  await assert.rejects(buildCloudWeb(config, folder), /unrelated files/);
+  await fs.writeFile(join(output, '_headers'), '');
   await buildCloudWeb(config, folder, async () => {
     await assert.rejects(buildCloudWeb(config, folder), { code: 'EEXIST' });
   });
