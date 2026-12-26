@@ -724,6 +724,7 @@ export const decodeDriveStatus = shape({
   leaveDockAvailable: optional(boolean),
   navigationPending: optional(boolean),
   arrivalHandoff: optional(boolean),
+  coordinatedSteering: optional(boolean),
 });
 export const decodeDriveLease = shape({ lease: nonempty });
 export const decodeDriveHold = shape({ accepted: boolean });

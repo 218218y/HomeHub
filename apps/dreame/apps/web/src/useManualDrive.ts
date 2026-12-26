@@ -26,13 +26,14 @@ export const driveKeys: ReadonlyMap<string, Direction> = new Map([
 export type DriveState = 'ready' | 'arming' | 'holding' | 'stopping' | 'acknowledged' | 'uncertain' | 'blocked';
 
 // Refusal reasons the service names for a leave-dock request; the page's own texts explain them.
-const leaveReasons: ReadonlySet<string> = new Set([
+const motionReasons: ReadonlySet<string> = new Set([
   'coordinationUnknown',
   'activeRunConflict',
   'admissionBusy',
   'mapHoldConflict',
   'mapRestorePending',
   'robotNotReady',
+  'driveNotReady',
   'requestExpired',
 ]);
 export type Hold = {
@@ -67,7 +68,9 @@ export function useManualDrive({
   returningToDock,
   atDock,
   dock,
-  steeringBlocked,
+  coordinated,
+  spotPositionAt,
+  cleanSpot,
 }: {
   device: string;
   csrf: string;
@@ -76,7 +79,7 @@ export function useManualDrive({
   lang: Language;
   t: (key: TextKey) => string;
   host: HTMLElement | null;
-  steeringBlocked?: boolean;
+  coordinated: boolean;
   targetMap?: { id: string; revision: string };
   canNavigate: boolean;
   canStopNavigation: boolean;
@@ -86,12 +89,17 @@ export function useManualDrive({
   returningToDock: boolean;
   atDock: boolean;
   dock: () => Promise<Receipt | undefined>;
+  spotPositionAt?: number;
+  cleanSpot?: () => void;
 }) {
   const [available, setAvailable] = useState(false);
   const [reverseAvailable, setReverseAvailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [pressed, setPressed] = useState<Direction>();
   const [state, setState] = useState<DriveState>('ready');
+  const [armReason, setArmReason] = useState<TextKey>();
+  const [coordinatedSteering, setCoordinatedSteering] = useState(false);
+  const steeringBlocked = coordinated && !coordinatedSteering;
   const [recovery, setRecovery] = useState<'' | 'checking' | 'recovered' | 'recoveryFailed'>('');
   const [confirmation, setConfirmation] = useState<null | boolean>(null);
   const current = useRef<Hold | undefined>(undefined);
@@ -109,9 +117,13 @@ export function useManualDrive({
   >();
   const [leaveReason, setLeaveReason] = useState<TextKey>();
   const leaveInProgress = useRef(false);
+  const leaveAutoOpen = useRef(false);
   const [arrivalHandoff, setArrivalHandoff] = useState(false);
   const [arrivalCommand, setArrivalCommand] = useState<string>();
   const [arrived, setArrived] = useState(false);
+  const [positionAfter, setPositionAfter] = useState(0);
+  const lastPositionAt = useRef(spotPositionAt);
+  lastPositionAt.current = spotPositionAt;
   const [dockBusy, setDockBusy] = useState(false);
   const dockInProgress = useRef(false);
   const dockSequence = useRef(0);
@@ -144,8 +156,12 @@ export function useManualDrive({
   }, [atDock, dockBusy]);
   // Off the dock and idle: the exit is over. Still docked a minute later: it did not leave.
   useEffect(() => {
-    if (leaveNotice === 'leaveSent' && !atDock && canDock) setLeaveNotice(undefined);
-  }, [leaveNotice, atDock, canDock]);
+    if (leaveNotice !== 'leaveSent' || atDock || !canDock || !online) return;
+    setLeaveNotice(undefined);
+    if (!leaveAutoOpen.current || !host || document.hidden || !document.hasFocus()) return;
+    setOpen(true);
+    pad.current?.focus({ preventScroll: true });
+  }, [leaveNotice, atDock, canDock, online, host]);
   useEffect(() => {
     if (leaveNotice !== 'leaveSent') return;
     const timer = window.setTimeout(() => setLeaveNotice(atDock ? 'leaveStayed' : undefined), 60_000);
@@ -183,7 +199,11 @@ export function useManualDrive({
     let next: number;
     const deadline = performance.now() + 120_000;
     const check = async () => {
-      if (controller.signal.aborted || sequence !== navSequence.current || performance.now() >= deadline) return;
+      if (controller.signal.aborted || sequence !== navSequence.current) return;
+      if (performance.now() >= deadline) {
+        setNav('navigationUnknown');
+        return;
+      }
       if (!document.hidden) {
         try {
           const result = await read(
@@ -196,6 +216,7 @@ export function useManualDrive({
           );
           if (controller.signal.aborted || sequence !== navSequence.current) return;
           if (result.state === 'arrived') {
+            ++navSequence.current;
             setNav('ready');
             setArrivalCommand(undefined);
             setDestination(undefined);
@@ -283,6 +304,7 @@ export function useManualDrive({
     )
       return;
     leaveInProgress.current = true;
+    leaveAutoOpen.current = true;
     setDockNotice(undefined);
     setPicking(false);
     setDestination(undefined);
@@ -308,7 +330,7 @@ export function useManualDrive({
       // The service keeps its stop interlock whenever it could not confirm the stop, so ask it.
       setLeaveNotice(error instanceof ApiError ? 'leaveRefused' : 'leaveUnknown');
       // The service names why it refused when the cause is known (coordination, a held zone, readiness).
-      if (error instanceof ApiError && leaveReasons.has(error.message)) setLeaveReason(error.message as TextKey);
+      if (error instanceof ApiError && motionReasons.has(error.message)) setLeaveReason(error.message as TextKey);
       void read(path, decodeDriveStatus, 'GET', undefined, undefined, AbortSignal.timeout(3000)).then(
         value => {
           if (value.stopUncertain) {
@@ -394,6 +416,7 @@ export function useManualDrive({
             ? 'ready'
             : 'uncertain';
       if (next === 'uncertain') unavailable.current = true;
+      if (next === 'acknowledged') setPositionAfter(lastPositionAt.current ?? 0);
       setState(next);
       pendingStop.current = undefined;
       return next !== 'uncertain';
@@ -410,6 +433,7 @@ export function useManualDrive({
         value => {
           if (controller.signal.aborted) return;
           setAvailable(value.available === true);
+          setCoordinatedSteering(value.coordinatedSteering === true);
           setReverseAvailable(value.reverseAvailable === true);
           setGoToAvailable(value.goToAvailable === true);
           setLeaveDockAvailable(value.leaveDockAvailable === true);
@@ -428,6 +452,7 @@ export function useManualDrive({
           if (controller.signal.aborted) return;
           // An unreadable status cannot authorize a new drive or renew old intent.
           setAvailable(false);
+          setCoordinatedSteering(false);
           setReverseAvailable(false);
           setGoToAvailable(false);
           setLeaveDockAvailable(false);
@@ -493,6 +518,7 @@ export function useManualDrive({
       motionBusy
     )
       return;
+    setArmReason(undefined);
     setDockNotice(undefined);
     if (direction === 'reverse' && !reverseAvailable) {
       stop();
@@ -523,7 +549,7 @@ export function useManualDrive({
     }
     setState('arming');
     try {
-      hold.arm = read(path, decodeDriveLease, 'POST', { action: 'arm', device }, csrf, AbortSignal.timeout(6000));
+      hold.arm = read(path, decodeDriveLease, 'POST', { action: 'arm', device }, csrf, AbortSignal.timeout(11_000));
       const { lease } = await hold.arm;
       if (current.current !== hold) return; // stop() owns cleanup of this arm.
       hold.lease = lease;
@@ -561,11 +587,12 @@ export function useManualDrive({
         if (!inFlight) void renew();
       };
       void renew();
-    } catch {
+    } catch (error) {
       if (current.current === hold) {
         current.current = undefined;
         setPressed(undefined);
         setState(unavailable.current ? 'uncertain' : 'blocked');
+        if (error instanceof ApiError && motionReasons.has(error.message)) setArmReason(error.message as TextKey);
         void read(path, decodeDriveStatus, 'GET', undefined, undefined, AbortSignal.timeout(1500)).then(
           value => {
             if (value.stopUncertain) {
@@ -614,6 +641,7 @@ export function useManualDrive({
   const close = () => {
     stop();
     setPicking(false);
+    if (leaveNotice === 'leaveSent' || leaveNotice === 'leaveSending') leaveAutoOpen.current = false;
     if (navigationRef.current === 'navigationStopping') return;
     if (navigationRef.current !== 'ready' && canStopNavigation && !navigationStopFailed.current) {
       void stopTarget(true);
@@ -667,6 +695,7 @@ export function useManualDrive({
         : messages.selectTarget
       : undefined;
   return {
+    armReason,
     arrived,
     atDock,
     available,
@@ -675,6 +704,17 @@ export function useManualDrive({
     close,
     confirmation,
     current,
+    cleanHere:
+      cleanSpot &&
+      online &&
+      canDock &&
+      controlsAtRest &&
+      !navBlocked &&
+      !motionBusy &&
+      !picking &&
+      (spotPositionAt ?? 0) > positionAfter
+        ? cleanSpot
+        : undefined,
     dockEnabled,
     dockNotice,
     goToAvailable,
