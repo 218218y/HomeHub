@@ -199,8 +199,13 @@ foreach ($id in $components) {
             }
             default { throw "No build adapter is registered for $id." }
         }
-        New-Item -ItemType Directory -Path "$bundle/licenses" -Force | Out-Null
-        Copy-Item -LiteralPath "$root/shared/licenses/Heebo-OFL.txt" -Destination "$bundle/licenses"
+        $fontLicenseDestination = $bundle
+        if ($id -ne 'platform') {
+            $fontLicenseDestination = Join-Path $bundle 'licenses'
+            New-Item -ItemType Directory -Path $fontLicenseDestination -Force | Out-Null
+        }
+        Copy-Item -LiteralPath "$root/shared/licenses/Heebo-OFL.txt" -Destination $fontLicenseDestination
+        if ($id -eq 'platform') { GetPlatformPackageFiles (Get-Item -LiteralPath $bundle) $true | Out-Null }
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
         $verification = @()
         if ($ciReceipt) {

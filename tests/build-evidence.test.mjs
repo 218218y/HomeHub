@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rename, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -473,11 +473,11 @@ test('update CI requires a successful canonical push and a complete job inventor
   );
 });
 
-// The packaging test performs eight sequential, isolated Windows PowerShell
+// The packaging test performs sequential, isolated Windows PowerShell
 // invocations. Budget each invocation separately; the outer deadline also
 // covers fixture creation, sealing and cleanup, even under parallel CI load.
 const platformVerifyTimeoutMs = 30_000;
-const platformVerifyScenarioCount = 8;
+const platformVerifyScenarioCount = 9;
 
 test(
   'Windows packaging verifies sealed shadow modules and preserves flat Platform releases',
@@ -534,6 +534,8 @@ test(
 
     await mkdir(bundle);
     await writeFile(join(bundle, 'cli.mjs'), 'entry');
+    const fontLicense = join(bundle, 'Heebo-OFL.txt');
+    await copyFile(fileURLToPath(new URL('../shared/licenses/Heebo-OFL.txt', import.meta.url)), fontLicense);
     await seal(bundle, identity);
     await verify('flat legacy release');
     const settings = join(folder, 'data', 'state');
@@ -556,8 +558,18 @@ test(
       'enrolled installation without enrollment guard',
       /requires a Platform package with enrollment protection/,
     );
-    await seal(bundle, { ...identity, clusterShadow: 1, clusterEnrollmentGuard: 1 });
+    const current = { ...identity, clusterShadow: 1, clusterEnrollmentGuard: 1 };
+    await seal(bundle, current);
     await verify('sealed release with enrollment guard');
+    const licenses = join(bundle, 'licenses');
+    const nestedFontLicense = join(licenses, 'Heebo-OFL.txt');
+    await mkdir(licenses);
+    await rename(fontLicense, nestedFontLicense);
+    await seal(bundle, current);
+    await verify('sealed Platform with a nested font license', /Unexpected platform package entry\. Entry: licenses/);
+    await rename(nestedFontLicense, fontLicense);
+    await rmdir(licenses);
+    await seal(bundle, current);
     await writeFile(agent, 'changed');
     await verify('modified shadow agent', /Platform package SHA256 failed/);
     await writeFile(agent, 'agent');
