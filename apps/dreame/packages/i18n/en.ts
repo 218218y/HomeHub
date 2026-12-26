@@ -521,6 +521,9 @@ export const en: Record<keyof typeof he, string> = {
   stopDryingStartHelp: 'The drying stops, and the cleaning you chose starts when the robot is free.',
   stopDryingStart: 'Stop drying and start cleaning',
   startStopsDrying: 'The mop pads are drying. Starting a cleaning will offer to stop the drying.',
+  driveSpotUnavailable:
+    'Clean here requires an idle robot and a recent position on the active map, clear of restricted areas.',
+  driveNotReady: 'The robot must be idle and off the dock, with no fault and at least 20% battery.',
   dryingStopping: 'Stopping the pad drying. The cleaning starts when the robot is free…',
   dryingNotStopped: 'The drying was not confirmed as stopped, so the cleaning did not start.',
   dryingStartCancelled:

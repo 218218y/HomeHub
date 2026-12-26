@@ -1,4 +1,5 @@
 use crate::fault::Intact;
+use crate::manual_control::{Admission, DecisionResult, Denial, Permit};
 use crate::{
     Api, App, Bridge,
     command_api::IssueError,
@@ -27,6 +28,8 @@ pub(super) fn nonce(id: Uuid) -> u16 {
 
 const HEARTBEAT: Duration = Duration::from_millis(750);
 const MAX_HOLD: Duration = Duration::from_secs(30);
+// Reserve time for the last direction request (1.5 s) and its stop (3 s).
+const STOP_RESERVE: Duration = Duration::from_secs(5);
 const MODEL: &str = "dreame.vacuum.r2253w";
 const FIRMWARE: &str = "4.3.6_1639";
 // The official app undocks a robot with its first remote-control step; the step itself is not carried
@@ -150,6 +153,7 @@ struct Lease {
     device: Uuid,
     epoch: u64,
     started: Instant,
+    deadline: Instant,
     reverse_enabled: bool,
     intent: Mutex<Option<Intent>>,
     cancel: watch::Sender<bool>,
@@ -163,7 +167,7 @@ impl Lease {
             || sequence == 0
             || now.saturating_duration_since(intent.map_or(self.started, |old| old.updated))
                 >= HEARTBEAT
-            || now.saturating_duration_since(self.started) >= MAX_HOLD
+            || now >= self.deadline
             || (direction == Direction::Reverse && !self.reverse_enabled)
             || intent.is_some_and(|last| last.sequence >= sequence)
         {
@@ -436,6 +440,7 @@ impl Drive {
             device: Uuid::new_v4(),
             epoch: 0,
             started: Instant::now(),
+            deadline: Instant::now() + MAX_HOLD,
             reverse_enabled: false,
             intent: Mutex::new(None),
             cancel: watch::channel(false).0,
@@ -539,7 +544,8 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
         selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
     Ok(Json(
         json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
-        "goToAvailable": go_to_available, "leaveDockAvailable": available, "navigationPending": navigation_pending, "arrivalHandoff": true }),
+        "goToAvailable": go_to_available, "leaveDockAvailable": available, "navigationPending": navigation_pending,
+        "arrivalHandoff": true, "coordinatedSteering": available }),
     ))
 }
 
@@ -548,7 +554,7 @@ pub(super) async fn command(
     Json(request): Json<Request>,
 ) -> Result<Json<Value>, IssueError> {
     match request {
-        Request::Arm { device } => arm(app, device).await.map_err(Into::into),
+        Request::Arm { device } => arm(app, device).await,
         Request::CompleteNavigation { device, command } => {
             complete_navigation(&app, device, command)
                 .await
@@ -724,15 +730,80 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
     Ok(Json(json!({ "state": "recovered" })))
 }
 
-async fn arm(app: App, device: Uuid) -> Api<Value> {
-    let gate = app
-        .commands
-        .clone()
-        .try_lock_owned()
-        .map_err(|_| StatusCode::CONFLICT)?;
-    if crate::exclusion_run::coordination_armed(&app.data_dir, device) {
-        return Err(StatusCode::CONFLICT);
+struct DrivePermit {
+    app: App,
+    device: Uuid,
+    request: Uuid,
+    permit: Box<Permit>,
+}
+
+impl Drop for DrivePermit {
+    fn drop(&mut self) {
+        self.app
+            .manual_control
+            .finish(self.device, self.request, &self.permit);
     }
+}
+
+fn steering_deadline(started: Instant, permit_deadline: Option<Instant>) -> Instant {
+    let limit = started + MAX_HOLD;
+    permit_deadline.map_or(limit, |deadline| limit.min(deadline - STOP_RESERVE))
+}
+
+async fn motion_permit(
+    app: &App,
+    device: Uuid,
+    epoch: u64,
+    command: &'static str,
+) -> Result<Option<DrivePermit>, IssueError> {
+    if !crate::exclusion_run::coordination_armed(&app.data_dir, device) {
+        return Ok(None);
+    }
+    let request = Uuid::new_v4();
+    let decision = app
+        .manual_control
+        .request(
+            app,
+            Admission {
+                epoch,
+                device,
+                request,
+                action: None,
+            },
+            command,
+            Duration::from_secs(5),
+        )
+        .await
+        .map_err(|status| {
+            IssueError(
+                status,
+                match status {
+                    StatusCode::SERVICE_UNAVAILABLE => Some("coordinationUnknown"),
+                    StatusCode::CONFLICT => Some("admissionBusy"),
+                    _ => None,
+                },
+            )
+        })?;
+    match decision {
+        DecisionResult::Manual(permit) => {
+            let turn = DrivePermit {
+                app: app.clone(),
+                device,
+                request,
+                permit,
+            };
+            if turn.permit.hold.is_some() {
+                return Err(Denial::refusal(Some(Denial::MapHoldConflict)));
+            }
+            Ok(Some(turn))
+        }
+        DecisionResult::Denied(reason) => Err(Denial::refusal(reason)),
+        DecisionResult::Controlled(_) => Err(StatusCode::CONFLICT.into()),
+    }
+}
+
+async fn arm(app: App, device: Uuid) -> Result<Json<Value>, IssueError> {
+    let mut explicit_stop = app.stop.subscribe();
     let (robot, epoch) = crate::robot_context(&app)?;
     let attached = &robot.cloud_link().device;
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
@@ -744,13 +815,22 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
             restriction.as_deref(),
         )
     {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(StatusCode::FORBIDDEN.into());
+    }
+    let turn = motion_permit(&app, device, epoch, "drive").await?;
+    let gate = app
+        .commands
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| Denial::refusal(Some(Denial::AdmissionBusy)))?;
+    if turn.is_none() && crate::exclusion_run::coordination_armed(&app.data_dir, device) {
+        return Err(Denial::refusal(Some(Denial::CoordinationUnknown)));
     }
     if crate::exclusion_run::blocked(&app.data_dir, device)
         || MotionRecord::blocked(&app.data_dir, device)
         || NavigationRecord::blocked(&app.data_dir, device)
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
     let may_resume = app
         .drive
@@ -759,7 +839,6 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         .intact()
         .as_ref()
         .is_some_and(|stop| stop.permits_resume(device, epoch, Instant::now()));
-    let mut explicit_stop = app.stop.subscribe();
     let observed = std::time::Instant::now();
     let status = tokio::select! {
         biased;
@@ -767,7 +846,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         sample = tokio::time::timeout(Duration::from_secs(4), commands::drive_qualification_status(&robot, may_resume)) =>
             sample.ok().and_then(Result::ok).flatten(),
     };
-    let status = status.ok_or(StatusCode::CONFLICT)?;
+    let status = status.ok_or(IssueError(StatusCode::CONFLICT, Some("driveNotReady")))?;
     // Use the direct readiness check to refresh the safety data before the first movement.
     publish_status(
         &app,
@@ -778,13 +857,19 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         Observation::Http(Vec::new()),
     );
     if !healthy(&app, &robot, epoch) {
-        return Err(StatusCode::CONFLICT);
+        return Err(IssueError(StatusCode::CONFLICT, Some("driveNotReady")));
+    }
+    let now = Instant::now();
+    let deadline = steering_deadline(now, turn.as_ref().map(|turn| turn.permit.deadline().into()));
+    if deadline.saturating_duration_since(now) <= HEARTBEAT {
+        return Err(Denial::refusal(Some(Denial::RequestExpired)));
     }
     let lease = Arc::new(Lease {
         id: Uuid::new_v4(),
         device,
         epoch,
-        started: Instant::now(),
+        started: now,
+        deadline,
         reverse_enabled: unit_allowed(
             device,
             std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref(),
@@ -799,12 +884,12 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         // check with revoke() under the same active-lease mutex so a hidden
         // view cannot arm a new manual-drive lease after leaving it.
         if !app.view_active.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(StatusCode::CONFLICT);
+            return Err(StatusCode::CONFLICT.into());
         }
         *active = Some(lease.clone());
     }
     let id = lease.id;
-    tokio::spawn(run(app, robot, epoch, device, lease, gate, explicit_stop));
+    tokio::spawn(run(app, robot, lease, gate, explicit_stop, turn));
     Ok(Json(json!({ "lease": id })))
 }
 
@@ -814,7 +899,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
 ///
 /// Like point navigation, this is one short movement and not steering. While the robot is coordinated
 /// across computers it needs the same dispatch permit as any ordinary movement command, which
-/// serializes it with the shared run ledger; steering with the arrow keys stays unavailable.
+/// serializes it with the shared run ledger, just like a steering lease.
 async fn leave_dock(app: App, device: Uuid) -> Result<Json<Value>, IssueError> {
     let (robot, epoch) = crate::robot_context(&app)?;
     let attached = &robot.cloud_link().device;
@@ -838,56 +923,15 @@ async fn leave_dock(app: App, device: Uuid) -> Result<Json<Value>, IssueError> {
     {
         return Err(StatusCode::CONFLICT.into());
     }
-    let permit = if crate::exclusion_run::coordination_armed(&app.data_dir, device) {
-        let request = Uuid::new_v4();
-        let decision = app
-            .manual_control
-            .request(
-                &app,
-                crate::manual_control::Admission {
-                    epoch,
-                    device,
-                    request,
-                    action: None,
-                },
-                "leaveDock",
-                Duration::from_secs(5),
-            )
-            .await
-            .map_err(|status| {
-                IssueError(
-                    status,
-                    match status {
-                        StatusCode::SERVICE_UNAVAILABLE => Some("coordinationUnknown"),
-                        StatusCode::CONFLICT => Some("admissionBusy"),
-                        _ => None,
-                    },
-                )
-            })?;
-        match decision {
-            crate::manual_control::DecisionResult::Manual(permit) => Some((request, *permit)),
-            crate::manual_control::DecisionResult::Denied(reason) => {
-                return Err(crate::manual_control::Denial::refusal(reason));
-            }
-            crate::manual_control::DecisionResult::Controlled(_) => {
-                return Err(StatusCode::CONFLICT.into());
-            }
-        }
-    } else {
-        None
-    };
-    let result = leave_dock_gated(
+    let permit = motion_permit(&app, device, epoch, "leaveDock").await?;
+    leave_dock_gated(
         &app,
         &robot,
         epoch,
         device,
-        permit.as_ref().map(|(_, permit)| permit),
+        permit.as_ref().map(|turn| turn.permit.as_ref()),
     )
-    .await;
-    if let Some((request, permit)) = &permit {
-        app.manual_control.finish(device, *request, permit);
-    }
-    result
+    .await
 }
 
 async fn leave_dock_gated(
@@ -933,10 +977,13 @@ async fn leave_dock_gated(
             return Err(StatusCode::CONFLICT.into());
         }
     }
-    if let Some(permit) = permit {
+    if permit.is_some_and(|permit| {
         permit
-            .check()
-            .map_err(|_| IssueError(StatusCode::REQUEST_TIMEOUT, Some("requestExpired")))?;
+            .deadline()
+            .saturating_duration_since(Instant::now().into())
+            <= STOP_RESERVE
+    }) {
+        return Err(Denial::refusal(Some(Denial::RequestExpired)));
     }
     let record =
         MotionRecord::begin(&app.data_dir, device).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -993,17 +1040,18 @@ fn healthy(app: &Bridge, robot: &Robot, epoch: u64) -> bool {
 async fn run(
     app: App,
     robot: Arc<Robot>,
-    epoch: u64,
-    device: Uuid,
     lease: Arc<Lease>,
     gate: OwnedMutexGuard<()>,
     mut explicit_stop: watch::Receiver<u64>,
+    turn: Option<DrivePermit>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(80));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut shutdown = app.shutdown.subscribe();
     let mut cancel = lease.cancel.subscribe();
     let started = lease.started;
+    let deadline = lease.deadline;
+    let (device, epoch) = (lease.device, lease.epoch);
     let mut next = started;
     let mut nonce = nonce(lease.id);
     let mut last_direction = None;
@@ -1019,9 +1067,10 @@ async fn run(
             _ = explicit_stop.changed() => break,
             _ = cancel.changed() => break,
             _ = shutdown.changed() => break,
+            _ = tokio::time::sleep_until(deadline) => break,
             _ = tick.tick() => {
                 let instant = Instant::now();
-                if instant.duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
+                if instant >= deadline || !healthy(&app, &robot, epoch) { break; }
                 let Ok(intent) = lease.intent.lock().map(|intent| *intent) else { break; };
                 let Some(intent) = intent else {
                     if instant.duration_since(started) >= HEARTBEAT { break; }
@@ -1041,7 +1090,7 @@ async fn run(
                 // Creating a durable record can take time. Recheck before dispatching.
                 if *cancel.borrow() || *shutdown.borrow() || explicit_stop.has_changed().unwrap_or(true) ||
                     Instant::now().duration_since(intent.updated) >= HEARTBEAT ||
-                    Instant::now().duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
+                    Instant::now() >= deadline || !healthy(&app, &robot, epoch) { break; }
                 if Instant::now() < next && last_direction == Some(intent.direction) { continue; }
                 // Repeat at the qualified cadence. A changed direction can replace the
                 // previous one immediately after its acknowledgement, never concurrently.
@@ -1049,6 +1098,7 @@ async fn run(
                 last_direction = Some(intent.direction);
                 let move_step = remote_move(intent.direction.motion(), false, nonce);
                 nonce = nonce.wrapping_add(1);
+                if let Some(turn) = &turn { turn.permit.track_transport(); }
                 let acknowledged = tokio::time::timeout(Duration::from_millis(1500), commands::send_once(&robot, &move_step))
                     .await.ok().and_then(Result::ok).flatten() == Some(0);
                 if !acknowledged { motion_uncertain = true; break; }
@@ -1078,6 +1128,12 @@ async fn run(
     if outcome != "uncertain" && record.is_some_and(|entry| entry.clear().is_err()) {
         outcome = "uncertain";
     }
+    if outcome == "stopAcknowledged"
+        && let Some(turn) = &turn
+    {
+        turn.permit.mark_settled();
+    }
+    drop(turn);
     if outcome != "noMovement" {
         *stop_path(&app.drive.last_confirmed_stop) =
             (outcome == "stopAcknowledged").then(|| ConfirmedStop {
@@ -1108,6 +1164,18 @@ async fn wait_for_stop(lease: &Lease) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coordinated_steering_leaves_time_for_the_final_stop() {
+        let now = Instant::now();
+        let permit = now + Duration::from_secs(14);
+        assert_eq!(steering_deadline(now, None), now + MAX_HOLD);
+        assert_eq!(
+            steering_deadline(now, Some(permit)),
+            now + Duration::from_secs(9)
+        );
+        assert!(steering_deadline(now, Some(now + Duration::from_secs(2))) < now);
+    }
 
     #[test]
     fn navigation_arrival_needs_new_position_samples_and_an_idle_robot() {
@@ -1159,6 +1227,7 @@ mod tests {
             device,
             epoch,
             started: Instant::now(),
+            deadline: Instant::now() + MAX_HOLD,
             reverse_enabled: false,
             intent: Mutex::new(None),
             cancel: watch::channel(false).0,
@@ -1398,6 +1467,7 @@ mod tests {
             device: Uuid::nil(),
             epoch: 0,
             started: now,
+            deadline: now + MAX_HOLD,
             reverse_enabled: false,
             intent: Mutex::new(None),
             cancel: watch::channel(false).0,

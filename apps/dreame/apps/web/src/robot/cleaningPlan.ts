@@ -8,6 +8,7 @@ export type CleaningSelection = {
   scope: PassScope;
   rooms: number[];
   zones: Bounds[];
+  passes?: number;
   sweepPasses: PassCount;
   mopPasses: PassCount;
   independent: boolean;
@@ -50,12 +51,12 @@ export function cleaningPlan(input: Input) {
   const canYield = !demo && drying && !disabled && (!mapHold || heldNative);
   const yieldStart =
     canYield &&
-    independent &&
     readyScope &&
-    Boolean(
-      directPassCommand ||
-      (plannedCommand && (localExecution || (coordinationFresh && snapshot.coordinatedPlansAvailable === true))),
-    );
+    (!independent ||
+      Boolean(
+        directPassCommand ||
+        (plannedCommand && (localExecution || (coordinationFresh && snapshot.coordinatedPlansAvailable === true))),
+      ));
   const scopeNeedsStop = scopeLocked || (demo && Boolean(jobAction));
   return {
     independent,
@@ -75,11 +76,13 @@ export function cleaningPlan(input: Input) {
       rooms,
       zones,
       snapshot.mode,
+      selection.passes,
       sweepPasses,
       mopPasses,
       selectedArea ?? null,
     ]),
-    startReady: !disabled && inactive && independent && readyScope && Boolean(directPassCommand ?? coordinatedCommand),
+    startReady:
+      !disabled && inactive && readyScope && (!independent || Boolean(directPassCommand ?? coordinatedCommand)),
     canStart:
       Boolean(jobAction) ||
       (!scopeLocked &&

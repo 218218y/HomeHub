@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { Snapshot } from '../packages/api-contracts';
+import { demoMaps } from '../apps/web/src/demo';
 import { device, expandRobotSettings, mockBridge } from './support/dreame-page';
 
 test('dashboard can pause, resume and cancel station work and replace drying after confirmation', async ({ page }) => {
@@ -35,6 +36,51 @@ test('dashboard can pause, resume and cancel station work and replace drying aft
     'true',
   );
   await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+});
+
+test('starting rooms during pad drying waits for the dock to be free', async ({ page }) => {
+  const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    activeMap: floor.id,
+    maps: [floor],
+    phase: 'stationBusy',
+    stationStatus: 'stationDrying',
+    station: ['stopDry'],
+    workActive: true,
+    cleaningJob: false,
+    canCancel: true,
+    mode: 'sweep',
+  };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: floor.revision } }),
+  );
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    const { id, interrupt, command } = route.request().postDataJSON();
+    expect(interrupt).toBeUndefined();
+    sent.push(command);
+    return route.fulfill({ json: { id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Rooms', exact: true }).click();
+  await page.locator('[data-room-shape="1"]').click();
+  await page.getByRole('button', { name: 'Start new cleaning', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop drying and start cleaning' }).click();
+  await expect.poll(() => sent).toEqual([{ kind: 'stopDry' }]);
+  await page.evaluate(
+    value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+    { ...snapshot, phase: 'docked', stationStatus: 'stationIdle', station: [], workActive: false, canCancel: false },
+  );
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { kind: 'stopDry' },
+      expect.objectContaining({ kind: 'rooms', rooms: [1], mapId: 'main', revision: 'v1' }),
+    ]);
 });
 
 test('maintenance resets only the confirmed counter and history shows each job path', async ({ page }) => {

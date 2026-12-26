@@ -1,5 +1,7 @@
 import { ManualDrive } from '../ManualDrive';
 import { MapView } from '../MapView';
+import type { Bounds } from '../../../../packages/api-contracts';
+import { cleaningZoneCommand, validBounds } from '../cleaningZones';
 import { timeFormat } from '../robot/timeFormats';
 import type { Dashboard } from '../robot/useDashboard';
 
@@ -13,19 +15,20 @@ export function DriveControl(props: {
   const { t, lang, controlled, snapshot, session, robot, access, plan, maps, command, scopedPath } = dashboard;
   if (!controlled) return null;
   const { drive } = maps;
+  const spot = spotAtRobot(dashboard, dashboard.clock);
   return (
     <ManualDrive
       key={dashboard.robotView.view}
       device={controlled.id}
       csrf={controlled.csrf}
       path={scopedPath('/drive')}
-      online={dashboard.connection === 'online' && !session.streamLost && !robot.exclusionBusy}
+      online={access.canControl && !session.streamLost && !robot.exclusionBusy}
       lang={lang}
       t={t}
       host={host}
       stationHost={stationHost}
       targetMap={drive.target}
-      steeringBlocked={snapshot.coordinationArmed === true}
+      coordinated={snapshot.coordinationArmed === true}
       canNavigate={!plan.disabled && robot.inactive && (snapshot.battery ?? 0) >= 20 && !maps.stale}
       canStopNavigation={access.canStop}
       navigate={target => command({ kind: 'goTo', ...target })}
@@ -34,6 +37,21 @@ export function DriveControl(props: {
       returningToDock={robot.phase === 'returning'}
       atDock={robot.phase === 'docked'}
       dock={() => command({ kind: 'dock' })}
+      spotPositionAt={spot?.at}
+      cleanSpot={
+        spot &&
+        (() => {
+          const current = spotAtRobot(dashboard, Date.now());
+          if (!current) {
+            dashboard.robotView.setNotice('driveSpotUnavailable');
+            return;
+          }
+          void command({
+            ...cleaningZoneCommand([current.bounds], drive.id, drive.revision, 1),
+            expectedMode: current.mode,
+          });
+        })
+      }
       map={({ headerAction, targetSelection }) => (
         <>
           <MapView
@@ -64,6 +82,43 @@ export function DriveControl(props: {
       )}
     />
   );
+}
+
+function spotAtRobot({ maps, snapshot, robot }: Dashboard, now: number) {
+  const { drive } = maps;
+  const { map, current } = drive.geometry;
+  const pose = drive.live?.robot;
+  const at = snapshot.freshness?.progressAt;
+  if (
+    !pose ||
+    at == null ||
+    Math.abs(now - at) > 10_000 ||
+    snapshot.freshness?.robot !== 'fresh' ||
+    !map ||
+    !current ||
+    maps.stale ||
+    maps.active?.id !== drive.id ||
+    maps.active?.revision !== drive.revision ||
+    robot.geniusActive ||
+    !snapshot.mode
+  )
+    return undefined;
+  const [left, bottom, right, top] = map.bounds;
+  const { x, y } = pose;
+  if (x < left || x > right || y < bottom || y > top) return undefined;
+  const bounds: Bounds = [
+    Math.max(left, x - 750),
+    Math.max(bottom, y - 750),
+    Math.min(right, x + 750),
+    Math.min(top, y + 750),
+  ];
+  const restricted = snapshot.mode === 'sweep' ? map.noGo : [...map.noGo, ...(map.noMop ?? [])];
+  if (
+    !validBounds(bounds) ||
+    restricted.some(([x0, y0, x1, y1]) => x0 < bounds[2] && x1 > bounds[0] && y0 < bounds[3] && y1 > bounds[1])
+  )
+    return undefined;
+  return { at, bounds, mode: snapshot.mode };
 }
 
 /** Where the robot said it is, when it said so, and what is not certain about the map. */

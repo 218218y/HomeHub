@@ -306,6 +306,7 @@ async function dockedRobot(
     post: (body: unknown) => { status?: number; json: unknown };
     stopUncertain?: () => boolean;
     coordinationArmed?: boolean;
+    coordinatedSteering?: boolean;
   },
 ) {
   const snapshot = {
@@ -335,6 +336,7 @@ async function dockedRobot(
           available: true,
           goToAvailable: true,
           leaveDockAvailable: true,
+          coordinatedSteering: drive.coordinatedSteering,
           stopUncertain: drive.stopUncertain?.() ?? false,
         },
       });
@@ -382,7 +384,9 @@ test('leaving the dock is one direct request without a point, and the home tool 
   await publish({ phase: 'idle' });
   await expect(page.getByText(/is leaving the dock/)).toHaveCount(0);
   await expect(exit).toHaveCount(0);
-  await expect(home.first()).toBeEnabled();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Return to charging dock', exact: true })).toBeEnabled();
   expect(posts).toHaveLength(1);
 });
 
@@ -438,7 +442,7 @@ test('a refused exit names the cause when the service knows it, and an unconfirm
   expect(posts).toHaveLength(4);
 });
 
-test('a robot coordinated across computers can still leave its dock, while arrow steering stays blocked', async ({
+test('an older coordinated engine can still leave its dock and explains why steering is unavailable', async ({
   page,
 }) => {
   const { posts } = await dockedRobot(page, {
@@ -449,13 +453,47 @@ test('a robot coordinated across computers can still leave its dock, while arrow
   await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   await expect(
-    dialog.getByText('Arrow-key driving is unavailable while this robot is coordinated across computers.'),
+    dialog.getByText('Update the Dreame engine on the controlling computer to steer with the arrows.'),
   ).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
   const exit = dialog.getByRole('button', { name: 'Leave the dock', exact: true });
   await expect(exit).toBeEnabled();
   await exit.click();
   await expect.poll(() => posts).toEqual([{ action: 'leaveDock', device: device.id }]);
+});
+
+test('a coordinated robot accepts keyboard and pointer holds after leaving its dock', async ({ page }) => {
+  const { posts, publish } = await dockedRobot(page, {
+    coordinationArmed: true,
+    coordinatedSteering: true,
+    post(body) {
+      switch ((body as { action: string }).action) {
+        case 'leaveDock':
+          return { json: { state: 'leaveDockAcknowledged' } };
+        case 'arm':
+          return { json: { lease: 'drive-lease' } };
+        case 'hold':
+          return { json: { accepted: true } };
+        default:
+          return { json: { state: 'stopAcknowledged' } };
+      }
+    },
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Leave the dock', exact: true }).click();
+  await expect(page.getByText(/is leaving the dock/)).toBeVisible();
+  await publish({ phase: 'idle' });
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(() => posts).toContainEqual(expect.objectContaining({ action: 'hold', direction: 'forward' }));
+  await page.keyboard.up('ArrowUp');
+  await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+  await dialog.getByRole('button', { name: 'Turn left' }).hover();
+  await page.mouse.down();
+  await expect.poll(() => posts).toContainEqual(expect.objectContaining({ action: 'hold', direction: 'left' }));
+  await page.mouse.up();
+  await expect.poll(() => posts.filter(body => (body as { action: string }).action === 'stop')).toHaveLength(2);
 });
 
 test('manual-drive home tool sends the existing dock command without a map and can stop a return', async ({ page }) => {

@@ -523,7 +523,7 @@ export type Command =
       mapId: string;
       revision: string;
       passes?: number;
-      expectedMode?: Extract<Mode, 'both' | 'sweepThenMop'>;
+      expectedMode?: Mode;
     } & ({ zones: Bounds[]; zone?: never } | { zone: Bounds; zones?: never }))
   | { kind: 'mode'; value: Mode }
   | { kind: 'route'; value: Route }

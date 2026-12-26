@@ -1,5 +1,5 @@
 // The parts of the manual drive window. The decisions and the commands are in useManualDrive.ts.
-import { ArrowDown, ArrowUp, House, LogOut, MapPin, RotateCcw, RotateCw, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, House, LogOut, MapPin, RotateCcw, RotateCw, ScanLine, Square } from 'lucide-react';
 import { Modal } from './Modal';
 import { driveKeys, type Direction, type Drive } from './useManualDrive';
 
@@ -28,6 +28,9 @@ export function TargetTools({ drive }: { drive: Drive }) {
     sendDock,
     selectedTarget,
     sendTarget,
+    cleanHere,
+    close,
+    t,
   } = drive;
   return (
     <div className="drive-target-tools">
@@ -46,6 +49,22 @@ export function TargetTools({ drive }: { drive: Drive }) {
       >
         <MapPin size={19} />
       </button>
+      {!picking && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={messages.cleanHere}
+          title={cleanHere ? messages.cleanHereHint : t('driveSpotUnavailable')}
+          disabled={!cleanHere}
+          onClick={() => {
+            if (!cleanHere) return;
+            close();
+            cleanHere();
+          }}
+        >
+          <ScanLine size={19} aria-hidden="true" />
+        </button>
+      )}
       {atDock ? (
         leaveDockAvailable && (
           <button
@@ -162,6 +181,7 @@ export function DriveMessages({ drive }: { drive: Drive }) {
     arrived,
     navBlocked,
     state,
+    armReason,
   } = drive;
   return (
     <div className="drive-console-copy">
@@ -202,7 +222,7 @@ export function DriveMessages({ drive }: { drive: Drive }) {
       {!navBlocked && (
         <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}>
           <i aria-hidden="true" />
-          {messages[state]}
+          {state === 'blocked' && armReason ? t(armReason) : messages[state]}
         </p>
       )}
       <RecoveryButton drive={drive} />
