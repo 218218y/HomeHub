@@ -1,7 +1,6 @@
 import { shadowConfiguration } from './agent.mts';
 import type { ShadowAgent } from './agent.mts';
-import type { LightingPilot } from './lighting-pilot.mts';
-import { inspectLightingPower, observationAddress, observeDevice } from './device-observation.mts';
+import { observationAddress, observeDevice } from './device-observation.mts';
 import { previewWindow, schedulePreview } from './schedule-preview.mts';
 import { isUuid } from './control-plane.mts';
 import { dreameKey, dreameScope } from './dreame-sync.mts';
@@ -20,16 +19,11 @@ type Services = {
   dreamePilot: DreameCloudPilot;
   dreameHistory: DreameHistoryWorker;
   historyContext: () => Parameters<DreameHistoryWorker['command']>[0];
-  pilot: LightingPilot;
-  pilotStatus: () => ReturnType<LightingPilot['status']>;
   ids: string[];
   runMaintenance: <T>(targets: string[], action: string, task: () => Promise<T>) => Promise<T>;
   ensureEnrollmentReady: () => Promise<void>;
   shutdownGateway: () => void;
-  executable: (
-    id: string,
-    capability: 'clusterPowerPreflight' | 'clusterObservation' | 'clusterSchedulePreview',
-  ) => Promise<string>;
+  executable: (id: string, capability: 'clusterObservation' | 'clusterSchedulePreview') => Promise<string>;
 };
 
 export function clusterCommands({
@@ -38,40 +32,26 @@ export function clusterCommands({
   dreamePilot,
   dreameHistory,
   historyContext,
-  pilot,
-  pilotStatus,
   ids,
   runMaintenance,
   ensureEnrollmentReady,
   shutdownGateway,
   executable,
 }: Services): CommandHandlers<'cluster'> {
-  async function observe(args: string[], powerPreflight: boolean) {
+  async function observe(args: string[]) {
     const [id, value] = args;
-    const command = powerPreflight ? 'cluster-power-preflight' : 'cluster-observe';
-    if ((id !== 'lighting' && (powerPreflight || id !== 'climate')) || !isUuid(value)) {
-      throw rejected(
-        powerPreflight
-          ? 'Use cluster-power-preflight lighting CATALOG_DEVICE_ID PRIVATE_IPV4.'
-          : 'Use cluster-observe climate|lighting CATALOG_DEVICE_ID PRIVATE_IPV4.',
-      );
-    }
+    if ((id !== 'climate' && id !== 'lighting') || !isUuid(value))
+      throw rejected('Use cluster-observe climate|lighting CATALOG_DEVICE_ID PRIVATE_IPV4.');
     let address: string;
     try {
       address = observationAddress(argument(args, 2));
     } catch {
       throw rejected('Select a private IPv4 address.');
     }
-    return runMaintenance([id], command, async () => {
+    return runMaintenance([id], 'cluster-observe', async () => {
       const binding = agent.shadowDevice(id, value);
       if (!binding) throw rejected('Synchronize an approved shadow installation before observing a catalog device.');
-      const pilotRead = powerPreflight ? pilot.inspect(value, address) : null;
-      const observation = powerPreflight
-        ? {
-            mainPower: await (pilotRead ??
-              inspectLightingPower(await executable(id, 'clusterPowerPreflight'), binding.vendorRef, address)),
-          }
-        : { capabilities: await observeDevice(await executable(id, 'clusterObservation'), binding.vendorRef, address) };
+      const capabilities = await observeDevice(await executable(id, 'clusterObservation'), binding.vendorRef, address);
       if (agent.shadowDevice(id, value)?.revision !== binding.revision)
         throw rejected('The catalog changed during observation.');
       return {
@@ -79,7 +59,7 @@ export function clusterCommands({
         vendorRef: binding.vendorRef,
         catalogRevision: binding.revision,
         observedAt: new Date().toISOString(),
-        ...observation,
+        capabilities,
         writeReady: false,
       };
     });
@@ -87,7 +67,6 @@ export function clusterCommands({
   return {
     'cluster-status': () => ({
       ...agent.status(),
-      lightingPilot: pilotStatus(),
       dreameReplica: dreame.status(),
       dreameHistory: dreameHistory.status(),
     }),
@@ -197,32 +176,7 @@ export function clusterCommands({
       await agent.resume();
       return agent.status();
     },
-    'cluster-lighting-pilot': args => {
-      const [id, value] = args;
-      if (
-        !agent.shadow ||
-        !((id === 'disable' && args.length === 1) || (id === 'enable' && args.length === 3 && isUuid(value)))
-      ) {
-        throw rejected(
-          'Use cluster-lighting-pilot enable CATALOG_DEVICE_ID PRIVATE_IPV4 or cluster-lighting-pilot disable.',
-        );
-      }
-      return runMaintenance(['lighting'], 'cluster-lighting-pilot', async () => {
-        if (id === 'disable') await pilot.disable();
-        else {
-          try {
-            await pilot.enable(argument(args, 1), observationAddress(argument(args, 2)));
-          } catch {
-            throw rejected(
-              'Lighting pilot readiness failed. Check sync, owner approval, the sealed component and the verified LAN device.',
-            );
-          }
-        }
-        return pilot.status();
-      });
-    },
-    'cluster-observe': args => observe(args, false),
-    'cluster-power-preflight': args => observe(args, true),
+    'cluster-observe': observe,
     'cluster-plan': args => {
       const [id, value, third] = args;
       if (id !== 'climate' && id !== 'lighting')

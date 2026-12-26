@@ -220,35 +220,6 @@ export class ShadowAgent {
     return device?.value ? { revision: device.revision, vendorRef: device.value.vendorRef } : null;
   }
 
-  lightingContext(deviceId: string) {
-    const settings = this.#settings;
-    const session = this.#session;
-    const node = this.#identity?.nodeId;
-    const device = this.shadowDevice('lighting', deviceId);
-    const plan = this.planInput('lighting');
-    if (
-      !settings?.origin.startsWith('https://') ||
-      !session ||
-      !node ||
-      !device ||
-      !plan ||
-      this.#closing ||
-      performance.now() >= session.refreshAt
-    )
-      return null;
-    return {
-      device,
-      plan,
-      credentials: {
-        origin: settings.origin,
-        home: settings.home,
-        node,
-        publishableKey: settings.publishableKey,
-        accessToken: session.accessToken,
-      },
-    };
-  }
-
   replicaApi(scope?: Pick<DreameScope, 'origin' | 'home'>) {
     const settings = this.#settings;
     const session = this.#session;

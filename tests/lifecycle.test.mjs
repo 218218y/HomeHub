@@ -475,14 +475,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       apps.filter(app => app.active).map(app => app.id),
       registered,
     );
-    // Check the packaged server and direct worker share the same test scope.
-    // A test worker must not be able to reserve hardware while that server runs.
-    const { openLightingWorker } = await import(pathToFileURL(join(await platform(), 'cluster', 'lighting-wire.mts')));
-    const lightingEntry = join(await artifact('lighting'), registry.apps.lighting.entry);
-    await assert.rejects(async () => {
-      const unexpected = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
-      await unexpected.close();
-    }, /Lighting worker was unavailable/);
+    // The packaged server and its command line share one reservation of the hardware in this test scope.
+    await assert.rejects(
+      exec(join(await artifact('lighting'), registry.apps.lighting.entry), ['--diagnose'], {
+        cwd: workspace,
+        env,
+        windowsHide: true,
+        timeout: 15000,
+      }),
+      /already held by another runtime/,
+    );
     assert.equal(apps.find(app => app.id === 'camera').dependency.ready, true);
     const redirect = await fetch(url + '/cameras/recordings?age=2', { redirect: 'manual' });
     assert.equal(redirect.status, 302);
@@ -1810,7 +1812,6 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const files = await fs.readdir(join(runtime, 'cluster'));
       assert.ok(files.includes('agent.mts'));
       assert.ok(!files.includes('lab.mts'));
-      assert.ok(!files.includes('lighting-dispatch.mts'));
       assert.equal((await cli('cluster-status')).mode, 'standalone');
       const config = ['http://127.0.0.1:54321', crypto.randomUUID(), 'sb_publishable_fixture', 'Shadow fixture'];
       await assert.rejects(cli('cluster-shadow', ...config), /Stop all managed hardware components/);
@@ -1818,76 +1819,24 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         if (app.id !== 'hub' && app.desired === 'running') await cli('stop', app.id);
       }
       assert.equal((await cli('cluster-shadow', ...config)).state, 'signInRequired');
-      assert.equal((await cli('cluster-status')).lightingPilot.state, 'disabled');
-      await assert.rejects(
-        cli('cluster-lighting-pilot', 'enable', crypto.randomUUID(), '192.168.0.112'),
-        /Lighting pilot readiness failed/,
-      );
       await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
       await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
       await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
       await assert.rejects(
-        cli('cluster-power-preflight', 'lighting', crypto.randomUUID(), '192.168.0.112'),
+        cli('cluster-observe', 'lighting', crypto.randomUUID(), '192.168.0.112'),
         /Synchronize an approved shadow installation/,
       );
       const lighting = await artifact('lighting');
-      const lightingManifest = await release(lighting, 'lighting');
-      assert.equal(lightingManifest.clusterPowerPreflight, 1);
-      assert.equal(lightingManifest.clusterPowerWorker, 4);
+      assert.equal((await release(lighting, 'lighting')).clusterObservation, 1);
       await assert.rejects(
-        exec(join(lighting, registry.apps.lighting.entry), ['--homehub-power-preflight', '0x23', '127.0.0.1'], {
+        exec(join(lighting, registry.apps.lighting.entry), ['--homehub-observe', '0x23', '127.0.0.1'], {
           cwd: workspace,
           env,
           windowsHide: true,
           timeout: 12000,
         }),
-        /Lighting identity or main channel readback was not verified/,
+        /Lighting identity or readback was not verified/,
       );
-      const { openLightingWorker } = await import(pathToFileURL(join(runtime, 'cluster', 'lighting-wire.mts')));
-      const lightingEntry = join(lighting, registry.apps.lighting.entry);
-      const worker = await openLightingWorker(lightingEntry, AbortSignal.timeout(45000), env);
-      try {
-        assert.equal(worker.active, true);
-        await assert.rejects(async () => {
-          const unexpected = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
-          await unexpected.close();
-        }, /Lighting worker was unavailable/);
-        // An independent offline run can reserve its own namespace without
-        // releasing the first worker or acquiring the production reservation.
-        const independent = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), {
-          ...env,
-          HOMEHUB_LIGHTING_TEST_SCOPE: id(),
-        });
-        try {
-          assert.equal(independent.active, true);
-          await assert.rejects(
-            independent.inspect({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }),
-            /Lighting target or coordinator was unavailable/,
-          );
-          assert.equal(worker.active, true);
-        } finally {
-          await independent.close();
-        }
-        await assert.rejects(
-          worker.dispatch(
-            { deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' },
-            {
-              origin: config[0],
-              home: config[1],
-              node: crypto.randomUUID(),
-              publishableKey: config[2],
-              accessToken: 'invalid',
-            },
-            { occurrenceUtc: new Date().toISOString(), power: true, deviceRevision: 1, definitionRevision: 1 },
-          ),
-          /Lighting target or coordinator was unavailable/,
-        );
-        assert.equal(worker.active, true);
-      } finally {
-        await worker.close();
-      }
-      const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
-      await replacement.close();
       const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
       for (const adapter of ['climate', 'lighting']) {
         const bundle = await artifact(adapter);

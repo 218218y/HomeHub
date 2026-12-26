@@ -58,7 +58,6 @@ await seal(target, {
     clusterEnrollmentGuard: 1,
   }),
   ...(['climate', 'lighting'].includes(id) && { clusterObservation: 1, clusterSchedulePreview: 1 }),
-  ...(id === 'lighting' && { clusterPowerPreflight: 1, clusterPowerWorker: 4 }),
   ...(id === 'camera' && { go2rtcVersion: registry.go2rtc.version }),
   ...(id !== 'platform' && { offlinePreflight: 1, gracefulStop: 1, dataSchema }),
   ...(id === 'dreame' && { voiceHold: 1 }),

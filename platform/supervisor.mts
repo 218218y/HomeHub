@@ -45,7 +45,6 @@ import { gatewayBinding, gatewayFailure, verifyGatewayInterface } from './gatewa
 import { lanPage } from './gateway-policy.mts';
 import { operations } from './operations.mts';
 import { installationCleaner } from './installation-cleaner.mts';
-import { LightingPilotHost } from './lighting-pilot-host.mts';
 import { requireDataSchema, requireGeneration } from './data-schema.mts';
 import { createLifecycle, startupReason } from './lifecycle.mts';
 import { dreameShortcuts } from './dreame-maintenance.mts';
@@ -218,17 +217,6 @@ function runMaintenance<T>(targets: readonly ComponentId[], action: string, task
       if (versionActions.has(action)) versionCleanup.request();
     });
 }
-const lightingPilot = new LightingPilotHost(join(stateDir, 'cluster-lighting-pilot.json'), {
-  agent,
-  coordinator,
-  incidents,
-  trial: () => trial,
-  checkTrial: platformIsTrial,
-  checkTransaction: () => transactions.check('lighting'),
-  held: lightingRecoveryHeld,
-  state: () => state('lighting'),
-  executable: buildId => clusterComponent('lighting', 'clusterPowerWorker', 4, buildId),
-});
 const lifecycle = createLifecycle({
   registry,
   runMaintenance,
@@ -367,7 +355,7 @@ async function status() {
     platformTrial: trial,
     lan: lan.status(),
     automaticBackup: automaticBackup.status,
-    cluster: { ...agent.status(), lightingPilot: lightingPilot.status() },
+    cluster: agent.status(),
     restoreRecovery: restoreState.report,
     restoreResumeFailures: restoreState.resumeFailures,
     versionRecovery: transactions.report,
@@ -615,21 +603,15 @@ const versionCleanup = new VersionCleanup({
   }),
 });
 
-async function clusterComponent(id: ComponentId, capability: string, version: number = 1, expectedBuildId?: string) {
+async function clusterComponent(id: ComponentId, capability: string) {
   const active = (await state(id))?.active;
   if (!active) throw rejected('The device component is not installed.');
-  if (expectedBuildId && active.buildId !== expectedBuildId)
-    throw rejected('The device component changed during the operation.');
   const folder = codeDir(id, active.buildId);
   const manifest = await verifyRelease(folder, id);
-  if (manifest.buildId !== active.buildId || Reflect.get(manifest, capability) !== version) {
+  if (manifest.buildId !== active.buildId || Reflect.get(manifest, capability) !== 1) {
     throw rejected('Update the device component to support this operation.');
   }
   return join(folder, componentSpec(registry, id).entry);
-}
-
-function lightingRecoveryHeld() {
-  return restoreState.holds('lighting') || lightingPreparation.held || transactions.blocksRuntime('lighting');
 }
 
 async function ensureEnrollmentReady() {
@@ -714,7 +696,6 @@ async function shutdown() {
   if (maintenance?.pending() || restoreState.active) throw rejected('Component is busy');
   coordinator.beginShutdown();
   try {
-    await lightingPilot.pilot.close();
     await coordinator.waitForIdle();
   } catch (error) {
     coordinator.cancelShutdown();
@@ -747,8 +728,6 @@ const dispatch = createSupervisorDispatcher(
       dreamePilot,
       dreameHistory,
       historyContext,
-      pilot: lightingPilot.pilot,
-      pilotStatus: () => lightingPilot.status(),
       ids,
       runMaintenance,
       ensureEnrollmentReady,
@@ -809,7 +788,6 @@ await agent.load();
 await dreameReplica.load();
 await dreamePilot.load();
 await dreameHistory.load();
-await lightingPilot.pilot.load();
 await lightingPreparation.load();
 await events();
 try {
@@ -898,7 +876,6 @@ await new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(pipe, () => resolve(undefined));
 });
-lightingPilot.start(() => turn.recoveryDone);
 const dreameManualTimer = setInterval(() => {
   void incidents.watch('system', 'dreame-manual', () => dreameHistory.wakeManual(historyContext));
 }, 200);

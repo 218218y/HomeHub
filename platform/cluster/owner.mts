@@ -94,13 +94,8 @@ function ownerCommand(args: string[]) {
     ['dreame-lan-node', 8],
     ['dreame-cloud-pilot-node', 7],
     ['dreame-history-node', 8],
-    ['lighting-review-queue', 5],
-    ['lighting-review', 7],
-    ['lighting-bind', 8],
-    ['lighting-unbind', 7],
   ]);
   const count = counts.get(action ?? '');
-  const binding = action === 'lighting-bind' || action === 'lighting-unbind';
   const dreame = action === 'dreame-view' || action === 'dreame-push';
   const dreameWriter =
     action === 'dreame-writer' || action === 'dreame-pass-writer' || action === 'dreame-replica-writer';
@@ -110,25 +105,12 @@ function ownerCommand(args: string[]) {
   const dreameOrder = action === 'dreame-history-order';
   const dreameNodes = args.slice(6);
   const orderedNodes = dreameNodes.length === 1 && dreameNodes[0] === 'clear' ? [] : dreameNodes;
-  const editingOrder = action === 'lighting-order';
-  const requestedOrder = args.slice(5);
-  const order =
-    requestedOrder.length === 0
-      ? null
-      : requestedOrder.length === 1 && requestedOrder[0] === 'clear'
-        ? []
-        : requestedOrder;
-  const validOrder =
-    order === null || (order.length <= 3 && order.every(isUuid) && new Set(order).size === order.length);
-  const revisionNumber = revision !== undefined && /^[1-9]\d{0,15}$/.test(revision) ? Number(revision) : NaN;
   const validCount = dreameOrder
     ? dreameNodes.length >= 1 &&
       orderedNodes.length <= 8 &&
       orderedNodes.every(isUuid) &&
       new Set(orderedNodes).size === orderedNodes.length
-    : editingOrder
-      ? validOrder
-      : args.length === count || (cloudPilot && args.length === 8 && isUuid(revision) && revision !== target);
+    : args.length === count || (cloudPilot && args.length === 8 && isUuid(revision) && revision !== target);
   if (
     !validCount ||
     !address ||
@@ -139,15 +121,12 @@ function ownerCommand(args: string[]) {
     (action === 'approve' && !isPublicKey(proof)) ||
     ((action === 'import' || action === 'definitions-apply') &&
       (!target || !proof || !/^[a-f0-9]{64}$/i.test(proof))) ||
-    (binding && (!isUuid(target) || !isUuid(proof))) ||
     (dreameWriter && (!isUuid(revision) || (permission !== 'allow' && permission !== 'revoke'))) ||
     (dreameLan && (!isUuid(target) || !isUuid(proof) || (revision !== 'allow' && revision !== 'revoke'))) ||
     (cloudPilot && (!isUuid(target) || (proof !== 'allow' && proof !== 'revoke'))) ||
     (dreameHistory &&
       (!isUuid(target) || !isUuid(proof) || !revision || !['controller', 'executor', 'revoke'].includes(revision))) ||
-    (dreameOrder && !isUuid(target)) ||
-    (action === 'lighting-bind' && !Number.isSafeInteger(revisionNumber)) ||
-    (action === 'lighting-review' && (!isUuid(target) || (proof !== 'on' && proof !== 'off')))
+    (dreameOrder && !isUuid(target))
   ) {
     throw new Error('Invalid cluster-owner command or arguments. See the installed cluster pilot guide.');
   }
@@ -161,7 +140,6 @@ function ownerCommand(args: string[]) {
     proof,
     revision,
     permission,
-    binding,
     dreame,
     dreameWriter,
     dreameLan,
@@ -169,9 +147,6 @@ function ownerCommand(args: string[]) {
     dreameHistory,
     dreameOrder,
     orderedNodes,
-    editingOrder,
-    order,
-    revisionNumber,
   };
 }
 type OwnerCommand = ReturnType<typeof ownerCommand>;
@@ -185,7 +160,6 @@ async function performOwnerCommand(command: OwnerCommand, input: unknown) {
     email,
     target,
     proof,
-
     dreame,
     dreameWriter,
     cloudPilot,
@@ -236,7 +210,6 @@ async function performOwnerCommand(command: OwnerCommand, input: unknown) {
     activeToken = await auth.verifyOwner(session, totp);
     const api = new ControlPlane({ origin, home, publishableKey, accessToken: activeToken });
     if (action === 'list') return await api.listNodes();
-    if (command.editingOrder) return { nodeOrder: await api.lightingExecutorOrder(command.order) };
     if (seed) return initialImportReceipt(await api.publishInitialImport(seed));
     if (adapter)
       return { format: 1, origin, home, ...definitionPage(await api.readDefinitions(adapter, null), adapter, null) };
@@ -253,7 +226,7 @@ async function performOwnerCommand(command: OwnerCommand, input: unknown) {
   }
 }
 
-/** Changes who may do what in the home: a computer, a robot, or a lamp. */
+/** Changes who may do what in the home: a computer or a robot. */
 async function changeHome(
   api: ControlPlane,
   {
@@ -262,14 +235,12 @@ async function changeHome(
     proof,
     revision,
     permission,
-    binding,
     dreameWriter,
     dreameLan,
     cloudPilot,
     dreameHistory,
     dreameOrder,
     orderedNodes,
-    revisionNumber,
   }: OwnerCommand,
   { scope, code }: { scope: ReturnType<typeof dreameScope> | null; code: unknown },
 ) {
@@ -297,17 +268,6 @@ async function changeHome(
   if (dreameOrder && isUuid(target)) {
     await api.dreameSetExecutorPriority(target, orderedNodes);
     return { device: target, nodeOrder: orderedNodes };
-  }
-  if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
-  if (action === 'lighting-review' && isUuid(target)) {
-    const reviewed = await api.reviewLightingPower(target, proof === 'on');
-    if (!reviewed) throw new Error('The occurrence is unavailable for owner review.');
-    return reviewed;
-  }
-  if (binding && isUuid(target) && isUuid(proof)) {
-    const catalogRevision = action === 'lighting-bind' ? revisionNumber : null;
-    await api.lightingPowerBinding(target, proof, catalogRevision);
-    return { nodeId: target, deviceId: proof, catalogRevision };
   }
   if (action === 'revoke' && isUuid(target)) {
     await api.revoke(target);

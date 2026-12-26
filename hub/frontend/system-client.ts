@@ -111,12 +111,6 @@ export interface SystemStatus {
     name: string | null;
     lastSync: string | null;
     writeReady: false;
-    lightingPilot?: {
-      state: string;
-      deviceId: string | null;
-      writeReady: boolean;
-      lastResult?: { outcome: string; evidence?: string } | null;
-    };
   };
 }
 

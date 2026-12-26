@@ -141,28 +141,11 @@ async def diagnostic(args):
         }
 
 
-async def power_preflight(address, identity):
-    from coordinated_power import verified_power_connection
-
-    async with verified_power_connection(address, identity) as (_, power):
-        return {"vendorRef": identity, "mainPower": power}
-
-
 def main():
     if sys.argv[1:] == ["--homehub-plan"]:
         from cluster_plan import plan, plan_from_stdin
 
         raise SystemExit(plan_from_stdin(plan))
-    if sys.argv[1:] == ["--homehub-power-worker"]:
-        from power_worker import work
-
-        if sys.stdin.isatty():
-            raise SystemExit("Lighting worker requires an isolated coordinator pipe.")
-        try:
-            work(sys.stdin.buffer, lambda message: print(json.dumps(message), flush=True))
-        except (OSError, ValueError):
-            raise SystemExit("Lighting worker was unavailable.") from None
-        return
     parser = argparse.ArgumentParser(description="Local Yeelight diagnostics")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path, help="Path to the lighting SQLite database")
@@ -178,17 +161,7 @@ def main():
     )
     parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
     parser.add_argument("--homehub-observe", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
-    parser.add_argument("--homehub-power-preflight", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.homehub_power_preflight:
-        if len(sys.argv) != 4:
-            parser.error("Lighting power preflight must run by itself")
-        identity, address = args.homehub_power_preflight
-        try:
-            print(json.dumps(asyncio.run(power_preflight(address, identity))))
-        except (*lan.ERRORS, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-            parser.exit(2, "Lighting identity or main channel readback was not verified.\n")
-        return
     if args.homehub_observe:
         if args.diagnose or args.ip or args.expect_id or args.verify_brightness or args.backup_to:
             parser.error("Device observation must run by itself")
