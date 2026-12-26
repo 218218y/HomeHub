@@ -117,14 +117,12 @@ export async function buildCloudWeb(configPath: string, workspacePath = root, af
     if (existing) {
       if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error('Unsafe cloud-web output directory');
       // Never delete an unrelated dist directory or a directory containing private files.
+      // A build of an earlier version may hold fewer files, but always the two that only a build writes.
       const entries = await readdir(destination, { withFileTypes: true });
-      if (
-        entries.length &&
-        (entries.length !== publicFiles.length ||
-          entries.some(entry => !entry.isFile() || !publicFiles.includes(entry.name)))
-      ) {
-        throw new Error('dist contains unrelated files or an incomplete build; move them before building');
-      }
+      const built = ['site-config.js', '_headers'].every(name => entries.some(entry => entry.name === name));
+      const foreign = entries.some(entry => !entry.isFile() || !publicFiles.includes(entry.name));
+      if (entries.length && (!built || foreign))
+        throw new Error('dist contains unrelated files; move them before building');
       previous = join(lock, 'previous');
       await rename(destination, previous);
     }
