@@ -1,18 +1,13 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { finished } from 'node:stream/promises';
 import { createReadStream } from 'node:fs';
 import { mkdir, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { loopbackMedia } from './loopback-media.mjs';
-
-async function sha256(file) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return hash.digest('hex');
-}
+import type { Writable } from 'node:stream';
+import { fileSha256 } from './file-sha256.mts';
+import { loopbackMedia } from './loopback-media.mts';
 
 const { values } = parseArgs({
   options: {
@@ -34,7 +29,21 @@ const { values } = parseArgs({
   },
 });
 
-function number(value, min, max) {
+/** The fields of the native report that the result depends on. The rest is written as it came. */
+interface NativeReport {
+  picturesDisplayed: number;
+  engineClockAtLastPicturePollMs: number;
+  endedBy: string;
+  input?: { contiguousOffset: number; close: number; errors: number; eof: number };
+}
+interface Source {
+  transport: string;
+  streamRate: number;
+  feedDelay: number;
+  mediaBytes: number;
+}
+
+function number(value: string, min: number, max: number) {
   const parsed = Number(value);
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
     throw new Error('Invalid runtime budget');
@@ -42,7 +51,13 @@ function number(value, min, max) {
   return parsed;
 }
 
-async function measure(host, media, args, deadlineMs, { transport, streamRate, feedDelay, mediaBytes }) {
+async function measure(
+  host: string,
+  media: string,
+  args: string[],
+  deadlineMs: number,
+  { transport, streamRate, feedDelay, mediaBytes }: Source,
+) {
   const extension = path.extname(media).slice(1).toLowerCase();
   const isPipe = transport === 'pipe' || transport === 'buffered-pipe';
   const isHttp = transport === 'http' || transport === 'http-fixed';
@@ -52,12 +67,12 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
     flushedBytes: 0,
     sourceEof: false,
     writableFinished: false,
-    feedError: null,
+    feedError: null as string | null,
     backpressureWrites: 0,
-    deliveryMs: null,
+    deliveryMs: null as number | null,
   };
-  let feeding;
-  async function feed(sink, signal) {
+  let feeding: Promise<void> | undefined;
+  async function feed(sink: Writable, signal: AbortSignal) {
     const started = performance.now();
     sink.on('error', () => {});
     try {
@@ -72,7 +87,7 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
         if (delay > 0) await wait(delay, null, { signal });
         if (sink.destroyed) throw Object.assign(new Error('Sink closed'), { code: 'sink-closed' });
         delivery.submittedBytes += chunk.length;
-        await new Promise((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           const accepted = sink.write(chunk, error => (error ? reject(error) : resolve()));
           if (!accepted) delivery.backpressureWrites++;
         });
@@ -83,10 +98,11 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
       await finishedSink;
       delivery.writableFinished = true;
     } catch (error) {
+      const code = String((error as NodeJS.ErrnoException).code);
       delivery.feedError = ['EPIPE', 'ECONNRESET', 'sink-closed', 'ABORT_ERR', 'ERR_STREAM_PREMATURE_CLOSE'].includes(
-        error.code,
+        code,
       )
-        ? error.code
+        ? code
         : 'delivery-failed';
     } finally {
       if (!sink.writableEnded) sink.end();
@@ -109,7 +125,7 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
     stdio: [isPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     env: endpoint ? { ...process.env, HOMEHUB_ARCHIVE_PROBE_URL: endpoint.url } : process.env,
   });
-  if (isPipe) feeding = feed(child.stdin, feeder.signal);
+  if (isPipe && child.stdin) feeding = feed(child.stdin, feeder.signal);
   let stdout = '',
     diagnosticTail = '',
     timedOut = false,
@@ -128,13 +144,13 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
   };
   process.once('SIGINT', cancel);
   process.once('SIGTERM', cancel);
-  child.stdout.setEncoding('utf8').on('data', data => {
+  child.stdout?.setEncoding('utf8').on('data', (data: string) => {
     if (stdout.length + data.length > 256_000) {
       overflow = true;
       child.kill();
     } else stdout += data;
   });
-  child.stderr.setEncoding('utf8').on('data', data => {
+  child.stderr?.setEncoding('utf8').on('data', (data: string) => {
     const lines = diagnosticTail + data;
     decoderD3D11vaObserved ||= /Using D3D11VA\b/i.test(lines);
     decoderDxva2Observed ||= /Using DXVA2\b/i.test(lines);
@@ -143,7 +159,7 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
     diagnosticTail = lines.slice(-80);
   });
   try {
-    const exitCode = await new Promise((resolve, reject) => {
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
       child.once('error', reject);
       child.once('exit', () => {
         feeder.abort();
@@ -156,7 +172,7 @@ async function measure(host, media, args, deadlineMs, { transport, streamRate, f
       .trim()
       .split('\n')
       .filter(Boolean)
-      .map(line => JSON.parse(line));
+      .map(line => JSON.parse(line) as NativeReport);
     return {
       exitCode,
       timedOut,
@@ -209,9 +225,9 @@ try {
   if (transport === 'buffered-pipe' && mediaBytes > 64 * 1024 * 1024)
     throw new Error('The buffer is limited to 64 MiB');
   if (!streaming && feedDelay) throw new Error('Feed delay requires stream mode');
-  const [hostSha256, mediaSha256] = await Promise.all([sha256(host), sha256(media)]);
+  const [hostSha256, mediaSha256] = await Promise.all([fileSha256(host), fileSha256(media)]);
   const args = ['--probe-ms', String(probeMs), '--cycles', String(cycles)];
-  for (const flag of ['software', 'mute', 'stress', 'directsound']) if (values[flag]) args.push('--' + flag);
+  for (const flag of ['software', 'mute', 'stress', 'directsound'] as const) if (values[flag]) args.push('--' + flag);
   if (values.demux) args.push(values.demux === 'mkv' ? '--mkv-demux' : '--avformat');
   if (transport === 'callback-file') args.push('--callback-file');
   if (transport === 'buffered-pipe') args.push('--buffered-pipe');
@@ -221,7 +237,7 @@ try {
     feedDelay,
     mediaBytes,
   });
-  const inputUnchanged = mediaSha256 === (await sha256(media));
+  const inputUnchanged = mediaSha256 === (await fileSha256(media));
   const expectPlayback = !values.stress && feedDelay < probeMs;
   const termination = result.reports.at(-1)?.endedBy;
   const deliveryOk =
@@ -280,7 +296,7 @@ try {
   process.exitCode = 1;
 }
 
-function isPipeEvidence(transport, result, bytes) {
+function isPipeEvidence(transport: string, result: { reports: NativeReport[] }, bytes: number) {
   if (transport !== 'pipe' && transport !== 'buffered-pipe') return null;
   const input = result.reports[0]?.input;
   return !!input && input.contiguousOffset === bytes && input.close === 1 && input.errors === 0 && input.eof > 0;

@@ -1,15 +1,17 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import type { ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 const defaultCameraPort = 38737;
 export const brokerPort = 40945;
 export const cameraOrigin = 'http://127.0.0.1:' + defaultCameraPort;
 
-export function companionEndpoints(camera, broker) {
+export function companionEndpoints(camera?: string, broker?: string) {
   if (camera === undefined && broker === undefined)
     return { origin: cameraOrigin, cameraPort: defaultCameraPort, brokerPort };
-  const valid = value =>
-    typeof value === 'string' && /^[1-9]\d{3,4}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65535;
+  const valid = (value: string | undefined): value is string =>
+    value !== undefined && /^[1-9]\d{3,4}$/.test(value) && Number(value) >= 1024 && Number(value) <= 65535;
   const reserved = [defaultCameraPort, brokerPort];
   if (
     !valid(camera) ||
@@ -31,13 +33,54 @@ const finishStates = new Map([
   ['budget-exhausted', 'time-limit'],
 ]);
 
-export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCamera, now = Date.now }) {
+interface Session {
+  id: string;
+  state: string;
+  touched: number;
+  stop: AbortController;
+  done?: Promise<void>;
+  recoveryAt?: number;
+}
+/** One request of the page, kept so that a repeated request never opens a second player. */
+interface Operation {
+  touched: number;
+  cancelled?: boolean;
+  camera?: string;
+  at?: number;
+  session?: Session;
+}
+/** What the page may ask to play. The time is in milliseconds. */
+export interface PlaybackRequest {
+  camera: string;
+  at: number;
+  signal: AbortSignal;
+}
+export interface PlaybackResult {
+  reports: { status: string; nextWindowOffered: boolean; nextWindow: string }[];
+  failure: string | null;
+  nativeExit: number | string | null;
+  recoveryAt?: number;
+}
+
+export function archiveBroker({
+  origin = cameraOrigin,
+  secret,
+  launch,
+  allowedCamera,
+  now = Date.now,
+}: {
+  origin?: string;
+  secret: string;
+  launch: (request: PlaybackRequest) => Promise<PlaybackResult>;
+  allowedCamera: (camera: string, signal: AbortSignal) => Promise<boolean>;
+  now?: () => number;
+}) {
   if (!ticket.test(secret)) throw new Error('Missing local pairing key');
-  let current;
-  let stopping;
-  const operations = new Map();
-  const active = session => ['opening', 'opened'].includes(session?.state);
-  function remember(id, entry) {
+  let current: Session | undefined;
+  let stopping: Promise<void> | undefined;
+  const operations = new Map<string, Operation>();
+  const active = (session: Session | undefined) => ['opening', 'opened'].includes(session?.state ?? '');
+  function remember(id: string, entry: Omit<Operation, 'touched'>) {
     const time = performance.now();
     for (const [key, prior] of operations) {
       if (!active(prior.session) && time - prior.touched > operationLifetime) operations.delete(key);
@@ -48,7 +91,7 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
   }
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000 }, async (req, res) => {
     if (stopping) return respond(res, 503);
-    const host = '127.0.0.1:' + server.address()?.port;
+    const host = '127.0.0.1:' + (server.address() as AddressInfo | null)?.port;
     if (req.headers.host !== host || req.headers.origin !== origin) return respond(res, 403);
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
@@ -65,9 +108,9 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
     )
       return respond(res, 403);
     if (req.method === 'GET') {
-      const heartbeat = /^\/status\?id=([a-f0-9]{32})$/.exec(req.url);
+      const heartbeat = /^\/status\?id=([a-f0-9]{32})$/.exec(req.url ?? '');
       if (heartbeat) {
-        if (current?.id !== heartbeat[1]) return respond(res, 200, { state: 'ended', pilot: true });
+        if (!current || current.id !== heartbeat[1]) return respond(res, 200, { state: 'ended', pilot: true });
         current.touched = performance.now();
       } else if (req.url === '/status?handoff=1') {
         return respond(res, 200, { state: current?.state ?? 'ready', handoff: 1 });
@@ -75,10 +118,10 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       return respond(res, 200, {
         state: current?.state ?? 'ready',
         pilot: true,
-        ...(heartbeat && Number.isSafeInteger(current?.recoveryAt) && { recoveryAt: current.recoveryAt }),
+        ...(heartbeat && current?.recoveryAt !== undefined && { recoveryAt: current.recoveryAt }),
       });
     }
-    if (req.method !== 'POST' || !['/open', '/stop'].includes(req.url)) return respond(res, 404);
+    if (req.method !== 'POST' || !['/open', '/stop'].includes(req.url ?? '')) return respond(res, 404);
     const length = Number(req.headers['content-length']);
     if (
       req.headers['content-type'] !== 'application/json' ||
@@ -89,18 +132,18 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
     )
       return respond(res, 400);
     try {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       let read = 0;
       for await (const chunk of req) {
         read += chunk.length;
         if (read > length) return respond(res, 400);
         chunks.push(chunk);
       }
-      const body = JSON.parse(Buffer.concat(chunks));
+      const body = JSON.parse(Buffer.concat(chunks).toString());
       if (stopping) return respond(res, 503);
       if (req.url === '/stop') {
         if (Object.keys(body ?? {}).length !== 1) return respond(res, 404);
-        let target;
+        let target: Session | undefined;
         if (typeof body?.operation === 'string' && operationId.test(body.operation)) {
           const entry = operations.get(body.operation);
           if (!entry) {
@@ -135,6 +178,7 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
           prior.cancelled ||
           prior.camera !== camera ||
           prior.at !== at ||
+          !prior.session ||
           prior.session !== current ||
           prior.session.stop.signal.aborted
         )
@@ -142,7 +186,7 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
         return respond(res, 202, { id: prior.session.id });
       }
       if (active(current)) return respond(res, 409);
-      const session = {
+      const session: Session = {
         id: randomBytes(16).toString('hex'),
         state: 'opening',
         touched: performance.now(),
@@ -162,17 +206,19 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
           const last = result.reports.at(-1);
           const terminal = last?.status;
           if (session.stop.signal.aborted) session.state = 'closed';
-          else if (!result.failure && result.nativeExit === 0) session.state = finishStates.get(terminal) ?? 'error';
+          else if (!result.failure && result.nativeExit === 0)
+            session.state = finishStates.get(terminal ?? '') ?? 'error';
           else session.state = 'error';
-          if (session.state === 'ended' && last.nextWindowOffered && last.nextWindow !== 'not-offered') {
+          if (session.state === 'ended' && last?.nextWindowOffered && last.nextWindow !== 'not-offered') {
             session.state = 'continuation-unverified';
           }
           if (
             session.state === 'error' &&
+            result.recoveryAt !== undefined &&
             Number.isSafeInteger(result.recoveryAt) &&
             result.recoveryAt > at &&
             result.recoveryAt * 1000 < now() &&
-            ['producer-error', 'partial-coverage', 'unexpected-source-boundary'].includes(terminal)
+            ['producer-error', 'partial-coverage', 'unexpected-source-boundary'].includes(terminal ?? '')
           ) {
             session.recoveryAt = result.recoveryAt;
           }
@@ -199,8 +245,10 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       return (stopping ??= Promise.resolve().then(async () => {
         clearInterval(expiry);
         current?.stop.abort();
-        const closed = new Promise((resolve, reject) =>
-          server.close(error => (error && error.code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve())),
+        const closed = new Promise<void>((resolve, reject) =>
+          server.close(error =>
+            error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve(),
+          ),
         );
         server.closeAllConnections();
         await Promise.all([closed, current?.done]);
@@ -209,7 +257,7 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
   };
 }
 
-function respond(res, status, result) {
+function respond(res: ServerResponse, status: number, result?: unknown) {
   if (res.destroyed) return;
   res.writeHead(status, {
     'Content-Type': 'application/json',

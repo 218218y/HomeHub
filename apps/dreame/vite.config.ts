@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import manifest from './package.json' with { type: 'json' };
-import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
+import { presentationAssets } from '../../shared/ui/vite-presentation.mts';
 
 export default defineConfig({
   root: 'apps/web',

@@ -11,9 +11,9 @@ import {
   sourceAssessment,
   sourceCompletion,
   sourceRecoverySecond,
-} from './recording-source.mjs';
-import { assessGeneration, classifyGeneration } from './archive-playback.mjs';
-import { loopbackMedia } from './loopback-media.mjs';
+} from './recording-source.mts';
+import { assessGeneration, classifyGeneration } from './archive-playback.mts';
+import { loopbackMedia } from './loopback-media.mts';
 
 function frame(kind, text) {
   const data = Buffer.from(text);

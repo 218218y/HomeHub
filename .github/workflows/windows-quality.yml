@@ -357,19 +357,13 @@ jobs:
           $source = Join-Path $env:RUNNER_TEMP vlc-3.0.24.tar.xz
           Invoke-WebRequest 'https://downloads.videolan.org/videolan/vlc/3.0.24/vlc-3.0.24.tar.xz' -TimeoutSec 90 -OutFile $source
           ./windows/archive-player/Build.ps1 -CompileOnly -SourceArchive $source -OutputDirectory "$env:RUNNER_TEMP/archive-player"
-          node --check ./windows/archive-player/measure.mjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --check ./windows/archive-player/play-recording.mjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --check ./windows/archive-player/native-continuation-smoke.mjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test ./windows/archive-player/recording-source.test.mjs ./windows/archive-player/archive-broker.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Stage the optional local archive companion
         run: |
           $output = New-Item -ItemType Directory "$env:RUNNER_TEMP/archive-player-distribution"
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/archive-player/ArchivePlayerHost.exe","$env:RUNNER_TEMP/archive-player/archive-player.json" -Destination $output.FullName
-          Copy-Item -LiteralPath 'windows/archive-player/start-companion.mjs','windows/archive-player/play-recording.mjs','windows/archive-player/archive-broker.mjs','windows/archive-player/archive-playback.mjs','windows/archive-player/loopback-media.mjs','windows/archive-player/recording-source.mjs','windows/archive-player/README.md' -Destination $output.FullName
+          Copy-Item -LiteralPath 'windows/archive-player/start-companion.mts','windows/archive-player/play-recording.mts','windows/archive-player/archive-broker.mts','windows/archive-player/archive-playback.mts','windows/archive-player/loopback-media.mts','windows/archive-player/recording-source.mts','windows/archive-player/file-sha256.mts','windows/archive-player/README.md' -Destination $output.FullName
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: homehub-archive-player-${{ github.sha }}

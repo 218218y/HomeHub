@@ -1,4 +1,4 @@
-import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
+import { presentationAssets } from '../../shared/ui/vite-presentation.mts';
 
 // Hub and Camera render complete production HTML and serve shared assets via
 // DEV's staticFile route. The other apps own marker-based Vite HTML templates.

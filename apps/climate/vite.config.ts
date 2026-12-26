@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
-import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
+import { presentationAssets } from '../../shared/ui/vite-presentation.mts';
 
 export default defineConfig({
   root: fileURLToPath(new URL('./frontend', import.meta.url)),

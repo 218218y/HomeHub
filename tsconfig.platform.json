@@ -8,5 +8,5 @@
     "exactOptionalPropertyTypes": true,
     "types": ["node"]
   },
-  "include": ["hub/*.mts", "hub/*.mjs", "hub/*.js", "shared/node/*.mts", "platform/**/*.mts", "platform/*.mjs", "apps/camera/*.mts", "scripts/**/*.mts"]
+  "include": ["hub/*.mts", "hub/*.mjs", "hub/*.js", "shared/node/*.mts", "platform/**/*.mts", "platform/*.mjs", "apps/camera/*.mts", "scripts/**/*.mts", "windows/**/*.mts", "scripts/lint/*.mjs"]
 }

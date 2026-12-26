@@ -1,24 +1,101 @@
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
+import type { Writable } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
-import { loopbackMedia } from './loopback-media.mjs';
+import { loopbackMedia } from './loopback-media.mts';
 import {
   archiveEpochs,
   nextRecording,
   openRecordingSession,
   sourceAssessment,
   sourceRecoverySecond,
-} from './recording-source.mjs';
+} from './recording-source.mts';
+import type { Outcome } from './recording-source.mts';
 
-function workerExit(child) {
-  return new Promise(resolve => {
+type Exit = number | string | null;
+type RecordingSession = Awaited<ReturnType<typeof openRecordingSession>>;
+type Archive = Awaited<ReturnType<RecordingSession['open']>>;
+
+/** One line of the native player: what it displayed in one generation, and why it ended. */
+interface Probe {
+  cycle: number;
+  picturesDisplayed: number;
+  endedBy: string;
+  picturesLost?: number;
+  audioBuffersPlayed?: number;
+  finalStatsAvailable?: boolean;
+}
+interface Boundary {
+  category: string;
+  previousMs: number;
+  observedMs: number;
+}
+/** What the camera sent and what the remuxer passed on in one generation. */
+interface Delivery {
+  source: string;
+  outputFinished: boolean;
+  remuxInputBytes: number;
+  remuxOutputBytes: number;
+  consumerBytes: null;
+  remuxExit: Exit;
+  forcedRemux: boolean;
+  timings: Record<string, number>;
+  timing?: Archive['timing'];
+  remuxDiagnostics?: Record<string, number>;
+  assessment?: ReturnType<typeof sourceAssessment>;
+  sourceBytes?: number;
+  terminal?: Outcome['terminal'];
+  producerError?: string | null;
+  streamError?: string | null;
+  sourceFirstMs?: number | null;
+  sourceLastMs?: number | null;
+  epochs?: ReturnType<typeof archiveEpochs>;
+  audioAccounting?: Record<string, number>;
+  sourceBoundary?: Boundary | null;
+  sourceAudioStageDrops?: Record<string, number>;
+}
+/** One media window that one native window plays. */
+interface Generation {
+  number: number;
+  at: number;
+  openedMs: number;
+  next: number | null;
+  delivery?: Delivery;
+  relay?: Awaited<ReturnType<typeof loopbackMedia>>;
+  transfer?: Promise<void>;
+  successorOffered?: boolean;
+  recoveryAt?: number | undefined;
+}
+
+export interface PlaybackOptions {
+  host: string;
+  ffmpeg: string;
+  port: number;
+  /** The time of the recording in milliseconds. */
+  at: number;
+  channel?: number;
+  camera?: string | undefined;
+  container: string;
+  budget: number;
+  input: string;
+  longToken?: string | undefined;
+  scanToken?: string | undefined;
+  windows?: number;
+  signal: AbortSignal;
+  includeRecovery?: boolean;
+  browserHandoff?: boolean;
+}
+
+function workerExit(child: ChildProcess) {
+  return new Promise<Exit>(resolve => {
     child.once('error', () => resolve('spawn-failed'));
     child.once('close', code => resolve(code));
   });
 }
 
-async function stopWorker(child, closed, waitMs) {
+async function stopWorker(child: ChildProcess, closed: Promise<Exit>, waitMs: number) {
   let forced = false;
   const deadline = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) forced = child.kill();
@@ -37,11 +114,11 @@ const remuxMessages = new Map([
   ['unsupported-format', /not supported|unsupported|could not find tag|codec parameters/i],
 ]);
 
-function remuxDiagnostics(stream) {
-  const counts = {};
+function remuxDiagnostics(stream: Readable) {
+  const counts: Record<string, number> = {};
   let line = '';
   stream.setEncoding('utf8');
-  stream.on('data', chunk => {
+  stream.on('data', (chunk: string) => {
     const lines = chunk.split('\n');
     line = (line + lines.shift()).slice(0, 512);
     for (const next of lines) {
@@ -53,12 +130,12 @@ function remuxDiagnostics(stream) {
   return counts;
 }
 
-async function* nativeProbes(stdout) {
+async function* nativeProbes(stdout: Readable): AsyncGenerator<Probe, undefined> {
   let line = '';
   stdout.setEncoding('utf8');
   for await (const chunk of stdout) {
     const lines = (line + chunk).split('\n');
-    line = lines.pop();
+    line = lines.pop() ?? '';
     if (line.length > 16000) throw new Error('Oversized native player report');
     for (const text of lines) {
       if (text.length > 16000) throw new Error('Oversized native player report');
@@ -74,9 +151,10 @@ async function* nativeProbes(stdout) {
     }
   }
   if (line.trim()) throw new Error('Truncated native player report');
+  return undefined;
 }
 
-function remuxArguments(container) {
+function remuxArguments(container: string) {
   const args = [
     '-nostdin',
     '-hide_banner',
@@ -102,7 +180,14 @@ function remuxArguments(container) {
   return args;
 }
 
-export function classifyGeneration(delivery, renderer, remuxExit, signalAborted) {
+const count = (value: unknown) => (Number.isSafeInteger(value) ? (value as number) : null);
+
+export function classifyGeneration(
+  delivery: Delivery | undefined,
+  renderer: Probe | undefined,
+  remuxExit: Exit | undefined,
+  signalAborted: boolean,
+) {
   if (delivery?.source === 'producer-error') return 'producer-error';
   if (signalAborted) return 'cancelled';
   if (renderer?.endedBy === 'budget') return 'budget-exhausted';
@@ -114,25 +199,27 @@ export function classifyGeneration(delivery, renderer, remuxExit, signalAborted)
   return delivery.source === 'source-scan-ended' ? 'scan-window-ended' : 'source-and-player-ended';
 }
 
-export function assessGeneration(delivery, renderer, status) {
+export function assessGeneration(delivery: Delivery | undefined, renderer: Probe | undefined, status: string) {
   const rendererEnded = renderer?.endedBy === 'player-ended';
-  const displayCount = Number.isSafeInteger(renderer?.picturesDisplayed) ? renderer.picturesDisplayed : null;
-  const lostCount = Number.isSafeInteger(renderer?.picturesLost) ? renderer.picturesLost : null;
+  const displayCount = count(renderer?.picturesDisplayed);
+  const lostCount = count(renderer?.picturesLost);
   const audio = delivery?.assessment?.audio?.status ?? 'unknown';
-  const reasons = [];
+  const reasons: string[] = [];
   const technical = status === 'source-and-player-ended';
   if (!technical) reasons.push(status);
   if (audio === 'missing' || audio === 'degraded') reasons.push('source-audio-' + audio);
-  if (rendererEnded && displayCount > 0 && lostCount >= displayCount)
+  if (rendererEnded && displayCount && lostCount !== null && lostCount >= displayCount)
     reasons.push('renderer-reported-substantial-picture-loss');
   if (audio === 'mux-timing-verified' && renderer?.audioBuffersPlayed === 0)
     reasons.push('renderer-reported-no-audio-played');
+  // LibVLC cannot prove which frame was the last on the screen, so no run reports a verified tail yet.
+  const tail = 'unknown' as 'unknown' | 'verified';
   return {
     version: 1,
     mux: delivery?.outputFinished && delivery.remuxExit === 0 ? 'drained' : 'unverified',
     renderer: {
       state: rendererEnded ? 'ended' : (renderer?.endedBy ?? 'unknown'),
-      tail: 'unknown',
+      tail,
       displayCount,
       lostCount,
     },
@@ -145,7 +232,26 @@ export function assessGeneration(delivery, renderer, status) {
   };
 }
 
-export async function playArchive(options) {
+function generationReport(current: Generation, renderer: Probe | undefined, status: string, closedMs: number) {
+  const { delivery } = current;
+  return {
+    generation: current.number,
+    openedMs: current.openedMs,
+    closedMs,
+    status,
+    evidence: assessGeneration(delivery, renderer, status),
+    renderer: renderer ?? null,
+    delivery: delivery ?? null,
+    nextWindowOffered: Boolean(current.successorOffered),
+    nextWindow: !current.successorOffered
+      ? 'not-offered'
+      : current.next === null
+        ? 'source-av-unverified'
+        : 'rendered-tail-unverified',
+  };
+}
+
+export async function playArchive(options: PlaybackOptions) {
   const {
     host,
     ffmpeg,
@@ -171,19 +277,23 @@ export async function playArchive(options) {
   delete childEnv.HOMEHUB_ARCHIVE_PROBE_URL;
   const started = performance.now();
   const progress = () => Math.round(performance.now() - started);
-  const reports = [];
-  let playback,
-    player,
-    playerExit,
-    probe,
-    generation,
-    nativeExit,
-    forcedPlayer = false,
-    failure;
+  let playback: RecordingSession | undefined;
+  let player: ReturnType<typeof startPlayer> | undefined;
+  let generation: Generation | undefined;
+  let nativeExit: Exit = null;
+  let forcedPlayer = false;
+  let failure: string | null = null;
 
-  async function streamArchive(sink, downstream, current) {
-    let archive, remux, closing;
-    const delivery = {
+  function startPlayer(args: string[], env: NodeJS.ProcessEnv) {
+    const child = spawn(host, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env });
+    child.stdin.on('error', () => {});
+    return { child, exit: workerExit(child), probes: nativeProbes(child.stdout) };
+  }
+
+  async function streamArchive(sink: Writable, downstream: AbortSignal, current: Generation) {
+    let archive: Archive | undefined;
+    let remuxer: { child: ChildProcess; exit: Promise<Exit> } | undefined;
+    const delivery: Delivery = {
       source: 'open-failure',
       outputFinished: false,
       remuxInputBytes: 0,
@@ -198,7 +308,6 @@ export async function playArchive(options) {
     try {
       playback ??= await openRecordingSession({
         port,
-        at,
         channel,
         camera,
         signal: active,
@@ -206,28 +315,29 @@ export async function playArchive(options) {
         scanToken,
         browserHandoff,
       });
-      archive = await playback.open(current.at, { continuing: current.number > 1, signal: downstream });
-      delivery.timing = archive.timing;
+      const opened = await playback.open(current.at, { continuing: current.number > 1, signal: downstream });
+      archive = opened;
+      delivery.timing = opened.timing;
       delivery.timings.cameraHeadersMs = progress();
-      remux = spawn(ffmpeg, remuxArguments(container), {
+      const remux = spawn(ffmpeg, remuxArguments(container), {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: childEnv,
       });
-      closing = workerExit(remux);
+      remuxer = { child: remux, exit: workerExit(remux) };
       delivery.remuxDiagnostics = remuxDiagnostics(remux.stderr);
       async function* source() {
-        for await (const chunk of archive.media) {
+        for await (const chunk of opened.media) {
           delivery.timings.firstRemuxInputMs ??= progress();
           delivery.timings.lastRemuxInputMs = progress();
           delivery.remuxInputBytes += chunk.length;
           yield chunk;
         }
         delivery.timings.sourceEofMs = progress();
-        delivery.assessment = sourceAssessment(archive.outcome, archive.window);
+        delivery.assessment = sourceAssessment(opened.outcome, opened.window);
         delivery.source = delivery.assessment.status;
       }
-      async function* received(readable) {
+      async function* received(readable: AsyncIterable<Buffer>) {
         for await (const chunk of readable) {
           delivery.timings.firstRemuxOutputMs ??= progress();
           delivery.timings.lastRemuxOutputMs = progress();
@@ -235,7 +345,7 @@ export async function playArchive(options) {
           yield chunk;
         }
       }
-      const processing = AbortSignal.any([active, downstream, archive.signal]);
+      const processing = AbortSignal.any([active, downstream, opened.signal]);
       const transfers = [
         pipeline(Readable.from(source()), remux.stdin, { signal: processing }),
         pipeline(remux.stdout, received, sink, { signal: processing, end: false }),
@@ -246,19 +356,19 @@ export async function playArchive(options) {
         // Abort the actual HTTP reader before waiting for the other pipeline.
         // Destroying a Readable.from(asyncIterator) alone cannot interrupt a
         // pending network read; the camera lease could otherwise stay busy.
-        archive.close();
+        opened.close();
         await Promise.allSettled(transfers);
         throw error;
       }
-      delivery.remuxExit = await closing;
-      if (delivery.remuxExit !== 0 || archive.outcome.terminal !== 'complete') throw new Error('Incomplete remux');
+      delivery.remuxExit = await remuxer.exit;
+      if (delivery.remuxExit !== 0 || opened.outcome.terminal !== 'complete') throw new Error('Incomplete remux');
       const flushed = finished(sink, { readable: false, signal: processing, cleanup: true });
       sink.end();
       await flushed;
       delivery.outputFinished = true;
       delivery.timings.relayFinishedMs = progress();
-      current.next = nextRecording(archive.outcome, archive.window, delivery.assessment);
-      current.successorOffered = archive.window.next === archive.window.end;
+      current.next = nextRecording(opened.outcome, opened.window, delivery.assessment);
+      current.successorOffered = opened.window.next === opened.window.end;
     } catch {
       if (archive && delivery.source === 'open-failure') {
         delivery.source =
@@ -340,17 +450,18 @@ export async function playArchive(options) {
           };
         }
       }
-      if (closing) {
-        const closed = await stopWorker(remux, closing, 1900);
+      if (remuxer) {
+        const closed = await stopWorker(remuxer.child, remuxer.exit, 1900);
         delivery.remuxExit = closed.exit;
         delivery.forcedRemux = closed.forced;
       }
     }
   }
 
+  const reports: ReturnType<typeof generationReport>[] = [];
   try {
     for (let number = 1, nextAt = at; number <= windows; number++) {
-      const current = { number, at: nextAt, openedMs: progress(), next: null };
+      const current: Generation = { number, at: nextAt, openedMs: progress(), next: null };
       generation = current;
       const generationAbort = new AbortController();
       const generationSignal = AbortSignal.any([active, generationAbort.signal]);
@@ -358,14 +469,14 @@ export async function playArchive(options) {
         failure = 'generation-timeout';
         abort.abort();
       }, budget + 10000);
-      const stopped = Promise.withResolvers();
+      const stopped = Promise.withResolvers<{ done: true }>();
       const stop = () => {
         stopped.resolve({ done: true });
         current.relay?.close();
-        player?.stdin.destroy();
+        player?.child.stdin.destroy();
       };
       active.addEventListener('abort', stop, { once: true });
-      let renderer;
+      let renderer: Probe | undefined;
       try {
         active.throwIfAborted();
         if (input === 'http') {
@@ -388,22 +499,21 @@ export async function playArchive(options) {
           if (current.relay) args.push('--watch-parent');
           if (windows > 1) args.push('--follow-loopback');
           if (input === 'buffered-pipe') args.push('--buffered-pipe');
-          player = spawn(host, args, {
-            windowsHide: true,
-            stdio: ['pipe', 'pipe', 'ignore'],
-            env: current.relay ? { ...childEnv, HOMEHUB_ARCHIVE_PROBE_URL: current.relay.url } : childEnv,
-          });
-          player.stdin.on('error', () => {});
-          playerExit = workerExit(player);
-          probe = nativeProbes(player.stdout);
-          if (!current.relay) current.transfer = streamArchive(player.stdin, generationSignal, current);
+          player = startPlayer(
+            args,
+            current.relay ? { ...childEnv, HOMEHUB_ARCHIVE_PROBE_URL: current.relay.url } : childEnv,
+          );
+          if (!current.relay) current.transfer = streamArchive(player.child.stdin, generationSignal, current);
         } else {
-          await new Promise((resolve, reject) =>
-            player.stdin.write(current.relay.url + '\n', error => (error ? reject(error) : resolve())),
+          const { stdin } = player.child;
+          const { relay } = current;
+          if (!relay) throw new Error('A following window needs its own relay');
+          await new Promise<void>((resolve, reject) =>
+            stdin.write(relay.url + '\n', error => (error ? reject(error) : resolve())),
           );
         }
-        const item = await Promise.race([probe.next(), stopped.promise]);
-        renderer = item.value;
+        const item = await Promise.race([player.probes.next(), stopped.promise]);
+        renderer = item.done ? undefined : item.value;
         if (renderer && renderer.cycle !== number) throw new Error('Unexpected native playback generation');
       } finally {
         try {
@@ -420,24 +530,10 @@ export async function playArchive(options) {
       }
       const delivery = current.delivery;
       const status = classifyGeneration(delivery, renderer, delivery?.remuxExit, active.aborted);
-      const evidence = assessGeneration(delivery, renderer, status);
-      const nextWindow = !current.successorOffered
-        ? 'not-offered'
-        : current.next === null
-          ? 'source-av-unverified'
-          : 'rendered-tail-unverified';
-      reports.push({
-        generation: number,
-        openedMs: current.openedMs,
-        closedMs: progress(),
-        status,
-        evidence,
-        renderer: renderer ?? null,
-        delivery: delivery ?? null,
-        nextWindowOffered: Boolean(current.successorOffered),
-        nextWindow,
-      });
-      if (status !== 'source-and-player-ended' || current.next === null || evidence.renderer.tail !== 'verified') break;
+      const report = generationReport(current, renderer, status, progress());
+      reports.push(report);
+      if (status !== 'source-and-player-ended' || current.next === null || report.evidence.renderer.tail !== 'verified')
+        break;
       nextAt = current.next;
     }
   } catch {
@@ -446,8 +542,8 @@ export async function playArchive(options) {
     abort.abort();
     generation?.relay?.close();
     if (player) {
-      player.stdin.destroy();
-      const done = await stopWorker(player, playerExit, 3000);
+      player.child.stdin.destroy();
+      const done = await stopWorker(player.child, player.exit, 3000);
       nativeExit = done.exit;
       forcedPlayer = done.forced;
     }
@@ -457,10 +553,10 @@ export async function playArchive(options) {
     container,
     input,
     reports,
-    nativeExit: nativeExit ?? null,
+    nativeExit,
     forcedPlayer,
     cameraLeaseEnded: playback?.leaseEnded ?? null,
-    failure: failure ?? null,
-    ...(includeRecovery && Number.isSafeInteger(generation?.recoveryAt) && { recoveryAt: generation.recoveryAt }),
+    failure,
+    ...(includeRecovery && generation?.recoveryAt !== undefined && { recoveryAt: generation.recoveryAt }),
   };
 }

@@ -1,10 +1,35 @@
 import { randomUUID } from 'node:crypto';
 import { get } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const maxFrame = 4 * 1024 * 1024;
 
-function streamError(result, code) {
+/** A parsed report of the camera service. Every field is checked before it is used. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- The one place that lets such a value be read.
+type Report = any;
+
+/** What one archive response delivered, filled while its media is read. */
+export interface Outcome {
+  inputBytes: number;
+  terminal?: 'complete' | 'producer-error' | null;
+  /** The Unix second of the window that the producer offers next. */
+  next?: number | null;
+  receipt?: Report;
+  streamError?: string;
+  producerError?: string;
+}
+
+/** The catalogue window that a response covers, in Unix seconds. The offset is in milliseconds. */
+export interface RecordingWindow {
+  start: number;
+  end: number;
+  offset: number;
+  next?: number | null;
+  scan?: 1 | 4;
+}
+
+function streamError(result: Outcome, code: string) {
   result.streamError = code;
   return new Error('The camera sent an incomplete archive stream (' + code + ').');
 }
@@ -12,15 +37,14 @@ function streamError(result, code) {
 // Unlike the media response, Camera Hub's review lease sends only headers
 // and intentionally stays quiet. fetch's inter-chunk deadline is therefore
 // the wrong lifetime for this socket. Bound setup and tie ownership to abort.
-export function openReviewLease(url, signal, openTimeoutMs = 18_000) {
-  return new Promise((resolve, reject) => {
+export function openReviewLease(url: string, signal: AbortSignal, openTimeoutMs = 18_000) {
+  return new Promise<IncomingMessage>((resolve, reject) => {
     const request = get(url, { signal, agent: false }, response => {
       clearTimeout(timeout);
       if (response.statusCode !== 200) {
         response.destroy();
         const error = new Error('Camera Hub rejected the review session (' + response.statusCode + ').');
-        error.status = response.statusCode;
-        reject(error);
+        reject(Object.assign(error, { status: response.statusCode }));
         return;
       }
       resolve(response);
@@ -36,10 +60,12 @@ export function openReviewLease(url, signal, openTimeoutMs = 18_000) {
 
 // Yield only media from Camera Hub's framed archive response. A transport EOF
 // alone cannot distinguish a finished read from a broken upstream connection.
-export async function* recordingMedia(body, result) {
+export async function* recordingMedia(body: AsyncIterable<Uint8Array>, result: Outcome) {
   const header = Buffer.alloc(5);
   let headerBytes = 0;
-  let packet, length, position;
+  let packet = Buffer.alloc(0);
+  let length = 0;
+  let position = 0;
   for await (const input of body) {
     const chunk = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
     for (let cursor = 0; cursor < chunk.length;) {
@@ -51,7 +77,7 @@ export async function* recordingMedia(body, result) {
         cursor += count;
         if (headerBytes < 5) break;
         length = header.readUInt32BE(1);
-        const kind = header[0];
+        const kind = header.readUInt8(0);
         if (length > maxFrame || (kind !== 77 && length > (kind === 65 ? 4096 : 1024)))
           throw streamError(result, 'oversized-frame');
         packet = Buffer.allocUnsafe(length);
@@ -109,7 +135,7 @@ export async function* recordingMedia(body, result) {
 
 // This validates the producer's source endpoint. It does not certify the
 // interior samples, playback clock or renderer coverage.
-export function archiveEpochs(report) {
+export function archiveEpochs(report: Report): { sourceMs: number; presentationMs: number }[] | null {
   if (report?.epochs === undefined) return [];
   if (!Array.isArray(report.epochs) || !report.epochs.length || report.epochs.length > 4) return null;
   let shift = 0,
@@ -128,7 +154,7 @@ export function archiveEpochs(report) {
     shift = next;
     lastPresentation = point.presentationMs;
   }
-  return report.epochs.map(({ sourceMs, presentationMs }) => ({ sourceMs, presentationMs }));
+  return report.epochs.map(({ sourceMs, presentationMs }: Report) => ({ sourceMs, presentationMs }));
 }
 
 const edgeToleranceMs = 1500;
@@ -145,9 +171,9 @@ const coverageKeys = [
   'presentationMs',
   'repeatedSourceMs',
   'intervals',
-];
-const trackKeys = ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'];
-const sourceTimingKeys = ['videoGaps', 'lateVideo', 'audioDrops'];
+] as const;
+const trackKeys = ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'] as const;
+const sourceTimingKeys = ['videoGaps', 'lateVideo', 'audioDrops'] as const;
 const inputKeys = [
   'videoPackets',
   'audioPackets',
@@ -158,8 +184,8 @@ const inputKeys = [
   'audioNoTrack',
   'audioInvalid',
   'audioMuxCandidates',
-];
-const stageKeys = ['overflowPackets', 'overflowSamples', 'unconfirmedPackets', 'unconfirmedSamples'];
+] as const;
+const stageKeys = ['overflowPackets', 'overflowSamples', 'unconfirmedPackets', 'unconfirmedSamples'] as const;
 const audioAccountKeys = [
   'rate',
   'inputPackets',
@@ -174,15 +200,30 @@ const audioAccountKeys = [
   'quantizedShiftTicks',
   'gapTicks',
   'encodeFailureSamples',
-];
+] as const;
 
-function safeNumbers(input, keys, maximum = Number.MAX_SAFE_INTEGER) {
+type Numbers<Key extends string> = Record<Key, number>;
+type Track = Numbers<(typeof trackKeys)[number]> & { durationTicks?: number };
+type SourceTiming = Numbers<(typeof sourceTimingKeys)[number]>;
+type InputEvidence = Numbers<(typeof inputKeys)[number]> & {
+  audioBeforeAnchorClocked?: number;
+  audioOutsideWindow?: number;
+  audioBeforeAnchorLastEndMs: number | null;
+};
+/** The status, its reason and the measurements behind it. */
+type AudioAssessment = { status: string; reason?: string; [measurement: string]: unknown };
+
+function safeNumbers<Key extends string>(
+  input: Report,
+  keys: readonly Key[],
+  maximum = Number.MAX_SAFE_INTEGER,
+): Numbers<Key> | null {
   if (!input || !keys.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0 && input[key] <= maximum))
     return null;
-  return Object.fromEntries(keys.map(key => [key, input[key]]));
+  return Object.fromEntries(keys.map(key => [key, input[key]])) as Numbers<Key>;
 }
 
-function audioAccounting(report, input, audio, gaps) {
+function audioAccounting(report: Report, input: InputEvidence, audio: Track, gaps: number) {
   const count = input.audioBeforeAnchor + input.audioOutsideClip + input.audioMuxCandidates;
   // Staging is a route event. A staged packet subsequently passed to the mux
   // already appears in audioMuxCandidates and must not be counted again.
@@ -207,14 +248,20 @@ function audioAccounting(report, input, audio, gaps) {
   );
 }
 
-function assessAudio(report, video, audio, source, input) {
+function assessAudio(
+  report: Report,
+  video: Track | null,
+  audio: Track | null,
+  source: SourceTiming | null,
+  input: InputEvidence | null,
+): AudioAssessment {
   const observed = report?.audioSeen === true || (input?.audioPackets ?? 0) > 0;
   if (!audio || !audio.timescale || !audio.samples || !audio.lastDuration || audio.endTick <= audio.firstTick) {
     return observed
       ? { status: 'missing', reason: 'audio-observed-without-usable-track' }
       : { status: 'unknown', reason: 'audio-presence-unverified' };
   }
-  const ms = (ticks, track) => (ticks * 1000) / track.timescale;
+  const ms = (ticks: number, track: Track) => (ticks * 1000) / track.timescale;
   const gapMs = ms(audio.largestGap, audio);
   if (!video?.timescale || !video.samples || !video.lastDuration || video.endTick <= video.firstTick) {
     return { status: 'unknown', reason: 'missing-video-timing', gapMs };
@@ -224,13 +271,12 @@ function assessAudio(report, video, audio, source, input) {
   const timing = { gapMs, onsetDeltaMs, tailDeltaMs, sourceDrops: source?.audioDrops ?? null };
   const stage = report.audioStageDrops;
   const stageDrops = safeNumbers(stage, stageKeys);
-  if (input?.audioNoTrack > 0 || input?.audioInvalid > 0 || input?.audioRelativeClock > 0) {
+  if (input && (input.audioNoTrack > 0 || input.audioInvalid > 0 || input.audioRelativeClock > 0)) {
     return { status: 'degraded', reason: 'unusable-source-audio-packets', ...timing };
   }
   if (
-    source?.audioDrops > 0 ||
-    stageDrops?.overflowPackets > 0 ||
-    stageDrops?.unconfirmedPackets > 0 ||
+    (source && source.audioDrops > 0) ||
+    (stageDrops && (stageDrops.overflowPackets > 0 || stageDrops.unconfirmedPackets > 0)) ||
     gapMs > audioGapBudgetMs ||
     Math.abs(onsetDeltaMs) > 120 ||
     Math.abs(tailDeltaMs) > 250
@@ -249,8 +295,8 @@ function assessAudio(report, video, audio, source, input) {
     return { status: 'unknown', reason: 'source-audio-accounting-unavailable', ...timing };
   }
   if (
-    input.audioBeforeAnchorClocked > input.audioBeforeAnchor ||
-    input.audioOutsideWindow > input.audioOutsideClip ||
+    (input.audioBeforeAnchorClocked ?? 0) > input.audioBeforeAnchor ||
+    (input.audioOutsideWindow ?? 0) > input.audioOutsideClip ||
     (input.audioBeforeAnchor > 0 &&
       (input.audioBeforeAnchorClocked !== input.audioBeforeAnchor ||
         !Number.isSafeInteger(report.firstMs) ||
@@ -287,7 +333,7 @@ function assessAudio(report, video, audio, source, input) {
   return { status: 'mux-timing-verified', ...coverage };
 }
 
-function coverageReceipt(report) {
+function coverageReceipt(report: Report) {
   const value = report?.videoCoverage;
   if (value?.version !== 1 || typeof value.overflow !== 'boolean') return null;
   const numeric = safeNumbers(value, coverageKeys);
@@ -301,7 +347,7 @@ function coverageReceipt(report) {
   return { version: 1, ...numeric, overflow: value.overflow };
 }
 
-function scanReceipt(report, duration) {
+function scanReceipt(report: Report, duration: number) {
   const raw = report?.scan;
   if (
     raw?.version !== 1 ||
@@ -321,7 +367,7 @@ function scanReceipt(report, duration) {
     nums.skippedSourceMs > nums.lastSourceMs - nums.firstSourceMs
   )
     return null;
-  const spans = [];
+  const spans: Numbers<'sourceMs' | 'presentationMs'>[] = [];
   for (const point of raw.spans) {
     const entry = safeNumbers(point, ['sourceMs', 'presentationMs']);
     const previous = spans.at(-1);
@@ -339,8 +385,8 @@ function scanReceipt(report, duration) {
     spans.push(entry);
   }
   const tail = spans.at(-1);
-  if (tail.sourceMs - tail.presentationMs !== nums.skippedSourceMs) return null;
-  const stop = [
+  if (!tail || tail.sourceMs - tail.presentationMs !== nums.skippedSourceMs) return null;
+  const stop: string | null = [
     'verified-window-boundary',
     'sequence-or-clock-discontinuity',
     'scan-outside-window',
@@ -355,11 +401,12 @@ function scanReceipt(report, duration) {
   ].includes(raw.stop)
     ? raw.stop
     : null;
-  const observedMs = Number.isSafeInteger(raw.observedMs) && Math.abs(raw.observedMs) <= 900000 ? raw.observedMs : null;
+  const observedMs: number | null =
+    Number.isSafeInteger(raw.observedMs) && Math.abs(raw.observedMs) <= 900000 ? raw.observedMs : null;
   return { version: 1, requestedSpeed: 4, pacing: 'source-gop', audio: 'muted', ...nums, spans, stop, observedMs };
 }
 
-export function sourceAssessment(outcome, window) {
+export function sourceAssessment(outcome: Outcome, window: RecordingWindow) {
   const report = outcome.receipt;
   const { start, end, offset } = window;
   const durationMs = (end - start) * 1000;
@@ -372,13 +419,14 @@ export function sourceAssessment(outcome, window) {
   const videoCoverage = coverageReceipt(report);
   const epochs = archiveEpochs(report);
   const videoTrack = safeNumbers(report?.timing?.video, trackKeys);
-  const audioTrack = safeNumbers(report?.timing?.audio, trackKeys);
+  const audioTrack: Track | null = safeNumbers(report?.timing?.audio, trackKeys);
   const durationTicks = report?.timing?.audio?.durationTicks;
   if (audioTrack && Number.isSafeInteger(durationTicks) && durationTicks > 0) audioTrack.durationTicks = durationTicks;
   const input = report?.inputEvidence;
-  const inputCounts = input?.version === 1 && safeNumbers(input, inputKeys, uint32Max);
+  const inputCounts = input?.version === 1 ? safeNumbers(input, inputKeys, uint32Max) : null;
   const sourceTiming = safeNumbers(report?.timing?.source, sourceTimingKeys, uint32Max);
-  const relativeOffset = value => (Number.isSafeInteger(value) && value >= 0 && value < 900000 ? value : null);
+  const relativeOffset = (value: Report): number | null =>
+    Number.isSafeInteger(value) && value >= 0 && value < 900000 ? value : null;
   const inputEvidence = inputCounts
     ? {
         version: 1,
@@ -411,10 +459,12 @@ export function sourceAssessment(outcome, window) {
     ...(inputEvidence && { inputEvidence }),
     ...(window.scan === 4 && { scan }),
   };
-  const result = (status, reason) => ({
+  const gaps: { internalSourceGapMs?: number; internalPresentationGapMs?: number } = {};
+  const result = (status: string, reason: string) => ({
     status,
     reason,
     ...evidence,
+    ...gaps,
     video: {
       status:
         status === 'source-complete'
@@ -433,7 +483,7 @@ export function sourceAssessment(outcome, window) {
       report.reason === 'finished' &&
       outcome.next === null &&
       evidence.scan?.stop === 'verified-window-boundary' &&
-      evidence.scan.observedMs >= durationMs &&
+      (evidence.scan.observedMs ?? 0) >= durationMs &&
       evidence.scan.spans.length > 1
       ? result('source-scan-ended', 'sampled-window-ended')
       : result('invalid-coverage', 'unverified-scan-receipt');
@@ -487,12 +537,12 @@ export function sourceAssessment(outcome, window) {
     ) {
       return result('invalid-coverage', 'unverified-source-intervals');
     }
-    evidence.internalSourceGapMs = v.sourceEndMs - v.sourceStartMs - v.sourceUniqueMs;
-    evidence.internalPresentationGapMs = v.presentationEndMs - v.presentationStartMs - v.presentationMs;
-    if (v.sourceLargestGapMs > edgeToleranceMs || evidence.internalSourceGapMs > edgeToleranceMs) {
+    gaps.internalSourceGapMs = v.sourceEndMs - v.sourceStartMs - v.sourceUniqueMs;
+    gaps.internalPresentationGapMs = v.presentationEndMs - v.presentationStartMs - v.presentationMs;
+    if (v.sourceLargestGapMs > edgeToleranceMs || gaps.internalSourceGapMs > edgeToleranceMs) {
       return result('partial-coverage', 'source-interior-gaps');
     }
-    if (evidence.internalPresentationGapMs > edgeToleranceMs)
+    if (gaps.internalPresentationGapMs > edgeToleranceMs)
       return result('partial-coverage', 'presentation-interior-gaps');
     if (report.timing.source.lateVideo > 0) return result('partial-coverage', 'unaccounted-video-frames');
   } else if (report.lastMs - report.firstMs - report.videoMs > edgeToleranceMs) {
@@ -511,11 +561,19 @@ export function sourceAssessment(outcome, window) {
   return result('source-complete', 'validated-source-window');
 }
 
-export function sourceCompletion(outcome, window) {
+export function sourceCompletion(outcome: Outcome, window: RecordingWindow) {
   return sourceAssessment(outcome, window).status;
 }
 
-export function sourceRecoverySecond({ outcome, window, timing }) {
+export function sourceRecoverySecond({
+  outcome,
+  window,
+  timing,
+}: {
+  outcome: Outcome;
+  window: RecordingWindow;
+  timing: { sourceClockAbsolute: boolean };
+}) {
   const { receipt, terminal, streamError, inputBytes, producerError } = outcome;
   const validTerminal =
     (terminal === 'complete' &&
@@ -523,7 +581,7 @@ export function sourceRecoverySecond({ outcome, window, timing }) {
       receipt?.reason === (outcome.next === null ? 'finished' : 'continuation')) ||
     (terminal === 'producer-error' &&
       streamError === 'producer-error' &&
-      ['clipIncomplete', 'cameraUnavailable'].includes(producerError) &&
+      ['clipIncomplete', 'cameraUnavailable'].includes(producerError ?? '') &&
       receipt?.reason === producerError);
   // The receipt is for the source, not a claim about the last rendered frame.
   if (
@@ -546,7 +604,11 @@ export function sourceRecoverySecond({ outcome, window, timing }) {
   return window.start + Math.floor(receipt.lastMs / 1000);
 }
 
-export function nextRecording(outcome, window, assessment = sourceAssessment(outcome, window)) {
+export function nextRecording(
+  outcome: Outcome,
+  window: RecordingWindow,
+  assessment: { status: string; audio: { status: string } } = sourceAssessment(outcome, window),
+) {
   if (assessment.status !== 'source-complete' || assessment.audio.status !== 'mux-timing-verified') return null;
   // The header is only an offer. The terminal may contradict it (e.g. a
   // worker opened only the first clip of a planned multi-clip window).
@@ -562,38 +624,50 @@ export async function openRecordingSession({
   longToken,
   scanToken,
   browserHandoff = false,
+}: {
+  port: number;
+  /** The position in the camera list, from one. The camera's layout identity is used when it is given. */
+  channel?: number | undefined;
+  camera?: string | undefined;
+  signal: AbortSignal;
+  longToken?: string | undefined;
+  scanToken?: string | undefined;
+  browserHandoff?: boolean;
 }) {
   const origin = 'http://127.0.0.1:' + port;
   const consumer = new AbortController();
   const active = AbortSignal.any([signal, consumer.signal]);
-  const request = async (path, limits = active, headers) => {
-    const response = await fetch(origin + path, { redirect: 'error', signal: limits, headers });
+  const request = async (path: string, limits = active, headers?: Record<string, string>) => {
+    const response = await fetch(origin + path, { redirect: 'error', signal: limits, ...(headers && { headers }) });
     if (response.ok) return response;
     await response.body?.cancel();
     throw new Error('Camera Hub rejected an archive request (' + response.status + ').');
   };
   const list = await request('/api/cameras', AbortSignal.any([active, AbortSignal.timeout(8000)]));
-  const { cameras } = await list.json();
-  const selected = camera ? cameras?.find(item => item.layoutId === camera) : cameras?.[channel - 1];
+  const { cameras }: Report = await list.json();
+  const selected = camera ? cameras?.find((item: Report) => item.layoutId === camera) : cameras?.[(channel ?? 0) - 1];
   const id = selected?.id;
   if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) throw new Error('This camera is unavailable.');
   const owner = randomUUID();
   const device = '/api/devices/' + id;
   const leaseUrl = origin + device + '/session?mode=archive&view=' + owner;
-  let lease;
   // Closing the browser request races the service's release of its reader.
   // Only retry a conflict, with the same owner and a finite cancellable budget.
-  for (const wait of browserHandoff ? [0, 300, 700] : [0]) {
-    if (wait) await delay(wait, undefined, { signal: active });
-    try {
-      lease = await openReviewLease(leaseUrl, active);
-      break;
-    } catch (error) {
-      if (error.status !== 409 || wait === 700 || !browserHandoff) throw error;
+  const waits = browserHandoff ? [300, 700] : [];
+  async function openLease() {
+    for (;;) {
+      try {
+        return await openReviewLease(leaseUrl, active);
+      } catch (error) {
+        const wait = waits.shift();
+        if (wait === undefined || (error as { status?: number }).status !== 409) throw error;
+        await delay(wait, undefined, { signal: active });
+      }
     }
   }
-  let leaseEnded = null;
-  let current;
+  const lease = await openLease();
+  let leaseEnded: 'cancelled' | 'peer-closed' | null = null;
+  let current: AbortController | undefined;
   const closed = (async () => {
     try {
       for await (const _ of lease) {
@@ -611,7 +685,10 @@ export async function openRecordingSession({
       return leaseEnded;
     },
     signal: active,
-    async open(at, { continuing = false, signal: readSignal } = {}) {
+    async open(
+      at: number,
+      { continuing = false, signal: readSignal }: { continuing?: boolean; signal?: AbortSignal } = {},
+    ) {
       active.throwIfAborted();
       readSignal?.throwIfAborted();
       if (current) throw new Error('The previous archive response is still active.');
@@ -623,7 +700,7 @@ export async function openRecordingSession({
       }
       try {
         const archive = device + '/archive';
-        const catalogue = await (
+        const catalogue: Report = await (
           await request(archive + '?at=' + Math.floor(at / 1000) + '&view=' + owner, streamSignal)
         ).json();
         const entry = catalogue.match;
@@ -676,7 +753,7 @@ export async function openRecordingSession({
             ? Number(endHeader)
             : null;
         const offered = /^1:([1-9]\d{0,9}):([1-9]\d{0,2})$/.exec(response.headers.get('x-camera-next-window') ?? '');
-        const window = {
+        const window: RecordingWindow = {
           start: entry.start,
           offset,
           end: declared ?? entry.start + entry.duration,
@@ -686,7 +763,7 @@ export async function openRecordingSession({
               ? Number(offered[1])
               : null,
         };
-        const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null };
+        const outcome: Outcome = { inputBytes: 0, terminal: null, next: null, receipt: null };
         return {
           outcome,
           window,

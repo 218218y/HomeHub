@@ -1,7 +1,35 @@
+// @ts-check
 const holdMs = 380;
 const moveTolerance = 9;
 const interactive = 'button, input, select, textarea, summary, a, [contenteditable], [data-no-reorder]';
 
+/**
+ * @typedef {{
+ *   cardSelector: string,
+ *   enabled: (card: HTMLElement, origin: Element) => boolean,
+ *   floatingPreview: (card: HTMLElement) => {
+ *     preview: HTMLElement, bounds: DOMRect, targetIndicator?: HTMLElement | undefined,
+ *   },
+ *   commit: (order: string[], id: string, grouped: boolean) => void,
+ *   sameGroup?: ((card: HTMLElement, target: HTMLElement) => boolean) | undefined,
+ * } & (
+ *   | {deferPreview: true, previewOrder?: never, restore?: never}
+ *   | {deferPreview?: false, previewOrder: (order: string[], grouped: boolean) => void, restore: () => void}
+ * )} ReorderOptions A deferred preview changes the order only when the card is dropped.
+ */
+/**
+ * @typedef {{
+ *   pointer: number, card: HTMLElement, x: number, y: number, listeners: AbortController, grouped: boolean,
+ *   timer?: ReturnType<typeof setTimeout>, frame?: number | undefined,
+ *   start?: string[], order?: string[] | undefined, target?: HTMLElement | undefined,
+ *   preview?: HTMLElement, targetIndicator?: HTMLElement | undefined, dx?: number, dy?: number,
+ *   hitX?: number, hitY?: number, hitScroll?: number,
+ * }} Gesture The fields after the timer exist once the card is held.
+ */
+
+const idOf = (/** @type {HTMLElement} */ card) => card.dataset.id ?? '';
+
+/** @param {HTMLElement} grid @param {ReorderOptions} options */
 export function bindPointerReorder(
   grid,
   {
@@ -17,6 +45,7 @@ export function bindPointerReorder(
 ) {
   const bindings = new AbortController();
   const options = { signal: bindings.signal };
+  /** @type {Gesture | undefined} */
   let gesture;
   let suppressUntil = 0;
 
@@ -25,7 +54,7 @@ export function bindPointerReorder(
     if (!current) return;
     gesture = undefined;
     clearTimeout(current.timer);
-    cancelAnimationFrame(current.frame);
+    cancelAnimationFrame(current.frame ?? 0);
     current.listeners.abort();
     if (!current.preview) return;
     if (grid.hasPointerCapture(current.pointer)) grid.releasePointerCapture(current.pointer);
@@ -35,10 +64,11 @@ export function bindPointerReorder(
     grid.classList.remove('is-dragging');
     suppressUntil = performance.now() + 400;
     current.target?.classList.remove('reorder-target');
-    if (save && current.order) commit(current.order, current.card.dataset.id, current.grouped);
-    else if (!deferPreview) restore();
+    if (save && current.order) commit(current.order, idOf(current.card), current.grouped);
+    else if (!deferPreview) restore?.();
   }
 
+  /** @param {number} x @param {number} y */
   function inside(x, y) {
     const bounds = grid.getBoundingClientRect();
     return (
@@ -53,21 +83,24 @@ export function bindPointerReorder(
     );
   }
 
+  /** @param {Gesture} current @param {HTMLElement} target */
   function proposal(current, target) {
-    const id = current.card.dataset.id;
-    const ids = deferPreview ? current.start : (current.order ?? current.start);
+    const id = idOf(current.card);
+    const start = current.start ?? [];
+    const ids = deferPreview ? start : (current.order ?? start);
     const next = ids.filter(other => other !== id);
-    next.splice(ids.indexOf(target.dataset.id), 0, id);
-    const changed = next.some((other, index) => other !== current.start[index]);
+    next.splice(ids.indexOf(idOf(target)), 0, id);
+    const changed = next.some((other, index) => other !== start[index]);
     const grouped = !changed || ((deferPreview || current.grouped) && sameGroup(current.card, target));
     current.order = changed ? next : undefined;
     current.grouped = grouped;
-    if (!deferPreview) previewOrder(next, grouped);
+    if (!deferPreview) previewOrder?.(next, grouped);
   }
 
   // Mixed-size grids must not change their own hit-test geometry mid-gesture.
   // A target is armed only inside its inset rectangle. Once armed, it remains
   // valid to its edge; gaps and another tile's edge never arm a new target.
+  /** @param {Gesture} current @param {HTMLElement | undefined} target @param {number} x @param {number} y */
   function deferredTarget(current, target, x, y) {
     if (target) {
       const bounds = target.getBoundingClientRect();
@@ -94,6 +127,7 @@ export function bindPointerReorder(
 
   // Optional feedback lives outside the grid, so it never affects placement
   // or hit testing. Synchronize it with the very same armed target as commit.
+  /** @param {Gesture} current */
   function paintTargetIndicator(current) {
     const indicator = current.targetIndicator;
     if (!indicator) return;
@@ -106,17 +140,21 @@ export function bindPointerReorder(
     indicator.style.height = `${height}px`;
   }
 
+  /** @param {Gesture} current */
   function paint(current, autoScroll = true) {
     current.frame = undefined;
-    const { x, y, card, preview, dx, dy } = current;
-    const scroll = document.scrollingElement;
+    const { x, y, card, preview, dx = 0, dy = 0 } = current;
+    if (!preview) return;
+    const scroll = document.scrollingElement ?? document.documentElement;
     const gridBounds = grid.getBoundingClientRect();
     preview.style.transform = `translate3d(${x - dx}px, ${y - dy}px, 0)`;
     // Layout changes can put another tile under a stationary pointer. Keep the
     // visible proposal until the pointer or the scroll position actually moves.
     if (inside(x, y) && (x !== current.hitX || y !== current.hitY || scroll.scrollTop !== current.hitScroll)) {
       Object.assign(current, { hitX: x, hitY: y, hitScroll: scroll.scrollTop });
-      const hit = document.elementFromPoint(x, y)?.closest(cardSelector);
+      const hit = /** @type {HTMLElement | null | undefined} */ (
+        document.elementFromPoint(x, y)?.closest(cardSelector)
+      );
       const target = hit?.parentElement === grid && !hit.hidden && hit !== card ? hit : undefined;
       if (deferPreview) deferredTarget(current, target, x, y);
       else if (target) proposal(current, target);
@@ -133,6 +171,7 @@ export function bindPointerReorder(
     }
   }
 
+  /** @param {Gesture} current */
   function schedule(current) {
     current.frame ??= requestAnimationFrame(() => paint(current));
   }
@@ -145,20 +184,24 @@ export function bindPointerReorder(
         return;
       }
       suppressUntil = 0;
-      if (!event.isPrimary || event.button !== 0 || event.target.closest(interactive)) return;
-      const origin = event.target;
-      const card = origin.closest(cardSelector);
+      if (!event.isPrimary || event.button !== 0) return;
+      const origin = /** @type {Element} */ (event.target);
+      if (origin.closest(interactive)) return;
+      const card = /** @type {HTMLElement | null} */ (origin.closest(cardSelector));
       if (!card || card.parentElement !== grid || !enabled(card, origin)) return;
       const { pointerId: pointer, clientX: x, clientY: y } = event;
       const listeners = new AbortController();
       const { signal } = listeners;
-      const current = (gesture = { pointer, card, x, y, listeners, grouped: true });
+      /** @type {Gesture} */
+      const current = { pointer, card, x, y, listeners, grouped: true };
+      gesture = current;
       current.timer = setTimeout(() => {
         if (card.parentElement !== grid || !enabled(card, origin)) {
           finish();
           return;
         }
-        current.start = [...grid.children].filter(item => !item.hidden && item.dataset.id).map(item => item.dataset.id);
+        const cards = /** @type {HTMLElement[]} */ ([...grid.children]);
+        current.start = cards.filter(item => !item.hidden && item.dataset.id).map(idOf);
         const { preview, bounds, targetIndicator } = floatingPreview(card);
         Object.assign(current, { preview, targetIndicator, dx: x - bounds.left, dy: y - bounds.top });
         grid.setPointerCapture(pointer);
@@ -189,7 +232,7 @@ export function bindPointerReorder(
         up => {
           if (up.pointerId !== pointer) return;
           if (current.preview) {
-            cancelAnimationFrame(current.frame);
+            cancelAnimationFrame(current.frame ?? 0);
             current.x = up.clientX;
             current.y = up.clientY;
             paint(current, false);
@@ -198,7 +241,7 @@ export function bindPointerReorder(
         },
         { signal },
       );
-      for (const type of ['pointercancel', 'lostpointercapture'])
+      for (const type of /** @type {const} */ (['pointercancel', 'lostpointercapture']))
         window.addEventListener(
           type,
           cancel => {
@@ -233,11 +276,12 @@ export function bindPointerReorder(
   grid.addEventListener(
     'contextmenu',
     event => {
-      if (gesture && event.pointerType !== 'mouse') event.preventDefault();
+      // The browsers send a pointer event here, although the declared type is older.
+      if (gesture && /** @type {PointerEvent} */ (event).pointerType !== 'mouse') event.preventDefault();
     },
     options,
   );
-  for (const type of ['click', 'dblclick'])
+  for (const type of /** @type {const} */ (['click', 'dblclick']))
     grid.addEventListener(
       type,
       event => {

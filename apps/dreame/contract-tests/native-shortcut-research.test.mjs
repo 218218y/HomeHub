@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareCaptures } from '../scripts/compare-native-shortcut-captures.mjs';
+import { compareCaptures } from '../scripts/compare-native-shortcut-captures.mts';
 
 const baseline = () => ({
   schemaVersion: 1,

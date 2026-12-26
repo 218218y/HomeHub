@@ -3,12 +3,14 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
-import { playArchive } from './archive-playback.mjs';
+import { playArchive } from './archive-playback.mts';
 
 const args = process.argv.slice(2);
 const qualify = args.includes('--qualify');
 const [host, ffmpeg, sample, output, reference] = args.filter(arg => arg !== '--qualify').map(value => resolve(value));
+assert.ok(host && ffmpeg && sample, 'Name the player, FFmpeg and a fragmented MP4');
 const baseline = reference ? JSON.parse(await readFile(reference, 'utf8')).reports[0] : null;
 const media = await readFile(sample);
 assert.ok(media.length && media.length < 4 * 1024 * 1024, 'Use a small six-second synthetic fragmented MP4');
@@ -19,11 +21,11 @@ const device = '/api/devices/' + id;
 let requests = 0,
   leases = 0,
   leaseOpen = false,
-  owner,
+  owner: string | null = null,
   concurrent = 0,
   maximum = 0;
 
-function frame(kind, payload) {
+function frame(kind: string, payload: Buffer) {
   const header = Buffer.alloc(5);
   header[0] = kind.charCodeAt(0);
   header.writeUInt32BE(payload.length, 1);
@@ -31,7 +33,7 @@ function frame(kind, payload) {
 }
 
 const server = createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
+  const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.pathname === '/api/cameras') return res.end(JSON.stringify({ cameras: [{ id, layoutId: camera }] }));
   const view = url.searchParams.get('view');
   if (url.pathname === device + '/session') {
@@ -75,7 +77,7 @@ try {
   const result = await playArchive({
     host,
     ffmpeg,
-    port: server.address().port,
+    port: (server.address() as AddressInfo).port,
     at: start * 1000,
     camera,
     container: 'mkv',
@@ -111,12 +113,13 @@ try {
     result.reports.map(item => item.status),
     ['source-and-player-ended'],
   );
-  assert.equal(result.reports[0].nextWindow, 'source-av-unverified');
+  assert.equal(result.reports[0]?.nextWindow, 'source-av-unverified');
   assert.equal(result.reports[0].evidence.qualification.result, 'BLOCKED');
   for (const item of result.reports) {
+    assert.ok(item.renderer && item.delivery);
     assert.equal(item.renderer.finalStatsAvailable, true);
     assert.ok(item.renderer.picturesDisplayed >= minimumPictures);
-    assert.ok(item.renderer.audioBuffersPlayed > 0);
+    assert.ok((item.renderer.audioBuffersPlayed ?? 0) > 0);
     assert.equal(item.delivery.remuxInputBytes, media.length);
     assert.equal(item.delivery.forcedRemux, false);
   }

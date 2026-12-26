@@ -16,7 +16,7 @@ import {
   shortcutRows,
   writeShortcutOrder,
   type ShortcutEntry,
-} from './home-shortcut-order.mjs';
+} from './home-shortcut-order.mts';
 import { labels } from './system-client.ts';
 import registry from '../../config/apps.json';
 import {

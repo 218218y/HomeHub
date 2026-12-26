@@ -11,15 +11,6 @@ import { functionLength } from './scripts/lint/function-length.mjs';
 
 const here = (/** @type {string} */ path) => fileURLToPath(new URL(path, import.meta.url));
 
-// A project never holds a source that has its own hand-written declaration, or its module, beside it.
-const declared = [
-  'hub/frontend/home-shortcut-order.mjs',
-  'shared/ui/bounded-json.js',
-  'shared/ui/home-shortcuts.js',
-  'shared/ui/pointer-reorder.js',
-  'shared/ui/vite-presentation.mjs',
-];
-
 // The names that installed versions start. Each only starts the module beside it, so there are no types to consult.
 const entries = [
   'hub/server.mjs',
@@ -73,10 +64,6 @@ export default defineConfig(
     ignores: ['**/tests/**', '**/contract-tests/**', '**/*.test.*'],
     plugins: { homehub: { rules: { 'function-length': functionLength } } },
     rules: { 'homehub/function-length': 'error' },
-  },
-  {
-    files: declared,
-    languageOptions: { parserOptions: { project: null, projectService: { allowDefaultProject: declared } } },
   },
   { files: entries, ...tseslint.configs.disableTypeChecked },
   { files: ['**/*.cjs'], rules: { '@typescript-eslint/no-require-imports': 'off' } },

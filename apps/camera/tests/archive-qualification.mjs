@@ -1,4 +1,4 @@
-import { sourceAssessment } from '../../../windows/archive-player/recording-source.mjs';
+import { sourceAssessment } from '../../../windows/archive-player/recording-source.mts';
 
 export const maxMeasurementWindows = 512;
 const nonnegative = value => Number.isFinite(value) && value >= 0;

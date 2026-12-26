@@ -10,6 +10,7 @@ declare global {
       subscribe(listener: () => void): () => void;
       set(value: ThemePreference | 'en' | 'he'): void;
       cache(value: ThemePreference): void;
+      restore(): void;
     };
   }
 }

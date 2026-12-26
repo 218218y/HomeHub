@@ -1,19 +1,20 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import type { Plugin } from 'vite';
 
-const assets = {
+const assets: Record<string, string> = {
   'presentation.css': 'text/css',
   'presentation.js': 'text/javascript',
   'heebo-hebrew.woff2': 'font/woff2',
   'heebo-latin.woff2': 'font/woff2',
 };
-const source = name => readFileSync(new URL(name, import.meta.url));
+const source = (name: string) => readFileSync(new URL(name, import.meta.url));
 
-export function presentationAssets({ brandIcon = false, versioned = false, relative = false } = {}) {
-  const files = brandIcon ? { ...assets, 'favicon.svg': 'image/svg+xml' } : assets;
+export function presentationAssets({ brandIcon = false, versioned = false, relative = false } = {}): Plugin {
+  const files: Record<string, string> = brandIcon ? { ...assets, 'favicon.svg': 'image/svg+xml' } : assets;
   // Stable asset paths are part of the gateway contract. Version the URL rather
   // than reusing a browser's previously immutable copy after an update.
-  const url = name =>
+  const url = (name: string) =>
     (relative ? './assets/' : '/assets/') +
     name +
     (versioned ? '?v=' + createHash('sha256').update(source(name)).digest('hex').slice(0, 24) : '');
@@ -22,10 +23,11 @@ export function presentationAssets({ brandIcon = false, versioned = false, relat
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = req.url?.split('?', 1)[0];
-        const name = path?.startsWith('/assets/') && path.slice(8);
-        if (!Object.hasOwn(files, name)) return next();
-        const font = files[name].startsWith('font/');
-        res.setHeader('Content-Type', font ? files[name] : files[name] + '; charset=utf-8');
+        const name = path?.startsWith('/assets/') ? path.slice(8) : '';
+        const type = Object.hasOwn(files, name) ? files[name] : undefined;
+        if (!type) return next();
+        const font = type.startsWith('font/');
+        res.setHeader('Content-Type', font ? type : type + '; charset=utf-8');
         res.setHeader('Cache-Control', font ? 'max-age=604800' : 'no-store');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.end(source(name));
