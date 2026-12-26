@@ -904,9 +904,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await assertNoHorizontalOverflow(page);
       await page.goto(url + '/');
       const cameraLink = page.locator('#home-apps [data-app="camera"]');
-      await page.waitForFunction(
-        () => document.querySelector('#home-apps [data-app="camera"]').hash === '#homehub-theme=light',
-      );
+      await page.getByRole('button', { name: 'מעבר למצב כהה' }).click();
       const held = Promise.withResolvers();
       const module = /\/assets\/(cameras|camera-shell)\.js$/;
       await page.route(module, async route => {
@@ -918,12 +916,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await page.waitForURL(cameraUrl + '/cameras/', { waitUntil: 'commit' });
         await page.locator('#camera-grid').waitFor({ state: 'attached' });
         const first = await recordDisplay(page, 'local-camera-early', '.sitebar');
-        assert.equal(first.theme, 'light');
-        assert.equal(first.root, 'rgb(245, 243, 238)');
+        assert.equal(first.theme, 'dark');
+        assert.equal(first.root, 'rgb(17, 20, 23)');
       } finally {
         held.resolve();
       }
-      await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+      await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     } finally {
       await browser.close();
     }

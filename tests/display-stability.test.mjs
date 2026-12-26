@@ -228,21 +228,17 @@ test(
       assert.equal(await tiles.count(), 0);
     });
 
-    await t.test('Home hands off only the initial palette through ordinary navigation', async t => {
-      const page = await browser.newPage({ reducedMotion: 'reduce' });
+    await t.test('A link of Home opens an application in the theme that was chosen on Home', async t => {
+      const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 390, height: 840 } });
       t.after(() => page.close());
-      await page.addInitScript(origin => {
-        if (location.origin === origin) localStorage.setItem('camera-hub.theme', 'light');
-      }, components.hub.origin);
       await page.goto(components.hub.origin);
-      const camera = page.locator('#home-apps a[data-app="camera"]');
-      await page.waitForFunction(
-        () => document.querySelector('#home-apps [data-app="camera"]').hash === '#homehub-theme=light',
-      );
-      await camera.click();
+      await page.getByRole('button', { name: 'מעבר למצב כהה' }).click();
+      await page.locator('#home-apps a[data-app="camera"]').click();
       await page.waitForURL(components.camera.origin + '/cameras/');
-      assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
       assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.theme')), null);
+      const root = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+      assert.equal(root, 'rgb(17, 20, 23)');
     });
 
     await t.test('Home theme resets local overrides across all six application origins', async t => {
