@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { access, readFile, readdir } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { requireGatewayPolicies, appPolicy } from '../platform/gateway-policy.mts';
 import { componentPort, componentSpec, runtimeRegistry } from '../platform/runtime-contract.mts';
@@ -124,58 +124,50 @@ test('every TypeScript project takes its strictness from the one base', async ()
   }
 });
 
-test('Hub server and protected camera modules belong to strict checked TypeScript projects', async () => {
+test('every product source belongs to a strict checked TypeScript project', async () => {
   const ts = (await import('typescript')).default;
   const cwd = fileURLToPath(root);
-  const server = (await readdir(new URL('hub/', root))).filter(
-    // server.mjs is only the name that starts server.mts.
-    name => /\.[cm]?[jt]s$/.test(name) && !['build.mts', 'build-gateway.mts', 'server.mjs'].includes(name),
+  const run = promisify(execFile);
+  const options = { cwd, windowsHide: true, maxBuffer: 8 * 1024 * 1024 };
+  const { stdout: tracked } = await run('git', ['-c', 'core.quotepath=false', 'ls-files', '-z'], options);
+  const files = tracked.split('\0');
+  // The other projects only hold settings. The linter's project repeats sources without checking them.
+  const settings = ['tsconfig.base.json', 'tsconfig.web.json', 'tsconfig.lint.json'];
+  const projects = files.filter(file => /(^|\/)tsconfig[\w.]*\.json$/.test(file) && !settings.includes(file));
+  const checked = new Set();
+  await Promise.all(
+    projects.map(async project => {
+      const parsed = ts.getParsedCommandLineOfConfigFile(
+        resolve(cwd, project),
+        {},
+        { ...ts.sys, onUnRecoverableConfigFileDiagnostic: error => assert.fail(String(error.messageText)) },
+      );
+      assert.equal(parsed.options.strict, true, project);
+      const { stdout } = await run(
+        process.execPath,
+        ['node_modules/typescript/bin/tsc', '--project', project, '--listFilesOnly'],
+        options,
+      );
+      for (const line of stdout.trim().split(/\r?\n/)) {
+        const file = resolve(cwd, line);
+        if (file.includes('node_modules')) continue;
+        const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest);
+        assert.notEqual(source.checkJsDirective?.enabled, false, file);
+        if (!/\.[cm]?js$/.test(file) || parsed.options.checkJs || source.checkJsDirective?.enabled) checked.add(file);
+      }
+    }),
   );
-  // server.mjs is the same for the camera service. Its browser modules are in the media project.
-  const camera = (await readdir(new URL('apps/camera/', root))).filter(
-    name => /\.[cm]?[jt]s$/.test(name) && name !== 'server.mjs',
+  const unchecked = files.filter(
+    file =>
+      /\.[cm]?[jt]sx?$/.test(file) &&
+      !/(^|\/)(tests|contract-tests)\/|\.test\./.test(file) &&
+      // Tools that were run by hand against one robot. Nothing of HomeHub uses them.
+      !file.startsWith('apps/dreame/research/') &&
+      // The settings of the linter follow the types of its plugins, which do not agree with each other.
+      file !== 'eslint.config.mjs' &&
+      // An old name that only starts the module beside it.
+      !(file.endsWith('.mjs') && files.includes(file.replace(/mjs$/, 'mts'))) &&
+      !checked.has(resolve(cwd, file)),
   );
-  const pages = await readdir(new URL('apps/camera/public/', root));
-  const protectedFiles = {
-    'tsconfig.platform.json': [
-      ...server.map(name => 'hub/' + name),
-      ...camera.map(name => 'apps/camera/' + name),
-      'shared/node/managed-http.mts',
-      'platform/upstream-websocket.mts',
-    ],
-    'cloud-web/tsconfig.json': ['cloud-web/site.js'],
-    'apps/camera/web/tsconfig.media.json': [
-      'shared/ui/bounded-json.js',
-      ...pages.filter(name => name.endsWith('.js')).map(name => 'apps/camera/public/' + name),
-    ],
-  };
-  for (const [config, required] of Object.entries(protectedFiles)) {
-    const parsed = ts.getParsedCommandLineOfConfigFile(
-      resolve(cwd, config),
-      {},
-      {
-        ...ts.sys,
-        onUnRecoverableConfigFileDiagnostic: error => assert.fail(String(error.messageText)),
-      },
-    );
-    assert.equal(parsed.options.strict, true, config);
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      ['node_modules/typescript/bin/tsc', '--project', config, '--listFilesOnly'],
-      { cwd, windowsHide: true },
-    );
-    const files = new Set(
-      stdout
-        .trim()
-        .split(/\r?\n/)
-        .map(file => resolve(cwd, file)),
-    );
-    for (const file of required) {
-      assert.ok(files.has(resolve(cwd, file)), file + ' is absent from ' + config);
-      const source = ts.createSourceFile(file, await load(file), ts.ScriptTarget.Latest);
-      assert.notEqual(source.checkJsDirective?.enabled, false, file);
-      if (/\.[cm]?js$/.test(file))
-        assert.ok(parsed.options.checkJs || source.checkJsDirective?.enabled, file + ' is imported but unchecked');
-    }
-  }
+  assert.deepEqual(unchecked, []);
 });

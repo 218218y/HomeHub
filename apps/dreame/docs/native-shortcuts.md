@@ -50,7 +50,7 @@ cargo test --locked --release native_shortcuts::tests::hardware_research_capture
 השוואה ללא תקשורת וללא תלות בחבילות npm:
 
 ```powershell
-node scripts/compare-native-shortcut-captures.mjs C:\private\before.json C:\private\after-create.json
+node scripts/compare-native-shortcut-captures.mts C:\private\before.json C:\private\after-create.json
 ```
 
 ההשוואה דוחה דגימות ממכשירים/קושחות שונים או מסדר זמנים לא תקין, משווה קטלוג לפי מזהה ומדווחת בנפרד על שינוי סדר, ומשמרת את סדר השלבים והחדרים ב־detail. היא מציגה נתיבי JSON שהשתנו ולא מדפיסה את ערכי התוכן. גם הדוח עצמו נשאר מקומי; הוא כולל מזהי קיצורים ונתיבי שדות. דוח `createdOrNamed` או `removedOrRenamed` אינו מבחין לבדו בין יצירה/מחיקה לבין שינוי שם. יש להצליב עם הפעולה שהמשתמש ביצע. השוואת before/after מתעדת את התוצאה השמורה. מימוש פעולת כתיבה חדשה מצריך ראיה נפרדת לבקשה עצמה, וביצירה גם לדרך הקצאת המזהה.

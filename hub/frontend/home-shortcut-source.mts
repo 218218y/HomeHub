@@ -1,5 +1,5 @@
 import { shortcutApps } from '../../shared/ui/home-shortcuts.js';
-import type { ShortcutEntry } from './home-shortcut-order.mjs';
+import type { ShortcutEntry } from './home-shortcut-order.mts';
 
 export type ShortcutPorts = Readonly<Record<string, number>>;
 export type ShortcutStatus = { id: string; port: number; status: string; available?: boolean };

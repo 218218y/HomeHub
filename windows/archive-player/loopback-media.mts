@@ -1,14 +1,27 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import type { ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 // A same-input measurement endpoint. It claims one consumer and never redirects.
-export async function loopbackMedia({ type, length, signal, write }) {
+export async function loopbackMedia({
+  type,
+  length,
+  signal,
+  write,
+}: {
+  type: string;
+  /** A known length is announced; without it the end of the connection ends the media. */
+  length?: number | undefined;
+  signal: AbortSignal;
+  write: (sink: ServerResponse, signal: AbortSignal) => Promise<unknown>;
+}) {
   const route = '/' + randomBytes(16).toString('hex');
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
   let claimed = false;
-  let expectedHost;
+  let expectedHost = '';
   const server = createServer({ maxHeaderSize: 4096 }, (req, res) => {
     if (
       claimed ||
@@ -43,7 +56,7 @@ export async function loopbackMedia({ type, length, signal, write }) {
     server.close();
     throw error;
   }
-  expectedHost = '127.0.0.1:' + server.address().port;
+  expectedHost = '127.0.0.1:' + (server.address() as AddressInfo).port;
   return {
     url: 'http://' + expectedHost + route,
     claimed: () => claimed,

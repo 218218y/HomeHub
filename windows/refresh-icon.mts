@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 
 const source = await readFile(new URL('../shared/ui/favicon.svg', import.meta.url), 'utf8');
 const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+const browser = await chromium.launch(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {});
 try {
   const page = await browser.newPage({ deviceScaleFactor: 1 });
   await page.setContent(source);
@@ -13,12 +13,12 @@ try {
   const directory = Buffer.alloc(6 + 16 * sizes.length);
   directory.writeUInt16LE(1, 2);
   directory.writeUInt16LE(sizes.length, 4);
-  const frames = [];
+  const frames: Buffer[] = [];
   let offset = directory.length;
   for (const [index, size] of sizes.entries()) {
     await icon.evaluate((element, size) => {
-      element.setAttribute('width', size);
-      element.setAttribute('height', size);
+      element.setAttribute('width', String(size));
+      element.setAttribute('height', String(size));
     }, size);
     const frame = await icon.screenshot({ omitBackground: true });
     const entry = 6 + 16 * index;

@@ -1,11 +1,17 @@
+// @ts-check
 // The head loads this classic script before application code (including on a cold navigation).
 (() => {
+  /**
+   * @typedef {import('./react/presentation.ts').ThemePreference} Preference
+   * @typedef {{mode: Preference, revision: string | null}} Choice The revision of the global choice that it follows.
+   */
   const root = document.documentElement;
   const app = root.dataset.presentation;
   const hub = app === 'hub' || app === 'portal';
   const climate = app === 'climate';
   const dreame = app === 'dreame';
-  const key = {
+  /** @type {Record<string, string>} */
+  const keys = {
     hub: 'camera-hub.theme',
     portal: 'homehub.portal-theme',
     camera: 'camera-hub.theme',
@@ -14,32 +20,43 @@
     aircare: 'aircare-theme',
     climate: 'climate.display-theme',
     dreame: 'dreame.theme',
-  }[app];
+  };
+  const key = keys[app ?? ''] ?? '';
   if (!key) return;
   // Every application opens light until the person chooses otherwise (globally on Home or per app).
   const fallback = 'light';
-  const normalize = value =>
-    value === 'light' || value === 'dark' || (value === 'system' && (climate || app === 'portal')) ? value : fallback;
+  /** @type {(value: unknown) => value is Preference} */
   const valid = value => value === 'light' || value === 'dark' || (value === 'system' && (climate || app === 'portal'));
   const media = matchMedia('(prefers-color-scheme: dark)');
+  /** @type {HTMLMetaElement | null} */
   const meta = document.querySelector('meta[name="theme-color"]');
   const port = location.port || (location.protocol === 'https:' ? '443' : '80');
   const prefix = 'homehub_palette_v1_';
   const cookieName = prefix + port;
   const overrideKey = key + '.override.v1';
-  let legacyHandoff = app === 'camera' && /^#homehub-theme=(light|dark)$/.exec(location.hash);
+  let legacyHandoff = app === 'camera' ? /^#homehub-theme=(light|dark)$/.exec(location.hash) : null;
+  /** @type {Set<() => void>} */
   const listeners = new Set();
-  let preference = fallback,
-    resolved,
-    language = 'he',
-    globalChoice,
-    localChoice,
-    volatileChoice,
-    volatileGlobal;
-  let explicitChoice = false,
-    volatileLanguage;
+  /** @type {Preference} */
+  let preference = fallback;
+  /** @type {'light' | 'dark' | undefined} */
+  let resolved;
+  let language = 'he';
+  /** @type {Choice | undefined} */
+  let globalChoice;
+  /** @type {Choice | undefined} */
+  let localChoice;
+  /** @type {Choice | undefined} */
+  let volatileChoice;
+  /** @type {Choice | undefined} */
+  let volatileGlobal;
+  let explicitChoice = false;
+  /** @type {string | undefined} */
+  let volatileLanguage;
+  /** @type {Preference | undefined} */
   let cachedFallback;
 
+  /** @param {string} key */
   function get(key) {
     try {
       return localStorage.getItem(key);
@@ -47,6 +64,7 @@
       return null;
     }
   }
+  /** @param {string} key @param {string} value */
   function put(key, value) {
     try {
       localStorage.setItem(key, value);
@@ -55,6 +73,7 @@
       return false;
     }
   }
+  /** @returns {Choice | undefined} */
   function readGlobal() {
     // Cookies are shared by ports on the same host; localStorage is not. This is only
     // a non-sensitive presentation preference, scoped to the actual installation's
@@ -63,18 +82,19 @@
       for (const item of document.cookie.split(';')) {
         const match = /^homehub_palette_v1_(\d+)=(light|dark)\.([a-f0-9]{32})\.([0-9-]+)$/.exec(item.trim());
         if (!match) continue;
-        if (hub ? match[1] === port : match[4].split('-').includes(port)) {
-          return { mode: match[2], revision: match[3] };
-        }
+        const [, owner, mode, revision = '', ports = ''] = match;
+        if (hub ? owner === port : ports.split('-').includes(port))
+          return { mode: mode === 'dark' ? 'dark' : 'light', revision };
       }
     } catch {
       /* Storage restrictions must not stop the UI. */
     }
     return undefined;
   }
+  /** @returns {Choice | undefined} */
   function readLocal() {
     try {
-      const choice = JSON.parse(get(overrideKey));
+      const choice = JSON.parse(get(overrideKey) ?? 'null');
       if (choice && valid(choice.mode) && (choice.revision === null || /^[a-f0-9]{32}$/.test(choice.revision)))
         return choice;
     } catch {
@@ -82,8 +102,9 @@
     }
     return undefined;
   }
+  /** @param {Preference} value */
   function apply(value, nextLanguage = language) {
-    const next = normalize(value);
+    const next = valid(value) ? value : fallback;
     const mode = next === 'system' ? (media.matches ? 'dark' : 'light') : next;
     const changed = preference !== next || resolved !== mode || language !== nextLanguage;
     preference = next;
@@ -99,18 +120,20 @@
     if (meta && color) meta.content = color;
     if (changed) listeners.forEach(listener => listener());
   }
+  /** @returns {Preference} */
   function effective() {
     const revision = globalChoice?.revision ?? null;
-    if (!hub && localChoice?.revision === revision) return localChoice.mode;
+    if (!hub && localChoice && localChoice.revision === revision) return localChoice.mode;
     if (globalChoice) return globalChoice.mode;
     const stored = get(key);
-    return valid(stored) ? stored : (cachedFallback ?? (legacyHandoff ? legacyHandoff[1] : fallback));
+    return valid(stored) ? stored : (cachedFallback ?? (legacyHandoff?.[1] === 'dark' ? 'dark' : fallback));
   }
   function restore() {
     globalChoice = volatileGlobal ?? readGlobal();
     localChoice = volatileChoice ?? readLocal();
     apply(effective(), dreame ? (volatileLanguage ?? (get('dreame.lang') === 'en' ? 'en' : 'he')) : language);
   }
+  /** @param {'light' | 'dark'} mode */
   function broadcast(mode) {
     // A new revision invalidates every previous app override, even if an app
     // was closed at the time. No requests to hardware or app APIs are needed.
@@ -129,7 +152,7 @@
   }
   restore();
   if (legacyHandoff) {
-    cachedFallback = legacyHandoff[1];
+    cachedFallback = legacyHandoff[1] === 'dark' ? 'dark' : 'light';
     history.replaceState(history.state, '', location.pathname + location.search);
     legacyHandoff = null;
   }
@@ -138,7 +161,7 @@
       return preference;
     },
     get resolvedTheme() {
-      return resolved;
+      return resolved ?? fallback;
     },
     get explicitChoice() {
       return explicitChoice || Boolean(globalChoice || localChoice);
@@ -201,7 +224,7 @@
   // periodic check is the fallback and also covers cross-port notifications.
   window.cookieStore?.addEventListener('change', event => {
     if (
-      [...event.changed, ...event.deleted].some(cookie => cookie.name.startsWith(prefix)) &&
+      [...event.changed, ...event.deleted].some(cookie => cookie.name?.startsWith(prefix)) &&
       !volatileGlobal &&
       readGlobal()?.revision !== globalChoice?.revision
     )

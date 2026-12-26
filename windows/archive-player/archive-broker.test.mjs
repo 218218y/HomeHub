@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { archiveBroker, cameraOrigin, companionEndpoints } from './archive-broker.mjs';
+import { archiveBroker, cameraOrigin, companionEndpoints } from './archive-broker.mts';
 
 test('an isolated native player needs both ports and never inherits either production endpoint', () => {
   assert.deepEqual(companionEndpoints(), { origin: cameraOrigin, cameraPort: 38737, brokerPort: 40945 });

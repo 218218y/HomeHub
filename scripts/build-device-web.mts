@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { build } from 'vite';
-import { presentationAssets } from '../shared/ui/vite-presentation.mjs';
+import { presentationAssets } from '../shared/ui/vite-presentation.mts';
 import { renderWeb } from './render-web.mts';
 
 const [app, output] = process.argv.slice(2);

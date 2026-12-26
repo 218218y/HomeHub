@@ -1,14 +1,7 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { realpath, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { playArchive } from './archive-playback.mjs';
-
-async function digest(file) {
-  const hash = createHash('sha256');
-  for await (const part of createReadStream(file)) hash.update(part);
-  return hash.digest('hex');
-}
+import { playArchive } from './archive-playback.mts';
+import { fileSha256 } from './file-sha256.mts';
 
 try {
   const { values } = parseArgs({
@@ -32,7 +25,7 @@ try {
     },
   });
   const { container, output, input, camera } = values;
-  const at = Date.parse(values.at);
+  const at = Date.parse(values.at ?? '');
   const channel = Number(values.channel),
     port = Number(values.port),
     budget = Number(values['budget-ms']);
@@ -69,13 +62,13 @@ try {
     throw new Error('Usage: select a camera, an old ISO recording time, the local player and verified FFmpeg.');
   }
   const [host, ffmpeg] = await Promise.all([realpath(values.host), realpath(values.ffmpeg)]);
-  const [hostSha256, ffmpegSha256] = await Promise.all([digest(host), digest(ffmpeg)]);
-  if (ffmpegSha256 !== values['ffmpeg-sha256'].toLowerCase()) throw new Error('FFmpeg executable SHA-256 mismatch.');
+  const [hostSha256, ffmpegSha256] = await Promise.all([fileSha256(host), fileSha256(ffmpeg)]);
+  if (ffmpegSha256 !== values['ffmpeg-sha256']?.toLowerCase()) throw new Error('FFmpeg executable SHA-256 mismatch.');
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.once('SIGINT', cancel);
   process.once('SIGTERM', cancel);
-  let result;
+  let result: Awaited<ReturnType<typeof playArchive>>;
   try {
     result = await playArchive({
       host,

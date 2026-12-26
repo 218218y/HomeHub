@@ -23,7 +23,7 @@ import {
   shortcutKey,
   shortcutRows,
   writeShortcutOrder,
-} from '../hub/frontend/home-shortcut-order.mjs';
+} from '../hub/frontend/home-shortcut-order.mts';
 
 const packed = ids => encodeURIComponent(JSON.stringify(ids));
 function browser() {

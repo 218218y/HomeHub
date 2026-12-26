@@ -23,11 +23,11 @@ function CompareSource([string]$Revision) {
             foreach ($id in 'camera','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/react/(device-ui\.tsx|AppHeader\.tsx|app-header\.css)$' { $null = $selected.Add('climate') }
-        '^shared/ui/bounded-json\.(js|d\.ts)$' { foreach ($id in $order) { $null = $selected.Add($id) } }
-        '^shared/ui/(react/(device-client\.ts|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx|WeekdayPicker\.tsx|weekday-picker\.css)|home-shortcuts\.(js|d\.ts)|pointer-reorder\.(js|d\.ts)|floating-notice\.css)$' {
+        '^shared/ui/(bounded-json\.js|package\.json)$' { foreach ($id in $order) { $null = $selected.Add($id) } }
+        '^shared/ui/(react/(device-client\.ts|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx|WeekdayPicker\.tsx|weekday-picker\.css)|home-shortcuts\.js|pointer-reorder\.js|floating-notice\.css)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
-        '^shared/(ui/((vite-)?presentation\.(css|js|mjs|d\.mts)|react/presentation\.ts|heebo-\w+\.woff2)|licenses/Heebo-OFL\.txt)$' {
+        '^shared/(ui/((vite-)?presentation\.(css|js|mts)|react/presentation\.ts|heebo-\w+\.woff2)|licenses/Heebo-OFL\.txt)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/homehub(?:-192\.png|-512\.png|\.webmanifest)$' { $null = $selected.Add('platform'); $null = $selected.Add('hub') }
