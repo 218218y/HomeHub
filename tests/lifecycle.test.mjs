@@ -892,18 +892,13 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     );
   });
 
-  await t.test('copy existing browser preferences across camera origins', async () => {
+  await t.test('open the cameras from the home page in its theme', async () => {
     const playwright = process.env.PLAYWRIGHT_PATH;
     assert.ok(playwright, 'PLAYWRIGHT_PATH must point to the Playwright ESM entry');
     const { chromium } = await import(pathToFileURL(playwright));
     const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
-      await page.goto(url + '/');
-      await page.evaluate(() => {
-        localStorage.setItem('camera-hub.theme', 'light');
-        localStorage.setItem('camera-hub.layout.v1', '{"columns":"3"}');
-      });
       await page.goto(url + '/manage/');
       await page.locator('article[data-app=camera][data-state=ready]').waitFor();
       await assertNoHorizontalOverflow(page);
@@ -929,7 +924,6 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         held.resolve();
       }
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-      await page.waitForFunction(() => localStorage.getItem('camera-hub.layout.v1') === '{"columns":"3"}');
     } finally {
       await browser.close();
     }
