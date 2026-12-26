@@ -27,7 +27,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14.10'
-      - run: python -m pip install psutil==7.2.2 yeelight==0.7.17
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:
           version: 3.5.0
@@ -40,7 +39,6 @@ jobs:
           mkdir -p "$stack/supabase"
           cp tests/cluster/supabase-local.toml "$stack/supabase/config.toml"
           cp -R supabase/migrations "$stack/supabase/"
-          cp supabase/pilots/lighting/*.sql "$stack/supabase/migrations/"
           npm install --prefix "$stack" --save-exact --ignore-scripts --no-audit --no-fund @supabase/supabase-js@2.120.0
           supabase start --workdir "$stack" --exclude realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >/dev/null
           supabase status --workdir "$stack" -o env > "$stack/connection.env"
@@ -121,11 +119,6 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-stage-observation.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-map-hold.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/sync-heads.sql
-          # Everything above ran on the schema of production, which has no Lighting pilot.
-          for migration in supabase/pilots/lighting/*.sql; do
-            psql -X -v ON_ERROR_STOP=1 -f "$migration"
-          done
-          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/lighting_power.sql
           python3 tests/cluster/dispatch_race.py | tee "$RUNNER_TEMP/homehub-cluster-database.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

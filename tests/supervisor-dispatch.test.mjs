@@ -206,8 +206,6 @@ test('cluster handlers retain shadow and identity checks without invoking hardwa
     dreame,
     dreamePilot: {},
     dreameHistory: dreame,
-    pilot: {},
-    pilotStatus: () => ({ enabled: false }),
     ids: ['hub', 'lighting'],
     runMaintenance: async () => {
       assert.fail('Invalid request reached maintenance');
@@ -225,7 +223,6 @@ test('cluster handlers retain shadow and identity checks without invoking hardwa
   assert.deepEqual(handlers['cluster-configuration']([], 'web'), { apiVersion: 1, data: null });
   assert.deepEqual(handlers['cluster-status']([], 'operator'), {
     mode: 'standalone',
-    lightingPilot: { enabled: false },
     dreameReplica: { state: 'disabled' },
     dreameHistory: { state: 'disabled' },
   });
@@ -234,13 +231,12 @@ test('cluster handlers retain shadow and identity checks without invoking hardwa
     handlers['cluster-dreame-handoff'](['prepare', crypto.randomUUID(), '2'], 'operator'),
     /approved LAN shadow/,
   );
-  assert.throws(() => handlers['cluster-lighting-pilot'](['disable'], 'operator'), /Use cluster-lighting-pilot/);
   await assert.rejects(
     handlers['cluster-observe'](['camera', crypto.randomUUID(), '192.168.1.1'], 'operator'),
     /Use cluster-observe/,
   );
   await assert.rejects(
-    handlers['cluster-power-preflight'](['lighting', crypto.randomUUID(), '8.8.8.8'], 'operator'),
+    handlers['cluster-observe'](['lighting', crypto.randomUUID(), '8.8.8.8'], 'operator'),
     /private IPv4/,
   );
 });

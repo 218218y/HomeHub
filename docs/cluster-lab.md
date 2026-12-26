@@ -6,7 +6,7 @@ Current state and open decisions: [refactor-status.md](refactor-status.md).
 - [Household data](#household-settings-and-local-preferences) and [schedules](#household-schedules)
 - [Joining a computer](#join-a-computer)
 - [Dreame shortcuts](#synchronize-dreame-shortcuts-between-windows-installations) and [shared runs](#coordinate-a-saved-dreame-exclusion-shortcut)
-- [Lighting pilot](#lighting-pilot), [LAN coordinator](#qualify-a-dedicated-lan-coordinator) and [lab tools](#lab-tools)
+- [LAN coordinator](#qualify-a-dedicated-lan-coordinator) and [lab tools](#lab-tools)
 
 ## Household settings and local preferences
 
@@ -61,7 +61,7 @@ computer applies power, mode and intensity in order, verifies each step, and rec
 the sequence stops. Older computers keep power-only schedules and cannot claim the extended ones.
 
 Update every computer before enabling shared schedules, and review schedules that were created
-separately on several computers before they first meet. The Lighting pilot must not use the same device.
+separately on several computers before they first meet.
 
 ## Join a computer
 
@@ -250,26 +250,14 @@ For a separate, isolated LAN rehearsal, use the dedicated coordinator and two ap
 
 On the second installation, run `cluster-dreame-handoff claim SYNTHETIC_DEVICE_UUID` followed by `step SYNTHETIC_DEVICE_UUID`. To simulate loss of a response on the second stage, run `lose-ack SYNTHETIC_DEVICE_UUID`. After the 15-second lease expires, the first installation can claim again. It should report `review` at the same stage and refuse `step`. Use a distinct synthetic UUID for each rehearsal. The real Dreame executor continues to use its local recovery journal. Hardware qualification needs uniquely attributable vendor job evidence, independent sessions on the participating PCs and verification of the coordinated write path.
 
-## Lighting pilot
-
-A separate, isolated project where approved computers take turns to switch one test lamp. Apply every migration of `supabase/pilots/lighting`, use Platform and Lighting from the same build, and stop every other Lighting runtime that can reach the lamp, DEV included.
+## Check devices and schedules without control
 
 | Command (`Manage.cmd …`) | Use |
 | --- | --- |
-| `cluster-observe ADAPTER CATALOG_DEVICE_UUID PRIVATE_IPV4` | Fresh discovery and readback against the expected identity. Read-only; it grants nothing. |
-| `cluster-power-preflight lighting CATALOG_DEVICE_UUID PRIVATE_IPV4` | Verify the lamp and its main power over one connection. Changes nothing. |
-| `cluster-plan climate` / `cluster-plan lighting` | Preview 48 hours, or a given UTC start and end. Without hardware access. |
-| `cluster-owner lighting-bind PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL NODE_UUID CATALOG_DEVICE_UUID CATALOG_REVISION` | Approve one computer for one device revision, as its preflight reported. `lighting-unbind` ends at the device UUID. |
-| `cluster-lighting-pilot enable CATALOG_DEVICE_UUID PRIVATE_IPV4` / `disable` | Take part on this computer. The address stays on it. |
-| `cluster-owner lighting-order PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL FIRST_NODE_UUID …` | Prefer an order of up to three. Without UUIDs it reads the order, and `clear` removes it. |
-| `cluster-owner lighting-review-queue PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL` | Occurrences with an uncertain result. |
-| `cluster-owner lighting-review PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL EXECUTION_UUID on` (or `off`) | Record the state that the owner saw. The original receipt is kept and is not sent again. |
+| `cluster-observe climate` or `lighting`, then `CATALOG_DEVICE_UUID PRIVATE_IPV4` | Fresh discovery and readback against the expected identity. Read-only; it grants nothing. |
+| `cluster-plan climate` or `cluster-plan lighting` | Preview 48 hours, or a given UTC start and end. Without hardware access. |
 
-Check `lightingPilot.writeReady` in `cluster-status`, and begin with a schedule whose whole action is main power. Try each computer alone, then all three, then the preferred one switched off, stopped right after its preflight, and after its claim has expired. For each trial record the occurrence time, the node UUID, the ledger result and `lightingPilot.lastResult`.
-
-A preferred computer has a head start of up to 4.5 seconds inside the 12-second window. A claim can pass to another computer only until dispatch begins. An uncertain result holds the device until the owner reviews it. A new name or room keeps the binding. After a new address, run the preflight there, then disable and enable the pilot.
-
-### Qualify a dedicated LAN coordinator
+## Qualify a dedicated LAN coordinator
 
 Use one coordinator for the household's approvals, configuration and dispatch ledger. A supported local origin has the form `https://coordinator.home.arpa` and uses port 443. It uses the same Auth and RPC contracts as the hosted pilot. Internet service is optional for already provisioned accounts when the authority, DNS, clocks and devices are reachable on the LAN. If the local coordinator itself is unavailable, clustered writes stop until coordination returns. A PC must be running and ready at the time the operation is due. [Residential DNS names](https://www.rfc-editor.org/rfc/rfc8375.html)
 
@@ -299,7 +287,7 @@ Use `Manage.cmd cluster-owner definitions-view PROJECT_URL HOME_UUID PUBLISHABLE
         "id": "RECORD_UUID",
         "kind": "schedule",
         "value": {
-          "name": "Pilot lamp evening schedule",
+          "name": "Evening schedule",
           "enabled": false,
           "devices": ["CATALOG_DEVICE_UUID"],
           "cadence": "weekly",
@@ -336,7 +324,7 @@ $digest = (Get-FileHash -LiteralPath $review -Algorithm SHA256).Hash
 .\Manage.cmd cluster-owner import PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL "$review" "$digest"
 ```
 
-Apply the initial-import migration to the pilot project before running the owner command. Provide the owner password and authenticator code at the prompts. The operation commits the catalog and both definition sets together, returns their revisions and refuses to overwrite prior shared configuration. If the response is lost, retry with the same review file and digest. Compare the returned revisions with `Manage.cmd cluster-status` on each approved node. The import publishes configuration for shadow use and keeps all hardware writes disabled.
+Apply the initial-import migration to the project before running the owner command. Provide the owner password and authenticator code at the prompts. The operation commits the catalog and both definition sets together, returns their revisions and refuses to overwrite prior shared configuration. If the response is lost, retry with the same review file and digest. Compare the returned revisions with `Manage.cmd cluster-status` on each approved node. The import publishes configuration for shadow use and keeps all hardware writes disabled.
 
 ## Lab tools
 
@@ -344,7 +332,7 @@ Use synthetic homes, profiles and devices. These tools run from the source check
 
 ### Set up a sandbox
 
-1. Provision a separate Supabase project. Apply the SQL files in [`supabase/migrations`](../supabase/migrations) in filename order. For the Lighting pilot, apply the files in [`supabase/pilots/lighting`](../supabase/pilots/lighting) after them, also in filename order. Expose the normal `public` Data API schema. Keep `homehub_private` out of the exposed schemas.
+1. Provision a separate Supabase project. Apply the SQL files in [`supabase/migrations`](../supabase/migrations) in filename order. Expose the normal `public` Data API schema. Keep `homehub_private` out of the exposed schemas.
 2. In the sandbox Auth dashboard, create an owner test user and three distinct node test users. Use the UUIDs of these Auth users. Register an MFA factor for the owner and obtain a short-lived `aal2` Auth access token. The node access tokens are issued to the three node users by Supabase Auth. Public signup should be disabled on a hosted sandbox.
 3. From the sandbox SQL editor, create a home with `insert into homehub_private.homes default values returning id;`. Register the four users with individual `insert into homehub_private.principals (home_id, user_id, role) values (...);` statements. Use the returned home UUID for all four rows, with one `owner` and three `node` rows. There is no client API that changes principal membership.
 4. For each node, pass a JSON object containing `origin`, `home`, `publishableKey` and `accessToken` via stdin to `node platform/cluster/lab.mts pair PROFILE`. Use three distinct names such as `lab-a`, `lab-b` and `lab-c`. Each profile gets its own file under `%LOCALAPPDATA%\HomeHubClusterLab`. Obtain the proof directly from the node operator over a trusted channel. Compare the complete public key and node ID. Treat the code as confidential and use it within ten minutes.

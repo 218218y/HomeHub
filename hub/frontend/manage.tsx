@@ -45,7 +45,6 @@ const actions: Readonly<Record<string, string>> = {
   health: 'בדיקת בריאות',
   'engine-restart': 'הפעלת מנוע המצלמות',
   replica: 'סנכרון קיצורי Dreame',
-  pilot: 'תאורה מתוזמנת',
   'port-reader': 'זיהוי הפורטים בשימוש',
   'platform-selection': 'קריאת גרסת הפלטפורמה',
   'operations-journal': 'יומן המשימות',
@@ -379,17 +378,6 @@ export function Management() {
   const maintenance = useMaintenance(system.value?.operationClock === 1);
   const status = system.value;
   const shadow = status?.cluster?.mode === 'shadow' ? status.cluster : null;
-  const lightingPilot = shadow?.lightingPilot;
-  const uncertainLightingEvidence =
-    lightingPilot?.state === 'uncertain'
-      ? new Map([
-          ['beginUnconfirmed', 'המחשב לא קיבל אישור לשיגור.'],
-          ['notSent', 'המחשב עצר לפני שליחת הפקודה.'],
-          ['writeUnverified', 'מצב המנורה לא אומת אחרי ניסיון השליחה.'],
-          ['observedExpected', 'המנורה דיווחה על המצב המבוקש. אישור התוצאה עדיין חסר.'],
-          ['observedDifferent', 'המנורה דיווחה על מצב שונה מהמצב המבוקש.'],
-        ]).get(lightingPilot.lastResult?.evidence ?? '')
-      : null;
   const apps = status?.apps ?? [];
   const panels = new Map(
     Object.entries(registry.apps).map(([id, app]) => [
@@ -438,14 +426,7 @@ export function Management() {
           />
         ))}
       </NoticeStack>
-      {shadow && (
-        <ShadowPanel
-          shadow={shadow}
-          lightingPilot={lightingPilot}
-          uncertainLightingEvidence={uncertainLightingEvidence}
-          system={system}
-        />
-      )}
+      {shadow && <ShadowPanel shadow={shadow} system={system} />}
       <section aria-labelledby="services-title">
         <h2 id="services-title">רכיבים</h2>
         <Freshness reading={system} />
@@ -514,17 +495,7 @@ export function Management() {
 }
 
 type ShadowStatus = NonNullable<SystemStatus['cluster']>;
-function ShadowPanel({
-  shadow,
-  lightingPilot,
-  uncertainLightingEvidence,
-  system,
-}: {
-  shadow: ShadowStatus;
-  lightingPilot: ShadowStatus['lightingPilot'];
-  uncertainLightingEvidence: string | null | undefined;
-  system: Reading<SystemStatus>;
-}) {
+function ShadowPanel({ shadow, system }: { shadow: ShadowStatus; system: Reading<SystemStatus> }) {
   return (
     <section className="system-panel" aria-labelledby="shadow-title">
       <h2 id="shadow-title">בית משותף במצב תצוגה</h2>
@@ -540,26 +511,7 @@ function ShadowPanel({
         ]).get(shadow.state) ?? 'מצב הסנכרון אינו זמין.'}
       </p>
       {shadow.lastSync && <p>סנכרון אחרון {new Date(shadow.lastSync).toLocaleString('he-IL')}</p>}
-      {lightingPilot && lightingPilot.state !== 'disabled' ? (
-        <p>
-          {new Map([
-            ['configurationError', 'הגדרות פיילוט התאורה אינן תקינות.'],
-            ['waitingForSync', 'פיילוט התאורה ממתין לסנכרון של המחשב והמנורה.'],
-            ['waitingForApproval', 'פיילוט התאורה ממתין לאישור.'],
-            ['checkingDevice', 'החיבור למנורה נבדק.'],
-            ['maintenance', 'תזמון מנורת הפיילוט מושהה עד להשלמת תחזוקת התאורה.'],
-            ['deviceUnavailable', 'פיילוט התאורה אינו יכול לאמת את המנורה או את החיבור לתיאום.'],
-            ['uncertain', 'פיילוט התאורה ממתין לבירור פעולה של בעל הבית.'],
-            [
-              'ready',
-              lightingPilot.writeReady ? 'המחשב כשיר לתזמון הדלקה וכיבוי של מנורת הפיילוט.' : 'כשירות התאורה נבדקת.',
-            ],
-          ]).get(lightingPilot.state)}
-        </p>
-      ) : (
-        <p>פעולות חומרה מושהות במחשב הזה.</p>
-      )}
-      {uncertainLightingEvidence && <p>{uncertainLightingEvidence}</p>}
+      <p>פעולות חומרה מושהות במחשב הזה.</p>
       {system.freshness === 'current' && shadow.state === 'synced' && <SharedConfiguration />}
     </section>
   );
