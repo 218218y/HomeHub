@@ -23,7 +23,7 @@ function browser() {
     windows = [];
   function open(
     app,
-    { port = ports[app], members = Object.values(ports), dark = false, blocked = false, hash = '', seed = {} } = {},
+    { port = ports[app], members = Object.values(ports), dark = false, blocked = false, seed = {} } = {},
   ) {
     if (!storage.has(port)) storage.set(port, new Map(Object.entries(seed)));
     const values = storage.get(port),
@@ -61,18 +61,13 @@ function browser() {
     };
     const media = { matches: dark, addEventListener: add };
     const window = {};
-    const location = { port: String(port), protocol: 'http:', hash, pathname: '/', search: '' };
+    const location = { port: String(port), protocol: 'http:' };
     let tick;
     vm.runInNewContext(source, {
       window,
       document: doc,
       localStorage,
       location,
-      history: {
-        replaceState() {
-          location.hash = '';
-        },
-      },
       crypto: webcrypto,
       matchMedia: () => media,
       getComputedStyle: () => ({ getPropertyValue: () => '' }),
@@ -88,7 +83,6 @@ function browser() {
       tick: () => tick(),
       emit,
       media,
-      location,
     };
     windows.push(result);
     return result;
@@ -146,13 +140,9 @@ test('climate legacy server default is accepted until a global or local choice e
   assert.equal(climate.ui.preference, 'light');
 });
 
-test('Dreame language is independent of its theme; camera legacy handoff still works', () => {
+test('Dreame language is independent of its theme', () => {
   const b = browser(),
     dreame = b.open('dreame', { seed: { 'dreame.lang': 'en' } });
-  const camera = b.open('camera', { hash: '#homehub-theme=light' });
-  assert.equal(camera.ui.resolvedTheme, 'light');
-  assert.equal(camera.location.hash, '');
-  assert.equal(camera.values.has('camera-hub.theme'), false);
   const home = b.open('hub');
   home.ui.set('dark');
   b.tick();
@@ -161,8 +151,6 @@ test('Dreame language is independent of its theme; camera legacy handoff still w
   dreame.ui.set('he');
   assert.equal(dreame.ui.resolvedTheme, 'dark');
   assert.equal(dreame.root.dir, 'rtl');
-  assert.equal(camera.ui.resolvedTheme, 'dark');
-  assert.equal(camera.ui.explicitChoice, true);
 });
 
 test('configured installations and a shared-origin portal are isolated; blocked storage remains usable', () => {

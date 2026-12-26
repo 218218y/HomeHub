@@ -36,13 +36,11 @@ export function HomeCardGrid({
   status,
   fallback = 'בודק מצב…',
   stale = false,
-  cameraTheme,
   gateway,
 }: {
   status?: ReadonlyMap<string, string | undefined>;
   fallback?: string;
   stale?: boolean;
-  cameraTheme?: 'light' | 'dark';
   gateway?: ReadonlyMap<string, { url: string; available: boolean }>;
 }) {
   return cards
@@ -50,12 +48,7 @@ export function HomeCardGrid({
     .map(card => {
       const target = gateway?.get(card.id);
       const path = target ? target.url : card.path;
-      const href =
-        target && !target.available
-          ? undefined
-          : card.id === 'camera' && cameraTheme
-            ? path + '#homehub-theme=' + cameraTheme
-            : path;
+      const href = target && !target.available ? undefined : path;
       const state = status?.get(card.id);
       return (
         <a

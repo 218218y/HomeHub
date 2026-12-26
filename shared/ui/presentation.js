@@ -34,7 +34,6 @@
   const prefix = 'homehub_palette_v1_';
   const cookieName = prefix + port;
   const overrideKey = key + '.override.v1';
-  let legacyHandoff = app === 'camera' ? /^#homehub-theme=(light|dark)$/.exec(location.hash) : null;
   /** @type {Set<() => void>} */
   const listeners = new Set();
   /** @type {Preference} */
@@ -126,7 +125,7 @@
     if (!hub && localChoice && localChoice.revision === revision) return localChoice.mode;
     if (globalChoice) return globalChoice.mode;
     const stored = get(key);
-    return valid(stored) ? stored : (cachedFallback ?? (legacyHandoff?.[1] === 'dark' ? 'dark' : fallback));
+    return valid(stored) ? stored : (cachedFallback ?? fallback);
   }
   function restore() {
     globalChoice = volatileGlobal ?? readGlobal();
@@ -151,11 +150,6 @@
     globalChoice = volatileGlobal ?? saved;
   }
   restore();
-  if (legacyHandoff) {
-    cachedFallback = legacyHandoff[1] === 'dark' ? 'dark' : 'light';
-    history.replaceState(history.state, '', location.pathname + location.search);
-    legacyHandoff = null;
-  }
   window.homeHubPresentation = {
     get preference() {
       return preference;
