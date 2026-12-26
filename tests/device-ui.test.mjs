@@ -1531,12 +1531,19 @@ test(
       cameras.map(camera => camera.id),
       new Set([cameras[1].id, cameras[2].id]),
     );
+    const reviewScript = Promise.withResolvers();
+    await page.route('**/assets/recordings.js', async route => {
+      await reviewScript.promise;
+      await route.continue();
+    });
     await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
     await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
     assert.equal(await assetUrl('.sitebar a[href="../"]'), mount + '/cameras/');
     const reviewEntry = await page.locator('script[type=module]').evaluate(node => new URL(node.src).pathname);
     assert.equal(reviewEntry, mount + '/assets/recordings.js');
+    // A list that was opened before the script arrived stays open.
     await page.locator('.review-camera-picker summary').click();
+    reviewScript.resolve();
     await page.locator('#review-camera input:checked').waitFor();
     assert.equal(await page.locator('#review-camera input[type="checkbox"]').count(), 11);
     await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();

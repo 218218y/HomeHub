@@ -26,6 +26,8 @@ type ReviewView = {
   /** Several cameras play on one clock. */
   transport: 'paused' | 'playing' | undefined;
   sidebar: boolean;
+  /** Whether the list of cameras starts open. After that the person opens and closes it. */
+  pickerOpen: boolean;
   rooms: Room[];
   /** How many cameras are watched. */
   count: number;
@@ -48,6 +50,7 @@ const initialView: ReviewView = {
   refreshDisabled: false,
   transport: undefined,
   sidebar: true,
+  pickerOpen: false,
   rooms: [],
   count: 0,
   message: '',
@@ -68,7 +71,9 @@ export function RecordingWorkspace() {
 }
 
 export function mountRecordingsPage(element: HTMLElement, actions: Actions) {
-  const { update } = mountView(element, RecordingsPage, { ...initialView, actions });
+  // The list may have been opened on the page of the server, before this script arrived.
+  const pickerOpen = element.querySelector<HTMLDetailsElement>('.review-camera-picker')?.open ?? false;
+  const { update } = mountView(element, RecordingsPage, { ...initialView, pickerOpen, actions });
   const part = <T extends HTMLElement>(selector: string) => {
     const found = element.querySelector<T>(selector);
     if (!found) throw new Error('The recordings page has no ' + selector);
@@ -190,9 +195,9 @@ function Toolbar({ view: { busy, refreshDisabled, transport, sidebar, actions } 
   );
 }
 
-function CameraPicker({ view: { rooms, count, actions } }: { view: ReviewView }) {
+function CameraPicker({ view: { rooms, count, pickerOpen, actions } }: { view: ReviewView }) {
   return (
-    <details className="review-camera-picker">
+    <details className="review-camera-picker" open={pickerOpen}>
       <summary>
         <span>מצלמות</span>
         <span id="review-camera-count">{actions && (count ? count + ' נבחרו' : 'בחרו מצלמות')}</span>
