@@ -727,6 +727,7 @@ writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
         'homehub-192.png',
         'homehub-512.png',
         'base.css',
+        'camera-archive.css',
         'theme.js',
         'icons.svg',
         'favicon.svg',

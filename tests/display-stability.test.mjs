@@ -855,7 +855,9 @@ test(
         assert.equal(controls.length, 3);
         await page.evaluate(() => window.fixtureSessions[0].fail('format'));
         await card.getByRole('button', { name: 'תצוגת תאימות' }).click();
-        const frame = card.frameLocator('iframe');
+        const iframe = card.locator('iframe');
+        await iframe.scrollIntoViewIfNeeded();
+        const frame = iframe.contentFrame();
         const shown = frame.locator('.camera-card');
         await shown.first().waitFor();
         assert.equal(await shown.count(), 1);
