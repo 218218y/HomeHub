@@ -44,6 +44,7 @@ export const commandPolicies = {
   'open-target': { group: 'query', arity: [0], trial: true },
   'open-target-pin': { group: 'gateway', arity: [1] },
   'lan-account': { group: 'gateway', arity: [1, 2, 3, 4], shadow: 'deny' },
+  'lan-device': { group: 'gateway', arity: [1, 2], web: 'allowed' },
   'web-ui': { group: 'gateway', arity: [1, 2, 4, 5], shadow: 'deny', argumentHelp: webUiHelp },
   operations: { group: 'maintenance', arity: [0, 1], web: 'allowed' },
   'queue-operation': { group: 'maintenance', arity: [2, 3], web: 'allowed' },
@@ -137,6 +138,11 @@ export function requireCommand(command: string, args: string[], mode: Access): C
     )) {
       throw rejected('Use lan-account list, set NAME ROLE APPS, grant NAME APP, or revoke NAME');
     }
+  }
+  if (command === 'lan-device') {
+    const [action, id] = args;
+    if (!((action === 'list' && args.length === 1) || (action === 'remove' && stateId(id))))
+      throw rejected('Use lan-device list, or remove ID');
   }
   if (command === 'web-ui') {
     const [action, , , floor, interval] = args;

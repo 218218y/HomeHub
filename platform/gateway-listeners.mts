@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { optional } from './paths.mts';
 import { gatewayHost } from './gateway-host.mts';
 import type { HostTls } from './gateway-host.mts';
-import { gatewayFailure, gatewayPath, gatewaySettings, listenerIdPattern } from './gateway-network.mts';
+import { gatewayBinding, gatewayFailure, gatewayPath, gatewaySettings, listenerIdPattern } from './gateway-network.mts';
 import type { GatewayNetworkSettings, GatewayPath } from './gateway-network.mts';
 
 // gateways.json (format 2) names up to four HTTPS listeners of one Platform process,
@@ -221,10 +221,17 @@ export function gatewayListeners(services: ListenerServices, discoveryInterval =
     };
   }
 
+  /** Which path a session belongs to, for every configured listener, open or not. */
+  function paths() {
+    return [...configuration.listeners.values()].flatMap(({ settings }) =>
+      settings ? [{ binding: gatewayBinding(settings), path: gatewayPath(settings.scope) }] : [],
+    );
+  }
+
   function shutdown() {
     stopped = true;
     for (const host of hosts.values()) host.shutdown();
     hosts.clear();
   }
-  return { tick, status, shutdown };
+  return { tick, status, paths, shutdown };
 }

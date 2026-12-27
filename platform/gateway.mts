@@ -40,7 +40,9 @@ interface Access {
     binding: string,
     remember: boolean,
     replace?: string,
+    userAgent?: string,
   ): Promise<string | null>;
+  renew(req: IncomingMessage, id: string): string | null;
   end(id: string | undefined): Promise<void>;
   track(session: Session, stream: ServerResponse | Duplex, close: () => void): boolean;
 }
@@ -233,6 +235,23 @@ export async function listenGateway(
     return current?.id === session.id && current.epoch === session.epoch;
   };
   const attempts = new Map<string | undefined, { count: number; until: number }>();
+  /** The cookie of a new session, or why there is none. */
+  async function signIn(req: IncomingMessage, replaced: string | undefined): Promise<string | 401 | 429 | 503> {
+    const peer = req.socket.remoteAddress;
+    const now = Date.now();
+    for (const [address, value] of attempts) if (value.until <= now) attempts.delete(address);
+    const entry = attempts.get(peer) || { count: 0, until: now + 60000 };
+    if (entry.count >= 10 || (!attempts.has(peer) && attempts.size >= 512)) return 429;
+    entry.count++;
+    attempts.set(peer, entry);
+    const credentials = await loginBody(req).catch(() => undefined);
+    const remember = credentials?.remember === true;
+    const token = await access
+      .login(credentials?.name, credentials?.key, peer, binding(), remember, replaced, req.headers['user-agent'])
+      .catch(() => undefined);
+    if (token === undefined) return 503;
+    return token ? sessionCookie(token, sessionAge(remember)) : 401;
+  }
   const server = createServer(
     {
       ...tls,
@@ -306,6 +325,8 @@ export async function listenGateway(
           return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
         }
         const session = access.current(req, binding());
+        const renewed = session && access.renew(req, session.id);
+        if (renewed) res.setHeader('Set-Cookie', renewed);
         if (url.pathname.startsWith('/ui/')) {
           const match = /^\/ui\/([a-f0-9]{64})\/([a-z.-]+)$/.exec(url.pathname);
           const name = match?.[2];
@@ -333,22 +354,10 @@ export async function listenGateway(
           return res.end(req.method === 'HEAD' ? undefined : body);
         }
         if (req.method === 'POST' && url.pathname === '/session' && req.headers['x-homehub-lan'] === 'portal') {
-          const peer = req.socket.remoteAddress;
-          const now = Date.now();
-          for (const [address, value] of attempts) if (value.until <= now) attempts.delete(address);
-          const entry = attempts.get(peer) || { count: 0, until: now + 60000 };
-          if (entry.count >= 10 || (!attempts.has(peer) && attempts.size >= 512)) return fail(429);
-          entry.count++;
-          attempts.set(peer, entry);
-          const credentials = await loginBody(req).catch(() => undefined);
-          const id = await access
-            .login(credentials?.name, credentials?.key, peer, binding(), credentials?.remember === true, session?.id)
-            .catch(() => undefined);
-          if (id === undefined) return fail(503);
-          if (!id) return fail(401);
-          return send(res, 200, 'application/json', '{"ok":true}', {
-            'Set-Cookie': sessionCookie(id, sessionAge(credentials?.remember === true)),
-          });
+          const cookie = await signIn(req, session?.id);
+          return typeof cookie === 'number'
+            ? fail(cookie)
+            : send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': cookie });
         }
         if (!session) return fail(401);
         if (req.method === 'POST' && url.pathname === '/logout' && req.headers['x-homehub-lan'] === 'portal') {

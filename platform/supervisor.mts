@@ -652,6 +652,19 @@ async function lanAccount(args: string[]) {
   }
 }
 
+async function lanDevice([action, id]: string[]) {
+  if (!lanAccess) throw rejected('LAN account storage is unavailable');
+  if (action === 'remove' && id) {
+    try {
+      return await lanAccess.remove(id);
+    } catch (error) {
+      const missing = error instanceof Error && error.message === 'LAN device not found';
+      throw rejected(missing ? error.message : 'LAN device operation failed', error);
+    }
+  }
+  return { apiVersion: 1, devices: lanAccess.devices(lan.paths()) };
+}
+
 function getOperations([id]: string[]) {
   if (!maintenance) throw rejected('Maintenance operations journal is unavailable');
   if (id && !safeId(id)) throw rejected('Invalid operation ID');
@@ -741,6 +754,7 @@ const dispatch = createSupervisorDispatcher(
       return openTarget();
     },
     'lan-account': lanAccount,
+    'lan-device': lanDevice,
     'web-ui': args =>
       webUi.command(args).catch(error => {
         if (error?.expose) throw error;

@@ -7,13 +7,16 @@ import { optional, write } from './paths.mts';
 import { isTailnetHostname } from './gateway-network.mts';
 export { gatewaySettings } from './gateway-network.mts';
 import { lanApps } from './gateway-policy.mts';
+import { deviceName } from './gateway-device.mts';
 
 const namePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
 const hexPattern = /^[a-f0-9]{64}$/;
 const lifetime = 8 * 60 * 60 * 1000;
-export const rememberedDays = 30;
-const rememberedLifetime = rememberedDays * 24 * 60 * 60 * 1000;
+const day = 24 * 60 * 60 * 1000;
+/** How long a remembered device may stay unused. Browsers keep a cookie for 400 days at most. */
+const rememberedLifetime = 365 * day;
+const maxSessions = 128;
 export const sessionAge = (remember: boolean) => (remember ? rememberedLifetime : lifetime) / 1000;
 const cookieName = '__Host-homehub-lan';
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -23,7 +26,18 @@ const plain = (value: unknown): value is Record<string, unknown> =>
 
 type Role = 'view' | 'control';
 type AccountRecord = { name: string; role: Role; apps: import('./gateway-policy.mts').LanApp[]; digest: string };
-type SessionRecord = { id: string; name: string; peer: string; binding: string; expires: number; remember: boolean };
+type SessionRecord = {
+  id: string;
+  name: string;
+  peer: string;
+  binding: string;
+  expires: number;
+  remember: boolean;
+  /** What the device calls itself. This and the two times are unknown for a session saved before they were kept. */
+  device: string | null;
+  created: number | null;
+  seen: number | null;
+};
 type Session = SessionRecord & { connections: Set<() => void>; timer: NodeJS.Timeout | undefined };
 
 // win-acme owns this directory, outside the user-writable application data and
@@ -271,13 +285,23 @@ export async function gatewayAccess(directory: string) {
     typeof record.expires === 'number' &&
     Number.isSafeInteger(record.expires) &&
     record.expires > Date.now() &&
-    record.expires <= Date.now() + rememberedLifetime &&
     record.remember === true;
-  if (Array.isArray(saved.sessions) && saved.sessions.length <= 128) {
+  const savedTime = (value: unknown) => (Number.isSafeInteger(value) && Number(value) > 0 ? Number(value) : null);
+  if (Array.isArray(saved.sessions) && saved.sessions.length <= maxSessions) {
     for (const record of saved.sessions)
       if (validRecord(record) && !sessions.has(record.id)) {
         const { id, name, peer, binding, expires } = record;
-        add({ id, name, peer, binding, expires, remember: true });
+        add({
+          id,
+          name,
+          peer,
+          binding,
+          expires,
+          remember: true,
+          device: typeof record.device === 'string' && record.device.length <= 64 ? record.device : null,
+          created: savedTime(record.created),
+          seen: savedTime(record.seen),
+        });
       }
   }
   function persist(nextAccounts: Map<string, AccountRecord>, records: SessionRecord[]) {
@@ -286,7 +310,17 @@ export async function gatewayAccess(directory: string) {
       accounts: [...nextAccounts.values()],
       sessions: [...records]
         .filter(record => record.remember && record.expires > Date.now())
-        .map(({ id, name, peer, binding, expires }) => ({ id, name, peer, binding, expires, remember: true })),
+        .map(({ id, name, peer, binding, expires, device, created, seen }) => ({
+          id,
+          name,
+          peer,
+          binding,
+          expires,
+          remember: true,
+          device,
+          created,
+          seen,
+        })),
     });
   }
   /** the account role for `set`, the granted application for `grant` */
@@ -335,6 +369,7 @@ export async function gatewayAccess(directory: string) {
     binding: string,
     remember: boolean = false,
     replace?: string,
+    userAgent?: string,
   ) {
     return serialized(async () => {
       const account = name === undefined ? undefined : accounts.get(name);
@@ -348,20 +383,28 @@ export async function gatewayAccess(directory: string) {
       )
         return null;
       for (const [id, session] of sessions) if (session.expires <= Date.now()) forget(id);
-      if (sessions.size - Number(replace !== undefined && sessions.has(replace)) >= 128) return null;
+      const kept = [...sessions.values()].filter(session => session.id !== replace);
+      // A browser that lost its cookie leaves its session behind. When the store is full, the
+      // session that was unused for the longest time makes room instead of refusing the login.
+      const dropped =
+        kept.length < maxSessions ? undefined : kept.sort((a, b) => (a.seen ?? 0) - (b.seen ?? 0)).shift();
       const token = secret();
+      const now = Date.now();
       const record = {
         id: digest(token),
         name: account.name,
         peer,
         binding: digest(binding),
-        expires: Date.now() + (remember ? rememberedLifetime : lifetime),
+        expires: now + (remember ? rememberedLifetime : lifetime),
         remember,
+        device: deviceName(userAgent),
+        created: now,
+        seen: now,
       };
-      if (remember || (replace !== undefined && sessions.get(replace)?.remember)) {
-        await persist(accounts, [...[...sessions.values()].filter(session => session.id !== replace), record]);
-      }
+      if (remember || dropped?.remember || (replace !== undefined && sessions.get(replace)?.remember))
+        await persist(accounts, [...kept, record]);
       if (replace !== undefined) forget(replace);
+      if (dropped) forget(dropped.id);
       add(record);
       return token;
     });
@@ -382,7 +425,50 @@ export async function gatewayAccess(directory: string) {
     )
       return null;
     const account = accounts.get(session.name);
-    return account ? { id, account, epoch: epochOf(session.binding) } : null;
+    if (!account) return null;
+    session.seen = Date.now();
+    return { id, account, epoch: epochOf(session.binding) };
+  }
+  /**
+   * Keep a remembered device that is in use signed in: at most once a day its session starts its full
+   * time again, and the answer is the cookie that tells the browser the same. The token does not change,
+   * so a reply that never arrived or a write that failed signs nobody out; the next day repeats both.
+   */
+  function renew(req: { headers: { cookie?: string | undefined; 'user-agent'?: string | undefined } }, id: string) {
+    const session = sessions.get(id);
+    const token = cookieValue(req.headers, cookieName);
+    const expires = Date.now() + rememberedLifetime;
+    if (!session?.remember || !token || Math.abs(expires - session.expires) < day) return null;
+    session.expires = expires;
+    session.device = deviceName(req.headers['user-agent']) ?? session.device;
+    serialized(() => persist(accounts, [...sessions.values()])).catch(() => {});
+    return sessionCookie(token, sessionAge(true));
+  }
+  /** The signed-in devices, the last used first. The listeners name the path each session belongs to. */
+  function devices(listeners: readonly { binding: string; path: string }[]) {
+    const paths = new Map(listeners.map(({ binding, path }) => [digest(binding), path]));
+    const time = (value: number | null) => (value === null ? null : new Date(value).toISOString());
+    return [...sessions.values()]
+      .filter(session => session.expires > Date.now())
+      .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0))
+      .map(session => ({
+        id: session.id.slice(0, 32),
+        account: session.name,
+        device: session.device,
+        address: session.peer,
+        path: paths.get(session.binding) ?? null,
+        remembered: session.remember,
+        signedInAt: time(session.created),
+        lastUsedAt: time(session.seen),
+        expiresAt: new Date(session.expires).toISOString(),
+      }));
+  }
+  /** Sign one device out from the home computer. Its open streams close at once. */
+  async function remove(device: string) {
+    const session = [...sessions.values()].find(({ id }) => id.slice(0, 32) === device);
+    if (!session) throw new Error('LAN device not found');
+    await end(session.id);
+    return { removed: device };
   }
   function end(id: string | undefined) {
     return serialized(async () => {
@@ -442,5 +528,5 @@ export async function gatewayAccess(directory: string) {
       return removed.length;
     });
   }
-  return { update, login, current, end, track, shutdown, restrict };
+  return { update, login, current, renew, devices, remove, end, track, shutdown, restrict };
 }

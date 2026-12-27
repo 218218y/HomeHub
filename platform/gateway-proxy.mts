@@ -190,6 +190,9 @@ export async function forwardHttp(
         const headers = responseHeaders(response.headers, target, settings);
         if (cookie && !headers['set-cookie'] && response.statusCode !== 401)
           headers['set-cookie'] = scopedCookie(cookie, target);
+        // Appended, because the same reply may already carry the renewed cookie of the gateway itself.
+        if (headers['set-cookie']) res.appendHeader('Set-Cookie', headers['set-cookie']);
+        delete headers['set-cookie'];
         const html = /^text\/html\b/i.test(headers['content-type'] || '');
         const query = new URLSearchParams(target.search);
         const compact =

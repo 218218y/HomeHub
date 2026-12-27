@@ -533,7 +533,31 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         registered,
       );
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+      await page.locator('#signed-in-devices').getByText('אין מכשירים שמחוברים למחשב הזה.').waitFor();
+      const lastUsedAt = new Date().toISOString();
+      let devices = ['Chrome · Android', 'Edge · Windows'].map((device, index) => ({
+        id: String(index + 1).repeat(32),
+        account: 'household',
+        device,
+        address: '100.80.1.2' + index,
+        path: 'remote',
+        remembered: true,
+        signedInAt: lastUsedAt,
+        lastUsedAt,
+        expiresAt: lastUsedAt,
+      }));
+      await page.route('**/api/v1/system/devices', route => route.fulfill({ json: { apiVersion: 1, devices } }));
+      await page.route('**/api/v1/system/devices/*/remove', route => {
+        const removed = new URL(route.request().url()).pathname.split('/').at(-2);
+        devices = devices.filter(entry => entry.id !== removed);
+        return route.fulfill({ json: { removed } });
+      });
+      await page.locator('#signed-in-devices').getByText('Edge · Windows').waitFor();
       await assertNoHorizontalOverflow(page);
+      page.once('dialog', dialog => dialog.accept());
+      await page.getByRole('button', { name: 'הסר את Chrome · Android' }).click();
+      await page.locator('#signed-in-devices').getByText('Chrome · Android').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('#signed-in-devices li').count(), 1);
       let invalid = true;
       await page.route('**/api/v1/system/status', route =>
         invalid
