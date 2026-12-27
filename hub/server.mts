@@ -67,6 +67,10 @@ function call(command: string, args: string[], timeout = 10000) {
   return rpc(pipe, token, command, args, timeout);
 }
 
+/** Another page in this browser can send a request here, but not with this origin and header together. */
+const fromManagement = (req: IncomingMessage) =>
+  req.headers.origin === origin && req.headers['x-homehub-client'] === 'management';
+
 /** Starts, stops, restores or backs up, once the request proves that it came from the management page. */
 async function runOperation(
   req: IncomingMessage,
@@ -74,9 +78,7 @@ async function runOperation(
   action: RegExpExecArray | null,
   restore: RegExpExecArray | null,
 ) {
-  if (req.headers.origin !== origin || req.headers['x-homehub-client'] !== 'management') {
-    return json(res, 403, { error: 'forbidden' });
-  }
+  if (!fromManagement(req)) return json(res, 403, { error: 'forbidden' });
   const command = action ? [action[2], action[1]] : restore ? ['restore', restore[2], restore[1]] : ['backup', 'all'];
   if (!command.every(value => typeof value === 'string') || !command[0])
     return json(res, 400, { error: 'invalidRequest' });
@@ -245,6 +247,12 @@ const server = createServer((req, res) =>
       if (get && path === '/api/v1/system/events') return json(res, 200, await call('events', []));
       if (get && path === '/api/v1/system/support') return json(res, 200, await call('support', []));
       if (get && path === '/api/v1/system/backups') return json(res, 200, await call('backups', []));
+      if (get && path === '/api/v1/system/devices') return json(res, 200, await call('lan-device', ['list']));
+      const device = /^\/api\/v1\/system\/devices\/([a-f0-9]{32})\/remove$/.exec(path)?.[1];
+      if (req.method === 'POST' && device) {
+        if (!fromManagement(req)) return json(res, 403, { error: 'forbidden' });
+        return json(res, 200, await call('lan-device', ['remove', device]));
+      }
       const operation = /^\/api\/v1\/system\/operations(?:\/([a-f0-9]{32}))?$/.exec(path);
       if (get && operation) {
         const detail = await call('operations', operation[1] ? [operation[1]] : []);

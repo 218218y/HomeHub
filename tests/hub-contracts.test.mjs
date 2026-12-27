@@ -9,8 +9,10 @@ import { fileURLToPath } from 'node:url';
 import {
   newOperationId,
   readClusterConfiguration,
+  readDevices,
   readOperation,
   readStatus,
+  removeDevice,
   submitOperation,
   operationResult,
   operationFailure,
@@ -117,6 +119,35 @@ test('Hub reads the authorized shadow configuration and accepts its withdrawal',
   }
 });
 
+test('Hub reads the signed-in devices and confirms the one it removed', async t => {
+  const entry = {
+    id,
+    account: 'household',
+    device: 'Chrome · Android',
+    address: '100.80.1.21',
+    path: 'remote',
+    remembered: true,
+    signedInAt: null,
+    lastUsedAt: date,
+    expiresAt: date,
+  };
+  let reply = { apiVersion: 1, devices: [entry] };
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  const signal = new AbortController().signal;
+  assert.deepEqual(await readDevices(signal), [entry]);
+  for (const invalid of [{ id: '../x' }, { path: 'other' }, { lastUsedAt: 'yesterday' }, { device: 5 }]) {
+    reply = { apiVersion: 1, devices: [{ ...entry, ...invalid }] };
+    await assert.rejects(readDevices(signal), /אינה תקינה/);
+  }
+  reply = { removed: id };
+  await removeDevice(id);
+  const [url, options] = request.mock.calls.at(-1).arguments;
+  assert.equal(url, '/api/v1/system/devices/' + id + '/remove');
+  assert.equal(options.method, 'POST');
+  reply = { removed: 'b'.repeat(32) };
+  await assert.rejects(removeDevice(id), /אינה תקינה/);
+});
+
 test('Hub validates operation identities and keeps terminal effects visible', async t => {
   const accepted = { id, action: 'restore', args: ['dreame'], status: 'queued', queuedAt: date };
   let reply = accepted;
@@ -165,6 +196,7 @@ test(
       if (command === 'status')
         return { apiVersion: 1, apps, ...(modern ? { operationClock: 1 } : { operationRequests: 1 }) };
       if (command === 'cluster-configuration') return { apiVersion: 1, data: null };
+      if (command === 'lan-device') return args[0] === 'list' ? { apiVersion: 1, devices: [] } : { removed: args[1] };
       if (command === 'operations') return journal.get(args[0]);
       if (command === 'queue-operation-keyed') {
         legacyKeyed++;
@@ -228,6 +260,13 @@ test(
     assert.deepEqual(await local.json(), { apiVersion: 1, data: null });
     assert.equal((await fetch(cluster, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
     assert.equal((await fetch(cluster, { headers: { Origin: 'https://example.invalid' } })).status, 403);
+    const devices = origin + '/api/v1/system/devices';
+    assert.deepEqual(await (await fetch(devices)).json(), { apiVersion: 1, devices: [] });
+    const removal = headers => fetch(devices + '/' + id + '/remove', { method: 'POST', headers });
+    assert.equal((await removal({ Origin: origin })).status, 403);
+    assert.equal((await removal({ 'X-HomeHub-Client': 'management' })).status, 403);
+    const removal200 = await removal({ Origin: origin, 'X-HomeHub-Client': 'management' });
+    assert.deepEqual([removal200.status, await removal200.json()], [200, { removed: id }]);
     const submit = key =>
       fetch(origin + '/api/v1/system/backups', {
         method: 'POST',

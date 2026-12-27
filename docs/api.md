@@ -10,6 +10,8 @@
 | `GET /api/v1/system/events` | עד 150 פעולות תפעוליות אחרונות |
 | `GET /api/v1/system/support` | דוח מצונזר עם בריאות, גרסאות ואירועי תהליך |
 | `GET /api/v1/system/backups` | מזהי גיבויים ורכיבים הכלולים בהם |
+| `GET /api/v1/system/devices` | המכשירים שמחוברים לשער של המחשב: סוג, כתובת, חשבון, חיבור ומועד שימוש אחרון |
+| `POST /api/v1/system/devices/{id}/remove` | ניתוק מיידי של מכשיר אחד |
 | `GET /api/v1/system/operations[/{id}]` | מצב משימת תחזוקה או רשימת משימות אחרונות |
 | `POST /api/v1/system/apps/{id}/{action}` | `start`, `stop`, `restart` או `rollback` עבור יישום |
 | `POST /api/v1/system/backups` | יצירת גיבוי |

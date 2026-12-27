@@ -25,6 +25,7 @@ const queries = [
   'queue-operation-keyed',
   'queue-operation-clock',
   'backups',
+  'lan-device',
 ];
 const actions = ['backup', 'restore', 'start', 'stop', 'restart', 'rollback'];
 const trialCommands = ['ping', 'status', 'support', 'lan-status', 'open-target', 'shutdown'];
@@ -43,6 +44,7 @@ const shadowHubOnly = ['install', 'update', 'repair', 'start', 'restart', 'rollb
 function argsFor(command) {
   switch (command) {
     case 'lan-account':
+    case 'lan-device':
       return ['list'];
     case 'web-ui':
       return ['status'];
@@ -107,6 +109,9 @@ test('supervisor validates command shape before availability checks or handler d
     ['start', ['camera', 'extra'], 'web'],
     ['rollback', ['camera', 'code-only'], 'web'],
     ['lan-account', ['revoke', 'family', 'extra'], 'operator'],
+    ['lan-device', ['remove'], 'web'],
+    ['lan-device', ['remove', 'phone'], 'web'],
+    ['lan-device', ['list', backup], 'web'],
     ['cluster-pair', ['mail'], 'operator'],
     ['start', ['hub'], 'web'],
     ['toString', [], 'operator'],

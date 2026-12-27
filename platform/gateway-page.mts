@@ -1,5 +1,3 @@
-import { rememberedDays } from './gateway-access.mts';
-
 const page =
   '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>מרכז הבית</title>' +
@@ -11,9 +9,7 @@ const page =
   '<body class="home-page"><main class="home-main"><header class="home-heading"><h1>מרכז הבית</h1><div class="home-tools"><button id="theme" type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא">◐</button><button id="logout" class="button" hidden>יציאה</button></div></header>' +
   '<p id="gateway-route" hidden></p><p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
-  '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במחשב זה ל־' +
-  rememberedDays +
-  ' ימים</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
+  '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במכשיר הזה</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
 
 const scopes: Record<string, string> = { lan: 'lan', 'this-pc': 'this-pc', tailnet: 'tailnet' };
 /** of the listener that serves the page */

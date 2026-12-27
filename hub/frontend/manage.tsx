@@ -16,6 +16,7 @@ import {
   validId,
 } from './system-client.ts';
 import type { AppStatus, JobStatus, MaintenanceJob, SystemBackup, SystemEvent, SystemStatus } from './system-client.ts';
+import { SignedInDevices } from './signed-in-devices.tsx';
 import { useMaintenance } from './useMaintenance.ts';
 
 const date = (value: number | string | null) => (value ? new Date(value).toLocaleString('he-IL') : '—');
@@ -484,6 +485,7 @@ export function Management() {
             </ul>
           )}
         </section>
+        <SignedInDevices />
         <EventsPanel events={events} />
         <OperationsPanel operations={operations} jobs={jobs} />
       </div>

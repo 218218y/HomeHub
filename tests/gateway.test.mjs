@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import {
   gatewayAccess,
@@ -19,7 +20,9 @@ import {
   publishTailnetCertificate,
   validateAcmeChain,
   sessionAge,
+  sessionCookie,
 } from '../platform/gateway-access.mts';
+import { deviceName } from '../platform/gateway-device.mts';
 import { gatewayHost } from '../platform/gateway-host.mts';
 import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mts';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
@@ -351,7 +354,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/api/v1/status')).status, 401);
   const portal = await send('/');
   assert.match(portal.body, /data-presentation="portal"/);
-  assert.match(portal.body, /ל־30 ימים/);
+  assert.match(portal.body, /זכור אותי במכשיר הזה/);
   assert.equal(portal.headers['x-frame-options'], 'DENY');
   assert.match(portal.headers['content-security-policy'], /frame-ancestors 'none'/);
   assert.match(portal.body, /src="\/portal-presentation.js"/);
@@ -2365,7 +2368,7 @@ test(
 
 test('Remembered login survives gateway process recreation without storing bearer or access key; logout and rotation revoke it durably', async t => {
   const dir = await testWorkspace(t, 'remembered');
-  assert.equal(sessionAge(true), 30 * 86400);
+  assert.equal(sessionAge(true), 365 * 86400);
   assert.equal(sessionAge(false), 8 * 3600);
   const binding = 'gateway-test-config',
     peer = '127.0.0.1';
@@ -2378,7 +2381,7 @@ test('Remembered login survives gateway process recreation without storing beare
   const saved = await fs.readFile(join(dir, 'lan-accounts.json'), 'utf8');
   assert.ok(!saved.includes(token) && !saved.includes(temporary) && !saved.includes(account.accessKey));
   assert.equal(JSON.parse(saved).sessions.length, 1);
-  assert.ok(JSON.parse(saved).sessions[0].expires - Date.now() > 29 * 86400000);
+  assert.ok(JSON.parse(saved).sessions[0].expires - Date.now() > 364 * 86400000);
   access.shutdown();
   access = await gatewayAccess(dir);
   assert.equal(access.current(req(token), binding).account.name, 'household');
@@ -2415,7 +2418,7 @@ test('Remembered login survives gateway process recreation without storing beare
   access.shutdown();
 });
 
-test('Thirty-day expiry re-arms the timer and revokes active streams only at the deadline', async t => {
+test('Long expiry re-arms the timer and revokes active streams only at the deadline', async t => {
   const dir = await testWorkspace(t, 'long-expiry');
   const access = await gatewayAccess(dir);
   const account = await access.update('set', 'household', 'control', 'camera');
@@ -2433,7 +2436,7 @@ test('Thirty-day expiry re-arms the timer and revokes active streams only at the
     t.mock.timers.tick(0x7fffffff);
     assert.ok(access.current(req, 'binding'));
     assert.equal(closed, 0);
-    t.mock.timers.tick(30 * 86400000 - 0x7fffffff - 1);
+    t.mock.timers.tick(365 * 86400000 - 0x7fffffff - 1);
     assert.ok(access.current(req, 'binding'));
     t.mock.timers.tick(1);
     assert.equal(access.current(req, 'binding'), null);
@@ -2442,6 +2445,179 @@ test('Thirty-day expiry re-arms the timer and revokes active streams only at the
     access.shutdown();
     t.mock.timers.reset();
   }
+});
+
+test('A remembered device that is used never has to sign in again, and an unused one does after a year', async t => {
+  const dir = await testWorkspace(t, 'lasting-login');
+  const day = 86400000;
+  const userAgent = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36';
+  const file = join(dir, 'lan-accounts.json');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-01T00:00:00Z') });
+  let access = await gatewayAccess(dir);
+  try {
+    const account = await access.update('set', 'household', 'control', 'camera');
+    const login = remember =>
+      access.login(account.name, account.accessKey, '100.80.1.21', 'remote', remember, undefined, userAgent);
+    const request = token => ({
+      headers: { cookie: '__Host-homehub-lan=' + token, 'user-agent': userAgent },
+      socket: { remoteAddress: '100.80.1.21' },
+    });
+    const visit = token => {
+      const session = access.current(request(token), 'remote');
+      return session && { renewed: access.renew(request(token), session.id) };
+    };
+    // A session of the previous version: thirty days from its login, and nothing about the device.
+    const token = await login(true);
+    const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+    const { id, name, peer, binding } = stored.sessions[0];
+    stored.sessions = [{ id, name, peer, binding, expires: Date.now() + 13 * day, remember: true }];
+    access.shutdown();
+    await fs.writeFile(file, JSON.stringify(stored));
+    access = await gatewayAccess(dir);
+    assert.deepEqual(
+      access.devices([]).map(({ device, signedInAt, lastUsedAt }) => [device, signedInAt, lastUsedAt]),
+      [[null, null, null]],
+    );
+    const cookie = visit(token).renewed;
+    assert.equal(cookie, sessionCookie(token, 365 * 86400), 'the same token, for a full year again');
+    assert.equal(visit(token).renewed, null, 'once a day at most');
+    // Two years of use every other week, with a restart of the service each time.
+    for (let elapsed = 0; elapsed < 730; elapsed += 14) {
+      t.mock.timers.tick(14 * day);
+      assert.ok(visit(token).renewed, 'day ' + elapsed);
+      // Requests queue behind the renewal's write.
+      await access.end(undefined);
+      access.shutdown();
+      access = await gatewayAccess(dir);
+    }
+    const [known] = access.devices([{ binding: 'remote', path: 'remote' }]);
+    assert.deepEqual(
+      [known.device, known.path, known.address, known.remembered, known.lastUsedAt],
+      ['Chrome · Android', 'remote', '100.80.1.21', true, new Date().toISOString()],
+    );
+    const temporary = await login(false);
+    t.mock.timers.tick(7 * 3600000);
+    assert.equal(visit(temporary).renewed, null, 'a temporary login keeps its fixed end');
+    t.mock.timers.tick(3600000);
+    assert.equal(visit(temporary), null);
+    t.mock.timers.tick(365 * day);
+    assert.equal(visit(token), null, 'unused for a year');
+  } finally {
+    access.shutdown();
+    t.mock.timers.reset();
+  }
+});
+
+test('An application page renews the login together with its own cookie, once', async t => {
+  let gateway, access, upstream;
+  const dir = await testWorkspace(t, 'renewed-cookie', () => {
+    access?.shutdown();
+    gateway?.closeAllConnections();
+    gateway?.close();
+    upstream?.closeAllConnections();
+    upstream?.close();
+  });
+  const ca = await testCertificate(dir);
+  access = await gatewayAccess(dir);
+  const account = await access.update('set', 'household', 'view', 'climate');
+  upstream = createServer((_, res) =>
+    res
+      .writeHead(200, {
+        'Content-Type': 'text/html',
+        'Set-Cookie': 'tadiran_climate_session=' + 'a'.repeat(43) + '; Path=/; HttpOnly',
+      })
+      .end('<head></head>'),
+  );
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const local = 'http://127.0.0.1:' + upstream.address().port;
+  const settings = {
+    address: '127.0.0.1',
+    hostname: 'localhost',
+    port: 0,
+    origin: '',
+    homeOrigin: local,
+    accepts: peer => peer === '127.0.0.1',
+  };
+  gateway = await listenGateway(settings, dir, access, { target: () => local, status: () => [] });
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  const token = await access.login(account.name, account.accessKey, '127.0.0.1', gatewayBinding(settings), true);
+  const file = join(dir, 'lan-accounts.json');
+  const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+  stored.sessions[0].expires = Date.now() + 86400000;
+  access.shutdown();
+  await fs.writeFile(file, JSON.stringify(stored));
+  const reloaded = await gatewayAccess(dir);
+  Object.assign(access, reloaded);
+  const cookies = path =>
+    new Promise((resolve, reject) => {
+      const headers = { Cookie: '__Host-homehub-lan=' + token };
+      const req = request(settings.origin + path, { ca, family: 4, agent: false, headers }, res => {
+        res.resume();
+        res.on('end', () => resolve({ code: res.statusCode, cookies: res.headers['set-cookie'] ?? [] }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  const page = await cookies('/apps/climate/');
+  assert.equal(page.code, 200);
+  assert.equal(page.cookies[0], sessionCookie(token, 365 * 86400));
+  assert.match(page.cookies[1], /^__Secure-hh-tadiran_climate_session=a{43}; Path=\/apps\/climate\/;/);
+  assert.equal(page.cookies.length, 2);
+  assert.deepEqual((await cookies('/api/v1/status')).cookies, [], 'renewed already');
+  await access.end(undefined);
+  assert.ok(JSON.parse(await fs.readFile(file, 'utf8')).sessions[0].expires > Date.now() + 364 * 86400000);
+  // The list and the removal belong to the home computer alone.
+  assert.equal((await cookies('/api/v1/system/devices')).code, 403);
+});
+
+test('One device is removed from the home computer without touching the others', async t => {
+  const dir = await testWorkspace(t, 'remove-device');
+  let access = await gatewayAccess(dir);
+  t.after(() => access.shutdown());
+  const account = await access.update('set', 'household', 'control', 'camera');
+  const login = (peer, remember = true) => access.login(account.name, account.accessKey, peer, 'remote', remember);
+  const session = (token, peer) =>
+    access.current({ headers: { cookie: '__Host-homehub-lan=' + token }, socket: { remoteAddress: peer } }, 'remote');
+  const phone = await login('100.80.1.21');
+  const tablet = await login('100.80.1.22');
+  const entries = access.devices([{ binding: 'local', path: 'local' }]);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].path, null, 'its listener is not configured any more');
+  assert.ok(!JSON.stringify(entries).includes(phone) && !JSON.stringify(entries).includes(tablet));
+  let closed = 0;
+  access.track(session(phone, '100.80.1.21'), new EventEmitter(), () => closed++);
+  access.track(session(tablet, '100.80.1.22'), new EventEmitter(), () => (closed += 10));
+  const { id } = entries.find(entry => entry.address === '100.80.1.21');
+  assert.deepEqual(await access.remove(id), { removed: id });
+  assert.equal(closed, 1, 'its open video closes at once, the other device keeps its own');
+  assert.equal(session(phone, '100.80.1.21'), null);
+  await assert.rejects(access.remove(id), /LAN device not found/);
+  access.shutdown();
+  access = await gatewayAccess(dir);
+  assert.equal(session(phone, '100.80.1.21'), null, 'still removed after a restart');
+  assert.ok(session(tablet, '100.80.1.22'));
+  // Browsers that lost their cookie leave sessions behind; they never lock a new device out.
+  for (let index = 0; index < 127; index++) await login('100.80.1.23', false);
+  assert.equal(access.devices([]).length, 128);
+  await delay(5);
+  assert.ok(session(tablet, '100.80.1.22'), 'the tablet is in use');
+  assert.ok(await login('100.80.1.24'));
+  assert.equal(access.devices([]).length, 128);
+  assert.ok(session(tablet, '100.80.1.22'));
+});
+
+test('A device is named only by known words', () => {
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 ';
+  for (const [value, expected] of [
+    [windows + 'Safari/537.36', 'Chrome · Windows'],
+    [windows + 'Safari/537.36 Edg/143.0.0.0', 'Edge · Windows'],
+    ['Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0', 'Firefox · Android'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Version/18.1 Mobile/15E148 Safari/604.1', 'Safari · iOS'],
+    ['<script>alert(1)</script>', null],
+    [undefined, null],
+  ])
+    assert.equal(deviceName(value), expected);
 });
 
 test('Gateway reservations release on close and stale handles cannot reserve after restart', async t => {
@@ -2620,7 +2796,7 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
       { 'X-HomeHub-LAN': 'portal' },
     );
     assert.equal(reply.status, 200);
-    assert.match(reply.headers['set-cookie'][0], /Max-Age=2592000; Secure; HttpOnly; SameSite=Strict/);
+    assert.match(reply.headers['set-cookie'][0], /Max-Age=31536000; Secure; HttpOnly; SameSite=Strict/);
     return reply.headers['set-cookie'][0].split(';')[0];
   }
   const op = await login(operator),

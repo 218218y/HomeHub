@@ -139,6 +139,19 @@ export interface MaintenanceJob {
   errorId?: string;
 }
 
+/** A browser that is signed in to the gateway of this computer. */
+export interface SignedInDevice {
+  id: string;
+  account: string;
+  device: string | null;
+  address: string;
+  path: 'local' | 'remote' | null;
+  remembered: boolean;
+  signedInAt: string | null;
+  lastUsedAt: string | null;
+  expiresAt: string;
+}
+
 type ClusterAdapter = 'climate' | 'lighting';
 export interface ClusterConfiguration {
   revisions: Record<ClusterAdapter | 'catalog', number>;
@@ -281,6 +294,30 @@ function backups(value: unknown): SystemBackup[] {
   );
 }
 
+function devices(value: unknown): SignedInDevice[] {
+  const frame = checked<{ devices: SignedInDevice[] }>(
+    value,
+    record(value) &&
+      value.apiVersion === 1 &&
+      Array.isArray(value.devices) &&
+      value.devices.length <= 128 &&
+      value.devices.every(
+        item =>
+          record(item) &&
+          validId(item.id) &&
+          text(item.account) &&
+          nullable(item.device, text) &&
+          text(item.address) &&
+          (item.path === null || item.path === 'local' || item.path === 'remote') &&
+          typeof item.remembered === 'boolean' &&
+          nullable(item.signedInAt, date) &&
+          nullable(item.lastUsedAt, date) &&
+          date(item.expiresAt),
+      ),
+  );
+  return frame.devices;
+}
+
 function isJob(value: unknown): value is MaintenanceJob {
   return (
     record(value) &&
@@ -302,6 +339,17 @@ export const readClusterConfiguration = (signal: AbortSignal) =>
   api('cluster/configuration', clusterConfiguration, { signal });
 export const readEvents = (signal: AbortSignal) => api('events', events, { signal });
 export const readBackups = (signal: AbortSignal) => api('backups', backups, { signal });
+export const readDevices = (signal: AbortSignal) => api('devices', devices, { signal });
+export const removeDevice = (id: string) =>
+  api(
+    'devices/' + id + '/remove',
+    value => checked<{ removed: string }>(value, record(value) && value.removed === id),
+    {
+      method: 'POST',
+      headers: { 'X-HomeHub-Client': 'management' },
+      signal: AbortSignal.timeout(10000),
+    },
+  );
 export const readOperations = (signal: AbortSignal) =>
   api('operations', value => checked<MaintenanceJob[]>(value, Array.isArray(value) && value.every(isJob)), { signal });
 export const readOperation = (id: string, signal: AbortSignal) =>
