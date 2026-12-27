@@ -543,7 +543,7 @@ function changeSelection(camera, checked) {
 
   function loadAdded() {
     if (!added) return;
-    if (!validInstant(at) || editedTime || (!before?.archive.instant && !batch)) {
+    if (!validInstant(at) || editedTime || (!validInstant(lastRequested) && !before?.archive.instant && !batch)) {
       void added.archive.load({ ...(editedTime && { date: page.fields().date }), refresh: true });
     } else if (batch) {
       batch.pending.add(added);

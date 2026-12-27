@@ -952,6 +952,8 @@ async function exerciseMultipleCameras(browser) {
     await clickTransient(page, first.getByRole('button', { name: 'השהה', exact: true }));
     assert.equal(await firstVideo.evaluate(video => video.paused), true);
     assert.equal(await secondVideo.evaluate(video => video.paused), false);
+    const capture = first.locator('.archive-screen .recording-capture');
+    assert.equal(await capture.count(), 1);
     await clickTransient(page, first.getByRole('button', { name: 'נגן', exact: true }));
     const old = await firstVideo.elementHandle();
     await page.getByRole('button', { name: 'פתח סרגל בחירה' }).click();
