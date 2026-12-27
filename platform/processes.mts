@@ -10,7 +10,7 @@ import { sha256 } from './integrity.mts';
 import { ensureCameraConfig } from './data.mts';
 import { switcherRuntime } from './switcher-runtime.mts';
 import type { Activity } from './activity-log.mts';
-import { observeProcess } from './diagnostics.mts';
+import { expectExit, observeProcess } from './diagnostics.mts';
 import { applicationHealth, portOwnership } from './health-monitor.mts';
 import { parsePortListeners, PortReader } from './port-reader.mts';
 import { requireDataSchema } from './data-schema.mts';
@@ -168,7 +168,12 @@ export async function stopGroup(id: ComponentId, group: Group | undefined) {
     }
   } finally {
     forced = Boolean(alive(group.app));
-    for (const child of children) if (alive(child)) child.kill();
+    // An application that is still running did not answer. The video engine is never asked.
+    if (alive(group.app)) group.app.kill();
+    if (alive(group.engine)) {
+      expectExit(group.engine);
+      group.engine.kill();
+    }
     const timeout = Date.now() + 7000;
     while (children.some(alive) && Date.now() < timeout) await delay(100);
     // eslint-disable-next-line no-unsafe-finally -- A process that is still running matters more than why it was not asked to stop.
