@@ -42,3 +42,36 @@ func TestCameraEventsOptionalImagesDoNotInvalidateTimeline(t *testing.T) {
 		t.Fatalf("optional image metadata affected the timeline: %+v %v", result, err)
 	}
 }
+
+func TestCameraEventKindReadsEveryPartOfAMergedLabel(t *testing.T) {
+	for label, want := range map[string]string{
+		"PeopleMotion": "person", "ObjectMotion:PeopleMotion": "person", "PeopleMotion:ObjectMotion": "person",
+		"IgnoreEvent:PeopleMotion": "person", "PeopleMotion:IgnoreEvent": "person",
+		"ObjectMotion": "motion", "IgnoreEvent:ObjectMotion": "motion",
+		"IgnoreEvent": "unknown", "PeopleMotionFake": "unknown", "": "unknown",
+	} {
+		if got := cameraEventKind(label); got != want {
+			t.Errorf("%q: got %s, want %s", label, got, want)
+		}
+	}
+}
+
+func TestCameraEventsWithoutAnUploadedPictureOfferNone(t *testing.T) {
+	const begin int64 = 1760000000000
+	p := &eventPages{pages: []string{`{"code":0,"data":{"isContinue":false,"thirdPartPlayUnits":[{"createTime":1760000000200,"eventType":"IgnoreEvent:PeopleMotion","fileId":"event-1","imgStoreId":"FREE_HOME_SUR_DEFAULT_STORE_ID"}]}}`}}
+	result, err := readCameraEvents(context.Background(), p, "camera", "model", cameraEventWindow{BeginMS: begin, EndMS: begin + 1000})
+	if err != nil || result.Partial || !reflect.DeepEqual(result.Events, []cameraEvent{{begin + 200, "person", nil}}) {
+		t.Fatalf("an event without a stored picture was not read as one: %+v %v", result, err)
+	}
+}
+
+func TestCameraEventsEndAtTheStartOfTheWindow(t *testing.T) {
+	const begin int64 = 1760000000000
+	for next, partial := range map[string]bool{"1760000000000": false, "1759999999000": false, "0": true} {
+		p := &eventPages{pages: []string{`{"code":0,"data":{"nextTime":` + next + `,"isContinue":true,"thirdPartPlayUnits":[]}}`}}
+		result, err := readCameraEvents(context.Background(), p, "camera", "model", cameraEventWindow{BeginMS: begin, EndMS: begin + 1000})
+		if err != nil || result.Partial != partial || len(p.ends) != 1 {
+			t.Errorf("next %s: got %+v %v after %d pages", next, result, err, len(p.ends))
+		}
+	}
+}
