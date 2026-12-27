@@ -5,35 +5,13 @@ admission replies. Only a consumed cloud permit can authorize a shared run.
 """
 
 import asyncio
-import json
 import os
 from copy import deepcopy
 from pathlib import Path
 from time import monotonic, time
 from uuid import UUID, uuid4
 
-
-def load(path, default):
-    try:
-        with path.open("rb") as stream:
-            body = stream.read(1024 * 1024 + 1)
-        if len(body) > 1024 * 1024:
-            raise ValueError("Household schedule file exceeds limit")
-        return json.loads(body)
-    except FileNotFoundError:
-        return default
-
-
-def save(path, value):
-    draft = path.with_name(f"{uuid4()}.pending")
-    try:
-        with draft.open("x", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, separators=(",", ":"))
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(draft, path)
-    finally:
-        draft.unlink(missing_ok=True)
+from .json_files import read_json, write_json
 
 
 def schedule_source(store, identity):
@@ -119,7 +97,7 @@ class HouseholdSchedules:
     def reconcile(self):
         if not self.enabled:
             return
-        projection = load(self.cloud, {})
+        projection = read_json(self.cloud, {})
         if not isinstance(projection.get("scope"), str):
             return
         scope = projection["scope"]
@@ -189,8 +167,8 @@ class HouseholdSchedules:
             if state != next_state:
                 self.store.put("settings", "household_schedule_sync", next_state)
                 changed = True
-        if load(self.edits, {}) != pending:
-            save(self.edits, pending)
+        if read_json(self.edits, {}) != pending:
+            write_json(self.edits, pending)
         if changed:
             self.controller.changed()
 
@@ -202,7 +180,7 @@ class HouseholdSchedules:
                 return None
         elif not self.controller.online or not self.controller.device or self.controller.device["id"] != device:
             return None
-        projection = load(self.cloud, {})
+        projection = read_json(self.cloud, {})
         state = self.store.get("settings", "household_schedule_sync") or {}
         if (
             not projection.get("scope")
@@ -225,7 +203,7 @@ class HouseholdSchedules:
         request = self.requests / f"{identity}.request.json"
         reply = self.requests / f"{identity}.reply.json"
         started = monotonic()
-        save(
+        write_json(
             request,
             {
                 "scope": projection["scope"],
@@ -238,7 +216,7 @@ class HouseholdSchedules:
         )
         try:
             while monotonic() - started < 8:
-                result = load(reply, None)
+                result = read_json(reply, None)
                 if result is not None:
                     permit = result.get("permit")
                     remaining = result.get("remainingMs", 0) / 1000 - (monotonic() - started)
@@ -260,4 +238,4 @@ class HouseholdSchedules:
                 if outcome in ("canceled", "offline", "unsupported", "busy")
                 else "unknown"
             )
-            save(self.requests / f"{permit}.finish.json", {"outcome": state})
+            write_json(self.requests / f"{permit}.finish.json", {"outcome": state})
