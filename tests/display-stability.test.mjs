@@ -729,141 +729,164 @@ test(
       );
     });
 
-    await t.test(
-      'The native Camera shortcut plays on demand and tears down the stream when the page is hidden',
-      async t => {
-        const page = await browser.newPage({ viewport: { width: 1100, height: 1080 } });
-        t.after(() => page.close());
-        const cameraId = '1'.padStart(24, '0');
-        await page.addInitScript(
-          ({ origin, cameraId, port }) => {
-            if (location.origin === origin)
-              document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([cameraId]))}; Path=/; SameSite=Strict`;
-          },
-          { origin: components.hub.origin, port: components.camera.port, cameraId },
+    await t.test('The native Camera shortcut plays on demand and goes on when the page is seen again', async t => {
+      const page = await browser.newPage({ viewport: { width: 1100, height: 1080 } });
+      t.after(() => page.close());
+      const cameraId = '1'.padStart(24, '0');
+      await page.addInitScript(
+        ({ origin, cameraId, port }) => {
+          if (location.origin === origin)
+            document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([cameraId]))}; Path=/; SameSite=Strict`;
+        },
+        { origin: components.hub.origin, port: components.camera.port, cameraId },
+      );
+      await installMockLiveTransport(page, '', undefined, true);
+      await page.goto(components.hub.origin);
+      const card = page.locator('.home-shortcut[data-app=camera]');
+      const idle = card.locator('.camera-shortcut-stage');
+      await idle.waitFor();
+      assert.equal(await idle.locator('.app-art').count(), 0);
+      assert.equal(await idle.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(0, 0, 0)');
+      await card.getByRole('heading', { name: 'כניסה לדוגמה', exact: true }).waitFor();
+      assert.equal(await card.locator('iframe').count(), 0);
+      assert.equal(await card.locator('video').count(), 0);
+      await card.getByRole('button', { name: 'נגן', exact: true }).click();
+      await card.getByText('בשידור חי', { exact: true }).waitFor();
+      const [session] = await page.evaluate(() => window.fixtureSessions.map(({ path, direct }) => ({ path, direct })));
+      const url = new URL(session.path, page.url());
+      assert.equal(url.pathname, '/api/v1/shortcuts/camera/' + cameraId + '/stream');
+      assert.equal(url.searchParams.get('camera'), cameraId);
+      assert.equal(url.searchParams.get('mode'), 'go2rtc');
+      assert.equal(session.direct, false);
+      const video = card.locator('video');
+      const picture = card.locator('.camera-shortcut-stage');
+      const pause = card.getByRole('button', { name: 'השהה', exact: true });
+      assert.equal(await video.evaluate(node => node.muted), true);
+      const initialVideo = await video.elementHandle();
+      await page.evaluate(() => {
+        HTMLElement.prototype.requestFullscreen = () => Promise.reject(new Error('fixture denial'));
+      });
+      await picture.dblclick({ position: { x: 65, y: 80 } });
+      await card.locator('.viewer-fullscreen-fallback').waitFor();
+      assert.equal(await video.evaluate((node, prior) => prior === node, initialVideo), true);
+      assert.equal(await page.evaluate(() => window.fixtureSessions.length), 1);
+      await card.getByRole('button', { name: 'הפעל שמע', exact: true }).click();
+      assert.equal(await video.evaluate(node => node.muted), false);
+      await page.keyboard.press('Escape');
+      await card.locator('.viewer-fullscreen-fallback').waitFor({ state: 'detached' });
+      assert.equal(
+        await card.getByRole('button', { name: 'מסך מלא' }).evaluate(button => button === document.activeElement),
+        true,
+      );
+      assert.equal(await video.evaluate((node, prior) => prior === node && !node.muted, initialVideo), true);
+      await page.evaluate(() => document.activeElement?.blur());
+      await picture.hover({ position: { x: 65, y: 80 } });
+      await page.waitForFunction(() =>
+        document.querySelector('.camera-shortcut-stage').classList.contains('playback-active'),
+      );
+      await page.waitForFunction(() => {
+        const playback = document.querySelector('.camera-shortcut-stage .playback');
+        return (
+          playback &&
+          getComputedStyle(playback).opacity === '0' &&
+          getComputedStyle(playback.querySelector('button')).pointerEvents === 'none'
         );
-        await installMockLiveTransport(page, '', undefined, true);
-        await page.goto(components.hub.origin);
-        const card = page.locator('.home-shortcut[data-app=camera]');
-        const idle = card.locator('.camera-shortcut-stage');
-        await idle.waitFor();
-        assert.equal(await idle.locator('.app-art').count(), 0);
-        assert.equal(await idle.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(0, 0, 0)');
-        await card.getByRole('heading', { name: 'כניסה לדוגמה', exact: true }).waitFor();
-        assert.equal(await card.locator('iframe').count(), 0);
-        assert.equal(await card.locator('video').count(), 0);
-        await card.getByRole('button', { name: 'נגן', exact: true }).click();
-        await card.getByText('בשידור חי', { exact: true }).waitFor();
-        const [session] = await page.evaluate(() =>
-          window.fixtureSessions.map(({ path, direct }) => ({ path, direct })),
-        );
-        const url = new URL(session.path, page.url());
-        assert.equal(url.pathname, '/api/v1/shortcuts/camera/' + cameraId + '/stream');
-        assert.equal(url.searchParams.get('camera'), cameraId);
-        assert.equal(url.searchParams.get('mode'), 'go2rtc');
-        assert.equal(session.direct, false);
-        const video = card.locator('video');
-        const picture = card.locator('.camera-shortcut-stage');
-        const pause = card.getByRole('button', { name: 'השהה', exact: true });
-        assert.equal(await video.evaluate(node => node.muted), true);
-        const initialVideo = await video.elementHandle();
-        await page.evaluate(() => {
-          HTMLElement.prototype.requestFullscreen = () => Promise.reject(new Error('fixture denial'));
-        });
-        await picture.dblclick({ position: { x: 65, y: 80 } });
-        await card.locator('.viewer-fullscreen-fallback').waitFor();
-        assert.equal(await video.evaluate((node, prior) => prior === node, initialVideo), true);
-        assert.equal(await page.evaluate(() => window.fixtureSessions.length), 1);
-        await card.getByRole('button', { name: 'הפעל שמע', exact: true }).click();
-        assert.equal(await video.evaluate(node => node.muted), false);
-        await page.keyboard.press('Escape');
-        await card.locator('.viewer-fullscreen-fallback').waitFor({ state: 'detached' });
-        assert.equal(
-          await card.getByRole('button', { name: 'מסך מלא' }).evaluate(button => button === document.activeElement),
-          true,
-        );
-        assert.equal(await video.evaluate((node, prior) => prior === node && !node.muted, initialVideo), true);
-        await page.evaluate(() => document.activeElement?.blur());
-        await picture.hover({ position: { x: 65, y: 80 } });
-        await page.waitForFunction(() =>
-          document.querySelector('.camera-shortcut-stage').classList.contains('playback-active'),
-        );
-        await page.waitForFunction(() => {
-          const playback = document.querySelector('.camera-shortcut-stage .playback');
-          return (
-            playback &&
-            getComputedStyle(playback).opacity === '0' &&
-            getComputedStyle(playback.querySelector('button')).pointerEvents === 'none'
-          );
-        });
-        await picture.hover({ position: { x: 70, y: 84 } });
-        await page.waitForFunction(
-          () => getComputedStyle(document.querySelector('.camera-shortcut-stage .playback')).opacity === '1',
-        );
-        await pause.click();
-        await video.waitFor({ state: 'detached' });
-        await card.getByRole('button', { name: 'נגן', exact: true }).click();
-        await card.getByText('בשידור חי', { exact: true }).waitFor();
-        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
-        await video.waitFor({ state: 'detached' });
-        assert.deepEqual(await page.evaluate(() => window.fixtureSessions.map(({ closed }) => closed)), [true, true]);
-        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-        await card.getByRole('button', { name: 'נגן', exact: true }).waitFor();
-        assert.equal(await video.count(), 0);
-        const controls = [];
-        let loseMove = false;
-        await page.route(components.hub.origin + '/api/v1/shortcuts/camera/' + cameraId, async route => {
-          if (route.request().method() === 'POST') {
-            controls.push(route.request().postDataJSON());
-            if (loseMove && controls.at(-1).kind === 'step') return route.fulfill({ status: 503 });
-            return route.fulfill({ json: { sent: true } });
-          }
-          const response = await route.fetch();
-          const { camera } = await response.json();
-          return route.fulfill({ json: { camera: { ...camera, direct: true, move: true, qualities: true } } });
-        });
-        await page.reload();
-        assert.equal(await card.getByRole('combobox', { name: 'מנוע שידור' }).count(), 0);
-        await card.getByRole('button', { name: 'נגן', exact: true }).click();
-        await card.getByText('בשידור חי', { exact: true }).waitFor();
-        const original = await video.elementHandle();
-        const move = card.getByRole('button', { name: 'הזזה למעלה', exact: true });
-        assert.match(
-          await card.getByRole('button', { name: 'הזזה שמאלה' }).locator('use').getAttribute('href'),
-          /#arrow$/,
-        );
-        await move.press('ArrowUp');
-        const quality = card.getByRole('button', { name: 'איכות וידאו: אוטומטית' });
-        await quality.click();
-        await card.getByRole('button', { name: /איכות גבוהה/ }).click();
-        await card.getByRole('button', { name: 'איכות וידאו: איכות גבוהה' }).waitFor();
-        const native = new URL(await page.evaluate(() => window.fixtureSessions[0].path), page.url());
-        assert.equal(native.searchParams.get('mode'), 'xiaomi');
-        const owner = native.searchParams.get('view'),
-          tab = native.searchParams.get('tab');
-        assert.ok(owner && tab);
-        assert.deepEqual(controls, [
-          { id: cameraId, owner, kind: 'step', direction: 'up' },
-          { id: cameraId, owner, tab, kind: 'quality', quality: 'high' },
-        ]);
-        assert.equal(await video.evaluate((node, before) => node === before, original), true);
-        assert.equal(await card.locator('.ptz-status').textContent(), '');
-        loseMove = true;
-        await move.press('ArrowUp');
-        await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor();
-        await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor({ state: 'hidden' });
-        assert.equal(controls.length, 3);
-        await page.evaluate(() => window.fixtureSessions[0].fail('format'));
-        await card.getByRole('button', { name: 'תצוגת תאימות' }).click();
-        const iframe = card.locator('iframe');
-        await iframe.scrollIntoViewIfNeeded();
-        const frame = iframe.contentFrame();
-        const shown = frame.locator('.camera-card');
-        await shown.first().waitFor();
-        assert.equal(await shown.count(), 1);
-        assert.equal(await shown.first().getAttribute('data-id'), cameraId);
-      },
-    );
+      });
+      await picture.hover({ position: { x: 70, y: 84 } });
+      await page.waitForFunction(
+        () => getComputedStyle(document.querySelector('.camera-shortcut-stage .playback')).opacity === '1',
+      );
+      await pause.click();
+      await video.waitFor({ state: 'detached' });
+      await card.getByRole('button', { name: 'נגן', exact: true }).click();
+      await card.getByText('בשידור חי', { exact: true }).waitFor();
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+      await video.waitFor({ state: 'detached' });
+      assert.deepEqual(await page.evaluate(() => window.fixtureSessions.map(({ closed }) => closed)), [true, true]);
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      await card.getByText('בשידור חי', { exact: true }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.fixtureSessions.map(({ closed }) => closed)), [
+        true,
+        true,
+        false,
+      ]);
+      const setHidden = hidden =>
+        page.evaluate(hidden => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+          document.dispatchEvent(new Event('visibilitychange'));
+        }, hidden);
+      // Another tab leaves the stream open, with its sound.
+      await card.getByRole('button', { name: 'הפעל שמע', exact: true }).evaluate(button => button.click());
+      const kept = await video.elementHandle();
+      await setHidden(true);
+      await setHidden(false);
+      assert.equal(await video.evaluate((node, before) => node === before && !node.muted, kept), true);
+      // A stream that the browser dropped meanwhile opens again as it was, and a later fault is reported.
+      await setHidden(true);
+      await page.evaluate(() => window.fixtureSessions.at(-1).fail('format'));
+      await video.waitFor({ state: 'detached' });
+      await setHidden(false);
+      await card.getByText('בשידור חי', { exact: true }).waitFor();
+      assert.equal(await video.evaluate(node => node.muted), false);
+      assert.equal(await page.evaluate(() => window.fixtureSessions.length), 4);
+      const controls = [];
+      let loseMove = false;
+      await page.route(components.hub.origin + '/api/v1/shortcuts/camera/' + cameraId, async route => {
+        if (route.request().method() === 'POST') {
+          controls.push(route.request().postDataJSON());
+          if (loseMove && controls.at(-1).kind === 'step') return route.fulfill({ status: 503 });
+          return route.fulfill({ json: { sent: true } });
+        }
+        const response = await route.fetch();
+        const { camera } = await response.json();
+        return route.fulfill({ json: { camera: { ...camera, direct: true, move: true, qualities: true } } });
+      });
+      await page.reload();
+      assert.equal(await card.getByRole('combobox', { name: 'מנוע שידור' }).count(), 0);
+      await card.getByRole('button', { name: 'נגן', exact: true }).click();
+      await card.getByText('בשידור חי', { exact: true }).waitFor();
+      const original = await video.elementHandle();
+      const move = card.getByRole('button', { name: 'הזזה למעלה', exact: true });
+      assert.match(
+        await card.getByRole('button', { name: 'הזזה שמאלה' }).locator('use').getAttribute('href'),
+        /#arrow$/,
+      );
+      const quality = card.getByRole('button', { name: 'איכות וידאו: אוטומטית' });
+      await quality.evaluate(button => {
+        window.qualityHidden = false;
+        new MutationObserver(() => (window.qualityHidden ||= button.hidden)).observe(button, { attributes: true });
+      });
+      await move.press('ArrowUp');
+      await quality.click();
+      await card.getByRole('button', { name: /איכות גבוהה/ }).click();
+      await card.getByRole('button', { name: 'איכות וידאו: איכות גבוהה' }).waitFor();
+      assert.equal(await page.evaluate(() => window.qualityHidden), false, 'the button stays while a command is sent');
+      const native = new URL(await page.evaluate(() => window.fixtureSessions[0].path), page.url());
+      assert.equal(native.searchParams.get('mode'), 'xiaomi');
+      const owner = native.searchParams.get('view'),
+        tab = native.searchParams.get('tab');
+      assert.ok(owner && tab);
+      assert.deepEqual(controls, [
+        { id: cameraId, owner, kind: 'step', direction: 'up' },
+        { id: cameraId, owner, tab, kind: 'quality', quality: 'high' },
+      ]);
+      assert.equal(await video.evaluate((node, before) => node === before, original), true);
+      assert.equal(await card.locator('.ptz-status').textContent(), '');
+      loseMove = true;
+      await move.press('ArrowUp');
+      await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor();
+      await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor({ state: 'hidden' });
+      assert.equal(controls.length, 3);
+      await page.evaluate(() => window.fixtureSessions[0].fail('format'));
+      await card.getByRole('button', { name: 'תצוגת תאימות' }).click();
+      const iframe = card.locator('iframe');
+      await iframe.scrollIntoViewIfNeeded();
+      const frame = iframe.contentFrame();
+      const shown = frame.locator('.camera-card');
+      await shown.first().waitFor();
+      assert.equal(await shown.count(), 1);
+      assert.equal(await shown.first().getAttribute('data-id'), cameraId);
+    });
 
     await t.test('Ordinary application links and browser history work with reduced motion', async t => {
       const page = await browser.newPage({ reducedMotion: 'reduce' });
@@ -1072,8 +1095,10 @@ test(
     const date = '2026-11-24',
       start = Date.parse(date + 'T10:00:00+02:00') / 1000;
     const archiveFile = await readFile(new URL('fixtures/archive-av-red.mp4', import.meta.url));
+    const archiveReads = [];
     await page.route(endpoint + '/archive/**', route => {
       const url = new URL(route.request().url());
+      archiveReads.push(url);
       if (url.pathname.endsWith('/session')) return route.fulfill({ contentType: 'text/plain', body: '' });
       if (url.pathname.endsWith('/catalog')) {
         const requested = url.searchParams.get('date');
@@ -1168,12 +1193,23 @@ test(
     const timeline = archive.locator('.archive-day-rail');
     await timeline.waitFor();
     const rail = timeline.locator('.day-rail-track input');
+    while (!archiveReads.some(url => url.searchParams.has('refresh'))) await page.waitForTimeout(20);
     await rail.evaluate((input, seconds) => {
       input.value = String(seconds);
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }, start);
     await page.waitForFunction(() => document.querySelector('.camera-shortcut-archive video').currentTime > 0);
+    const opened = archiveReads.find(url => url.pathname.endsWith('/catalog'));
+    const fromCard = archiveReads.find(url => url.searchParams.has('refresh'));
+    assert.equal(opened.searchParams.get('cacheOnly'), '1', 'the saved list is shown before the card is read');
+    assert.equal(fromCard.searchParams.get('date'), opened.searchParams.get('date'));
+    const expanded = page.locator('.camera-shortcut-stage.viewer-fullscreen');
+    await picture.dblclick({ position: { x: 120, y: 60 } });
+    await expanded.waitFor();
+    await picture.dblclick({ position: { x: 120, y: 160 } });
+    await expanded.waitFor({ state: 'detached' });
+    assert.equal(await archive.count(), 1);
     await archive.getByRole('button', { name: 'סגור הקלטות' }).click();
     await archive.waitFor({ state: 'detached' });
     await card.getByText('בשידור חי', { exact: true }).waitFor();

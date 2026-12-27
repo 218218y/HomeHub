@@ -1,11 +1,16 @@
 // What a camera tile keeps while it is on the home page: its place on the screen, the saved choices, and one stream.
-import { useCallback, useEffect, useEffectEvent, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react';
 import { createMsePlayer } from '../../apps/camera/public/mse-player.js';
 import { startLiveSession } from '../../apps/camera/public/live-session.js';
 import { attachZoom } from '../../apps/camera/public/video-zoom.js';
 import { bindFullscreen } from '../../apps/camera/public/fullscreen.js';
 import { bindPlaybackActivity } from '../../apps/camera/public/playback-controls.js';
-import { layoutKey, parseLayout } from '../../apps/camera/public/layout-preference.js';
+import {
+  layoutKey,
+  parseLayout,
+  savedLiveEngine,
+  savedStreamPolicy,
+} from '../../apps/camera/public/layout-preference.js';
 import { createLiveQualityPreference, liveQualityKey } from '../../apps/camera/public/live-quality-preference.js';
 import { boundedJson } from '../../shared/ui/react/bounded-json.mts';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
@@ -13,6 +18,7 @@ import { shortcutFetch } from './shortcut-request.mts';
 import type { CameraShortcutMediaControls } from './camera-shortcut-media.tsx';
 import {
   cameraInventoryPath,
+  cameraStreamAllowed,
   decodeCameraShortcut,
   projectCameraShortcut,
   type CameraDirection,
@@ -25,7 +31,8 @@ export const cameraMediaSource = () =>
 
 export const fault = 'השידור הופסק. אפשר לנסות להתחבר שוב.';
 const waiting = 'ממתין לווידאו…';
-export type Attempt = { id: string; group?: string; url: string; stream: CameraStream };
+/** `sound`: the picture that this one continues was heard. */
+export type Attempt = { id: string; group?: string; url: string; stream: CameraStream; sound?: boolean };
 export type Quality = 'auto' | 'low' | 'high';
 export const asQuality = (value: unknown): Quality => (value === 'low' || value === 'high' ? value : 'auto');
 export type Control =
@@ -177,8 +184,12 @@ export function useCameraReading({
   return usePolling(read, 6000, 9000, id);
 }
 
-/** Whether the tile is seen. `onHide` runs when it leaves the screen, `onLeave` when it leaves the page. */
+/**
+ * Whether the tile has its place on the screen, and whether it is seen there: another browser tab hides it and takes
+ * nothing from its place. `onHide` runs when it loses the place, `onLeave` when it leaves the page.
+ */
 export function useOnScreen(layer: RefObject<HTMLDivElement | null>, onHide: () => void, onLeave: () => void) {
+  const [placed, setPlaced] = useState(false);
   const [visible, setVisible] = useState(false);
   const hidden = useEffectEvent(onHide);
   const left = useEffectEvent(onLeave);
@@ -188,11 +199,13 @@ export function useOnScreen(layer: RefObject<HTMLDivElement | null>, onHide: () 
     let inView = false;
     const hide = () => {
       hidden();
+      setPlaced(false);
       setVisible(false);
     };
     const update = () => {
-      if (inView && !document.hidden) setVisible(true);
-      else hide();
+      if (!inView) return hide();
+      setPlaced(true);
+      setVisible(!document.hidden);
     };
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -213,7 +226,92 @@ export function useOnScreen(layer: RefObject<HTMLDivElement | null>, onHide: () 
       window.removeEventListener('pageshow', update);
     };
   }, [layer]);
-  return visible;
+  return { placed, visible };
+}
+
+/** The engine of the next stream: the one that was chosen in the camera page, when this camera has it. */
+export function engineFor(camera: CameraShortcut | null | undefined, layout: ReturnType<typeof readLayout>) {
+  if (savedLiveEngine(layout) === 'go2rtc' && camera?.go2rtc) return 'go2rtc';
+  return camera?.direct ? 'xiaomi' : 'go2rtc';
+}
+
+export function canPlay(camera: CameraShortcut | null | undefined, engine: CameraStream['mode']) {
+  if (camera?.freshness !== 'current' || camera.power !== 'allowed') return false;
+  return engine === 'xiaomi' ? camera.direct : camera.go2rtc;
+}
+
+/** Whether the camera is the one that the stream was opened for, and still lets it play. */
+export function stillAllowed(camera: CameraShortcut | null | undefined, { id, group, stream }: Attempt) {
+  return camera?.id === id && camera.group === group && cameraStreamAllowed(camera, stream);
+}
+
+/** What a new stream asks of the camera. */
+export function chooseStream(
+  camera: CameraShortcut,
+  choice: {
+    mode: CameraStream['mode'];
+    tab: string;
+    control: boolean;
+    dual: boolean;
+    quality: Exclude<Quality, 'auto'>;
+  },
+): CameraStream {
+  const { mode, tab, control, dual, quality } = choice;
+  if (mode === 'go2rtc') return { mode, tab, ...(control && camera.go2rtcRecording && { owner: crypto.randomUUID() }) };
+  return {
+    mode,
+    tab,
+    owner: crypto.randomUUID(),
+    ...(camera.shared && dual && { dual: true }),
+    ...(camera.qualities && { quality }),
+  };
+}
+
+/** How long a hidden page keeps its picture when the camera page is set to save data. */
+const backgroundMs = 60_000;
+/** A picture that breaks this soon after the page is seen again was lost while it was hidden. */
+const returnMs = 15_000;
+
+/**
+ * A picture goes on in a hidden page, as it does in the camera page and by the choice that was made there. The result
+ * tells whether a stream that failed was lost because of that, and then it opens again once.
+ */
+export function useHiddenPage({
+  placed,
+  visible,
+  layout,
+  session,
+  suspend,
+}: {
+  placed: boolean;
+  visible: boolean;
+  layout: ReturnType<typeof readLayout>;
+  session: RefObject<OpenStream | undefined>;
+  suspend: () => void;
+}) {
+  const returning = useRef(false);
+  const close = useRef(suspend);
+  close.current = suspend;
+  const economy = savedStreamPolicy(layout) === 'economy';
+  useEffect(() => {
+    if (!placed) return;
+    if (visible) {
+      // The browser may have paused a picture that nobody saw.
+      if (returning.current) session.current?.player.resume();
+      const settled = setTimeout(() => (returning.current = false), returnMs);
+      return () => clearTimeout(settled);
+    }
+    returning.current = true;
+    if (!economy) return;
+    const saving = setTimeout(() => close.current(), backgroundMs);
+    return () => clearTimeout(saving);
+  }, [placed, visible, economy, session]);
+  return useCallback(() => {
+    if (!returning.current) return false;
+    returning.current = false;
+    close.current();
+    return true;
+  }, []);
 }
 
 /** Opens the stream of one attempt in the tile, and reports what becomes of it. */
@@ -249,7 +347,7 @@ export function openStream({
 }) {
   const playback = startLiveSession<Player>({
     open: (visible, fail) =>
-      createMsePlayer(Source, node, attempt.url, visible, fail, attempt.stream.mode === 'xiaomi'),
+      createMsePlayer(Source, node, attempt.url, visible, fail, attempt.stream.mode === 'xiaomi', attempt.sound),
     visible: () => !document.hidden,
     failed() {
       report.failed();

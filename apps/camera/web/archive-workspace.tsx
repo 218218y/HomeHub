@@ -195,7 +195,12 @@ function CardWorkspace(view: CardProps) {
     <>
       {createPortal(
         <>
-          <Surface view={view} icon="play" prompt="בחרו הקלטה כדי לצפות בה" hidden={!view.dock.picture} />
+          <Surface
+            view={view}
+            icon="play"
+            prompt={view.dock.working && !view.dock.ready ? 'טוען את רשימת ההקלטות…' : 'בחרו הקלטה כדי לצפות בה'}
+            hidden={!view.dock.picture}
+          />
           <TimePreview preview={view.preview} />
         </>,
         view.screen,

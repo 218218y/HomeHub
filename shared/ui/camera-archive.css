@@ -7,6 +7,10 @@
 .archive-screen :is(video, .archive-held-frame) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #090b0d; }
 .archive-placeholder { display: grid; place-items: center; gap: 12px; color: var(--muted); font-size: var(--text-base); }
 .archive-placeholder svg { width: 42px; height: 42px; padding: 10px; border-radius: 50%; color: var(--accent); background: #2f2821; }
+/* Over the picture of a card the dock covers its lower part, and the text stands above it. */
+.camera-card .archive-placeholder { color: #ced4da; }
+.camera-card.timeline-open:not(.viewer-fullscreen) .archive-placeholder { gap: 4px; margin-bottom: var(--viewer-timeline-height, 0px); font-size: var(--text-sm); }
+.camera-card.timeline-open:not(.viewer-fullscreen) .archive-placeholder svg { width: 28px; height: 28px; padding: 6px; }
 .archive-placeholder p, .archive-player-status, .archive-download-status { margin: 0; }
 .archive-media-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-start: 4px; color: var(--muted); font-size: var(--text-sm); }
 .archive-media-bar:has(.archive-player-status:empty):has(.archive-download-status:empty),
@@ -69,8 +73,8 @@
 .archive-time-preview { position: absolute; z-index: 4; inset: 50% auto auto 50%; transform: translate(-50%, -50%); padding: 12px 24px; border-radius: var(--radius-xl); color: #fff; background: #101418db; font: var(--weight-semibold) clamp(26px, 5vw, 56px) ui-monospace, monospace; font-variant-numeric: tabular-nums; pointer-events: none; }
 .archive-time-preview[data-notice] { direction: rtl; width: max-content; max-width: calc(100% - 24px); padding: 8px 16px; font-family: inherit; font-size: var(--text-md); text-align: center; }
 .archive-fullscreen { --tile-key: 38px; --tile-surface: #202932d9; position: absolute; z-index: 5; top: 10px; left: 10px; }
-.viewer-fullscreen, .camera-card > .archive-overlay {
-  --surface: #20262c; --raised: #171c21; --control: #282f36; --edge: #47515a; --text: #fff; --muted: #ced4da; --accent: #f1c18c; --accent-text: #171c21;
+.viewer-fullscreen, .camera-card > :is(.archive-overlay, .recording-controls) {
+  --surface: #20262c; --accent-soft: #342c26; --raised: #171c21; --control: #282f36; --edge: #47515a; --text: #fff; --muted: #ced4da; --accent: #f1c18c; --accent-text: #171c21;
   --control-hover: #37414b;
 }
 
@@ -99,7 +103,7 @@
 :root[data-theme="light"] .archive-overlay .day-rail-person-step { color: var(--person-marker); }
 
 :root[data-theme="light"] :is(.archive-event-nav .button, .archive-events svg) { color: var(--muted); }
-:root[data-theme="light"] .archive-screen:has(video[hidden]):not(:has(.archive-held-frame)) { background: var(--raised); border-color: var(--edge); }
+:root[data-theme="light"] .archive-screen:not(.camera-card *):has(video[hidden]):not(:has(.archive-held-frame)) { background: var(--raised); border-color: var(--edge); }
 
 .tile-screen > .archive-screen { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
 .camera-archive-mode {
@@ -229,8 +233,11 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .camera-card.archive-handoff.timeline-open:not(.viewer-fullscreen) > .recording-controls .icon-button { height: 100%; }
 .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-play { position: static; transform: none; }
 .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-volume { top: 0; bottom: auto; }
+/* No room for a slider between the buttons and the picture: the sound button remains, and full screen has both. */
+@container (max-width: 420px) {
+  .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-volume { display: none; }
+}
 @container (max-width: 360px) {
-  .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-volume { height: 14px; padding: 0; }
   .camera-card.archive-handoff:not(.timeline-open, .viewer-fullscreen) > .recording-controls .recording-side-controls { flex-direction: row; gap: 3px; }
 }
 
@@ -359,6 +366,12 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   .camera-archive-dock select.day-rail-dates { width: 44px; font-size: var(--text-2xs); }
   .camera-card:not(.viewer-fullscreen) > .camera-archive-dock { --dock-gap: 1px; --dock-pad: 2px; }
   .camera-archive-dock .camera-archive-mode { margin-inline-start: 0; }
+}
+/* A finger needs more than a mouse. The strip below the ruler gives the room back to the picture. */
+@media (pointer: coarse) {
+  .camera-card.timeline-open:not(.viewer-fullscreen) { --viewer-handle: 14px; }
+  .camera-card:not(.viewer-fullscreen) > .camera-archive-dock { --dock-key: 30px; }
+  .camera-archive-actions > :is(.button, details) svg { width: 18px; height: 18px; }
 }
 @media (max-width: 360px) {
   .camera-card.viewer-fullscreen > .camera-archive-dock { --dock-key: 24px; --dock-gap: 3px; --dock-pad: 4px; }
