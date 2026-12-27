@@ -224,37 +224,39 @@ function DeviceSettings({
       <p id="camera-device-settings-status" role="status">
         {status}
       </p>
-      {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
-      <ObservationCards report={observations} />
-      {speaker && (
-        <SpeakerVolume
-          key={String(speaker.value)}
-          field={speaker}
-          busy={busy}
-          change={value => actions.change(speaker, value)}
-        />
-      )}
-      <div id="camera-device-settings-fields" className="camera-device-settings-fields">
-        {sections.map(({ heading, icon, matches }) => {
-          const items = fields.filter(matches);
-          if (!items.length) return null;
-          return (
-            <section key={heading} aria-label={heading}>
-              <h3>
-                <Icon name={icon} />
-                {heading}
-              </h3>
-              {items.map(field => (
-                <SettingField
-                  key={field.key}
-                  field={field}
-                  busy={busy}
-                  change={value => actions.change(field, value)}
-                />
-              ))}
-            </section>
-          );
-        })}
+      <div className="camera-settings-scroll">
+        {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
+        <ObservationCards report={observations} />
+        {speaker && (
+          <SpeakerVolume
+            key={String(speaker.value)}
+            field={speaker}
+            busy={busy}
+            change={value => actions.change(speaker, value)}
+          />
+        )}
+        <div id="camera-device-settings-fields" className="camera-device-settings-fields">
+          {sections.map(({ heading, icon, matches }) => {
+            const items = fields.filter(matches);
+            if (!items.length) return null;
+            return (
+              <section key={heading} aria-label={heading}>
+                <h3>
+                  <Icon name={icon} />
+                  {heading}
+                </h3>
+                {items.map(field => (
+                  <SettingField
+                    key={field.key}
+                    field={field}
+                    busy={busy}
+                    change={value => actions.change(field, value)}
+                  />
+                ))}
+              </section>
+            );
+          })}
+        </div>
       </div>
       <form method="dialog" className="camera-edit-actions">
         <button
