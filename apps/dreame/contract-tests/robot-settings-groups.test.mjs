@@ -9,7 +9,7 @@ const translations = { he, en };
 test('settings groups have stable unique IDs and translated titles and descriptions', () => {
   assert.deepEqual(
     robotSettingGroups.map(group => group.id),
-    ['general', 'cleaning', 'carpet', 'edges', 'smart', 'washing', 'drying', 'quiet'],
+    ['general', 'cleaning', 'carpet', 'edges', 'smart', 'washing', 'drying', 'emptying', 'quiet'],
   );
   for (const lang of ['he', 'en']) {
     const titles = robotSettingGroups.map(group => translations[lang][group.title]);

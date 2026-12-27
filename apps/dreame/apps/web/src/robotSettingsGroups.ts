@@ -10,6 +10,7 @@ export const robotSettingGroups = [
   { id: 'smart', title: 'settingsGroupSmart', hint: 'settingsGroupSmartHint' },
   { id: 'washing', title: 'settingsGroupWashing', hint: 'settingsGroupWashingHint' },
   { id: 'drying', title: 'settingsGroupDrying', hint: 'settingsGroupDryingHint' },
+  { id: 'emptying', title: 'settingsGroupEmptying', hint: 'settingsGroupEmptyingHint' },
   { id: 'quiet', title: 'settingsGroupQuiet', hint: 'settingsGroupQuietHint' },
 ] as const satisfies readonly { id: string; title: TextKey; hint: TextKey }[];
 

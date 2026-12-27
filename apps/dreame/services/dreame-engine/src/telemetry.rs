@@ -385,6 +385,29 @@ async fn optional(robot: &Robot, settings: &[PropId], seconds: u64) -> Option<St
     .and_then(Result::ok)
 }
 
+async fn optional_station(robot: &Robot, ids: &[PropId]) -> Option<Status> {
+    use dreame_model::{PropertyReader, discovery::CloudReader};
+    if ids.is_empty() {
+        return None;
+    }
+    let link = robot.cloud_link();
+    let reader = CloudReader::new(&link.client, &link.device);
+    let replies = tokio::time::timeout(Duration::from_secs(3), reader.read(ids))
+        .await
+        .ok()?
+        .ok()?;
+    if reader.issues().iter().any(|issue| issue.code == Some(0)) {
+        return None;
+    }
+    let mut status = Status::new(robot.status().ctx);
+    for reply in replies {
+        if let (0, Some(value)) = (reply.code, reply.value) {
+            status.update(reply.id, &value);
+        }
+    }
+    Some(status)
+}
+
 pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let ids = robot.profile().prop_ids();
     let core: Vec<_> = ids
@@ -428,7 +451,21 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let advanced_levels = readable(robot, &ids, device_settings::ADVANCED_CLEANING_SETTINGS);
     // Keep new optional station reads separate so an unsupported property or
     // slow station reply cannot take down core telemetry or other settings.
-    let station_settings = readable(robot, &ids, device_settings::ADVANCED_STATION_SETTINGS);
+    let mut station_settings = readable(robot, &ids, device_settings::ADVANCED_STATION_SETTINGS);
+    if device_settings::reads_manual_drying(robot) {
+        station_settings.push(device_settings::DRYING_TIME);
+    }
+    if device_settings::l20_station(robot) {
+        station_settings.extend([
+            device_settings::SELF_CLEAN,
+            device_settings::MOP_WASH_LEVEL,
+            device_settings::AUTO_EMPTY_MODE,
+        ]);
+    }
+    if robot.has(Feature::AutoEmptyBase) == Some(true) {
+        station_settings.push(device_settings::AUTO_EMPTY_FREQUENCY);
+    }
+    station_settings.retain(|id| !core.contains(id));
     let carpet_settings = readable(robot, &ids, device_settings::ADVANCED_CARPET_SETTINGS);
     // DND is readable on both the legacy and task-list protocols. Discovery
     // presence is not a negative capability: a missing/failed initial probe
@@ -440,7 +477,7 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
         link.client.cached_properties(&link.device.did, &ids),
         crate::commands::fresh(robot, &core),
         optional(robot, &cleaning_settings, 3),
-        optional(robot, &station_settings, 3),
+        optional_station(robot, &station_settings),
         optional(robot, &carpet_settings, 3),
         optional(robot, dnd_settings, 5),
         optional(robot, &advanced_levels, 3),
@@ -460,6 +497,9 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             && !core.contains(&property.id)
             && ![
                 device_settings::DRYING_TIME,
+                device_settings::MOP_WASH_LEVEL,
+                device_settings::AUTO_EMPTY_MODE,
+                device_settings::AUTO_EMPTY_FREQUENCY,
                 crate::commands::DRYING_PROGRESS,
                 crate::commands::DRAINAGE_STATUS,
                 crate::commands::MODE,
@@ -475,21 +515,6 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
             && !device_settings::DND_SETTINGS.contains(&property.id)
             && !(cleaning_settings.contains(&property.id) && status.raw.contains_key(&property.id))
     });
-    if device_settings::auto_empty_frequency(&status).is_none()
-        && !cache
-            .iter()
-            .any(|property| property.id == device_settings::AUTO_EMPTY_FREQUENCY)
-        && robot.has(Feature::AutoEmptyBase) == Some(true)
-        && let Ok(Ok(updated)) = tokio::time::timeout(
-            Duration::from_secs(2),
-            crate::commands::fresh(robot, &[device_settings::AUTO_EMPTY_FREQUENCY]),
-        )
-        .await
-    {
-        for (id, value) in updated.raw {
-            status.update(id, &value);
-        }
-    }
     Ok((status, cache))
 }
 

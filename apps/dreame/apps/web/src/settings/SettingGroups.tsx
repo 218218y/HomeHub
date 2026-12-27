@@ -24,6 +24,7 @@ const groupIcons = {
   smart: LockKeyhole,
   washing: Waves,
   drying: Wind,
+  emptying: Wind,
   quiet: Clock,
 };
 
