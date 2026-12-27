@@ -95,6 +95,7 @@ export function archiveEvents({
       notice: [
         rows.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.',
         scope === 'device' && 'לכל המצלמה',
+        rows.length && !rows.some(row => row.picture) && 'המצלמה לא העלתה תמונות של האירועים',
         partial && 'מידע חלקי',
         eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת',
       ]

@@ -210,6 +210,11 @@ async function startFixture() {
     assert.equal(eventRequests, 1);
     assert.equal(await nextPerson.isEnabled(), true);
     await eventPanel.locator('summary').click();
+    assert.match(
+      await eventPanel.locator('.archive-events-notice').textContent(),
+      /המצלמה לא העלתה תמונות של האירועים/,
+    );
+    assert.equal(await eventPanel.locator('.archive-event-thumbnail').count(), 0);
     const person = eventPanel.getByRole('button', { name: /10:12:30.*אדם/ });
     const uncoveredPerson = eventPanel.getByRole('button', { name: /אדם.*אין כיסוי/ });
     const motion = eventPanel.getByRole('button', { name: /תנועה.*אין כיסוי/ });

@@ -30,8 +30,13 @@ type cameraEventImage struct {
 	StoreID string `json:"storeId"`
 }
 
+// Xiaomi puts this name in the place of a picture that the camera never uploaded.
+// Its image service refuses the name, so such an event has no picture.
+const noStoredImage = "FREE_HOME_SUR_DEFAULT_STORE_ID"
+
 func (i *cameraEventImage) valid() bool {
-	return i != nil && len(i.FileID) > 0 && len(i.FileID) <= 128 && len(i.StoreID) > 0 && len(i.StoreID) <= 2048
+	return i != nil && len(i.FileID) > 0 && len(i.FileID) <= 128 && len(i.StoreID) > 0 && len(i.StoreID) <= 2048 &&
+		i.StoreID != noStoredImage
 }
 
 type cameraEvents struct {
@@ -43,15 +48,18 @@ type cameraEventSource interface {
 	CameraEventsContext(context.Context, string, string, int64, int64, int) (json.RawMessage, error)
 }
 
+// A merged event names everything that was seen, in any order. A person decides.
 func cameraEventKind(label string) string {
-	switch strings.TrimSpace(label) {
-	case "PeopleMotion", "ObjectMotion:PeopleMotion":
-		return "person"
-	case "ObjectMotion":
-		return "motion"
-	default:
-		return "unknown"
+	kind := "unknown"
+	for part := range strings.SplitSeq(label, ":") {
+		switch strings.TrimSpace(part) {
+		case "PeopleMotion":
+			return "person"
+		case "ObjectMotion":
+			kind = "motion"
+		}
 	}
+	return kind
 }
 
 const cameraEventsPageSize = 50
@@ -111,7 +119,12 @@ func readCameraEvents(ctx context.Context, source cameraEventSource, did, model 
 		if !*page.Data.More {
 			break
 		}
-		if page.Data.Next <= window.BeginMS || page.Data.Next >= end || i == 5 {
+		// The pages go back in time. For a camera without events Xiaomi says
+		// that there is more and names the start of the window.
+		if page.Data.Next > 0 && page.Data.Next <= window.BeginMS {
+			break
+		}
+		if page.Data.Next <= 0 || page.Data.Next >= end || i == 5 {
 			result.Partial = true
 			break
 		}
