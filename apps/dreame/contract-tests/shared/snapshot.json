@@ -163,7 +163,7 @@
     "intensiveCarpet": null,
     "gapCleaning": false,
     "mopUnderFurniture": true,
-    "smartDrying": false,
+    "smartDrying": null,
     "fillLight": true,
     "petFocusedCleaning": false,
     "mopExtendFrequency": "standard",
