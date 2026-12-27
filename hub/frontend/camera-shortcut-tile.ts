@@ -1,17 +1,22 @@
 // One camera on the home page: which stream it plays, and what its buttons may do now.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { playbackControlsDelay } from '../../apps/camera/public/playback-controls.js';
-import { savedDualView, savedLiveEngine } from '../../apps/camera/public/layout-preference.js';
+import { savedDualView } from '../../apps/camera/public/layout-preference.js';
 import { type createCameraGroups } from './camera-shortcut-power.tsx';
 import { type CameraShortcutMediaControls } from './camera-shortcut-media.tsx';
 import {
   cameraMediaSource,
+  canPlay,
+  chooseStream,
+  engineFor,
   explain,
   fault,
   openStream,
   request,
+  stillAllowed,
   useCameraReading,
   useFullscreen,
+  useHiddenPage,
   useOnScreen,
   useSavedLayout,
   useSavedQuality,
@@ -22,13 +27,7 @@ import {
   type Viewer,
   type Zoom,
 } from './camera-shortcut-stream.ts';
-import {
-  cameraMovePath,
-  cameraQualityPath,
-  cameraStreamAllowed,
-  cameraStreamPath,
-  type CameraStream,
-} from './camera-shortcut-contract.mts';
+import { cameraMovePath, cameraQualityPath, cameraStreamPath } from './camera-shortcut-contract.mts';
 
 export function useCameraTile({
   id,
@@ -67,8 +66,10 @@ export function useCameraTile({
   const [resolution, setResolution] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const archive = useRef<{ id: string; group: string; release: () => void; resume: boolean } | undefined>(undefined);
-  const [restore, setRestore] = useState<{ id: string; group: string }>();
+  const archive = useRef<
+    { id: string; group: string; release: () => void; resume: boolean; sound: boolean } | undefined
+  >(undefined);
+  const [restore, setRestore] = useState<Pick<Attempt, 'id' | 'group' | 'sound'>>();
 
   const expanded = useFullscreen(stage, fullscreen, viewer, zoom);
 
@@ -83,19 +84,25 @@ export function useCameraTile({
     }
   }, [control]);
 
-  const visible = useOnScreen(
+  const { placed, visible } = useOnScreen(
     layer,
     () => {
-      closeArchive(false);
-      setRestore(undefined);
-      session.current?.dispose();
+      closeArchive(true);
       void viewer.current?.close(false);
-      setActionStatus('');
-      setAttempt(undefined);
-      setStatus('');
+      suspend();
     },
     () => closeArchive(false),
   );
+
+  /** Closes the stream, which opens again as soon as the tile is seen. */
+  function suspend() {
+    if (attempt) setRestore({ id: attempt.id, group: attempt.group, sound });
+    session.current?.dispose();
+    setActionStatus('');
+    setAttempt(undefined);
+    setStatus('');
+  }
+  const lostWhileHidden = useHiddenPage({ placed, visible, layout, session, suspend });
 
   const observation = useCameraReading({ id, gateway, local, mount, visible, refresh });
   const camera = observation.value;
@@ -116,23 +123,10 @@ export function useCameraTile({
       ),
     [groups, group],
   );
-  const preferred = savedLiveEngine(layout);
-  const nextEngine = preferred === 'go2rtc' && camera?.go2rtc ? 'go2rtc' : camera?.direct ? 'xiaomi' : 'go2rtc';
-  const selected = attempt?.stream.mode ?? nextEngine;
+  const selected = attempt?.stream.mode ?? engineFor(camera, layout);
   const current = observation.freshness === 'current' && camera?.freshness === 'current';
-  const ready =
-    !!camera &&
-    camera.freshness === 'current' &&
-    camera.power === 'allowed' &&
-    (selected === 'xiaomi' ? camera.direct : camera.go2rtc);
-  const active =
-    !!attempt &&
-    !!camera &&
-    camera.id === attempt.id &&
-    camera.group === attempt.group &&
-    cameraStreamAllowed(camera, attempt.stream) &&
-    visible &&
-    lastRole.current === control;
+  const ready = canPlay(camera, selected);
+  const active = !!attempt && stillAllowed(camera, attempt) && placed && lastRole.current === control;
 
   useEffect(() => {
     if (!attempt || active) return;
@@ -157,8 +151,7 @@ export function useCameraTile({
   useEffect(() => {
     if (
       archive.current &&
-      (!visible ||
-        !current ||
+      (!placed ||
         !camera?.recordings ||
         camera.power !== 'allowed' ||
         camera.id !== archive.current.id ||
@@ -166,12 +159,12 @@ export function useCameraTile({
         lastRole.current !== control)
     )
       closeArchive(false);
-  }, [camera, control, current, group, visible]);
+  }, [camera, control, group, placed]);
 
   useEffect(() => {
     setPlaying(false);
     setBlocked(false);
-    setSound(false);
+    setSound(attempt?.sound ?? false);
     setBusy(false);
     setQualityFailed(false);
     setRequestedQuality(attempt?.stream.quality);
@@ -198,12 +191,13 @@ export function useCameraTile({
         status: setStatus,
         resolution: setResolution,
         failed() {
+          if (lostWhileHidden()) return;
           setStatus(fault);
           setAttempt(undefined);
         },
       },
     });
-  }, [attempt, active]);
+  }, [attempt, active, lostWhileHidden]);
 
   function preferredProfile(value: Quality) {
     if (value !== 'auto') return value;
@@ -211,6 +205,7 @@ export function useCameraTile({
   }
 
   function play() {
+    setRestore(undefined);
     if (blocked && active && session.current) {
       setBlocked(false);
       session.current.resume();
@@ -225,36 +220,33 @@ export function useCameraTile({
     startPlayback();
   }
 
-  function startPlayback() {
+  function startPlayback(heard = false) {
     if (!visible || !current || !camera || !ready || groups.blocked(group)) return;
-    const stream: CameraStream =
-      selected === 'xiaomi'
-        ? {
-            mode: selected,
-            tab,
-            owner: crypto.randomUUID(),
-            ...(camera.shared && savedDualView(layout) && { dual: true }),
-            ...(camera.qualities && { quality: preferredProfile(quality) }),
-          }
-        : { mode: selected, tab, ...(control && camera.go2rtcRecording && { owner: crypto.randomUUID() }) };
+    const stream = chooseStream(camera, {
+      mode: selected,
+      tab,
+      control,
+      dual: savedDualView(layout),
+      quality: preferredProfile(quality),
+    });
     const url = gateway
       ? mount + cameraStreamPath(camera, stream)
       : cameraStreamPath(camera, stream, local + '/stream');
-    setAttempt({ id: camera.id, group: camera.group, url, stream });
+    setAttempt({ id: camera.id, group: camera.group, url, stream, sound: heard });
   }
 
   useEffect(() => {
-    if (!restore || !current || powerBlocked) return;
+    if (!restore || !visible || !current || powerBlocked) return;
     setRestore(undefined);
-    if (camera?.id === restore.id && group === restore.group) startPlayback();
+    if (camera?.id === restore.id && group === restore.group) startPlayback(restore.sound);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Runs once for a restored choice, with the values of that render.
-  }, [restore, current, powerBlocked, camera, group]);
+  }, [restore, visible, current, powerBlocked, camera, group]);
 
   async function openArchive() {
     if (!camera?.recordings || !group || camera.power !== 'allowed' || !current || !visible || archive.current) return;
     const release = groups.claim(group);
     if (!release) return;
-    const selection = { id: camera.id, group, release, resume: !!attempt };
+    const selection = { id: camera.id, group, release, resume: !!attempt, sound };
     archive.current = selection;
     const stopped = await media.current?.stopTalk();
     if (archive.current !== selection) return;
@@ -274,7 +266,7 @@ export function useCameraTile({
     if (!selection) return;
     archive.current = undefined;
     setArchiveOpen(false);
-    if (resume && selection.resume) setRestore({ id: selection.id, group: selection.group });
+    if (resume && selection.resume) setRestore({ id: selection.id, group: selection.group, sound: selection.sound });
     selection.release();
   }
 
@@ -355,8 +347,9 @@ export function useCameraTile({
     active && playing && attempt?.stream.owner && session.current
       ? { player: session.current.player, owner: attempt.stream.owner, direct: attempt.stream.mode === 'xiaomi' }
       : undefined;
-  const showQuality =
-    control && !!camera?.qualities && selected === 'xiaomi' && current && !busy && (!attempt || playing);
+  // The button keeps its place while a command is sent or the picture waits, and only its choices wait with them.
+  const showQuality = control && !!camera?.qualities && selected === 'xiaomi';
+  const qualityWaits = !current || busy || (!!attempt && !playing);
   const inArchive = archiveOpen && !!camera;
 
   return {
@@ -386,6 +379,7 @@ export function useCameraTile({
     powerBlocked,
     quality,
     qualityFailed,
+    qualityWaits,
     ready,
     requestedQuality,
     resolution,

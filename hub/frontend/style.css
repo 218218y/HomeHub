@@ -380,9 +380,9 @@ html.viewer-scroll-lock { overflow:hidden; }
 .camera-shortcut-stage[data-archive="true"] > .tile-corners { z-index:9; }
 .camera-shortcut-archive { position:absolute; inset:0; z-index:2; color:#fff; background:#080b0e; container-type:inline-size; overflow:hidden; }
 .camera-shortcut-archive > .tile-screen { width:100%; height:100%; border:0; border-radius:0; }
-.camera-shortcut-archive .archive-placeholder { gap:4px; font-size:var(--text-sm); }
-.camera-shortcut-archive .archive-placeholder svg { width:24px; height:24px; padding:4px; }
 .camera-shortcut-archive .camera-shortcut-return { position:absolute; z-index:8; top:var(--tile-inset); right:var(--tile-inset); }
 .camera-shortcut-archive { --tile-key:clamp(26px,8.9cqw,42px); --tile-inset:clamp(6px,2.2cqw,14px); }
 .camera-shortcut-archive .camera-archive-dock[hidden] { display:none; }
+/* The same button already stands in the corner. */
+.camera-shortcut-archive > .camera-archive-dock .camera-archive-actions > .camera-archive-return { display:none; }
 .camera-shortcut-stage[data-archive="true"] .tile-name { display:none; }

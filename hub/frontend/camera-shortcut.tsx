@@ -6,6 +6,10 @@ import { CornerButtons, PlayButton, DeviceButtons } from './camera-shortcut-cont
 
 import { useCameraTile } from './camera-shortcut-tile.ts';
 
+/** Two presses on these are their own, and not a request for full screen. */
+const ownUse =
+  'button, input, select, a, summary, dialog, .tile-controls, .playback, .ptz-controls, .tile-quality, .archive-overlay, .recording-controls';
+
 export function CameraShortcutView({
   fallback,
   ...options
@@ -29,6 +33,7 @@ export function CameraShortcutView({
     changeQuality,
     requestedQuality,
     qualityFailed,
+    qualityWaits,
     control,
     attempt,
     current,
@@ -56,11 +61,7 @@ export function CameraShortcutView({
           void viewer.current?.toggle();
         }}
         onDoubleClick={event => {
-          if (
-            !(event.target instanceof Element) ||
-            event.target.closest('button, input, select, a, summary, [data-no-reorder]')
-          )
-            return;
+          if (!(event.target instanceof Element) || event.target.closest(ownUse)) return;
           void viewer.current?.toggle();
         }}
       >
@@ -97,6 +98,7 @@ export function CameraShortcutView({
               available: showQuality,
               requested: requestedQuality,
               failed: qualityFailed,
+              waiting: qualityWaits,
             }}
           />
         </div>

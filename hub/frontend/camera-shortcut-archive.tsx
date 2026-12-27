@@ -48,7 +48,7 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
         { id, card: card.current, screen: screen.current },
         initial,
         {
-          load: () => void load(archive.data?.date ?? date),
+          load: () => void load(archive.data?.date ?? date, true),
           returnLive: () => {
             archive.stop();
             current.current.close(true);
@@ -108,12 +108,16 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
       archive.presentation.revealTimeline();
       void load(date);
 
-      async function load(day: string) {
+      const waiting = () => !cancelled && binding.current === archive && archive.instant === undefined;
+      /** Shows the list that the Hub keeps at once, and then reads the card unless it was just read. */
+      async function load(day: string, refresh = false) {
         view.showDock({ phase: 'catalog', working: true });
-        await archive.load({ date: day, refresh: true });
-        if (!cancelled && binding.current === archive && archive.instant === undefined) {
-          view.showDock({ phase: 'live', working: false });
-        }
+        const saved = refresh ? undefined : await archive.readCached({ date: day, quiet: true });
+        if (!waiting()) return;
+        const age = Date.now() - Date.parse(saved?.checkedAt ?? '');
+        if (!(saved?.catalogStatus === 'complete' && age >= 0 && age < 60_000))
+          await archive.load({ date: day, refresh: true });
+        if (waiting()) view.showDock({ phase: 'live', working: false });
       }
 
       dispose = () => {
@@ -131,9 +135,12 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
   }, [id, camera, direct, local, mount, gateway, iconAsset]);
 
   useEffect(() => {
-    const archive = binding.current;
-    archive?.presentation.setFullscreen(expanded);
-    archive?.presentation.revealTimeline();
+    const presentation = binding.current?.presentation;
+    // The nested view draws at once, which React allows only after its own commit.
+    queueMicrotask(() => {
+      presentation?.setFullscreen(expanded);
+      presentation?.revealTimeline();
+    });
   }, [expanded]);
 
   function leave() {

@@ -10,6 +10,8 @@ export type Quality = {
   pending?: boolean | undefined;
   applying?: boolean;
   failed?: boolean;
+  /** Another command is on its way, or there is no picture yet: the button stays, and nothing can be chosen. */
+  waiting?: boolean;
 };
 
 /** Under the button, or above it when there is no room. */
@@ -31,7 +33,7 @@ export function LiveQualityControls({
   value: Profile;
   choose: (value: Profile) => void;
 }) {
-  const { dimensions, available = false, original, requested, pending, applying, failed } = quality;
+  const { dimensions, available = false, original, requested, pending, applying, failed, waiting = false } = quality;
   const { id, trigger, menu, expanded, close } = usePopoverMenu(besideQuality, available);
   const descriptions = { auto: 'אוטומטית', high: original ? 'איכות מקורית' : 'איכות גבוהה', low: 'חסכונית' };
   const message = applying
@@ -74,6 +76,7 @@ export function LiveQualityControls({
             type="button"
             value={profile}
             aria-pressed={profile === value}
+            disabled={waiting}
             onClick={() => {
               if (!available) return;
               close();
