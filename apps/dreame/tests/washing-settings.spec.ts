@@ -13,7 +13,8 @@ test('saved station levels remain visible when the robot has blocked editing', a
       dryingTime: null,
     },
   });
-  await page.route('**/api/v1/commands', () => {
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
     throw new Error('Read-only levels must not send commands');
   });
   await page.goto('/');
@@ -33,6 +34,7 @@ test('native auto-empty has one setting and a deliberately separate switch', asy
   await mockBridge(page, { autoEmptyFrequency: 3, deviceSettings: { autoEmptyMode: 'high' } });
   const sent: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
     const { id, command } = route.request().postDataJSON();
     sent.push(command);
     return route.fulfill({ json: { id, status: 'verified' } });

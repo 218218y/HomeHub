@@ -131,6 +131,15 @@ export const demoHistoryMaps = {
   yesterday: { map: demoMaps.upper, path: 'M 560 160 H 710 V 139 H 560 V 118 H 710 V 97 H 560' },
 };
 
+function demoSetting(settings: Snapshot['deviceSettings'], setting: Extract<Command, { kind: 'setting' }>['setting']) {
+  return {
+    ...settings,
+    [setting.kind]: setting.value,
+    ...(setting.kind === 'dryingTime' && { storedDryingTime: setting.value }),
+    ...(setting.kind === 'mopWashLevel' && { storedMopWashLevel: setting.value }),
+  };
+}
+
 export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
   const next = { ...snapshot, updatedAt: Date.now() };
   switch (command.kind) {
@@ -243,15 +252,7 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
           },
         };
       }
-      return {
-        ...next,
-        deviceSettings: {
-          ...next.deviceSettings,
-          [setting.kind]: setting.value,
-          ...(setting.kind === 'dryingTime' && { storedDryingTime: setting.value }),
-          ...(setting.kind === 'mopWashLevel' && { storedMopWashLevel: setting.value }),
-        },
-      };
+      return { ...next, deviceSettings: demoSetting(next.deviceSettings, setting) };
     }
     case 'resetConsumable':
       return {
