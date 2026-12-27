@@ -243,7 +243,15 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
           },
         };
       }
-      return { ...next, deviceSettings: { ...next.deviceSettings, [setting.kind]: setting.value } };
+      return {
+        ...next,
+        deviceSettings: {
+          ...next.deviceSettings,
+          [setting.kind]: setting.value,
+          ...(setting.kind === 'dryingTime' && { storedDryingTime: setting.value }),
+          ...(setting.kind === 'mopWashLevel' && { storedMopWashLevel: setting.value }),
+        },
+      };
     }
     case 'resetConsumable':
       return {

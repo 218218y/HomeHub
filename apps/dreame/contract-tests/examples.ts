@@ -117,6 +117,7 @@ const settings: Examples<DeviceSetting, Exclude<DeviceSetting['kind'], DeviceSwi
   mopTemperature: (['normal', 'warm'] as const).map(value => ({ kind: 'mopTemperature', value })),
   volume: [{ kind: 'volume', value: 100 }],
   autoEmptyFrequency: [{ kind: 'autoEmptyFrequency', value: 1 }],
+  autoEmptyMode: (['off', 'standard', 'high', 'low'] as const).map(value => ({ kind: 'autoEmptyMode', value })),
   dryingTime: [{ kind: 'dryingTime', value: 4 }],
   batteryChargeLimit: [{ kind: 'batteryChargeLimit', value: 80 }],
   carpetStrategy: (['avoid', 'adaptive', 'removeMop'] as const).map(value => ({ kind: 'carpetStrategy', value })),

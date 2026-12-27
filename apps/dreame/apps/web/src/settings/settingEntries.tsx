@@ -1,5 +1,6 @@
-import { RotateCw, SlidersHorizontal, Waves } from 'lucide-react';
+import { RotateCw, SlidersHorizontal, Waves, Wind } from 'lucide-react';
 import {
+  autoEmptyModes,
   batteryChargeLimits,
   carpetStrategies,
   mopExtendFrequencies,
@@ -22,6 +23,68 @@ const idleRow = ({ disabled, idle, t, save }: RobotSettingsProps): RowProps => (
   t,
   save,
 });
+
+function emptyingEntries(props: RobotSettingsProps): SettingEntry[] {
+  const { settings, t, save } = props;
+  const mode = settings?.autoEmptyMode;
+  if (mode === undefined) return [];
+  const row = idleRow(props);
+  const labels = {
+    off: 'autoEmptyOff',
+    standard: 'autoEmptyStandard',
+    high: 'autoEmptyHigh',
+    low: 'autoEmptyLow',
+  } as const;
+  return [
+    {
+      group: 'emptying',
+      id: 'auto-empty',
+      whenIdle: true,
+      keys: ['autoEmptyEnabled', 'autoEmptyMode', 'autoEmptyHint', ...Object.values(labels)],
+      content:
+        mode === null ? (
+          <p className="info-copy" role="status">
+            {t('autoEmptyUnavailable')}
+          </p>
+        ) : (
+          <>
+            <div className="robot-setting-row">
+              <span className="small-icon">
+                <Wind size={17} />
+              </span>
+              <div>
+                <strong>{t('autoEmptyEnabled')}</strong>
+                <small>{t('autoEmptyHint')}</small>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                className="settings-switch"
+                aria-label={t('autoEmptyEnabled')}
+                aria-checked={mode !== 'off'}
+                disabled={row.disabled}
+                onClick={() => void save({ kind: 'autoEmptyMode', value: mode === 'off' ? 'standard' : 'off' })}
+              >
+                <span />
+              </button>
+            </div>
+            <LevelRow
+              {...row}
+              id="auto-empty-mode"
+              icon={Wind}
+              label="autoEmptyMode"
+              hint="autoEmptyModeHint"
+              current={mode}
+              options={mode === 'off' ? autoEmptyModes : autoEmptyModes.slice(1)}
+              optionDisabled={value => value === 'off'}
+              optionLabel={value => t(labels[value])}
+              change={value => ({ kind: 'autoEmptyMode', value })}
+            />
+          </>
+        ),
+    },
+  ];
+}
 
 function moppingEntries(props: RobotSettingsProps): SettingEntry[] {
   const { settings, t } = props;
@@ -281,6 +344,7 @@ export const settingEntries = (props: RobotSettingsProps): SettingEntry[] => [
   ...quietEntries(props),
   ...carpetEntries(props),
   ...switchEntries(props),
+  ...emptyingEntries(props),
   ...edgeEntries(props),
   ...secondCleaningEntries(props),
 ];

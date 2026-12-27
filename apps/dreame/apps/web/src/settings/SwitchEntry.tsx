@@ -67,16 +67,19 @@ function dependents(
 ): Pick<SettingEntry, 'keys' | 'content'> | undefined {
   const { t } = row;
   if (key === 'autoDry') {
-    const hours =
-      settings.autoDry === true && settings.smartDrying !== true && settings.silentDrying !== true
-        ? settings.dryingTime
-        : undefined;
+    const writable =
+      settings.autoDry === true &&
+      settings.smartDrying !== true &&
+      settings.silentDrying !== true &&
+      settings.dryingTime != null;
+    const hours = settings.storedDryingTime ?? (writable ? settings.dryingTime : undefined);
     if (hours == null) return;
     return {
       keys: ['dryingTime', 'dryingTimeHint'],
       content: (
         <LevelRow
           {...row}
+          disabled={row.disabled || !writable}
           id="drying-time"
           icon={Wind}
           label="dryingTime"
@@ -136,13 +139,13 @@ function dependents(
 function washing(settings: DeviceSettings, row: RowProps): Pick<SettingEntry, 'keys' | 'content'> {
   const { t } = row;
   const frequency = settings.washFrequency;
-  const level =
+  const writable =
     settings.selfClean === true &&
     settings.smartMopWashing == null &&
     settings.waterTemperature == null &&
-    settings.ultraCleanMode !== true
-      ? settings.mopWashLevel
-      : undefined;
+    settings.ultraCleanMode !== true &&
+    settings.mopWashLevel != null;
+  const level = settings.storedMopWashLevel ?? (writable ? settings.mopWashLevel : undefined);
   return {
     keys: [
       ...(frequency ? (['washFrequency', 'washFrequencyReadOnly'] as const) : []),
@@ -171,10 +174,11 @@ function washing(settings: DeviceSettings, row: RowProps): Pick<SettingEntry, 'k
         {level != null && (
           <LevelRow
             {...row}
+            disabled={row.disabled || !writable}
             id="mop-wash-level"
             icon={Waves}
             label="mopWashLevel"
-            hint="mopWashLevelHint"
+            hint={writable ? 'mopWashLevelHint' : 'mopWashLevelReadOnly'}
             current={level}
             options={mopWashLevels}
             optionLabel={value => t(levelNames.mopWashLevel[value])}

@@ -170,6 +170,7 @@
     "mopPadSwing": null,
     "autoRecleaning": null,
     "autoRewashing": null,
+    "storedDryingTime": 3,
     "dryingTime": 3,
     "dndReadUnavailable": false
   },

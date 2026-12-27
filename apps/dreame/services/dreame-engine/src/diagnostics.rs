@@ -102,16 +102,43 @@ pub(super) async fn hardware_probe(State(app): State<App>) -> Api<Value> {
     let (robot, epoch) = robot_context(&app)?;
     let mut stop = app.stop.subscribe();
     let start = Instant::now();
-    let mut probe = tokio::select! {
+    let (mut probe, station) = tokio::select! {
         biased;
         _ = stop.changed() => return Err(StatusCode::CONFLICT),
-        read = tokio::time::timeout(Duration::from_secs(8), commands::read_hardware_probe(&robot)) => {
-            read.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
+        (read, station) = async { tokio::join!(
+            tokio::time::timeout(Duration::from_secs(8), commands::read_hardware_probe(&robot)),
+            station_probe(&robot)
+        ) } => {
+            (read.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?, station)
         }
     };
-    if app.live.read().intact().epoch != epoch {
+    let live = app.live.read().intact();
+    if live.epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
+    let settings = &live.snapshot["deviceSettings"];
+    let presented = [
+        "autoDry",
+        "smartDrying",
+        "silentDrying",
+        "storedDryingTime",
+        "dryingTime",
+        "selfClean",
+        "storedMopWashLevel",
+        "mopWashLevel",
+        "autoEmptyMode",
+    ];
+    probe["stationSettings"] = station;
+    probe["stationSettings"]["presented"] = Value::Object(
+        presented
+            .into_iter()
+            .filter_map(|key| {
+                settings
+                    .get(key)
+                    .map(|value| (key.to_owned(), value.clone()))
+            })
+            .collect(),
+    );
     let device = &robot.cloud_link().device;
     probe["model"] = json!(device.model);
     probe["firmware"] = json!(device.firmware);
@@ -119,6 +146,78 @@ pub(super) async fn hardware_probe(State(app): State<App>) -> Api<Value> {
     probe["observedAt"] = json!(timestamp());
     probe["readMillis"] = json!(start.elapsed().as_millis());
     Ok(Json(probe))
+}
+
+async fn station_probe(robot: &dreame::Robot) -> Value {
+    use dreame_model::{PropertyReader, discovery::CloudReader, profile::Access};
+    let ids = device_settings::STATION_PROBE_PROPERTIES;
+    let link = robot.cloud_link();
+    let reader = CloudReader::new(&link.client, &link.device);
+    let replies = tokio::time::timeout(Duration::from_secs(5), reader.read(ids)).await;
+    let (state, replies) = match replies {
+        Ok(Ok(replies)) => ("replied", replies),
+        Ok(Err(_)) => ("unavailable", Vec::new()),
+        Err(_) => ("timeout", Vec::new()),
+    };
+    let ambiguous = reader.issues().iter().any(|issue| issue.code == Some(0));
+    let profile = robot.profile();
+    let capabilities = robot.capabilities();
+    let properties: Vec<_> = ids.iter().map(|id| {
+        let definition = profile.prop(*id);
+        let mut matches = replies.iter().filter(|reply| reply.id == *id);
+        let first = matches.next();
+        let reply = first.filter(|_| matches.next().is_none());
+        let raw = reply.filter(|reply| reply.code == 0).and_then(|reply| reply.value.as_ref());
+        let (kind, value) = station_probe_value(*id, raw);
+        json!({"siid":id.siid,"piid":id.piid,
+            "documentedRead":definition.is_some_and(|p| p.access.contains(Access::READ)),
+            "documentedWrite":definition.is_some_and(|p| p.access.contains(Access::WRITE)),
+            "discovered":capabilities.as_ref().map(|caps| caps.present(*id)),
+            "state": if first.is_some() && reply.is_none() || first.is_none() && ambiguous { "ambiguous" }
+                else if raw.is_some() { "reported" } else if reply.is_some() { "rejected" }
+                else if state == "replied" { "missing" } else { state },
+            "code":reply.map(|item| item.code), "kind":kind, "value":value})
+    }).collect();
+    json!({"source":"direct","observedAt":timestamp(),"state":state,"properties":properties,
+        "knownModelFlags":capabilities.is_some_and(|caps| caps.model_flags.is_some()),
+        "nativeEmptyPolicy":device_settings::native_empty_policy(robot)})
+}
+
+fn station_probe_value(
+    id: dreame_cloud::PropId,
+    raw: Option<&dreame_cloud::RawValue>,
+) -> (&'static str, Value) {
+    use dreame_cloud::RawValue;
+    match raw {
+        Some(RawValue::Int(value)) => ("integer", json!(value)),
+        Some(RawValue::Bool(value)) => ("boolean", json!(value)),
+        Some(raw) if id == commands::ROUTE => {
+            use dreame_model::codec::auto_switch::AutoSwitchSettings;
+            let store = AutoSwitchSettings::decode(raw).ok();
+            let fields = [
+                "AutoDry",
+                "SmartDrying",
+                "SuperWash",
+                "BackWashType",
+                "HotWash",
+            ];
+            (
+                "autoSwitch",
+                store.map_or(Value::Null, |store| {
+                    Value::Object(
+                        fields
+                            .into_iter()
+                            .filter_map(|key| {
+                                store.get(key).map(|value| (key.to_owned(), json!(value)))
+                            })
+                            .collect(),
+                    )
+                }),
+            )
+        }
+        Some(_) => ("unexpected", Value::Null),
+        None => ("missing", Value::Null),
+    }
 }
 
 pub(super) fn camera_diagnostic_summary(reply: &Value, cached_vendor: Option<&Value>) -> Value {

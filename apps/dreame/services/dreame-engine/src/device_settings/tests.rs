@@ -264,6 +264,75 @@ fn wash_frequency_is_read_only_and_requires_a_consistent_packed_report() {
 }
 
 #[test]
+fn l20_station_modes_decode_only_documented_wire_values() {
+    let mut status = Status::new(dreame_model::DecodeContext {
+        self_wash_base: true,
+        ..Default::default()
+    });
+    status.update(SELF_CLEAN, &RawValue::Bool(false));
+    status.update(
+        crate::commands::ROUTE,
+        &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"SmartDrying","v":1}]"#.into()),
+    );
+    status.update(DRYING_TIME, &RawValue::Int(3));
+    assert_eq!(stored_drying_time(&status), Some(3));
+    assert!(manual_drying_time(&status).is_none());
+    for (code, level) in [
+        (0, MopWashLevel::WaterSaving),
+        (1, MopWashLevel::Daily),
+        (2, MopWashLevel::Deep),
+    ] {
+        status.update(MOP_WASH_LEVEL, &RawValue::Int(code));
+        assert_eq!(stored_mop_wash_level(&status), Some(level));
+        assert!(
+            DeviceSetting::MopWashLevel { value: level }
+                .command(&status)
+                .is_err()
+        );
+    }
+    status.update(SELF_CLEAN, &RawValue::Bool(true));
+    assert_eq!(
+        DeviceSetting::MopWashLevel {
+            value: MopWashLevel::Daily
+        }
+        .command(&status)
+        .unwrap(),
+        Command::write(MOP_WASH_LEVEL, RawValue::Int(1))
+    );
+
+    for (code, mode) in [
+        (0, AutoEmptyMode::Off),
+        (1, AutoEmptyMode::Standard),
+        (2, AutoEmptyMode::High),
+        (3, AutoEmptyMode::Low),
+    ] {
+        status.update(AUTO_EMPTY_MODE, &RawValue::Int(code));
+        assert_eq!(auto_empty_mode(&status), Some(mode));
+        assert_eq!(
+            DeviceSetting::AutoEmptyMode { value: mode }
+                .command(&status)
+                .unwrap(),
+            Command::write(AUTO_EMPTY_MODE, RawValue::Int(code))
+        );
+    }
+    for raw in [
+        RawValue::Int(4),
+        RawValue::Int(5),
+        RawValue::Bool(false),
+        RawValue::Str("2".into()),
+    ] {
+        status.update(AUTO_EMPTY_MODE, &raw);
+        assert!(
+            DeviceSetting::AutoEmptyMode {
+                value: AutoEmptyMode::Off
+            }
+            .command(&status)
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn stale_station_dependencies_hide_their_selectors() {
     let mut status = Status::default();
     status.update(SILENT_DRYING, &RawValue::Int(0));

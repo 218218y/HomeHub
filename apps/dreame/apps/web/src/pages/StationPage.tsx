@@ -64,6 +64,7 @@ export function StationPage({ dashboard }: { dashboard: Dashboard }) {
 function EmptyFrequency({ dashboard }: { dashboard: Dashboard }) {
   const { t, snapshot, robot, plan, command } = dashboard;
   const frequency = snapshot.autoEmptyFrequency;
+  if (snapshot.deviceSettings?.autoEmptyMode !== undefined) return null;
   if (frequency == null) return null;
   return (
     <>
@@ -72,7 +73,7 @@ function EmptyFrequency({ dashboard }: { dashboard: Dashboard }) {
         <span className="small-select">
           <select
             value={frequency}
-            disabled={plan.settingsDisabled || !robot.inactive}
+            disabled={plan.settingsDisabled || !robot.inactive || snapshot.freshness?.stationSettingsStale === true}
             onChange={event =>
               void command({
                 kind: 'setting',

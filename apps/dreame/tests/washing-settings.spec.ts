@@ -1,6 +1,59 @@
 import { expect, test } from '@playwright/test';
 import { expandRobotSettings, mockBridge } from './support/dreame-page';
 
+test('saved station levels remain visible when the robot has blocked editing', async ({ page }) => {
+  await mockBridge(page, {
+    deviceSettings: {
+      selfClean: false,
+      storedMopWashLevel: 'daily',
+      mopWashLevel: null,
+      autoDry: true,
+      smartDrying: true,
+      storedDryingTime: 3,
+      dryingTime: null,
+    },
+  });
+  await page.route('**/api/v1/commands', () => {
+    throw new Error('Read-only levels must not send commands');
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  const wash = page.getByRole('combobox', { name: 'Station mop wash level', exact: true });
+  const drying = page.getByRole('combobox', { name: 'Pad drying duration', exact: true });
+  await expect(wash).toBeDisabled();
+  await expect(wash).toHaveValue('daily');
+  await expect(wash.locator('option')).toHaveCount(3);
+  await expect(drying).toBeDisabled();
+  await expect(drying).toHaveValue('3');
+  await expect(drying.locator('option')).toHaveCount(3);
+});
+
+test('native auto-empty has one setting and a deliberately separate switch', async ({ page }) => {
+  await mockBridge(page, { autoEmptyFrequency: 3, deviceSettings: { autoEmptyMode: 'high' } });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    const { id, command } = route.request().postDataJSON();
+    sent.push(command);
+    return route.fulfill({ json: { id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expandRobotSettings(page);
+  const toggle = page.getByRole('switch', { name: 'Automatic dust emptying' });
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  const mode = page.getByRole('combobox', { name: 'Auto-empty frequency' });
+  await expect(mode).toHaveValue('high');
+  await expect(mode.locator('option')).toHaveCount(3);
+  await mode.selectOption('low');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'autoEmptyMode', value: 'low' } }]);
+  await toggle.click();
+  await expect.poll(() => sent).toHaveLength(2);
+  expect(sent[1]).toEqual({ kind: 'setting', setting: { kind: 'autoEmptyMode', value: 'off' } });
+  await page.getByRole('button', { name: 'Dock station', exact: true }).click();
+  await expect(page.locator('.station-frequency')).toHaveCount(0);
+});
+
 for (const [kind, label, dependencies] of [
   ['smartMopWashing', 'Smart mop washing', { selfClean: true }],
   ['silentDrying', 'Quiet pad drying', {}],

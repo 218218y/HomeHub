@@ -1,6 +1,77 @@
 //! Base-station settings: water temperature, washing level, drying and their guards.
 
 use super::*;
+use dreame_model::enums::{AutoEmptyMode as VendorEmptyMode, CodeEnum};
+
+pub(crate) const AUTO_EMPTY_MODE: PropId = PropId::new(15, 1);
+pub(crate) const STATION_PROBE_PROPERTIES: &[PropId] = &[
+    DRYING_TIME,
+    crate::commands::ROUTE,
+    SILENT_DRYING,
+    SELF_CLEAN,
+    MOP_WASH_LEVEL,
+    SMART_MOP_WASHING,
+    WATER_TEMPERATURE,
+    AUTO_WATER_REFILLING,
+    crate::commands::MODE,
+    AUTO_EMPTY_MODE,
+    AUTO_EMPTY_FREQUENCY,
+    PropId::new(15, 3),
+    PropId::new(15, 5),
+];
+
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoEmptyMode {
+    Off,
+    Standard,
+    High,
+    Low,
+}
+
+impl AutoEmptyMode {
+    fn vendor(self) -> VendorEmptyMode {
+        match self {
+            Self::Off => VendorEmptyMode::Off,
+            Self::Standard => VendorEmptyMode::Standard,
+            Self::High => VendorEmptyMode::HighFrequency,
+            Self::Low => VendorEmptyMode::LowFrequency,
+        }
+    }
+
+    pub(super) fn code(self) -> i64 {
+        self.vendor().code()
+    }
+}
+
+pub(super) fn auto_empty_mode(status: &Status) -> Option<AutoEmptyMode> {
+    match status.raw.get(&AUTO_EMPTY_MODE)? {
+        RawValue::Int(code) => match VendorEmptyMode::from_code(*code)? {
+            VendorEmptyMode::Off => Some(AutoEmptyMode::Off),
+            VendorEmptyMode::Standard => Some(AutoEmptyMode::Standard),
+            VendorEmptyMode::HighFrequency => Some(AutoEmptyMode::High),
+            VendorEmptyMode::LowFrequency => Some(AutoEmptyMode::Low),
+        },
+        _ => None,
+    }
+}
+
+pub(crate) fn l20_station(robot: &dreame::Robot) -> bool {
+    let device = &robot.cloud_link().device;
+    device.model == "dreame.vacuum.r2253w" && device.firmware == "4.3.6_1639"
+}
+
+pub(crate) fn native_empty_policy(robot: &dreame::Robot) -> bool {
+    l20_station(robot)
+        && robot.has(dreame_model::Feature::AutoEmptyBase) == Some(true)
+        && robot.capabilities().is_some_and(|caps| {
+            caps.model_flags.is_some() && !caps.has_flag("INTELLIGENT_AUTO_EMPTY")
+        })
+}
+
+pub(crate) fn reads_manual_drying(robot: &dreame::Robot) -> bool {
+    l20_station(robot) || robot.cloud_link().device.model == "dreame.vacuum.r2416c"
+}
 
 // The optional fifth temperature is model-specific. Do not offer or replace
 // it until the firmware's supported values are known, not just its current value.
@@ -91,6 +162,13 @@ pub(super) fn manual_drying_time(status: &Status) -> Option<u8> {
     {
         return None;
     }
+    stored_drying_time(status)
+}
+
+pub(super) fn stored_drying_time(status: &Status) -> Option<u8> {
+    if !status.ctx.self_wash_base {
+        return None;
+    }
     match status.raw.get(&DRYING_TIME)? {
         RawValue::Int(hours @ 2..=4) => Some(*hours as u8),
         _ => None,
@@ -124,6 +202,8 @@ pub(super) fn wash_frequency(status: &Status) -> Option<Value> {
 #[serde(rename_all = "camelCase")]
 pub enum StationGuard {
     DryingTime,
+    MopWashLevel,
+    AutoEmptyMode,
     WaterTemperature,
     FloorDetergent,
     MopPressure,
@@ -134,6 +214,14 @@ impl StationGuard {
     pub(crate) fn properties(self) -> &'static [PropId] {
         match self {
             Self::DryingTime => &[DRYING_TIME, crate::commands::ROUTE, SILENT_DRYING],
+            Self::AutoEmptyMode => &[AUTO_EMPTY_MODE],
+            Self::MopWashLevel => &[
+                MOP_WASH_LEVEL,
+                SELF_CLEAN,
+                SMART_MOP_WASHING,
+                WATER_TEMPERATURE,
+                crate::commands::ROUTE,
+            ],
             Self::WaterTemperature => &[WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING],
             Self::FloorDetergent => &[MOPPING_WITH_DETERGENT, AUTO_ADD_DETERGENT, DETERGENT_STATUS],
             Self::MopPressure => &[
@@ -169,6 +257,15 @@ impl StationGuard {
                 }
                 Some(json!({"values":store.values, "other":store.other,
                     "silent":reported_switch(status, SILENT_DRYING)}))
+            }
+            Self::MopWashLevel => {
+                mop_wash_level(status)?;
+                Some(json!({"selfClean":reported_switch(status, SELF_CLEAN)?,
+                    "superWash":status.settings.as_ref()?.get(keys::SUPER_WASH)}))
+            }
+            Self::AutoEmptyMode => {
+                auto_empty_mode(status)?;
+                Some(json!({}))
             }
             Self::WaterTemperature => {
                 Some(json!({"selfClean":reported_switch(status, SELF_CLEAN)?,
@@ -274,9 +371,10 @@ pub(super) fn legacy_station_supported(robot: &dreame::Robot) -> bool {
     // A failed optional read must not resurrect a legacy selector on a known
     // smart station. Discovery/cache presence and known model flags veto it.
     legacy_washing_controls(robot)
-        && robot
-            .capabilities()
-            .is_some_and(|caps| caps.present(MOP_WASH_LEVEL))
+        && (l20_station(robot)
+            || robot
+                .capabilities()
+                .is_some_and(|caps| caps.present(MOP_WASH_LEVEL)))
 }
 
 pub(super) fn mop_wash_level(status: &Status) -> Option<MopWashLevel> {
@@ -293,6 +391,13 @@ pub(super) fn mop_wash_level(status: &Status) -> Option<MopWashLevel> {
     if settings.other.contains_key(keys::SUPER_WASH)
         || settings.get(keys::SUPER_WASH).is_some_and(|code| code != 0)
     {
+        return None;
+    }
+    stored_mop_wash_level(status)
+}
+
+pub(super) fn stored_mop_wash_level(status: &Status) -> Option<MopWashLevel> {
+    if !status.ctx.self_wash_base {
         return None;
     }
     match status.raw.get(&MOP_WASH_LEVEL)? {

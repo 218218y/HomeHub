@@ -127,6 +127,9 @@ pub enum DeviceSetting {
     AutoEmptyFrequency {
         value: u8,
     },
+    AutoEmptyMode {
+        value: AutoEmptyMode,
+    },
     AutoDry {
         value: bool,
     },
@@ -444,13 +447,13 @@ const SIDE_BRUSH_CARPET_ROTATE: PropId = PropId::new(28, 29);
 pub(crate) const ADVANCED_CARPET_SETTINGS: &[PropId] =
     &[CLEAN_CARPETS_FIRST, SIDE_BRUSH_CARPET_ROTATE];
 pub(crate) const AI_OBSTACLE: PropId = PropId::new(4, 22);
-const SELF_CLEAN: PropId = PropId::new(4, 34);
+pub(crate) const SELF_CLEAN: PropId = PropId::new(4, 34);
 const AUTO_WATER_REFILLING: PropId = PropId::new(4, 51);
 const SMART_MOP_WASHING: PropId = PropId::new(28, 22);
 const SILENT_DRYING: PropId = PropId::new(28, 27);
 pub(crate) const DRYING_TIME: PropId = PropId::new(4, 40);
 const WATER_TEMPERATURE: PropId = PropId::new(28, 8);
-const MOP_WASH_LEVEL: PropId = PropId::new(4, 46);
+pub(crate) const MOP_WASH_LEVEL: PropId = PropId::new(4, 46);
 pub(crate) const ADVANCED_STATION_SETTINGS: &[PropId] = &[
     SMART_MOP_WASHING,
     SILENT_DRYING,
@@ -695,6 +698,7 @@ enum SettingTarget {
     DryingTime(u8),
     DirectLevel(PropId, i64),
     MopWashLevel(MopWashLevel),
+    AutoEmptyMode(AutoEmptyMode),
     CarpetStrategy(CarpetStrategy),
     AutoSwitch(&'static str, bool),
     HotWashing(bool),
@@ -795,6 +799,7 @@ impl DeviceSetting {
             Self::UltraCleanMode { value } => SettingTarget::UltraCleanMode(value),
             Self::StainAvoidance { value } => SettingTarget::StainAvoidance(value),
             Self::AutoEmptyFrequency { value } => Property(Setting::AutoEmptyFrequency(value)),
+            Self::AutoEmptyMode { value } => SettingTarget::AutoEmptyMode(value),
             Self::AutoDry { value } => AutoSwitch(AUTO_DRY, value),
             Self::MopExtend { value } => AutoSwitch(MOP_EXTEND, value),
             Self::SideReach { value } => AutoSwitch(SIDE_REACH, value),
@@ -891,6 +896,7 @@ impl DeviceSetting {
             | SettingTarget::CarpetStrategy(_)
             | SettingTarget::WaterTemperature(_)
             | SettingTarget::MopWashLevel(_)
+            | SettingTarget::AutoEmptyMode(_)
             | SettingTarget::DryingTime(_)
             | SettingTarget::DirectLevel(..) => None,
         })
@@ -914,6 +920,7 @@ impl DeviceSetting {
             SettingTarget::WaterTemperature(_) => WATER_TEMPERATURE,
             SettingTarget::DryingTime(_) => DRYING_TIME,
             SettingTarget::MopWashLevel(_) => MOP_WASH_LEVEL,
+            SettingTarget::AutoEmptyMode(_) => AUTO_EMPTY_MODE,
             SettingTarget::AutoSwitch(..)
             | SettingTarget::HotWashing(_)
             | SettingTarget::UltraCleanMode(_)
@@ -963,13 +970,7 @@ impl DeviceSetting {
                 SMART_MOP_WASHING,
                 WATER_TEMPERATURE,
             ],
-            Self::MopWashLevel { .. } => vec![
-                MOP_WASH_LEVEL,
-                SELF_CLEAN,
-                SMART_MOP_WASHING,
-                WATER_TEMPERATURE,
-                crate::commands::ROUTE,
-            ],
+            Self::MopWashLevel { .. } => StationGuard::MopWashLevel.properties().to_vec(),
             Self::CleanCarpetsFirst { .. } | Self::SideBrushCarpetRotate { .. } => {
                 vec![self.property(), CARPET_RECOGNITION, CARPET_CLEANING]
             }
@@ -984,6 +985,8 @@ impl DeviceSetting {
     pub(crate) fn station_guard(&self) -> Option<StationGuard> {
         match self {
             Self::DryingTime { .. } => Some(StationGuard::DryingTime),
+            Self::MopWashLevel { .. } => Some(StationGuard::MopWashLevel),
+            Self::AutoEmptyMode { .. } => Some(StationGuard::AutoEmptyMode),
             Self::WaterTemperature { .. } => Some(StationGuard::WaterTemperature),
             Self::MoppingWithDetergent { .. } => Some(StationGuard::FloorDetergent),
             Self::MopPressure { .. } => Some(StationGuard::MopPressure),
@@ -1016,6 +1019,18 @@ impl DeviceSetting {
     }
 
     pub fn validate_robot(&self, robot: &dreame::Robot) -> anyhow::Result<()> {
+        if matches!(self, Self::AutoEmptyMode { .. }) {
+            anyhow::ensure!(
+                native_empty_policy(robot),
+                "native auto-empty mode unavailable"
+            );
+        }
+        if matches!(self, Self::AutoEmptyFrequency { .. }) {
+            anyhow::ensure!(
+                !native_empty_policy(robot),
+                "use the native auto-empty mode"
+            );
+        }
         // DND protocol selection belongs to command() and its fresh report,
         // not discovery presence. Presence does not imply a decodable list.
         if matches!(self, Self::MopPadSwing { .. }) {
@@ -1110,6 +1125,13 @@ impl DeviceSetting {
                     "legacy mop wash level unavailable"
                 );
                 return Ok(Command::write(MOP_WASH_LEVEL, RawValue::Int(value.code())));
+            }
+            SettingTarget::AutoEmptyMode(value) => {
+                anyhow::ensure!(
+                    auto_empty_mode(status).is_some(),
+                    "auto-empty observation unavailable"
+                );
+                return Ok(Command::write(AUTO_EMPTY_MODE, RawValue::Int(value.code())));
             }
             SettingTarget::CarpetStrategy(value) => {
                 anyhow::ensure!(
@@ -1360,6 +1382,8 @@ pub(crate) fn retain_fresh_station(
         ("autoAddDetergent", &[AUTO_ADD_DETERGENT][..]),
         ("smartMopWashing", &[SMART_MOP_WASHING, SELF_CLEAN][..]),
         ("silentDrying", &[SILENT_DRYING][..]),
+        ("selfClean", &[SELF_CLEAN][..]),
+        ("autoEmptyMode", &[AUTO_EMPTY_MODE][..]),
         ("autoDry", &[crate::commands::ROUTE][..]),
         ("smartDrying", &[crate::commands::ROUTE][..]),
         (
@@ -1378,6 +1402,18 @@ pub(crate) fn retain_fresh_station(
     {
         fields.insert("dryingTime".into(), Value::Null);
     }
+    if is_stale(DRYING_TIME) {
+        fields.remove("storedDryingTime");
+    }
+    if is_stale(MOP_WASH_LEVEL) {
+        fields.remove("storedMopWashLevel");
+    }
+    if StationGuard::MopWashLevel.properties().iter().any(|id| {
+        (status.raw.contains_key(id) || ![SMART_MOP_WASHING, WATER_TEMPERATURE].contains(id))
+            && is_stale(*id)
+    }) {
+        fields.insert("mopWashLevel".into(), Value::Null);
+    }
 }
 
 fn suppress_unobserved_task_fallback(settings: &mut Value, status: &Status, known_task: bool) {
@@ -1395,6 +1431,11 @@ fn suppress_unobserved_task_fallback(settings: &mut Value, status: &Status, know
 
 pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     let mut settings = values(status);
+    if reads_manual_drying(robot)
+        && let Some(hours) = stored_drying_time(status)
+    {
+        settings["storedDryingTime"] = json!(hours);
+    }
     if drying_profile(robot, status) {
         settings["dryingTime"] = json!(manual_drying_time(status));
     }
@@ -1402,8 +1443,17 @@ pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     if robot.has(dreame_model::Feature::MopExtend) == Some(true) {
         settings["mopPadSwing"] = Value::Null;
     }
-    if !legacy_station_supported(robot) {
+    if legacy_station_supported(robot)
+        && !status.raw.contains_key(&SMART_MOP_WASHING)
+        && !status.raw.contains_key(&WATER_TEMPERATURE)
+        && let Some(level) = stored_mop_wash_level(status)
+    {
+        settings["storedMopWashLevel"] = json!(level);
+    } else {
         settings["mopWashLevel"] = Value::Null;
+    }
+    if native_empty_policy(robot) {
+        settings["autoEmptyMode"] = json!(auto_empty_mode(status));
     }
     if !legacy_washing_controls(robot) {
         settings["hotWashing"] = Value::Null;
@@ -1475,7 +1525,7 @@ fn values(status: &Status) -> Value {
             ("carpetSensitivity", json!(carpet_sensitivity(status))),
             ("resumeCleaning", json!(reported_bool(4, 11))),
             ("customizedCleaning", json!(reported_bool(4, 26))),
-            ("selfClean", json!(reported_bool(4, 34))),
+            ("selfClean", json!(reported_switch(status, SELF_CLEAN))),
             (
                 "smartMopWashing",
                 json!(direct_switch(status, SMART_MOP_WASHING)),

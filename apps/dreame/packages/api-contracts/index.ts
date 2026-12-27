@@ -274,6 +274,8 @@ export const waterTemperatures = ['normal', 'mild', 'warm', 'hot'] as const;
 export type WaterTemperature = (typeof waterTemperatures)[number];
 export const mopWashLevels = ['waterSaving', 'daily', 'deep'] as const;
 export type MopWashLevel = (typeof mopWashLevels)[number];
+export const autoEmptyModes = ['off', 'standard', 'high', 'low'] as const;
+export type AutoEmptyMode = (typeof autoEmptyModes)[number];
 export type ChargingWindow = { enabled: boolean; start: string; end: string };
 export type DndSchedule = ChargingWindow & { source: 'legacy' | 'task' };
 export type DndTask = ChargingWindow & { id: number; weekdays: number };
@@ -295,6 +297,9 @@ export type DeviceSettings = {
   mopTemperature?: MopTemperature | null;
   batteryChargeLimit?: number | null;
   dryingTime?: number | null;
+  storedDryingTime?: number;
+  storedMopWashLevel?: MopWashLevel;
+  autoEmptyMode?: AutoEmptyMode | null;
   washFrequency?: WashFrequency | null;
   dndTaskList?: DndTaskList | null;
   dndTaskEmptyRevision?: string | null;
@@ -337,6 +342,7 @@ export type DeviceSetting =
   | { kind: 'mopPadSwing'; value: MopPadSwingMode }
   | { kind: 'waterTemperature'; value: WaterTemperature }
   | { kind: 'mopWashLevel'; value: MopWashLevel }
+  | { kind: 'autoEmptyMode'; value: AutoEmptyMode }
   | { kind: 'mopPressure'; value: MopPressure }
   | { kind: 'mopTemperature'; value: MopTemperature }
   | { kind: 'volume' | 'autoEmptyFrequency' | 'dryingTime' | 'batteryChargeLimit'; value: number }

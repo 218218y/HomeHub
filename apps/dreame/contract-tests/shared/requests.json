@@ -833,6 +833,34 @@
     {
       "kind": "setting",
       "setting": {
+        "kind": "autoEmptyMode",
+        "value": "off"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoEmptyMode",
+        "value": "standard"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoEmptyMode",
+        "value": "high"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
+        "kind": "autoEmptyMode",
+        "value": "low"
+      }
+    },
+    {
+      "kind": "setting",
+      "setting": {
         "kind": "dryingTime",
         "value": 4
       }
