@@ -20,16 +20,12 @@ function CompareSource([string]$Revision) {
         '^shared/ui/camera-archive\.css$' { foreach ($id in 'hub','camera','platform') { $null = $selected.Add($id) } }
         '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$|(?:Build-ConfigTool|Get-GoModuleDirectory)\.ps1$)' { $null = $selected.Add('platform') }
         '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
-        '^(shared/ui/react/|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mts)$)' {
+        '^scripts/(Build-DeviceWeb\.ps1|build-device-web\.mts)$' {
             foreach ($id in 'camera','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
-        '^shared/ui/react/(device-ui\.tsx|AppHeader\.tsx|app-header\.css)$' { $null = $selected.Add('climate') }
-        '^shared/ui/react/useConfirmation\.tsx$' { $null = $selected.Add('dreame') }
         '^shared/ui/(bounded-json\.js|package\.json)$' { foreach ($id in $order) { $null = $selected.Add($id) } }
-        '^shared/ui/(react/(device-client\.ts|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx|WeekdayPicker\.tsx|weekday-picker\.css)|home-shortcuts\.js|pointer-reorder\.js|floating-notice\.css)$' {
-            foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
-        }
-        '^shared/(ui/((vite-)?presentation\.(css|js|mts)|react/presentation\.ts|heebo-\w+\.woff2)|licenses/Heebo-OFL\.txt)$' {
+        # Every device page is built from this directory. Its files also import each other, so no list of them is kept here.
+        '^shared/(ui/(react/|home-shortcuts\.js$|pointer-reorder\.js$|floating-notice\.css$|(vite-)?presentation\.(css|js|mts)$|heebo-\w+\.woff2$)|licenses/Heebo-OFL\.txt$)' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/homehub(?:-192\.png|-512\.png|\.webmanifest)$' { $null = $selected.Add('platform'); $null = $selected.Add('hub') }
