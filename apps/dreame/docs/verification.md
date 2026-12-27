@@ -405,6 +405,12 @@ Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/drive' -WebSession $dreameSessi
 - Regression: matching and mismatched engine versions, a fresh DND observation after unavailable data, repeated live snapshots, addition/removal of the Locate robot panel, preservation of an unsaved DND draft, a single explicit write, and switching robot. Assert one settings panel, one voice panel, one quiet group, unique IDs and no duplicate-key console warning. Existing tests retain strict locators and wait for the connected mock session instead of choosing the first copy of a duplicate.
 - Local browser reproduction uses the locally bundled React 16.0.0 with the same sibling-key/conditional-child structure, not the project's locked React 19.3.1. It reproduces stale panels and verifies distinct keys preserve exactly one current panel. Run the complete locked web build and Playwright suite in Windows CI to verify the actual application; do not infer a full CI result from the isolated reproduction. The previous DND runtime/version diagnosis remains separate and requires a fresh hardware export after a successful installation.
 
+## הגדרות תחנה ב־L20 Ultra
+
+ב־`dreame.vacuum.r2253w / 4.3.6_1639`, כשהשואב והתחנה היו פנויים, נכתבו ונקראו בחזרה שלוש דרגות שטיפה ב־4:46. בסוף הוחזרה דרגה רגילה, והשטיפה האוטומטית ו־SuperWash נשארו ללא שינוי. עם ייבוש חכם כבוי זמנית נכתבו ונקראו 2, 3 ו־4 שעות ב־4:40, והוחזרו 3 שעות וייבוש חכם פעיל. לא הופעל ניקוי או שירות תחנה.
+
+באותה יחידה הושוותה קריאה ישירה של 15:1 לדיווח הבעלים מאפליקציית Dreamehome. הערך 2 תאם לתדירות גבוהה. דגלי דגם לא חזרו מגילוי היכולות, ולכן ההתאמה ללא דגלים מוגבלת לדגם ולקושחה האלה, וכפופה לקריאה תקפה. דיווח מפורש על מדיניות ריקון חכמה גובר על ההתאמה המקומית.
+
 ## חוזה אחד בין הדף למנוע
 
 הטיפוסים של הדף נמצאים ב־`packages/api-contracts`, ושל המנוע ב־Rust. שתי הבדיקות קוראות אותם קבצים מ־`contract-tests/shared`, ולכן שינוי בצד אחד בלבד מפיל את CI:

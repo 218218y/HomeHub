@@ -62,11 +62,12 @@ pub(crate) fn l20_station(robot: &dreame::Robot) -> bool {
 }
 
 pub(crate) fn native_empty_policy(robot: &dreame::Robot) -> bool {
+    // On this exact firmware the robot reported 15:1=2 while Dreamehome
+    // showed High. Discovery did not return model flags on that device.
+    // An explicitly reported intelligent profile still takes precedence.
     l20_station(robot)
         && robot.has(dreame_model::Feature::AutoEmptyBase) == Some(true)
-        && robot.capabilities().is_some_and(|caps| {
-            caps.model_flags.is_some() && !caps.has_flag("INTELLIGENT_AUTO_EMPTY")
-        })
+        && robot.has(dreame_model::Feature::IntelligentAutoEmpty) != Some(true)
 }
 
 pub(crate) fn reads_manual_drying(robot: &dreame::Robot) -> bool {
