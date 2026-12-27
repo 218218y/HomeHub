@@ -1,7 +1,5 @@
 """Shared weekly schedules. Only Platform may claim a physical occurrence."""
 
-import json
-import os
 from pathlib import Path
 from time import time
 from uuid import UUID, uuid4
@@ -9,6 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from devices import DeviceError
+from local_home.json_files import read_json, write_json
 from miot import FIELDS
 
 
@@ -54,18 +53,11 @@ class ScheduleEdit(BaseModel):
     editId: UUID | None
 
 
-def read(path, fallback):
-    try:
-        with path.open("rb") as source:
-            body = source.read(1024 * 1024 + 1)
-        if len(body) > 1024 * 1024:
-            raise ValueError("schedule file too large")
-        result = json.loads(body)
-        if not isinstance(result, dict):
-            raise ValueError("invalid schedule file")
-        return result
-    except FileNotFoundError:
-        return fallback
+def read(path):
+    result = read_json(path, {})
+    if not isinstance(result, dict):
+        raise ValueError("invalid schedule file")
+    return result
 
 
 class ScheduleLibrary:
@@ -76,7 +68,7 @@ class ScheduleLibrary:
         self.cloud = self.dir / "aircare-schedule-cloud.json"
 
     def state(self):
-        return read(self.edits, {}), read(self.cloud, {})
+        return read(self.edits), read(self.cloud)
 
     @staticmethod
     def projected(edits, cloud):
@@ -154,13 +146,5 @@ class ScheduleLibrary:
             "baseRevision": current["revision"],
             "priorEdit": current.get("editId"),
         }
-        draft = self.dir / f"aircare-schedule-{uuid4()}.pending"
-        try:
-            with draft.open("x", encoding="utf-8") as output:
-                json.dump(edits, output, ensure_ascii=False, separators=(",", ":"))
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(draft, self.edits)
-        finally:
-            draft.unlink(missing_ok=True)
+        write_json(self.edits, edits)
         return self.overview()

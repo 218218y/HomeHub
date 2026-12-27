@@ -7,7 +7,8 @@ from pathlib import Path
 from time import time
 from uuid import uuid4
 
-from local_home.household_schedules import HouseholdSchedules, save
+from local_home.household_schedules import HouseholdSchedules
+from local_home.json_files import write_json
 
 
 class Store:
@@ -69,7 +70,7 @@ class HouseholdScheduleTest(unittest.IsolatedAsyncioTestCase):
             }
 
             def project(replica, revision, items, processed=None, scope="home"):
-                save(
+                write_json(
                     replica.cloud,
                     {
                         "scope": scope,
